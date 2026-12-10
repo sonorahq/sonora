@@ -13,7 +13,7 @@ use gpui::{
     px, rems, size,
 };
 use i18n::t;
-use music::{Comment, Track, TrackId};
+use music::{Comment, Track};
 use state::{Playback, PlaybackState, SongDetail};
 use ui::{ActiveTheme as _, Glass as _, Motion, Motioned as _, Text, clock};
 
@@ -91,8 +91,9 @@ pub(crate) struct Waveform {
     shown: Option<f32>,
     /// The fill on its way to where playback jumped.
     glide: Option<Glide>,
-    /// The song whose bars have risen, and when they started to.
-    risen: Option<(Option<TrackId>, Instant)>,
+    /// The levels whose bars have risen, and when they started to. Holding them tells the
+    /// same song loaded again from the one that never left the page.
+    risen: Option<(Rc<Vec<f32>>, Instant)>,
     /// The comment that is up, and the one going away with the moment it started to.
     pop: Option<Comment>,
     leaving: Option<(Comment, Instant)>,
@@ -269,17 +270,17 @@ impl Waveform {
         Some(shown)
     }
 
-    /// How long the bars of `track` have been rising, while they still are. The bars of a song
-    /// rise once, as its waveform first shows, and whatever was drawn of the song the page
-    /// showed before is forgotten then.
-    fn rising(
-        &mut self,
-        track: &Option<TrackId>,
-        window: &mut Window,
-        cx: &App,
-    ) -> Option<Duration> {
-        if self.risen.as_ref().is_none_or(|(risen, _)| risen != track) {
-            self.risen = Some((track.clone(), Instant::now()));
+    /// How long the bars of `levels` have been rising, while they still are. The bars rise
+    /// each time a waveform arrives, for another song or for the same one loaded again, and
+    /// not when the page comes back to the one it kept. Whatever was drawn of the waveform
+    /// before is forgotten then.
+    fn rising(&mut self, levels: &Rc<Vec<f32>>, window: &mut Window, cx: &App) -> Option<Duration> {
+        if self
+            .risen
+            .as_ref()
+            .is_none_or(|(risen, _)| !Rc::ptr_eq(risen, levels))
+        {
+            self.risen = Some((levels.clone(), Instant::now()));
             (self.over, self.shown, self.glide) = (None, None, None);
             (self.pop, self.leaving, self.hovered) = (None, None, None);
         }
@@ -428,7 +429,7 @@ impl Render for Waveform {
         let position = track.duration.mul_f32(played.unwrap_or_default());
         let width = Page::content_width(window, theme.metrics.inset * 2., cx);
         let face = theme.text(Text::Small) * FACE;
-        let rising = self.rising(&track.id, window, cx);
+        let rising = self.rising(&levels, window, cx);
         let over = self.over;
         let shown = self.fill(played, bars(width), window, cx);
         let faces = self.faces(&pinned, &track, width, face, cx);
