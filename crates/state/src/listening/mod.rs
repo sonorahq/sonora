@@ -116,6 +116,9 @@ pub struct Listening {
     seeks: u64,
     /// `Playback::ends` then, so a track playing out is told apart from the listener moving on.
     ends: u64,
+    /// `Playback::fails` then, so a track that failed to load here is told apart from the
+    /// listener moving on.
+    fails: u64,
     /// Whether a track this app moved the session to is loading. The session hears it as paused
     /// until it plays here, and then where it is heard from.
     starting: bool,
@@ -156,6 +159,9 @@ pub struct Listening {
     /// The song the listener was told the session plays without this provider having it, so
     /// they hear it once.
     told: Option<TrackId>,
+    /// The session's songs that failed to load here. They are not loaded again, so a failure of
+    /// this app's own, such as a region or a tier, never takes the song from the others.
+    unplayable: HashSet<TrackId>,
 }
 
 impl Listening {
@@ -192,6 +198,7 @@ impl Listening {
             baseline: None,
             seeks: 0,
             ends: 0,
+            fails: 0,
             starting: false,
             loading: false,
             deferred: None,
@@ -211,6 +218,7 @@ impl Listening {
             finding: None,
             stopped_for: None,
             told: None,
+            unplayable: HashSet::new(),
         }
     }
 
@@ -503,8 +511,9 @@ impl Listening {
                 self.echoed = self.sent;
                 self.baseline = None;
                 self.shared = state.clone();
-                self.seeks = self.playback.read(cx).seeks();
-                self.ends = self.playback.read(cx).ends();
+                let playback = self.playback.read(cx);
+                (self.seeks, self.ends, self.fails) =
+                    (playback.seeks(), playback.ends(), playback.fails());
                 self.starting = false;
                 self.follow_provider(cx);
                 match state.filter(|state| state.track.is_some()) {
@@ -640,6 +649,7 @@ impl Listening {
         self.finding = None;
         self.stopped_for = None;
         self.told = None;
+        self.unplayable.clear();
         cx.notify();
     }
 
@@ -677,6 +687,7 @@ impl Listening {
                 self.finding = None;
                 self.stopped_for = None;
                 self.told = None;
+                self.unplayable.clear();
                 // what plays here is another provider's now, so the session is played anew and
                 // the others see where this app listens
                 if matching {
@@ -759,6 +770,19 @@ impl Listening {
                 return;
             }
         };
+        // a song that failed to load here is not loaded again: the session stays on it, and
+        // this app waits for the next one
+        let failed = state.track.as_ref().filter(|carried| {
+            carried
+                .id
+                .as_ref()
+                .is_some_and(|id| self.unplayable.contains(id))
+        });
+        if let Some(track) = failed.map(|carried| carried.track.clone()) {
+            self.stop_for(&track, cx);
+            self.waiting = Some(state);
+            return;
+        }
         self.stopped_for = None;
         self.told = None;
         self.read_own(&state, cx);
@@ -1062,8 +1086,16 @@ impl Listening {
         }
         let mark = self.mark(cx);
         let playback = self.playback.read(cx);
-        let (seeks, ends, loading) = (playback.seeks(), playback.ends(), playback.is_loading());
+        let (seeks, ends, fails) = (playback.seeks(), playback.ends(), playback.fails());
+        let loading = playback.is_loading();
         let hosting = self.room.as_ref().is_some_and(Room::hosting);
+        // a track that failed to load here is this app's own trouble, not the session's: the
+        // session stays on the song, and this app waits for the next one
+        if fails != self.fails {
+            self.fails = fails;
+            self.give_up(cx);
+            return;
+        }
         // a track playing out moves every member on by itself, and the host says where that
         // landed, so the members do not each pull the others to their own idea of it
         let ended = ends != self.ends;
@@ -1123,6 +1155,35 @@ impl Listening {
         self.baseline = Some(mark);
         self.seeks = seeks;
         self.ends = ends;
+    }
+
+    /// Keeps the session on the song that failed to load here, and waits for the next one. The
+    /// song is not loaded again, so a failure of this app's own, such as a region, a tier or a
+    /// network, never skips it for everyone else. Anything else that failed is the listener's
+    /// own business and goes back to the session as usual.
+    fn give_up(&mut self, cx: &mut Context<Self>) {
+        let Some((session, here)) = self.providers(cx) else {
+            return;
+        };
+        let (Some(shared), Some(failed)) = (
+            self.shared.clone(),
+            self.playback.read(cx).given_up().cloned(),
+        ) else {
+            return;
+        };
+        let Some(carried) = shared.track.clone() else {
+            return;
+        };
+        if self.matches.here_id(&carried, &session, here) != Some(failed.clone()) {
+            return;
+        }
+        log::info!(
+            "listening: {} did not load here, staying on it",
+            carried.name
+        );
+        self.unplayable.insert(failed);
+        self.stop_for(&carried.track, cx);
+        self.waiting = Some(shared);
     }
 
     fn mark(&self, cx: &App) -> Mark {
