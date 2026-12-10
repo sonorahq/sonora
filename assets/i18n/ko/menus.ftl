@@ -21,6 +21,8 @@ menu-download = 다운로드
 menu-remove-download = 다운로드 항목 제거
 menu-downloading = 다운로드 중입니다. 중지하려면 클릭
 menu-start-radio = 라디오 시작
+menu-repost = 재게시
+menu-unrepost = 재게시 취소
 menu-go-to-album = 앨범으로 이동
 menu-go-to-artist = 아티스트로 이동
 menu-go-to-folder = 폴더로 이동
@@ -36,6 +38,8 @@ menu-remove-playlist-from-library = 라이브러리에서 제거
 menu-make-playlist-public = 공개로 전환
 menu-make-playlist-private = 비공개로 전환
 menu-play-artist = 아티스트 재생
+menu-play-album = 앨범 재생
+menu-play-playlist = 플레이리스트 재생
 
 # playlist editor
 menu-copy-link-none = 공유할 링크가 없습니다.
@@ -177,6 +181,8 @@ confirm-remove-soloist = Sonora가 Soloist 프로그램, API 키 및 로그인 �
 confirm-remove-downloads-title = 모든 다운로드 항목을 제거하시겠습니까?
 confirm-remove-downloads = 모든 서비스에서 다운로드한 모든 곡이 이 컴퓨터에서 삭제됩니다. 다시 다운로드하기 전까지는 스트리밍으로 재생됩니다.
 confirm-delete-named = “{ $name }”을(를) 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.
+confirm-delete-comment-title = 이 댓글을 삭제하시겠습니까?
+confirm-delete-comment = 모든 사용자에게 이 곡의 댓글이 삭제되며, 이 작업은 되돌릴 수 없습니다.
 confirm-open-website-title = 웹사이트를 여시겠습니까?
 confirm-open-website = 브라우저에서 { $url }을(를) 엽니다.
 confirm-continue = 계속
