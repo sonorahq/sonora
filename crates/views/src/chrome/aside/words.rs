@@ -326,6 +326,14 @@ impl WordViews {
         cx: &mut App,
     ) -> AnyElement {
         let key = WordKey { line, row, word };
+        // A word read left to right leaves the sweep across its letters to the row, so how far
+        // the sweep has reached into them changes nothing it draws.
+        let mut letters = letters;
+        if !rtl {
+            for letter in &mut letters {
+                letter.sweep = None;
+            }
+        }
         let look = WordLook {
             letters,
             bleed,
