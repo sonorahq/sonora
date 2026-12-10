@@ -231,6 +231,7 @@ async fn apple_follow_and_unfollow_a_show() -> Result<()> {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
         println!("gone after unfollow: {gone}");
+        anyhow::ensure!(gone, "the show is still followed after unfollowing it");
     }
     anyhow::ensure!(exercise?, "the followed show never showed up");
     Ok(())

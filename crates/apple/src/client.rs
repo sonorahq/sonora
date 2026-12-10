@@ -2064,37 +2064,12 @@ impl MusicApi for AppleClient {
         Ok(albums)
     }
 
-    /// The library albums a page at a time, with the followed shows read first and handed over
-    /// with the first page, counted in its total.
+    /// The library albums a page at a time, then the followed shows as one more page. A show
+    /// read that fails ends the listing with that failure after the albums, so they stay.
     async fn all_albums_paged(&self) -> Result<Pages<Album>> {
-        let shows = podcasts::saved(self).await?;
-        let mut albums = self.paged(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album);
-        let (sink, pages) = tokio::sync::mpsc::channel(1);
-        tokio::spawn(async move {
-            let mut shows = Some(shows);
-            while let Some(page) = albums.recv().await {
-                let page = page.map(|mut page| {
-                    if let Some(shows) = shows.take() {
-                        page.total = page.total.map(|total| total + shows.len());
-                        page.items.extend(shows);
-                    }
-                    page
-                });
-                if sink.send(page).await.is_err() {
-                    return;
-                }
-            }
-            if let Some(shows) = shows.filter(|shows| !shows.is_empty()) {
-                let total = Some(shows.len());
-                sink.send(Ok(Page {
-                    total,
-                    items: shows,
-                }))
-                .await
-                .ok();
-            }
-        });
-        Ok(pages)
+        let shows = podcasts::saved(self).await;
+        let albums = self.paged(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album);
+        Ok(music::followed_by(albums, shows))
     }
 
     /// Every artist with music in the library. Apple derives this list itself from the songs

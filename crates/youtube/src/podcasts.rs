@@ -207,16 +207,16 @@ fn show_row(row: &Value) -> Option<Album> {
 
 /// The episodes a show page or one of its later pages lists.
 fn episodes(response: &Value, show: &Album) -> Vec<Track> {
-    let now = jiff::ZonedDateTime::now().datetime();
+    let now = jiff::ZonedDateTime::now();
     ytmusic::parse::find_renderers(response, "musicMultiRowListItemRenderer")
         .into_iter()
-        .filter_map(|row| episode(row, show, now))
+        .filter_map(|row| episode(row, show, &now))
         .collect()
 }
 
 /// An episode row as a track of `show`. Its date is in English, since the client asks for it,
 /// and only the latest ones say how long ago they came out.
-fn episode(row: &Value, show: &Album, now: jiff::civil::DateTime) -> Option<Track> {
+fn episode(row: &Value, show: &Album, now: &jiff::ZonedDateTime) -> Option<Track> {
     let video_id = row.str_at(&["onTap", "watchEndpoint", "videoId"])?;
     let wide = row
         .at(&["thumbnail"])
@@ -297,9 +297,9 @@ fn length(text: &str) -> Duration {
 }
 
 /// The day an episode came out, from `Dec 3`, `Dec 3, 2024` or `5h ago`. A relative age counts
-/// back from `now`, so five hours ago can be yesterday, and a day without a year is the latest
-/// one that is not ahead of today.
-fn published(text: &str, now: jiff::civil::DateTime) -> Option<ReleaseDate> {
+/// back from `now` in its own time zone, so five hours ago can be yesterday across a clock
+/// change too, and a day without a year is the latest one that is not ahead of today.
+fn published(text: &str, now: &jiff::ZonedDateTime) -> Option<ReleaseDate> {
     let today = now.date();
     if let Some(ago) = text.strip_suffix(" ago") {
         let split = ago.find(|c: char| !c.is_ascii_digit())?;
@@ -342,14 +342,30 @@ mod tests {
 
     #[test]
     fn dates_episodes_without_a_year_in_the_past() {
-        let today = jiff::civil::date(2026, 1, 10).at(1, 0, 0, 0);
+        let today = jiff::civil::date(2026, 1, 10)
+            .at(1, 0, 0, 0)
+            .in_tz("UTC")
+            .unwrap();
         let day = |year, month, day| ReleaseDate::from_parts(year, month, day);
-        assert_eq!(published("Jan 3", today), day(2026, 1, 3));
-        assert_eq!(published("Dec 3", today), day(2025, 12, 3));
-        assert_eq!(published("Dec 3, 2023", today), day(2023, 12, 3));
-        assert_eq!(published("30m ago", today), day(2026, 1, 10));
-        assert_eq!(published("5h ago", today), day(2026, 1, 9));
-        assert_eq!(published("2d ago", today), day(2026, 1, 8));
-        assert_eq!(published("137K views", today), None);
+        assert_eq!(published("Jan 3", &today), day(2026, 1, 3));
+        assert_eq!(published("Dec 3", &today), day(2025, 12, 3));
+        assert_eq!(published("Dec 3, 2023", &today), day(2023, 12, 3));
+        assert_eq!(published("30m ago", &today), day(2026, 1, 10));
+        assert_eq!(published("5h ago", &today), day(2026, 1, 9));
+        assert_eq!(published("2d ago", &today), day(2026, 1, 8));
+        assert_eq!(published("137K views", &today), None);
+    }
+
+    #[test]
+    fn counts_hours_back_across_a_clock_change() {
+        // the clocks go back at 02:00, so five hours before 04:30 is still the same day
+        let now = jiff::civil::date(2026, 11, 1)
+            .at(4, 30, 0, 0)
+            .in_tz("America/New_York")
+            .unwrap();
+        assert_eq!(
+            published("5h ago", &now),
+            ReleaseDate::from_parts(2026, 11, 1)
+        );
     }
 }

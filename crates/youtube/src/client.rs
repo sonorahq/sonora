@@ -445,6 +445,14 @@ impl MusicApi for YouTubeClient {
         Ok(saved)
     }
 
+    /// The library albums, then the saved shows as one more page. A show read that fails ends
+    /// the listing with that failure after the albums, so they stay.
+    async fn saved_albums_paged(&self) -> Result<Pages<Album>> {
+        let (albums, shows) = tokio::join!(self.api.library_albums(), podcasts::saved(&self.api));
+        let albums = albums?.into_iter().map(wire::album).collect();
+        Ok(music::followed_by(music::whole(albums), shows))
+    }
+
     async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()> {
         if podcasts::is_show(album_id) {
             return self
