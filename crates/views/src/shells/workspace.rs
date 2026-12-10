@@ -452,12 +452,17 @@ impl Render for Workspace {
         // the width published above after this frame, and would be laid out again at the new
         // size with the widths it worked out for an earlier one.
         let sliding = left != left_target || right != right_target;
+        // A cached page without a header draws alone as it scrolls or changes, while the
+        // workspace around it replays. Nothing here reads the page's state, apart from the
+        // header's measured height, which the header tells the page of, so a page under a header
+        // still dirties the workspace.
         let content = match (dissolving && hidden > 0.) || !self.cached || sliding {
             true => self.content.clone().into_any_element(),
             false => self
                 .content
                 .clone()
                 .cached(StyleRefinement::default().size_full())
+                .when(self.header.is_none(), |this| this.island())
                 .into_any_element(),
         };
 
