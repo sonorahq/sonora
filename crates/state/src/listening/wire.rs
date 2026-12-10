@@ -10,22 +10,59 @@ use serde::{Deserialize, Serialize};
 /// The protocol this client speaks.
 pub(crate) const VERSION: u32 = 1;
 
+/// What a Session may ask of every app in it: a rule all of them have to follow for the session
+/// to work at all, rather than something one app can simply go without. The names are what
+/// travels on the wire, and the server matches them without reading them, so a new one needs no
+/// server of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    /// The app finds a song shared from another service on the one signed in here, so the
+    /// members of a session need not listen on the same service.
+    CrossProvider,
+}
+
+impl Feature {
+    /// Everything this app can do, as the server is told.
+    pub(crate) fn supported() -> Vec<String> {
+        [Self::CrossProvider]
+            .iter()
+            .map(|feature| feature.as_str().to_owned())
+            .collect()
+    }
+
+    /// The name the wire goes by.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::CrossProvider => "cross-provider",
+        }
+    }
+
+    /// The feature `name` spells, or `None` for one this app knows nothing of. The server only
+    /// admits an app that listed everything the session asks, so a session this app is in never
+    /// asks for one.
+    pub(crate) fn read(name: &str) -> Option<Self> {
+        [Self::CrossProvider]
+            .into_iter()
+            .find(|feature| feature.as_str() == name)
+    }
+}
+
 /// What the client asks of the server.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Request {
-    /// Opens a session on `provider` with this client as its host. `matching` says this client
-    /// finds a song shared from another provider on its own one, which lets members of any
-    /// provider in.
+    /// Opens a session on `provider` with this client as its host. `features` is what this app
+    /// can do, which is what the session may come to ask of everyone in it.
     Create {
         version: u32,
         name: String,
         image: Option<String>,
         provider: String,
-        matching: bool,
+        features: Vec<String>,
     },
-    /// Joins the session `code` names, which has to play from one of `providers` unless both
-    /// the session and this client are `matching`.
+    /// Joins the session `code` names. This client keeps the provider it listens on where every
+    /// member can find the others' songs, else it joins on the session's own, which has to be
+    /// among `providers`.
     Join {
         version: u32,
         code: String,
@@ -34,11 +71,11 @@ pub(crate) enum Request {
         providers: Vec<String>,
         /// The provider this client listens on, which the others see beside its face.
         provider: Option<String>,
-        matching: bool,
+        features: Vec<String>,
     },
     /// What plays here now. `seq` counts this client's own states, which the server echoes.
     State { state: Box<Shared>, seq: u64 },
-    /// This client listens on `provider` now, after a switch in a `matching` session.
+    /// This client listens on `provider` now, after a switch in a session that spans several.
     Provider { provider: String },
     /// Leaves the session, which ends it for everyone when the host leaves.
     Leave,
@@ -52,19 +89,24 @@ pub(crate) enum Request {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Reply {
-    /// This client is in the session now. A server that knows nothing of `matching` leaves it
-    /// out, and every member then plays from `provider`.
+    /// This client is in the session now. `needs` is what the session asks of every member. A
+    /// server that knows nothing of it leaves it out, and every member then plays from
+    /// `provider`.
     Joined {
         code: String,
         provider: String,
         #[serde(default)]
-        matching: bool,
+        needs: Vec<String>,
         you: String,
         members: Vec<Member>,
         state: Option<Shared>,
     },
+    /// Who is in the session, and what it asks of them, since a member joining on another
+    /// provider adds to it.
     Members {
         members: Vec<Member>,
+        #[serde(default)]
+        needs: Vec<String>,
     },
     /// What plays in the session now, as member `by` set it in their state `seq`.
     State {
@@ -99,6 +141,8 @@ pub(crate) enum Reason {
     /// This address already started as many live sessions as one may.
     TooMany,
     Version,
+    /// The session asks something of its members this app did not list among its features.
+    Unsupported,
     Invalid,
     #[serde(other)]
     Unknown,
@@ -115,6 +159,18 @@ pub struct Member {
     /// The slug of the provider they listen on, when their app and the server said.
     #[serde(default)]
     pub provider: Option<String>,
+    /// What their app can do, which an older app or server leaves out.
+    #[serde(default)]
+    features: Vec<String>,
+}
+
+impl Member {
+    /// Whether their app can do `feature`.
+    pub fn can(&self, feature: Feature) -> bool {
+        self.features
+            .iter()
+            .any(|listed| Feature::read(listed) == Some(feature))
+    }
 }
 
 /// Playback as one member shares it.

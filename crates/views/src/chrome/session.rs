@@ -137,8 +137,14 @@ impl Render for SessionCode {
         let shown = listening
             .room()
             .filter(|_| listening.code_shown())
-            .map(|room| (room.code.clone(), room.provider.clone(), room.matching));
-        let Some((code, provider, matching)) = shown else {
+            .map(|room| {
+                (
+                    room.code.clone(),
+                    room.provider.clone(),
+                    room.takes_any_provider(),
+                )
+            });
+        let Some((code, provider, any)) = shown else {
             self.focus.leave(window, cx);
             return div().into_any_element();
         };
@@ -148,7 +154,7 @@ impl Render for SessionCode {
             .read(cx)
             .account(&provider)
             .map_or(provider, |(name, _)| name.to_owned());
-        let detail = match matching {
+        let detail = match any {
             true => t!("devices-session-code-detail-any"),
             false => t!("devices-session-code-detail", provider = provider),
         };

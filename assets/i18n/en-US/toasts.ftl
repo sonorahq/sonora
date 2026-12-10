@@ -160,6 +160,7 @@ toast-session-not-here = { $name } is not on this service. Playback pauses here 
 toast-session-lookup-failed = { $name } could not be looked for on this service. Playback pauses here until the Session moves on.
 toast-session-clean-only = Only a clean copy of { $name } is on this service, so that is the one playing here.
 toast-session-track-failed = { $name } will not play here. The Session stays on it, and playback picks up with the next song.
+toast-session-unsupported = This Session's members listen on different services. Update Sonora to join it.
 toast-session-full = That Session is full.
 toast-session-rate-limited = Too many wrong codes. Try again in a few minutes.
 toast-session-too-many = Your network already hosts as many Sessions as it may. End one to start another.

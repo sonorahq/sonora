@@ -17,7 +17,7 @@ use music::features::IsrcLookup;
 use music::{Track, TrackId, TrackMeta};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-pub use wire::Member;
+pub use wire::{Feature, Member};
 
 use crate::{
     AppSettings, Io, Outcome, Playback, Queue, Session, SessionEvent, SessionState, Toasts,
@@ -57,15 +57,30 @@ pub struct Room {
     pub code: String,
     /// The slug of the provider the session was started on.
     pub provider: String,
-    /// Whether each member plays from its own provider. Otherwise every member plays from
-    /// `provider`.
-    pub matching: bool,
     pub members: Vec<Member>,
+    /// What the session asks of every member by now. A member joining on another provider adds
+    /// [`Feature::CrossProvider`] to it, and nothing ever takes one away.
+    needs: Vec<Feature>,
     /// The id the server knows this app by.
     you: String,
 }
 
 impl Room {
+    /// Whether the session's members each play from their own provider, finding the others'
+    /// songs on it. Otherwise every member plays from `provider` for now.
+    pub fn cross_provider(&self) -> bool {
+        self.needs.contains(&Feature::CrossProvider)
+    }
+
+    /// Whether someone listening on another service could join as they are. They could once
+    /// every app in the session finds the others' songs on its own service, which an app or a
+    /// server too old to say does not.
+    pub fn takes_any_provider(&self) -> bool {
+        self.members
+            .iter()
+            .all(|member| member.can(Feature::CrossProvider))
+    }
+
     /// Whether this app hosts the session, so leaving it ends it for everyone.
     pub fn hosting(&self) -> bool {
         self.members
@@ -274,7 +289,7 @@ impl Listening {
                 name,
                 image,
                 provider: provider.to_owned(),
-                matching: true,
+                features: Feature::supported(),
             },
             cx,
         );
@@ -400,7 +415,7 @@ impl Listening {
             image,
             providers,
             provider,
-            matching: true,
+            features: Feature::supported(),
         }
     }
 
@@ -517,7 +532,7 @@ impl Listening {
             Reply::Joined {
                 code,
                 provider,
-                matching,
+                needs,
                 you,
                 members,
                 state,
@@ -529,8 +544,8 @@ impl Listening {
                 self.room = Some(Room {
                     code,
                     provider,
-                    matching,
                     members,
+                    needs: asked_for(&needs),
                     you,
                 });
                 self.echoed = self.sent;
@@ -553,7 +568,7 @@ impl Listening {
                     self.note_joined();
                 }
             }
-            Reply::Members { members } => self.note_members(members),
+            Reply::Members { members, needs } => self.note_members(members, needs),
             Reply::State { state, by, seq } => {
                 let Some(room) = &self.room else {
                     return;
@@ -628,6 +643,7 @@ impl Listening {
                     .map_or_else(|| slug.clone(), |(name, _)| name.to_owned());
                 return Toasts::about(Outcome::Failed, "toast-session-provider", name, cx);
             }
+            Reason::Unsupported => "toast-session-unsupported",
             Reason::Busy | Reason::Version | Reason::Invalid | Reason::Unknown => {
                 "toast-session-failed"
             }
@@ -718,9 +734,9 @@ impl Listening {
         let Some(room) = self.room.as_ref() else {
             return;
         };
-        let matching = room.matching;
+        let mixed = room.cross_provider();
         let session = self.session.read(cx);
-        let ours = matching || session.provider_slug() == Some(room.provider.as_str());
+        let ours = mixed || session.provider_slug() == Some(room.provider.as_str());
         let gone = !session.is_pending() && (!ours || session.client().is_none());
         match event {
             SessionEvent::SignedIn if ours => {
@@ -736,7 +752,7 @@ impl Listening {
                 self.unplayable.clear();
                 // what plays here is another provider's now, so the session is played anew and
                 // the others see where this app listens
-                if matching {
+                if mixed {
                     if self.waiting.is_none() {
                         self.waiting = self.shared.clone();
                     }
@@ -761,7 +777,7 @@ impl Listening {
         let Some(provider) = self
             .room
             .as_ref()
-            .filter(|room| !room.matching)
+            .filter(|room| !room.cross_provider())
             .map(|room| room.provider.clone())
         else {
             return;
@@ -784,7 +800,7 @@ impl Listening {
             return false;
         };
         let session = self.session.read(cx);
-        (room.matching || session.provider_slug() == Some(room.provider.as_str()))
+        (room.cross_provider() || session.provider_slug() == Some(room.provider.as_str()))
             && matches!(session.state(), SessionState::SignedIn(_))
     }
 
@@ -820,23 +836,31 @@ impl Listening {
                 false => "a member",
             }
         );
-        if !room.matching {
-            log::warn!(
-                "listening {}: the session does not match songs across providers, so every member plays from {}",
+        if !room.cross_provider() {
+            log::info!(
+                "listening {}: every member plays from {} for now",
                 room.code,
                 room.provider
             );
         }
     }
 
-    /// Keeps the session's members, and says in the log who came and went and who hosts, since
-    /// what a member does is read against the list.
-    fn note_members(&mut self, members: Vec<Member>) {
+    /// Keeps the session's members and what it asks of them, and says in the log who came and
+    /// went and who hosts, since what a member does is read against the list.
+    fn note_members(&mut self, members: Vec<Member>, needs: Vec<String>) {
         let Some(room) = self.room.as_mut() else {
             return;
         };
         let before = room.members.clone();
+        let mixed = room.cross_provider();
         room.members = members;
+        room.needs = asked_for(&needs);
+        if room.cross_provider() && !mixed {
+            log::info!(
+                "listening {}: the session spans several providers now",
+                room.code
+            );
+        }
         let name = |member: &Member| member.name.clone();
         let code = room.code.clone();
         let joined: Vec<String> = room
@@ -1743,6 +1767,24 @@ impl Listening {
 }
 
 /// Whether a track means anything to the other members, which a file on this disk does not.
+/// The features of `needs` this app knows. The server only lets this app into a session whose
+/// needs it listed, so a name left out here is one the server passed on from a client newer
+/// than this one, and no rule of this session.
+fn asked_for(needs: &[String]) -> Vec<Feature> {
+    needs
+        .iter()
+        .filter_map(|name| match Feature::read(name) {
+            Some(feature) => Some(feature),
+            None => {
+                log::warn!(
+                    "listening: the session asks for {name}, which this app knows nothing of"
+                );
+                None
+            }
+        })
+        .collect()
+}
+
 fn shareable(track: &Track) -> bool {
     track.id.as_ref().is_some_and(|id| !id.is_local())
 }
