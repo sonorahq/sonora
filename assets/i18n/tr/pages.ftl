@@ -166,7 +166,7 @@ home-collection-albums = Koleksiyonundaki albümler
 # powerbar (quick search)
 powerbar-title = Hızlı arama
 powerbar-open = Aç
-powerbar-queue = Sıra
+powerbar-queue = Sıraya ekle
 powerbar-song = Şarkıya git
 
 # search page
@@ -279,7 +279,7 @@ tags-keep-dates = Dosya tarihini koru
 
 # New releases
 releases-eyebrow = Takip ettiğin sanatçılardan
-releases-checking = { $total } sanatçının { $done } tanesi denetleniyor
+releases-checking = { $total } sanatçıdan { $done } tanesi denetlendi
 releases-filters = Yayın türleri
 releases-filter-albums = Albümler
 releases-filter-singles = Tekliler ve EP'ler
