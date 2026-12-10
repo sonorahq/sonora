@@ -1296,21 +1296,11 @@ impl Render for ArtistView {
         let release_padding = self.release_padding;
         let head = self.header(cx);
         let cover = theme.metrics.cover;
-        let banner_shown = self
-            .detail
-            .read(cx)
-            .artist()
-            .is_some_and(|artist| artist.banner.is_some());
         let margin = crate::chrome::Chrome::margin(window, cx);
         let sides = crate::chrome::Chrome::sides(Pixels::ZERO, window, cx);
         // Without backdrops the hero stands at the top of the page, as an album's does.
         let rise = match Sonora::global(cx).settings.read(cx).backdrops() {
-            true => Banner::rise(
-                self.width.get() + (inset + margin) * 2.,
-                inset,
-                cover,
-                !banner_shown,
-            ),
+            true => Banner::rise(cover),
             false => Pixels::ZERO,
         };
         let rise = snapped(rise, window);

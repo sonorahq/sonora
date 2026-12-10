@@ -25,7 +25,6 @@ menu-repost = Repost
 menu-unrepost = Remove repost
 menu-go-to-album = Go to album
 menu-go-to-artist = Go to artist
-menu-go-to-playlist = Go to playlist
 menu-go-to-folder = Go to folder
 menu-move-to-folder = Move to folder
 menu-folder-top = No folder
@@ -39,6 +38,8 @@ menu-remove-playlist-from-library = Remove from Library
 menu-make-playlist-public = Make public
 menu-make-playlist-private = Make private
 menu-play-artist = Play artist
+menu-play-album = Play album
+menu-play-playlist = Play playlist
 
 # playlist editor
 menu-copy-link-none = This has no link to share

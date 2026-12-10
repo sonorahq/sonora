@@ -18,7 +18,6 @@ menu-downloading = Đang tải xuống. Nhấp để dừng
 menu-start-radio = Bắt đầu radio
 menu-go-to-album = Chuyển đến album
 menu-go-to-artist = Chuyển đến nghệ sĩ
-menu-go-to-playlist = Chuyển đến danh sách phát
 menu-view-details = Xem chi tiết
 menu-copy-link = Sao chép liên kết
 menu-select-all = Chọn tất cả
