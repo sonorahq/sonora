@@ -20,6 +20,7 @@ use ui::{
 };
 
 use crate::shared::copy_text;
+use crate::shared::marks::ProviderMark;
 
 /// The side of the Jam's QR code. It does not scale with the theme, since a code has to stay a
 /// size a camera can read.
@@ -54,6 +55,12 @@ const INITIAL_COLOR: u32 = 0xffffff;
 const STAMP: f32 = 0.5;
 const STAMP_REACH: f32 = 0.2;
 const STAMP_RING: Pixels = px(1.5);
+/// How wide the mark of a member's provider stands on their face's bottom right corner, as a
+/// part of the face, how far past the corner it reaches, as a part of the mark, and how much of
+/// the mark the logo inside it takes.
+const MARK: f32 = 0.5;
+const MARK_REACH: f32 = 0.15;
+const MARK_LOGO: f32 = 0.7;
 
 /// Asks whether to join the Jam a pasted link names. It shows for as long as `Devices` holds an
 /// invite, wherever the listener is in the app, and either answer hands the invite back.
@@ -374,6 +381,32 @@ pub(crate) fn stamp(
         .link(Destination::User(added.id.clone().into()))
         .tip_label(name, Perch::Above)
         .child(adder_face(added, face))
+        .into_any_element()
+}
+
+/// The round mark of the provider `slug`, on the bottom right corner of a face `face` wide, in
+/// a disc of `ring`, the surface's colour, so it stands apart from the picture. The face's box
+/// has to be `relative`.
+pub(crate) fn mark(slug: &str, face: Pixels, ring: Hsla, window: &Window, cx: &App) -> AnyElement {
+    let mark = ProviderMark::of(slug);
+    let outer = ui::snapped(face * MARK, window);
+    let reach = -ui::snapped(outer * MARK_REACH, window);
+    div()
+        .absolute()
+        .right(reach)
+        .bottom(reach)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(outer)
+        .rounded_full()
+        .bg(ring)
+        .child(
+            svg()
+                .path(icons::path(mark.logo()))
+                .size(outer * MARK_LOGO)
+                .text_color(mark.brand(cx)),
+        )
         .into_any_element()
 }
 

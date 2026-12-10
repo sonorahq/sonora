@@ -197,6 +197,7 @@ pub struct Attributes<'a> {
     pub date_added: Leaf<'a>,
     pub last_modified_date: Leaf<'a>,
     pub duration_in_millis: Leaf<'a>,
+    pub isrc: Leaf<'a>,
     pub track_number: Leaf<'a>,
     pub disc_number: Leaf<'a>,
     pub track_count: Leaf<'a>,
@@ -217,7 +218,6 @@ pub struct Attributes<'a> {
     pub has_see_all: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
     pub genre_names: Vec<Leaf<'a>>,
-    pub isrc: Leaf<'a>,
     /// Present whenever Apple sent play parameters, which is what makes a song streamable. Apple
     /// sends null for a song that does not stream, and that reads as absent.
     #[serde(deserialize_with = "nullable")]

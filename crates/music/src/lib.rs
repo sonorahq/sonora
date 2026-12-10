@@ -22,6 +22,8 @@ pub mod potoken;
 pub mod progress;
 mod redact;
 pub mod smart;
+mod song_ref;
+pub use song_ref::{Isrc, SongRef};
 pub mod stations;
 pub mod tls;
 pub use item_id::ItemId;

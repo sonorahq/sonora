@@ -26,9 +26,9 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    AiMarks, Downloads, EditableLibrary, EditorsPicks, FolderEdits, Keeps, NewReleases, Pins,
-    PlaylistArrival, PlaylistFolders, PlaylistOrder, PublicService, Qualities, Radio, ServiceIds,
-    ShelfPages, SongArrival,
+    AiMarks, Downloads, EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, Keeps, NewReleases,
+    Pins, PlaylistArrival, PlaylistFolders, PlaylistOrder, PublicService, Qualities, Radio,
+    ServiceIds, ShelfPages, SongArrival,
 };
 use music::{
     Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
@@ -150,6 +150,7 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
             .with::<dyn PlaylistFolders>(api.clone())
             .with::<dyn PlaylistOrder>(api.clone())
             .with::<dyn FolderEdits>(api.clone())
+            .with::<dyn IsrcLookup>(api.clone())
             .with::<dyn AiMarks>(marks)
             .fact(Keeps)
             .fact(Downloads)

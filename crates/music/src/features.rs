@@ -17,10 +17,10 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, ItemId, MediaKind,
-    MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind, RadioSeed,
-    RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules,
-    StationDraft, Track, TrackId, TrackTags,
+    Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, Isrc, ItemId,
+    MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind,
+    RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
+    SmartRules, StationDraft, Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -320,6 +320,16 @@ pub trait AiMarks: Send + Sync {
     async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
 }
 
+/// The provider finds its songs by ISRC, which matches a song shared from another service
+/// more surely than a search by its name.
+#[async_trait]
+pub trait IsrcLookup: Send + Sync {
+    /// Every song of this provider that carries `isrc`. Several releases often share one, such as
+    /// the single, the album and a compilation, so the caller picks among them. A code the
+    /// provider does not know answers with none rather than an error.
+    async fn by_isrc(&self, isrc: &Isrc) -> Result<Vec<Track>>;
+}
+
 /// Listeners leave comments on tracks, some at a moment of the track.
 #[async_trait]
 pub trait Comments: Send + Sync {
@@ -485,6 +495,7 @@ impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn AiMarks {}
+impl Feature for dyn IsrcLookup {}
 impl Feature for dyn Comments {}
 impl Feature for dyn CommentLikes {}
 impl Feature for dyn CommentWriting {}
