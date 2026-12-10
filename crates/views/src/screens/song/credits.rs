@@ -2,21 +2,31 @@
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, FontWeight, SharedString, Window, div};
+use gpui::{App, ElementId, FontWeight, SharedString, Window, div};
 use i18n::t;
 use music::{Credit, CreditSection, ItemId};
 use router::{Destination, Link as _};
 use state::{Peek, SongDetail, Spot};
-use ui::{ActiveTheme as _, Avatar, Glowing as _, Initials, Tails as _, Text};
+use ui::{ActiveTheme as _, Avatar, Glowing as _, Initials, SMALL_INSET, Tails as _, Text};
 
 use super::rail::Rail;
 use crate::shared::ahead::rest;
+use crate::shared::unfold::unfold;
+
+/// How many rows of the credits show until all of them are asked for.
+const ROWS: usize = 5;
+/// How many rows past those the credits hold before they fold, so the button never stands in
+/// for a row or two it could have shown in its own place.
+const SPARE: usize = 2;
 
 /// Who made the song, each of them once with everything they did on it. Whoever has a page of
 /// their own is a row with their face that opens it, and everyone else stands below as names
-/// over what they did, one line for all who did the same.
+/// over what they did, one line for all who did the same. Long credits fold to their first
+/// rows until the listener asks for all of them, which is kept per song.
 #[derive(IntoElement)]
 pub(crate) struct Credits {
+    /// What the fold's own state is kept under, which names the song.
+    key: ElementId,
     people: Vec<Person>,
     others: Vec<Names>,
 }
@@ -114,101 +124,128 @@ impl Credits {
                 id,
             });
         }
-        Some(Self { people, others })
+        let key = match detail.id() {
+            Some(id) => SharedString::from(format!("song-credits-{id}")).into(),
+            None => ElementId::from("song-credits-fold"),
+        };
+        Some(Self {
+            key,
+            people,
+            others,
+        })
     }
 }
 
 impl RenderOnce for Credits {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
         let pad = theme.metrics.pad;
-        let people = self.people.into_iter().enumerate().map(|(index, person)| {
-            let Person {
-                name,
-                roles,
-                id,
-                portrait,
-            } = person;
-            let avatar = match portrait {
-                Some(portrait) => Avatar::new(Some(portrait))
-                    .size(theme.metrics.thumb)
-                    .into_any_element(),
-                None => Initials::new(name.clone(), theme.metrics.thumb).into_any_element(),
-            };
-            div()
-                .id(("song-credit", index))
-                // The link role comes from `Link`. The name is the credit's and its roles
-                // follow as the description.
-                .aria_label(name.clone())
-                .aria_description(roles.clone())
-                .flex()
-                .items_center()
-                .min_w_0()
-                .gap_3()
-                .px(pad)
-                .py(pad / 2.)
-                .rounded(theme.radius)
-                .cursor_pointer()
-                .child(avatar)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .tails()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(ui::ClippedText::new("name", name)),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .text_size(theme.text(Text::Small))
-                                .text_color(theme.muted_foreground)
-                                .child(ui::ClippedText::new("roles", roles)),
-                        ),
-                )
-                .link(Destination::Artist(id.text().into()))
-                .glowed(theme.secondary_hover)
-                .on_hover({
-                    let peek = Peek::Artist(id);
-                    move |resting, _, cx| rest(peek.clone(), Spot::Link, *resting, cx)
-                })
-        });
-        let others = self.others.into_iter().enumerate().map(|(index, line)| {
-            let names = SharedString::from(line.names.join(", "));
-            div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .gap_0p5()
-                .px(pad)
-                .py(pad / 2.)
-                .child(
-                    div()
-                        .id(("song-credit-names", index))
-                        .role(Role::Label)
-                        .aria_value(names.clone())
-                        .min_w_0()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(names),
-                )
-                .child(
-                    div()
-                        .id(("song-credit-roles", index))
-                        .role(Role::Label)
-                        .aria_value(line.roles.clone())
-                        .min_w_0()
-                        .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground)
-                        .child(line.roles),
-                )
-        });
+        let unfolded = window.use_keyed_state(self.key, cx, |_, _| false);
+        let expanded = *unfolded.read(cx);
+        let long = self.people.len() + self.others.len() > ROWS + SPARE;
+        let shown = match long && !expanded {
+            true => ROWS,
+            false => usize::MAX,
+        };
+        // those with a page come first and so are the ones a fold keeps
+        let named = shown.saturating_sub(self.people.len());
+        let people = self
+            .people
+            .into_iter()
+            .take(shown)
+            .enumerate()
+            .map(|(index, person)| {
+                let Person {
+                    name,
+                    roles,
+                    id,
+                    portrait,
+                } = person;
+                let avatar = match portrait {
+                    Some(portrait) => Avatar::new(Some(portrait))
+                        .size(theme.metrics.thumb)
+                        .into_any_element(),
+                    None => Initials::new(name.clone(), theme.metrics.thumb).into_any_element(),
+                };
+                div()
+                    .id(("song-credit", index))
+                    // The link role comes from `Link`. The name is the credit's and its roles
+                    // follow as the description.
+                    .aria_label(name.clone())
+                    .aria_description(roles.clone())
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap_3()
+                    .px(pad)
+                    .py(pad / 2.)
+                    .rounded(theme.radius)
+                    .cursor_pointer()
+                    .child(avatar)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .tails()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(ui::ClippedText::new("name", name)),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground)
+                                    .child(ui::ClippedText::new("roles", roles)),
+                            ),
+                    )
+                    .link(Destination::Artist(id.text().into()))
+                    .glowed(theme.secondary_hover)
+                    .on_hover({
+                        let peek = Peek::Artist(id);
+                        move |resting, _, cx| rest(peek.clone(), Spot::Link, *resting, cx)
+                    })
+            });
+        let others = self
+            .others
+            .into_iter()
+            .take(named)
+            .enumerate()
+            .map(|(index, line)| {
+                let names = SharedString::from(line.names.join(", "));
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap_0p5()
+                    .px(pad)
+                    .py(pad / 2.)
+                    .child(
+                        div()
+                            .id(("song-credit-names", index))
+                            .role(Role::Label)
+                            .aria_value(names.clone())
+                            .min_w_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(names),
+                    )
+                    .child(
+                        div()
+                            .id(("song-credit-roles", index))
+                            .role(Role::Label)
+                            .aria_value(line.roles.clone())
+                            .min_w_0()
+                            .text_size(theme.text(Text::Small))
+                            .text_color(theme.muted_foreground)
+                            .child(line.roles),
+                    )
+            });
 
         div()
             .id("song-credits")
@@ -232,6 +269,21 @@ impl RenderOnce for Credits {
                     .children(people)
                     .children(others),
             )
+            .when(long, |this| {
+                this.child(
+                    div().flex().pt_1().child(
+                        unfold("song-credits-more", expanded)
+                            // the label lines up with the names above rather than the button's edge
+                            .ml(-SMALL_INSET)
+                            .on_click(move |_, _, cx| {
+                                unfolded.update(cx, |unfolded, cx| {
+                                    *unfolded = !*unfolded;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+                )
+            })
     }
 }
 

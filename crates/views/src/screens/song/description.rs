@@ -10,8 +10,9 @@ use gpui::{
     App, ElementId, HighlightStyle, InteractiveText, Pixels, SharedString, StyledText,
     UnderlineStyle, Window, div, px,
 };
-use i18n::t;
-use ui::{ActiveTheme as _, Button, SMALL_INSET};
+use ui::{ActiveTheme as _, SMALL_INSET};
+
+use crate::shared::unfold::unfold;
 
 /// How many lines of a description show until all of it is asked for.
 const LINES: usize = 6;
@@ -27,7 +28,8 @@ const SCHEMES: [&str; 2] = ["https://", "http://"];
 type OnMoment = Rc<dyn Fn(Duration, &mut App)>;
 
 /// A song's description, folded to its first lines while it runs long, until the listener asks
-/// for all of it. It stands without a heading, as the first thing said about the song. Whether it is unfolded is kept per song.
+/// for all of it. It stands without a heading, as the first thing said about the song. Whether
+/// it is unfolded is kept per song.
 /// A web address in it opens in the browser, and a time such as `1:23` plays the song from
 /// there once `moments` says how.
 #[derive(IntoElement)]
@@ -107,20 +109,9 @@ impl RenderOnce for Description {
             .when(long, |this| {
                 this.child(
                     div().flex().pt_2().child(
-                        Button::new("song-description-more")
-                            .label(match expanded {
-                                true => t!("common-show-less"),
-                                false => t!("common-show-all"),
-                            })
-                            .trailing(match expanded {
-                                true => "icons/chevron-up.svg",
-                                false => "icons/chevron-down.svg",
-                            })
-                            .small()
-                            .ghost()
+                        unfold("song-description-more", expanded)
                             // the label lines up with the text above rather than the button's edge
                             .ml(-SMALL_INSET)
-                            .aria_expanded(expanded)
                             .on_click(move |_, _, cx| {
                                 unfolded.update(cx, |unfolded, cx| {
                                     *unfolded = !*unfolded;

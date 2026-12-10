@@ -51,6 +51,7 @@ pub(crate) mod track_card;
 pub(crate) mod tracks;
 pub(crate) mod transport;
 pub(crate) mod trouble;
+pub(crate) mod unfold;
 pub(crate) mod visualizer;
 pub(crate) mod volume;
 pub(crate) mod widevine;
