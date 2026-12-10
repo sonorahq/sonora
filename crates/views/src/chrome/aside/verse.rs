@@ -1475,15 +1475,17 @@ pub(super) fn lyrics_wrap_rows(
 
 /// Where the glyph that draws the letter at byte `index` of a left-to-right line starts, given
 /// each glyph's first byte and left edge in order. A letter drawn inside another's glyph, like the
-/// "l" of an "fl" ligature, starts where that glyph does, so the ligature stays one cell.
+/// "l" of an "fl" ligature, starts where that glyph does, so the ligature stays one cell. A
+/// cluster drawn as several glyphs that share its first byte starts at the first of them.
 fn glyph_start(glyphs: &[(usize, Pixels)], index: usize, len: usize, width: Pixels) -> Pixels {
     if index >= len {
         return width;
     }
-    match glyphs.partition_point(|&(start, _)| start <= index) {
-        0 => glyphs.first().map_or(px(0.), |&(_, x)| x),
-        after => glyphs[after - 1].1,
-    }
+    let cluster = match glyphs.partition_point(|&(start, _)| start <= index) {
+        0 => return glyphs.first().map_or(px(0.), |&(_, x)| x),
+        after => glyphs[after - 1].0,
+    };
+    glyphs[glyphs.partition_point(|&(start, _)| start < cluster)].1
 }
 
 // a fragment's own slice of the word it belongs to
@@ -2073,6 +2075,15 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(starts, [px(0.), px(0.), px(20.), px(32.), px(44.), px(52.)]);
+    }
+
+    #[test]
+    fn a_cluster_of_several_glyphs_starts_at_its_first() {
+        // "e" with a combining accent shaped as two glyphs that share the cluster's first byte
+        let glyphs = [(0, px(0.)), (1, px(10.)), (1, px(17.)), (4, px(20.))];
+
+        assert_eq!(glyph_start(&glyphs, 1, 5, px(30.)), px(10.));
+        assert_eq!(glyph_start(&glyphs, 2, 5, px(30.)), px(10.));
     }
 
     #[test]
