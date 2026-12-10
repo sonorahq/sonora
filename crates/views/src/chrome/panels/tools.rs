@@ -381,11 +381,15 @@ impl Tool for Side {
             && match self.0 {
                 SideTab::Lyrics => sonora.settings.read(cx).lyrics_enabled(),
                 SideTab::Comments => sonora.comments.read(cx).available(cx),
-                SideTab::Chapters => sonora
-                    .playback
-                    .read(cx)
-                    .shown_track(cx)
-                    .is_some_and(|track| track.is_episode()),
+                // a video its publisher split shows them too, though it is not an episode
+                SideTab::Chapters => {
+                    !sonora.chapters.read(cx).chapters().is_empty()
+                        || sonora
+                            .playback
+                            .read(cx)
+                            .shown_track(cx)
+                            .is_some_and(|track| track.is_episode())
+                }
                 SideTab::Queue | SideTab::Members => true,
             }
     }

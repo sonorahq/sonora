@@ -122,7 +122,7 @@ pub async fn set_saved(api: &YtMusic, artist_id: &str, saved: bool) -> Result<()
 
 /// The token for the library list's next page. Only the shelf or grid's own continuation
 /// counts, since the sort chips carry reload tokens that would start the list over.
-fn next_page(response: &Value) -> Option<String> {
+pub(crate) fn next_page(response: &Value) -> Option<String> {
     [
         "musicShelfRenderer",
         "musicShelfContinuation",

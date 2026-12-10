@@ -12,6 +12,7 @@ bytes.workspace = true
 engine.workspace = true
 fastrand.workspace = true
 futures.workspace = true
+jiff.workspace = true
 log.workspace = true
 lyrics.workspace = true
 mdns-sd.workspace = true

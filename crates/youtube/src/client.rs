@@ -8,13 +8,13 @@ use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::features::{
-    CollectionRadio, Comments, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
-    SkipSegments,
+    Chapters, CollectionRadio, Comments, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
+    ShowPages, SkipSegments,
 };
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Feed,
-    Genre, GenreDetail, HomeFeed, MediaKind, MusicApi, Pages, Playlist, PlaylistDetail, RadioSeed,
-    SUGGESTIONS, SavedArtist, SkipSegment, Track, UserProfile, escape,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Chapter, Comment,
+    Feed, Genre, GenreDetail, HomeFeed, MediaKind, MusicApi, Pages, Playlist, PlaylistDetail,
+    RadioSeed, SUGGESTIONS, SavedArtist, ShowAbout, SkipSegment, Track, UserProfile, escape,
 };
 use tokio::task::JoinSet;
 use ytmusic::YtMusic;
@@ -22,7 +22,7 @@ use ytmusic::dedup;
 use ytmusic::library::LIKED_SONGS;
 
 use crate::sponsorblock::SponsorBlock;
-use crate::{genres, radio, search, subscriptions, wire};
+use crate::{genres, podcasts, radio, search, subscriptions, wire};
 
 const PORTRAIT_LIMIT: usize = 24;
 /// Limits concurrent album reads while building an artist's queue.
@@ -334,6 +334,18 @@ impl MusicApi for YouTubeClient {
             .get("thumbnail")
             .and_then(|thumbnail| wire::cover(&collect_thumbnails(thumbnail)))
             .map(Into::into);
+        // an episode opened alone, from a link or a restored queue, still plays as one
+        if details
+            .get("musicVideoType")
+            .and_then(serde_json::Value::as_str)
+            == Some(podcasts::EPISODE_TYPE)
+        {
+            track.meta = music::TrackMeta {
+                episode: true,
+                ..(*track.meta).clone()
+            }
+            .into();
+        }
         Ok(track)
     }
 
@@ -421,16 +433,28 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
-        Ok(self
+        let mut saved: Vec<Album> = self
             .api
             .library_albums()
             .await?
             .into_iter()
             .map(wire::album)
-            .collect())
+            .collect();
+        match podcasts::saved(&self.api).await {
+            Ok(shows) => saved.extend(shows),
+            Err(error) => log::warn!("youtube: cannot read the saved shows: {error:#}"),
+        }
+        Ok(saved)
     }
 
     async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()> {
+        if podcasts::is_show(album_id) {
+            return self
+                .api
+                .rate_playlist(podcasts::playlist_id(album_id), saved)
+                .await
+                .with_context(|| format!("cannot save the show {album_id}"));
+        }
         let detail = self.api.album(album_id).await?;
         let playlist_id = detail
             .album
@@ -451,6 +475,9 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
+        if podcasts::is_show(album_id) {
+            return podcasts::show(&self.api, album_id).await;
+        }
         let mut detail = self.api.album(album_id).await?;
         detail.tracks = self.api.swap_playable(detail.tracks).await;
         Ok(wire::album_detail(detail))
@@ -467,7 +494,7 @@ impl MusicApi for YouTubeClient {
         album_id: &str,
         artist_id: Option<&str>,
     ) -> Result<AlbumCatalogue> {
-        let Some(artist_id) = artist_id else {
+        let Some(artist_id) = artist_id.filter(|_| !podcasts::is_show(album_id)) else {
             return Ok(AlbumCatalogue::default());
         };
         let artist = self
@@ -528,13 +555,16 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn search_albums(&self, query: &str) -> Result<Vec<Album>> {
-        Ok(self
-            .api
-            .search_albums_with(query, false)
-            .await?
-            .into_iter()
-            .map(wire::album)
-            .collect())
+        let (albums, shows) = tokio::join!(
+            self.api.search_albums_with(query, false),
+            podcasts::search(&self.api, query),
+        );
+        let mut found: Vec<Album> = albums?.into_iter().map(wire::album).collect();
+        match shows {
+            Ok(shows) => found.extend(shows),
+            Err(error) => log::warn!("youtube: cannot search shows: {error:#}"),
+        }
+        Ok(found)
     }
 
     async fn search_artists(&self, query: &str) -> Result<Vec<SavedArtist>> {
@@ -653,6 +683,24 @@ impl PlaylistCovers for YouTubeClient {
             self.rename_playlist(playlist_id, name).await?;
         }
         Ok(music::features::current_cover(self, playlist_id).await)
+    }
+}
+
+#[async_trait]
+impl Chapters for YouTubeClient {
+    async fn chapters(&self, track_id: &str) -> Result<Vec<Chapter>> {
+        crate::chapters::chapters(&self.api, track_id).await
+    }
+}
+
+#[async_trait]
+impl ShowPages for YouTubeClient {
+    async fn show_about(&self, show_id: &str) -> Result<ShowAbout> {
+        podcasts::about(&self.api, show_id).await
+    }
+
+    async fn episode_description(&self, episode_id: &str) -> Result<Option<String>> {
+        podcasts::episode_description(&self.api, episode_id).await
     }
 }
 

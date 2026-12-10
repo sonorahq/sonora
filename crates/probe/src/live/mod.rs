@@ -7,3 +7,4 @@ mod playlist_reorder;
 mod podcasts;
 mod release_type;
 mod smart_playlist;
+mod youtube_podcasts;
