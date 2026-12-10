@@ -719,6 +719,14 @@ impl<S: TableSource> TableDelegate<S> {
 
     /// How tall a row stands, a little taller once a column folded under the title or the source
     /// asks for tall rows.
+    /// How tall the head stands over the rows, none where the source draws its rows itself.
+    fn head_height(&self, metrics: Metrics) -> Pixels {
+        match self.source.row_height(&metrics) {
+            Some(_) => Pixels::ZERO,
+            None => metrics.header,
+        }
+    }
+
     fn row_height(&self, metrics: Metrics) -> Pixels {
         if let Some(height) = self.source.row_height(&metrics) {
             return height;
@@ -1503,7 +1511,7 @@ impl<S: TableSource> TableState<S> {
     fn page_rows(&self, ahead: Pixels, window: &Window, cx: &App) -> usize {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let seen = self.seen(snapped(metrics.header, window), ahead);
+        let seen = self.seen(snapped(self.delegate.head_height(metrics), window), ahead);
         let band = seen.end - seen.start;
 
         ((band / row).floor() as usize).saturating_sub(1).max(1)
@@ -1529,7 +1537,7 @@ impl<S: TableSource> TableState<S> {
     fn in_view(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<RangeInclusive<usize>> {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = snapped(self.delegate.head_height(metrics), window);
         let seen = self.seen(head, ahead);
         if seen.end <= seen.start {
             return None;
@@ -1589,7 +1597,7 @@ impl<S: TableSource> TableState<S> {
 
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = snapped(self.delegate.head_height(metrics), window);
         let top = head + row * self.delegate.slot_of(display) as f32;
         let ahead = self.ahead(glided, cx);
         let seen = self.seen(head, ahead);
