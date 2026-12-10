@@ -149,8 +149,13 @@ pub struct Listening {
     matches: Matches,
     /// The lookup of those songs under way.
     finding: Option<Task<()>>,
-    /// The session's track that is not on the provider here, once the listener was told.
-    stranded: Option<TrackId>,
+    /// The session's song that cannot play here for now, by whichever id it goes under here:
+    /// one still being looked for, one this provider does not have, or one that failed to load.
+    /// Playback stops for it once, so a listener who presses play again is not held down.
+    stopped_for: Option<TrackId>,
+    /// The song the listener was told the session plays without this provider having it, so
+    /// they hear it once.
+    told: Option<TrackId>,
 }
 
 impl Listening {
@@ -204,7 +209,8 @@ impl Listening {
             reading: None,
             matches: Matches::default(),
             finding: None,
-            stranded: None,
+            stopped_for: None,
+            told: None,
         }
     }
 
@@ -632,7 +638,8 @@ impl Listening {
         self.reading = None;
         self.matches.clear();
         self.finding = None;
-        self.stranded = None;
+        self.stopped_for = None;
+        self.told = None;
         cx.notify();
     }
 
@@ -668,7 +675,8 @@ impl Listening {
                 self.reading = None;
                 self.matches.clear();
                 self.finding = None;
-                self.stranded = None;
+                self.stopped_for = None;
+                self.told = None;
                 // what plays here is another provider's now, so the session is played anew and
                 // the others see where this app listens
                 if matching {
@@ -739,17 +747,20 @@ impl Listening {
         self.find(&state, cx);
         let state = match self.matches.localise(&state, &session, here) {
             Localised::Ready(local) => local,
-            Localised::Pending => {
+            Localised::Pending(track) => {
+                self.stop_for(&track, cx);
                 self.waiting = Some(state);
                 return;
             }
             Localised::Missing(track) => {
-                self.strand(track, cx);
+                self.stop_for(&track, cx);
+                self.tell_missing(&track, cx);
                 self.waiting = Some(state);
                 return;
             }
         };
-        self.stranded = None;
+        self.stopped_for = None;
+        self.told = None;
         self.read_own(&state, cx);
         // a track that plays here already, as one this app started does, needs no copy first
         let current = state.track.as_ref().and_then(|track| track.id.as_ref());
@@ -767,21 +778,48 @@ impl Listening {
         self.apply(state, cx);
     }
 
-    /// Stops playback here while the session plays `track`, which is not on the provider here,
-    /// and tells the listener once. Nothing is shared meanwhile, since what still plays here is
-    /// not what the session does.
-    fn strand(&mut self, track: Track, cx: &mut Context<Self>) {
-        if track.id.is_none() || self.stranded == track.id {
+    /// Stops playback here while the session plays `track`, which cannot play here for now:
+    /// one still being looked for, one this provider does not have, or one that failed to load.
+    /// What played before must not run on, or this app wanders off onto its own queue. Nothing
+    /// is shared meanwhile, since what plays here is not what the session does.
+    fn stop_for(&mut self, track: &Track, cx: &mut Context<Self>) {
+        let Some(id) = track.id.clone() else {
+            return;
+        };
+        if self.stopped_for.as_ref() == Some(&id) {
             return;
         }
-        log::info!("listening: the session's track is not on this provider");
-        self.stranded = track.id.clone();
-        if self.playback.read(cx).wants_playing() {
-            self.playback.update(cx, |playback, cx| {
-                playback.locally(cx, |playback, cx| playback.pause(cx))
-            });
+        log::info!(
+            "listening: {} cannot play here, stopping for it",
+            track.name
+        );
+        self.stopped_for = Some(id);
+        self.pause_here(cx);
+    }
+
+    /// Stops playback here as this app's own doing rather than the listener's, so the pause is
+    /// never shared with the session.
+    fn pause_here(&mut self, cx: &mut Context<Self>) {
+        if !self.playback.read(cx).wants_playing() {
+            return;
         }
-        Toasts::about(Outcome::Info, "toast-session-not-here", track.name, cx);
+        self.playback.update(cx, |playback, cx| {
+            playback.locally(cx, |playback, cx| playback.pause(cx))
+        });
+    }
+
+    /// Tells the listener once that the session plays a song this provider does not have.
+    fn tell_missing(&mut self, track: &Track, cx: &mut Context<Self>) {
+        if track.id.is_none() || self.told == track.id {
+            return;
+        }
+        self.told = track.id.clone();
+        Toasts::about(
+            Outcome::Info,
+            "toast-session-not-here",
+            track.name.clone(),
+            cx,
+        );
     }
 
     /// Looks for the songs of `state` from other providers on the one here, a few at a time,

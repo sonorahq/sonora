@@ -45,8 +45,8 @@ pub(super) struct Wanted {
 pub(super) enum Localised {
     /// Every track is this provider's, and the upcoming ones not found here are left out.
     Ready(Shared),
-    /// The track playing is still being looked for.
-    Pending,
+    /// The track playing is still being looked for, and goes as the session shares it.
+    Pending(Track),
     /// Nothing here is the song playing in the session.
     Missing(Track),
 }
@@ -145,7 +145,7 @@ impl Matches {
             Some(carried) => match self.here(carried, session, here) {
                 Some(Some(track)) => Some(track),
                 Some(None) => return Localised::Missing(carried.track.clone()),
-                None => return Localised::Pending,
+                None => return Localised::Pending(carried.track.clone()),
             },
             None => None,
         };
@@ -384,7 +384,7 @@ mod tests {
         let matches = Matches::default();
         assert!(matches!(
             matches.localise(&shared, "spotify", "deezer"),
-            Localised::Pending
+            Localised::Pending(track) if track.name == "a"
         ));
         // a member that names no provider plays from the session's, which is this one
         let old = Shared {
