@@ -1,3 +1,4 @@
+mod chips;
 mod comments;
 mod credits;
 mod description;
@@ -27,10 +28,11 @@ use state::{
     SongPageChanged, Sonora, Spot, Toasts,
 };
 use ui::{
-    ActiveTheme as _, Button, Card, InlineLink, InlineLinks, Menu, MenuItem, Picker, Popovers,
-    Popup, Room, Scrollbar, clock,
+    ActiveTheme as _, Avatar, Button, Card, InlineLink, InlineLinks, Menu, MenuItem, Picker,
+    Popovers, Popup, Room, Scrollbar, Text, clock,
 };
 
+use self::chips::Chips;
 use self::comments::CommentsPreview;
 use self::credits::Credits;
 use self::description::Description;
@@ -66,6 +68,8 @@ const GUTTER: f32 = 2.5;
 const LIKERS: f32 = 14.;
 /// How many rows stand in for the page's lists while it loads.
 const PENDING_ROWS: usize = 5;
+/// How large the artist's face in the hero is against the small text it leads.
+const ARTIST_FACE: f32 = 1.5;
 /// How many rows a column of the songs like this one holds, fewer than a deck's usual five so
 /// the section does not outweigh the page.
 const SIMILAR_ROWS: usize = 3;
@@ -232,12 +236,29 @@ impl SongView {
         let theme = *cx.theme();
         let cover = self.cover(track, cx);
 
-        let mut meta = HeroMetaStrip::new().item(InlineLinks::artists(
-            "song-artists",
-            &track.artist_refs,
-            track.artists.clone(),
-            theme.muted_foreground,
-        ));
+        // the lead artist's face, where the page found one, ahead of the names
+        let portrait = track
+            .artist_refs
+            .first()
+            .and_then(|artist| artist.id.as_ref())
+            .and_then(|id| self.detail.read(cx).portraits().get(&id.to_string()))
+            .cloned();
+        let mut meta = HeroMetaStrip::new().item(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .min_w_0()
+                .children(portrait.map(|portrait| {
+                    Avatar::new(Some(portrait)).size(theme.text(Text::Small) * ARTIST_FACE)
+                }))
+                .child(InlineLinks::artists(
+                    "song-artists",
+                    &track.artist_refs,
+                    track.artists.clone(),
+                    theme.muted_foreground,
+                )),
+        );
         if let Some(album) = self.album_link(track, cx) {
             meta = meta.item(album);
         }
@@ -708,7 +729,9 @@ impl SongView {
     /// The first comments on the song, over the button that opens them all in the right
     /// sidebar while the window has room for it, as `panel` says.
     fn comments(&self, track: &Track, panel: bool, cx: &Context<Self>) -> Option<CommentsPreview> {
-        let preview = CommentsPreview::of(self.detail.read(cx))?;
+        let detail = self.detail.read(cx);
+        let total = detail.tally().and_then(|tally| tally.comments());
+        let preview = CommentsPreview::of(detail)?.total(total);
         let (playback, played) = (self.playback.clone(), track.clone());
         let preview = preview.on_moment(move |at, cx| play_from(&playback, &played, at, cx));
         if !panel {
@@ -734,7 +757,7 @@ impl SongView {
 
     /// The small print that closes the page: what kind of song it is, and its label, tempo,
     /// language, ISRC and copyright where the provider gave them.
-    fn fine_print(&self, track: &Track, cx: &Context<Self>) -> FinePrint {
+    fn fine_print(&self, track: &Track, chips: Chips, cx: &Context<Self>) -> FinePrint {
         let detail = self.detail.read(cx);
         let album = detail.album();
         let meta = &track.meta;
@@ -768,9 +791,7 @@ impl SongView {
             .map(copyright_notice);
 
         FinePrint::new()
-            .chips(&track.genres)
-            .chips(&meta.moods)
-            .chips(&meta.tags)
+            .chips(chips)
             .fact("song-fact-label", t!("song-label"), label)
             .fact(
                 "song-fact-album-artist",
@@ -927,10 +948,31 @@ impl Render for SongView {
                             true => (similar, None),
                             false => (None, similar),
                         };
+                        // A song its uploader tagged wears the chips over what they wrote
+                        // about it, as one thing said about the song. Any other song keeps
+                        // them at the foot of the page.
+                        let chips = Chips::new()
+                            .with(&track.genres)
+                            .with(&track.meta.moods)
+                            .with(&track.meta.tags);
+                        let leads = !track.meta.tags.is_empty() && !chips.is_empty();
+                        let (tags, chips) = match leads {
+                            true => (Some(chips), Chips::new()),
+                            false => (None, chips),
+                        };
+                        let description = self.description(&track, cx);
+                        let about = (tags.is_some() || description.is_some()).then(|| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .gap_4()
+                                .children(tags)
+                                .children(description)
+                        });
                         let main: Vec<AnyElement> = [
                             place.map(IntoElement::into_any_element),
-                            self.description(&track, cx)
-                                .map(IntoElement::into_any_element),
+                            about.map(IntoElement::into_any_element),
                             self.comments(&track, panel, cx)
                                 .map(IntoElement::into_any_element),
                             leading.map(IntoElement::into_any_element),
@@ -938,7 +980,7 @@ impl Render for SongView {
                         .into_iter()
                         .flatten()
                         .collect();
-                        let fine_print = self.fine_print(&track, cx);
+                        let fine_print = self.fine_print(&track, chips, cx);
                         let waveform = detail.waveform().map(|_| self.waveform.clone());
                         let (actions, likers) = self.actions(&track, panel, window, cx);
                         // the line of who liked the song keeps close to the waveform, as part

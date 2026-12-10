@@ -12,6 +12,7 @@ use router::{Destination, Link as _};
 use state::Playback;
 use ui::{
     ActiveTheme as _, Button, Card, Deck, Hold, Label, Mode, RailScroll, Skeleton, Text, snapped,
+    tabular,
 };
 
 use crate::shared::album_grid::CardGrid;
@@ -514,6 +515,8 @@ pub(crate) struct PagedHead {
     /// The page the section is the first row of. With one, the title and a chevron after it
     /// are the link that opens it.
     more: Option<Destination>,
+    /// How many things the section is about, set quietly after the title.
+    count: Option<SharedString>,
 }
 
 impl CardRail {
@@ -673,7 +676,16 @@ impl PagedHead {
             base: div(),
             arrows: None,
             more: None,
+            count: None,
         }
+    }
+
+    /// Sets `count` after the title, quieter than it: how many things the section is about
+    /// when it shows only some of them. It is drawn only, so whoever sets it says the count to
+    /// screen readers on the section itself.
+    pub(crate) fn count(mut self, count: Option<SharedString>) -> Self {
+        self.count = count;
+        self
     }
 
     /// Suffixes the heading and arrow element ids with `place` so stacked shelves stay distinct.
@@ -714,14 +726,33 @@ impl RenderOnce for PagedHead {
             mut base,
             arrows,
             more,
+            count,
         } = self;
         let overrides = std::mem::take(base.style());
         let theme = *cx.theme();
         let heading = Label::new(title.clone())
             .title()
             .heading(part(tag, "heading", place), 2);
-        let heading = match more {
+        let heading = match count {
             None => heading.into_any_element(),
+            Some(count) => div()
+                .flex()
+                .items_baseline()
+                .gap_2()
+                .min_w_0()
+                .child(heading)
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(theme.text(Text::Large))
+                        .text_color(theme.muted_foreground)
+                        .font_features(tabular())
+                        .child(count),
+                )
+                .into_any_element(),
+        };
+        let heading = match more {
+            None => heading,
             Some(more) => div()
                 .id(part(tag, "more", place))
                 .group(MORE)

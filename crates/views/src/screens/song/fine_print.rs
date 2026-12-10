@@ -6,12 +6,14 @@ use gpui::prelude::*;
 use gpui::{App, SharedString, Window, div};
 use ui::{ActiveTheme as _, Label, Separator, Text};
 
-/// The foot of a song's page. Its genres, moods and tags stand as chips, and under a rule the
-/// facts follow as one quiet line that wraps, each a name and its value, with the copyright
-/// notice last. A page with none of it draws nothing.
+use super::chips::Chips;
+
+/// The foot of a song's page. Its chips stand first, where the page shows them nowhere above,
+/// and under a rule the facts follow as one quiet line that wraps, each a name and its value,
+/// with the copyright notice last. A page with none of it draws nothing.
 #[derive(IntoElement, Default)]
 pub(crate) struct FinePrint {
-    chips: Vec<SharedString>,
+    chips: Chips,
     facts: Vec<(&'static str, SharedString, SharedString)>,
     notice: Option<SharedString>,
 }
@@ -21,18 +23,9 @@ impl FinePrint {
         Self::default()
     }
 
-    /// Adds a chip for each of `chips` not shown already, whatever its case.
-    pub(crate) fn chips(mut self, chips: &[String]) -> Self {
-        for chip in chips {
-            let chip = chip.trim();
-            let known = self
-                .chips
-                .iter()
-                .any(|shown| shown.to_lowercase() == chip.to_lowercase());
-            if !chip.is_empty() && !known {
-                self.chips.push(SharedString::from(chip.to_owned()));
-            }
-        }
+    /// Opens the foot with `chips`, for a page that shows them nowhere above.
+    pub(crate) fn chips(mut self, chips: Chips) -> Self {
+        self.chips = chips;
         self
     }
 
@@ -65,7 +58,6 @@ impl FinePrint {
 impl RenderOnce for FinePrint {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
-        let pad = theme.metrics.pad;
         let small = theme.text(Text::Small);
         let ruled = !self.facts.is_empty() || self.notice.is_some();
 
@@ -74,23 +66,7 @@ impl RenderOnce for FinePrint {
             .flex_col()
             .min_w_0()
             .gap_5()
-            .when(!self.chips.is_empty(), |this| {
-                this.child(div().flex().flex_wrap().gap_2().children(
-                    self.chips.into_iter().enumerate().map(|(index, chip)| {
-                        div()
-                            .id(("song-chip", index))
-                            .role(Role::Label)
-                            .aria_value(chip.clone())
-                            .flex_none()
-                            .px(pad)
-                            .py(pad / 4.)
-                            .rounded_full()
-                            .bg(theme.secondary)
-                            .text_size(small)
-                            .child(chip)
-                    }),
-                ))
-            })
+            .when(!self.chips.is_empty(), |this| this.child(self.chips))
             .when(ruled, |this| {
                 this.child(Separator::horizontal()).child(
                     div()

@@ -11,9 +11,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, Focusable as _, FontWeight, ListAlignment,
-    ListOffset, ListState, Pixels, Render, SharedString, SpringConfig, StyleRefinement, Window,
-    div, list, px, svg,
+    AnyElement, App, Context, Entity, EventEmitter, Focusable as _, FontWeight, Hsla,
+    ListAlignment, ListOffset, ListState, Pixels, Render, SharedString, SpringConfig,
+    StyleRefinement, Window, div, list, px, svg,
 };
 use i18n::t;
 use music::features::AccountPages;
@@ -1103,25 +1103,7 @@ impl CommentList {
                     .into_any_element(),
                 )
             }
-            false => shown.map(|shown| {
-                div()
-                    .id(SharedString::from(format!("comment-likes-{key}")))
-                    .role(Role::Label)
-                    .aria_label(t!("comments-likes", count = likes))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_1()
-                    .font_features(tabular())
-                    .child(
-                        svg()
-                            .path(icons::path(heart))
-                            .size(theme.text(Text::Small))
-                            .text_color(theme.muted_foreground),
-                    )
-                    .child(shown)
-                    .into_any_element()
-            }),
+            false => like_count(comment, cx),
         };
 
         div()
@@ -1135,7 +1117,7 @@ impl CommentList {
             .children(reply)
             .children(delete)
             .child(div().flex_1())
-            .children(hearted(comment, cx))
+            .children(hearted(comment, theme.sidebar, cx))
             .children(like)
     }
 
@@ -1253,9 +1235,41 @@ impl CommentList {
     }
 }
 
+/// How many listeners liked the comment, as a heart and the count beside it, for where the
+/// comment cannot be liked. `None` while nobody liked it.
+pub(crate) fn like_count(comment: &Comment, cx: &App) -> Option<AnyElement> {
+    let theme = cx.theme();
+    let likes = comment.likes.filter(|likes| *likes > 0)?;
+    let heart = match comment.liked {
+        true => "icons/heart-filled.svg",
+        false => "icons/heart.svg",
+    };
+    Some(
+        div()
+            .id(SharedString::from(format!("comment-likes-{}", comment.id)))
+            .role(Role::Label)
+            .aria_label(t!("comments-likes", count = likes))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .font_features(tabular())
+            .child(
+                svg()
+                    .path(icons::path(heart))
+                    .size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(short(likes))
+            .into_any_element(),
+    )
+}
+
 /// The face of the track's artist with a heart on it, when they liked the comment, named on
-/// hover the way the provider's own player shows it.
-fn hearted(comment: &Comment, cx: &App) -> Option<impl IntoElement> {
+/// hover the way the provider's own player shows it. `ground` is the colour the comment stands
+/// on, which the heart is cut out of the face with.
+pub(crate) fn hearted(comment: &Comment, ground: Hsla, cx: &App) -> Option<impl IntoElement> {
     let artist = comment.artist_liked.as_ref()?;
     let theme = cx.theme();
     let name = t!("comments-liked-by", name = artist.name.as_str());
@@ -1285,7 +1299,7 @@ fn hearted(comment: &Comment, cx: &App) -> Option<impl IntoElement> {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(theme.sidebar)
+                    .bg(ground)
                     .group_hover(ROW, |style| style.bg(theme.secondary_hover))
                     .child(
                         svg()

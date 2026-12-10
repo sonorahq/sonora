@@ -13,10 +13,11 @@ use router::Link as _;
 use state::{Shelf, SongDetail, Sonora};
 use ui::{ActiveTheme as _, Button, SMALL_INSET, Text, clock, tabular};
 
-use crate::chrome::comments::{age, inline};
+use crate::chrome::comments::{age, hearted, inline, like_count};
 use crate::chrome::jam;
 use crate::shared::cells;
 use crate::shared::shelves::PagedHead;
+use crate::shared::text::short;
 
 /// How many lines of a comment show on the page. The panel shows all of it.
 const LINES: usize = 3;
@@ -25,11 +26,13 @@ type OnOpen = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type OnMoment = Rc<dyn Fn(Duration, &mut App)>;
 
 /// The first comments on a song: who wrote each, at which moment of the song and how long ago,
-/// and what it says. The button under them opens the panel with all of them, where they are
-/// answered and liked.
+/// how many liked it and whether the song's artist did, and what it says. The button under them
+/// opens the panel with all of them, where they are answered and liked.
 #[derive(IntoElement)]
 pub(crate) struct CommentsPreview {
     comments: Vec<Comment>,
+    /// How many comments the song has in all, once its provider counted them.
+    total: Option<u64>,
     shelf: Shelf,
     on_open: Option<OnOpen>,
     on_moment: Option<OnMoment>,
@@ -44,10 +47,17 @@ impl CommentsPreview {
         }
         Some(Self {
             comments: comments.to_vec(),
+            total: None,
             shelf: Shelf::of_track(detail.id()?),
             on_open: None,
             on_moment: None,
         })
+    }
+
+    /// Says after the title how many comments the song has in all, `total`.
+    pub(crate) fn total(mut self, total: Option<u64>) -> Self {
+        self.total = total;
+        self
     }
 
     /// Offers the button that shows every comment, which `on_open` does.
@@ -86,10 +96,17 @@ impl RenderOnce for CommentsPreview {
             .id("song-comments")
             .role(Role::Group)
             .aria_label(t!("comments-title"))
+            .when_some(self.total, |this, total| {
+                this.aria_description(t!("comments-count", count = total))
+            })
             .flex()
             .flex_col()
             .min_w_0()
-            .child(PagedHead::new("song-comments", t!("comments-title")).pb_3())
+            .child(
+                PagedHead::new("song-comments", t!("comments-title"))
+                    .count(self.total.map(short))
+                    .pb_3(),
+            )
             .child(
                 div()
                     .id("song-comments-list")
@@ -208,7 +225,9 @@ fn row(
                         .text_color(theme.muted_foreground)
                         .child(author.text_color(theme.foreground))
                         .children(moment)
-                        .child(div().flex_none().child(age(comment.posted))),
+                        .child(div().flex_none().child(age(comment.posted)))
+                        .children(like_count(comment, cx))
+                        .children(hearted(comment, theme.background, cx)),
                 )
                 .child(
                     div()
