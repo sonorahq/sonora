@@ -28,6 +28,9 @@ use music::{
 use storage::{Cache, Database};
 
 pub use lyrics::LocalLyrics;
+/// Starts the engine that plays files and radio stations, which needs no sign-in, for a
+/// caller with no provider session to ask one from.
+pub use playback::factory;
 
 pub struct LocalProvider {
     cache_dir: PathBuf,
