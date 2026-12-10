@@ -66,6 +66,9 @@ const GRIP: Pixels = px(9.);
 /// from behind the head is already drawn rather than popping in as the head lifts.
 const OVERSCAN: usize = 2;
 const OVERSCAN_ABOVE: usize = 1;
+/// How many rows that left the screen keep their view, so a row scrolled back draws from the
+/// layout gpui kept for its view instead of laying itself out anew.
+const KEPT_ROWS: usize = 64;
 /// How tall a skeleton bar stands against a single-line row.
 const SKELETON_BAR: f32 = 0.3;
 /// How much of its text line a skeleton bar fills when the cell stacks two lines.
@@ -1178,7 +1181,8 @@ pub struct TableState<S: TableSource> {
     column_menu: Option<Point<Pixels>>,
     /// The gap a dragged row would land in, counted in displayed rows.
     drop_gap: Option<usize>,
-    /// The row views drawn since the last sweep, by source row, with the turn each was drawn on.
+    /// The row views drawn lately, by source row, with the turn each was last drawn on. Rows
+    /// off screen stay until more than [`KEPT_ROWS`] of them gather.
     drawn_rows: HashMap<usize, (Entity<TableRow<S>>, u64)>,
     /// Counts the renders, so a row view knows whether the table drew it since the last one.
     turn: u64,
@@ -2350,12 +2354,20 @@ impl<S: TableSource> TableState<S> {
                     .h(row_height);
                 let (view, changed) = match self.drawn_rows.get_mut(&row) {
                     Some((view, drawn)) if *drawn != turn => {
+                        // A row back on screen kept nothing but its view, so it renders as a
+                        // new one does, with its light off.
+                        let back = *drawn + 1 != turn;
                         *drawn = turn;
                         let changed = view.read(cx).look != look;
-                        if changed {
-                            view.update(cx, |view, _| view.look = look);
+                        if changed || back {
+                            view.update(cx, |view, cx| {
+                                view.look = look;
+                                if back {
+                                    view.glow = cx.new(|_| Glow::default());
+                                }
+                            });
                         }
-                        (view.clone(), changed)
+                        (view.clone(), changed && !back)
                     }
                     _ => {
                         let view = cx.new(|cx| TableRow {
@@ -2388,13 +2400,31 @@ impl<S: TableSource> TableState<S> {
             )
             .map(IntoElement::into_any_element),
         );
-        self.drawn_rows.retain(|_, (_, drawn)| *drawn == turn);
+        self.sweep_rows(turn);
         self.turn += 1;
         if fading {
             let pulse = self.pulse.clone();
             window.on_next_frame(move |_, cx| pulse.update(cx, |_, cx| cx.notify()));
         }
         rows
+    }
+
+    /// Drops the views of the rows that left the screen longest ago once more than
+    /// [`KEPT_ROWS`] of them gathered, keeping the latest half of that many.
+    fn sweep_rows(&mut self, turn: u64) {
+        let mut gone: Vec<u64> = self
+            .drawn_rows
+            .values()
+            .map(|(_, drawn)| *drawn)
+            .filter(|drawn| *drawn != turn)
+            .collect();
+        if gone.len() <= KEPT_ROWS {
+            return;
+        }
+        let dropped = gone.len() - KEPT_ROWS / 2;
+        let (_, &mut newest_dropped, _) = gone.select_nth_unstable(dropped - 1);
+        self.drawn_rows
+            .retain(|_, (_, drawn)| *drawn == turn || *drawn > newest_dropped);
     }
 
     /// What the row `view` stands on at `place`: its fill, the light the pointer leaves on it,
