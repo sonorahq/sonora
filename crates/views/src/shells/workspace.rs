@@ -619,10 +619,13 @@ impl Render for Workspace {
                         (None, true) => bar.absolute().left_0().right_0().bottom_0(),
                         (None, false) => bar,
                     })
+                    // The bar draws alone as its clocks tick. The workspace reads nothing of its
+                    // state but whether the pointer holds the island, which the bar announces.
                     .child(
                         self.player_bar
                             .clone()
-                            .cached(StyleRefinement::default().w_full().h(bar_height)),
+                            .cached(StyleRefinement::default().w_full().h(bar_height))
+                            .island(),
                     ),
             )
             // Deferred so the cards sit above the sidebars' resize grips. The root draws the
