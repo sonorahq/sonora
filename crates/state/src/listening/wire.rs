@@ -11,22 +11,23 @@ use serde::{Deserialize, Serialize};
 pub(crate) const VERSION: u32 = 1;
 
 /// What a Session may ask of every app in it: a rule all of them have to follow for the session
-/// to work at all, rather than something one app can simply go without. The names are what
+/// to work at all, rather than something one app can simply go without. It is the app's own
+/// doing, not the provider's, so it is nothing like [`music::features`]. The names are what
 /// travels on the wire, and the server matches them without reading them, so a new one needs no
 /// server of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Feature {
+pub enum Capability {
     /// The app finds a song shared from another service on the one signed in here, so the
     /// members of a session need not listen on the same service.
     CrossProvider,
 }
 
-impl Feature {
+impl Capability {
     /// Everything this app can do, as the server is told.
     pub(crate) fn supported() -> Vec<String> {
         [Self::CrossProvider]
             .iter()
-            .map(|feature| feature.as_str().to_owned())
+            .map(|capability| capability.as_str().to_owned())
             .collect()
     }
 
@@ -37,13 +38,13 @@ impl Feature {
         }
     }
 
-    /// The feature `name` spells, or `None` for one this app knows nothing of. The server only
-    /// admits an app that listed everything the session asks, so a session this app is in never
-    /// asks for one.
+    /// The capability `name` spells, or `None` for one this app knows nothing of. The server
+    /// only admits an app that listed everything the session asks, so a session this app is in
+    /// never asks for one.
     pub(crate) fn read(name: &str) -> Option<Self> {
         [Self::CrossProvider]
             .into_iter()
-            .find(|feature| feature.as_str() == name)
+            .find(|capability| capability.as_str() == name)
     }
 }
 
@@ -159,17 +160,18 @@ pub struct Member {
     /// The slug of the provider they listen on, when their app and the server said.
     #[serde(default)]
     pub provider: Option<String>,
-    /// What their app can do, which an older app or server leaves out.
+    /// What their app can do, which an older app or server leaves out. The names are read by
+    /// [`Capability`], the one thing that knows what they mean.
     #[serde(default)]
     features: Vec<String>,
 }
 
 impl Member {
-    /// Whether their app can do `feature`.
-    pub(crate) fn can(&self, feature: Feature) -> bool {
+    /// Whether their app can do `capability`.
+    pub(crate) fn can(&self, capability: Capability) -> bool {
         self.features
             .iter()
-            .any(|listed| Feature::read(listed) == Some(feature))
+            .any(|listed| Capability::read(listed) == Some(capability))
     }
 }
 

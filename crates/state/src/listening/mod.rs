@@ -17,7 +17,7 @@ use music::features::IsrcLookup;
 use music::{Track, TrackId, TrackMeta};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-pub use wire::{Feature, Member};
+pub use wire::{Capability, Member};
 
 use crate::{
     AppSettings, Io, Outcome, Playback, Queue, Session, SessionEvent, SessionState, Toasts,
@@ -63,8 +63,8 @@ pub struct Room {
     pub provider: String,
     pub members: Vec<Member>,
     /// What the session asks of every member by now. A member joining on another provider adds
-    /// [`Feature::CrossProvider`] to it, and nothing ever takes one away.
-    needs: Vec<Feature>,
+    /// [`Capability::CrossProvider`] to it, and nothing ever takes one away.
+    needs: Vec<Capability>,
     /// The id the server knows this app by.
     you: String,
 }
@@ -73,7 +73,7 @@ impl Room {
     /// Whether the session's members each play from their own provider, finding the others'
     /// songs on it. Otherwise every member plays from `provider` for now.
     pub fn cross_provider(&self) -> bool {
-        self.needs.contains(&Feature::CrossProvider)
+        self.needs.contains(&Capability::CrossProvider)
     }
 
     /// Whether someone listening on another service could join as they are. They could once
@@ -82,7 +82,7 @@ impl Room {
     pub fn takes_any_provider(&self) -> bool {
         self.members
             .iter()
-            .all(|member| member.can(Feature::CrossProvider))
+            .all(|member| member.can(Capability::CrossProvider))
     }
 
     /// Whether this app hosts the session, so leaving it ends it for everyone.
@@ -317,7 +317,7 @@ impl Listening {
                 name,
                 image,
                 provider: provider.to_owned(),
-                features: Feature::supported(),
+                features: Capability::supported(),
             },
             cx,
         );
@@ -449,7 +449,7 @@ impl Listening {
             image,
             providers,
             provider,
-            features: Feature::supported(),
+            features: Capability::supported(),
         }
     }
 
@@ -1867,13 +1867,13 @@ impl Listening {
 }
 
 /// Whether a track means anything to the other members, which a file on this disk does not.
-/// The features of `needs` this app knows. The server only lets this app into a session whose
-/// needs it listed, so a name left out here is one the server passed on from a client newer
-/// than this one, and no rule of this session.
-fn asked_for(needs: &[String]) -> Vec<Feature> {
+/// The capabilities of `needs` this app knows. The server only lets this app into a session
+/// whose needs it listed, so a name left out here is one the server passed on from a client
+/// newer than this one, and no rule of this session.
+fn asked_for(needs: &[String]) -> Vec<Capability> {
     needs
         .iter()
-        .filter_map(|name| match Feature::read(name) {
+        .filter_map(|name| match Capability::read(name) {
             Some(feature) => Some(feature),
             None => {
                 log::warn!(
