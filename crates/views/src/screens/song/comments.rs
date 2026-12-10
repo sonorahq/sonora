@@ -5,13 +5,13 @@ use std::time::Duration;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, FontWeight, SharedString, Window, div};
+use gpui::{AnyElement, App, ClickEvent, FontWeight, Pixels, SharedString, Window, div, relative};
 use i18n::t;
 use music::Comment;
 use music::features::AccountPages;
 use router::Link as _;
 use state::{Shelf, SongDetail, Sonora};
-use ui::{ActiveTheme as _, Button, SMALL_INSET, Text, clock, tabular};
+use ui::{ActiveTheme as _, Button, SMALL_INSET, Skeleton, Text, clock, tabular};
 
 use crate::chrome::comments::{age, hearted, inline, like_count};
 use crate::chrome::jam;
@@ -21,6 +21,13 @@ use crate::shared::text::short;
 
 /// How many lines of a comment show on the page. The panel shows all of it.
 const LINES: usize = 3;
+/// How many comments stand in as skeletons while the first ones are read, and how much of the
+/// column the name and the words of each take.
+const PENDING: usize = 3;
+const PENDING_NAME: f32 = 0.25;
+const PENDING_WORDS: [f32; PENDING] = [0.6, 0.45, 0.7];
+/// How much of its line a skeleton of text fills, as the letters of a line do.
+const INK: f32 = 0.6;
 
 type OnOpen = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type OnMoment = Rc<dyn Fn(Duration, &mut App)>;
@@ -30,6 +37,8 @@ type OnMoment = Rc<dyn Fn(Duration, &mut App)>;
 /// opens the panel with all of them, where they are answered and liked.
 #[derive(IntoElement)]
 pub(crate) struct CommentsPreview {
+    /// The comments, none of them while they are still being read and skeletons hold their
+    /// place.
     comments: Vec<Comment>,
     /// How many comments the song has in all, once its provider counted them.
     total: Option<u64>,
@@ -39,10 +48,11 @@ pub(crate) struct CommentsPreview {
 }
 
 impl CommentsPreview {
-    /// The comments of the song `detail` has open, or `None` while nobody left one.
+    /// The comments of the song `detail` has open, their skeletons while they are still being
+    /// read, or `None` once it is known that nobody left one.
     pub(crate) fn of(detail: &SongDetail) -> Option<Self> {
         let comments = detail.comments();
-        if comments.is_empty() {
+        if comments.is_empty() && !detail.comments_loading() {
             return None;
         }
         Some(Self {
@@ -77,7 +87,7 @@ impl CommentsPreview {
 }
 
 impl RenderOnce for CommentsPreview {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pages = Sonora::global(cx)
             .session
             .read(cx)
@@ -85,12 +95,22 @@ impl RenderOnce for CommentsPreview {
             .has::<AccountPages>()
             .then_some(self.shelf);
         let count = self.comments.len();
-        let rows: Vec<AnyElement> = self
-            .comments
-            .iter()
-            .enumerate()
-            .map(|(index, comment)| row(comment, (index, count), pages, self.on_moment.clone(), cx))
-            .collect();
+        let pending = self.comments.is_empty();
+        let small = cx.theme().metrics.control_small;
+        let rows: Vec<AnyElement> = match pending {
+            true => PENDING_WORDS
+                .into_iter()
+                .map(|words| pending_row(words, window, cx))
+                .collect(),
+            false => self
+                .comments
+                .iter()
+                .enumerate()
+                .map(|(index, comment)| {
+                    row(comment, (index, count), pages, self.on_moment.clone(), cx)
+                })
+                .collect(),
+        };
 
         div()
             .id("song-comments")
@@ -117,21 +137,62 @@ impl RenderOnce for CommentsPreview {
                     .children(rows),
             )
             .when_some(self.on_open, |this, on_open| {
-                this.child(
-                    div().flex().pt_3().child(
-                        Button::new("song-comments-all")
-                            .label(t!("common-show-all"))
-                            .trailing("icons/chevron-right.svg")
-                            .small()
-                            .ghost()
-                            // the label lines up with the comments above rather than the
-                            // button's edge
-                            .ml(-SMALL_INSET)
-                            .on_click(on_open),
-                    ),
-                )
+                // while the comments are read the button's room stands empty, so what follows
+                // keeps its place once it comes
+                let button = match pending {
+                    true => div().h(small).into_any_element(),
+                    false => Button::new("song-comments-all")
+                        .label(t!("common-show-all"))
+                        .trailing("icons/chevron-right.svg")
+                        .small()
+                        .ghost()
+                        // the label lines up with the comments above rather than the
+                        // button's edge
+                        .ml(-SMALL_INSET)
+                        .on_click(on_open)
+                        .into_any_element(),
+                };
+                this.child(div().flex().pt_3().child(button))
             })
     }
+}
+
+/// The skeleton of one comment while the first ones are read: a face, a name and one line of
+/// words filling `words` of the column, each as tall as the line it stands in for.
+fn pending_row(words: f32, window: &Window, cx: &App) -> AnyElement {
+    let theme = *cx.theme();
+    let line = |size: Pixels, share: f32| {
+        let tall = window
+            .text_style()
+            .line_height
+            .to_pixels(size.into(), window.rem_size());
+        div()
+            .flex()
+            .items_center()
+            .h(window.pixel_snap(tall))
+            .child(Skeleton::new().h(size * INK).w(relative(share)))
+    };
+    div()
+        .flex()
+        .gap_3()
+        .min_w_0()
+        .child(
+            Skeleton::new()
+                .circle()
+                .flex_none()
+                .size(theme.metrics.control_small),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(line(theme.text(Text::Small), PENDING_NAME))
+                .child(line(theme.text(Text::Body), words)),
+        )
+        .into_any_element()
 }
 
 /// One comment: the face and name of whoever wrote it, which open their page on the provider of

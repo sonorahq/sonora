@@ -983,7 +983,10 @@ impl Render for SongView {
                         .flatten()
                         .collect();
                         let fine_print = self.fine_print(&track, chips, cx);
-                        let waveform = detail.waveform().map(|_| self.waveform.clone());
+                        // while the waveform is read its bars stand at rest, so nothing
+                        // under it moves as it arrives
+                        let waveform = (detail.waveform().is_some() || detail.waveform_loading())
+                            .then(|| self.waveform.clone());
                         let (actions, likers) = self.actions(&track, panel, window, cx);
                         // the line of who liked the song keeps close to the waveform, as part
                         // of what its listeners made of it

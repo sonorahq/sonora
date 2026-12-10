@@ -195,10 +195,22 @@ impl SongDetail {
         &self.comments
     }
 
+    /// Whether the first comments on the open song are still being read, which only happens
+    /// where its provider keeps comments.
+    pub fn comments_loading(&self) -> bool {
+        self.comments_task.is_some()
+    }
+
     /// How loud the open song is at evenly spaced moments from its start to its end, each from
     /// 0 to 1, where its provider draws a waveform.
     pub fn waveform(&self) -> Option<&Rc<Vec<f32>>> {
         self.waveform.as_ref()
+    }
+
+    /// Whether the open song's waveform is still being read, which only happens where its
+    /// provider draws one.
+    pub fn waveform_loading(&self) -> bool {
+        self.waveform_task.is_some()
     }
 
     /// The comments pinned along the open song's waveform, in the song's order.

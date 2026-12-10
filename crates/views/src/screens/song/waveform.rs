@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use gpui::accesskit::{Action, ActionData, Role};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Empty, Entity, FontWeight, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, Render, SharedString, Task, Window, canvas, div, fill, point,
-    px, rems, size,
+    AnyElement, App, Bounds, Context, DragMoveEvent, Empty, Entity, FontWeight, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SharedString, Task,
+    Window, canvas, div, fill, point, px, rems, size,
 };
 use i18n::t;
 use music::{Comment, Track};
@@ -60,6 +60,10 @@ const WAKE: f32 = 0.7;
 /// starts than the first.
 const RISE: Duration = Duration::from_millis(450);
 const STAGGER: Duration = Duration::from_millis(400);
+/// How tall the bars stand while the waveform is still being read, as a share of the loudest,
+/// and how strongly they show next to bars at rest. The real bars grow out of them.
+const WAITING: f32 = 0.3;
+const WAITING_INK: f32 = 0.5;
 /// How long a comment stays up once playback has passed it, and how long it keeps its place
 /// before a later one may take it.
 const LINGER: Duration = Duration::from_secs(5);
@@ -94,6 +98,12 @@ pub(crate) struct Waveform {
     /// The levels whose bars have risen, and when they started to. Holding them tells the
     /// same song loaded again from the one that never left the page.
     risen: Option<(Rc<Vec<f32>>, Instant)>,
+    /// Whether the bars stood waiting for the waveform that is drawn or to come, so they grow
+    /// out of where they waited rather than from nothing.
+    waited: bool,
+    /// How far along the song a drag over the bars has the fill, from 0 to 1, until it lets
+    /// go and the song plays from there.
+    held: Option<f32>,
     /// The comment that is up, and the one going away with the moment it started to.
     pop: Option<Comment>,
     leaving: Option<(Comment, Instant)>,
@@ -142,6 +152,8 @@ impl Waveform {
             shown: None,
             glide: None,
             risen: None,
+            waited: false,
+            held: None,
             pop: None,
             leaving: None,
             hovered: None,
@@ -281,7 +293,7 @@ impl Waveform {
             .is_none_or(|(risen, _)| !Rc::ptr_eq(risen, levels))
         {
             self.risen = Some((levels.clone(), Instant::now()));
-            (self.over, self.shown, self.glide) = (None, None, None);
+            (self.over, self.shown, self.glide, self.held) = (None, None, None, None);
             (self.pop, self.leaving, self.hovered) = (None, None, None);
         }
         let elapsed = self.risen.as_ref()?.1.elapsed();
@@ -336,6 +348,24 @@ impl Waveform {
             pops.push(place(comment).into_any_element());
         }
         pops
+    }
+
+    /// Takes the fill to `position`, where a press or a drag over the bars has the pointer.
+    fn hold(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let share = self.share(position);
+        if self.held != Some(share) {
+            (self.held, self.over) = (Some(share), Some(share));
+            cx.notify();
+        }
+    }
+
+    /// Plays the open song from where a press or a drag held the fill, once it lets go.
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        let Some(share) = self.held.take() else {
+            return;
+        };
+        self.play(share, cx);
+        cx.notify();
     }
 
     /// Plays the open song from `share` of its length.
@@ -420,7 +450,11 @@ impl Render for Waveform {
         let detail = self.detail.read(cx);
         let (Some(levels), Some(track)) = (detail.waveform().cloned(), detail.track().cloned())
         else {
-            return Empty.into_any_element();
+            self.waited = detail.waveform_loading();
+            return match self.waited {
+                true => waiting(theme.text(Text::Small) * FACE, cx),
+                false => Empty.into_any_element(),
+            };
         };
         let pinned = detail.pinned().clone();
         let played = self.played(cx);
@@ -431,7 +465,15 @@ impl Render for Waveform {
         let face = theme.text(Text::Small) * FACE;
         let rising = self.rising(&levels, window, cx);
         let over = self.over;
-        let shown = self.fill(played, bars(width), window, cx);
+        let waited = self.waited;
+        // a drag holds the fill under the pointer, and playback takes it back from there
+        let shown = match self.held {
+            Some(held) => {
+                (self.shown, self.glide) = (Some(held), None);
+                Some(held)
+            }
+            None => self.fill(played, bars(width), window, cx),
+        };
         let faces = self.faces(&pinned, &track, width, face, cx);
         let pops = self.pops(&pinned, &track, width, face, window, cx);
 
@@ -454,11 +496,18 @@ impl Render for Waveform {
                 for bar in 0..count {
                     let share = (bar as f32 + 0.5) / count as f32;
                     let grown = rising.map_or(1., |elapsed| risen(share, elapsed));
-                    let level = (spread(level(&levels, bar, count), range) * grown).max(FLOOR);
+                    let level = spread(level(&levels, bar, count), range);
+                    // bars that waited for the waveform grow from where they stood, and the
+                    // others from nothing
+                    let (from, ink) = match waited {
+                        true => (WAITING, WAITING_INK + (1. - WAITING_INK) * grown),
+                        false => (0., 1.),
+                    };
+                    let level = (from + (level - from) * grown).max(FLOOR);
                     let height = painted.size.height * level;
                     let base = match over {
                         Some(over) if share <= over => passed,
-                        _ => rest,
+                        _ => rest.opacity(ink),
                     };
                     let color = match head.map(|head| (lit(bar, head), glow(bar, head))) {
                         Some((lit, glow)) if lit >= 1. => filled.opacity(glow),
@@ -519,11 +568,27 @@ impl Render for Waveform {
                             cx.notify();
                         }
                     }))
+                    // a press takes the fill, a drag carries it along and letting go plays the
+                    // song from there, as the player's own seek bar does
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            this.play(this.share(event.position), cx);
+                            this.hold(event.position, cx);
                         }),
+                    )
+                    .on_drag(Grab, |grab, _, _, cx| cx.new(|_| grab.clone()))
+                    .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Grab>, _, cx| {
+                        if this.held.is_some() {
+                            this.hold(event.event.position, cx);
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| this.let_go(cx)),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| this.let_go(cx)),
                     )
                     .child(drawn),
             )
@@ -539,6 +604,47 @@ impl Render for Waveform {
             })
             .into_any_element()
     }
+}
+
+/// What a drag over the bars carries: nothing to see, only the hold on the fill.
+#[derive(Clone)]
+struct Grab;
+
+impl Render for Grab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+/// The waveform while it is still being read: an even band of faint bars where the real ones
+/// grow from once they arrive, over the room of the row of faces `face` tall. The page under
+/// it keeps its place when the waveform comes in.
+fn waiting(face: Pixels, cx: &App) -> AnyElement {
+    let ink = cx.theme().foreground.opacity(REST).opacity(WAITING_INK);
+    let band = canvas(
+        |_, _, _| {},
+        move |painted, _, window, _| {
+            let left = ui::snapped(painted.left(), window);
+            let height = painted.size.height * WAITING;
+            for bar in 0..bars(painted.size.width) {
+                let origin = point(
+                    left + (BAR + GAP) * bar as f32,
+                    painted.top() + (painted.size.height - height) / 2.,
+                );
+                window.paint_quad(
+                    fill(Bounds::new(origin, size(BAR, height)), ink).corner_radii(BAR / 2.),
+                );
+            }
+        },
+    )
+    .size_full();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().w_full().h(rems(HEIGHT)).child(band))
+        .child(div().h(face))
+        .into_any_element()
 }
 
 /// A comment up beside its face on the row under the bars: the face, who wrote it and the
