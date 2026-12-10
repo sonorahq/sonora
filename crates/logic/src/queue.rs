@@ -88,10 +88,10 @@ pub struct Stub {
     /// The recording's ISRC, which scrobblers use to match the track after a restart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isrc: Option<String>,
-    /// The occurrence the queue knew the track as, so a song that shuffle lined up again after
-    /// it played is still one song of the collection after a restart. Older saves have none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub uid: Option<String>,
+    /// Whether this upcoming song is one that already played and shuffle lined up again, so a
+    /// restart counts it once in the collection.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replay: bool,
 }
 
 impl<O> Default for Resume<O> {
@@ -251,7 +251,7 @@ fn stub(track: &Track) -> Option<Stub> {
         released: track.release_date,
         ai: track.meta.ai,
         isrc: track.meta.isrc.clone(),
-        uid: None,
+        replay: false,
     })
 }
 
@@ -291,7 +291,6 @@ fn record<'a, O: Clone + PartialEq + 'a>(
         let mut stub = stub(&entry.track)?;
         stub.kind = entry.kind;
         stub.recommended = entry.recommended;
-        stub.uid = Some(entry.uid.clone());
         stub.from = entry.origin.as_ref().map(|origin| {
             match origins.iter().position(|known| known == origin) {
                 Some(index) => index,
@@ -303,16 +302,23 @@ fn record<'a, O: Clone + PartialEq + 'a>(
         });
         Some(stub)
     };
-    let past = past[past.len().saturating_sub(KEPT_PAST)..]
+    let past = &past[past.len().saturating_sub(KEPT_PAST)..];
+    let heard: HashSet<&str> = past
         .iter()
-        .filter_map(&mut save)
+        .chain(current)
+        .map(|entry| entry.uid.as_str())
         .collect();
-    let current = current.and_then(&mut save);
     let upcoming = upcoming
         .filter(|entry| entry.kind != QueueKind::Suggested)
         .take(KEPT_UPCOMING)
-        .filter_map(save)
+        .filter_map(|entry| {
+            let mut stub = save(entry)?;
+            stub.replay = heard.contains(entry.uid.as_str());
+            Some(stub)
+        })
         .collect();
+    let past = past.iter().filter_map(&mut save).collect();
+    let current = current.and_then(&mut save);
     Resume {
         provider: provider.to_owned(),
         position: 0.,
@@ -465,14 +471,11 @@ fn tagged<O: Clone>(
         .map(move |track| Entry::new(track, origin.clone(), kind))
 }
 
-/// The collection order a play order keeps for reset and unshuffle. Each occurrence counts once,
-/// since shuffle lines a song that already played up again under the same uid.
+/// The collection order a play order keeps for reset and unshuffle.
 fn source_of<O>(entries: impl IntoIterator<Item = Entry<O>>) -> Vec<Entry<O>> {
-    let mut seen = HashSet::new();
     entries
         .into_iter()
         .filter(|entry| entry.kind == QueueKind::Context && !entry.recommended)
-        .filter(|entry| seen.insert(entry.uid.clone()))
         .collect()
 }
 
@@ -605,16 +608,16 @@ impl<O: Clone + PartialEq> Order<O> {
     /// which goes to every track except the ones queued by hand.
     pub fn revive(&mut self, resume: Resume<O>) -> Option<Track> {
         let origins = resume.origins;
-        let entry = |mut stub: Stub| {
+        let entry = |stub: Stub| {
             let kind = stub.kind;
             let recommended = stub.recommended;
             let origin = stub.from.and_then(|index| origins.get(index).cloned());
-            let uid = stub.uid.take().unwrap_or_else(queue_uid);
             Entry {
                 recommended,
-                ..Entry::with_uid(uid, hydrate(stub), origin, kind)
+                ..Entry::new(hydrate(stub), origin, kind)
             }
         };
+        let replays: Vec<bool> = resume.upcoming.iter().map(|stub| stub.replay).collect();
         self.past = resume.past.into_iter().map(entry).collect();
         self.current = resume.current.map(entry);
         self.upcoming = resume.upcoming.into_iter().map(entry).collect();
@@ -630,11 +633,17 @@ impl<O: Clone + PartialEq> Order<O> {
                 .filter(|entry| entry.kind == QueueKind::Context)
                 .for_each(|entry| entry.origin = Some(origin.clone()));
         }
+        let fresh = self
+            .upcoming
+            .iter()
+            .zip(&replays)
+            .filter(|(_, replay)| !**replay)
+            .map(|(entry, _)| entry);
         self.source = source_of(
             self.past
                 .iter()
                 .chain(self.current.as_ref())
-                .chain(self.upcoming.iter())
+                .chain(fresh)
                 .cloned(),
         );
         self.changed();
@@ -1530,8 +1539,8 @@ mod tests {
     use music::{ArtistRef, ItemId, Track, TrackId};
 
     use super::{
-        Entry, Order, gap_target, hydrate, in_order, local, move_item, record, restore, scramble,
-        select_past, select_upcoming, sift, stub, trim,
+        Entry, Order, QueuePosition, gap_target, hydrate, in_order, local, move_item, record,
+        restore, scramble, select_past, select_upcoming, sift, stub, trim,
     };
 
     fn track(id: &str) -> Track {
@@ -2016,6 +2025,23 @@ mod tests {
         order.reset();
 
         assert_eq!(held(&order), ["0", "1", "2", "3", "4", "5"]);
+    }
+
+    #[test]
+    fn a_restart_keeps_a_lined_up_again_song_apart_from_its_played_copy() {
+        let saved = reshuffled_midway()
+            .record("local")
+            .expect("the queue holds songs");
+        let mut order = Order::new(true);
+
+        order.revive(saved);
+
+        let again = order
+            .upcoming()
+            .position(|track| track.name == "0")
+            .expect("shuffle lined the played song up again");
+        let uid = order.uid(QueuePosition::Upcoming(again)).unwrap();
+        assert_eq!(order.position(uid), Some(QueuePosition::Upcoming(again)));
     }
 
     #[test]
