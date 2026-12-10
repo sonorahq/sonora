@@ -9,6 +9,7 @@ login-browser-confirmed = Oturum açıldı. Sonora'ya dönebilirsin.
 login-signed-in = { $name } olarak oturum açıldı
 login-failed-title = Oturum açılamadı
 login-window-title = { $provider } oturumu aç
+challenge-window-title = { $provider } servisine robot olmadığını göster
 login-problem-region = Spotify, bulunduğun ülkeden oturum açılmasına izin vermiyor. Kendi ülkenden oturum aç ya da Spotify hesabındaki ülkeyi değiştir.
 login-problem-credentials = Bu servis için kayıtlı oturumun artık geçerli değil. Sürdürmek için yeniden oturum aç.
 login-problem-password = Sunucu bu kullanıcı adını ve parolayı kabul etmedi. Bilgilerini denetleyip yeniden dene.
@@ -45,6 +46,7 @@ login-usage-consent = Sonora'yı kaç kişinin kullandığını tahmin etmemize 
 login-device-code = Bu kodu { $url } adresinde gir
 login-server-title = Subsonic sunucuna bağlan
 login-server-detail = Navidrome, Gonic ya da herhangi bir OpenSubsonic sunucusu.
+login-subsonic-hint = Navidrome, Gonic ve diğer tüm OpenSubsonic sunucuları için.
 login-server-hint = https://muzik.ornek.com
 login-jellyfin-title = Jellyfin'e bağlan
 login-jellyfin-detail = Jellyfin hesabınla oturum aç.
@@ -71,6 +73,10 @@ login-offline-use = Çevrimdışı sürdür
 
 # album and playlist pages
 
+# playlist folder page
+folder-empty = Bu klasör boş
+folder-missing = Bu klasör artık kitaplığında değil
+
 # artist page
 artist-eyebrow = Sanatçı
 artist-monthly-listeners =
@@ -89,12 +95,49 @@ artist-favorite-songs-count = { $count ->
    *[other] Favorilerinde { $count } şarkı
 }
 artist-releases = Yayınlar
+release-countdown-heading = Yayına kalan süre
+release-countdown-left =
+    Çıkmasına { $days ->
+        [one] { $days } gün
+       *[other] { $days } gün
+    }, { $hours ->
+        [one] { $hours } saat
+       *[other] { $hours } saat
+    }, { $minutes ->
+        [one] { $minutes } dakika
+       *[other] { $minutes } dakika
+    } ve { $seconds ->
+        [one] { $seconds } saniye
+       *[other] { $seconds } saniye
+    } kaldı
+release-countdown-days = { $count ->
+        [one] Gün
+       *[other] Gün
+    }
+release-countdown-hours = { $count ->
+        [one] Saat
+       *[other] Saat
+    }
+release-countdown-minutes = { $count ->
+        [one] Dakika
+       *[other] Dakika
+    }
+release-countdown-seconds = { $count ->
+        [one] Saniye
+       *[other] Saniye
+    }
 artist-filter-all = Tümü
 artist-filter-singles = Tekliler
 artist-filter-eps = EP'ler
+artist-playlists = Çalma listeleri
 artist-appears-on = Yer aldığı yayınlar
 album-also-like = Bunları da sevebilirsin
+album-more-by = { $artist } sanatçısından daha fazlası
+album-similar-artists = Benzer sanatçılar
 album-label = ℗ { $label }
+album-disc = Disk { $number }
+album-disc-work = Disk { $number } · { $work }
+album-other-tracks = Diğer parçalar
 
 # user profile page
 user-eyebrow = Profil
@@ -123,6 +166,7 @@ home-collection-albums = Koleksiyonundaki albümler
 # powerbar (quick search)
 powerbar-title = Hızlı arama
 powerbar-open = Aç
+powerbar-queue = Sıra
 powerbar-song = Şarkıya git
 
 # search page
@@ -133,11 +177,13 @@ search-open-link = Bağlantıyı Sonora'da aç
 search-recent = Son aramalar
 search-forget = Geçmişten kaldır
 genre-empty = Burada henüz gösterilecek bir şey yok
+genre-featured = Öne çıkanlar
 search-best-match = En iyi eşleşme
 search-no-matches = Eşleşme yok
 search-results = Sonuçlar
 search-artists = Sanatçılar
 search-albums-playlists = Albümler ve çalma listeleri
+search-songs-stations = Şarkılar ve radyo istasyonları
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -151,6 +197,7 @@ song-album = Albüm
 song-album-artist = Albüm sanatçısı
 song-released = Yayınlanma
 song-streams = Dinlenme
+song-description = Açıklama
 song-position = Sıra
 song-label = Etiket
 song-popularity = Popülerlik
@@ -158,6 +205,37 @@ song-disc-track = Disk { $disc }, parça { $track }
 song-track = Parça { $track }
 song-credits = Katkıda bulunanlar
 song-performed-by = Seslendiren
+song-credits-performance = İcracılar
+song-credits-writing = Beste ve söz
+song-credits-production = Yapım ve mühendislik
+song-credits-sources = Kaynaklar
+song-role-main-artist = Ana sanatçı
+song-role-featured-artist = Öne çıkan sanatçı
+song-role-performer = İcracı
+song-role-remixer = Yeniden düzenleyen
+song-role-actor = Oyuncu
+song-role-conductor = Şef
+song-role-orchestra = Orkestra
+song-role-composer = Besteci
+song-role-lyricist = Söz yazarı
+song-role-writer = Yazar
+song-role-arranger = Düzenleyen
+song-role-producer = Yapımcı
+song-role-co-producer = Ortak yapımcı
+song-role-mixing-engineer = Mix mühendisi
+song-role-mastering-engineer = Mastering mühendisi
+song-role-recording-engineer = Kayıt mühendisi
+song-role-engineer = Mühendis
+song-role-publisher = Yayıncı
+song-role-assistant-engineer = Yardımcı mühendis
+song-role-executive-producer = Yönetici yapımcı
+song-role-vocalist = Vokal
+song-role-background-vocalist = Arka vokal
+song-role-programmer = Programlama
+song-role-soloist = Solist
+song-role-choir = Koro
+song-role-chorus-master = Koro şefi
+song-role-concertmaster = Konzertmeister
 song-details = Türler ve ayrıntılar
 song-genres = Türler
 song-tempo = Tempo
@@ -190,6 +268,7 @@ tags-disc = Disk numarası
 tags-disc-total = Yayındaki disk sayısı
 tags-album = Albüm
 tags-album-artist = Albüm sanatçısı
+tags-album-artists = Albüm sanatçıları
 tags-year = Yıl
 tags-genre = Tür
 tags-composer = Besteci
@@ -197,3 +276,51 @@ tags-publisher = Yayıncı
 tags-isrc = ISRC
 tags-comment = Yorum
 tags-keep-dates = Dosya tarihini koru
+
+# New releases
+releases-eyebrow = Takip ettiğin sanatçılardan
+releases-checking = { $total } sanatçının { $done } tanesi denetleniyor
+releases-filters = Yayın türleri
+releases-filter-albums = Albümler
+releases-filter-singles = Tekliler ve EP'ler
+releases-filter-compilations = Derlemeler
+releases-filter-appears-on = Yer aldığı yayınlar
+releases-empty = Bu dönemde takip ettiğin sanatçılardan yeni yayın yok.
+releases-no-artists = Yeni yayınlarını burada görmek için sanatçıları takip et.
+releases-filtered = Bu türlerde yayın yok.
+releases-not-loaded = Yeni yayınlar yüklenemedi.
+releases-load-more = Daha fazla yükle
+releases-this-week = Bu hafta
+releases-last-week = Geçen hafta
+releases-month = { $month ->
+    [1] Ocak
+    [2] Şubat
+    [3] Mart
+    [4] Nisan
+    [5] Mayıs
+    [6] Haziran
+    [7] Temmuz
+    [8] Ağustos
+    [9] Eylül
+    [10] Ekim
+    [11] Kasım
+   *[12] Aralık
+}
+releases-month-year = { releases-month } { $year }
+releases-unsupported = Bu servis henüz Yeni yayınları desteklemiyor.
+releases-guest = Yeni yayınlar konuk modda kullanılamaz. Oturum açılmadan Sonora hangi sanatçıları takip ettiğini göremez.
+releases-offline = Yeni yayınları yüklemeyi tamamlamak için yeniden bağlan.
+releases-incomplete = Bazı sanatçıların yayınları yüklenemedi.
+song-fans = Hayranlar
+song-fans-boards = Hayran panosu
+song-fans-top = En çok
+song-fans-first = İlk
+song-fans-top-caption = En çok çalan
+song-fans-first-caption = İlk { $days ->
+    [one] { $days } gün
+   *[other] { $days } gün
+} içinde en çok çalan
+song-fan-plays = { $count ->
+    [one] { $shown } dinlenme
+   *[other] { $shown } dinlenme
+}
