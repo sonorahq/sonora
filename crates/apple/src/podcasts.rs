@@ -182,10 +182,11 @@ pub async fn saved(client: &AppleClient) -> Result<Vec<Album>> {
 pub async fn set_saved(client: &AppleClient, id: &str, saved: bool) -> Result<()> {
     let catalog = catalog_id(id, SHOW)?;
     let gateway = client.podcasts();
-    let query = [("ids[podcasts]", catalog)];
+    // the web player follows a show at its own place in the podcast library
+    let path = format!("{LIBRARY}/{catalog}");
     match saved {
-        true => gateway.post("/me/library", &query, None).await.map(|_| ()),
-        false => gateway.delete("/me/library", &query).await,
+        true => gateway.post(&path, &[], None).await.map(|_| ()),
+        false => gateway.delete(&path, &[]).await,
     }
     .with_context(|| format!("cannot change whether the show {id} is followed"))
 }

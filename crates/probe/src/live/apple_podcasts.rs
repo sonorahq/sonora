@@ -193,20 +193,45 @@ async fn apple_podcasts_through_the_provider() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "reads which query the Apple podcast library takes"]
-async fn apple_podcast_library_queries() -> Result<()> {
+#[ignore = "follows a show on the stored Apple account, checks it, then unfollows it"]
+async fn apple_follow_and_unfollow_a_show() -> Result<()> {
+    use music::MusicProvider as _;
     let _ = rustls::crypto::ring::default_provider().install_default();
-    for query in [
-        "?limit=100",
-        "?limit=25&offset=25",
-        "?limit=25&include=catalog",
-    ] {
-        let path = format!("/me/library/podcasts{query}");
-        let (status, body) = get(PODCASTS, "https://podcasts.apple.com", &path, true).await?;
-        println!(
-            "{path}: {status} {}",
-            body.chars().take(300).collect::<String>()
-        );
+    let session = apple::AppleProvider::new()
+        .restore()
+        .await?
+        .context("no stored Apple Music session")?;
+    let api = session.api.as_ref();
+    let show = "podcast:1501968107";
+    let followed = |albums: &[music::Album]| albums.iter().any(|album| album.id.as_str() == show);
+    let before = followed(&api.all_albums().await?);
+    println!("followed before: {before}");
+    let exercise = async {
+        api.set_album_saved(show, true).await?;
+        let mut seen = false;
+        for _ in 0..10 {
+            if followed(&api.all_albums().await?) {
+                seen = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        println!("followed after follow: {seen}");
+        anyhow::Ok(seen)
     }
+    .await;
+    if !before {
+        api.set_album_saved(show, false).await?;
+        let mut gone = false;
+        for _ in 0..10 {
+            if !followed(&api.all_albums().await?) {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        println!("gone after unfollow: {gone}");
+    }
+    anyhow::ensure!(exercise?, "the followed show never showed up");
     Ok(())
 }
