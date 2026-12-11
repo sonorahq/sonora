@@ -171,25 +171,14 @@ impl Spot {
     }
 }
 
-/// How a row drag handles its selection.
-#[derive(Debug, Default)]
-pub enum DragSelection {
-    /// Carry only the pressed row, including when the source opts out of grouping.
-    #[default]
-    Single,
-    /// Carry every selected row in table order.
-    Group(Rc<[Pin]>),
-    /// The selection belongs to a grouping scope but cannot be dragged as a whole.
-    Ineligible,
-}
-
-/// The pin drag and the selection shared by GPUI's payload and its preview.
 #[derive(Clone)]
 pub struct DraggedPin {
     pub pin: Pin,
     from: Option<Spot>,
     position: Point<Pixels>,
-    selection: Rc<RefCell<DragSelection>>,
+    /// The selection a table drag picked up along with the pin, in table order and the pin among
+    /// them. It is `None` for a pin dragged on its own. Every copy of one drag shares it.
+    group: Rc<RefCell<Option<Rc<[Pin]>>>>,
     /// Whether the row's own list lets go of it on a drop here. Every copy of one drag shares it.
     discard: Rc<Cell<bool>>,
     /// Whether the pointer is over a place that takes the pin. Every copy of one drag shares it.
@@ -202,33 +191,36 @@ impl DraggedPin {
             pin,
             from,
             position: Point::default(),
-            selection: Rc::default(),
+            group: Rc::default(),
             discard: Rc::default(),
             taken: Rc::default(),
         }
     }
 
-    /// Replaces the cached payload's selection at the start of each row gesture.
-    pub(crate) fn begin(&self, selection: DragSelection) {
-        *self.selection.borrow_mut() = selection;
+    /// Sets the selection this drag carries as it starts. A row keeps one payload across
+    /// drags, so every drag sets it again, and fewer than two pins mean the pin goes alone.
+    pub(crate) fn carry(&self, pins: Vec<Pin>) {
+        *self.group.borrow_mut() = (pins.len() > 1).then(|| pins.into());
     }
 
-    /// Whether a target may handle this as an independent pin.
-    pub fn is_single(&self) -> bool {
-        matches!(*self.selection.borrow(), DragSelection::Single)
+    /// Whether the drag carries a selection of several pins rather than the pin alone.
+    pub fn is_group(&self) -> bool {
+        self.group.borrow().is_some()
     }
 
-    /// The complete ordered group, if all selected rows could be dragged together.
-    pub fn group(&self) -> Option<Rc<[Pin]>> {
-        match &*self.selection.borrow() {
-            DragSelection::Group(pins) => Some(pins.clone()),
-            _ => None,
-        }
+    /// Every pin the drag carries, in the order of the list it left.
+    pub fn pins(&self) -> Rc<[Pin]> {
+        self.group
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| Rc::from([self.pin.clone()]))
     }
 
+    /// Where the pin sits in `list`, when it was dragged from there alone. A selection never
+    /// moves within its list.
     pub fn spot(&self, list: &str) -> Option<Spot> {
         self.from
-            .filter(|spot| self.is_single() && spot.list == list)
+            .filter(|spot| spot.list == list && !self.is_group())
     }
 
     /// Marks whether dropping here would discard the row, unless a place that takes the pin
@@ -252,48 +244,32 @@ impl DraggedPin {
         self.position = position;
         self
     }
-
-    /// The drag chip's label, additional-item count, artwork visibility, and operation badge.
-    fn preview(
-        &self,
-        shift: bool,
-    ) -> (
-        SharedString,
-        Option<SharedString>,
-        bool,
-        Option<&'static str>,
-    ) {
-        if matches!(*self.selection.borrow(), DragSelection::Ineligible) {
-            return (i18n::t!("common-drag-ineligible"), None, false, None);
-        }
-
-        let group = self.group();
-        let badge = match (self.is_single(), group.is_some(), self.discards()) {
-            (_, true, _) => Some("icons/copy.svg"),
-            (true, _, true) => Some("icons/trash-2.svg"),
-            (true, _, false) => self.pin.origin.as_ref().map(|_| match shift {
-                true => "icons/arrow-right-left.svg",
-                false => "icons/copy.svg",
-            }),
-            _ => None,
-        };
-        let more = group.map(|pins| i18n::t!("common-more-count", count = pins.len() - 1));
-
-        (self.pin.label(), more, true, badge)
-    }
 }
 
 impl Render for DraggedPin {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (label, more, art, badge) = self.preview(window.modifiers().shift);
-        Ghost::new(self.position, label)
-            .when_some(more, Ghost::more_count)
-            .when(art, |ghost| {
-                ghost
-                    .art(self.pin.cover.clone())
-                    .fallback(self.pin.kind.icon())
-                    .when(self.pin.kind.round(), Ghost::circle)
+        let more = self.group.borrow().as_ref().map(|pins| pins.len() - 1);
+        // A selection only ever copies, since a move takes one song at a time.
+        let badge = match (self.discards(), more) {
+            (true, _) => Some("icons/trash-2.svg"),
+            (false, Some(_)) => Some("icons/copy.svg"),
+            (false, None) => self
+                .pin
+                .origin
+                .as_ref()
+                .map(|_| match window.modifiers().shift {
+                    true => "icons/arrow-right-left.svg",
+                    false => "icons/copy.svg",
+                }),
+        };
+
+        Ghost::new(self.position, self.pin.label())
+            .when_some(more, |ghost, more| {
+                ghost.more(i18n::t!("common-more-count", count = more))
             })
+            .art(self.pin.cover.clone())
+            .fallback(self.pin.kind.icon())
+            .when(self.pin.kind.round(), Ghost::circle)
             .when_some(badge, Ghost::badge)
     }
 }
@@ -317,44 +293,4 @@ fn haul<T: StatefulInteractiveElement>(element: T, dragged: DraggedPin) -> T {
     element.on_drag(dragged, |dragged, position, _, cx| {
         cx.new(|_| dragged.clone().at(position))
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn group_drag_preview_keeps_count_out_of_truncated_label() {
-        let title = "A very long track title ".repeat(12);
-        let pin = Pin::new(PinKind::Song, "song", title.clone());
-        let dragged = DraggedPin::new(pin.clone(), None);
-        dragged.begin(DragSelection::Group(Rc::from([
-            pin,
-            Pin::new(PinKind::Song, "other", "Other track"),
-        ])));
-
-        let (label, more, _, _) = dragged.preview(false);
-        assert_eq!(
-            label.as_ref(),
-            title.as_str(),
-            "only the title can truncate"
-        );
-        assert_eq!(more, Some(i18n::t!("common-more-count", count = 1)));
-    }
-
-    #[test]
-    fn ineligible_drag_preview_is_label_only() {
-        let pin = Pin::new(PinKind::Song, "song", "Pressed row")
-            .cover(Some("cover".into()))
-            .origin(Some(DragOrigin::new(())));
-        let dragged = DraggedPin::new(pin, None);
-        dragged.begin(DragSelection::Ineligible);
-        dragged.mark_discard(true);
-
-        let (label, more, art, badge) = dragged.preview(true);
-        assert_eq!(label.as_ref(), "Can’t drag selection");
-        assert_eq!(more, None);
-        assert!(!art);
-        assert_eq!(badge, None);
-    }
 }

@@ -268,7 +268,8 @@ impl QueuePanel {
     fn land(&mut self, dropped: Dragged<'_>, cx: &mut Context<Self>) {
         let gap = self.drop_gap.take();
         match dropped {
-            Dragged::Pin(dragged) if !dragged.is_single() => {}
+            // The queue takes songs one at a time, so a selection lands nowhere here.
+            Dragged::Pin(dragged) if dragged.is_group() => {}
             Dragged::Pin(dragged) => match (dragged.spot(QUEUE), gap) {
                 (Some(held), Some(gap)) => self.queue.update(cx, |queue, cx| {
                     if queue.revision() == held.revision {
@@ -456,7 +457,7 @@ impl QueuePanel {
             this.on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
                     let dragged = event.drag(cx);
-                    if dragged.is_single() {
+                    if !dragged.is_group() {
                         this.set_gap(
                             event.bounds,
                             event.event.position,

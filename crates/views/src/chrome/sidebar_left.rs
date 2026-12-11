@@ -14,7 +14,7 @@ use gpui::{
     Pixels, Point, Render, ScrollHandle, SharedString, svg,
 };
 use gpui::{Window, div, px};
-use music::{ItemId, Shape, Track, TrackId};
+use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
     Addition, AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora,
@@ -524,8 +524,9 @@ impl SidebarLeft {
             // out of reach above the first entry.
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedPin>, _, cx| {
+                    // A selection only goes into playlists, so it never takes a place in the list.
                     if !event.bounds.contains(&event.event.position)
-                        || !event.drag(cx).is_single()
+                        || event.drag(cx).is_group()
                         || this.drop_gap == Some(0)
                     {
                         return;
@@ -645,8 +646,7 @@ impl SidebarLeft {
         let active = station.is_none() && destination == self.trail.read(cx).current();
         let opened = pin.clone();
         let target = pin.clone();
-        let aimed = self.drop_into.as_ref().is_some_and(|aim| aim.same(&pin));
-        let dropped_on = pin.clone();
+        let aimed = self.drop_into.as_ref() == Some(&pin);
         let held = index < count;
         // Only worth marking when the library sits alongside, since otherwise every row is a pin.
         let marked = held && self.settings.read(cx).sidebar_full_library();
@@ -734,40 +734,28 @@ impl SidebarLeft {
                 cx.listener(move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
                     let Some(gap) = drop_gap(event.bounds, event.event.position, index) else {
                         // A fast move can skip the edges, so the row lets go of its aim itself.
-                        if this.drop_into.as_ref().is_some_and(|aim| aim.same(&target)) {
+                        if this.drop_into.as_ref() == Some(&target) {
                             this.drop_into = None;
                             cx.notify();
                         }
                         return;
                     };
                     let dragged = event.drag(cx);
-                    let single = dragged.is_single();
                     let into = (drop_into(event.bounds, event.event.position)
-                        && match single {
-                            true => this.accepts(&dragged.pin, &target, cx),
-                            false => this.group_into(dragged, &target, cx).is_some(),
-                        })
+                        && this.accepts(dragged, &target, cx))
                     .then(|| target.clone());
-                    let gap = match (&into, single, held) {
-                        (Some(_), _, _) | (_, false, _) => None,
-                        (None, true, true) => Some(gap),
-                        (None, true, false) => Some(count),
+                    let gap = match (&into, dragged.is_group(), held) {
+                        (Some(_), _, _) | (None, true, _) => None,
+                        (None, false, true) => Some(gap),
+                        (None, false, false) => Some(count),
                     };
-                    let same_aim = match (&this.drop_into, &into) {
-                        (Some(aim), Some(target)) => aim.same(target),
-                        (None, None) => true,
-                        _ => false,
-                    };
-                    if this.drop_gap != gap || !same_aim {
+                    if this.drop_gap != gap || this.drop_into != into {
                         this.drop_gap = gap;
                         this.drop_into = into;
                         cx.notify();
                     }
                 }),
-            )
-            .on_drop(cx.listener(move |this, dragged: &DraggedPin, window, cx| {
-                this.finish_drop(dragged, Some(&dropped_on), window, cx);
-            }));
+            );
 
         div()
             .id(SharedString::from(format!("pinned-slot-{key}")))
@@ -783,71 +771,34 @@ impl SidebarLeft {
             .into_any_element()
     }
 
-    /// Whether `target` takes the dragged `song`: a playlist the listener may edit, on the same
-    /// shelf as the song, since a provider adds only its own tracks.
-    fn accepts(&self, song: &Pin, target: &Pin, cx: &App) -> bool {
+    /// Whether `target` takes every dragged song: a playlist the listener may edit, on the same
+    /// shelf as the songs, since a provider adds only its own tracks.
+    fn accepts(&self, dragged: &DraggedPin, target: &Pin, cx: &App) -> bool {
         let playlist = state::pinned_item(target);
-        song.kind == PinKind::Song
-            && target.kind == PinKind::Playlist
-            && Shelf::of_track(&state::pinned_track(song)) == Shelf::of(&playlist)
+        let shelf = Shelf::of(&playlist);
+        target.kind == PinKind::Playlist
+            && dragged.pins().iter().all(|song| {
+                song.kind == PinKind::Song && Shelf::of_track(&state::pinned_track(song)) == shelf
+            })
             && self.library.read(cx).is_editable(&playlist)
     }
 
-    /// Aims a group at an editable local playlist. The source has already checked every song.
-    fn group_into(
-        &self,
-        dragged: &DraggedPin,
-        target: &Pin,
-        cx: &App,
-    ) -> Option<(ItemId, Vec<TrackId>)> {
-        let group = dragged.group()?;
+    /// Adds a dropped selection of songs to a playlist in their order, leaving out the songs the
+    /// playlist is known to hold and repeats within the selection.
+    fn add_all_into(&self, target: &Pin, songs: &[Pin], cx: &mut Context<Self>) {
         let playlist = state::pinned_item(target);
         let library = self.library.read(cx);
-        if target.kind != PinKind::Playlist
-            || Shelf::of(&playlist) != Shelf::Local
-            || !library.is_editable(&playlist)
-        {
-            return None;
-        }
-        let tracks = group.iter().map(state::pinned_track).collect();
-        Some((playlist, tracks))
-    }
-
-    /// Group copies must land on the same playlist card and its center, never a pin gap.
-    fn finish_drop(
-        &mut self,
-        dragged: &DraggedPin,
-        card: Option<&Pin>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let gap = self.drop_gap.take();
-        let aim = self.drop_into.take();
-        self.dropping = false;
-        if dragged.is_single() {
-            match aim {
-                Some(playlist) => self.add_into(&playlist, &dragged.pin, window, cx),
-                None => {
-                    let pin = dragged.pin.clone().origin(None);
-                    self.pins.update(cx, |pins, cx| pins.place(pin, gap, cx));
-                }
-            }
-        } else if let (Some(aim), Some(target)) = (aim, card)
-            && aim.same(target)
-            && let Some((playlist, mut tracks)) = self.group_into(dragged, target, cx)
-        {
-            let library = self.library.read(cx);
-            let mut seen = HashSet::new();
-            tracks.retain(|track| {
+        let mut seen = HashSet::new();
+        let tracks = songs
+            .iter()
+            .map(state::pinned_track)
+            .filter(|track| {
                 library.holds(&playlist, track) != Some(true) && seen.insert(track.clone())
-            });
-            if !tracks.is_empty() {
-                self.library.update(cx, |library, cx| {
-                    library.add_tracks_to_playlist(playlist, Addition::Tracks(tracks), cx);
-                });
-            }
-        }
-        cx.notify();
+            })
+            .collect();
+        self.library.update(cx, |library, cx| {
+            library.add_tracks_to_playlist(playlist, Addition::Tracks(tracks), cx)
+        });
     }
 
     /// Adds a dropped song to a playlist, and asks first when the playlist holds the song already.
@@ -959,7 +910,18 @@ impl Render for SidebarLeft {
                 }),
             )
             .on_drop(cx.listener(|this, dragged: &DraggedPin, window, cx| {
-                this.finish_drop(dragged, None, window, cx);
+                let gap = this.drop_gap.take();
+                this.dropping = false;
+                match (this.drop_into.take(), dragged.is_group()) {
+                    (Some(playlist), true) => this.add_all_into(&playlist, &dragged.pins(), cx),
+                    (Some(playlist), false) => this.add_into(&playlist, &dragged.pin, window, cx),
+                    (None, true) => {}
+                    (None, false) => {
+                        let pin = dragged.pin.clone().origin(None);
+                        this.pins.update(cx, |pins, cx| pins.place(pin, gap, cx));
+                    }
+                }
+                cx.notify();
             }))
             .when(!self.is_open() && !self.lingering, |this| this.hidden())
             .bg(sidebar_bg)

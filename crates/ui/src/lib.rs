@@ -126,7 +126,7 @@ pub use otp::{OtpInput, OtpSlots};
 pub use palette::{CoverPalette, palette};
 pub use panel::{Panel, Side};
 pub use picker::Picker;
-pub use pin::{DragOrigin, DragSelection, DraggedPin, Pin, PinKind, Pinnable, Spot};
+pub use pin::{DragOrigin, DraggedPin, Pin, PinKind, Pinnable, Spot};
 pub use popover::{Popover, Popovers};
 pub use popup::Popup;
 pub use qr::Qr;
