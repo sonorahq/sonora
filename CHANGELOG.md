@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Jump to Home, Recents, your library pages and Radio with keyboard shortcuts.
 - Album and playlist pages show their blurred cover behind the header.
 - Use Sonora in Traditional Chinese, picked automatically on matching systems.
 - Songs, Liked Songs, History, Radio and Releases show the accent colour behind the header.
@@ -23,17 +24,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Comments left at a moment of a song pop up as it plays.
 - Repost a SoundCloud song from its menu or its page.
 - View account in the account menu opens your Spotify or SoundCloud profile.
+- Find word-synced lyrics from Unison, the community lyrics database.
 - History keeps the songs you played on SoundCloud elsewhere.
 - The player's song title opens a SoundCloud song's own page.
 - A song's page has buttons to like it and open its comments.
 
 ### Changed
 
+- Settings previews show the song playing, or the last one you played.
+- Compact sidebar covers open their page, and album and playlist menus offer Play.
 - Library playlists open instantly and update in the background.
 - Albums, artists and playlists open instantly when the pointer rested on their link first.
 - Settings live in a commented `settings.toml` holding only what you changed.
 - Equalizer profiles are saved as one file each in the `equalizer` folder.
-- The Nix `programs.sonora.settings` option takes `settings.toml` tables, like `playback.gapless`.
+- The Nix `programs.sonora.settings` option takes `settings.toml` tables and warns about old key names.
 - `theme_overrides` is gone from settings; put colours in a theme file instead.
 - Local releases sort by their full tagged date, not only the year.
 - Search suggestions show songs, artists and albums as each one arrives.
@@ -42,8 +46,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Sidebars open and close at the chosen animation speed.
+- The window has rounded corners on GNOME, which draws no frame of its own.
+- Letters like "fi" and "fl" no longer overlap on the sung lyrics line.
 - Search suggestions no longer offer artists whose page opens nothing.
-- Dragging selected local tracks adds the full selection to editable playlists.
+- Local playlist counts stay in sync when adding tracks again.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
 - Apple Music likes go through while Apple's library is briefly busy.
@@ -51,6 +58,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
 - Editing the tags of the playing song no longer makes it skip or blip.
 - Remove songs from the queue one after another without moving the mouse.
+- Leaving Customize panels no longer flashes a remove badge under the pointer.
+- Lyrics no longer jump a pixel as a new line settles into place.
 
 ## [0.53.0] - 2026-12-08
 
@@ -81,6 +90,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Listens sent to ListenBrainz from a streaming service name the service and link to the song on it, and every listen carries the credited artists, the track and disc number and the MusicBrainz release group and track when they are known.
 - Opening an M3U or M3U8 playlist file plays the music files it lists, and dropping one on the queue queues them all. Sonora shows up in Open With for playlist files as well. Dropping a folder on the queue adds all the music files directly inside it.
 - `"scrobble_percent"` in settings.json sets how much of a song has to play before it scrobbles, from 50 to 100, and `"scrobble_four_minutes": false` stops four minutes of listening from scrobbling a long song early.
+- Join a Session whatever streaming service you and the others listen on.
 
 ### Changed
 

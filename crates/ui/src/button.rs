@@ -139,6 +139,11 @@ pub struct Button {
     pressed: Option<StyleRefinement>,
     tint: Option<Hsla>,
     tooltip: Option<(SharedString, Perch)>,
+    /// What to say on hover while the button is off, already in the listener's language. A
+    /// button with one keeps a tooltip while disabled, since why it cannot be pressed is then
+    /// the one thing worth hovering for, and screen readers hear it as the button's
+    /// description.
+    reason: Option<SharedString>,
     on_click: Option<Click>,
     /// The caller's hover listener, which the button calls from its own.
     on_hover: Option<Hover>,
@@ -183,6 +188,7 @@ impl Button {
             pressed: None,
             tint: None,
             tooltip: None,
+            reason: None,
             on_click: None,
             on_hover: None,
         }
@@ -442,6 +448,14 @@ impl Button {
         self
     }
 
+    /// Why the button is off, shown on hover in its place of its usual tooltip while it is
+    /// disabled. The text is resolved by the caller, since such a reason usually names the thing
+    /// it is waiting on.
+    pub fn reason(mut self, reason: impl Into<SharedString>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -525,11 +539,12 @@ impl RenderOnce for Button {
             pressed,
             tint,
             tooltip,
+            reason,
             on_click,
             on_hover,
         } = self;
         // a button with a tooltip of its own keeps a cut-short label from raising a second one
-        let tipped = tooltip.is_some();
+        let tipped = tooltip.is_some() || reason.is_some();
 
         let shape = window.use_keyed_state(
             ElementId::NamedChild(Arc::new(id.clone()), "shape".into()),
@@ -626,6 +641,8 @@ impl RenderOnce for Button {
         let selected_background = theme.secondary_active;
         let radius = theme.radius;
         let interactive = !disabled;
+        // a reason stands where the tooltip would, so both perch the same way
+        let perch = tooltip.as_ref().map_or(Perch::Above, |(_, perch)| *perch);
         // The white hover tint follows `frosted` whatever the setting says, since it is
         // there for a button floating over artwork; only the blur itself is optional.
         let frosting = frosted && interactive && blurring(cx);
@@ -797,13 +814,19 @@ impl RenderOnce for Button {
             label.is_some() || name.is_some() || tooltip.is_some(),
             "button without label or tooltip is invisible to screen readers"
         );
+        // the reason a button is off is what a screen reader has to hear, the way the tooltip
+        // is what a pointer gets
+        let spoken = reason.clone().filter(|_| !interactive);
         let (accessible, description) = match name {
-            Some(name) => (Some(name), label.clone().or_else(|| detail.clone())),
+            Some(name) => (
+                Some(name),
+                label.clone().or_else(|| detail.clone()).or(spoken),
+            ),
             None => (
                 label
                     .clone()
                     .or_else(|| tooltip.as_ref().map(|(key, _)| i18n::lookup(key, None))),
-                detail.clone(),
+                detail.clone().or(spoken),
             ),
         };
 
@@ -851,6 +874,9 @@ impl RenderOnce for Button {
                 tooltip.filter(|_| interactive && expanded != Some(true)),
                 |this, (key, perch)| this.tip(key, perch),
             )
+            .when_some(reason.filter(|_| !interactive), |this, reason| {
+                this.tip_label(reason, perch)
+            })
             .when_some(hovered, |this, style| this.hover(move |_| style))
             .when_some(pressed, |this, style| this.active(move |_| style))
             .when(tracked || on_hover.is_some(), |this| {

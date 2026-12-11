@@ -1,6 +1,7 @@
 members-title = 멤버
 members-empty = 함께 듣는 사람을 보려면 세션을 시작하거나 참여하세요.
 members-picked = 현재 재생 중인 곡을 대기열에 추가함
+members-listens-on = { $name } ({ $service }에서 듣는 중)
 
 # login
 login-restoring = 저장된 세션 확인 중…
@@ -9,6 +10,7 @@ login-browser-confirmed = 로그인이 완료되었습니다. Sonora로 돌아�
 login-signed-in = { $name }(으)로 로그인됨
 login-failed-title = 로그인 실패
 login-window-title = { $provider }에 로그인
+challenge-window-title = { $provider }에 로봇이 아님을 증명
 login-problem-region = 현재 계신 국가에서는 Spotify 세션을 열 수 없습니다. 거주 국가에서 로그인하거나 Spotify 계정의 국가 설정을 변경하세요.
 login-problem-credentials = 이 서비스에 저장된 세션이 더 이상 유효하지 않습니다. 계속하려면 다시 로그인하세요.
 login-problem-password = 서버에서 해당 사용자 이름과 비밀번호를 허용하지 않았습니다. 확인 후 다시 시도하세요.
@@ -115,6 +117,7 @@ release-countdown-seconds = { $count ->
 artist-filter-all = 전체
 artist-filter-singles = 싱글
 artist-filter-eps = EP
+artist-playlists = 플레이리스트
 artist-appears-on = 참여 앨범
 album-also-like = 추천 앨범
 album-more-by = { $artist }의 다른 발매작
@@ -183,6 +186,7 @@ song-album = 앨범
 song-album-artist = 앨범 아티스트
 song-released = 발매일
 song-streams = 스트리밍 수
+song-description = 설명
 song-position = 트랙 위치
 song-label = 레이블
 song-popularity = 인기도
@@ -296,3 +300,16 @@ releases-unsupported = 이 서비스는 아직 최신 발매작을 지원하지 
 releases-guest = 게스트 모드에서는 최신 발매작을 이용할 수 없습니다. 로그인된 계정이 없으면 팔로우하는 아티스트를 확인할 수 없습니다.
 releases-offline = 최신 발매작을 마저 불러오려면 다시 연결하세요.
 releases-incomplete = 일부 아티스트의 발매작을 불러오지 못했습니다.
+song-fans = 팬
+song-fans-boards = 팬 순위표
+song-fans-top = 최다 재생
+song-fans-first = 초기 최다 재생
+song-fans-top-caption = 가장 많이 재생함
+song-fans-first-caption = 발매 후 첫 { $days ->
+    [one] { $days }일
+   *[other] { $days }일
+} 동안 가장 많이 재생함
+song-fan-plays = { $count ->
+    [one] { $shown }회 재생
+   *[other] { $shown }회 재생
+}

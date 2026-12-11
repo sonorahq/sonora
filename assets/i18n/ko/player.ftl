@@ -67,10 +67,13 @@ devices-session-join = 세션 참여…
 devices-session-join-title = 세션 참여
 devices-session-join-detail = 친구가 공유한 코드를 입력하세요.
 devices-session-join-confirm = 참여
+player-session-looking = 사용 중인 서비스에서 { $name } 찾는 중
+player-session-held = 세션이 { $name }에서 다음 곡으로 넘어갈 때까지 대기 중
 devices-session-code = 세션 코드
 devices-session-code-menu = 세션 코드 표시
 devices-session-code-title = 내 세션 코드
 devices-session-code-detail = { $provider }에 로그인한 누구나 이 코드로 참여할 수 있습니다.
+devices-session-code-detail-any = 어떤 음악 서비스를 이용하든 이 코드로 누구나 참여할 수 있습니다.
 devices-session-code-close = 완료
 devices-session-copy = 코드 복사
 devices-session-leave = 세션 나가기
@@ -91,6 +94,77 @@ signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
 signal-path-codec-other = 기타 코덱
 
+# comments
+comments-title = 댓글
+comments-nothing = 리스너들의 반응을 보려면 음악을 재생하세요.
+comments-unsupported = 이 곡의 서비스는 댓글을 지원하지 않습니다.
+comments-failed = 댓글을 불러올 수 없습니다.
+comments-empty = 이 곡에는 아직 댓글이 없습니다.
+comments-closed = 이 곡은 댓글이 비활성화되어 있습니다.
+comments-loading = 댓글 더 불러오는 중…
+comments-row = { $name }: { $text }
+comments-row-at = { $time }에서 { $name }: { $text }
+comments-play-from = { $time }부터 재생
+comments-reply = 답글
+comments-delete = 삭제
+comments-artist = 아티스트
+comments-liked-by = { $name }님이 좋아함
+comments-replies = { $count ->
+    [one] 답글 { $count }개
+   *[other] 답글 { $count }개
+}
+comments-replies-hide = 답글 숨기기
+comments-replies-more = 답글 더보기
+comments-loading-replies = 답글 불러오는 중…
+comments-like = 좋아요
+comments-unlike = 좋아요 취소
+comments-likes = { $count ->
+    [one] 좋아요 { $count }개
+   *[other] 좋아요 { $count }개
+}
+comments-count = { $count ->
+    [one] 댓글 { $count }개
+   *[other] 댓글 { $count }개
+}
+comments-reposts = { $count ->
+    [one] 재게시 { $count }회
+   *[other] 재게시 { $count }회
+}
+comments-repost = 재게시
+comments-unrepost = 재게시 취소
+comments-count-thousands = { $value }천
+comments-count-millions = { $value }백만
+comments-write-hint = 댓글 작성
+comments-reply-hint = 답글 작성
+comments-replying = { $name }님에게 답글 남기는 중
+comments-reply-cancel = 답글 취소
+comments-send = 보내기
+comments-post-failed = 댓글을 게시할 수 없습니다.
+comments-age-minutes = { $count ->
+    [one] 1분 전
+   *[other] { $count }분 전
+}
+comments-age-hours = { $count ->
+    [one] 1시간 전
+   *[other] { $count }시간 전
+}
+comments-age-days = { $count ->
+    [one] 1일 전
+   *[other] { $count }일 전
+}
+comments-age-weeks = { $count ->
+    [one] 1주 전
+   *[other] { $count }주 전
+}
+comments-age-months = { $count ->
+    [one] 1개월 전
+   *[other] { $count }개월 전
+}
+comments-age-years = { $count ->
+    [one] 1년 전
+   *[other] { $count }년 전
+}
+
 # lyrics
 lyrics-title = 가사
 lyrics-idle = 가사를 보려면 음악을 재생하세요.
@@ -103,4 +177,11 @@ lyrics-copy = 가사 복사
 lyrics-source = 가사 제공: { $source }
 lyrics-source-local = 로컬 파일의 가사
 lyrics-writers = 작사: { $writers }
+lyrics-submitter = 제공: { $name }
 lyrics-instrumental-break = 간주 중
+likers-one = { $first }님이 좋아함
+likers-two = { $first }님과 { $second }님이 좋아함
+likers-more = { $first }님, { $second }님 외 팔로우하는 { $others ->
+    [one] 1명
+   *[other] { $others }명
+}이 좋아함

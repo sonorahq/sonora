@@ -4247,6 +4247,7 @@ name = "logic"
 version = "0.53.0"
 dependencies = [
  "anyhow",
+ "deunicode",
  "fastrand",
  "futures",
  "log",
@@ -5832,6 +5833,7 @@ dependencies = [
  "image",
  "jellyfin",
  "local",
+ "logic",
  "lyric-sources",
  "lyrics",
  "music",

@@ -42,6 +42,8 @@ pub(crate) use toasts::Footing;
 pub use toasts::ToastStack;
 pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+use gpui::Decorations;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
@@ -66,18 +68,40 @@ const HAZE_PIECES: usize = 8;
 const KEEP_INSETS: f32 = 6.;
 
 /// The radius every element touching a corner of the window rounds that corner with, or `None`
-/// under server-side decorations or `Rounding::Square`. It never exceeds half the title bar's
-/// height, since GPUI clamps a quad's radius to half its shorter side and the title bar would
-/// otherwise draw a tighter corner than the rest of the chrome.
+/// while the window is maximized, fullscreen or framed by the compositor, or under
+/// `Rounding::Square`. A compositor without server-side decorations, such as GNOME's, leaves the
+/// frame to Sonora even when they were asked for, and then the window takes `Rounding::Rounded`.
+/// It never exceeds half the title bar's height, since GPUI clamps a quad's radius to half its
+/// shorter side and the title bar would otherwise draw a tighter corner than the rest of the
+/// chrome.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(crate) fn window_radius(settings: &AppSettings, cx: &App, window: &Window) -> Option<Pixels> {
-    if window.is_fullscreen() || settings.server_side_decorations() {
+    if window.is_fullscreen()
+        || window.is_maximized()
+        || matches!(window.window_decorations(), Decorations::Server)
+    {
         return None;
     }
-    match settings.window_rounding() {
+    let rounding = match settings.server_side_decorations() {
+        true => Rounding::Rounded,
+        false => settings.window_rounding(),
+    };
+    match rounding {
         ui::Rounding::Square => None,
         rounding => Some(rounding.radius().min(cx.theme().metrics.title_bar / 2.)),
     }
+}
+
+/// The radius each element running under the player bar to the window's foot rounds the bottom
+/// corner it reaches with. It is zero while the bar stands below the page, since the bar then
+/// rounds those corners itself.
+pub(crate) fn foot_radius(window: &Window, cx: &App) -> Pixels {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if Chrome::bottom(cx) > Pixels::ZERO {
+        return window_radius(Sonora::global(cx).settings.read(cx), cx, window).unwrap_or_default();
+    }
+    let _ = (window, cx);
+    Pixels::ZERO
 }
 
 pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> {
@@ -100,20 +124,30 @@ pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> 
 /// behind the controls rather than through them. A see-through window only blurs, since the
 /// colour laid over the surface's own fill would darken the foot into a shadow. The bottom
 /// `guard` of it takes no hover or click, so nothing lights up around what floats there, though
-/// what is under it still scrolls.
+/// what is under it still scrolls. The band rounds its bottom corners with `corners`, where they
+/// meet the window's own.
 pub(crate) fn foot_fade(
     band: Pixels,
     guard: Pixels,
     ground: Hsla,
+    corners: Corners<Pixels>,
     window: &Window,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
-    let edges: Vec<Pixels> = (0..=HAZE_PIECES)
+    let mut edges: Vec<Pixels> = (0..=HAZE_PIECES)
         .map(|piece| ui::snapped(band * (piece as f32 / HAZE_PIECES as f32), window))
         .collect();
-    let haze =
-        |at: usize| ground.opacity(FOOT_HAZE * VeilRamp::Gentle.at(at as f32 / HAZE_PIECES as f32));
+    // A piece clamps its radius to half its own height, so the pieces along the foot merge into
+    // one tall enough to carry the corner.
+    let radius = corners.bottom_left.max(corners.bottom_right);
+    if radius > Pixels::ZERO {
+        let merged = ui::snapped(radius * 2., window).min(band);
+        edges.retain(|at| *at <= band - merged || *at == band);
+        edges.insert(edges.len() - 1, band - merged);
+    }
+    let last = edges.len() - 2;
+    let haze = |at: Pixels| ground.opacity(FOOT_HAZE * VeilRamp::Gentle.at(at / band));
     div()
         .absolute()
         .left_0()
@@ -126,28 +160,27 @@ pub(crate) fn foot_fade(
             band,
             FOOT_BLUR,
             ground,
-            Corners::default(),
+            corners,
             window,
         ))
         .when(!theme.transparent, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_col()
-                    .children((0..HAZE_PIECES).map(|piece| {
-                        div()
-                            .flex_none()
-                            .w_full()
-                            .h(edges[piece + 1] - edges[piece])
-                            .bg(linear_gradient(
-                                180.,
-                                linear_color_stop(haze(piece), 0.),
-                                linear_color_stop(haze(piece + 1), 1.),
-                            ))
-                    })),
-            )
+            this.child(div().absolute().inset_0().flex().flex_col().children(
+                edges.windows(2).enumerate().map(|(piece, span)| {
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .h(span[1] - span[0])
+                        .when(piece == last, |this| {
+                            this.rounded_bl(corners.bottom_left)
+                                .rounded_br(corners.bottom_right)
+                        })
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(haze(span[0]), 0.),
+                            linear_color_stop(haze(span[1]), 1.),
+                        ))
+                }),
+            ))
         })
         .child(
             div()

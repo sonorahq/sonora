@@ -236,6 +236,7 @@ fn hit(song: &Song, sheet: &Sheet) -> Option<LyricsHit> {
                 }
                 writers
             }),
+        attribution: None,
     })
 }
 

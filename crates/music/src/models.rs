@@ -1315,6 +1315,25 @@ pub struct LyricsHit {
     pub album: Option<String>,
     pub duration: Option<Duration>,
     pub writers: Vec<String>,
+    /// The page and submitter a community source asks to be credited with for this one sheet,
+    /// on top of its own name.
+    pub attribution: Option<LyricsAttribution>,
+}
+
+/// Where a sheet from a community source lives and who submitted it, both of which the source
+/// asks every app that shows the sheet to link.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsAttribution {
+    /// The sheet's own page at the source, where a listener can vote on it or fix it.
+    pub page: String,
+    pub submitter: Option<LyricsSubmitter>,
+}
+
+/// The person who submitted a sheet, with their profile at the source.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsSubmitter {
+    pub name: String,
+    pub page: String,
 }
 
 /// Something the provider keeps sidebar pins for, with whether it is pinned now. Its kind and id
