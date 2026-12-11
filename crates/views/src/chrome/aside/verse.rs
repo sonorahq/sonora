@@ -738,9 +738,13 @@ fn risen_row(
                 .chunk_by(|left, right| left.0 == right.0)
                 .map(|word| {
                     let letters = word.iter().map(|(_, look)| look.clone()).collect();
-                    views
-                        .views
-                        .place((line, row, word[0].0), letters, bleed, rtl, views.cx)
+                    views.views.place(
+                        (views.verse, line, row, word[0].0),
+                        letters,
+                        bleed,
+                        rtl,
+                        views.cx,
+                    )
                 })
                 .collect();
             // the sweep crosses the words of the row in one faded layer, over all of them
@@ -749,7 +753,9 @@ fn risen_row(
                 .map(|(_, look)| look)
                 .filter(LetterLook::swept_now)
                 .collect();
-            let sweep = views.views.sweep((line, row), swept, bleed, rtl, views.cx);
+            let sweep = views
+                .views
+                .sweep((views.verse, line, row), swept, bleed, rtl, views.cx);
             row_div.children(words).child(sweep)
         }
     }

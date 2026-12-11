@@ -59,10 +59,11 @@ struct WordLook {
     rtl: bool,
 }
 
-/// Which word a [`KaraokeWord`] draws: the line by its start, the row of the line and the word
-/// along the row.
+/// Which word a [`KaraokeWord`] draws: the line by its place in the sheet and its start, the row
+/// of the line and the word along the row. Two lines of a duet can start at the same moment.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct WordKey {
+    verse: usize,
     line: Duration,
     row: usize,
     word: usize,
@@ -74,9 +75,11 @@ pub(super) struct KaraokeSweep {
     look: WordLook,
 }
 
-/// Which row a [`KaraokeSweep`] crosses: the line by its start and the row of the line.
+/// Which row a [`KaraokeSweep`] crosses: the line by its place in the sheet and its start, and the
+/// row of the line.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct SweepKey {
+    verse: usize,
     line: Duration,
     row: usize,
 }
@@ -93,6 +96,8 @@ pub(super) struct WordViews {
 /// The word views a karaoke row places its words through, with the app that makes them.
 pub(super) struct Words<'a> {
     pub(super) views: &'a mut WordViews,
+    /// The place in the sheet of the line the row belongs to.
+    pub(super) verse: usize,
     pub(super) cx: &'a mut App,
 }
 
@@ -319,13 +324,18 @@ impl WordViews {
     /// letters changed since, and is built again otherwise.
     pub(super) fn place(
         &mut self,
-        (line, row, word): (Duration, usize, usize),
+        (verse, line, row, word): (usize, Duration, usize, usize),
         letters: Vec<LetterLook>,
         bleed: Pixels,
         rtl: bool,
         cx: &mut App,
     ) -> AnyElement {
-        let key = WordKey { line, row, word };
+        let key = WordKey {
+            verse,
+            line,
+            row,
+            word,
+        };
         // A word read left to right leaves the sweep across its letters to the row, so how far
         // the sweep has reached into them changes nothing it draws.
         let mut letters = letters;
@@ -369,13 +379,13 @@ impl WordViews {
     /// when nothing about it changed and is built again otherwise.
     pub(super) fn sweep(
         &mut self,
-        (line, row): (Duration, usize),
+        (verse, line, row): (usize, Duration, usize),
         swept: Vec<LetterLook>,
         bleed: Pixels,
         rtl: bool,
         cx: &mut App,
     ) -> AnyElement {
-        let key = SweepKey { line, row };
+        let key = SweepKey { verse, line, row };
         let look = WordLook {
             letters: swept,
             bleed,
