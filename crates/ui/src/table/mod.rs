@@ -1267,8 +1267,8 @@ struct Prefetched {
 }
 
 /// One row of a table drawn as a cached view of its own, so a scroll moves the rows it drew
-/// before instead of building them again. It builds its row from its table, which draws it
-/// without its cache whenever what the row shows changed. The row paints its own ground, its
+/// before instead of building them again. It builds its row from its table, which has it render
+/// whenever what the row shows changed. The row paints its own ground, its
 /// fill and rule, while its hover light is dark, so the ground moves with it. While the light is
 /// on or fading the table paints the ground just before the view instead, so a fading hover
 /// redraws the table alone.
@@ -2404,13 +2404,19 @@ impl<S: TableSource> TableState<S> {
                         Some(ground)
                     }
                 };
-                let row = match plain || changed {
+                // A row whose look changed renders through its cache, which keeps what it drew
+                // for the frames after.
+                let row = match plain {
                     true => {
                         let mut wrapper = div();
                         *wrapper.style() = place;
                         wrapper.child(view).into_any_element()
                     }
-                    false => view.cached(place).movable().into_any_element(),
+                    false => view
+                        .cached(place)
+                        .movable()
+                        .stale(changed)
+                        .into_any_element(),
                 };
                 ground.into_iter().chain([row]).collect()
             })
