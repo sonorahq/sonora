@@ -905,13 +905,12 @@ impl Input {
         self.selected_word = None;
     }
 
+    /// The text offset nearest to `position`. A point left of the line takes its visual start,
+    /// which is the logical end of right-to-left text.
     fn offset_for(&self, position: Point<Pixels>) -> usize {
         let Some((bounds, line)) = self.last_bounds.as_ref().zip(self.last_layout.as_ref()) else {
             return 0;
         };
-        if position.x < bounds.left() {
-            return 0;
-        }
         let offset = line.closest_index_for_x(position.x - bounds.left());
         match self.masked && !self.content.is_empty() {
             true => content_at(&self.content, offset),
