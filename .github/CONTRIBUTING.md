@@ -15,7 +15,7 @@ cargo run --locked --package sonora
 ```
 
 Without Nix you need [rustup](https://rustup.rs), which picks up `rust-toolchain.toml`, plus a
-C++ compiler, `cmake`, `pkg-config`, `mold`, and the development packages for ALSA, D-Bus,
+C++ compiler, `cmake`, `pkg-config` and the development packages for ALSA, D-Bus,
 fontconfig, libxkbcommon, libxcb, libX11 and SQLite. Running it also needs a Vulkan driver. Install
 those from your package manager.
 
@@ -37,8 +37,8 @@ open a pull request.
 
 Open them against `main`. Commits follow [Conventional Commits](https://www.conventionalcommits.org/)
 with no body, and any major user-facing changes should be mentioned under `## [Unreleased]` in
-`CHANGELOG.md`. Keep each entry to one short line about what users can now do, without
-implementation details.
+`CHANGELOG.md`. Keep each entry to one line of about ten words at most about what users can now
+do, without implementation details.
 
 Screenshots are required for any non-trivial change to what users see: a new screen or element,
 a reworked layout, a new setting, a theme change, or anything a reviewer would only judge by

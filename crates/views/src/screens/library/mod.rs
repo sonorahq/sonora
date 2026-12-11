@@ -36,6 +36,7 @@ use crate::shared::blend::{self, Joined};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
+use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
     PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks,
@@ -737,6 +738,7 @@ impl LibraryView {
         PageHero::new("library-hero", title)
             .fallback(icon)
             .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(eyebrow)
             .meta(strip)
             .actions(
@@ -1309,7 +1311,7 @@ impl Render for LibraryView {
                     .when(header || Page::framed(window, cx), |page| page.pt(inset))
                     .pb(inset)
                     .when(header, |page| {
-                        page.child(div().px(inset).child(self.header(cx)))
+                        page.child(Stage::new(self.header(cx), &self.scrollbar).accent())
                     });
                 match section {
                     Section::Songs => page.table(&self.songs),

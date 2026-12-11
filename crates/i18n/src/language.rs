@@ -25,6 +25,7 @@ pub enum Language {
     PortugueseBrazilian,
     PortugueseEuropean,
     ChineseSimplified,
+    ChineseTraditional,
     Turkish,
     Albanian,
     Vietnamese,
@@ -32,7 +33,7 @@ pub enum Language {
 }
 
 impl Language {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::English,
         Self::German,
         Self::Spanish,
@@ -49,6 +50,7 @@ impl Language {
         Self::PortugueseBrazilian,
         Self::PortugueseEuropean,
         Self::ChineseSimplified,
+        Self::ChineseTraditional,
         Self::Turkish,
         Self::Albanian,
         Self::Vietnamese,
@@ -73,6 +75,7 @@ impl Language {
             Self::PortugueseBrazilian => "pt-BR",
             Self::PortugueseEuropean => "pt-PT",
             Self::ChineseSimplified => "zh-CN",
+            Self::ChineseTraditional => "zh-TW",
             Self::Turkish => "tr",
             Self::Albanian => "sq",
             Self::Vietnamese => "vi",
@@ -98,6 +101,7 @@ impl Language {
             Self::PortugueseBrazilian => "Português (Brasil)",
             Self::PortugueseEuropean => "Português (Portugal)",
             Self::ChineseSimplified => "简体中文",
+            Self::ChineseTraditional => "繁體中文",
             Self::Turkish => "Türkçe",
             Self::Albanian => "Shqip",
             Self::Vietnamese => "Tiếng Việt",
@@ -113,11 +117,27 @@ impl Language {
         sys_locale::get_locale().map_or(Self::English, |locale| Self::closest(&locale))
     }
 
-    /// The shipped language nearest to a system locale such as `pt-PT` or `pt_PT.UTF-8`. A
-    /// language shipped for more than one region is matched on the region first. A region
-    /// nothing ships for falls back to the first variant of that language in `ALL`.
+    /// The shipped language nearest to a system locale such as `pt-PT` or `pt_PT.UTF-8`.
+    /// Chinese script tags take priority over the region. Languages with several variants
+    /// match the region first, then fall back to the first variant in `ALL`.
     fn closest(locale: &str) -> Self {
         let wanted = parts(locale);
+
+        if wanted.0 == "zh" {
+            let tag = locale.split(['.', '@']).next().unwrap_or_default();
+            let script = tag.split(['-', '_']).find(|subtag| subtag.len() == 4);
+            if let Some(script) = script {
+                if script.eq_ignore_ascii_case("Hant") {
+                    return Self::ChineseTraditional;
+                }
+                if script.eq_ignore_ascii_case("Hans") {
+                    return Self::ChineseSimplified;
+                }
+            }
+            if matches!(wanted.1.as_deref(), Some("TW" | "HK" | "MO")) {
+                return Self::ChineseTraditional;
+            }
+        }
 
         Self::ALL
             .into_iter()
@@ -148,6 +168,7 @@ impl Language {
             Self::PortugueseBrazilian => langid!("pt-BR"),
             Self::PortugueseEuropean => langid!("pt-PT"),
             Self::ChineseSimplified => langid!("zh-CN"),
+            Self::ChineseTraditional => langid!("zh-TW"),
             Self::Turkish => langid!("tr"),
             Self::Albanian => langid!("sq"),
             Self::Vietnamese => langid!("vi"),
@@ -191,6 +212,23 @@ mod tests {
         );
         assert_eq!(Language::closest("pt-BR"), Language::PortugueseBrazilian);
         assert_eq!(Language::closest("zh-Hans-CN"), Language::ChineseSimplified);
+    }
+
+    #[test]
+    fn chinese_follows_the_script_before_the_region() {
+        assert_eq!(Language::closest("zh-TW"), Language::ChineseTraditional);
+        assert_eq!(
+            Language::closest("zh_HK.UTF-8"),
+            Language::ChineseTraditional
+        );
+        assert_eq!(Language::closest("zh-Hant"), Language::ChineseTraditional);
+        assert_eq!(
+            Language::closest("zh-Hant-CN"),
+            Language::ChineseTraditional
+        );
+        assert_eq!(Language::closest("zh-Hans-TW"), Language::ChineseSimplified);
+        assert_eq!(Language::closest("zh-CN"), Language::ChineseSimplified);
+        assert_eq!(Language::closest("zh"), Language::ChineseSimplified);
     }
 
     #[test]

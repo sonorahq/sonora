@@ -28,8 +28,8 @@ use state::{
     Reorder, Shelf, Sonora,
 };
 use ui::{
-    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, ROW_GROUP,
-    RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
+    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, Playing,
+    ROW_GROUP, RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
 };
 
 use crate::shared::blend::{Joined, Reach};
@@ -99,6 +99,11 @@ pub(crate) trait Tracks: 'static {
     /// that has dates or comes in some other order.
     fn arrival(&self, _cx: &App) -> Option<Arrival> {
         None
+    }
+
+    /// Whether rows of this list can carry a Date added at all, asked while it has no rows yet.
+    fn dates_rows(&self, _cx: &App) -> bool {
+        true
     }
 
     /// When a row was added, as the Date added column shows and sorts it. A list may leave out
@@ -306,9 +311,6 @@ pub(crate) struct TrackSource {
     table: Option<WeakEntity<TableState<TrackSource>>>,
     sieve: TrackSieve,
     spread: RefCell<Option<Spread>>,
-    /// Which columns hold anything, kept for the rows they were worked out for, since the table
-    /// asks for every column on each step of a resize.
-    filled: RefCell<Option<Filled>>,
     /// The first row the playing track sits on, kept for the rows and the track it was found for.
     playing: RefCell<Option<(Stamp, TrackId, Option<usize>)>>,
     /// Keys the Random sort, so the shuffle holds still until the page is opened again or
@@ -345,42 +347,6 @@ impl Stamp {
             first: at(first),
             last: at(last),
             ends: hasher.finish(),
-        }
-    }
-}
-
-/// The columns worked out for the rows `stamp` tells, by field bit: those asked about so far in
-/// `known`, and the ones among them that hold anything in `filled`.
-struct Filled {
-    stamp: Stamp,
-    known: u16,
-    filled: u16,
-}
-
-impl Filled {
-    /// What is known of `field` for rows that read as `stamp`.
-    fn of(this: &Option<Self>, stamp: Stamp, field: TrackField) -> Option<bool> {
-        let bit = 1 << field as u16;
-        this.as_ref()
-            .filter(|filled| filled.stamp == stamp && filled.known & bit != 0)
-            .map(|filled| filled.filled & bit != 0)
-    }
-
-    /// Notes whether `field` holds anything in rows that read as `stamp`.
-    fn note(this: &mut Option<Self>, stamp: Stamp, field: TrackField, any: bool) {
-        let bit = 1 << field as u16;
-        if this.as_ref().is_none_or(|filled| filled.stamp != stamp) {
-            *this = Some(Self {
-                stamp,
-                known: 0,
-                filled: 0,
-            });
-        }
-        if let Some(filled) = this {
-            filled.known |= bit;
-            if any {
-                filled.filled |= bit;
-            }
         }
     }
 }
@@ -438,7 +404,6 @@ impl TrackSource {
             table: None,
             sieve: TrackSieve::default(),
             spread: RefCell::new(None),
-            filled: RefCell::new(None),
             playing: RefCell::new(None),
             seed: RandomState::new(),
         }
@@ -896,14 +861,18 @@ impl TrackSource {
 
     /// Whether the current track is playing locally or remotely, for its first row only.
     pub(crate) fn now_playing(&self, row: usize, cx: &App) -> Option<bool> {
+        let (sole, playing) = self.current_row(cx)?;
+        (sole == row).then_some(playing)
+    }
+
+    /// The first row the current track sits on, and whether it is playing locally or remotely.
+    fn current_row(&self, cx: &App) -> Option<(usize, bool)> {
         let (current, playing) = track_playback(self.playback.read(cx), cx);
         let current = current?;
+        let playing = playing?;
         let tracks = self.provider.tracks(cx);
-        if tracks.get(row)?.id.as_ref() != Some(&current) {
-            return None;
-        }
-        // the playing row is drawn every frame, so where it first sits is found once per list,
-        // and found again once a reorder in place has put another track there
+        // where the playing track first sits is found once per list, and found again once a
+        // reorder in place has put another track there
         let stamp = Stamp::of(tracks);
         let kept = self
             .playing
@@ -926,7 +895,7 @@ impl TrackSource {
             }
         }?;
 
-        playing.filter(|_| sole == row)
+        Some((sole, playing))
     }
 
     pub(crate) fn at(&self, row: usize, cx: &App) -> Option<Track> {
@@ -955,7 +924,7 @@ impl TableSource for TrackSource {
 
     /// A list that comes in the order it was added shows no Date added column, even once a
     /// song added here has been stamped with today's date.
-    fn populated(&self, field: TrackField, cx: &App) -> bool {
+    fn populated(&self, field: TrackField, rows: &[usize], cx: &App) -> bool {
         if field == TrackField::AddedAt && self.provider.arrival(cx).is_some() {
             return false;
         }
@@ -968,30 +937,21 @@ impl TableSource for TrackSource {
                 .as_ref()
                 .is_some_and(|library| library.read(cx).dates_likes(LibraryPart::Tracks));
         }
+        if rows.is_empty() {
+            return field != TrackField::AddedAt || self.provider.dates_rows(cx);
+        }
         let tracks = self.provider.tracks(cx);
-        if tracks.is_empty() {
-            return true;
+        let mut shown = rows.iter().filter_map(|&row| tracks.get(row));
+        match field {
+            TrackField::Artists => shown.any(|track| !track.artists.is_empty()),
+            TrackField::Album => shown.any(|track| !track.album.is_empty()),
+            TrackField::Genre => shown.any(|track| !track.genres.is_empty()),
+            TrackField::AddedAt => shown.any(|track| self.provider.added_at(track, cx).is_some()),
+            TrackField::PlayedAt => shown.any(|track| track.added_at.is_some()),
+            TrackField::AddedBy => shown.any(|track| track.meta.added_by.is_some()),
+            TrackField::Plays => shown.any(|track| track.meta.playcount.is_some()),
+            _ => true,
         }
-
-        // a column nothing fills is read to its last row, so the answer is kept for the rows
-        let stamp = Stamp::of(tracks);
-        if let Some(any) = Filled::of(&self.filled.borrow(), stamp, field) {
-            return any;
-        }
-        let any = match field {
-            TrackField::Artists => tracks.iter().any(|track| !track.artists.is_empty()),
-            TrackField::Album => tracks.iter().any(|track| !track.album.is_empty()),
-            TrackField::Genre => tracks.iter().any(|track| !track.genres.is_empty()),
-            TrackField::AddedAt => tracks
-                .iter()
-                .any(|track| self.provider.added_at(track, cx).is_some()),
-            TrackField::PlayedAt => tracks.iter().any(|track| track.added_at.is_some()),
-            TrackField::AddedBy => tracks.iter().any(|track| track.meta.added_by.is_some()),
-            TrackField::Plays => tracks.iter().any(|track| track.meta.playcount.is_some()),
-            _ => return true,
-        };
-        Filled::note(&mut self.filled.borrow_mut(), stamp, field, any);
-        any
     }
 
     fn directed(&self, field: TrackField) -> bool {
@@ -999,11 +959,11 @@ impl TableSource for TrackSource {
     }
 
     /// A list that comes in the order it was added sorts by Date added through that order.
-    fn sorts_by(&self, field: TrackField, cx: &App) -> bool {
+    fn sorts_by(&self, field: TrackField, populated: bool, cx: &App) -> bool {
         match field {
             TrackField::Random => true,
             TrackField::AddedAt if self.provider.arrival(cx).is_some() => true,
-            _ => self.populated(field, cx),
+            _ => populated,
         }
     }
 
@@ -1109,6 +1069,10 @@ impl TableSource for TrackSource {
 
     fn playing(&self, row: usize, cx: &App) -> bool {
         self.now_playing(row, cx).is_some()
+    }
+
+    fn playing_rows(&self, cx: &App) -> Playing {
+        Playing::One(self.current_row(cx).map(|(sole, _)| sole))
     }
 
     fn is_loading(&self, cx: &App) -> bool {

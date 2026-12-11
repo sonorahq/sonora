@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,14 +21,14 @@ use async_trait::async_trait;
 use engine::Loudness;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use music::features::{
-    EditableLibrary, EditorsPicks, FolderEdits, NewReleases, Pins, PlaylistFolders, PlaylistOrder,
-    PlaylistVisibility, Radio, ShelfPages,
+    EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins, PlaylistFolders,
+    PlaylistOrder, PlaylistVisibility, Radio, ShelfPages,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Filed, Found,
-    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi,
+    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, Isrc, ItemId, MediaKind, MusicApi,
     OutlineEntry, Page, Pages, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
-    PlaylistFolder, SavedArtist, SectionLink, Track, UserProfile, escape,
+    PlaylistFolder, SavedArtist, SearchPart, SectionLink, Track, UserProfile, escape,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -189,12 +190,14 @@ const STATION: usize = 10;
 /// How many of those requests make a queue worth having behind a track.
 const STATION_PULLS: usize = 3;
 
-/// How many times one read is sent before its failure belongs to the caller.
+/// How many times one read, or a write that lands the same however often it is sent, is tried
+/// before its failure belongs to the caller.
 ///
 /// Apple's gateway sheds load while a library is being pulled: it answers 503, or takes the
-/// request and then cuts the body short of the length it announced. Neither says anything about
-/// the account or the request, and asking again a moment later lands. Only reads are repeated,
-/// since a write that broke on the way back may still have been applied.
+/// request and then cuts the body short of the length it announced. Its Cloud Library also
+/// answers 500 to a share of requests for minutes at a time. None of it says anything about the
+/// account or the request, and asking again a moment later lands. Any other write is sent once,
+/// since one that broke on the way back may still have been applied.
 const TRIES: u32 = 3;
 
 /// How long to wait before sending a read again. Doubled after every attempt, and spread over
@@ -210,6 +213,8 @@ const RETRY_CAP: Duration = Duration::from_secs(5);
 #[derive(Clone)]
 pub struct AppleClient {
     http: reqwest::Client,
+    /// Where requests go, [`API`] outside of tests.
+    api: Arc<str>,
     user_token: Arc<str>,
     bearer: Arc<str>,
     storefront: Arc<str>,
@@ -331,6 +336,7 @@ impl AppleClient {
         let bearer = auth::bearer(&http).await?;
         let mut client = Self {
             http,
+            api: API.into(),
             user_token: user_token.into(),
             bearer: bearer.into(),
             storefront: "us".into(),
@@ -416,23 +422,20 @@ impl AppleClient {
         format!("/catalog/{}{path}", escape::component(&self.storefront))
     }
 
-    /// One request against the API, sent again with a growing wait while the gateway is what
-    /// failed rather than the request. Answers with the body as Apple sent it.
+    /// One request against the API, sent up to `tries` times with a growing wait while the
+    /// gateway is what failed rather than the request. Answers with the body as Apple sent it.
     ///
-    /// A read gets [`TRIES`] attempts. A write gets one: its answer may have been lost on the
-    /// way back after Apple had already applied it, and adding a playlist twice is worse than
-    /// reporting a failure once.
+    /// A read gets [`TRIES`] attempts, and so does a write that changes nothing when sent twice.
+    /// Any other write gets one: its answer may have been lost on the way back after Apple had
+    /// already applied it, and adding a playlist twice is worse than reporting a failure once.
     async fn send(
         &self,
         method: reqwest::Method,
         path: &str,
         query: &[(&str, &str)],
         body: Option<Value>,
+        tries: u32,
     ) -> Result<String> {
-        let tries = match method == reqwest::Method::GET {
-            true => TRIES,
-            false => 1,
-        };
         let mut tried = 0;
         loop {
             let error = match self.send_once(&method, path, query, body.as_ref()).await {
@@ -466,7 +469,7 @@ impl AppleClient {
     ) -> Result<String> {
         let mut request = self
             .http
-            .request(method.clone(), format!("{API}{path}"))
+            .request(method.clone(), format!("{}{path}", self.api))
             .header(
                 reqwest::header::AUTHORIZATION,
                 format!("Bearer {}", self.bearer),
@@ -528,7 +531,21 @@ impl AppleClient {
     /// A read, answered with the body as Apple sent it, for the caller to read with
     /// [`wire::answer`].
     pub(crate) async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<String> {
-        self.send(reqwest::Method::GET, path, query, None).await
+        self.send(reqwest::Method::GET, path, query, None, TRIES)
+            .await
+    }
+
+    /// A write that leaves the same result however many times Apple applies it, such as a
+    /// favorite or a song added to the library. It is tried as often as a read.
+    async fn repeated(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<()> {
+        self.send(method, path, query, None, TRIES)
+            .await
+            .map(|_| ())
     }
 
     async fn post(
@@ -537,23 +554,23 @@ impl AppleClient {
         query: &[(&str, &str)],
         body: Option<Value>,
     ) -> Result<String> {
-        self.send(reqwest::Method::POST, path, query, body).await
+        self.send(reqwest::Method::POST, path, query, body, 1).await
     }
 
     async fn put(&self, path: &str, body: Value) -> Result<()> {
-        self.send(reqwest::Method::PUT, path, &[], Some(body))
+        self.send(reqwest::Method::PUT, path, &[], Some(body), 1)
             .await
             .map(|_| ())
     }
 
     async fn patch(&self, path: &str, body: Value) -> Result<()> {
-        self.send(reqwest::Method::PATCH, path, &[], Some(body))
+        self.send(reqwest::Method::PATCH, path, &[], Some(body), 1)
             .await
             .map(|_| ())
     }
 
     async fn delete(&self, path: &str, query: &[(&str, &str)]) -> Result<()> {
-        self.send(reqwest::Method::DELETE, path, query, None)
+        self.send(reqwest::Method::DELETE, path, query, None, 1)
             .await
             .map(|_| ())
     }
@@ -879,7 +896,7 @@ impl AppleClient {
 
     /// One page of a listing as the text Apple sent, left unparsed.
     async fn body(&self, path: &str, query: &[(&str, &str)]) -> Result<Box<str>> {
-        self.send(reqwest::Method::GET, path, query, None)
+        self.send(reqwest::Method::GET, path, query, None, TRIES)
             .await
             .map(String::into_boxed_str)
     }
@@ -889,7 +906,9 @@ impl AppleClient {
     ///
     /// Ask for favorite status over the listing's ids, `batch` at a time. Apple can report
     /// `inFavorites` for artists and reports a personal rating of 1 on older responses. At
-    /// most [`FAN`] batches are in flight at once.
+    /// most [`FAN`] batches are in flight at once. The answers are kept like a listing, so
+    /// loads that overlap or follow within [`LISTING_TTL`] ask about the same ids once between
+    /// them, and the next write drops them.
     async fn rated<T>(&self, kind: &str, batch: usize, items: Vec<(String, T)>) -> Result<Vec<T>> {
         let key = format!("ids[library-{kind}]");
         let field = format!("fields[library-{kind}]");
@@ -908,16 +927,29 @@ impl AppleClient {
             })
             .collect();
         let (key, field) = (key.as_str(), field.as_str());
-        let answers: Vec<String> = stream::iter(batches)
-            .map(|ids| async move {
-                let query = [(key, ids.as_str()), (field, fields)];
-                self.get("/me/library", &query).await
+        let asked = {
+            let mut hasher = DefaultHasher::new();
+            batches.hash(&mut hasher);
+            hasher.finish().to_string()
+        };
+        let rows = items.len();
+        let cell = self.cell("/me/library", batch, &[(key, &asked), (field, fields)]);
+        let answers = cell
+            .get_or_try_init(move || async move {
+                let pages: Vec<Box<str>> = stream::iter(batches)
+                    .map(|ids| async move {
+                        let query = [(key, ids.as_str()), (field, fields)];
+                        self.body("/me/library", &query).await
+                    })
+                    .buffer_unordered(FAN)
+                    .try_collect()
+                    .await?;
+                anyhow::Ok(Arc::new(Bodies { pages, rows }))
             })
-            .buffer_unordered(FAN)
-            .try_collect()
-            .await?;
+            .await?
+            .clone();
         let mut loved = HashSet::new();
-        for body in &answers {
+        for body in &answers.pages {
             let answered: wire::Answer = wire::answer(body);
             loved.extend(
                 answered
@@ -958,19 +990,19 @@ impl AppleClient {
             false => format!("ids[{kind}]"),
         };
         let query = [(key.as_str(), id)];
-        match saved {
-            true => self.post("/me/favorites", &query, None).await.map(|_| ()),
-            false => self.delete("/me/favorites", &query).await,
-        }
+        let method = match saved {
+            true => reqwest::Method::POST,
+            false => reqwest::Method::DELETE,
+        };
+        self.repeated(method, "/me/favorites", &query).await
     }
 
     /// Adds one catalog song or album to the library. Apple answers at once and fills the
     /// library a moment later.
     async fn add(&self, kind: &str, id: &str) -> Result<()> {
         let key = format!("ids[{kind}]");
-        self.post("/me/library", &[(key.as_str(), id)], None)
+        self.repeated(reqwest::Method::POST, "/me/library", &[(key.as_str(), id)])
             .await
-            .map(|_| ())
     }
 
     /// The catalog id behind a library song or album, so a library copy can be added back
@@ -1148,22 +1180,33 @@ impl AppleClient {
 
     /// The tracks of a playlist, from the first page or from a continuation, with the
     /// continuation behind them and how many tracks the whole playlist has, when Apple says.
+    /// A 404 reads as an empty playlist with no total, since Apple also sends one for a full
+    /// playlist now and then.
     async fn playlist_page(&self, path: &str) -> Result<(Vec<Track>, Option<String>, Option<u32>)> {
+        match self.playlist_rows_at(path, None).await {
+            Err(error) if error.is::<Missing>() => Ok((Vec::new(), None, None)),
+            answered => answered,
+        }
+    }
+
+    /// One page of a playlist's tracks, starting at `offset` when one is given. A 404 stays an
+    /// error, since a page in the middle of a playlist Apple counted rows for cannot be empty.
+    async fn playlist_rows_at(
+        &self,
+        path: &str,
+        offset: Option<usize>,
+    ) -> Result<(Vec<Track>, Option<String>, Option<u32>)> {
         let limit = PAGE.to_string();
-        let answered = self
-            .get(
-                path,
-                &[
-                    ("limit", &limit),
-                    ("include[songs]", "artists,albums"),
-                    ("include[library-songs]", "catalog,albums,artists"),
-                ],
-            )
-            .await;
-        let body = match answered {
-            Err(error) if error.is::<Missing>() => return Ok((Vec::new(), None, Some(0))),
-            answered => answered?,
-        };
+        let offset = offset.map(|offset| offset.to_string());
+        let mut query = vec![
+            ("limit", limit.as_str()),
+            ("include[songs]", "artists,albums"),
+            ("include[library-songs]", "catalog,albums,artists"),
+        ];
+        if let Some(offset) = offset.as_deref() {
+            query.push(("offset", offset));
+        }
+        let body = self.get(path, &query).await?;
         let outline = wire::outline(&body);
         let tracks =
             outline.read(&|row: &Resource<'_>| wire::playlist_track(row, &self.root_genre));
@@ -1781,7 +1824,17 @@ impl MusicApi for AppleClient {
                 .iter()
                 .filter_map(wire::similar_artist)
                 .collect()),
+            mixed: None,
         }
+    }
+
+    /// The one catalog request answers every kind at once, so nothing lands early.
+    async fn search_with_preview(
+        &self,
+        query: &str,
+        _preview: tokio::sync::mpsc::Sender<SearchPart>,
+    ) -> Found {
+        self.search_all(query).await
     }
 
     /// A catalog song or library song, with its artists and album so both are somewhere to go.
@@ -2187,7 +2240,16 @@ impl MusicApi for AppleClient {
             }
             .context("cannot read the apple playlist")?
         };
-        let (tracks, continuation, total) = self.playlist_page(&format!("{path}/tracks")).await?;
+        let tracks_path = format!("{path}/tracks");
+        let (mut tracks, mut continuation, mut total) = self.playlist_page(&tracks_path).await?;
+        // Apple's library sometimes answers a playlist with rows with a 404 that reads as an
+        // empty playlist, and asking again lists the rows.
+        let mut tried = 0;
+        while tracks.is_empty() && playlist.track_count > 0 && tried + 1 < TRIES {
+            tokio::time::sleep(backoff(tried)).await;
+            tried += 1;
+            (tracks, continuation, total) = self.playlist_page(&tracks_path).await?;
+        }
         // The total is what the header shows while the rest of a long playlist is still on its
         // way, so the count does not climb a page at a time.
         Ok(PlaylistDetail {
@@ -2235,13 +2297,30 @@ impl MusicApi for AppleClient {
         }
     }
 
-    /// One more page of a playlist. The continuation is the link Apple handed back.
+    /// The rest of a playlist from the link Apple handed back. Once a page names the total, every
+    /// page behind it is asked for at once, [`FAN`] at a time, so a long library playlist costs
+    /// two waits rather than one per page. A listing with no total goes on a page at a time.
     async fn playlist_continuation(
         &self,
         continuation: &str,
     ) -> Result<(Vec<Track>, Option<String>)> {
-        let (tracks, next, _) = self.playlist_page(continuation).await?;
-        Ok((tracks, next))
+        let (mut tracks, next, total) = self.playlist_rows_at(continuation, None).await?;
+        let Some(next) = next else {
+            return Ok((tracks, None));
+        };
+        let (Some(total), Some((path, from))) = (total, continuation_offset(&next)) else {
+            return Ok((tracks, Some(next)));
+        };
+        let total = total as usize;
+        let pages: Vec<_> = stream::iter((from..total).step_by(PAGE))
+            .map(|offset| self.playlist_rows_at(path, Some(offset)))
+            .buffered(FAN)
+            .try_collect()
+            .await?;
+        for (rows, _, _) in pages {
+            tracks.extend(rows);
+        }
+        Ok((tracks, None))
     }
 
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
@@ -2585,6 +2664,29 @@ impl EditorsPicks for AppleClient {
     }
 }
 
+/// Looks the code up in the account's own storefront, so every song found can play there.
+#[async_trait]
+impl IsrcLookup for AppleClient {
+    async fn by_isrc(&self, isrc: &Isrc) -> Result<Vec<Track>> {
+        let body = self
+            .get(
+                &self.catalog("/songs"),
+                &[
+                    ("filter[isrc]", isrc.as_str()),
+                    ("include", "artists,albums"),
+                ],
+            )
+            .await
+            .context("cannot look an isrc up on apple music")?;
+        let answered: wire::Answer = wire::answer(&body);
+        Ok(answered
+            .data
+            .iter()
+            .filter_map(|row| wire::song(row, &self.root_genre))
+            .collect())
+    }
+}
+
 #[async_trait]
 impl ShelfPages for AppleClient {
     async fn shelf_page(&self, shelf: &str) -> Result<GenreDetail> {
@@ -2810,10 +2912,16 @@ impl FolderEdits for AppleClient {
             escape::component(entry.id().as_str())
         );
         let folder = folder.map_or(PLAYLISTS_ROOT, ItemId::as_str);
-        self.send(reqwest::Method::PUT, &path, &[], Some(folder_link(folder)))
-            .await
-            .context("cannot move into the folder")
-            .map(|_| ())
+        self.send(
+            reqwest::Method::PUT,
+            &path,
+            &[],
+            Some(folder_link(folder)),
+            1,
+        )
+        .await
+        .context("cannot move into the folder")
+        .map(|_| ())
     }
 
     /// A playlist just added from the catalog keeps its catalog id until the library is read
@@ -2954,6 +3062,18 @@ fn backoff(tried: u32) -> Duration {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.subsec_nanos());
     base + base.mul_f32(nanos as f32 / 1e9)
+}
+
+/// The path and starting row of a continuation link such as
+/// `/me/library/playlists/p.X/tracks?offset=100`, or `None` when it names no offset.
+fn continuation_offset(link: &str) -> Option<(&str, usize)> {
+    let (path, query) = link.split_once('?')?;
+    let offset = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("offset="))?
+        .parse()
+        .ok()?;
+    Some((path, offset))
 }
 
 /// The id of a library row, which is the library's own rather than the catalog's.
@@ -3141,7 +3261,158 @@ fn folder_link(id: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::mem::DropGuard;
+
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::{TcpListener, TcpStream};
+
     use super::*;
+
+    #[test]
+    fn a_continuation_link_names_its_path_and_first_row() {
+        assert_eq!(
+            continuation_offset("/me/library/playlists/p.DV7rO5AidGX4gYV/tracks?offset=100"),
+            Some(("/me/library/playlists/p.DV7rO5AidGX4gYV/tracks", 100))
+        );
+        assert_eq!(
+            continuation_offset("/catalog/pl/playlists/pl.u-W/tracks?limit=100&offset=300"),
+            Some(("/catalog/pl/playlists/pl.u-W/tracks", 300))
+        );
+        assert_eq!(
+            continuation_offset("/me/library/playlists/p.X/tracks"),
+            None
+        );
+        assert_eq!(
+            continuation_offset("/me/library/playlists/p.X/tracks?limit=100"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_favorite_is_sent_again_while_cloud_library_fails() {
+        let stub = Stub::start(vec![(500, CLOUD_LIBRARY), (202, "")]).await;
+        stub.client()
+            .favorite("songs", "i.AWPV19dTN2g507K", true)
+            .await
+            .unwrap();
+        assert_eq!(
+            stub.asked(),
+            vec![
+                "POST /me/favorites?ids%5Blibrary-songs%5D=i.AWPV19dTN2g507K",
+                "POST /me/favorites?ids%5Blibrary-songs%5D=i.AWPV19dTN2g507K",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_playlist_is_added_to_the_library_once() {
+        let stub = Stub::start(vec![(500, CLOUD_LIBRARY), (202, "")]).await;
+        assert!(
+            stub.client()
+                .add_playlist_to_library("pl.u-X")
+                .await
+                .is_err()
+        );
+        assert_eq!(stub.asked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn overlapping_loads_ask_about_the_favorites_once() {
+        let rated = r#"{"data":[{"id":"i.A","type":"library-songs","attributes":{"personalRating":1}},{"id":"i.B","type":"library-songs","attributes":{}}]}"#;
+        let stub = Stub::start(vec![(200, rated)]).await;
+        let client = stub.client();
+        let songs = vec![("i.A".to_owned(), 'a'), ("i.B".to_owned(), 'b')];
+        let (first, second) = tokio::join!(
+            client.rated("songs", RATED_SONGS, songs.clone()),
+            client.rated("songs", RATED_SONGS, songs.clone()),
+        );
+        assert_eq!(first.unwrap(), vec!['a']);
+        assert_eq!(second.unwrap(), vec!['a']);
+        assert_eq!(stub.asked().len(), 1);
+
+        client.forget();
+        client.rated("songs", RATED_SONGS, songs).await.unwrap();
+        assert_eq!(stub.asked().len(), 2);
+    }
+
+    /// What Apple's gateway says while its Cloud Library is down.
+    const CLOUD_LIBRARY: &str =
+        r#"{"errors":[{"status":"500","detail":"Service failure: Cloud Library"}]}"#;
+
+    /// A stand-in for Apple's API on a local port. Each request takes the next queued answer
+    /// and the last one repeats, and every request is recorded by its method and target.
+    struct Stub {
+        api: String,
+        asked: Arc<Mutex<Vec<String>>>,
+        _task: DropGuard<tokio::task::JoinHandle<()>, fn(tokio::task::JoinHandle<()>)>,
+    }
+
+    impl Stub {
+        async fn start(answers: Vec<(u16, &'static str)>) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let api = format!("http://{}", listener.local_addr().unwrap());
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let recording = asked.clone();
+            let task = tokio::spawn(async move {
+                while let Ok((socket, _)) = listener.accept().await {
+                    let at = recording.lock().unwrap().len();
+                    let answer = answers[at.min(answers.len() - 1)];
+                    tokio::spawn(answer_with(socket, answer, recording.clone()));
+                }
+            });
+            Self {
+                api,
+                asked,
+                _task: DropGuard::new(task, |task| task.abort()),
+            }
+        }
+
+        fn client(&self) -> AppleClient {
+            rustls::crypto::ring::default_provider()
+                .install_default()
+                .ok();
+            AppleClient {
+                http: reqwest::Client::new(),
+                api: self.api.as_str().into(),
+                user_token: "user".into(),
+                bearer: "bearer".into(),
+                storefront: "us".into(),
+                root_genre: Arc::default(),
+                station: Arc::default(),
+                listings: Arc::default(),
+                pinned: Arc::default(),
+            }
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    /// Reads one request off `socket`, records its request line and sends `answer` back.
+    async fn answer_with(
+        mut socket: TcpStream,
+        (status, body): (u16, &str),
+        recording: Arc<Mutex<Vec<String>>>,
+    ) {
+        let mut received = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while !received.windows(4).any(|end| end == b"\r\n\r\n") {
+            match socket.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(read) => received.extend_from_slice(&chunk[..read]),
+            }
+        }
+        let request = String::from_utf8_lossy(&received);
+        let line = request.lines().next().unwrap_or_default();
+        let target = line.rsplit_once(' ').map_or(line, |(target, _)| target);
+        recording.lock().unwrap().push(target.to_owned());
+        let response = format!(
+            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(response.as_bytes()).await.ok();
+    }
 
     #[test]
     fn library_ids_are_told_apart_from_catalog_ones() {

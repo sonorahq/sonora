@@ -398,6 +398,7 @@ pub fn track(value: &Value) -> Option<Track> {
             .or_else(|| text(&album, &["release_date"]))
             .and_then(music::ReleaseDate::parse),
         meta: TrackMeta {
+            isrc: plain(value, &["ISRC", "isrc"]),
             bpm: value
                 .get("bpm")
                 .and_then(|bpm| bpm.as_f64().or_else(|| bpm.as_str()?.parse().ok()))

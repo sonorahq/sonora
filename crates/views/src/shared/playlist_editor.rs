@@ -4,12 +4,14 @@ use gpui::{
     Task, Window, div,
 };
 use i18n::t;
-use music::features::{FolderEdits, PlaylistCovers};
+use music::features::{FixedCovers, FolderEdits, PlaylistCovers};
 use music::{Filed, ItemId, Playlist, TrackId};
 use state::{Addition, CoverEdit, Leaving, Outcome, Shelf, Sonora, Toasts, cover_problem};
 use ui::{
     ActiveTheme as _, Artwork, Button, Field, Form, Input, Modal, ModalFocus, PinKind, TabBar,
 };
+
+use crate::shared::overlay::Overlay;
 
 #[derive(Clone)]
 pub(crate) enum Edit {
@@ -369,12 +371,12 @@ impl PlaylistEditor {
 
     fn details(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let covers = Sonora::global(cx)
+        let features = Sonora::global(cx)
             .session
             .read(cx)
-            .features_of(Shelf::of(&playlist.id))
-            .has::<dyn PlaylistCovers>();
-        let removable = self.cover != CoverEdit::Remove;
+            .features_of(Shelf::of(&playlist.id));
+        let covers = features.has::<dyn PlaylistCovers>();
+        let removable = self.cover != CoverEdit::Remove && !features.has::<FixedCovers>();
         div()
             .flex()
             .gap(theme.metrics.pad)
@@ -425,6 +427,12 @@ impl PlaylistEditor {
                         )
                     }),
             )
+    }
+}
+
+impl Overlay for PlaylistEditor {
+    fn open(&self, _: &Window, _: &App) -> bool {
+        self.edit.is_some()
     }
 }
 

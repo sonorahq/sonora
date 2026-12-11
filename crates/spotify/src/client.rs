@@ -6,8 +6,8 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, EditorsPicks, FolderEdits, NewReleases, Pins, PlaylistCovers, PlaylistFolders,
-    PlaylistOrder, PlaylistVisibility, Radio,
+    CollectionRadio, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins, PlaylistCovers,
+    PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
 
@@ -256,14 +256,6 @@ impl MusicApi for SpotifyClient {
         search::tracks(&self.session, query).await
     }
 
-    async fn search_with_preview(
-        &self,
-        query: &str,
-        preview: tokio::sync::mpsc::Sender<music::SearchPart>,
-    ) -> music::Found {
-        search::with_preview(&self.session, query, &preview).await
-    }
-
     async fn search_albums(&self, query: &str) -> Result<Vec<Album>> {
         search::albums(&self.session, query).await
     }
@@ -397,6 +389,13 @@ impl CollectionRadio for SpotifyClient {
             sequence::radio(&self.session, sequence::radio_kind(seed), id).await?,
             None,
         ))
+    }
+}
+
+#[async_trait]
+impl IsrcLookup for SpotifyClient {
+    async fn by_isrc(&self, isrc: &music::Isrc) -> Result<Vec<Track>> {
+        search::by_isrc(&self.session, isrc).await
     }
 }
 

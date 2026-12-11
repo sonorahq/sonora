@@ -21,7 +21,6 @@ menu-downloading = S'està baixant. Fes-hi clic per aturar la baixada
 menu-start-radio = Inicia la ràdio
 menu-go-to-album = Ves a l'àlbum
 menu-go-to-artist = Ves a l'artista
-menu-go-to-playlist = Ves a la llista de reproducció
 menu-view-details = Mostra els detalls
 menu-copy-link = Copia l'enllaç
 menu-select-all = Selecciona-ho tot

@@ -22,6 +22,7 @@ use crate::shared::cards::track_status;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
+use crate::shared::stage::Stage;
 use crate::shared::station_editor::{StationEdit, StationEditor};
 use crate::shared::station_menu::{export, station_menu};
 use crate::shared::tracks::{STATION_COLUMNS, TrackSource, TrackTable as _, Tracks};
@@ -192,6 +193,7 @@ impl RadioView {
         PageHero::new("radio-hero", t!("nav-radio"))
             .fallback("icons/radio.svg")
             .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
             .meta(HeroMetaStrip::new().text(t!("count-stations", count = count)))
             .actions(
                 div()
@@ -411,7 +413,11 @@ impl Render for RadioView {
         let page = Page::new("radio-page", &self.scrollbar)
             .pt(inset)
             .pb(inset)
-            .child(div().px(inset).pb(inset).child(self.header(cx)))
+            .child(
+                Stage::new(self.header(cx), &self.scrollbar)
+                    .accent()
+                    .pb(inset),
+            )
             .map(|page| match mode {
                 Mode::Grid => page.child(self.cards(&shown, &dial, moving, window, cx)),
                 Mode::List => page.table(&self.table),

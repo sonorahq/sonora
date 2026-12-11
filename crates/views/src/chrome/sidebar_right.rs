@@ -3,7 +3,7 @@ use gpui::{App, Context, Entity, Pixels, Render, StyleRefinement, Window, div, p
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, Veiled as _};
 
-use crate::chrome::{Aside, Members};
+use crate::chrome::{Aside, Comments, Members};
 
 const MIN_WIDTH: Pixels = px(240.);
 const MAX_WIDTH: Pixels = px(560.);
@@ -12,11 +12,12 @@ fn fills_content(width: Pixels) -> bool {
     !Room::of(width).fits(Room::Wide)
 }
 
-/// The right sidebar: the queue and the lyrics, which share one view, and the members of the
-/// session or Jam the listener is in.
+/// The right sidebar: the queue and the lyrics, which share one view, the members of the
+/// session or Jam the listener is in, and the comments on the song playing.
 pub(crate) struct SidebarRight {
     aside: Entity<Aside>,
     members: Entity<Members>,
+    comments: Entity<Comments>,
     settings: Entity<AppSettings>,
     width: Pixels,
     open: bool,
@@ -41,13 +42,14 @@ impl SidebarRight {
         let width = px(settings.read(cx).sidebar_right_width()).clamp(MIN_WIDTH, MAX_WIDTH);
         let open = settings.read(cx).sidebar_right_open();
         let tab = settings.read(cx).sidebar_right_tab();
-        // the shared view starts on the queue while the members are what shows
+        // the shared view starts on the queue while the members or the comments are what shows
         let shown = match tab {
-            SideTab::Members => SideTab::Queue,
+            SideTab::Members | SideTab::Comments => SideTab::Queue,
             tab => tab,
         };
         let aside = cx.new(|cx| Aside::new(queue, playback, shown, true, cx));
         let members = cx.new(Members::new);
+        let comments = cx.new(Comments::new);
         cx.observe(&settings, |this, settings, cx| {
             if this.tab != SideTab::Lyrics || settings.read(cx).lyrics_enabled() {
                 return;
@@ -65,9 +67,10 @@ impl SidebarRight {
         })
         .detach();
 
-        Self {
+        let sidebar = Self {
             aside,
             members,
+            comments,
             settings,
             width,
             open,
@@ -75,7 +78,9 @@ impl SidebarRight {
             lingering: false,
             slides: 0,
             entrance: None,
-        }
+        };
+        sidebar.attend(cx);
+        sidebar
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -127,7 +132,7 @@ impl SidebarRight {
     pub(crate) fn toggle(&mut self, cx: &mut Context<Self>) {
         self.open = !self.open;
         self.slides += 1;
-        if self.open && self.tab != SideTab::Members {
+        if self.open && matches!(self.tab, SideTab::Queue | SideTab::Lyrics) {
             let tab = self.tab;
             self.aside.update(cx, |aside, cx| aside.show(tab, cx));
         }
@@ -147,7 +152,7 @@ impl SidebarRight {
             self.settings
                 .update(cx, |settings, cx| settings.set_sidebar_right_tab(tab, cx));
         }
-        if tab != SideTab::Members {
+        if matches!(tab, SideTab::Queue | SideTab::Lyrics) {
             self.aside.update(cx, |aside, cx| aside.show(tab, cx));
         }
         // A sidebar that opens on the tab slides out with it instead.
@@ -205,6 +210,16 @@ impl SidebarRight {
         let open = self.open;
         self.settings
             .update(cx, |settings, cx| settings.set_sidebar_right_open(open, cx));
+        self.attend(cx);
+    }
+
+    /// Tells the comments whether their panel shows, so they load only while it does.
+    fn attend(&self, cx: &mut App) {
+        let shown = self.open && self.tab == SideTab::Comments;
+        Sonora::global(cx)
+            .comments
+            .clone()
+            .update(cx, |comments, cx| comments.want(shown, cx));
     }
 
     fn persist(&self, cx: &mut Context<Self>) {
@@ -222,6 +237,7 @@ impl Render for SidebarRight {
         }
 
         let theme = *cx.theme();
+        let foot = super::foot_radius(window, cx);
         // The tab switched to enters the way a page does: a scrim of the sidebar's own colour
         // fades off it, so the queue and lyrics stay cached. A see-through window has no such
         // colour, so there the tab carries the fade itself and is drawn uncached while it runs,
@@ -230,11 +246,15 @@ impl Render for SidebarRight {
         let dissolving = theme.transparent && hidden > 0.;
         let tab = match self.tab {
             SideTab::Members => self.members.clone().into_any_element(),
+            SideTab::Comments => self.comments.clone().into_any_element(),
             _ if dissolving => self.aside.clone().into_any_element(),
+            // The lyrics sheet redraws on its own while a song plays, which leaves the sidebar
+            // and the workspace around it be.
             _ => self
                 .aside
                 .clone()
                 .cached(StyleRefinement::default().size_full())
+                .when(self.tab == SideTab::Lyrics, |this| this.island())
                 .into_any_element(),
         };
 
@@ -252,6 +272,7 @@ impl Render for SidebarRight {
             // them. Under a see-through window the workspace lays its fill before the sheet, so a
             // blur at the sheet's edge finds the sidebar there rather than the desktop.
             .when(!theme.transparent, |this| this.bg(theme.sidebar))
+            .rounded_br(foot)
             .border_color(gpui::transparent_black())
             .child(
                 div()
@@ -271,7 +292,14 @@ impl Render for SidebarRight {
                             .child(tab),
                     )
                     .when(hidden > 0. && !theme.transparent, |this| {
-                        this.child(div().absolute().inset_0().bg(theme.sidebar).opacity(hidden))
+                        this.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded_br(foot)
+                                .bg(theme.sidebar)
+                                .opacity(hidden),
+                        )
                     }),
             )
             .into_any_element()

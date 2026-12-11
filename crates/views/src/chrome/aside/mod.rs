@@ -15,14 +15,18 @@ use ui::{ActiveTheme as _, Label, snapped};
 
 use crate::chrome::Chrome;
 
+mod body;
+mod placed;
 mod queue;
+mod rows;
 mod sheet;
 mod verse;
+mod words;
 
 use queue::QueuePanel;
 use sheet::LyricsSheet;
 
-pub(crate) use sheet::VerseLook;
+pub(crate) use sheet::{PerchMoved, VerseLook};
 pub(crate) use verse::{verse, verse_gap, verse_sizes};
 
 /// How many frames in a row a panel asks for to measure what its render could not.
@@ -85,12 +89,15 @@ impl Aside {
     ) -> Self {
         let queue_frame = PanelFrame::new(titled, tab == SideTab::Queue);
         let sheet_frame = PanelFrame::new(titled, tab == SideTab::Lyrics);
+        let sheet = cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_frame, cx));
+        cx.subscribe(&sheet, |_, _, _: &PerchMoved, cx| cx.emit(PerchMoved))
+            .detach();
 
         Self {
             tab,
             titled,
             shown: true,
-            sheet: cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_frame, cx)),
+            sheet,
             queue: cx.new(|cx| QueuePanel::new(queue, playback, queue_frame, cx)),
         }
     }
@@ -122,8 +129,8 @@ impl Aside {
     pub(crate) fn scrollbar_active(&self, cx: &App) -> bool {
         match self.tab {
             SideTab::Lyrics => self.sheet.read(cx).scrollbar_active(cx),
-            // the members are never drawn here, but by `Members`
-            SideTab::Members => false,
+            // the members and comments are never drawn here, but by `Members` and `Comments`
+            SideTab::Members | SideTab::Comments => false,
             SideTab::Queue => self.queue.read(cx).scrollbar_active(cx),
         }
     }
@@ -149,7 +156,7 @@ impl Aside {
         match self.tab {
             SideTab::Queue => self.queue.read(cx).recall(window, cx),
             SideTab::Lyrics => self.sheet.update(cx, |sheet, cx| sheet.follow(cx)),
-            SideTab::Members => None,
+            SideTab::Members | SideTab::Comments => None,
         }
     }
 
@@ -302,6 +309,8 @@ impl RenderOnce for PanelHeader {
     }
 }
 
+impl gpui::EventEmitter<PerchMoved> for Aside {}
+
 impl Render for Aside {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -311,6 +320,7 @@ impl Render for Aside {
                 SideTab::Queue => t!("queue-title"),
                 SideTab::Lyrics => t!("lyrics-title"),
                 SideTab::Members => t!("members-title"),
+                SideTab::Comments => t!("comments-title"),
             })
             .flex()
             .flex_col()
@@ -322,6 +332,9 @@ impl Render for Aside {
                 SideTab::Lyrics => this.child(self.sheet.clone()),
                 SideTab::Members => this.when(self.titled, |this| {
                     this.child(PanelHeader::new("members-title"))
+                }),
+                SideTab::Comments => this.when(self.titled, |this| {
+                    this.child(PanelHeader::new("comments-title"))
                 }),
             })
     }

@@ -1,4 +1,5 @@
 mod aside;
+mod comments;
 mod downloads;
 pub(crate) mod jam;
 pub(crate) mod members;
@@ -19,7 +20,8 @@ mod toasts;
 mod toolbar;
 pub(crate) mod tools;
 
-pub(crate) use aside::{Aside, VerseLook, verse, verse_gap, verse_sizes};
+pub(crate) use aside::{Aside, PerchMoved, VerseLook, verse, verse_gap, verse_sizes};
+pub(crate) use comments::Comments;
 pub(crate) use jam::{JamCode, JamInvite, JamJoin};
 pub(crate) use members::Members;
 pub(crate) use notice::AppNotice;
@@ -36,34 +38,70 @@ pub(crate) use timeline::Timeline;
 #[cfg(target_os = "macos")]
 pub use title_bar::traffic_lights;
 pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
+pub(crate) use toasts::Footing;
 pub use toasts::ToastStack;
 pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+use gpui::Decorations;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, Corners, Div, Edges, Entity, Global, Pixels, SharedString, Window, div};
+use gpui::{
+    App, Corners, Div, Edges, Entity, Global, Hsla, Pixels, SharedString, Window, div,
+    linear_color_stop, linear_gradient, px,
+};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use state::AppSettings;
 use state::{PageWidth, Sonora};
-use ui::{ActiveTheme as _, Label, MIN_CONTENT, Room, Rounding};
+use ui::{ActiveTheme as _, Label, MIN_CONTENT, Room, Rounding, VeilEdge, VeilRamp, veil};
+
+/// How far what passes under a floating control blurs at the foot it floats over.
+const FOOT_BLUR: Pixels = px(6.);
+/// How far towards its ground colour what passes under a floating control fades at the foot.
+const FOOT_HAZE: f32 = 0.5;
+/// How many straight pieces the eased fade at a foot is drawn in, since a gradient only runs
+/// straight between two stops.
+const HAZE_PIECES: usize = 8;
 
 /// How many insets a page keeps beside it on its narrower side when it moves towards the
 /// window's centre. A page with less room than that around it stays where it is.
 const KEEP_INSETS: f32 = 6.;
 
 /// The radius every element touching a corner of the window rounds that corner with, or `None`
-/// under server-side decorations or `Rounding::Square`. It never exceeds half the title bar's
-/// height, since GPUI clamps a quad's radius to half its shorter side and the title bar would
-/// otherwise draw a tighter corner than the rest of the chrome.
+/// while the window is maximized, fullscreen or framed by the compositor, or under
+/// `Rounding::Square`. A compositor without server-side decorations, such as GNOME's, leaves the
+/// frame to Sonora even when they were asked for, and then the window takes `Rounding::Rounded`.
+/// It never exceeds half the title bar's height, since GPUI clamps a quad's radius to half its
+/// shorter side and the title bar would otherwise draw a tighter corner than the rest of the
+/// chrome.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(crate) fn window_radius(settings: &AppSettings, cx: &App, window: &Window) -> Option<Pixels> {
-    if window.is_fullscreen() || settings.server_side_decorations() {
+    if window.is_fullscreen()
+        || window.is_maximized()
+        || matches!(window.window_decorations(), Decorations::Server)
+    {
         return None;
     }
-    match settings.window_rounding() {
+    let rounding = match settings.server_side_decorations() {
+        true => Rounding::Rounded,
+        false => settings.window_rounding(),
+    };
+    match rounding {
         ui::Rounding::Square => None,
         rounding => Some(rounding.radius().min(cx.theme().metrics.title_bar / 2.)),
     }
+}
+
+/// The radius each element running under the player bar to the window's foot rounds the bottom
+/// corner it reaches with. It is zero while the bar stands below the page, since the bar then
+/// rounds those corners itself.
+pub(crate) fn foot_radius(window: &Window, cx: &App) -> Pixels {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if Chrome::bottom(cx) > Pixels::ZERO {
+        return window_radius(Sonora::global(cx).settings.read(cx), cx, window).unwrap_or_default();
+    }
+    let _ = (window, cx);
+    Pixels::ZERO
 }
 
 pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> {
@@ -78,6 +116,82 @@ pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> 
         .px_2()
         .pb_1()
         .child(Label::new(i18n::lookup(key, None)).eyebrow())
+}
+
+/// The band `band` tall at the foot of a surface that controls float over, the island over the
+/// sheet or the comment field over its list. What scrolls under it blurs and fades part of the
+/// way into the surface's `ground` colour towards the foot, both easing in and out, so it passes
+/// behind the controls rather than through them. A see-through window only blurs, since the
+/// colour laid over the surface's own fill would darken the foot into a shadow. The bottom
+/// `guard` of it takes no hover or click, so nothing lights up around what floats there, though
+/// what is under it still scrolls. The band rounds its bottom corners with `corners`, where they
+/// meet the window's own.
+pub(crate) fn foot_fade(
+    band: Pixels,
+    guard: Pixels,
+    ground: Hsla,
+    corners: Corners<Pixels>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let mut edges: Vec<Pixels> = (0..=HAZE_PIECES)
+        .map(|piece| ui::snapped(band * (piece as f32 / HAZE_PIECES as f32), window))
+        .collect();
+    // A piece clamps its radius to half its own height, so the pieces along the foot merge into
+    // one tall enough to carry the corner.
+    let radius = corners.bottom_left.max(corners.bottom_right);
+    if radius > Pixels::ZERO {
+        let merged = ui::snapped(radius * 2., window).min(band);
+        edges.retain(|at| *at <= band - merged || *at == band);
+        edges.insert(edges.len() - 1, band - merged);
+    }
+    let last = edges.len() - 2;
+    let haze = |at: Pixels| ground.opacity(FOOT_HAZE * VeilRamp::Gentle.at(at / band));
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(band)
+        .child(veil(
+            VeilEdge::Bottom,
+            VeilRamp::Gentle,
+            band,
+            FOOT_BLUR,
+            ground,
+            corners,
+            window,
+        ))
+        .when(!theme.transparent, |this| {
+            this.child(div().absolute().inset_0().flex().flex_col().children(
+                edges.windows(2).enumerate().map(|(piece, span)| {
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .h(span[1] - span[0])
+                        .when(piece == last, |this| {
+                            this.rounded_bl(corners.bottom_left)
+                                .rounded_br(corners.bottom_right)
+                        })
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(haze(span[0]), 0.),
+                            linear_color_stop(haze(span[1]), 1.),
+                        ))
+                }),
+            ))
+        })
+        .child(
+            div()
+                .id("foot-guard")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(guard)
+                .block_mouse_except_scroll(),
+        )
 }
 
 pub(crate) fn cap(min: Pixels, max: Pixels, keep: Pixels, window: &Window) -> Pixels {
@@ -220,6 +334,16 @@ impl Chrome {
     /// The extra scroll space needed to bring a page's last item above the player bar.
     pub fn bottom(cx: &App) -> Pixels {
         Self::get(cx).player_bottom
+    }
+
+    /// How much of a sidebar's foot the player bar covers: what it covers of a page when it runs
+    /// under the sidebar, nothing while it stands as an island clear of it.
+    pub fn sidebar_bottom(cx: &App) -> Pixels {
+        let chrome = Self::get(cx);
+        match chrome.island_clear {
+            true => Pixels::ZERO,
+            false => chrome.player_bottom,
+        }
     }
 
     /// How far above a page's foot its scrollbar ends: clear of a translucent player bar, or of

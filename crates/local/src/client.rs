@@ -470,7 +470,7 @@ impl MusicApi for LocalClient {
             })
             .cloned()
             .collect();
-        albums.sort_by_key(|album| std::cmp::Reverse(album.year));
+        albums.sort_by_key(|album| std::cmp::Reverse(album.release_date));
         Ok(Artist {
             upcoming_release: None,
             name: artist.name,
@@ -513,7 +513,7 @@ impl MusicApi for LocalClient {
             .filter(|album| guested.contains(album.id.as_str()) && !credits(&album.artist_refs))
             .cloned()
             .collect();
-        appears_on.sort_by_key(|album| std::cmp::Reverse(album.year));
+        appears_on.sort_by_key(|album| std::cmp::Reverse(album.release_date));
         Ok(ArtistCatalogue {
             appears_on,
             ..ArtistCatalogue::default()
@@ -753,7 +753,7 @@ impl MusicApi for LocalClient {
                     also_like.push(album.clone());
                 }
             }
-            also_like[from..].sort_by_key(|album| std::cmp::Reverse(album.year));
+            also_like[from..].sort_by_key(|album| std::cmp::Reverse(album.release_date));
         }
         Ok(AlbumCatalogue {
             also_like,
@@ -1108,23 +1108,31 @@ impl TagEditing for LocalClient {
         tags::read(path)
     }
 
-    async fn set_track_tags(&self, track_id: &str, updated: TrackTags) -> Result<()> {
+    async fn set_track_tags(
+        &self,
+        track_id: &str,
+        updated: TrackTags,
+        keep_dates: bool,
+    ) -> Result<()> {
         let track_id = self.current_id(track_id);
         let path = wire::path_from_track_id(&track_id)
             .ok_or_else(|| anyhow!("{track_id} is not a local track id"))?;
         let date_changed = tags::read(path)?.date != updated.date;
         let album_tracks = date_changed.then(|| self.album_track_paths(&track_id));
 
-        tags::write(path, &updated)?;
+        tags::rewrite(path, keep_dates, |path| tags::write(path, &updated))?;
         let mut written = vec![path.to_path_buf()];
         if let Some(album_tracks) = album_tracks {
             for sibling in album_tracks.into_iter().filter(|sibling| sibling != path) {
-                tags::write_date(&sibling, &updated.date)?;
+                tags::rewrite(&sibling, keep_dates, |sibling| {
+                    tags::write_date(sibling, &updated.date)
+                })?;
                 written.push(sibling);
             }
         }
-        // A file written in place leaves its folder's time alone, so the next scan would trust
-        // the old tags. Dropping the rows here is what makes it read them again.
+        // A file written in place leaves its folder's time alone, and with `keep_dates` its own
+        // time too, so the next scan would trust the old tags. Dropping the rows here is what
+        // makes it read them again.
         self.index.forget(&written);
         Ok(())
     }
@@ -1340,6 +1348,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn playlist_add_ignores_duplicates_without_changing_order_or_count() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::at(root.path().join("state.sqlite"));
+        let index = Index::new(storage::Cache::at(root.path().join("cache.sqlite")));
+        let album = ItemId::local("album");
+        let tracks = ["local:existing", "local:b", "local:a"]
+            .into_iter()
+            .zip([2, 3, 1])
+            .map(|(id, number)| Track {
+                album_id: Some(album.clone()),
+                track_number: number,
+                ..test_track(id, id, "Artist", "Album")
+            })
+            .collect();
+        let client = LocalClient::new(
+            Scanned {
+                tracks,
+                albums: vec![],
+                portraits: HashMap::new(),
+                banners: HashMap::new(),
+                artists: vec![],
+                report: ScanReport::default(),
+            },
+            db,
+            index,
+        );
+        let add = async |id: &str, ids: &[&str]| {
+            let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
+            client.add_tracks_to_playlist(id, &ids).await.unwrap();
+        };
+        let check = async |id: &str, expected: &[&str]| {
+            let detail = client.playlist(id).await.unwrap();
+            assert_eq!(detail.playlist.track_count as usize, expected.len());
+            let listed: Vec<_> = detail
+                .tracks
+                .into_iter()
+                .map(|t| t.id.unwrap().to_string())
+                .collect();
+            assert_eq!(listed, expected);
+        };
+        let id = client.create_playlist("Mix").await.unwrap();
+        add(&id, &["local:existing"]).await;
+        add(&id, &["local:existing"]).await;
+        check(&id, &["local:existing"]).await;
+        add(&id, &["local:existing", "local:a", "local:a", "local:b"]).await;
+        check(&id, &["local:existing", "local:a", "local:b"]).await;
+
+        let id = client.create_playlist("Album mix").await.unwrap();
+        add(&id, &["local:existing"]).await;
+        let songs = client.album_tracks(album.as_str()).await.unwrap();
+        let ids: Vec<_> = songs
+            .into_iter()
+            .map(|t| t.id.unwrap().to_string())
+            .collect();
+        client.add_tracks_to_playlist(&id, &ids).await.unwrap();
+        check(&id, &["local:existing", "local:a", "local:b"]).await;
+    }
+
+    #[tokio::test]
     async fn moves_a_playlist_track_down_and_up_and_keeps_the_order() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
@@ -1459,22 +1526,23 @@ mod tests {
             id: Some(ItemId::local("artist")),
             channel: false,
         };
-        let album = |id: &str, name: &str, year: i32| Album {
+        let album = |id: &str, name: &str, date: &str| Album {
             id: ItemId::local(id),
             name: name.to_owned(),
             artist_refs: vec![artist.clone()],
-            year,
+            release_date: music::ReleaseDate::parse(date),
             ..Album::default()
         };
         // the scan lists albums by name
         let scanned = Scanned {
             tracks: vec![],
             albums: vec![
-                album("a", "Alpha", 2001),
-                album("b", "Beta", 2019),
-                album("c", "Gamma", 0),
-                album("d", "Delta", 2010),
-                album("e", "Epsilon", 2019),
+                album("a", "Alpha", "2001"),
+                album("b", "Beta", "2019-03-01"),
+                album("c", "Gamma", ""),
+                album("d", "Delta", "2010"),
+                album("e", "Epsilon", "2019-11-02"),
+                album("f", "Zeta", "2010"),
             ],
             portraits: HashMap::new(),
             banners: HashMap::from([(
@@ -1499,16 +1567,17 @@ mod tests {
             page.banner.as_deref(),
             Some("file:///music/Artist/banner.jpg")
         );
-        // the same year keeps name order, and an album without a year goes last
+        // a full date orders releases of one year, the same date keeps name order, and an album
+        // without a date goes last
         assert_eq!(
             names(&page.albums),
-            ["Beta", "Epsilon", "Delta", "Alpha", "Gamma"]
+            ["Epsilon", "Beta", "Delta", "Zeta", "Alpha", "Gamma"]
         );
 
         let more_by = client.album_catalogue("d", None).await.unwrap();
         assert_eq!(
             names(&more_by.also_like),
-            ["Beta", "Epsilon", "Alpha", "Gamma"]
+            ["Epsilon", "Beta", "Zeta", "Alpha", "Gamma"]
         );
     }
 }

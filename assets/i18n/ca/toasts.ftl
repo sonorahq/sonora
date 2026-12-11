@@ -186,7 +186,7 @@ toast-downloads-cancelled = { $count ->
     [one] S'ha cancel·lat la baixada de { $count } pista
    *[other] S'ha cancel·lat la baixada de { $count } pistes
 }
-toast-settings-broken = Corregeix la línia { $name } de settings.json per desar els canvis
+toast-settings-broken = Corregeix la línia { $name } de settings.toml per desar els canvis
 toast-tray-unavailable = No hi ha cap safata del sistema on posar la icona
 toast-link-copied = S'ha copiat l'enllaç
 toast-lyrics-copied = S'ha copiat la lletra
@@ -198,7 +198,7 @@ toast-theme-install-failed = No es pot instal·lar { $name }
 toast-theme-delete-failed = No es pot suprimir { $name }
 toast-code-copied = S'ha copiat el codi
 toast-settings-save-failed = No s'ha pogut desar la configuració
-toast-settings-overwritten = El fitxer settings.json ha canviat al disc i, per tant, no s'ha desat el darrer canvi
+toast-settings-overwritten = El fitxer settings.toml ha canviat al disc i, per tant, no s'ha desat el darrer canvi
 toast-widevine-download-failed = No s'ha pogut baixar Widevine
 toast-widevine-install-failed = No s'ha pogut instal·lar Widevine
 toast-widevine-remove-failed = No s'ha pogut eliminar Widevine

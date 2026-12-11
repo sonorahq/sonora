@@ -24,8 +24,6 @@ pub(crate) struct ShellSwap {
     pub(crate) away: bool,
     /// How much of the opening fullscreen cover shows, from 0 to 1.
     pub(crate) fade: f32,
-    /// How much backdrop blur shows after the opening zoom lets go, from 0 to 1.
-    pub(crate) backdrops: f32,
     /// How much room the bar's cover keeps beside its title, from 0 to 1.
     pub(crate) room: f32,
 }
@@ -38,7 +36,6 @@ impl Default for ShellSwap {
             phase: Phase::Settled,
             away: false,
             fade: 1.,
-            backdrops: 1.,
             room: 1.,
         }
     }

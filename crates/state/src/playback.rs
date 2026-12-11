@@ -809,6 +809,12 @@ pub struct Playback {
     /// How many tracks played out to their end, which a Sonora Session tells apart from the
     /// listener moving on.
     ends: u64,
+    /// How many tracks were given up on after failing to load, which a Sonora Session tells
+    /// apart from the listener moving on, so one member's failure never skips the song for
+    /// everyone.
+    fails: u64,
+    /// The track given up on last, which a Sonora Session matches against the song it plays.
+    given_up: Option<TrackId>,
     /// How many times something was started or asked for, so work that gathers tracks for a
     /// while can tell whether the listener moved on before it finished.
     starts: u64,
@@ -979,6 +985,8 @@ impl Playback {
             seeks: 0,
             starts: 0,
             ends: 0,
+            fails: 0,
+            given_up: None,
             lead_in: None,
         };
         // Start the local engine at startup so files can play before the first scan.
@@ -1397,7 +1405,7 @@ impl Playback {
             }
         }
         if !track.playable {
-            return self.failed(format!("{} is not available to stream", track.name), cx);
+            return self.unavailable(track, cx);
         }
         if let Some(reason) = self.reason(&id, cx) {
             return Self::unreachable(reason, start, cx);
@@ -1533,7 +1541,7 @@ impl Playback {
             return self.failed(format!("{} has no track id", seed.name), cx);
         };
         if !seed.playable {
-            return self.failed(format!("{} is not available to stream", seed.name), cx);
+            return self.unavailable(seed, cx);
         }
         // a station has no radio of songs like it, so it plays on its own
         if ListenMode::of(Some(seed)).live() {
@@ -1962,8 +1970,14 @@ impl Playback {
         };
         let features = self.features(shelf, cx);
         let skip_ai = self.skips_ai(cx);
+        let held = origin
+            .as_ref()
+            .and_then(|origin| Self::held_favorites(origin, cx));
         self.enqueue = Some(Io::global(cx).load(
             async move {
+                if let Some(tracks) = held {
+                    return Ok(Arc::unwrap_or_clone(tracks));
+                }
                 match wanted {
                     Wanted::Collection(origin) => origin
                         .load(&*client, &features, skip_ai)
@@ -2088,17 +2102,41 @@ impl Playback {
         let io = Io::global(cx);
         let features = self.features(origin.shelf(), cx);
         let skip_ai = self.skips_ai(cx);
+        let held = Self::held_favorites(&origin, cx);
         cx.spawn(async move |this, cx| {
             if !dwell.is_zero() {
                 cx.background_executor().timer(dwell).await;
             }
             let from = origin.clone();
-            let loaded =
-                crate::join(io.spawn(async move { from.load(&*client, &features, skip_ai).await }))
-                    .await;
+            let loaded = crate::join(io.spawn(async move {
+                match held {
+                    // the library has every favorite already, so no page is read again
+                    Some(tracks) => Ok((Arc::unwrap_or_clone(tracks), None)),
+                    None => from.load(&*client, &features, skip_ai).await,
+                }
+            }))
+            .await;
             this.update(cx, |this, cx| this.collected(origin, loaded, cx))
                 .ok();
         })
+    }
+
+    /// The favorites the library holds whole, when `origin` is the favorites, so playing them
+    /// needs no second read of every page from the provider.
+    fn held_favorites(origin: &Origin, cx: &App) -> Option<Arc<Vec<Track>>> {
+        if origin.whence != Whence::Saved {
+            return None;
+        }
+        let tracks = cx
+            .try_global::<Sonora>()?
+            .library
+            .read(cx)
+            .whole_favorites(origin.shelf())?;
+        log::info!(
+            "playback: the favorites come from the {} songs the library holds",
+            tracks.len()
+        );
+        Some(tracks)
     }
 
     /// Takes the tracks of `origin` once they arrive. A press that was waiting on them starts
@@ -2229,11 +2267,17 @@ impl Playback {
             .update(cx, |queue, cx| queue.start(tracks, index, origin, cx))
         else {
             if !self.has_active_playback() {
-                let problem = match name {
+                let problem = match &name {
                     Some(name) => format!("{name} is not available to stream"),
                     None => "no tracks are available to stream".to_owned(),
                 };
                 self.failed(problem, cx);
+                match name {
+                    Some(name) => {
+                        Toasts::about(Outcome::Failed, "toast-track-unavailable", name, cx)
+                    }
+                    None => Toasts::show(Outcome::Failed, "toast-nothing-available", cx),
+                }
             }
             return false;
         };
@@ -3396,6 +3440,16 @@ impl Playback {
         self.ends
     }
 
+    /// How many tracks failed to load and were given up on since launch.
+    pub fn fails(&self) -> u64 {
+        self.fails
+    }
+
+    /// The track given up on last after it failed to load.
+    pub fn given_up(&self) -> Option<&TrackId> {
+        self.given_up.as_ref()
+    }
+
     /// How many starts and fetches were asked for since launch.
     pub fn starts(&self) -> u64 {
         self.starts
@@ -4362,6 +4416,8 @@ impl Playback {
             }
             BackendEvent::Unavailable { timed_out, .. } => {
                 let failed = self.track.take();
+                self.fails += 1;
+                self.given_up = failed.as_ref().and_then(|track| track.id.clone());
                 let target = failed.as_ref().and_then(song_target);
                 let name = failed
                     .as_ref()
@@ -4487,6 +4543,19 @@ impl Playback {
         log::error!("playback: {problem}");
         self.state = PlaybackState::Failed(problem);
         cx.notify();
+    }
+
+    /// Fails on a track its provider will not stream, such as a SoundCloud upload blocked in
+    /// this region, and says so in a toast that links to its song page.
+    fn unavailable(&mut self, track: &Track, cx: &mut Context<Self>) {
+        self.failed(format!("{} is not available to stream", track.name), cx);
+        Toasts::linked(
+            Outcome::Failed,
+            "toast-track-unavailable",
+            track.name.clone(),
+            song_target(track),
+            cx,
+        );
     }
 
     /// Asks for the current track again after the provider turned it down for now. The wait

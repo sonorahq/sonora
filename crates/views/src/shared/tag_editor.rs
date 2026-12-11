@@ -3,8 +3,12 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, Global, Render, SharedString, Window, div};
 use i18n::t;
 use music::{Track, TrackTags};
-use state::{Io, Sonora, TagState, Tags};
-use ui::{ActiveTheme as _, Button, Form, Input, Modal, ModalFocus, NextField, TabBar, Text};
+use state::{AppSettings, Io, Sonora, TagState, Tags};
+use ui::{
+    ActiveTheme as _, Button, Checkbox, Form, Input, Modal, ModalFocus, NextField, TabBar, Text,
+};
+
+use crate::shared::overlay::Overlay;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sheet {
@@ -212,6 +216,7 @@ impl Field {
 /// track and album artists keep one input per name so either can credit several.
 pub(crate) struct TagEditor {
     tags: Entity<Tags>,
+    settings: Entity<AppSettings>,
     inputs: Vec<Entity<Input>>,
     /// One input per name for each credit, indexed by `Credit::slot`. A list is never empty, so a
     /// track with no artist still shows a field.
@@ -231,16 +236,19 @@ impl TagEditor {
             let sonora = Sonora::global(cx);
             let session = sonora.session.clone();
             let library = sonora.library.clone();
+            let settings = sonora.settings.clone();
             let editor = cx.new(|cx| {
                 let io = Io::global(cx);
-                let tags = cx.new(|cx| Tags::new(session, library, io, cx));
+                let tags = cx.new(|cx| Tags::new(session, library, settings.clone(), io, cx));
                 cx.observe(&tags, |_, _, cx| cx.notify()).detach();
+                cx.observe(&settings, |_, _, cx| cx.notify()).detach();
                 let inputs = Field::ALL
                     .map(|field| cx.new(|cx| Input::new(field.key(), cx)))
                     .to_vec();
 
                 Self {
                     tags,
+                    settings,
                     inputs,
                     names: Credit::ALL.map(|credit| vec![name_input(credit, cx)]),
                     sheet: Sheet::Song,
@@ -263,6 +271,11 @@ impl TagEditor {
         self.filled = false;
         self.focus.take_own(window, cx);
         self.tags.update(cx, |tags, cx| tags.open(track, cx));
+        // A track the tags cannot open leaves the editor closed and out of the tree, so it gives
+        // the focus back here rather than in a render that never comes.
+        if self.tags.read(cx).track().is_none() {
+            self.focus.leave(window, cx);
+        }
         cx.notify();
     }
 
@@ -417,6 +430,12 @@ impl TagEditor {
     }
 }
 
+impl Overlay for TagEditor {
+    fn open(&self, _: &Window, cx: &App) -> bool {
+        self.tags.read(cx).track().is_some()
+    }
+}
+
 impl Render for TagEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tags = self.tags.read(cx);
@@ -426,6 +445,7 @@ impl Render for TagEditor {
         };
         let theme = *cx.theme();
         let saving = tags.saving();
+        let keep_dates = self.settings.read(cx).keep_tag_dates();
         let ready = matches!(tags.state(), TagState::Ready(_));
         let trouble = match tags.state() {
             TagState::Failed(reason) => Some(reason.clone()),
@@ -470,6 +490,15 @@ impl Render for TagEditor {
                                 .child(trouble),
                         )
                     })
+                    .aside(
+                        Checkbox::new("keep-tag-dates", keep_dates)
+                            .label(t!("tags-keep-dates"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.settings.update(cx, |settings, cx| {
+                                    settings.set_keep_tag_dates(!keep_dates, cx)
+                                })
+                            })),
+                    )
                     .action(
                         Button::new("cancel-tag-edit")
                             .ghost()

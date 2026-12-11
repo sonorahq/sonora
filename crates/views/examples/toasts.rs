@@ -222,7 +222,15 @@ impl Render for Page {
                     .flex_none()
                     .border_t_1()
                     .border_color(theme.table_row_border)
-                    .child(self.stack.clone()),
+                    // The stack stands on the window's foot, so it hangs from the bar's top here.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .child(self.stack.clone()),
+                    ),
             )
     }
 }
@@ -270,7 +278,7 @@ fn main() {
                     cx.new(Page::new)
                 },
             )
-            .expect("cannot open the window");
+            .detach_and_log_err(cx);
 
             cx.activate(true);
         });

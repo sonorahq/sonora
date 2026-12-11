@@ -14,7 +14,6 @@ menu-downloading = İndiriliyor. Durdurmak için tıkla
 menu-start-radio = Radyo başlat
 menu-go-to-album = Albüme git
 menu-go-to-artist = Sanatçıya git
-menu-go-to-playlist = Çalma listesine git
 menu-view-details = Ayrıntıları gör
 menu-copy-link = Bağlantıyı kopyala
 menu-select-all = Tümünü seç

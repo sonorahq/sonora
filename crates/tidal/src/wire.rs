@@ -244,6 +244,9 @@ pub fn track(wrapper: &Value) -> Option<Track> {
         ..Track::default()
     };
     track.mark_subtitle(&subtitle);
+    if let Some(isrc) = text(value, "isrc") {
+        track.meta.edit(|meta| meta.isrc = Some(isrc.to_owned()));
+    }
     if value.get("ai").and_then(Value::as_bool) == Some(true) {
         track.meta.edit(|meta| meta.ai = true);
     }

@@ -15,6 +15,7 @@ use ui::{
 };
 
 use crate::shared::hits::{HitActions as _, HitCard as _};
+use crate::shared::overlay::Overlay;
 use crate::shared::tracks::{PlaybackStatus, playback_status};
 use crate::shared::trouble;
 
@@ -233,7 +234,13 @@ impl Powerbar {
         let search = self.search.read(cx);
         let hits: Vec<Hit> = match search.query().trim().is_empty() {
             true => recent(cx),
-            false => search.hits().iter().take(MAX_HITS).cloned().collect(),
+            false => search
+                .hits()
+                .iter()
+                .filter(|hit| hit.opens())
+                .take(MAX_HITS)
+                .cloned()
+                .collect(),
         };
 
         // A result the arrow keys moved to keeps the cursor as a new answer reorders the list,
@@ -536,6 +543,12 @@ impl Powerbar {
                     t!("powerbar-queue"),
                 ))
             })
+    }
+}
+
+impl Overlay for Powerbar {
+    fn open(&self, _: &Window, _: &App) -> bool {
+        self.open || !self.shown.resting()
     }
 }
 

@@ -18,8 +18,6 @@ const BUBBLE: f32 = 7.;
 const LIFT: Pixels = px(12.);
 /// How far one screen reader step moves the slider, as a share of its length.
 const STEP: f32 = 0.05;
-/// The smallest a thumb that grows as a layer is drawn, since a layer cannot scale to nothing.
-const LEAST_SCALE: f32 = 0.01;
 
 type Slide = Box<dyn Fn(&f32, &mut Window, &mut App) + 'static>;
 type Release = Box<dyn Fn(&MouseUpEvent, &mut Window, &mut App) + 'static>;
@@ -114,9 +112,6 @@ pub struct Scrubber {
     thickness: f32,
     /// How big the thumb draws, as a multiple of its usual size.
     thumb_scale: f32,
-    /// Whether the line and thumb lay out off the device pixel grid, for a frame where their size
-    /// animates.
-    off_grid: bool,
     /// How far the hit area of a horizontal scrubber reaches over the middle of its line, when
     /// not half its height.
     above: Option<Pixels>,
@@ -143,7 +138,6 @@ impl Scrubber {
             lift: LIFT,
             thickness: 1.,
             thumb_scale: 1.,
-            off_grid: false,
             above: None,
             on_move: None,
             on_release: None,
@@ -162,15 +156,6 @@ impl Scrubber {
     /// never moves the track.
     pub fn thumb_scale(mut self, scale: f32) -> Self {
         self.thumb_scale = scale.max(0.);
-        self
-    }
-
-    /// Lays the line and its fill out off the device pixel grid while `off` holds, so a thickness
-    /// that animates moves smoothly rather than a pixel at a time. The thumb then keeps its full
-    /// size and is scaled as a finished layer, the way a lyric line grows, so it keeps its round
-    /// shape at every step. Leave it off at rest, where the grid keeps their edges crisp.
-    pub fn off_grid(mut self, off: bool) -> Self {
-        self.off_grid = off;
         self
     }
 
@@ -292,29 +277,14 @@ impl RenderOnce for Scrubber {
             lift,
             thickness,
             thumb_scale,
-            off_grid,
             above,
             on_move,
             on_release,
         } = self;
         let line = track(pad) * thickness;
-        let layered = off_grid && thumb_scale != 1.;
-        let dot = match layered {
-            true => pin,
-            false => pin * thumb_scale,
-        };
-        let knob = move |node: Div| {
-            node.size(dot)
-                .rounded_full()
-                .bg(thumb)
-                .when(layered, |node| {
-                    node.layer_scale(thumb_scale.max(LEAST_SCALE))
-                })
-        };
+        let dot = pin * thumb_scale;
+        let knob = move |node: Div| node.size(dot).rounded_full().bg(thumb);
         let overrides = std::mem::take(base.style());
-        // gpui rounds the lengths of every node that keeps the grid, so each node of the line has
-        // to leave it, not only the root.
-        let lay = move |node: Div| node.when(off_grid, |node| node.pixel_snap(false));
 
         let state = Rc::new(ScrubberState {
             id: id.clone(),
@@ -395,21 +365,21 @@ impl RenderOnce for Scrubber {
             .collect();
 
         let bar = match vertical {
-            true => lay(div())
+            true => div()
                 .relative()
                 .h_full()
                 .w(line)
                 .rounded_full()
                 .bg(empty)
                 .child(
-                    lay(div())
+                    div()
                         .absolute()
                         .left_0()
                         .right_0()
                         .top(inset)
                         .bottom(inset)
                         .child(
-                            lay(div())
+                            div()
                                 .absolute()
                                 .left_0()
                                 .right_0()
@@ -419,7 +389,7 @@ impl RenderOnce for Scrubber {
                                 .bg(filled),
                         )
                         .children(ranges.into_iter().map(|(start, end, color)| {
-                            lay(div())
+                            div()
                                 .absolute()
                                 .left_0()
                                 .right_0()
@@ -430,7 +400,7 @@ impl RenderOnce for Scrubber {
                         }))
                         .when(enabled, |this| {
                             this.child(knob(
-                                lay(div())
+                                div()
                                     .absolute()
                                     .left((line - dot) / 2.)
                                     .bottom(relative(fraction))
@@ -468,7 +438,7 @@ impl RenderOnce for Scrubber {
                             )
                         }),
                 ),
-            false => lay(div())
+            false => div()
                 .relative()
                 .w_full()
                 .h(line)
@@ -476,14 +446,14 @@ impl RenderOnce for Scrubber {
                 .rounded_full()
                 .bg(empty)
                 .child(
-                    lay(div())
+                    div()
                         .absolute()
                         .top_0()
                         .bottom_0()
                         .left(inset)
                         .right(inset)
                         .child(
-                            lay(div())
+                            div()
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
@@ -493,7 +463,7 @@ impl RenderOnce for Scrubber {
                                 .bg(filled),
                         )
                         .children(ranges.into_iter().map(|(start, end, color)| {
-                            lay(div())
+                            div()
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
@@ -504,7 +474,7 @@ impl RenderOnce for Scrubber {
                         }))
                         .when(enabled, |this| {
                             this.child(knob(
-                                lay(div())
+                                div()
                                     .absolute()
                                     .top((line - dot) / 2.)
                                     .left(relative(fraction))
@@ -544,7 +514,6 @@ impl RenderOnce for Scrubber {
         };
 
         let mut scrubber = base
-            .when(off_grid, |this| this.pixel_snap(false))
             .role(gpui::accesskit::Role::Slider)
             .aria_numeric_value(f64::from(fraction))
             .aria_min_numeric_value(0.)

@@ -34,6 +34,7 @@ plex = { path = "crates/plex" }
 router = { path = "crates/router" }
 scrobble = { path = "crates/scrobble" }
 soloist = { path = "crates/soloist" }
+soundcloud = { path = "crates/soundcloud" }
 sound = { path = "crates/sound" }
 spotify = { path = "crates/spotify" }
 spotifyapis = { path = "crates/spotifyapis" }
@@ -74,8 +75,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "027d9dbe0f27eb0508e833b09f446667a9c797f6" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "027d9dbe0f27eb0508e833b09f446667a9c797f6", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "b3b45633c8eb361968716015f37908b4cc0fafe4" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "b3b45633c8eb361968716015f37908b4cc0fafe4", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -184,7 +185,10 @@ ashpd = { version = "0.13", default-features = false, features = [
 ] }
 reqwest = { version = "0.13", default-features = false, features = [
     "blocking",
+    "brotli",
+    "deflate",
     "form",
+    "gzip",
     "json",
     "query",
     "rustls-no-provider",
@@ -230,6 +234,7 @@ symphonia = { version = "0.6.1", default-features = false, features = [
     "isomp4",
 ] }
 tempfile = "3.27"
+toml_edit = "0.25"
 tray-icon = { version = "0.27", default-features = false }
 unic-langid = { version = "0.9", features = ["macros"] }
 unicode-bidi = "0.3"

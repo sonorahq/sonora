@@ -187,12 +187,28 @@ impl Render for Members {
                 true => t!("devices-jam-you"),
                 false => SharedString::from(jam::name(member).to_owned()),
             };
+            // the mark on the face is read out with the name
+            let spoken = match member.provider.as_deref() {
+                Some(slug) => {
+                    let service = Sonora::global(cx)
+                        .session
+                        .read(cx)
+                        .account(slug)
+                        .map_or(slug, |(name, _)| name);
+                    t!(
+                        "members-listens-on",
+                        name = shown.as_ref(),
+                        service = service
+                    )
+                }
+                None => shown.clone(),
+            };
             let devices = devices.clone();
             let listening = listening.clone();
             div()
                 .id(SharedString::from(format!("member-{}", member.id)))
                 .role(Role::ListItem)
-                .aria_label(shown.clone())
+                .aria_label(spoken)
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(count)
                 .when(picked, |this| this.aria_description(t!("members-picked")))
@@ -212,7 +228,20 @@ impl Render for Members {
                             true => theme.primary,
                             false => gpui::transparent_black(),
                         })
-                        .child(jam::face(member, theme.metrics.control_small)),
+                        .child(
+                            div()
+                                .relative()
+                                .child(jam::face(member, theme.metrics.control_small))
+                                .when_some(member.provider.as_deref(), |this, slug| {
+                                    this.child(jam::mark(
+                                        slug,
+                                        theme.metrics.control_small,
+                                        theme.sidebar,
+                                        window,
+                                        cx,
+                                    ))
+                                }),
+                        ),
                 )
                 .child(
                     div()

@@ -12,12 +12,13 @@ use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use engine::Loudness;
 use music::cover::{self, CoverLimits};
-use music::features::{CollectionRadio, PlaylistCovers, PlaylistOrder, Radio};
+use music::features::{CollectionRadio, IsrcLookup, PlaylistCovers, PlaylistOrder, Radio};
 use music::{
     AccountChoice, Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile,
-    ArtistRef, Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind,
-    MusicApi, Offer, Page, Pages, Playlist, PlaylistDetail, Quality, RadioSeed, ReleaseDate,
-    SUGGESTIONS, SavedArtist, Track, UpcomingRelease, UserProfile, distinct_covers, escape,
+    ArtistRef, Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, Isrc, ItemId,
+    MediaKind, MusicApi, Offer, Page, Pages, Playlist, PlaylistDetail, Quality, RadioSeed,
+    ReleaseDate, SUGGESTIONS, SavedArtist, Track, UpcomingRelease, UserProfile, distinct_covers,
+    escape,
 };
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
@@ -159,6 +160,8 @@ const TRACKLIST_WAIT: Duration = Duration::from_secs(10);
 /// The public api's error codes for a call that goes through once asked again later.
 const QUOTA_ERROR: u64 = 4;
 const SERVICE_BUSY: u64 = 700;
+/// The public api's error code for a lookup that names nothing it knows.
+const NO_DATA: u64 = 800;
 
 /// A public api refusal that clears on its own: the quota is spent or the service is busy.
 /// The code is Deezer's own, or the HTTP status when the refusal never reached JSON.
@@ -172,6 +175,18 @@ impl fmt::Display for Busy {
 }
 
 impl std::error::Error for Busy {}
+
+/// A public api answer that the thing asked for does not exist.
+#[derive(Debug)]
+struct Missing;
+
+impl fmt::Display for Missing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the deezer api has no such thing")
+    }
+}
+
+impl std::error::Error for Missing {}
 
 /// The account-scoped half of the handshake `deezer.getUserData` answers.
 struct Session {
@@ -618,6 +633,8 @@ impl DeezerClient {
         let token = self.inner.session.read().await.api_token.clone();
         match self.gw_raw(method, &token, body.clone()).await {
             Ok(results) => Ok(results),
+            // A refused token is worth renewing, a busy gateway only answers the renewal the same.
+            Err(first) if music::trouble::busy(&format!("{first:#}")) => Err(first),
             Err(first) => {
                 self.refresh().await.ok();
                 let token = self.inner.session.read().await.api_token.clone();
@@ -651,6 +668,9 @@ impl DeezerClient {
             .send()
             .await
             .with_context(|| format!("cannot reach the deezer gateway for {method}"))?;
+        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            bail!("deezer {method}: too many requests");
+        }
         self.adopt_cookies(response.headers()).await;
         let text = response
             .text()
@@ -803,8 +823,10 @@ impl DeezerClient {
         if let Some(error) = answer.get("error")
             && error.is_object()
         {
-            if let Some(code @ (QUOTA_ERROR | SERVICE_BUSY)) = wire::number(error, &["code"]) {
-                return Err(Busy(code).into());
+            match wire::number(error, &["code"]) {
+                Some(code @ (QUOTA_ERROR | SERVICE_BUSY)) => return Err(Busy(code).into()),
+                Some(NO_DATA) => return Err(Missing.into()),
+                _ => {}
             }
             bail!("deezer api {path} refused the call: {error}");
         }
@@ -1945,6 +1967,18 @@ impl Radio for DeezerClient {
                 log::warn!("deezer: no track radio for {track_id}: {error:#}");
                 Ok((Vec::new(), None))
             }
+        }
+    }
+}
+
+/// Deezer answers one track per ISRC, the one its catalog ranks first.
+#[async_trait]
+impl IsrcLookup for DeezerClient {
+    async fn by_isrc(&self, isrc: &Isrc) -> Result<Vec<Track>> {
+        match self.public(&format!("/track/isrc:{isrc}")).await {
+            Ok(found) => Ok(wire::track(&found).into_iter().collect()),
+            Err(error) if error.is::<Missing>() => Ok(Vec::new()),
+            Err(error) => Err(error).context("cannot look an isrc up on deezer"),
         }
     }
 }
