@@ -198,9 +198,11 @@ impl DraggedPin {
     }
 
     /// Sets the selection this drag carries as it starts. A row keeps one payload across
-    /// drags, so every drag sets it again, and fewer than two pins mean the pin goes alone.
+    /// drags, so every drag sets it again. Only songs travel together, since playlists and the
+    /// queue are the only places that take a selection, so anything else goes alone.
     pub(crate) fn carry(&self, pins: Vec<Pin>) {
-        *self.group.borrow_mut() = (pins.len() > 1).then(|| pins.into());
+        let songs = pins.len() > 1 && pins.iter().all(|pin| pin.kind == PinKind::Song);
+        *self.group.borrow_mut() = songs.then(|| pins.into());
     }
 
     /// Whether the drag carries a selection of several pins rather than the pin alone.
@@ -293,4 +295,26 @@ fn haul<T: StatefulInteractiveElement>(element: T, dragged: DraggedPin) -> T {
     element.on_drag(dragged, |dragged, position, _, cx| {
         cx.new(|_| dragged.clone().at(position))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_songs_travel_together() {
+        let song = |id: &str| Pin::new(PinKind::Song, id, id);
+        let dragged = DraggedPin::new(song("a"), None);
+        dragged.carry(vec![song("a"), song("b")]);
+        assert_eq!(dragged.pins().len(), 2);
+
+        let album = |id: &str| Pin::new(PinKind::Album, id, id);
+        let dragged = DraggedPin::new(album("a"), None);
+        dragged.carry(vec![album("a"), album("b")]);
+        assert!(
+            !dragged.is_group(),
+            "an album selection drags the pressed album alone"
+        );
+        assert_eq!(dragged.pins().len(), 1);
+    }
 }
