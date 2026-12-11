@@ -64,7 +64,7 @@
                   pkgs.pipewire
                   pkgs.libpulseaudio
                 ]
-              } --argv0 "$1" "$@"
+              } "$@"
           '';
         };
 
