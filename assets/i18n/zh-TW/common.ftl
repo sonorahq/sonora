@@ -62,6 +62,7 @@ nav-search = 搜尋
 nav-library = 你的音樂資料庫
 sidebar-library = 音樂資料庫
 nav-settings = 設定
+account-view = 檢視帳號
 account-manage = 管理帳號
 account-label-numbered = { $label }（{ $number }）
 nav-songs = 歌曲
