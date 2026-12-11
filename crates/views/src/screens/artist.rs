@@ -518,7 +518,7 @@ impl ArtistView {
             return Pixels::ZERO;
         }
 
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         let card = Card::tile_height(grid.card, window, cx);
         card * rows as f32 + release_gap(window) * rows.saturating_sub(1) as f32
     }
@@ -589,7 +589,7 @@ impl ArtistView {
     /// so the same releases stay where they were. The row heights are uniform here, so the
     /// anchor is the first card of that row and nothing but the packing has to be remembered.
     fn hold_releases(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         let columns = grid.columns.max(1);
         let tile = Card::tile_height(grid.card, window, cx);
         let (was_columns, was_tile) = (self.release_columns, self.release_tile);
@@ -697,7 +697,7 @@ impl ArtistView {
             false => cards::release_filters(local, albums.iter().map(|album| album.release_type)),
         };
 
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         let gap = release_gap(window);
         let releases = match loading {
             true => div()

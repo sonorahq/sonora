@@ -199,6 +199,18 @@ pub(crate) fn cap(min: Pixels, max: Pixels, keep: Pixels, window: &Window) -> Pi
     max.min(room.max(min))
 }
 
+/// The content area a window leaves between sidebars `left` and `right` wide.
+fn content_beside(left: Pixels, right: Pixels, window: &Window) -> Pixels {
+    (window.viewport_size().width - left - right).max(MIN_CONTENT)
+}
+
+/// The width a page takes out of a content area of `content` under the chosen page width.
+/// This is the one place the choice is read.
+fn page_of(content: Pixels, cx: &App) -> Pixels {
+    let width = Sonora::global(cx).settings.read(cx).page_width();
+    page_fit(content, cx.theme().metrics.page, width)
+}
+
 /// The width a page takes out of a content area of `content`. The centred layout stops at
 /// `page`, and the wide layout takes the whole of `content`.
 fn page_fit(content: Pixels, page: Pixels, width: PageWidth) -> Pixels {
@@ -227,6 +239,9 @@ impl Sides {
 pub(crate) struct Chrome {
     sidebar_left: Pixels,
     sidebar_right: Pixels,
+    /// How wide each sidebar beside the page will be once its slide lands.
+    rest_left: Pixels,
+    rest_right: Pixels,
     /// The width the left sidebar leaves free for an open right sidebar, counted even while
     /// the window is too narrow to show it.
     reserved_right: Pixels,
@@ -251,10 +266,19 @@ impl Chrome {
         cx.global::<Installed>().0.clone()
     }
 
-    pub(crate) fn publish(left: Pixels, right: Pixels, reserved_right: Pixels, cx: &mut App) {
+    /// Publishes each sidebar beside the page as how wide it shows this frame and how wide it
+    /// lands once its slide ends.
+    pub(crate) fn publish(
+        (left, rest_left): (Pixels, Pixels),
+        (right, rest_right): (Pixels, Pixels),
+        reserved_right: Pixels,
+        cx: &mut App,
+    ) {
         let next = Self {
             sidebar_left: left,
             sidebar_right: right,
+            rest_left,
+            rest_right,
             reserved_right,
             ..Self::get(cx)
         };
@@ -389,7 +413,16 @@ impl Chrome {
 
     pub fn content(window: &Window, cx: &App) -> Pixels {
         let chrome = Self::get(cx);
-        (window.viewport_size().width - chrome.sidebar_left - chrome.sidebar_right).max(MIN_CONTENT)
+        content_beside(chrome.sidebar_left, chrome.sidebar_right, window)
+    }
+
+    /// How much wider the page will be once every sliding sidebar has landed, negative while one
+    /// slides out over it and nothing at rest. A layout that packs by width reads it to pack once
+    /// for where the page is going rather than again on every frame of the slide.
+    pub fn landing(window: &Window, cx: &App) -> Pixels {
+        let chrome = Self::get(cx);
+        let landed = content_beside(chrome.rest_left, chrome.rest_right, window);
+        page_of(landed, cx) - Self::page(window, cx)
     }
 
     pub fn room(window: &Window, cx: &App) -> Room {
@@ -397,10 +430,9 @@ impl Chrome {
     }
 
     /// The width a page lays itself out in. The centred layout stops it at `metrics.page`, and
-    /// the wide layout lets it fill the content area. This is the one place the choice is read.
+    /// the wide layout lets it fill the content area.
     pub fn page(window: &Window, cx: &App) -> Pixels {
-        let width = Sonora::global(cx).settings.read(cx).page_width();
-        page_fit(Self::content(window, cx), cx.theme().metrics.page, width)
+        page_of(Self::content(window, cx), cx)
     }
 
     /// How much wider than its page the content area is on each side. A page adds it to its
