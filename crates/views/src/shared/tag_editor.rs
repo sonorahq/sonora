@@ -271,6 +271,11 @@ impl TagEditor {
         self.filled = false;
         self.focus.take_own(window, cx);
         self.tags.update(cx, |tags, cx| tags.open(track, cx));
+        // A track the tags cannot open leaves the editor closed and out of the tree, so it gives
+        // the focus back here rather than in a render that never comes.
+        if self.tags.read(cx).track().is_none() {
+            self.focus.leave(window, cx);
+        }
         cx.notify();
     }
 
