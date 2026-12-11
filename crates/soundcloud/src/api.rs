@@ -263,7 +263,7 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn artist(&self, artist_id: &str) -> Result<Artist> {
-        let id = self.artist_user(artist_id).await?;
+        let id = numeric(artist_id)?;
         let (profile, popular, released) = (
             format!("users/{id}"),
             format!("users/{id}/toptracks"),
@@ -301,7 +301,7 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn artist_catalogue(&self, artist_id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
-        let id = self.artist_user(artist_id).await?;
+        let id = numeric(artist_id)?;
         let me = self.user();
         let (sets, lists) = (
             format!("users/{id}/albums"),
@@ -325,12 +325,12 @@ impl MusicApi for SoundCloudClient {
     }
 
     async fn artist_releases(&self, artist_id: &str) -> Result<Option<Pages<Album>>> {
-        Ok(Some(self.singles(self.artist_user(artist_id).await?)))
+        Ok(Some(self.singles(numeric(artist_id)?.to_owned())))
     }
 
     /// The artist's popular tracks, then every other track they uploaded, newest first.
     async fn artist_tracks(&self, artist_id: &str) -> Result<Vec<Track>> {
-        let id = self.artist_user(artist_id).await?;
+        let id = numeric(artist_id)?;
         let (popular, uploaded) = (
             format!("users/{id}/toptracks"),
             format!("users/{id}/tracks"),
@@ -340,16 +340,12 @@ impl MusicApi for SoundCloudClient {
                 .context("cannot load the artist's tracks")?;
         let mut songs = tracks(&top);
         songs.extend(uploads);
-        // every upload is the user's own, whoever its credits name
-        Ok(music::distinct_songs(songs))
+        Ok(music::artist_songs(songs, id))
     }
 
     async fn artist_profile(&self, artist_id: &str) -> Result<ArtistProfile> {
         let user = self
-            .get(
-                &format!("users/{}", self.artist_user(artist_id).await?),
-                &[],
-            )
+            .get(&format!("users/{}", numeric(artist_id)?), &[])
             .await
             .context("cannot load the artist")?;
         Ok(wire::artist_profile(&user))
@@ -358,7 +354,7 @@ impl MusicApi for SoundCloudClient {
     async fn artist_images(&self, ids: Vec<String>) -> Result<HashMap<String, String>> {
         Ok(futures::stream::iter(ids)
             .map(|id| async move {
-                let path = format!("users/{}", self.artist_user(&id).await.ok()?);
+                let path = format!("users/{}", numeric(&id).ok()?);
                 let user = self.get(&path, &[]).await.ok()?;
                 let artist = wire::saved_artist(&user)?;
                 Some((id, artist.cover?))
@@ -582,8 +578,7 @@ impl MusicApi for SoundCloudClient {
 
     /// Follows with the signature the web player puts on a follow. Unfollowing takes none.
     async fn set_artist_saved(&self, artist_id: &str, saved: bool) -> Result<()> {
-        let id = self.artist_user(artist_id).await?;
-        let id = id.as_str();
+        let id = numeric(artist_id)?;
         let path = format!("me/followings/{id}");
         let done = match saved {
             true => {
@@ -877,10 +872,7 @@ impl ServerShares for SoundCloudClient {
     async fn server_share(&self, kind: MediaKind, id: &str) -> Result<String> {
         let item = match kind {
             MediaKind::Track => self.get(&format!("tracks/{}", numeric(id)?), &[]).await,
-            MediaKind::Artist => {
-                let user = self.artist_user(id).await?;
-                self.get(&format!("users/{user}"), &[]).await
-            }
+            MediaKind::Artist => self.get(&format!("users/{}", numeric(id)?), &[]).await,
             MediaKind::Album => {
                 let id = self.release(id).await?;
                 match id.strip_prefix(wire::TRACK_RELEASE) {
@@ -907,12 +899,8 @@ impl Comments for SoundCloudClient {
             .context("the track has no soundcloud id")?;
         // the artist with a page is the one who uploaded it, whose likes count as the artist's
         let artist = track.artist_refs.iter().find_map(|artist| {
-            let id = artist.id.as_ref()?.as_str();
-            if wire::credited_name(id).is_some() {
-                return None;
-            }
             Some(Contributor {
-                id: id.to_owned(),
+                id: artist.id.as_ref()?.as_str().to_owned(),
                 name: artist.name.clone(),
                 avatar: None,
             })
@@ -1027,7 +1015,7 @@ impl CollectionRadio for SoundCloudClient {
         if from.is_some() {
             return self.track_radio("", from).await;
         }
-        let artist = self.artist_user(id).await?;
+        let artist = numeric(id)?;
         match self.playlist(&format!("{ARTIST_STATION}{artist}")).await {
             Ok(station) if station.tracks.iter().any(|track| track.playable) => {
                 let tracks = station
@@ -1191,27 +1179,6 @@ impl SoundCloudClient {
             }
         });
         pages
-    }
-
-    /// The numeric id of the user `artist_id` names. A [`wire::CREDITED_ARTIST`] becomes the user
-    /// a search finds going by that name, remembered for the session. Any other id is a user's
-    /// own already.
-    async fn artist_user(&self, artist_id: &str) -> Result<String> {
-        let Some(name) = wire::credited_name(artist_id) else {
-            return numeric(artist_id).map(str::to_owned);
-        };
-        let mut credited = self.credited().await;
-        if let Some(id) = credited.get(name) {
-            return Ok(id.clone());
-        }
-        let found = self
-            .get("search/users", &[("q", name), ("limit", SEARCH)])
-            .await
-            .context("cannot look the artist up")?;
-        let id = wire::credited_user(&found, name)
-            .with_context(|| format!("no soundcloud user goes by {name}"))?;
-        credited.insert(name.to_owned(), id.clone());
-        Ok(id)
     }
 
     /// The id of the release `album_id` names. A track's pointer at the release it came out on

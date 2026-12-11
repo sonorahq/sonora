@@ -259,7 +259,7 @@ impl TableSource for ArtistSource {
         ))
     }
 
-    fn populated(&self, field: ArtistField, cx: &App) -> bool {
+    fn populated(&self, field: ArtistField, _rows: &[usize], cx: &App) -> bool {
         match field {
             ArtistField::LikedAt => self.library.read(cx).dates_likes(LibraryPart::Artists),
             ArtistField::Random => false,
@@ -267,8 +267,8 @@ impl TableSource for ArtistSource {
         }
     }
 
-    fn sorts_by(&self, field: ArtistField, cx: &App) -> bool {
-        field == ArtistField::Random || self.populated(field, cx)
+    fn sorts_by(&self, field: ArtistField, populated: bool, _cx: &App) -> bool {
+        field == ArtistField::Random || populated
     }
 
     fn directed(&self, field: ArtistField) -> bool {

@@ -46,6 +46,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Sidebars open and close at the chosen animation speed.
 - The window has rounded corners on GNOME, which draws no frame of its own.
 - Letters like "fi" and "fl" no longer overlap on the sung lyrics line.
 - Search suggestions no longer offer artists whose page opens nothing.

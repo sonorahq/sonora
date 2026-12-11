@@ -118,9 +118,6 @@ struct Inner {
     /// The tracks this session read in full, by id, so a playlist opened again fills its rows
     /// from here instead of asking for them in batches once more.
     known: std::sync::Mutex<HashMap<String, Track>>,
-    /// The user ids that names a track credits turned out to belong to, by name. Held while a
-    /// name is looked up, so the requests of one artist page search for it once.
-    credited: Mutex<HashMap<String, String>>,
 }
 
 impl SoundCloudClient {
@@ -141,7 +138,6 @@ impl SoundCloudClient {
                 renewing: Mutex::new(()),
                 challenging: Mutex::new(()),
                 known: std::sync::Mutex::new(HashMap::new()),
-                credited: Mutex::new(HashMap::new()),
             }),
         };
         let me = client.get("me", &[]).await?;
@@ -193,12 +189,6 @@ impl SoundCloudClient {
             known.clear();
         }
         known.extend(tracks.iter().map(|(id, track)| (id.clone(), track.clone())));
-    }
-
-    /// The user ids of the names tracks credit, locked until the caller drops it, so a lookup
-    /// that misses can search and fill it in before another caller reads it.
-    pub(crate) async fn credited(&self) -> tokio::sync::MutexGuard<'_, HashMap<String, String>> {
-        self.inner.credited.lock().await
     }
 
     /// The web player's `client_id` in use, which stream urls carry too.
