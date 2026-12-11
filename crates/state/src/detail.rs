@@ -81,6 +81,52 @@ impl Reorder {
     }
 }
 
+/// The rows a playlist page leaves out while their removal waits for its toast to go, each
+/// with the place it had among the rows still shown when it left.
+#[derive(Default)]
+struct Withheld(Vec<(usize, Track)>);
+
+impl Withheld {
+    /// Appends `rows` to `shown`, keeping back the ones whose track `hidden` names.
+    fn keep_back(
+        &mut self,
+        shown: &mut Vec<Track>,
+        rows: impl IntoIterator<Item = Track>,
+        hidden: &HashSet<TrackId>,
+    ) {
+        for row in rows {
+            match row.id.as_ref().is_some_and(|id| hidden.contains(id)) {
+                true => self.0.push((shown.len(), row)),
+                false => shown.push(row),
+            }
+        }
+    }
+
+    /// Puts the kept-back rows of `tracks` into `shown` where they were, the last one kept back
+    /// first so every place counts the rows it was counted with. A place past the end of
+    /// `shown`, left by rows that went since, lands at the end.
+    fn restore(&mut self, shown: &mut Vec<Track>, tracks: &HashSet<TrackId>) {
+        for at in (0..self.0.len()).rev() {
+            if !self.0[at]
+                .1
+                .id
+                .as_ref()
+                .is_some_and(|id| tracks.contains(id))
+            {
+                continue;
+            }
+            let (place, row) = self.0.remove(at);
+            shown.insert(place.min(shown.len()), row);
+        }
+    }
+
+    /// Lets go of the rows of `tracks`, which the provider has dropped.
+    fn forget(&mut self, tracks: &HashSet<TrackId>) {
+        self.0
+            .retain(|(_, row)| !row.id.as_ref().is_some_and(|id| tracks.contains(id)));
+    }
+}
+
 pub struct Header {
     pub kind: Collection,
     /// What kind of release an album is, `None` for a playlist.
@@ -114,6 +160,8 @@ pub struct Detail {
     album: Option<Album>,
     playlist: Option<Playlist>,
     tracks: Vec<Track>,
+    /// Rows of the playlist left out of `tracks` while an Undo can still bring them back.
+    withheld: Withheld,
     continuation: Option<String>,
     playlist_revision: Option<Vec<u8>>,
     also_like: Vec<Album>,
@@ -234,10 +282,26 @@ impl Detail {
             LibraryEvent::ReorderFailed(playlist) if this.id.as_ref() == Some(playlist) => {
                 this.load(Collection::Playlist, playlist.clone(), false, cx);
             }
+            LibraryEvent::TracksHeld { playlist, tracks } if this.id.as_ref() == Some(playlist) => {
+                let held: HashSet<TrackId> = tracks.iter().cloned().collect();
+                let rows = std::mem::take(&mut this.tracks);
+                this.withheld.keep_back(&mut this.tracks, rows, &held);
+                this.keep_page(cx);
+                cx.notify();
+            }
+            LibraryEvent::TracksRestored { playlist, tracks }
+                if this.id.as_ref() == Some(playlist) =>
+            {
+                let restored: HashSet<TrackId> = tracks.iter().cloned().collect();
+                this.withheld.restore(&mut this.tracks, &restored);
+                this.keep_page(cx);
+                cx.notify();
+            }
             LibraryEvent::TracksDropped { playlist, tracks }
                 if this.id.as_ref() == Some(playlist) =>
             {
-                let dropped: HashSet<&TrackId> = tracks.iter().collect();
+                let dropped: HashSet<TrackId> = tracks.iter().cloned().collect();
+                this.withheld.forget(&dropped);
                 this.tracks
                     .retain(|shown| !shown.id.as_ref().is_some_and(|id| dropped.contains(id)));
                 this.keep_page(cx);
@@ -287,6 +351,7 @@ impl Detail {
             album: None,
             playlist: None,
             tracks: Vec::new(),
+            withheld: Withheld::default(),
             continuation: None,
             playlist_revision: None,
             also_like: Vec::new(),
@@ -412,7 +477,7 @@ impl Detail {
                 this.request = None;
                 match loaded {
                     Ok((tracks, continuation)) => {
-                        this.tracks.extend(tracks);
+                        this.take_rows(tracks, cx);
                         this.continuation = continuation;
                         if let Some(playlist) = this.playlist.as_mut()
                             && playlist.track_count < this.tracks.len() as u32
@@ -912,8 +977,18 @@ impl Detail {
             self.header = Some(playlist_header(&playlist));
             self.playlist = Some(playlist);
         }
-        self.tracks.extend(batch.tracks);
+        self.take_rows(batch.tracks, cx);
         cx.notify();
+    }
+
+    /// Appends rows the provider listed for the playlist on the page, leaving out the ones
+    /// whose removal waits for its toast to go.
+    fn take_rows(&mut self, rows: impl IntoIterator<Item = Track>, cx: &App) {
+        let hidden = match self.id.as_ref() {
+            Some(id) => self.library.read(cx).withheld(id),
+            None => HashSet::new(),
+        };
+        self.withheld.keep_back(&mut self.tracks, rows, &hidden);
     }
 
     /// Reuses a library cover or disk mosaic when the provider's playlist has no usable cover.
@@ -1006,7 +1081,9 @@ impl Detail {
                 }
                 self.header = Some(playlist_header(&playlist));
                 self.playlist = Some(playlist);
-                self.tracks = detail.tracks.clone();
+                self.tracks.clear();
+                self.withheld = Withheld::default();
+                self.take_rows(detail.tracks.iter().cloned(), cx);
                 self.continuation = detail.continuation.clone();
                 self.playlist_revision.clone_from(&detail.playlist.revision);
             }
@@ -1034,6 +1111,7 @@ impl Detail {
         self.album = None;
         self.playlist = None;
         self.tracks.clear();
+        self.withheld = Withheld::default();
         self.continuation = None;
         self.playlist_revision = None;
         self.also_like.clear();
@@ -1234,5 +1312,32 @@ mod tests {
         let mut shared = playlist(false);
         shared.collaborative = true;
         assert_eq!(Reorder::of(Some(&shared), true, true), Reorder::On);
+    }
+
+    #[test]
+    fn an_undone_removal_puts_rows_back_in_their_places() {
+        let row = |name: &str| Track {
+            id: Some(TrackId::from(name)),
+            ..Default::default()
+        };
+        let names = |rows: &[Track]| -> Vec<String> {
+            rows.iter()
+                .filter_map(|row| row.id.as_ref().map(ToString::to_string))
+                .collect()
+        };
+        let set = |ids: &[&str]| ids.iter().map(|&id| TrackId::from(id)).collect();
+        let mut withheld = Withheld::default();
+        let mut shown = Vec::new();
+        let listed = ["a", "b", "c", "d", "e", "c"].map(row);
+        withheld.keep_back(&mut shown, listed, &set(&["c"]));
+        assert_eq!(names(&shown), ["a", "b", "d", "e"]);
+
+        // a second removal while the toast is up, counted from the rows left by the first
+        let rows = std::mem::take(&mut shown);
+        withheld.keep_back(&mut shown, rows, &set(&["a", "e"]));
+        assert_eq!(names(&shown), ["b", "d"]);
+
+        withheld.restore(&mut shown, &set(&["a", "c", "e"]));
+        assert_eq!(names(&shown), ["a", "b", "c", "d", "e", "c"]);
     }
 }

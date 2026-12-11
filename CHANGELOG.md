@@ -42,6 +42,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Albums, artists and playlists open instantly when the pointer rested on their link first.
 - Settings live in a commented `settings.toml` holding only what you changed.
 - Equalizer profiles are saved as one file each in the `equalizer` folder.
+- Undoing a song's removal from a playlist puts it back in its place.
 - The Nix `programs.sonora.settings` option takes `settings.toml` tables and warns about old key names.
 - `theme_overrides` is gone from settings; put colours in a theme file instead.
 - Local releases sort by their full tagged date, not only the year.
