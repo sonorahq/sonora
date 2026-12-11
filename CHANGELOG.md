@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Read SoundCloud and YouTube Music song comments in the Comments panel.
 - Like, reply to, write and delete comments on SoundCloud songs.
 - Comments left at a moment of a song pop up as it plays.
+- Long comments fold to four lines until you choose Read more.
 - Repost a SoundCloud song from its menu or its page.
 - View account in the account menu opens your Spotify or SoundCloud profile.
 - Find word-synced lyrics from Unison, the community lyrics database.

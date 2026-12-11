@@ -107,6 +107,7 @@ comments-replies = { $count ->
 }
 comments-replies-hide = 隱藏回覆
 comments-replies-more = 更多回覆
+comments-read-more = 顯示更多
 comments-loading-replies = 正在載入回覆…
 comments-like = 喜歡
 comments-unlike = 取消喜歡
