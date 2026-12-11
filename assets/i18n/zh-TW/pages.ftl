@@ -151,7 +151,6 @@ search-saved =
 
 # song page
 song-eyebrow = 歌曲
-song-view-album = 檢視專輯
 song-about = 關於這首歌
 song-album = 專輯
 song-album-artist = 專輯藝人

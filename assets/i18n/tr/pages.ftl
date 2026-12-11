@@ -146,7 +146,6 @@ search-saved =
 
 # song page
 song-eyebrow = Şarkı
-song-view-album = Albümü gör
 song-about = Bu şarkı hakkında
 song-album = Albüm
 song-album-artist = Albüm sanatçısı

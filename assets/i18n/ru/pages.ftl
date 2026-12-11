@@ -160,7 +160,6 @@ search-saved =
 
 # song page
 song-eyebrow = Трек
-song-view-album = Открыть альбом
 song-about = О треке
 song-album = Альбом
 song-album-artist = Исполнитель альбома
