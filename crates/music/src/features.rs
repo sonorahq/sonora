@@ -470,6 +470,10 @@ impl BannerShape {
     }
 }
 
+/// Artists can carry a biography, so artist and song pages show an About the artist card. A
+/// provider without it, such as a folder of local files, has nothing to put on that card.
+pub struct ArtistBios;
+
 /// A track's title opens the track's own page rather than its album's, since the provider's
 /// tracks mostly stand on their own and the album a track names is at best one it was later
 /// put on, as with uploads to SoundCloud.
@@ -514,3 +518,4 @@ impl Feature for FixedCovers {}
 impl Feature for AccountPages {}
 impl Feature for BannerShape {}
 impl Feature for TrackOpensDetails {}
+impl Feature for ArtistBios {}

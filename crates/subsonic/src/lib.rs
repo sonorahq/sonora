@@ -12,8 +12,9 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, PlaylistCovers, PlaylistOrder,
-    PlaylistVisibility, Radio, RadioStations, ServerShares, SmartPlaylists, Transcodes,
+    ArtistBios, CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, PlaylistCovers,
+    PlaylistOrder, PlaylistVisibility, Radio, RadioStations, ServerShares, SmartPlaylists,
+    Transcodes,
 };
 use music::{
     Catalog, Features, Libraries, Library, MusicApi as _, MusicProvider, PlaybackFactory,
@@ -150,6 +151,7 @@ impl SubsonicProvider {
 /// the server, so the sign-in asks it first and passes the answers in.
 fn features(client: &Arc<SubsonicClient>, covers: bool, smart: bool, shares: bool) -> Features {
     Features::default()
+        .fact(ArtistBios)
         .with::<dyn Radio>(client.clone())
         .with::<dyn CollectionRadio>(client.clone())
         .with::<dyn PlaylistOrder>(client.clone())
