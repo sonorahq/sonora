@@ -3474,9 +3474,14 @@ impl Library {
     pub fn add_tracks_to_playlist(
         &mut self,
         playlist_id: ItemId,
-        addition: Addition,
+        mut addition: Addition,
         cx: &mut Context<Self>,
     ) {
+        // a track whose removal from the playlist still waits on its toast is only taken back
+        if let Addition::Tracks(ids) = &mut addition {
+            let back = self.take_back_tracks(&playlist_id, ids, cx);
+            ids.retain(|id| !back.contains(id));
+        }
         if addition.is_empty() {
             return;
         }
@@ -3554,6 +3559,8 @@ impl Library {
         leaving: Leaving,
         cx: &mut Context<Self>,
     ) {
+        // a removal from the target that still waits on its toast is taken back, not written
+        self.take_back_tracks(&playlist_id, std::slice::from_ref(&track_id), cx);
         // The provider takes out every copy, so an Undo must not touch a track already there.
         let held = self.holds(&playlist_id, &track_id) == Some(true);
         let (origin, liked) = match leaving {
@@ -4005,27 +4012,70 @@ impl Library {
         };
         let held = self.held_rows.remove(at);
         if self.epochs[Shelf::of(&held.playlist).slot()] == held.epoch {
-            self.restore_rows(held, cx);
+            self.restore_rows(held.playlist, &held.rows, cx);
         }
     }
 
     /// Counts the rows of a removal the provider never made as part of their playlist again,
     /// and has the pages that left them out show them where they were.
-    fn restore_rows(&mut self, held: HeldRows, cx: &mut Context<Self>) {
-        let tracks = distinct(&held.rows);
-        let restored = held.rows.len() as u32;
+    fn restore_rows(&mut self, playlist_id: ItemId, rows: &[TrackId], cx: &mut Context<Self>) {
+        let tracks = distinct(rows);
+        let restored = rows.len() as u32;
         self.amend_playlist(
-            &held.playlist,
+            &playlist_id,
             |playlist| playlist.track_count += restored,
             cx,
         );
-        if let Some(membership) = self.contents.get_mut(&held.playlist) {
+        if let Some(membership) = self.contents.get_mut(&playlist_id) {
             membership.tracks.extend(tracks.iter().cloned());
         }
         cx.emit(LibraryEvent::TracksRestored {
-            playlist: held.playlist,
+            playlist: playlist_id,
             tracks,
         });
+    }
+
+    /// Takes `tracks` out of the removal from a playlist whose toast is still up, since adding
+    /// them again undoes it, and answers the ones it took back. Their rows show where they were,
+    /// and the toast counts the rows left or closes once none are.
+    fn take_back_tracks(
+        &mut self,
+        playlist_id: &ItemId,
+        tracks: &[TrackId],
+        cx: &mut Context<Self>,
+    ) -> HashSet<TrackId> {
+        let epoch = self.epochs[Shelf::of(playlist_id).slot()];
+        let Some(at) = self.held_rows.iter().position(|held| {
+            held.playlist == *playlist_id
+                && held.epoch == epoch
+                && matches!(held.stage, Stage::Shown(toast) if showing(toast, cx))
+        }) else {
+            return HashSet::new();
+        };
+        let wanted: HashSet<&TrackId> = tracks.iter().collect();
+        let held = &mut self.held_rows[at];
+        let (back, kept): (Vec<TrackId>, Vec<TrackId>) = std::mem::take(&mut held.rows)
+            .into_iter()
+            .partition(|row| wanted.contains(row));
+        held.rows = kept;
+        let Stage::Shown(toast) = held.stage else {
+            return HashSet::new();
+        };
+        if back.is_empty() {
+            return HashSet::new();
+        }
+        match self.held_rows[at].rows.is_empty() {
+            true => {
+                self.held_rows.remove(at);
+                Toasts::close(toast, cx);
+            }
+            false => {
+                let shown = Self::rows_toast(&self.held_rows[at], cx);
+                Toasts::settle(toast, shown, cx);
+            }
+        }
+        self.restore_rows(playlist_id.clone(), &back, cx);
+        back.into_iter().collect()
     }
 
     /// Writes the oldest held row removal whose toast has gone, one at a time and after the
@@ -4102,7 +4152,7 @@ impl Library {
                     let tracks = distinct(&held.rows);
                     self.note_removed(&held.playlist, tracks, 0, cx);
                 }
-                false => self.restore_rows(held, cx),
+                false => self.restore_rows(held.playlist, &held.rows, cx),
             }
         }
         self.write_held_rows(cx);

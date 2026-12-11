@@ -102,22 +102,20 @@ impl Withheld {
         }
     }
 
-    /// Puts the kept-back rows of `tracks` into `shown` where they were, the last one kept back
-    /// first so every place counts the rows it was counted with. A place past the end of
-    /// `shown`, left by rows that went since, lands at the end.
+    /// Puts the kept-back rows of `tracks` into `shown` where they were. Every row goes back,
+    /// the last one kept back first so each place counts the rows it was counted with, and the
+    /// rows of other tracks are then kept back again from the whole list. A place past the end
+    /// of `shown`, left by rows that went since, lands at the end.
     fn restore(&mut self, shown: &mut Vec<Track>, tracks: &HashSet<TrackId>) {
-        for at in (0..self.0.len()).rev() {
-            if !self.0[at]
-                .1
-                .id
-                .as_ref()
-                .is_some_and(|id| tracks.contains(id))
-            {
-                continue;
+        let mut still = HashSet::new();
+        for (place, row) in self.0.drain(..).rev() {
+            if let Some(id) = row.id.as_ref().filter(|id| !tracks.contains(*id)) {
+                still.insert(id.clone());
             }
-            let (place, row) = self.0.remove(at);
             shown.insert(place.min(shown.len()), row);
         }
+        let rows = std::mem::take(shown);
+        self.keep_back(shown, rows, &still);
     }
 
     /// Lets go of the rows of `tracks`, which the provider has dropped.
@@ -286,7 +284,6 @@ impl Detail {
                 let held: HashSet<TrackId> = tracks.iter().cloned().collect();
                 let rows = std::mem::take(&mut this.tracks);
                 this.withheld.keep_back(&mut this.tracks, rows, &held);
-                this.keep_page(cx);
                 cx.notify();
             }
             LibraryEvent::TracksRestored { playlist, tracks }
@@ -1337,7 +1334,11 @@ mod tests {
         withheld.keep_back(&mut shown, rows, &set(&["a", "e"]));
         assert_eq!(names(&shown), ["b", "d"]);
 
-        withheld.restore(&mut shown, &set(&["a", "c", "e"]));
+        // re-adding the first removed track alone puts it back among the rows still shown
+        withheld.restore(&mut shown, &set(&["c"]));
+        assert_eq!(names(&shown), ["b", "c", "d", "c"]);
+
+        withheld.restore(&mut shown, &set(&["a", "e"]));
         assert_eq!(names(&shown), ["a", "b", "c", "d", "e", "c"]);
     }
 }
