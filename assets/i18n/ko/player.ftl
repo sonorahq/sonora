@@ -115,6 +115,7 @@ comments-replies = { $count ->
 }
 comments-replies-hide = 답글 숨기기
 comments-replies-more = 답글 더보기
+comments-read-more = 더보기
 comments-loading-replies = 답글 불러오는 중…
 comments-like = 좋아요
 comments-unlike = 좋아요 취소

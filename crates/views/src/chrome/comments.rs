@@ -4,16 +4,16 @@
 //! `state::Comments` reads them, and this only draws them.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Corners, Entity, EventEmitter, Focusable as _, FontWeight,
+    AnyElement, App, Bounds, Context, Corners, Entity, EventEmitter, Focusable as _, FontWeight,
     ListAlignment, ListOffset, ListState, Pixels, Render, SharedString, SpringConfig,
-    StyleRefinement, Window, div, list, px, svg,
+    StyleRefinement, StyledText, Window, canvas, div, list, px, svg,
 };
 use i18n::t;
 use music::features::AccountPages;
@@ -46,6 +46,9 @@ const LIT: Duration = Duration::from_millis(1000);
 const DIM: Duration = Duration::from_millis(900);
 /// How many comments stay up at once. A newer one sends the oldest away.
 const SHOWN: usize = 3;
+/// How much of the panel's height the comments that pop up may stand in, from its foot or from
+/// the top of an island or bar that runs under it. One that would stand higher is not shown.
+const REACH: f32 = 1. / 3.;
 /// How often playback is checked for the comments it passed.
 const BEAT: Duration = Duration::from_millis(150);
 /// How often the moment at the field's end is brought in line with playback.
@@ -64,7 +67,9 @@ const OVERDRAW: Pixels = px(400.);
 /// How many rows stand in for the comments while the first page loads.
 const PLACES: usize = 6;
 /// How many lines of a comment that pops up show.
-const POP_LINES: usize = 3;
+const POP_LINES: usize = 2;
+/// How many lines of a comment in the list show until the listener asks for the rest.
+const FOLD: usize = 4;
 /// How big a reply's face is beside a comment's.
 const REPLY_FACE: f32 = 0.75;
 /// How thick the short rule before a thread's line is.
@@ -643,6 +648,11 @@ struct CommentList {
     inset: Pixels,
     /// How tall what floats at the foot stands right now, which the comments fade out under.
     under: Pixels,
+    /// The comments the listener opened in full, by id.
+    unfolded: HashSet<String>,
+    /// The comments that ran past `FOLD` lines when they were last laid out folded, by id, which
+    /// offer to show the rest. Their text tells as it is laid out.
+    long: Rc<RefCell<HashSet<String>>>,
 }
 
 /// What a row may offer, the same for every row of the song.
@@ -677,6 +687,8 @@ impl CommentList {
             lit: None,
             inset: Pixels::ZERO,
             under: Pixels::ZERO,
+            unfolded: HashSet::new(),
+            long: Rc::default(),
         };
         list.sync(cx);
         list
@@ -697,6 +709,8 @@ impl CommentList {
             // a comment a pop asked for on the song before is nowhere in this one
             self.revealing = None;
             self.lit = None;
+            self.unfolded.clear();
+            self.long.borrow_mut().clear();
             self.rows.reset(ids.len() + 1);
         } else {
             let held = &self.ids;
@@ -971,7 +985,7 @@ impl CommentList {
             Some(_) => theme.metrics.control_small * REPLY_FACE,
             None => theme.metrics.control_small,
         };
-        let body = said(comment, answered);
+        let body = self.body(comment, answered, me, cx);
 
         div()
             .id(SharedString::from(format!("comment-{key}")))
@@ -1015,16 +1029,85 @@ impl CommentList {
                             })
                             .children(moment),
                     )
-                    .child(
-                        div()
-                            .text_size(theme.text(Text::Label))
-                            .text_color(theme.foreground)
-                            .child(body),
-                    )
+                    .child(body)
                     .child(self.meta(comment, offers, me, cx)),
             )
             .glowed(theme.secondary_hover)
             .into_any_element()
+    }
+
+    /// What a comment says, cut short at `FOLD` lines while it runs longer, with a button under
+    /// it that shows the rest and folds it again.
+    fn body(
+        &self,
+        comment: &Comment,
+        answered: Option<&Comment>,
+        me: &Entity<Self>,
+        cx: &App,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let open = self.unfolded.contains(&comment.id);
+        let long = open || self.long.borrow().contains(&comment.id);
+        let text = StyledText::new(said(comment, answered));
+        // whether the text runs past its lines shows only once it is laid out at the row's
+        // width, so the button comes on the next frame, and goes again when a wider panel fits it
+        let tell = {
+            let (laid, long, id) = (text.layout().clone(), self.long.clone(), comment.id.clone());
+            let me = me.downgrade();
+            move |_: Vec<Bounds<Pixels>>, window: &mut Window, _: &mut App| {
+                let changed = match laid.truncated() {
+                    true => long.borrow_mut().insert(id.clone()),
+                    false => long.borrow_mut().remove(&id),
+                };
+                if changed {
+                    let me = me.clone();
+                    window.on_next_frame(move |_, cx| {
+                        me.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            }
+        };
+        let fold = long.then(|| {
+            let (me, id) = (me.clone(), comment.id.clone());
+            inline(
+                Button::new(SharedString::from(format!("comment-fold-{}", comment.id)))
+                    .label(match open {
+                        true => t!("common-show-less"),
+                        false => t!("comments-read-more"),
+                    })
+                    .expanded(open)
+                    .on_click(move |_, _, cx| me.update(cx, |list, cx| list.fold(&id, cx))),
+                cx,
+            )
+            // the word starts where the text above it does
+            .ml_neg_1()
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(
+                div()
+                    .w_full()
+                    .text_size(theme.text(Text::Label))
+                    .text_color(theme.foreground)
+                    .when(!open, |this| {
+                        this.line_clamp(FOLD)
+                            .text_ellipsis()
+                            .on_children_prepainted(tell)
+                    })
+                    .child(text),
+            )
+            .children(fold)
+    }
+
+    /// Shows the whole of `comment`, or folds it back to its first lines.
+    fn fold(&mut self, comment: &str, cx: &mut Context<Self>) {
+        if !self.unfolded.remove(comment) {
+            self.unfolded.insert(comment.to_owned());
+        }
+        cx.notify();
     }
 
     /// Under a comment's text: when it was written and the way to answer it, and its likes at
@@ -1366,6 +1449,9 @@ struct Pop {
     ends: Instant,
     /// Tells apart two pops of the same comment, as when the listener plays a part again.
     key: usize,
+    /// Whether it has stood within the panel's lowest `REACH`, so being crowded out of it fades
+    /// it away rather than dropping it before it ever shows.
+    placed: bool,
 }
 
 /// The comments playback passed, popping up at the foot of the panel a run at a time, so every
@@ -1387,6 +1473,9 @@ struct Pops {
     /// How tall the stretch at the panel's foot is that the field floats in, or a bar that runs
     /// under the panel where nobody writes. The list blurs away under it.
     zone: Pixels,
+    /// How tall the panel under the title stood in the last frame, whose lowest `REACH` the
+    /// pops keep to.
+    tall: Rc<Cell<Pixels>>,
     /// The moment the listener played the song from by pressing a comment's, and when, while
     /// the seek is on its way there. The pops of that moment are up already.
     landing: Option<(Duration, Instant)>,
@@ -1418,6 +1507,7 @@ impl Pops {
             hovered: false,
             below: Pixels::ZERO,
             zone: Pixels::ZERO,
+            tall: Rc::default(),
             landing: None,
             runs: Vec::new(),
             ran: (0, 0),
@@ -1508,6 +1598,7 @@ impl Pops {
             born: now,
             ends: now + LINGER,
             key: self.next,
+            placed: false,
         });
         self.next += 1;
     }
@@ -1573,6 +1664,41 @@ impl Pops {
             true => self.below + stack,
             false => self.zone,
         }
+    }
+
+    /// Lets go the pops that would stand above the lowest `REACH` of the panel the listener
+    /// sees, over the `under` an island or a bar that runs under it takes, keeping the newest,
+    /// which stands at the foot. One that was up fades away as a crowded out one does, and one
+    /// that never stood within it goes before it shows. A pop not measured yet is judged once
+    /// it is, and one on its way out already gives its room back.
+    fn fit(&mut self, under: Pixels, now: Instant) {
+        let tall = self.tall.get();
+        if tall <= Pixels::ZERO {
+            return;
+        }
+        let room = (tall - under) * REACH + under - self.below;
+        let heights = self.heights.borrow();
+        let mut stack = Pixels::ZERO;
+        for pop in self.pops.iter_mut().rev() {
+            if pop.ends <= now + FADE {
+                continue;
+            }
+            let Some(height) = heights.get(&pop.key) else {
+                continue;
+            };
+            stack += *height;
+            match (stack <= room, pop.placed) {
+                (true, _) => pop.placed = true,
+                (false, true) => pop.ends = now + FADE,
+                // one that goes unseen holds no room against those behind it
+                (false, false) => {
+                    pop.ends = now;
+                    stack -= *height;
+                }
+            }
+        }
+        drop(heights);
+        self.pops.retain(|pop| pop.ends > now);
     }
 
     /// How tall what floats at the panel's foot stands at `now`, for the list to fade out under.
@@ -1694,12 +1820,13 @@ impl Pops {
 impl Render for Pops {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        let still = cx.reduce_motion();
+        let now = Instant::now();
+        self.fit(Chrome::sidebar_bottom(cx), now);
         if self.pops.is_empty() {
             // the pops went, and with them the pointer resting on them
             self.hovered = false;
         }
-        let still = cx.reduce_motion();
-        let now = Instant::now();
         let (shapes, moving) = self.shapes(now, still);
         // how tall the comments stand together
         let stack: Pixels = shapes.iter().map(|(_, _, tall)| *tall).sum();
@@ -1767,22 +1894,44 @@ impl Render for Pops {
                 cx,
             )
         });
-        div().absolute().inset_0().children(band).child(
-            div()
-                .id("comment-pops")
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(self.below)
-                .h(stack)
-                // the list under them takes the wheel, but no press meant for a comment
-                .block_mouse_except_scroll()
-                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    this.hovered = *hovered;
-                    cx.notify();
-                }))
-                .children(slots),
-        )
+        // the panel's height, which a pop up fits to again as it changes
+        let gauge = {
+            let (tall, up) = (self.tall.clone(), !self.pops.is_empty());
+            canvas(
+                move |bounds, window, _| {
+                    let height = bounds.size.height;
+                    if tall.replace(height) != height && up {
+                        window.on_next_frame(move |_, cx| {
+                            me.update(cx, |_, cx| cx.notify()).ok();
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .child(gauge)
+            .children(band)
+            .child(
+                div()
+                    .id("comment-pops")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(self.below)
+                    .h(stack)
+                    // the list under them takes the wheel, but no press meant for a comment
+                    .block_mouse_except_scroll()
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        this.hovered = *hovered;
+                        cx.notify();
+                    }))
+                    .children(slots),
+            )
     }
 }
 
@@ -1845,6 +1994,7 @@ fn card(comment: &Comment, key: usize, cx: &App) -> gpui::Stateful<gpui::Div> {
                     div()
                         .text_size(theme.text(Text::Label))
                         .line_clamp(POP_LINES)
+                        .text_ellipsis()
                         .child(comment.body.clone()),
                 ),
         )

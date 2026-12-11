@@ -115,6 +115,7 @@ comments-replies = { $count ->
 }
 comments-replies-hide = Hide replies
 comments-replies-more = More replies
+comments-read-more = Read more
 comments-loading-replies = Loading replies…
 comments-like = Like
 comments-unlike = Remove like
