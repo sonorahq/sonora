@@ -294,7 +294,7 @@ releases-incomplete = 無法載入部分藝人的作品。
 song-fans = 粉絲
 song-fans-boards = 粉絲排行榜
 song-fans-top = 最常聽
-song-fans-first = 最早聽
+song-fans-first = 初期最常聽
 song-fans-top-caption = 播放次數最多
 song-fans-first-caption = 發行後前 { $days ->
    *[other] { $days } 天
