@@ -2274,10 +2274,12 @@ impl<S: TableSource> TableState<S> {
         });
         match changed {
             true => self.head.clone().into_any_element(),
+            // The head scrolls with the page until it pins to the top, and replays moved there.
             false => self
                 .head
                 .clone()
                 .cached(StyleRefinement::default().w_full().h(head))
+                .movable()
                 .into_any_element(),
         }
     }
