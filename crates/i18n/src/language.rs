@@ -113,15 +113,17 @@ impl Language {
         Self::ALL.into_iter().find(|language| language.id() == id)
     }
 
-    /// The mark this language puts before the fraction of a decimal number: a comma almost
-    /// everywhere Sonora ships, a full stop in English and the East Asian languages.
+    /// The mark this language puts before the fraction of a decimal number written in Latin
+    /// digits: a comma almost everywhere Sonora ships, a full stop in English, Persian and the
+    /// East Asian languages.
     pub fn decimal_separator(self) -> char {
         match self {
             Self::English
             | Self::Japanese
             | Self::Korean
             | Self::ChineseSimplified
-            | Self::ChineseTraditional => '.',
+            | Self::ChineseTraditional
+            | Self::Persian => '.',
             _ => ',',
         }
     }
