@@ -1135,6 +1135,7 @@ pub fn playlist(value: &Resource) -> Option<Playlist> {
         blend: false,
         public: true,
         cover: artwork(attributes, ART),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: match number(&attributes.track_count) {
             0 => value.relationships.tracks.rows().len() as u32,
             count => count,
@@ -1159,6 +1160,7 @@ pub fn library_playlist(value: &Resource, owner: &str) -> Option<Playlist> {
         blend: false,
         public: attributes.is_public.as_bool().unwrap_or(false),
         cover: artwork(attributes, ART),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: number(&attributes.track_count),
         modified_at: moment(attributes.last_modified_date.as_str())
             .or_else(|| moment(attributes.date_added.as_str())),

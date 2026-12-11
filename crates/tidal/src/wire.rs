@@ -562,6 +562,7 @@ pub fn playlist(wrapper: &Value, user_id: &str) -> Option<Playlist> {
             .unwrap_or(false),
         cover: image(text(value, "squareImage"), SQUARE)
             .or_else(|| image(text(value, "image"), SQUARE)),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: count(value, "numberOfTracks").unwrap_or(0),
         modified_at,
         id: ItemId::provider(id),
@@ -612,6 +613,7 @@ pub fn mix(value: &Value) -> Option<Playlist> {
         blend: false,
         public: true,
         cover,
+        cover_origin: music::CoverOrigin::Unknown,
         // A mix's listing carries no count, and only its page says how many tracks it holds.
         track_count: 0,
         modified_at: None,

@@ -151,6 +151,7 @@ fn listed(found: PublicPlaylist) -> Option<Playlist> {
         blend: false,
         public: true,
         cover: wire::fetchable(&found.image_url).then_some(found.image_url),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: 0,
         modified_at: None,
         read_only: false,

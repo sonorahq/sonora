@@ -482,6 +482,7 @@ impl PlexClient {
             collaborative: false,
             blend: false,
             public: false,
+            cover_origin: music::CoverOrigin::Unknown,
             track_count: item.leaf_count.unwrap_or(0),
             modified_at: item.updated_at,
             read_only: item.smart || item.content.is_some(),
