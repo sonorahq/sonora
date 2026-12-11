@@ -6,6 +6,8 @@ use music::features::FileDeletion;
 use state::{Io, Outcome, Shelf, Sonora, Toasts, equalizer_profile_label};
 use ui::{Button, Modal, ModalFocus};
 
+use crate::shared::overlay::Overlay;
+
 /// An action that asks first, either because it cannot be taken back or because it leaves the
 /// app for the browser. A removal that its toast can undo runs straight away and never comes
 /// through here.
@@ -195,6 +197,12 @@ impl Confirm {
         self.focus.release(window, cx);
         (pending.apply)(cx);
         cx.notify();
+    }
+}
+
+impl Overlay for Confirm {
+    fn open(&self, _: &Window, _: &App) -> bool {
+        self.pending.is_some()
     }
 }
 

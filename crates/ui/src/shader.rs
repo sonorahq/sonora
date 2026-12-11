@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Corners, Pixels, Shader, ShaderInstance, ShaderSource, canvas};
+use gpui::{Bounds, Corners, Pixels, Shader, ShaderInstance, ShaderSource, Window, canvas};
 
 /// One WGSL effect, validated and registered with GPUI the first time it paints. A source that
 /// fails validation is logged by GPUI once and then paints nothing.
@@ -60,5 +60,18 @@ impl Effect {
         .top_0()
         .left_0()
         .size_full()
+    }
+
+    /// Paints one instance of the effect over `bounds` with square corners, for an owner that
+    /// places its instances itself.
+    pub(crate) fn paint(
+        &self,
+        bounds: Bounds<Pixels>,
+        instance: ShaderInstance,
+        window: &mut Window,
+    ) {
+        if let Some(shader) = self.shader() {
+            window.paint_shader(bounds, Corners::default(), &shader, instance);
+        }
     }
 }

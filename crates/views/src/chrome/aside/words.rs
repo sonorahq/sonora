@@ -1,0 +1,450 @@
+//! The letters of a karaoke row that rise, glow and swell one by one, and the cached views that
+//! draw them a word at a time, so a frame of the sweep builds only the words whose letters moved.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use gpui::prelude::*;
+
+use gpui::{
+    AnyElement, App, Div, Entity, Hsla, Pixels, Point, SharedString, StyleRefinement, TextShadow,
+    Window, div, px,
+};
+
+/// How far apart the fronts of two crossed letters may be and still share one fade. Letters of one
+/// row reach the same front through different sums, which can differ in their last bits.
+const FRONT_SLACK: Pixels = px(0.001);
+
+/// One letter of a karaoke row as it stands at the current position, everything it draws from.
+#[derive(Clone, PartialEq)]
+pub(super) struct LetterLook {
+    pub(super) text: SharedString,
+    /// Where the letter's box starts along the row, from the edge the row is read from.
+    pub(super) near: Pixels,
+    /// How wide the letter's box is.
+    pub(super) span: Pixels,
+    /// How large the letter is drawn against the row's own size.
+    pub(super) drawn: f32,
+    /// The text size of a letter drawn larger than the row, `None` at the row's own size.
+    pub(super) size: Option<Pixels>,
+    /// How far the letter stands above its line.
+    pub(super) lift: Pixels,
+    /// Whether the letter never moves in a verse kept on the grid, which keeps it hinted on a
+    /// whole-pixel baseline the way the whole row draws it.
+    pub(super) rest: bool,
+    /// The colour and softness of the glow around a glowing letter.
+    pub(super) halo: Option<(Hsla, Pixels)>,
+    /// The colour of the sung letter laid over the unsung one.
+    pub(super) lit: Hsla,
+    /// Whether the sweep has crossed the whole letter.
+    pub(super) full: bool,
+    /// How far into the letter the sweep has reached and how soft its edge is, while it crosses.
+    pub(super) sweep: Option<(Pixels, Pixels)>,
+}
+
+/// One word of a karaoke row drawn as a view of its own, so a word whose letters stand still
+/// replays last frame's drawing while the word being sung is built again.
+pub(super) struct KaraokeWord {
+    look: WordLook,
+}
+
+/// Everything a word of a karaoke row draws, compared by the sheet each frame to tell a word that
+/// stands still from one that has to be built again.
+#[derive(Clone, PartialEq)]
+struct WordLook {
+    letters: Vec<LetterLook>,
+    /// How far each letter's box reaches past the letter on every side.
+    bleed: Pixels,
+    /// Whether the row reads right to left, which places the letters from its right edge.
+    rtl: bool,
+}
+
+/// Which word a [`KaraokeWord`] draws: the line by its place in the sheet and its start, the row
+/// of the line and the word along the row. Two lines of a duet can start at the same moment.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct WordKey {
+    verse: usize,
+    line: Duration,
+    row: usize,
+    word: usize,
+}
+
+/// The sweep across the words of one karaoke row drawn as a view of its own, so its letters are
+/// laid out on their own rather than in the sheet.
+pub(super) struct KaraokeSweep {
+    look: WordLook,
+}
+
+/// Which row a [`KaraokeSweep`] crosses: the line by its place in the sheet and its start, and the
+/// row of the line.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SweepKey {
+    verse: usize,
+    line: Duration,
+    row: usize,
+}
+
+/// The word and sweep views of the karaoke rows a sheet draws, kept from one frame to the next
+/// while their words stay on screen.
+#[derive(Default)]
+pub(super) struct WordViews {
+    views: HashMap<WordKey, (Entity<KaraokeWord>, u64)>,
+    sweeps: HashMap<SweepKey, (Entity<KaraokeSweep>, u64)>,
+    turn: u64,
+}
+
+/// The word views a karaoke row places its words through, with the app that makes them.
+pub(super) struct Words<'a> {
+    pub(super) views: &'a mut WordViews,
+    /// The place in the sheet of the line the row belongs to.
+    pub(super) verse: usize,
+    pub(super) cx: &'a mut App,
+}
+
+impl LetterLook {
+    /// The letter's box, `bleed` larger than the letter on every side, placed along the row from
+    /// its left edge or, when `rtl`, from its right edge, with nothing in it yet.
+    fn frame(&self, bleed: Pixels, rtl: bool) -> Div {
+        let letter = self
+            .grid(self.place(div().absolute().top(-bleed).bottom(-bleed), self.near, rtl))
+            .w(self.span)
+            .when_some(self.size, |this, size| this.text_size(size));
+        match self.lift > px(0.) {
+            true => letter.top(-bleed - self.lift),
+            false => letter,
+        }
+    }
+
+    /// The letter's glyph, placed inside its box.
+    fn glyph(&self, bleed: Pixels, rtl: bool) -> Div {
+        self.grid(self.place(div().absolute().top(bleed), bleed * self.drawn, rtl))
+            .whitespace_nowrap()
+            .child(self.text.clone())
+    }
+
+    /// The glow around a glowing letter, drawn under every letter of its word.
+    fn halo(&self, bleed: Pixels, rtl: bool) -> Option<Div> {
+        let (color, blur) = self.halo?;
+        Some(
+            self.frame(bleed, rtl).child(
+                self.glyph(bleed, rtl)
+                    .text_color(gpui::transparent_black())
+                    .text_shadow([TextShadow {
+                        color,
+                        offset: Point::default(),
+                        blur,
+                    }]),
+            ),
+        )
+    }
+
+    /// The letter itself, with its sung self laid over it once the sweep has crossed it all. The
+    /// part of its sung self the sweep has reached while it crosses comes with it when `swept`,
+    /// faded by a layer of its own, and is left to [`Self::swept`] otherwise.
+    fn body(&self, bleed: Pixels, rtl: bool, swept: bool) -> Div {
+        let sweep = self.sweep.filter(|_| swept).map(|(reached, soft)| {
+            self.reached(reached, bleed, rtl).map(|this| match rtl {
+                true => this.fade_sides(soft, px(0.)),
+                false => this.fade_sides(px(0.), soft),
+            })
+        });
+        self.frame(bleed, rtl)
+            .child(self.glyph(bleed, rtl))
+            // A sung letter lies over its unsung self, as the sweep does while it crosses it, so
+            // it keeps its colour when the sweep moves on.
+            .when(self.full, |this| {
+                this.child(self.glyph(bleed, rtl).text_color(self.lit))
+            })
+            .children(sweep)
+    }
+
+    /// The part of the letter's sung self the sweep has reached while it crosses, in the letter's
+    /// box, left for the fade the sweeps ending at the same front share.
+    fn swept(&self, bleed: Pixels, rtl: bool) -> Option<Div> {
+        let (reached, _) = self.sweep?;
+        Some(
+            self.frame(bleed, rtl)
+                .child(self.reached(reached, bleed, rtl)),
+        )
+    }
+
+    /// The letter's sung self cut off `reached` into its box.
+    fn reached(&self, reached: Pixels, bleed: Pixels, rtl: bool) -> Div {
+        self.grid(self.place(div().absolute().top_0().bottom_0(), px(0.), rtl))
+            .w(reached)
+            .overflow_hidden()
+            .text_color(self.lit)
+            .child(self.glyph(bleed, rtl))
+    }
+
+    /// Whether the sweep is crossing the letter.
+    pub(super) fn swept_now(&self) -> bool {
+        self.sweep.is_some()
+    }
+
+    /// Where the sweep crossing the letter ends along the row, from the edge the row is read
+    /// from, and how soft its edge is.
+    fn front(&self) -> Option<(Pixels, Pixels)> {
+        self.sweep
+            .map(|(reached, soft)| (self.near + reached, soft))
+    }
+
+    /// Places `this` `near` along the row from its left edge or, when `rtl`, from its right edge.
+    fn place(&self, this: Div, near: Pixels, rtl: bool) -> Div {
+        match rtl {
+            true => this.right(near),
+            false => this.left(near),
+        }
+    }
+
+    /// Keeps every box inside a resting letter at its fraction across, since a rounded one would
+    /// shift the letter.
+    fn grid(&self, this: Div) -> Div {
+        match self.rest {
+            true => this.pixel_snap(true).pixel_snap_x(false),
+            false => this,
+        }
+    }
+}
+
+/// The letters of one word or row of a karaoke verse. Every glow is drawn before every letter,
+/// so the glows of neighbouring letters, which are all the same tint, share one blurred layer
+/// rather than each taking a layer of its own between the letters. The sweep is drawn over all of
+/// them, and the letters it crosses that end at the same front share one faded layer, across the
+/// words of the row too.
+#[derive(IntoElement)]
+pub(super) struct Lettering {
+    looks: Vec<LetterLook>,
+    bleed: Pixels,
+    rtl: bool,
+    part: Part,
+}
+
+/// Which part of its letters a [`Lettering`] draws.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// The glows, the letters and the sweep across them.
+    Whole,
+    /// The glows and the letters, leaving the shared sweep to a lettering of the whole row.
+    Letters,
+    /// Only the shared sweep, over the letters the words of a row drew.
+    Sweep,
+}
+
+impl Lettering {
+    /// The letters `looks`, each box `bleed` larger than its letter, placed from the right edge
+    /// of the row when `rtl`.
+    pub(super) fn new(looks: Vec<LetterLook>, bleed: Pixels, rtl: bool) -> Self {
+        Self {
+            looks,
+            bleed,
+            rtl,
+            part: Part::Whole,
+        }
+    }
+
+    /// Draws the glows and the letters only, for a word whose row draws the sweep across all of
+    /// its words at once.
+    pub(super) fn letters_only(mut self) -> Self {
+        self.part = Part::Letters;
+        self
+    }
+
+    /// Draws only the sweep, across the letters every word of the row drew.
+    pub(super) fn sweep_only(mut self) -> Self {
+        self.part = Part::Sweep;
+        self
+    }
+}
+
+impl RenderOnce for Lettering {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            looks,
+            bleed,
+            rtl,
+            part,
+        } = self;
+        // A right-to-left row places its letters from its right edge, which a box ending at the
+        // front cannot share without moving them, so its letters keep a fade each.
+        let shared = !rtl;
+        let letters = part != Part::Sweep;
+        let mut sweeps: Vec<(Pixels, Pixels, Vec<&LetterLook>)> = Vec::new();
+        for look in looks.iter().filter(|_| shared && part != Part::Letters) {
+            let Some((front, soft)) = look.front() else {
+                continue;
+            };
+            match sweeps.last_mut() {
+                Some((at, edge, group)) if (*at - front).abs() < FRONT_SLACK && *edge == soft => {
+                    group.push(look)
+                }
+                _ => sweeps.push((front, soft, vec![look])),
+            }
+        }
+        let sweeps = sweeps.into_iter().map(|(front, soft, group)| {
+            // The fade reaches past the row on every side by a power of two, so the box inside
+            // it, which takes the reach back, starts exactly where the row does and every
+            // letter lands where it would without the fade.
+            let needed = group
+                .iter()
+                .map(|look| (bleed + look.lift).max(-look.near))
+                .fold(bleed, Pixels::max);
+            let reach = px(2f32.powi(needed.as_f32().max(1.).log2().ceil() as i32));
+            div()
+                .absolute()
+                .left(-reach)
+                .top(-reach)
+                .bottom(-reach)
+                .w(front + reach)
+                .fade_sides(px(0.), soft)
+                .child(
+                    div()
+                        .absolute()
+                        .left(reach)
+                        .top(reach)
+                        .bottom(reach)
+                        .right_0()
+                        .children(group.iter().filter_map(|look| look.swept(bleed, rtl))),
+                )
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .when(letters, |this| {
+                this.children(looks.iter().filter_map(|look| look.halo(bleed, rtl)))
+                    .children(looks.iter().map(|look| look.body(bleed, rtl, !shared)))
+            })
+            .children(sweeps)
+    }
+}
+
+impl WordViews {
+    /// Places the word `word` of row `row` of the line starting at `line` with `letters`, as the
+    /// view that drew it last frame. The view replays that drawing when nothing about its
+    /// letters changed since, and is built again otherwise.
+    pub(super) fn place(
+        &mut self,
+        (verse, line, row, word): (usize, Duration, usize, usize),
+        letters: Vec<LetterLook>,
+        bleed: Pixels,
+        rtl: bool,
+        cx: &mut App,
+    ) -> AnyElement {
+        let key = WordKey {
+            verse,
+            line,
+            row,
+            word,
+        };
+        // A word read left to right leaves the sweep across its letters to the row, so how far
+        // the sweep has reached into them changes nothing it draws.
+        let mut letters = letters;
+        if !rtl {
+            for letter in &mut letters {
+                letter.sweep = None;
+            }
+        }
+        let look = WordLook {
+            letters,
+            bleed,
+            rtl,
+        };
+        let turn = self.turn;
+        let (view, changed) = match self.views.get_mut(&key) {
+            Some((view, drawn)) if *drawn != turn => {
+                *drawn = turn;
+                let changed = view.update(cx, |view, _| {
+                    let changed = view.look != look;
+                    view.look = look;
+                    changed
+                });
+                (view.clone(), changed)
+            }
+            _ => {
+                let view = cx.new(|_| KaraokeWord { look });
+                self.views.insert(key, (view.clone(), turn));
+                (view, true)
+            }
+        };
+        // The word covers the whole row, as its letters are placed against the row's edges. It
+        // is laid out on its own, so a word built again leaves the sheet's layout be.
+        view.cached(StyleRefinement::default().absolute().inset_0())
+            .movable()
+            .stale(changed)
+            .into_any_element()
+    }
+
+    /// Places the sweep across row `row` of the line starting at `line`, over the letters
+    /// `swept` it is crossing, as the view that drew it last frame. Like a word, it replays
+    /// when nothing about it changed and is built again otherwise.
+    pub(super) fn sweep(
+        &mut self,
+        (verse, line, row): (usize, Duration, usize),
+        swept: Vec<LetterLook>,
+        bleed: Pixels,
+        rtl: bool,
+        cx: &mut App,
+    ) -> AnyElement {
+        let key = SweepKey { verse, line, row };
+        let look = WordLook {
+            letters: swept,
+            bleed,
+            rtl,
+        };
+        let turn = self.turn;
+        let (view, changed) = match self.sweeps.get_mut(&key) {
+            Some((view, drawn)) if *drawn != turn => {
+                *drawn = turn;
+                let changed = view.update(cx, |view, _| {
+                    let changed = view.look != look;
+                    view.look = look;
+                    changed
+                });
+                (view.clone(), changed)
+            }
+            _ => {
+                let view = cx.new(|_| KaraokeSweep { look });
+                self.sweeps.insert(key, (view.clone(), turn));
+                (view, true)
+            }
+        };
+        view.cached(StyleRefinement::default().absolute().inset_0())
+            .movable()
+            .stale(changed)
+            .into_any_element()
+    }
+
+    /// Ends a frame of the sheet, dropping the views of words and sweeps it no longer drew.
+    pub(super) fn finish(&mut self) {
+        let turn = self.turn;
+        self.views.retain(|_, (_, drawn)| *drawn == turn);
+        self.sweeps.retain(|_, (_, drawn)| *drawn == turn);
+        self.turn += 1;
+    }
+}
+
+impl Render for KaraokeSweep {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let WordLook {
+            letters,
+            bleed,
+            rtl,
+        } = &self.look;
+        div()
+            .size_full()
+            .child(Lettering::new(letters.clone(), *bleed, *rtl).sweep_only())
+    }
+}
+
+impl Render for KaraokeWord {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let WordLook {
+            letters,
+            bleed,
+            rtl,
+        } = &self.look;
+        div()
+            .size_full()
+            .child(Lettering::new(letters.clone(), *bleed, *rtl).letters_only())
+    }
+}
