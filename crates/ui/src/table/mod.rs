@@ -30,7 +30,7 @@ use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
 use crate::scroller::MiddleScrolling as _;
 use crate::skeleton::Skeleton;
-use crate::theme::ActiveTheme as _;
+use crate::theme::{ActiveTheme as _, Theme};
 use crate::tooltip::{ClippedText, Perch, Tipped as _};
 use crate::{Filter, SortAxis};
 
@@ -88,6 +88,10 @@ pub const ROW_GROUP: &str = "table-row";
 pub const STACKED_LEADING: f32 = 1.1;
 /// The rule under a row, which its own height includes.
 const ROW_RULE: Pixels = px(1.);
+/// The end of a rule a row draws itself, which goes in apart from the rest of the rule. gpui
+/// carries a filled quad as wide as the overscan on past the window's right edge, and a rule split
+/// there stays inside the window as a border always did.
+const RULE_END: Pixels = px(1.);
 /// The share of its slot a section heading leaves empty above itself, so it sits against the
 /// rows it heads rather than reading as one more row.
 const HEADING_LIFT: f32 = 0.35;
@@ -1264,8 +1268,10 @@ struct Prefetched {
 
 /// One row of a table drawn as a cached view of its own, so a scroll moves the rows it drew
 /// before instead of building them again. It builds its row from its table, which draws it
-/// without its cache whenever what the row shows changed. The table paints the row's ground,
-/// its fill, hover light and rule, outside the view, so a fading hover redraws the table alone.
+/// without its cache whenever what the row shows changed. The row paints its own ground, its
+/// fill and rule, while its hover light is dark, so the ground moves with it. While the light is
+/// on or fading the table paints the ground just before the view instead, so a fading hover
+/// redraws the table alone.
 pub struct TableRow<S: TableSource> {
     table: WeakEntity<TableState<S>>,
     look: RowLook,
@@ -1292,6 +1298,8 @@ struct RowLook {
     ruled: bool,
     marker: Option<Edge>,
     moves: RowMoves,
+    /// Whether the row paints its own ground, which it does while its hover light is dark.
+    grounded: bool,
     revision: u64,
     generation: u64,
     /// The inner width of each column, shared by every row of a frame.
@@ -2325,6 +2333,12 @@ impl<S: TableSource> TableState<S> {
                 };
                 let row = self.delegate.row(display);
                 let tail = display + 1 == count;
+                let selected = self.delegate.marked.contains(&row);
+                // A row back on screen or new to the table starts with its light off.
+                let grounded = selected
+                    || self.drawn_rows.get(&row).is_none_or(|(view, drawn)| {
+                        *drawn == turn || *drawn + 1 != turn || view.read(cx).glow.read(cx).dark()
+                    });
                 let look = RowLook {
                     slot,
                     display,
@@ -2332,7 +2346,7 @@ impl<S: TableSource> TableState<S> {
                     head,
                     row_height,
                     count,
-                    selected: self.delegate.marked.contains(&row),
+                    selected,
                     caret: caret == Some(row),
                     playing: playing.has(row, &self.delegate.source, cx),
                     tail,
@@ -2344,6 +2358,7 @@ impl<S: TableSource> TableState<S> {
                         _ => None,
                     },
                     moves,
+                    grounded,
                     revision,
                     generation,
                     widths: widths.clone(),
@@ -2381,8 +2396,14 @@ impl<S: TableSource> TableState<S> {
                         (view, false)
                     }
                 };
-                let (ground, fades) = Self::ground(&view, place.clone(), cx);
-                fading |= fades;
+                let ground = match grounded {
+                    true => None,
+                    false => {
+                        let (ground, fades) = Self::ground(&view, place.clone(), cx);
+                        fading |= fades;
+                        Some(ground)
+                    }
+                };
                 let row = match plain || changed {
                     true => {
                         let mut wrapper = div();
@@ -2391,7 +2412,7 @@ impl<S: TableSource> TableState<S> {
                     }
                     false => view.cached(place).movable().into_any_element(),
                 };
-                vec![ground, row]
+                ground.into_iter().chain([row]).collect()
             })
             .collect();
         rows.extend(
@@ -2431,8 +2452,8 @@ impl<S: TableSource> TableState<S> {
 
     /// What the row `view` stands on at `place`: its fill, the light the pointer leaves on it,
     /// its rule and the rounded corners of the last row, and whether the light is still fading.
-    /// It is painted just before the row and outside its cache, so the light fades without
-    /// building the row again.
+    /// While the light is on or fading it is painted just before the row and outside its cache,
+    /// so the light fades without building the row again.
     fn ground(
         view: &Entity<TableRow<S>>,
         place: StyleRefinement,
@@ -2445,15 +2466,7 @@ impl<S: TableSource> TableState<S> {
         };
         let mut ground = div();
         *ground.style() = place;
-        let mut ground = ground
-            .when(look.tail, |this| {
-                this.rounded_bl(look.corners.0).rounded_br(look.corners.1)
-            })
-            .when(look.ruled, |this| {
-                this.border_b_1().border_color(theme.table_row_border)
-            })
-            .when(look.playing, |this| this.bg(theme.muted))
-            .when(look.selected, |this| this.bg(theme.table_active));
+        let mut ground = Self::lay_ground(ground, &look, &theme, false);
         if look.selected {
             return (ground.into_any_element(), false);
         }
@@ -2468,8 +2481,38 @@ impl<S: TableSource> TableState<S> {
         (ground.into_any_element(), fading)
     }
 
-    /// The row `look` describes, filling the row view that draws it. Its ground is painted by
-    /// [`Self::ground`], and the row hears the pointer for the light there through `glow`.
+    /// Styles `ground` as the ground of the row `look` describes with its light dark: the
+    /// rounded corners of the last row, the rule and the fill. Inside its row, a ground with no
+    /// fill draws its rule as filled strips of its own, since gpui clips a quad that has only a
+    /// border to the border, and a clip that narrow keeps the row from replaying moved where the
+    /// table's clip cuts it.
+    fn lay_ground(ground: Div, look: &RowLook, theme: &Theme, inside: bool) -> Div {
+        let strip = inside && look.ruled && !look.playing && !look.selected;
+        ground
+            .when(look.tail, |this| {
+                this.rounded_bl(look.corners.0).rounded_br(look.corners.1)
+            })
+            .when(look.ruled && !strip, |this| {
+                this.border_b_1().border_color(theme.table_row_border)
+            })
+            .when(strip, |this| {
+                let rule = || {
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .h(ROW_RULE)
+                        .bg(theme.table_row_border)
+                };
+                this.child(rule().left_0().right(RULE_END))
+                    .child(rule().right_0().w(RULE_END))
+            })
+            .when(look.playing, |this| this.bg(theme.muted))
+            .when(look.selected, |this| this.bg(theme.table_active))
+    }
+
+    /// The row `look` describes, filling the row view that draws it. A grounded row paints its
+    /// own ground under its cells, otherwise [`Self::ground`] paints it, and the row hears the
+    /// pointer for the light there through `glow`.
     fn row(&self, look: &RowLook, glow: Entity<Glow>, cx: &mut Context<Self>) -> AnyElement {
         let RowLook {
             display,
@@ -2595,6 +2638,15 @@ impl<S: TableSource> TableState<S> {
                     }
                 }),
             )
+            .when(look.grounded, |this| {
+                let theme = *cx.theme();
+                this.child(Self::lay_ground(
+                    div().absolute().inset_0(),
+                    look,
+                    &theme,
+                    true,
+                ))
+            })
             .children(cells)
             .children(marker.map(|edge| drop_marker(edge, cx)))
             .into_any_element()
