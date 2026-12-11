@@ -1,8 +1,11 @@
 # track menu
 menu-new-playlist = Yeni çalma listesi
+menu-new-folder = Yeni klasör
 menu-import-playlist = Çalma listesini içe aktar…
+menu-playlist-from-folder = Klasörden çalma listesi…
 menu-no-playlists = Çalma listesi yok
 menu-search-playlists = Çalma listesi ara
+menu-search-folders = Klasör ara
 menu-save-library = Kitaplık
 menu-add-to-library = Favorilere ekle
 menu-remove-from-library = Favorilerden çıkar
@@ -12,8 +15,13 @@ menu-download = İndir
 menu-remove-download = İndirmeyi kaldır
 menu-downloading = İndiriliyor. Durdurmak için tıkla
 menu-start-radio = Radyo başlat
+menu-repost = Yeniden paylaş
+menu-unrepost = Yeniden paylaşımı kaldır
 menu-go-to-album = Albüme git
 menu-go-to-artist = Sanatçıya git
+menu-go-to-folder = Klasöre git
+menu-move-to-folder = Klasöre taşı
+menu-folder-top = Klasör yok
 menu-view-details = Ayrıntıları gör
 menu-copy-link = Bağlantıyı kopyala
 menu-select-all = Tümünü seç
@@ -24,6 +32,8 @@ menu-remove-playlist-from-library = Kitaplıktan çıkar
 menu-make-playlist-public = Herkese açık yap
 menu-make-playlist-private = Gizli yap
 menu-play-artist = Sanatçıyı çal
+menu-play-album = Albümü çal
+menu-play-playlist = Çalma listesini çal
 
 # playlist editor
 menu-copy-link-none = Bunun paylaşılacak bir bağlantısı yok
@@ -66,6 +76,9 @@ smart-rules-remove-group = Bu grubu kaldır
 smart-rules-remove-condition = Bu kuralı kaldır
 smart-rules-empty-group = Henüz kural yok
 smart-rules-field = Alan
+smart-rules-custom-field = Özel alan
+smart-rules-custom-field-pick = Özel alan…
+smart-rules-custom-field-placeholder = Etiket adı
 smart-rules-operator = İşleç
 smart-rules-value-placeholder = Değer
 smart-rules-range-and = ve
@@ -105,9 +118,40 @@ playlist-cover-not-a-picture = Bu dosya JPEG, PNG veya WebP resmi değil
 
 # cover viewer
 playlist-delete-title = Çalma listesini sil
+folder-name-placeholder = Klasör adı
+folder-create-title = Klasör oluştur
+folder-rename-title = Klasörü yeniden adlandır
+folder-delete-title = Klasörü sil
+folder-delete-confirm = “{ $name }” silinsin mi? İçindeki çalma listeleri kitaplığında kalır.
 playlist-again-title = Yeniden eklensin mi?
 playlist-again-confirm = Bu parça zaten “{ $name }” içinde. Bir kopya daha eklensin mi?
 playlist-again-add = Yeniden ekle
+
+# station editor
+station-create = Yeni istasyon
+station-create-title = Yeni radyo istasyonu
+station-edit-title = Radyo istasyonunu düzenle
+station-delete-title = Radyo istasyonunu kaldır
+station-name = Ad
+station-name-placeholder = İstasyon adı
+station-name-missing = İstasyona bir ad ver
+station-address = Yayın adresi
+station-address-placeholder = https://example.com/stream.mp3
+station-address-wrong = http:// ya da https:// ile başlayan bir adres gir
+station-homepage = Web sitesi
+station-homepage-placeholder = İsteğe bağlı
+station-cover = Logo
+station-cover-placeholder = Görsel adresi, isteğe bağlı
+station-cover-choose = Görsel seç
+station-play = Çal
+station-website = Web sitesini aç
+station-copy-address = Yayın adresini kopyala
+station-edit = Düzenle
+station-remove = Kaldır
+stations-import = İstasyonları içe aktar
+stations-export = İstasyonları dışa aktar
+menu-import-stations = İstasyonları içe aktar…
+menu-export-stations = İstasyonları dışa aktar…
 
 # confirm
 
@@ -116,6 +160,7 @@ cover-view = Kapağı görüntüle
 cover-zoom-in = Yakınlaştır
 cover-zoom-out = Uzaklaştır
 cover-zoom-fit = Pencereye sığdır
+cover-copy-address = Görsel adresini kopyala
 
 # confirm
 confirm-delete-track-files-title = Parça dosyaları silinsin mi?
@@ -130,6 +175,8 @@ confirm-remove-soloist = Sonora, Soloist uygulamasını, API anahtarını ve Sol
 confirm-remove-downloads-title = Tüm indirmeler kaldırılsın mı?
 confirm-remove-downloads = İndirdiğin her şarkı, her servisten, bu bilgisayardan silinir. Yeniden indirene kadar internetten çalınırlar.
 confirm-delete-named = “{ $name }” silinsin mi? Bu işlem geri alınamaz.
+confirm-delete-comment-title = Bu yorum silinsin mi?
+confirm-delete-comment = Yorum herkes için şarkıdan kaldırılır ve bu işlem geri alınamaz.
 confirm-open-website-title = Web sitesi açılsın mı?
 confirm-open-website = { $url } tarayıcınızda açılacak.
 confirm-continue = Devam

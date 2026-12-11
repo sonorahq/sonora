@@ -69,6 +69,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Remove songs from the queue one after another without moving the mouse.
 - Leaving Customize panels no longer flashes a remove badge under the pointer.
 - Lyrics no longer jump a pixel as a new line settles into place.
+- Comment, like and play counts write their fraction the way your language does, as in 2,7K in German.
 
 ## [0.53.0] - 2026-12-08
 
