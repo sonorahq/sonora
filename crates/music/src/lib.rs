@@ -1554,26 +1554,24 @@ pub fn iso_8601_to_epoch(value: Option<&str>) -> Option<i64> {
     Some(timestamp.as_second())
 }
 
-/// Keeps playable songs credited to the artist in their supplied order, collapsing repeats as
-/// [`distinct_songs`] does.
+/// Keeps playable songs credited to the artist in their supplied order, collapsing repeat
+/// ids and matching titles of similar duration across releases. Remaster labels do not
+/// distinguish songs.
 pub fn artist_songs(tracks: Vec<Track>, artist_id: &str) -> Vec<Track> {
-    distinct_songs(tracks.into_iter().filter(|track| {
-        let named = track
-            .artist_refs
-            .iter()
-            .filter_map(|artist| artist.id.as_ref().map(ItemId::as_str));
-        named.clone().next().is_none() || named.into_iter().any(|id| id == artist_id)
-    }))
-}
-
-/// Keeps playable songs in their supplied order, collapsing repeat ids and matching titles of
-/// similar duration across releases. Remaster labels do not distinguish songs.
-pub fn distinct_songs(tracks: impl IntoIterator<Item = Track>) -> Vec<Track> {
     let mut kept: HashMap<String, Vec<Duration>> = HashMap::new();
     let mut ids = HashSet::new();
     tracks
         .into_iter()
-        .filter(|track| track.playable)
+        .filter(|track| {
+            if !track.playable {
+                return false;
+            }
+            let named = track
+                .artist_refs
+                .iter()
+                .filter_map(|artist| artist.id.as_ref().map(ItemId::as_str));
+            named.clone().next().is_none() || named.into_iter().any(|id| id == artist_id)
+        })
         .filter(|track| {
             if let Some(id) = &track.id
                 && !ids.insert(id.clone())
