@@ -1175,9 +1175,9 @@ impl LyricsSheet {
                         .then(|| laid_rows.row(row))
                         .flatten()
                         .map(|bounds| bounds.size.height);
-                    // A sung row standing still, laid out last frame at the size it has now and
-                    // with nothing of it animating then, redraws alone as the song moves while
-                    // the body around it replays.
+                    // A sung row standing still, laid out last frame at the size it has now, with
+                    // the same lanes and with nothing of it animating then, redraws alone as the
+                    // song moves while the body around it replays.
                     let laid_alike = self.body.as_ref().is_some_and(|body| {
                         matches!(
                             body.rows.get(row),
@@ -1187,6 +1187,7 @@ impl LyricsSheet {
                                     && !was.look.growing
                                     && !was.look.shrinking
                                     && was.look.fade.is_none_or(|(_, _, animated)| !animated)
+                                    && was.look.fade.is_some() == look.fade.is_some()
                         )
                     });
                     let live_height = (look.position.is_some()
