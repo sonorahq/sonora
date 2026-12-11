@@ -53,6 +53,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Album grids no longer jitter while a sidebar opens or closes.
+- Navidrome playlists show under Add to playlist whatever capitals your username uses.
 - Dragging several selected songs onto a playlist or the queue takes all of them.
 - Sidebars open and close at the chosen animation speed.
 - The window has rounded corners on GNOME, which draws no frame of its own.

@@ -165,6 +165,9 @@ pub fn release_type(types: Option<&[String]>, compilation: Option<bool>) -> Rele
     )
 }
 
+/// A playlist as the Subsonic API lists it. It counts as the listener's own when the owner
+/// matches `username` without case, since Navidrome signs an account in under any spelling of
+/// its name and reports the stored one as the owner.
 pub fn playlist(
     id: &str,
     name: &str,
@@ -181,7 +184,7 @@ pub fn playlist(
         name: name.to_owned(),
         owner: owner.clone(),
         owner_id: owner.clone(),
-        owned: !owner.is_empty() && owner == username,
+        owned: !owner.is_empty() && owner.eq_ignore_ascii_case(username),
         collaborative: false,
         blend: false,
         public,
@@ -288,5 +291,13 @@ mod tests {
         let plain = track(song(serde_json::json!({})), None);
         assert_eq!(&*plain.album_artist, "");
         assert_eq!(&*plain.artists, "New Order, Arthur Baker");
+    }
+
+    #[test]
+    fn a_playlist_is_owned_under_any_spelling_of_the_username() {
+        let listed = |owner| playlist("1", "Mix", owner, false, 0, None, "Admin");
+        assert!(listed(Some("admin")).owned);
+        assert!(!listed(Some("someone")).owned);
+        assert!(!listed(None).owned);
     }
 }
