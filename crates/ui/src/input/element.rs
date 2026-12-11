@@ -1,8 +1,9 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, BoxShadow, ContentMask, Context, CursorStyle, Element, ElementInputHandler,
-    Entity, GlobalElementId, InspectorElementId, LayoutId, MouseButton, PaintQuad, Pixels, Point,
-    ShapedLine, Style, TextRun, UnderlineStyle, Window, div, fill, point, px, relative, size, svg,
+    App, Bounds, BoxShadow, ContentMask, Context, CursorStyle, DispatchPhase, Element,
+    ElementInputHandler, Entity, GlobalElementId, InspectorElementId, LayoutId, MouseButton,
+    MouseMoveEvent, PaintQuad, Pixels, Point, ShapedLine, Style, TextRun, UnderlineStyle, Window,
+    div, fill, point, px, relative, size, svg,
 };
 
 use i18n::t;
@@ -258,6 +259,16 @@ impl Element for Text {
             }
         });
 
+        // A drag that began in the field follows the pointer anywhere in the window until the
+        // button comes up, as native text fields do, so overflowing text can be selected past
+        // the field's edges.
+        let input = self.input.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture && event.dragging() {
+                input.update(cx, |input, cx| input.drag_to(event.position, cx));
+            }
+        });
+
         self.input.update(cx, |input, _| {
             input.last_layout = (!input.content.is_empty()).then_some(line);
             input.last_bounds = Some(Bounds::from_corners(origin, bounds.bottom_right()));
@@ -447,7 +458,6 @@ impl Render for Input {
                 this.on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
             })
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .when_some(self.icon.clone(), |this, path| {

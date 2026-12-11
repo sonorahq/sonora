@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::actions;
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, Global,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine,
-    SharedString, UTF16Selection, Window, point, px,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString,
+    UTF16Selection, Window, point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -886,11 +886,14 @@ impl Input {
         cx.notify();
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Extends a drag selection to the text under `position`, which may lie outside the field.
+    /// Past either edge it reaches into the text scrolled out of sight there, and the caret then
+    /// scrolls that text into view, so every move beyond the edge reveals more of it.
+    fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if !self.selecting {
             return;
         }
-        let offset = self.offset_for(event.position);
+        let offset = self.offset_for(position);
         match self.selected_word.clone() {
             Some(anchor) => self.select_words(anchor, offset, cx),
             None => self.select_to(offset, cx),
