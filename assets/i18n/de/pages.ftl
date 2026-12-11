@@ -147,7 +147,6 @@ search-saved =
 
 # song page
 song-eyebrow = Song
-song-view-album = Album anzeigen
 song-about = Über diesen Song
 song-album = Album
 song-album-artist = Album-Künstler

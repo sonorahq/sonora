@@ -141,7 +141,6 @@ search-saved =
 
 # song page
 song-eyebrow = Bài hát
-song-view-album = Xem album
 song-about = Giới thiệu bài hát
 song-album = Album
 song-album-artist = Nghệ sĩ album

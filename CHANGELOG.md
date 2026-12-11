@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sign in to SoundCloud to play your likes, playlists, albums and followed artists.
 - SoundCloud artist pages list their singles and playlists, loading more as you scroll.
 - A SoundCloud song's album name opens the album it came out on.
+- Show a local song's file in its folder from the song page.
 - SoundCloud song pages show its top fans and which people you follow liked it.
 - Read SoundCloud and YouTube Music song comments in the Comments panel.
 - Like, reply to, write and delete comments on SoundCloud songs.

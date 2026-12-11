@@ -180,7 +180,6 @@ search-saved =
 
 # song page
 song-eyebrow = 곡
-song-view-album = 앨범 보기
 song-about = 곡 정보
 song-album = 앨범
 song-album-artist = 앨범 아티스트

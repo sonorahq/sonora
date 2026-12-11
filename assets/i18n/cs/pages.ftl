@@ -199,7 +199,6 @@ search-saved =
 
 # song page
 song-eyebrow = Skladba
-song-view-album = Zobrazit album
 song-about = O této skladbě
 song-album = Album
 song-album-artist = Interpret alba

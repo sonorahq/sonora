@@ -184,7 +184,6 @@ search-saved =
 
 # song page
 song-eyebrow = آهنگ
-song-view-album = مشاهده آلبوم
 song-about = درباره این آهنگ
 song-album = آلبوم
 song-album-artist = هنرمند آلبوم

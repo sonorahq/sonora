@@ -144,7 +144,6 @@ search-saved =
 
 # song page
 song-eyebrow = 歌曲
-song-view-album = 查看专辑
 song-about = 关于这首歌
 song-album = 专辑
 song-album-artist = 专辑歌手
