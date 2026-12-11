@@ -356,17 +356,21 @@ impl Render for Workspace {
                 true,
             ),
         };
+        // The right one is cached out at rest too, laid out as its panel lays itself out, so
+        // the page scrolling beside it or the lyrics sheet redrawing inside it leaves the rest of
+        // it be. Its render reads the player bar's overlap, whose change refreshes the window.
         let sidebar_right = match right == Pixels::ZERO && right_target == Pixels::ZERO {
             true => self.sidebar_right.clone().into_any_element(),
             false => slid(
-                match right < right_breadth {
-                    true => self
-                        .sidebar_right
-                        .clone()
-                        .cached(StyleRefinement::default().w(right_breadth).h_full())
-                        .into_any_element(),
-                    false => self.sidebar_right.clone().into_any_element(),
-                },
+                self.sidebar_right
+                    .clone()
+                    .cached(
+                        StyleRefinement::default()
+                            .flex_none()
+                            .w(right_breadth)
+                            .h_full(),
+                    )
+                    .into_any_element(),
                 right,
                 right_breadth,
                 false,
@@ -448,15 +452,22 @@ impl Render for Workspace {
         // the width published above after this frame, and would be laid out again at the new
         // size with the widths it worked out for an earlier one.
         let sliding = left != left_target || right != right_target;
+        // A cached page without a header draws alone as it scrolls or changes, while the
+        // workspace around it replays. Nothing here reads the page's state, apart from the
+        // header's measured height, which the header tells the page of, so a page under a header
+        // still dirties the workspace.
         let content = match (dissolving && hidden > 0.) || !self.cached || sliding {
             true => self.content.clone().into_any_element(),
             false => self
                 .content
                 .clone()
                 .cached(StyleRefinement::default().size_full())
+                .when(self.header.is_none(), |this| this.island())
                 .into_any_element(),
         };
 
+        // The full height matters only where the root lays the workspace out cached, on its own,
+        // and leaves it no flex line to grow in.
         div()
             .id("workspace")
             .role(Role::Main)
@@ -464,6 +475,7 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .w_full()
+            .h_full()
             .flex_1()
             .min_h_0()
             .key_context(super::shell_context(WORKSPACE_CONTEXT))
@@ -607,10 +619,13 @@ impl Render for Workspace {
                         (None, true) => bar.absolute().left_0().right_0().bottom_0(),
                         (None, false) => bar,
                     })
+                    // The bar draws alone as its clocks tick. The workspace reads nothing of its
+                    // state but whether the pointer holds the island, which the bar announces.
                     .child(
                         self.player_bar
                             .clone()
-                            .cached(StyleRefinement::default().w_full().h(bar_height)),
+                            .cached(StyleRefinement::default().w_full().h(bar_height))
+                            .island(),
                     ),
             )
             // Deferred so the cards sit above the sidebars' resize grips. The root draws the

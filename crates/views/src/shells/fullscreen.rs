@@ -21,13 +21,13 @@ use state::{
 };
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Flight, Label, Motion, Motioned as _, Popup, Room,
-    Scrollbar, Scrubber, ScrubberState, Springs, Sprung, TabBar, Text, Veiled as _, Visualizer,
-    Zoom, clock, snapped,
+    Scrollbar, Scrubber, ScrubberState, Springs, Sprung, TabBar, Text, Veiled as _, Zoom, clock,
+    snapped,
 };
 
 use crate::chrome::{
-    Aside, BarParts, COVER_GAP, Footing, PlayerBar, SessionsButton, TitleBarOptions, Volume, jam,
-    members,
+    Aside, BarParts, COVER_GAP, Footing, PerchMoved, PlayerBar, SessionsButton, TitleBarOptions,
+    Volume, jam, members,
 };
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, ItemMenu};
@@ -35,7 +35,7 @@ use crate::shared::now_playing::{title_page, track_details};
 use crate::shared::seek::{EndClock, SeekTime, clock_ems, moved};
 use crate::shared::shell_swap::{COVER_FLIGHT, Phase, ShellSwap};
 use crate::shared::transport::{LikeButton, Transport};
-use crate::shared::visualizer::VisualizerDrive;
+use crate::shared::visualizer::{SpectrumLook, SpectrumView, VisualizerDrive};
 use crate::shared::volume::{
     RisingVolume, VOLUME_BUBBLE_LIFT, VOLUME_RISE, VolumeHost, rising_volume, volume_slider,
 };
@@ -157,6 +157,8 @@ pub struct FullscreenView {
     rest: Option<Task<()>>,
     focus: FocusHandle,
     visualizer: VisualizerDrive,
+    /// The view the spectrum is drawn through, which the levels moving redraw alone.
+    spectrum: Entity<SpectrumView>,
     root_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// How far the cover is scaled as it flies in from the player bar.
     cover_zoom: Rc<Cell<Zoom>>,
@@ -265,6 +267,13 @@ impl FullscreenView {
         let aside = cx.new(|cx| Aside::new(queue.clone(), playback.clone(), shown, false, cx));
         // The player opens hidden, and its panel with it.
         aside.update(cx, |aside, cx| aside.set_shown(false, cx));
+        // The sheet draws alone while a song plays, so the follow button drawn over it here
+        // has to hear when it comes or goes.
+        cx.subscribe(&aside, |_, _, _: &PerchMoved, cx| cx.notify())
+            .detach();
+        let visualizer = VisualizerDrive::default();
+        let spectrum = cx.new(|_| SpectrumView::new(visualizer.clone()));
+        visualizer.draw_through(spectrum.entity_id());
         let me = cx.entity_id();
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
 
@@ -300,7 +309,8 @@ impl FullscreenView {
             spring_beat: Instant::now(),
             rest: None,
             focus: cx.focus_handle(),
-            visualizer: VisualizerDrive::default(),
+            visualizer,
+            spectrum,
             root_bounds: Rc::new(Cell::new(Bounds::default())),
             cover_zoom: Rc::default(),
             on_show: false,
@@ -1783,18 +1793,39 @@ impl Render for FullscreenView {
             self.panel.is_some() && visualizer_presence > 0. && root.size.height > Pixels::ZERO;
         let mut spectrum: Vec<AnyElement> = Vec::new();
         if visualizer_presence > 0. {
-            spectrum.push(
-                Visualizer::new(self.visualizer.levels(), visualizer_max)
-                    .opacity(visualizer_presence)
-                    .style_kind(style)
-                    .when_some(visualizer_tint, |this, tint| this.tint(tint))
-                    .when_some(corner, |this, radius| this.corner_radius(radius))
+            let look = SpectrumLook {
+                max: visualizer_max,
+                style,
+                tint: visualizer_tint,
+                corner,
+            };
+            let changed = self
+                .spectrum
+                .update(cx, |spectrum, _| spectrum.set_look(look));
+            let place = StyleRefinement::default()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(visualizer_max);
+            // A spectrum whose look changed is drawn along with the player this frame, and
+            // otherwise replays or, as its levels move, draws alone.
+            spectrum.push(match changed {
+                true => div()
                     .absolute()
                     .left_0()
                     .right_0()
                     .bottom_0()
+                    .h(visualizer_max)
+                    .child(self.spectrum.clone())
                     .into_any_element(),
-            );
+                false => self
+                    .spectrum
+                    .clone()
+                    .cached(place)
+                    .island()
+                    .into_any_element(),
+            });
         }
         // Straight over the visualizer and under the controls: a backdrop blurs only what is
         // painted before it, so the bars stop reading through the transport while the title
@@ -1858,6 +1889,7 @@ impl Render for FullscreenView {
         };
         self.aside
             .update(cx, |aside, cx| aside.set_bar_clearance(clearance, cx));
+        let lyrics = self.panel == Some(SideTab::Lyrics);
         let perch = match self.panel.is_some() {
             true => self.aside.update(cx, |aside, cx| aside.perch(window, cx)),
             false => None,
@@ -2022,10 +2054,13 @@ impl Render for FullscreenView {
                                 .min_h_0()
                                 .child(match switching > 0. {
                                     true => self.aside.clone().into_any_element(),
+                                    // The lyrics sheet redraws on its own while a
+                                    // song plays, which leaves the player around it be.
                                     false => self
                                         .aside
                                         .clone()
                                         .cached(StyleRefinement::default().size_full())
+                                        .when(lyrics, |this| this.island())
                                         .into_any_element(),
                                 })
                                 .entering(switching),

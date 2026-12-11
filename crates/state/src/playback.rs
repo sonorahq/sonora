@@ -4876,10 +4876,7 @@ async fn read_songs(songs: Vec<(Arc<dyn MusicApi>, String)>) -> Result<Vec<Track
         .into_iter()
         .map(|(client, id)| async move { client.track(&id).await })
         .collect();
-    let read: Vec<Result<Track>> = stream::iter(reads)
-        .buffered(SONG_READS)
-        .collect()
-        .await;
+    let read: Vec<Result<Track>> = stream::iter(reads).buffered(SONG_READS).collect().await;
     let mut tracks = Vec::new();
     let mut failure = None;
     for song in read {

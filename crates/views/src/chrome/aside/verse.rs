@@ -10,8 +10,8 @@ use gpui::prelude::*;
 
 use gpui::accesskit::Role;
 use gpui::{
-    Bounds, Div, FontWeight, Pixels, Point, ScrollHandle, SharedString, Size, SpringConfig,
-    Stateful, TextShadow, Window, div, ease_in_out, px, relative, size, svg,
+    AnyElement, Bounds, Div, FontWeight, Pixels, ScrollHandle, SharedString, Size, SpringConfig,
+    Stateful, Window, div, ease_in_out, point, px, relative, size, svg,
 };
 use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
 use state::RomanizationScripts;
@@ -23,9 +23,14 @@ use crate::shared::{effects, quiet};
 use super::sheet::{
     AHEAD, BLUR, INSTRUMENTAL_BREAK, PAST, PIN, Sung, VERSE_PADDING, VERSE_SIDE_PADDING, VerseLook,
 };
+use super::words::{LetterLook, Lettering, Words};
 
 const HAZE: f32 = 0.45;
 const VEIL: f32 = 0.3;
+/// How many steps the veil of a row takes from clear to opaque: one per level of a colour
+/// channel, finer than any colour can show. A row that glides keeps its colours from one frame to
+/// the next until its veil has moved a whole step, so the renderer can reuse its blurred layer.
+const VEIL_STEPS: f32 = 255.;
 /// Below this a blur is not worth a layer of its own. The smallest `HAZE_STEP` falls under it,
 /// since a quarter of a pixel cannot be seen and every distinct blur costs a whole layer.
 const HAZE_LEAST: Pixels = px(0.3);
@@ -126,7 +131,7 @@ pub(super) trait Haze: Styled + Sized {
     /// Veils the element `softness` of `VEIL` and blurs it by `blur` once that is worth a layer.
     fn haze(self, softness: f32, blur: Pixels) -> Self {
         let veiled = match softness > 0. {
-            true => self.opacity(1. - VEIL * softness),
+            true => self.opacity(((1. - VEIL * softness) * VEIL_STEPS).round() / VEIL_STEPS),
             false => self,
         };
         match blur > HAZE_LEAST {
@@ -188,6 +193,7 @@ pub(crate) fn verse(
         off_grid: false,
         fit: 1.,
         size: look.size,
+        verse: look.size,
         rise_steps: 1.,
         glow: false,
         pace: f32::INFINITY,
@@ -202,9 +208,9 @@ pub(crate) fn verse(
             line.start,
             words,
             position,
-            look.size,
             line.voice,
             &sung,
+            None,
         ),
         _ => div()
             .w_full()
@@ -331,10 +337,11 @@ pub(super) fn karaoke_lane(
     line_start: Duration,
     words: &[LyricsWord],
     position: Duration,
-    verse: Pixels,
     voice: Voice,
     sung: &Sung,
+    mut views: Option<&mut Words<'_>>,
 ) -> Div {
+    let verse = sung.verse;
     let edge_fade = verse * REVEAL;
     let Wrapped {
         fragments, spoken, ..
@@ -427,7 +434,15 @@ pub(super) fn karaoke_lane(
             .text_left()
             .children((0..plan.rows.len()).map(|row| {
                 let reveal = revealed(plan, row, &windows, position, edge_fade, sung.fit);
-                let paint = || lit(plan.text[row].clone(), reveal);
+                // The row with its fill, or as it measures without the fill, which lies over it
+                // and moves every frame of the sweep.
+                let paint = |filled: bool| {
+                    let reveal = Reveal {
+                        shown: reveal.shown && filled,
+                        ..reveal
+                    };
+                    lit(plan.text[row].clone(), reveal)
+                };
                 div()
                     .flex()
                     .when(hugs_end(voice, sung.mirrored), |this| this.justify_end())
@@ -443,8 +458,8 @@ pub(super) fn karaoke_lane(
                             swells: &swells_of,
                             unit: &unit_of,
                         },
-                        verse,
                         sung,
+                        views.as_deref_mut().map(|views| (views, line_start)),
                     ))
             })),
         true => div()
@@ -521,16 +536,18 @@ struct Mark {
 
 /// One measured row of a karaoke verse whose words rise, glow and swell as the sweep reaches
 /// them, each letter a whole glyph at the place the row's shaping gave it so it moves without
-/// cutting into its neighbours. A row whose letters all stand together is drawn whole by `paint`.
+/// cutting into its neighbours. A row whose letters all stand together is drawn whole by `paint`,
+/// which draws it without its fill when given false, for the copy that only gives the row its size.
 fn risen_row(
     plan: &Wrapped,
     row: usize,
     reveal: Reveal,
-    paint: &dyn Fn() -> Div,
+    paint: &dyn Fn(bool) -> Div,
     letters: Letters,
-    verse: Pixels,
     sung: &Sung,
+    views: Option<(&mut Words<'_>, Duration)>,
 ) -> Div {
+    let verse = sung.verse;
     // the cells were measured at the active size, and a verse drawn smaller scales them down
     let cells = plan.cells.get(row).map(Vec::as_slice).unwrap_or_default();
     let texts = plan.letters.get(row).map(Vec::as_slice).unwrap_or_default();
@@ -628,15 +645,11 @@ fn risen_row(
     });
     if together {
         let share = marks.first().map_or(0., |mark| mark.share);
-        return raised(paint(), sung.rise * share, sung.off_grid);
+        return raised(paint(true), sung.rise * share, sung.off_grid);
     }
 
     let rtl = plan.rtl;
     let bleed = verse * SLICE_BLEED;
-    let place = move |this: Div, near: Pixels| match rtl {
-        true => this.right(near),
-        false => this.left(near),
-    };
     let tint = sung.karaoke_tint;
     let front = reveal.width.unwrap_or(row_width * reveal.share);
     // the fill as the words are timed, before `revealed` stretched it to carry the soft edge past
@@ -660,7 +673,7 @@ fn risen_row(
             _ => pieces.push((*mark, text.clone())),
         }
     }
-    let glyphs = pieces.iter().map(|(mark, text)| {
+    let looks = pieces.iter().map(|(mark, text)| {
         // a swollen letter is drawn at the size it has grown to rather than scaled as a layer,
         // which would soften it, and its box is the letter's own box at that size
         let drawn = match mark.grown > 0. {
@@ -678,73 +691,74 @@ fn risen_row(
             true => mark.glow * ease_in_out(((timed - mark.start) / width).clamp(0., 1.)),
             false => 0.,
         };
-        // a glowing letter lets some of its glow through
-        let lit = tint.opacity(1. - GLOW_SEE * (glow / GLOW_MOST).min(1.));
-        // the letter moves away from its anchor by its exact growth rather than by the stepped
-        // size it is drawn at, since one size step moves a letter far from its anchor by a
-        // whole pixel or more, and the box reaches `bleed` past the letter on every side, so
-        // nothing it paints is cut
-        let near = mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown) - bleed * drawn;
-        let span = (width + bleed * 2.) * drawn;
-        // A letter that never moves, in a verse kept on the grid, stays hinted on a whole-pixel
-        // baseline as the whole row draws it, so it never shifts when a neighbour starts to glow.
-        // Every box inside keeps its fraction across, since a rounded one would shift the letter.
-        let rest = !sung.off_grid && mark.share <= 0. && drawn == 1.;
-        let grid = move |this: Div| match rest {
-            true => this.pixel_snap(true).pixel_snap_x(false),
-            false => this,
-        };
-        let glyph = || {
-            grid(place(div().absolute().top(bleed), bleed * drawn))
-                .whitespace_nowrap()
-                .child(text.clone())
-        };
         let full = reveal.shown && reached - reveal.soft >= width + bleed;
         let partly = reveal.shown && !full && reached > -bleed;
-        let halo = (glow > 0.).then(|| {
-            glyph()
-                .text_color(gpui::transparent_black())
-                .text_shadow([TextShadow {
-                    color: tint.opacity(glow),
-                    offset: Point::default(),
-                    blur: blur * drawn,
-                }])
-        });
-        let sweep = partly.then(|| {
-            let soft = reveal.soft * drawn;
-            grid(place(div().absolute().top_0().bottom_0(), px(0.)))
-                .w((reached + bleed) * drawn)
-                .overflow_hidden()
-                .text_color(lit)
-                .map(|this| match rtl {
-                    true => this.fade_sides(soft, px(0.)),
-                    false => this.fade_sides(px(0.), soft),
-                })
-                .child(glyph())
-        });
-        let letter = grid(place(div().absolute().top(-bleed).bottom(-bleed), near))
-            .w(span)
-            .when(drawn != 1., |this| this.text_size(sung.size * drawn))
-            .children(halo)
-            .child(glyph())
-            // a sung letter lies over its unsung self, as the sweep does while it crosses it, so
-            // it keeps its colour when the sweep moves on
-            .when(full, |this| this.child(glyph().text_color(lit)))
-            .children(sweep);
         // a larger letter sits centred on its line, so it rises by what that moves its baseline
         // and grows up from where it stands
-        let lift = sung.rise * mark.share + sung.size * BASELINE * (drawn - 1.);
-        risen(letter, lift, bleed)
+        let look = LetterLook {
+            text: text.clone(),
+            // the letter moves away from its anchor by its exact growth rather than by the
+            // stepped size it is drawn at, since one size step moves a letter far from its anchor
+            // by a whole pixel or more, and the box reaches `bleed` past the letter on every
+            // side, so nothing it paints is cut
+            near: mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown) - bleed * drawn,
+            span: (width + bleed * 2.) * drawn,
+            drawn,
+            size: (drawn != 1.).then(|| sung.size * drawn),
+            lift: sung.rise * mark.share + sung.size * BASELINE * (drawn - 1.),
+            // A letter that never moves, in a verse kept on the grid, stays hinted on a
+            // whole-pixel baseline as the whole row draws it, so it never shifts when a neighbour
+            // starts to glow.
+            rest: !sung.off_grid && mark.share <= 0. && drawn == 1.,
+            halo: (glow > 0.).then(|| (tint.opacity(glow), blur * drawn)),
+            // a glowing letter lets some of its glow through
+            lit: tint.opacity(1. - GLOW_SEE * (glow / GLOW_MOST).min(1.)),
+            full,
+            sweep: partly.then(|| ((reached + bleed) * drawn, reveal.soft * drawn)),
+        };
+        (mark.word, look)
     });
 
     // the letters keep the unrounded places the shaping gave them, so a letter stands where the
     // whole row draws it however the row lands on the pixel grid
-    div()
+    let row_div = div()
         .relative()
         .flex_none()
         .pixel_snap(false)
-        .child(paint().invisible())
-        .children(glyphs)
+        .child(paint(false).invisible());
+    match views {
+        None => row_div.child(Lettering::new(
+            looks.map(|(_, look)| look).collect(),
+            bleed,
+            rtl,
+        )),
+        Some((views, line)) => {
+            let looks: Vec<(usize, LetterLook)> = looks.collect();
+            let words: Vec<AnyElement> = looks
+                .chunk_by(|left, right| left.0 == right.0)
+                .map(|word| {
+                    let letters = word.iter().map(|(_, look)| look.clone()).collect();
+                    views.views.place(
+                        (views.verse, line, row, word[0].0),
+                        letters,
+                        bleed,
+                        rtl,
+                        views.cx,
+                    )
+                })
+                .collect();
+            // the sweep crosses the words of the row in one faded layer, over all of them
+            let swept = looks
+                .into_iter()
+                .map(|(_, look)| look)
+                .filter(LetterLook::swept_now)
+                .collect();
+            let sweep = views
+                .views
+                .sweep((views.verse, line, row), swept, bleed, rtl, views.cx);
+            row_div.children(words).child(sweep)
+        }
+    }
 }
 
 /// Raises a positioned element by `rise` through layout. Its parent opts out of pixel snapping,
@@ -1021,6 +1035,7 @@ pub(super) fn secondary_lyrics_lane(
         glow: false,
         fit: 1.,
         size,
+        verse: size,
         rise: px(0.),
         swell: false,
         off_grid: false,
@@ -1033,7 +1048,7 @@ pub(super) fn secondary_lyrics_lane(
                 let plan =
                     plan.map_or_else(|| Cow::Owned(loose_plan(&lane.text, words)), Cow::Borrowed);
                 this.child(karaoke_lane(
-                    &plan, lane.start, words, position, size, voice, &still,
+                    &plan, lane.start, words, position, voice, &still, None,
                 ))
             }
             (_, _, Some(plan)) => this.child(fixed_lyrics_lane(&plan.text, voice, &still)),
@@ -1734,24 +1749,46 @@ pub(super) fn adrift(
 }
 
 /// The bounds the sheet's scroll handle holds for its rows, which read as none at all while they
-/// still describe the sheet shown before this one.
+/// still describe the sheet shown before this one. `slots` says where each row stood among the
+/// children last frame, and a row past them is the child at its own position.
 #[derive(Clone, Copy)]
 pub(super) struct LaidRows<'a> {
     scroll: &'a ScrollHandle,
     stale: bool,
+    slots: &'a [RowSlot],
+}
+
+/// Where a row of the sheet stood among the scroller's children: the child it was drawn in, how
+/// far down that child it began, and its own height when the child stood for more rows than it.
+#[derive(Clone, Copy)]
+pub(super) struct RowSlot {
+    pub(super) child: usize,
+    pub(super) top: Pixels,
+    pub(super) height: Option<Pixels>,
 }
 
 impl<'a> LaidRows<'a> {
-    pub(super) fn new(scroll: &'a ScrollHandle, stale: bool) -> Self {
-        Self { scroll, stale }
+    pub(super) fn new(scroll: &'a ScrollHandle, stale: bool, slots: &'a [RowSlot]) -> Self {
+        Self {
+            scroll,
+            stale,
+            slots,
+        }
     }
 
     /// Where layout put `row` last frame, or `None` before this sheet's rows have been laid out.
     pub(super) fn row(&self, row: usize) -> Option<Bounds<Pixels>> {
-        match self.stale {
-            true => None,
-            false => self.scroll.bounds_for_item(row),
+        if self.stale {
+            return None;
         }
+        let Some(slot) = self.slots.get(row) else {
+            return self.scroll.bounds_for_item(row);
+        };
+        let child = self.scroll.bounds_for_item(slot.child)?;
+        Some(Bounds::new(
+            point(child.origin.x, child.origin.y + slot.top),
+            size(child.size.width, slot.height.unwrap_or(child.size.height)),
+        ))
     }
 
     /// Where `row` stands in `view` once drawn `shift` away from where layout put it.

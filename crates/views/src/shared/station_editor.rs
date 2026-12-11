@@ -7,6 +7,7 @@ use music::StationDraft;
 use state::{Listed, Sonora};
 use ui::{ActiveTheme as _, Artwork, Button, Field, Form, Input, Modal, ModalFocus};
 
+use crate::shared::overlay::Overlay;
 use crate::shared::station_menu::import;
 
 /// What the station dialog is open for.
@@ -224,6 +225,12 @@ impl StationEditor {
                         ),
                     ),
             )
+    }
+}
+
+impl Overlay for StationEditor {
+    fn open(&self, _: &Window, _: &App) -> bool {
+        self.edit.is_some()
     }
 }
 

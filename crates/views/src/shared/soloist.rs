@@ -11,6 +11,7 @@ use state::{Soloist, SoloistProblem, SoloistState, SoloistStep, Sonora};
 use ui::FocusAfterFrame as _;
 use ui::{ActiveTheme as _, Button, Field, Form, Input, Modal, ModalFocus, Notice, Spinner, Text};
 
+use crate::shared::overlay::Overlay;
 use crate::shared::steps::{progress, steps};
 
 const ID: &str = "soloist-setup";
@@ -200,6 +201,12 @@ impl SoloistSetup {
             }
         }
         body
+    }
+}
+
+impl Overlay for SoloistSetup {
+    fn open(&self, _: &Window, cx: &App) -> bool {
+        self.open_on(cx).is_some()
     }
 }
 

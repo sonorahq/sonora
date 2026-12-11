@@ -28,8 +28,8 @@ use state::{
     Reorder, Shelf, Sonora,
 };
 use ui::{
-    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, ROW_GROUP,
-    RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
+    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, Playing,
+    ROW_GROUP, RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
 };
 
 use crate::shared::blend::{Joined, Reach};
@@ -861,14 +861,18 @@ impl TrackSource {
 
     /// Whether the current track is playing locally or remotely, for its first row only.
     pub(crate) fn now_playing(&self, row: usize, cx: &App) -> Option<bool> {
+        let (sole, playing) = self.current_row(cx)?;
+        (sole == row).then_some(playing)
+    }
+
+    /// The first row the current track sits on, and whether it is playing locally or remotely.
+    fn current_row(&self, cx: &App) -> Option<(usize, bool)> {
         let (current, playing) = track_playback(self.playback.read(cx), cx);
         let current = current?;
+        let playing = playing?;
         let tracks = self.provider.tracks(cx);
-        if tracks.get(row)?.id.as_ref() != Some(&current) {
-            return None;
-        }
-        // the playing row is drawn every frame, so where it first sits is found once per list,
-        // and found again once a reorder in place has put another track there
+        // where the playing track first sits is found once per list, and found again once a
+        // reorder in place has put another track there
         let stamp = Stamp::of(tracks);
         let kept = self
             .playing
@@ -891,7 +895,7 @@ impl TrackSource {
             }
         }?;
 
-        playing.filter(|_| sole == row)
+        Some((sole, playing))
     }
 
     pub(crate) fn at(&self, row: usize, cx: &App) -> Option<Track> {
@@ -1065,6 +1069,10 @@ impl TableSource for TrackSource {
 
     fn playing(&self, row: usize, cx: &App) -> bool {
         self.now_playing(row, cx).is_some()
+    }
+
+    fn playing_rows(&self, cx: &App) -> Playing {
+        Playing::One(self.current_row(cx).map(|(sole, _)| sole))
     }
 
     fn is_loading(&self, cx: &App) -> bool {

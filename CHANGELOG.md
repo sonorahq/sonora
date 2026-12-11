@@ -31,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Scrolling, lyrics and the fullscreen player use much less CPU.
 - Settings previews show the song playing, or the last one you played.
 - Compact sidebar covers open their page, and album and playlist menus offer Play.
 - Library playlists open instantly and update in the background.
