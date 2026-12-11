@@ -580,6 +580,11 @@ impl TrackSource {
         }
     }
 
+    /// Whether the Favorites only filter is on, so a change to the favorites changes the rows.
+    pub(crate) fn favorites_only(&self) -> bool {
+        self.sieve.favorites
+    }
+
     fn starred(&self, track: &Track, cx: &App) -> bool {
         match (&self.is_liked, track.id.as_ref()) {
             (Some(library), Some(id)) => library.read(cx).saved(id),
