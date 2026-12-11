@@ -189,6 +189,7 @@ pub fn playlist(
         blend: false,
         public,
         cover,
+        cover_origin: music::CoverOrigin::Unknown,
         track_count,
         modified_at: None,
         read_only: false,
