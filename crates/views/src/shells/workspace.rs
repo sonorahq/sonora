@@ -23,8 +23,8 @@ use crate::shells::Shell;
 
 /// How close in pixels a sliding sidebar has to come to its width to count as landed.
 const SLIDE_REST: f32 = 0.5;
-/// The spring a sidebar slides out and back on: quick and without overshoot.
-const SLIDE: SpringConfig = ui::spring(0.2, 0.);
+/// How long a sidebar takes to slide out and back at the default animation speed.
+const SLIDE: Duration = Duration::from_millis(200);
 /// How close the island's shift between the sheet's centre and the window's, or its glide on
 /// from where the pointer held it, has to come to its end to count as landed.
 const SHIFT_REST: f32 = 0.002;
@@ -82,7 +82,9 @@ impl Slide {
             spring.jump(target);
         }
         self.slides = slides;
-        px(spring.follow(target, SLIDE, SLIDE_REST, window, cx).max(0.))
+        px(spring
+            .follow(target, slide(), SLIDE_REST, window, cx)
+            .max(0.))
     }
 }
 
@@ -143,7 +145,7 @@ impl Workspace {
             }
             _ => match self.island_glide.as_mut() {
                 Some((from, glide)) if *from != span => {
-                    let progress = glide.follow(1., SLIDE, SHIFT_REST, window, cx);
+                    let progress = glide.follow(1., slide(), SHIFT_REST, window, cx);
                     let between = |from: Pixels, to: Pixels| from + (to - from) * progress;
                     let shown = (between(from.0, span.0), between(from.1, span.1));
                     if glide.resting() {
@@ -402,7 +404,7 @@ impl Render for Workspace {
             let shift = self
                 .island_shift
                 .get_or_insert_with(|| Sprung::at(target))
-                .follow(target, SLIDE, SHIFT_REST, window, cx);
+                .follow(target, slide(), SHIFT_REST, window, cx);
             let span = PlayerBar::island_span(sheet, width, shift, window, cx);
             self.hold_island(span, window, cx)
         });
@@ -671,4 +673,10 @@ fn on_listing<A: gpui::Action>(
             cx.stop_propagation();
         }
     }
+}
+
+/// The spring a sidebar slides out and back on, and the island moves beside it on: quick,
+/// without overshoot and stretched by the listener's animation speed.
+fn slide() -> SpringConfig {
+    ui::spring(ui::paced(SLIDE).as_secs_f32(), 0.)
 }
