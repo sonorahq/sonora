@@ -12,7 +12,7 @@ use crate::chrome::Chrome;
 use crate::shared::blend::Joined;
 use crate::shared::format;
 use i18n::t;
-use music::features::{BannerShape, Playcounts};
+use music::features::{ArtistBios, BannerShape, Playcounts};
 use music::{ItemId, ReleaseType, SavedArtist, Track};
 use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
@@ -1118,8 +1118,19 @@ impl ArtistView {
         )
     }
 
+    /// The About the artist card, left out when the artist's provider keeps no biographies.
     fn about(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let artist = self.detail.read(cx).artist()?;
+        let detail = self.detail.read(cx);
+        let shelf = Shelf::of(detail.id()?);
+        if !Sonora::global(cx)
+            .session
+            .read(cx)
+            .features_of(shelf)
+            .has::<ArtistBios>()
+        {
+            return None;
+        }
+        let artist = detail.artist()?;
         let card = AboutArtist::new("artist-about", artist.name.clone())
             .cover(artist.cover_large.clone())
             .biography(artist.biography.clone())

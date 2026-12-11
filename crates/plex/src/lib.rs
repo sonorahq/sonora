@@ -14,8 +14,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, PlaylistOrder, Radio,
-    SmartPlaylists,
+    ArtistBios, CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, PlaylistOrder,
+    Radio, SmartPlaylists,
 };
 use music::{
     AccountChoice, AccountChoices, AccountKind, Catalog, Features, InputSource, MusicApi as _,
@@ -318,6 +318,7 @@ fn session(client: PlexClient, profile: music::UserProfile) -> ProviderSession {
     ProviderSession {
         profile,
         features: Features::default()
+            .fact(ArtistBios)
             .with::<dyn Radio>(api.clone())
             .with::<dyn CollectionRadio>(api.clone())
             .with::<dyn SmartPlaylists>(api.clone())

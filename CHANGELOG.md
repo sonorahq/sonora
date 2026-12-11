@@ -49,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search suggestions show songs, artists and albums as each one arrives.
 - A song's page leaves out genres, tempo and other details its service lacks.
 - Liked songs start at once from their pin once the library has loaded.
+- Local and Deezer artists no longer show an empty About the artist card.
 
 ### Fixed
 

@@ -6,6 +6,7 @@ use gpui::{
 };
 use i18n::t;
 use input::ToggleComments;
+use music::features::ArtistBios;
 use music::{Credit, CreditSection, Fan, ItemId, Lyrics, Track};
 use router::{Destination, Link as _};
 use state::{
@@ -1024,8 +1025,18 @@ impl SongView {
             .into_any_element()
     }
 
+    /// The About the artist card, left out when the song's provider keeps no biographies.
     fn artist_profile(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let detail = self.detail.read(cx);
+        let shelf = Shelf::of_track(detail.id()?);
+        if !Sonora::global(cx)
+            .session
+            .read(cx)
+            .features_of(shelf)
+            .has::<ArtistBios>()
+        {
+            return None;
+        }
         let artist = detail.artist()?;
 
         Some(
