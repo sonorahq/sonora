@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - History keeps the songs you played on SoundCloud elsewhere.
 - The player's song title opens a SoundCloud song's own page.
 - A song's page has buttons to like it and open its comments.
+- Filter albums and playlists to your favorites only.
 
 ### Changed
 
