@@ -227,7 +227,6 @@
                 pkg-config
                 (lib.optionals stdenv.hostPlatform.isLinux [
                   makeWrapper
-                  mold
                 ])
               ];
             buildInputs =
@@ -401,15 +400,13 @@
         in
         {
           default = pkgs.mkShell {
-            nativeBuildInputs =
-              (with pkgs; [
-                pkg-config
-                cmake
-                rustToolchain
-                sccache
-                dioxus-cli
-              ])
-              ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.mold ];
+            nativeBuildInputs = with pkgs; [
+              pkg-config
+              cmake
+              rustToolchain
+              sccache
+              dioxus-cli
+            ];
 
             buildInputs = runtimeLibraries;
 
