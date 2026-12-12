@@ -430,6 +430,11 @@ impl Search {
         &self.query
     }
 
+    /// The query string whose full results are currently held, if any.
+    pub fn served(&self) -> Option<&str> {
+        self.served.as_deref()
+    }
+
     /// The resolved item name used to search for matches to a pasted link.
     pub fn linked_query(&self) -> Option<&str> {
         self.linked.as_ref().map(|_| self.matching.as_str())
