@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Translate lyrics under each line with Google or DeepL.
 - Jump to Home, Recents, your library pages and Radio with keyboard shortcuts.
 - Album and playlist pages show their blurred cover behind the header.
 - Use Sonora in Traditional Chinese, picked automatically on matching systems.

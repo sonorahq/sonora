@@ -245,7 +245,7 @@ pub(crate) fn verse(
                 .child(primary)
                 .when_some(
                     selected_romanization(&line.romanized, look.scripts),
-                    |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
+                    |this, text| this.child(lyrics_annotation(text, look.lane, theme)),
                 ),
         )
         .haze(haze, look.size * BLUR * haze)
@@ -256,6 +256,7 @@ pub(crate) fn verse(
 pub(super) fn plain_lyrics(
     text: &str,
     romanized: Option<String>,
+    translations: &[String],
     width: Pixels,
     sung: &Sung,
     window: &mut Window,
@@ -282,6 +283,9 @@ pub(super) fn plain_lyrics(
         .id("plain-lyrics")
         .role(Role::Paragraph)
         .aria_label(SharedString::from(text.to_owned()))
+        .when(!translations.is_empty(), |this| {
+            this.aria_description(SharedString::from(translations.join("\n")))
+        })
         .w_full()
         .flex()
         .flex_col()
@@ -290,26 +294,35 @@ pub(super) fn plain_lyrics(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(sung.theme.foreground)
         .when(sung.mirrored, |this| this.text_right())
-        .map(|this| match (&rows, romanized.is_some()) {
-            (None, false) => this.child(SharedString::from(text.to_owned())),
-            _ => this.children(text.lines().enumerate().map(|(index, line)| {
-                let spoken = match &rows {
-                    Some(rows) => fixed_lyrics_lane(&rows[index], Voice::Lead, sung),
-                    None => div().child(SharedString::from(line.to_owned())),
-                };
-                let romanized = romanized_lines.get(index).filter(|line| !line.is_empty());
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(spoken)
-                    .when_some(romanized, |this, line| {
-                        this.child(
-                            romanized_lyrics_lane((*line).to_owned(), sung.lane, &sung.theme)
-                                .font_weight(FontWeight::NORMAL),
-                        )
-                    })
-            })),
-        })
+        .map(
+            |this| match (&rows, romanized.is_some() || !translations.is_empty()) {
+                (None, false) => this.child(SharedString::from(text.to_owned())),
+                _ => this.children(text.lines().enumerate().map(|(index, line)| {
+                    let spoken = match &rows {
+                        Some(rows) => fixed_lyrics_lane(&rows[index], Voice::Lead, sung),
+                        None => div().child(SharedString::from(line.to_owned())),
+                    };
+                    let romanized = romanized_lines.get(index).filter(|line| !line.is_empty());
+                    let translated = translations.get(index).filter(|line| !line.is_empty());
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(spoken)
+                        .when_some(romanized, |this, line| {
+                            this.child(
+                                lyrics_annotation((*line).to_owned(), sung.lane, &sung.theme)
+                                    .font_weight(FontWeight::NORMAL),
+                            )
+                        })
+                        .when_some(translated, |this, line| {
+                            this.child(
+                                lyrics_annotation(line.clone(), sung.lane, &sung.theme)
+                                    .font_weight(FontWeight::NORMAL),
+                            )
+                        })
+                })),
+            },
+        )
 }
 
 /// The verse and lane sizes the sheet sets at `scale`, in the side panel or in Now playing,
@@ -1071,7 +1084,7 @@ pub(super) fn secondary_lyrics_lane(
         .child(lyrics)
         .when_some(
             selected_romanization(&lane.romanized, sung.scripts),
-            |this, text| this.child(romanized_lyrics_lane(text, size, theme)),
+            |this, text| this.child(lyrics_annotation(text, size, theme)),
         )
         .into_any_element()
 }
@@ -1093,7 +1106,7 @@ pub(super) fn font_key(font: &str) -> u64 {
     hasher.finish()
 }
 
-pub(super) fn romanized_lyrics_lane(text: String, size: Pixels, theme: &ui::Theme) -> Div {
+pub(super) fn lyrics_annotation(text: String, size: Pixels, theme: &ui::Theme) -> Div {
     div()
         .text_size(size)
         .text_color(quiet(theme))

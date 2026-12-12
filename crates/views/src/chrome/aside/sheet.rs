@@ -36,9 +36,9 @@ use super::verse::{
     active_verse_size, adrift, anchored_lyrics_offset, background_line_singing, elapsed,
     fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_gap_before,
     instrumental_row, karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise,
-    line_has_passed, lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows,
-    own_sung_end, pace_limit, plain_lyrics, primary_karaoke_visible, progress_between, ramp,
-    reads_right_to_left, romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization,
+    line_has_passed, lyric_row_count, lyrics_annotation, lyrics_frame_scale, lyrics_parts,
+    lyrics_wrap_rows, own_sung_end, pace_limit, plain_lyrics, primary_karaoke_visible,
+    progress_between, ramp, reads_right_to_left, secondary_lyrics_lane, selected_romanization,
     stepped, stepped_size, sung_line, verse_gap, verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
@@ -748,6 +748,10 @@ impl LyricsSheet {
     }
 
     fn verses(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.lyrics.read(cx).needs_translation() {
+            self.lyrics
+                .update(cx, |lyrics, cx| lyrics.request_translation(cx));
+        }
         let theme = *cx.theme();
         let playback = self.playback.read(cx);
         let (position, singing) = match playback.steered(cx) {
@@ -1217,7 +1221,14 @@ impl LyricsSheet {
                 match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
                     Some(music::Lyrics::Plain { text, romanized }) => {
                         let romanized = selected_romanization(romanized, romanization_scripts);
-                        let plain = plain_lyrics(text, romanized, wrap_width, &sung, window);
+                        let plain = plain_lyrics(
+                            text,
+                            romanized,
+                            self.lyrics.read(cx).translations(),
+                            wrap_width,
+                            &sung,
+                            window,
+                        );
                         Placed::alone(plain.px(verse_pad).into_any_element(), window)
                     }
                     _ => Placed::alone(wordless("lyrics-missing", "icons/mic-off.svg"), window),
@@ -1682,9 +1693,17 @@ impl LyricsSheet {
             }
         });
         let romanized = selected_romanization(&line.romanized, scripts);
-        // the romanization and the backing vocals under a line are read after it
+        let translated = self
+            .lyrics
+            .read(cx)
+            .translations()
+            .get(index)
+            .filter(|text| !text.is_empty())
+            .cloned();
+        // Read every annotation with the verse it belongs to.
         let lanes_spoken = romanized
             .iter()
+            .chain(translated.iter())
             .chain(line.secondary.iter().map(|lane| &lane.text))
             .filter(|text| !text.is_empty())
             .map(String::as_str)
@@ -1710,7 +1729,12 @@ impl LyricsSheet {
             })
             .child(primary)
             .when_some(romanized, |this, text| {
-                this.child(romanized_lyrics_lane(text, lane_size, &theme))
+                this.child(lyrics_annotation(text, lane_size, &theme))
+            })
+            .when_some(translated, |this, text| {
+                this.child(
+                    lyrics_annotation(text, lane_size, &theme).font_weight(FontWeight::NORMAL),
+                )
             })
             .children(lanes)
             .when(touch.depth > 0., |this| {

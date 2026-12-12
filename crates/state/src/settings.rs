@@ -243,6 +243,16 @@ pub enum SideTab {
     Comments,
 }
 
+/// The service Sonora uses to translate lyrics when the listener has enabled translation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LyricTranslator {
+    #[default]
+    Off,
+    Google,
+    DeepL,
+}
+
 /// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
 /// A partial table in `settings.toml` keeps the defaults for the scripts it leaves out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -718,6 +728,9 @@ struct Lyrics {
     /// Whether lyrics without timing scroll on their own over the length of the song.
     scroll_plain: bool,
     romanized: bool,
+    translator: LyricTranslator,
+    /// The target locale, or the interface language when left unset.
+    translation_target: Option<String>,
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
@@ -1095,6 +1108,8 @@ impl Default for Lyrics {
             blur: true,
             scroll_plain: true,
             romanized: true,
+            translator: LyricTranslator::default(),
+            translation_target: None,
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
@@ -1746,6 +1761,27 @@ impl AppSettings {
 
     pub fn lyrics_enabled(&self) -> bool {
         self.values.lyrics.enabled
+    }
+
+    pub fn lyric_translator(&self) -> LyricTranslator {
+        self.values.lyrics.translator
+    }
+
+    /// The explicit target locale, if translation has its own language.
+    pub fn lyric_translation_target_override(&self) -> Option<&str> {
+        self.values
+            .lyrics
+            .translation_target
+            .as_deref()
+            .map(str::trim)
+            .filter(|target| !target.is_empty())
+    }
+
+    /// The target locale tag, falling back to the interface language.
+    pub fn lyric_translation_target(&self) -> String {
+        self.lyric_translation_target_override()
+            .unwrap_or_else(|| i18n::resolve(self.language()).id())
+            .to_owned()
     }
 
     pub fn lyrics_providers(&self) -> &[String] {
@@ -2489,6 +2525,21 @@ impl AppSettings {
 
     pub fn set_lyrics_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.values.lyrics.enabled = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_lyric_translator(&mut self, translator: LyricTranslator, cx: &mut Context<Self>) {
+        self.values.lyrics.translator = translator;
+        self.schedule_save(cx);
+    }
+
+    /// Saves a target language, or follows the interface language when it is cleared.
+    pub fn set_lyric_translation_target(
+        &mut self,
+        target: Option<i18n::Language>,
+        cx: &mut Context<Self>,
+    ) {
+        self.values.lyrics.translation_target = target.map(|language| language.id().to_owned());
         self.schedule_save(cx);
     }
 
@@ -4115,6 +4166,33 @@ mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn lyric_translation_is_opt_in_and_saves_an_independent_target() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.toml");
+        let open = || {
+            let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+            AppSettings::load_from(path.clone(), store)
+        };
+        let previous = "[general]\nlanguage = \"en-US\"\n";
+        fs::write(&path, previous).unwrap();
+
+        let settings = open();
+        assert_eq!(settings.lyric_translator(), LyricTranslator::Off);
+        assert_eq!(settings.lyric_translation_target(), "en-US");
+
+        let mut values = settings.values;
+        values.lyrics.translator = LyricTranslator::DeepL;
+        values.lyrics.translation_target = Some("pt-BR".to_owned());
+        let saved = file::write(&values, previous).unwrap();
+        fs::write(&path, saved).unwrap();
+
+        let settings = open();
+        assert_eq!(settings.lyric_translator(), LyricTranslator::DeepL);
+        assert_eq!(settings.lyric_translation_target(), "pt-BR");
+        assert_eq!(settings.language(), "en-US");
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_after_a_restart() {

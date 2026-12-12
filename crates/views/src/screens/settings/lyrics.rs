@@ -3,13 +3,13 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, DragMoveEvent, Pixels, Point, Render, SharedString, Window, div,
 };
-use i18n::t;
+use i18n::{Language, t};
 use music::WritingSystem;
 use router::{Destination, SettingsPage, navigate};
-use state::{AppSettings, LYRICS_SOURCES};
+use state::{AppSettings, LYRICS_SOURCES, LyricTranslator, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE, MenuItem, Picker,
-    Switch, drop_gap, drop_marker, grip, tabular,
+    ActiveTheme as _, Button, Field, Form, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE,
+    MenuItem, Picker, Switch, drop_gap, drop_marker, grip, tabular,
 };
 
 use crate::shared::format::percent;
@@ -18,6 +18,12 @@ use crate::shared::row_button::RowButton as _;
 use super::Row;
 use super::rows::Stepper;
 use super::{Group, SettingsView, Slot};
+
+const LYRIC_TRANSLATORS: [LyricTranslator; 3] = [
+    LyricTranslator::Off,
+    LyricTranslator::Google,
+    LyricTranslator::DeepL,
+];
 
 /// A lyrics source being dragged within the priority list. It draws as a chip under the cursor
 /// and changes the saved order only when dropped.
@@ -32,7 +38,8 @@ pub(super) struct DraggedSource {
 impl SettingsView {
     pub(super) fn lyrics_groups(&self, cx: &App) -> Vec<Group> {
         let mut groups = vec![Group::untitled().rows([Slot::Lyrics])];
-        if !self.settings.read(cx).lyrics_enabled() {
+        let settings = self.settings.read(cx);
+        if !settings.lyrics_enabled() {
             return groups;
         }
         groups.push(Group::new("settings-group-display").rows([
@@ -43,6 +50,13 @@ impl SettingsView {
             Slot::PanelLyricsSize,
             Slot::FullscreenLyricsSize,
         ]));
+        let translator = settings.lyric_translator();
+        groups.push(
+            Group::new("settings-group-lyrics-translation")
+                .rows([Slot::LyricTranslator])
+                .rows((translator != LyricTranslator::Off).then_some(Slot::LyricTranslationTarget))
+                .rows((translator == LyricTranslator::DeepL).then_some(Slot::DeepLKey)),
+        );
         groups.push(
             Group::new("settings-group-sources").rows([Slot::LyricsSources, Slot::LyricsForLocal]),
         );
@@ -60,6 +74,123 @@ impl SettingsView {
             })),
         )
         .into_any_element()
+    }
+
+    pub(super) fn lyric_translator_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).lyric_translator();
+        let (_, label) = translator_choice(chosen);
+        let picker = Picker::new("lyric-translator", &self.popovers, label)
+            .width(Picker::REGULAR)
+            .items(LYRIC_TRANSLATORS.map(|translator| {
+                let (id, label) = translator_choice(translator);
+                MenuItem::new(id, label)
+                    .selected(chosen == translator)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            settings.set_lyric_translator(translator, cx);
+                        });
+                        this.popovers.close();
+                        cx.notify();
+                    }))
+            }));
+
+        Row::picker(t!("settings-lyrics-translator"), picker)
+            .status(t!("settings-lyrics-translator-privacy"))
+            .detail(t!("settings-lyrics-translator-detail"))
+            .into_any_element()
+    }
+
+    pub(super) fn lyric_translation_target_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self
+            .settings
+            .read(cx)
+            .lyric_translation_target_override()
+            .map(str::to_owned);
+        let current = match chosen.as_deref() {
+            None => t!("settings-lyrics-translation-app-language"),
+            Some(id) => match Language::from_id(id) {
+                Some(language) => SharedString::from(language.label()),
+                None => SharedString::from(id.to_owned()),
+            },
+        };
+        let language_options = std::iter::once(None).chain(Language::ALL.into_iter().map(Some));
+        let picker = Picker::new("lyric-translation-target", &self.popovers, current)
+            .width(Picker::WIDE)
+            .items(language_options.map(|language| {
+                let (id, label) = match language {
+                    None => (i18n::AUTO, t!("settings-lyrics-translation-app-language")),
+                    Some(language) => (language.id(), SharedString::from(language.label())),
+                };
+                MenuItem::new(id, label)
+                    .selected(chosen.as_deref() == language.map(Language::id))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            settings.set_lyric_translation_target(language, cx);
+                        });
+                        this.popovers.close();
+                        cx.notify();
+                    }))
+            }));
+
+        Row::picker(t!("settings-lyrics-translation-target"), picker)
+            .detail(t!("settings-lyrics-translation-target-detail"))
+            .into_any_element()
+    }
+
+    /// Edits the key in a masked field. Sonora never fills the field with the saved key.
+    pub(super) fn deepl_key_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let save = Button::new("deepl-key-save")
+            .flex_none()
+            .secondary()
+            .small()
+            .label(t!("common-save"))
+            .name(t!("settings-deepl-key-save"))
+            .disabled(self.deepl_key.read(cx).text().trim().is_empty())
+            .on_click(cx.listener(|this, _, _, cx| this.save_deepl_key(cx)));
+        let remove = Button::new("deepl-key-remove")
+            .flex_none()
+            .secondary()
+            .small()
+            .label(t!("settings-deepl-key-remove"))
+            .name(t!("settings-deepl-key-remove-name"))
+            .on_click(cx.listener(|this, _, _, cx| this.update_deepl_key(None, cx)));
+        let buttons = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(save)
+            .child(remove);
+        let form = Form::new("settings-deepl-key-form")
+            .name(t!("settings-deepl-key"))
+            .flex_1()
+            .min_w_0()
+            .max_w(Picker::WIDE)
+            .field(Field::new(&self.deepl_key, cx).end(buttons))
+            .on_submit(cx.listener(|this, _, _, cx| this.save_deepl_key(cx)));
+
+        Row::new(
+            t!("settings-deepl-key"),
+            div().flex_1().min_w_0().flex().justify_end().child(form),
+        )
+        .yielding()
+        .detail(t!("settings-deepl-key-detail"))
+        .into_any_element()
+    }
+
+    fn save_deepl_key(&self, cx: &mut Context<Self>) {
+        let key = self.deepl_key.read(cx).text().trim().to_owned();
+        if !key.is_empty() {
+            self.update_deepl_key(Some(key), cx);
+        }
+    }
+
+    fn update_deepl_key(&self, key: Option<String>, cx: &mut Context<Self>) {
+        self.deepl_key
+            .update(cx, |input, cx| input.set_text("", cx));
+        Sonora::global(cx)
+            .lyrics
+            .clone()
+            .update(cx, |lyrics, cx| lyrics.set_deepl_key(key, cx));
     }
 
     pub(super) fn lyrics_sources_groups(&self) -> Vec<Group> {
@@ -442,6 +573,14 @@ impl SettingsView {
             );
 
         Row::new(t!("settings-romanized-lyrics"), action).into_any_element()
+    }
+}
+
+fn translator_choice(translator: LyricTranslator) -> (&'static str, SharedString) {
+    match translator {
+        LyricTranslator::Off => ("off", t!("settings-lyrics-translator-off")),
+        LyricTranslator::Google => ("google", t!("settings-lyrics-translator-google")),
+        LyricTranslator::DeepL => ("deepl", t!("settings-lyrics-translator-deepl")),
     }
 }
 

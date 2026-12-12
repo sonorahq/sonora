@@ -40,6 +40,8 @@ Kugou and NetEase are off by default. When turned on, they receive the title and
 
 Lyrics can be turned off entirely, per source, or for local files alone in the settings. Offline mode stops all online lookups.
 
+Translation is off by default. When you turn it on and view lyrics, Sonora sends the original lines and your chosen language to either Google Translate (translate.googleapis.com) or DeepL (api-free.deepl.com or api.deepl.com). Google uses an unofficial web endpoint. DeepL also receives your personal API key, which Sonora stores in the operating system's keychain. If no key is saved, Sonora checks the DEEPL_AUTH_KEY and DEEPL_API_KEY environment variables. Sonora caches translated lines locally and skips online translation for local files when online lyrics lookup for those files is off.
+
 ## Streaming and third-party services
 
 When you use Spotify, Apple Music, YouTube Music, Deezer, Tidal, SoundCloud, Subsonic, Jellyfin, Plex or another online integration, Sonora communicates with that service as needed to provide what you asked for. Data handled by those services is subject to their own privacy policies and terms.
