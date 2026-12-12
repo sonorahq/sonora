@@ -315,6 +315,10 @@ impl Waveform {
         window: &mut Window,
         cx: &App,
     ) -> Vec<AnyElement> {
+        // a song with no length has no moment to stand a comment at
+        if track.duration.is_zero() {
+            return Vec::new();
+        }
         let hovered = self.hovered.as_deref();
         let up = match hovered {
             Some(id) => pinned.iter().find(|comment| comment.id == id),
@@ -400,6 +404,9 @@ impl Waveform {
         let apart = face * (1. + FACE_GAP);
         let mut last: Option<Pixels> = None;
         let mut faces = Vec::new();
+        if track.duration.is_zero() {
+            return faces;
+        }
         for comment in pinned {
             let Some(at) = comment.at.filter(|at| *at <= track.duration) else {
                 continue;
@@ -618,7 +625,8 @@ impl Render for Grab {
 
 /// The waveform while it is still being read: an even band of faint bars where the real ones
 /// grow from once they arrive, over the room of the row of faces `face` tall. The page under
-/// it keeps its place when the waveform comes in.
+/// it keeps its place when the waveform comes in, and closes up by that row for a song nobody
+/// commented along.
 fn waiting(face: Pixels, cx: &App) -> AnyElement {
     let ink = cx.theme().foreground.opacity(REST).opacity(WAITING_INK);
     let band = canvas(

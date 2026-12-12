@@ -39,8 +39,8 @@ const EPISODES: &str = "SE";
 const LISTING_READS: usize = 6;
 const LISTING_RETRY: Duration = Duration::from_secs(1);
 /// How long a song waits on its watch panel, which only adds to what the player says of it,
-/// before it goes out without.
-const PANEL_TIMEOUT: Duration = Duration::from_secs(5);
+/// before it goes out without. Short, since a song played from a link waits on it too.
+const PANEL_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct YouTubeClient {
     api: Arc<YtMusic>,
