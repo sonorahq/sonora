@@ -433,9 +433,13 @@ impl Search {
         &self.query
     }
 
-    /// The query string whose song results are currently held, even if another kind failed.
-    pub fn songs_served(&self) -> Option<&str> {
-        self.tracks_served.as_deref()
+    /// Provider catalog songs currently held if they were fetched for `query`, independent of
+    /// mixed-shelf ranking caps.
+    pub fn catalog_songs(&self, query: &str) -> &[Track] {
+        match self.tracks_served.as_deref() == Some(query.trim()) {
+            true => &self.catalog.tracks,
+            false => &[],
+        }
     }
 
     /// The resolved item name used to search for matches to a pasted link.

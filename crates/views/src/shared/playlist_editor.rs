@@ -9,9 +9,7 @@ use gpui::{
 use i18n::t;
 use music::features::{FixedCovers, FolderEdits, PlaylistCovers};
 use music::{CoverOrigin, Filed, ItemId, Playlist, Track, TrackId};
-use state::{
-    Addition, CoverEdit, Hit, Kind, Leaving, Outcome, Search, Shelf, Sonora, Toasts, cover_problem,
-};
+use state::{Addition, CoverEdit, Leaving, Outcome, Search, Shelf, Sonora, Toasts, cover_problem};
 use ui::{
     ActiveTheme as _, Artwork, Button, Checkbox, FORM_CONTEXT, Field, Form, Input, Label, Modal,
     ModalFocus, PinKind, Scrollbar, Scroller, Spinner, Submit, TabBar, Text, clock, tabular,
@@ -301,6 +299,7 @@ impl PlaylistEditor {
                 .features_of(chosen)
                 .has::<dyn PlaylistCovers>()
             {
+                self.picking = None;
                 self.cover = CoverEdit::Keep;
             }
             self.song_scrollbar
@@ -328,9 +327,16 @@ impl PlaylistEditor {
         cx.notify();
     }
 
+    /// Cancels an in-flight cover prompt or file check so the user can pick again or save.
+    fn cancel_cover_pick(&mut self, cx: &mut Context<Self>) {
+        self.picking = None;
+        cx.notify();
+    }
+
     /// Takes the cover off on saving, or only drops the picked picture when the playlist shows
     /// the provider's own cover, since there is nothing of the listener's to take off then.
     fn remove_cover(&mut self, origin: Option<&CoverOrigin>, cx: &mut Context<Self>) {
+        self.picking = None;
         self.cover = match origin.is_some_and(CoverOrigin::removable) {
             true => CoverEdit::Remove,
             false => CoverEdit::Keep,
@@ -498,17 +504,24 @@ impl PlaylistEditor {
                                 .flex()
                                 .flex_wrap()
                                 .gap_2()
-                                .child(
-                                    Button::new("choose-playlist-cover")
+                                .child(match self.picking.is_some() {
+                                    true => Button::new("cancel-playlist-cover")
+                                        .outline()
+                                        .small()
+                                        .icon("icons/x.svg")
+                                        .label(t!("common-cancel"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_cover_pick(cx);
+                                        })),
+                                    false => Button::new("choose-playlist-cover")
                                         .outline()
                                         .small()
                                         .icon("icons/image.svg")
                                         .label(t!("playlist-cover-choose"))
-                                        .disabled(self.picking.is_some())
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.choose_cover(cx)),
                                         ),
-                                )
+                                })
                                 .when(removable, |row| {
                                     row.child(
                                         Button::new("remove-playlist-cover")
@@ -629,30 +642,18 @@ impl PlaylistEditor {
         let library = sonora.library.read(cx);
         let session = sonora.session.read(cx);
         let query = self.song_query.read(cx).text().trim();
-        let search_hits: Vec<Track> = match (
+        let search_hits: &[Track] = match (
             !query.is_empty() && session.primary_shelf() == shelf,
             &self.song_search,
         ) {
-            (true, Some(search)) => {
-                let search = search.read(cx);
-                match search.songs_served() == Some(query) {
-                    true => search
-                        .of(Kind::Song)
-                        .filter_map(|hit| match hit {
-                            Hit::Song(track) => Some(track.as_ref().clone()),
-                            _ => None,
-                        })
-                        .collect(),
-                    false => Vec::new(),
-                }
-            }
-            _ => Vec::new(),
+            (true, Some(search)) => search.read(cx).catalog_songs(query),
+            _ => &[],
         };
         collect_candidates(
             shelf,
             query,
             library.state(shelf).tracks(),
-            &search_hits,
+            search_hits,
             MAX_CANDIDATES,
         )
     }
