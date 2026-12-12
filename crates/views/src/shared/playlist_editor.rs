@@ -259,22 +259,30 @@ impl PlaylistEditor {
             prompt: None,
         });
         self.picking = Some(cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else {
-                return;
+            let path = receiver
+                .await
+                .ok()
+                .and_then(|res| res.ok())
+                .flatten()
+                .and_then(|paths| paths.into_iter().next());
+            let checked = match path {
+                Some(path) => {
+                    let result = cx
+                        .background_spawn({
+                            let path = path.clone();
+                            async move { music::cover::check_file(&path) }
+                        })
+                        .await;
+                    Some((path, result))
+                }
+                None => None,
             };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let checked = cx
-                .background_spawn({
-                    let path = path.clone();
-                    async move { music::cover::check_file(&path) }
-                })
-                .await;
             this.update(cx, |this, cx| {
-                match checked {
-                    Ok(()) => this.cover = CoverEdit::Replace(path),
-                    Err(unusable) => Toasts::show(Outcome::Failed, cover_problem(unusable), cx),
+                if let Some((path, checked)) = checked {
+                    match checked {
+                        Ok(()) => this.cover = CoverEdit::Replace(path),
+                        Err(unusable) => Toasts::show(Outcome::Failed, cover_problem(unusable), cx),
+                    }
                 }
                 this.picking = None;
                 cx.notify();
@@ -622,14 +630,19 @@ impl PlaylistEditor {
             !query.is_empty() && session.primary_shelf() == shelf,
             &self.song_search,
         ) {
-            (true, Some(search)) => search
-                .read(cx)
-                .of(Kind::Song)
-                .filter_map(|hit| match hit {
-                    Hit::Song(track) => Some(track.as_ref().clone()),
-                    _ => None,
-                })
-                .collect(),
+            (true, Some(search)) => {
+                let search = search.read(cx);
+                match search.served() == Some(query) {
+                    true => search
+                        .of(Kind::Song)
+                        .filter_map(|hit| match hit {
+                            Hit::Song(track) => Some(track.as_ref().clone()),
+                            _ => None,
+                        })
+                        .collect(),
+                    false => Vec::new(),
+                }
+            }
             _ => Vec::new(),
         };
         collect_candidates(
@@ -690,26 +703,26 @@ impl PlaylistEditor {
             });
 
         let selected = (!self.picked_tracks.is_empty()).then(|| {
-            div().flex().flex_wrap().gap_1().children(
-                self.picked_tracks
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, track)| {
-                        let id = track.id.clone()?;
-                        let name = SharedString::from(track.name.clone());
-                        Some(
-                            Button::new(("playlist-picked-song", index))
-                                .secondary()
-                                .small()
-                                .icon("icons/x.svg")
-                                .label(name)
-                                .name(t!("playlist-songs-remove", name = &track.name))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.remove_picked_track(&id, cx);
-                                })),
-                        )
-                    }),
-            )
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(self.picked_tracks.iter().filter_map(|track| {
+                    let id = track.id.clone()?;
+                    let button_id = SharedString::from(format!("playlist-picked-song-{id}"));
+                    let name = SharedString::from(track.name.clone());
+                    Some(
+                        Button::new(button_id)
+                            .secondary()
+                            .small()
+                            .icon("icons/x.svg")
+                            .label(name)
+                            .name(t!("playlist-songs-remove", name = &track.name))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.remove_picked_track(&id, cx);
+                            })),
+                    )
+                }))
         });
 
         let list_body: AnyElement = if candidates.is_empty() {
@@ -754,10 +767,17 @@ impl PlaylistEditor {
                                 true => SharedString::from(track.name.clone()),
                                 false => SharedString::from(format!("{} — {subtitle}", track.name)),
                             };
-                            let toggle = track.clone();
+                            let key: SharedString = match track.id.as_ref() {
+                                Some(id) => id.to_string().into(),
+                                None => format!("row-{index}").into(),
+                            };
+                            let row_id = SharedString::from(format!("playlist-song-option-{key}"));
+                            let check_id = SharedString::from(format!("playlist-song-check-{key}"));
+                            let toggle_click = track.clone();
+                            let toggle_submit = track.clone();
 
                             div()
-                                .id(("playlist-song-option", index))
+                                .id(row_id)
                                 .role(Role::CheckBox)
                                 .aria_label(spoken)
                                 .aria_toggled(Toggled::from(picked))
@@ -769,15 +789,22 @@ impl PlaylistEditor {
                                 .px_2()
                                 .py_1p5()
                                 .rounded(theme.radius)
+                                .border_1()
+                                .border_color(gpui::transparent_black())
                                 .cursor_pointer()
+                                .focusable()
+                                .tab_index(0)
+                                .focus_visible(|style| style.border_color(theme.primary))
                                 .when(picked, |row| row.bg(theme.secondary))
                                 .hover(move |style| style.bg(theme.secondary_hover))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_track(toggle.clone(), cx);
+                                .on_action(cx.listener(move |this, _: &Submit, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_track(toggle_submit.clone(), cx);
                                 }))
-                                .child(
-                                    Checkbox::new(("playlist-song-check", index), picked).silent(),
-                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_track(toggle_click.clone(), cx);
+                                }))
+                                .child(Checkbox::new(check_id, picked).silent())
                                 .child(
                                     Artwork::new(track.cover.clone())
                                         .size(theme.metrics.control_small)
