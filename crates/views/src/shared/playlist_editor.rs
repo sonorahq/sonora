@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
@@ -110,12 +111,95 @@ impl Edit {
     }
 }
 
+/// Tracks the in-progress cover edit alongside a generation counter so a slow or cancelled file
+/// prompt or validation check cannot apply after closing, cancelling, removing, or reopening.
+#[derive(Debug)]
+struct CoverPicker {
+    cover: CoverEdit,
+    picking: Option<u64>,
+    next_generation: u64,
+}
+
+impl Default for CoverPicker {
+    fn default() -> Self {
+        Self {
+            cover: CoverEdit::Keep,
+            picking: None,
+            next_generation: 0,
+        }
+    }
+}
+
+impl CoverPicker {
+    fn is_picking(&self) -> bool {
+        self.picking.is_some()
+    }
+
+    fn cover(&self) -> &CoverEdit {
+        &self.cover
+    }
+
+    fn take_cover(&mut self) -> CoverEdit {
+        std::mem::replace(&mut self.cover, CoverEdit::Keep)
+    }
+
+    fn start(&mut self) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
+        self.picking = Some(generation);
+        generation
+    }
+
+    fn finish(
+        &mut self,
+        generation: u64,
+        outcome: Option<(PathBuf, Result<(), music::cover::Unusable>)>,
+    ) -> Option<music::cover::Unusable> {
+        if self.picking != Some(generation) {
+            return None;
+        }
+        self.picking = None;
+        match outcome {
+            Some((path, Ok(()))) => {
+                self.cover = CoverEdit::Replace(path);
+                None
+            }
+            Some((_, Err(unusable))) => Some(unusable),
+            None => None,
+        }
+    }
+
+    fn cancel(&mut self) -> bool {
+        self.picking.take().is_some()
+    }
+
+    fn remove(&mut self, removable: bool) {
+        self.picking = None;
+        self.cover = match removable {
+            true => CoverEdit::Remove,
+            false => CoverEdit::Keep,
+        };
+    }
+
+    fn clear_for_shelf(&mut self, supports_covers: bool) {
+        if !supports_covers {
+            self.picking = None;
+            self.cover = CoverEdit::Keep;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.picking = None;
+        self.cover = CoverEdit::Keep;
+    }
+}
+
 pub(crate) struct PlaylistEditor {
     edit: Option<Edit>,
     name: Entity<Input>,
-    /// What saving does to the cover, which the preview already shows.
-    cover: CoverEdit,
-    picking: Option<Task<()>>,
+    /// What saving does to the cover and whether an async cover pick/check is running.
+    picker: CoverPicker,
+    picking_task: Option<Task<()>>,
     /// Whether Save was pressed on a blank create form, so the missing-name error shows.
     tried: bool,
     song_query: Entity<Input>,
@@ -169,8 +253,8 @@ impl PlaylistEditor {
                 Self {
                     edit: None,
                     name,
-                    cover: CoverEdit::Keep,
-                    picking: None,
+                    picker: CoverPicker::default(),
+                    picking_task: None,
                     tried: false,
                     song_query,
                     song_search: None,
@@ -207,8 +291,8 @@ impl PlaylistEditor {
 
     fn show(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         let (name, hint) = edit.name();
-        self.cover = CoverEdit::Keep;
-        self.picking = None;
+        self.picker.reset();
+        self.picking_task = None;
         self.tried = false;
         self.picked_tracks.clear();
         self.song_scrollbar
@@ -240,7 +324,8 @@ impl PlaylistEditor {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit = None;
-        self.picking = None;
+        self.picker.reset();
+        self.picking_task = None;
         self.tried = false;
         self.picked_tracks.clear();
         self.focus.release(window, cx);
@@ -256,7 +341,8 @@ impl PlaylistEditor {
             multiple: false,
             prompt: None,
         });
-        self.picking = Some(cx.spawn(async move |this, cx| {
+        let generation = self.picker.start();
+        self.picking_task = Some(cx.spawn(async move |this, cx| {
             let path = receiver
                 .await
                 .ok()
@@ -276,13 +362,12 @@ impl PlaylistEditor {
                 None => None,
             };
             this.update(cx, |this, cx| {
-                if let Some((path, checked)) = checked {
-                    match checked {
-                        Ok(()) => this.cover = CoverEdit::Replace(path),
-                        Err(unusable) => Toasts::show(Outcome::Failed, cover_problem(unusable), cx),
-                    }
+                if let Some(unusable) = this.picker.finish(generation, checked) {
+                    Toasts::show(Outcome::Failed, cover_problem(unusable), cx);
                 }
-                this.picking = None;
+                if !this.picker.is_picking() {
+                    this.picking_task = None;
+                }
                 cx.notify();
             })
             .ok();
@@ -293,14 +378,14 @@ impl PlaylistEditor {
         if let Some(Edit::Create { shelf, .. }) = &mut self.edit {
             *shelf = chosen;
             retain_shelf(&mut self.picked_tracks, chosen);
-            if !Sonora::global(cx)
+            let supports_covers = Sonora::global(cx)
                 .session
                 .read(cx)
                 .features_of(chosen)
-                .has::<dyn PlaylistCovers>()
-            {
-                self.picking = None;
-                self.cover = CoverEdit::Keep;
+                .has::<dyn PlaylistCovers>();
+            self.picker.clear_for_shelf(supports_covers);
+            if !self.picker.is_picking() {
+                self.picking_task = None;
             }
             self.song_scrollbar
                 .read(cx)
@@ -329,18 +414,17 @@ impl PlaylistEditor {
 
     /// Cancels an in-flight cover prompt or file check so the user can pick again or save.
     fn cancel_cover_pick(&mut self, cx: &mut Context<Self>) {
-        self.picking = None;
+        self.picker.cancel();
+        self.picking_task = None;
         cx.notify();
     }
 
     /// Takes the cover off on saving, or only drops the picked picture when the playlist shows
     /// the provider's own cover, since there is nothing of the listener's to take off then.
     fn remove_cover(&mut self, origin: Option<&CoverOrigin>, cx: &mut Context<Self>) {
-        self.picking = None;
-        self.cover = match origin.is_some_and(CoverOrigin::removable) {
-            true => CoverEdit::Remove,
-            false => CoverEdit::Keep,
-        };
+        self.picker
+            .remove(origin.is_some_and(CoverOrigin::removable));
+        self.picking_task = None;
         cx.notify();
     }
 
@@ -349,7 +433,7 @@ impl PlaylistEditor {
     /// cover. A fallback the provider only reveals on saving shows as no cover.
     fn preview(&self, playlist: Option<&Playlist>) -> Option<SharedString> {
         match (
-            &self.cover,
+            self.picker.cover(),
             playlist.map(|playlist| (&playlist.cover_origin, &playlist.cover)),
         ) {
             (CoverEdit::Replace(path), _) => Some(format!("file://{}", path.display()).into()),
@@ -363,7 +447,7 @@ impl PlaylistEditor {
     }
 
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picking.is_some() {
+        if self.picker.is_picking() {
             return;
         }
         let name = self.name.read(cx).text().trim().to_owned();
@@ -399,7 +483,7 @@ impl PlaylistEditor {
                     .read(cx)
                     .features_of(shelf)
                     .has::<dyn PlaylistCovers>();
-                let cover = match std::mem::replace(&mut self.cover, CoverEdit::Keep) {
+                let cover = match self.picker.take_cover() {
                     CoverEdit::Replace(path) if covers => Some(path),
                     _ => None,
                 };
@@ -409,7 +493,7 @@ impl PlaylistEditor {
             }
             Edit::Details(playlist) => {
                 let renamed = (!name.is_empty() && name != playlist.name).then_some(name);
-                let cover = std::mem::replace(&mut self.cover, CoverEdit::Keep);
+                let cover = self.picker.take_cover();
                 library.update(cx, |library, cx| {
                     library.edit_playlist(playlist.id, renamed, cover, cx);
                 })
@@ -471,13 +555,13 @@ impl PlaylistEditor {
         let removable = match &origin {
             Some(origin) => {
                 !features.has::<FixedCovers>()
-                    && match self.cover {
+                    && match self.picker.cover() {
                         CoverEdit::Keep => origin.removable(),
                         CoverEdit::Replace(_) => true,
                         CoverEdit::Remove => false,
                     }
             }
-            None => matches!(self.cover, CoverEdit::Replace(_)),
+            None => matches!(self.picker.cover(), CoverEdit::Replace(_)),
         };
 
         div()
@@ -504,7 +588,7 @@ impl PlaylistEditor {
                                 .flex()
                                 .flex_wrap()
                                 .gap_2()
-                                .child(match self.picking.is_some() {
+                                .child(match self.picker.is_picking() {
                                     true => Button::new("cancel-playlist-cover")
                                         .outline()
                                         .small()
@@ -936,7 +1020,7 @@ impl Render for PlaylistEditor {
                         |button| button.primary(),
                     )
                     .label(edit.confirm())
-                    .disabled(self.picking.is_some())
+                    .disabled(self.picker.is_picking())
                     .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
             )
             .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
@@ -1069,5 +1153,148 @@ mod tests {
         retain_shelf(&mut picked, Shelf::Streaming);
         assert_eq!(picked.len(), 1);
         assert!(picked[0].id.as_ref().is_some_and(|id| !id.is_local()));
+    }
+
+    #[test]
+    fn cover_picker_state_transitions_table() {
+        use music::cover::Unusable;
+
+        let cover_a = PathBuf::from("a.png");
+        let cover_b = PathBuf::from("b.png");
+
+        enum Step {
+            Start,
+            Finish(
+                u64,
+                Option<(PathBuf, Result<(), Unusable>)>,
+                Option<Unusable>,
+            ),
+            Cancel,
+            Remove(bool),
+            ShelfCovers(bool),
+            Reset,
+        }
+
+        let cases: Vec<(&str, Vec<Step>, bool, CoverEdit)> = vec![
+            (
+                "valid pick sets Replace",
+                vec![
+                    Step::Start,
+                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                ],
+                false,
+                CoverEdit::Replace(cover_a.clone()),
+            ),
+            (
+                "unusable pick keeps previous cover and returns error",
+                vec![
+                    Step::Start,
+                    Step::Finish(
+                        1,
+                        Some((cover_a.clone(), Err(Unusable::TooLarge))),
+                        Some(Unusable::TooLarge),
+                    ),
+                ],
+                false,
+                CoverEdit::Keep,
+            ),
+            (
+                "cancel drops in-flight check result",
+                vec![
+                    Step::Start,
+                    Step::Cancel,
+                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                ],
+                false,
+                CoverEdit::Keep,
+            ),
+            (
+                "cancel suppresses stale error toast from in-flight check",
+                vec![
+                    Step::Start,
+                    Step::Cancel,
+                    Step::Finish(1, Some((cover_a.clone(), Err(Unusable::TooLarge))), None),
+                ],
+                false,
+                CoverEdit::Keep,
+            ),
+            (
+                "reset keeps generation monotonic and drops stale error",
+                vec![
+                    Step::Start,
+                    Step::Reset,
+                    Step::Start,
+                    Step::Finish(1, Some((cover_a.clone(), Err(Unusable::NotAPicture))), None),
+                ],
+                true,
+                CoverEdit::Keep,
+            ),
+            (
+                "remove during pick clears picking and ignores late completion",
+                vec![
+                    Step::Start,
+                    Step::Remove(true),
+                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                ],
+                false,
+                CoverEdit::Remove,
+            ),
+            (
+                "close and reopen before check finishes ignores old generation",
+                vec![
+                    Step::Start,
+                    Step::Reset,
+                    Step::Start,
+                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                    Step::Finish(2, Some((cover_b.clone(), Ok(()))), None),
+                ],
+                false,
+                CoverEdit::Replace(cover_b.clone()),
+            ),
+            (
+                "switching to shelf without cover support cancels pick and clears cover",
+                vec![
+                    Step::Start,
+                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                    Step::Start,
+                    Step::ShelfCovers(false),
+                    Step::Finish(2, Some((cover_b, Ok(()))), None),
+                ],
+                false,
+                CoverEdit::Keep,
+            ),
+            (
+                "switching to shelf with cover support preserves Replace",
+                vec![
+                    Step::Start,
+                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                    Step::ShelfCovers(true),
+                ],
+                false,
+                CoverEdit::Replace(cover_a),
+            ),
+        ];
+
+        for (label, steps, expected_picking, expected_cover) in cases {
+            let mut picker = CoverPicker::default();
+            for step in steps {
+                match step {
+                    Step::Start => {
+                        picker.start();
+                    }
+                    Step::Finish(generation, outcome, expected_err) => {
+                        assert_eq!(picker.finish(generation, outcome), expected_err, "{label}");
+                    }
+                    Step::Cancel => {
+                        picker.cancel();
+                    }
+                    Step::Remove(removable) => picker.remove(removable),
+                    Step::ShelfCovers(supports) => picker.clear_for_shelf(supports),
+                    Step::Reset => picker.reset(),
+                }
+            }
+            assert_eq!(picker.is_picking(), expected_picking, "{label}");
+            assert_eq!(picker.cover(), &expected_cover, "{label}");
+        }
     }
 }
