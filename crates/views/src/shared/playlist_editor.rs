@@ -642,18 +642,18 @@ impl PlaylistEditor {
         let library = sonora.library.read(cx);
         let session = sonora.session.read(cx);
         let query = self.song_query.read(cx).text().trim();
-        let search_hits: &[Track] = match (
+        let search_hits: Vec<Track> = match (
             !query.is_empty() && session.primary_shelf() == shelf,
             &self.song_search,
         ) {
             (true, Some(search)) => search.read(cx).catalog_songs(query),
-            _ => &[],
+            _ => Vec::new(),
         };
         collect_candidates(
             shelf,
             query,
             library.state(shelf).tracks(),
-            search_hits,
+            &search_hits,
             MAX_CANDIDATES,
         )
     }

@@ -433,13 +433,19 @@ impl Search {
         &self.query
     }
 
-    /// Provider catalog songs currently held if they were fetched for `query`, independent of
-    /// mixed-shelf ranking caps.
-    pub fn catalog_songs(&self, query: &str) -> &[Track] {
-        match self.tracks_served.as_deref() == Some(query.trim()) {
-            true => &self.catalog.tracks,
+    /// Provider song hits for `query` — any resolved song link followed by provider catalog
+    /// results fetched for `query`, independent of mixed-shelf ranking caps.
+    pub fn catalog_songs(&self, query: &str) -> Vec<Track> {
+        let query = query.trim();
+        let linked = match (&self.linked, self.query == query) {
+            (Some(Hit::Song(track)), true) => Some(track.as_ref().clone()),
+            _ => None,
+        };
+        let catalog = match self.tracks_served.as_deref() == Some(query) {
+            true => self.catalog.tracks.as_slice(),
             false => &[],
-        }
+        };
+        linked.into_iter().chain(catalog.iter().cloned()).collect()
     }
 
     /// The resolved item name used to search for matches to a pasted link.
