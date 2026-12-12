@@ -5678,12 +5678,25 @@ where
     Ok(done)
 }
 
-/// Reads the picked cover picture file, reporting an unreadable path as `Unusable::Unopenable`.
+/// Validates size and image format before reading the picked cover picture file in a single
+/// blocking task, reporting missing/unreadable, oversized, or non-image paths with
+/// `music::cover::Unusable`.
 async fn read_cover(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
-    tokio::fs::read(path).await.map_err(|error| {
-        anyhow::Error::new(music::cover::Unusable::Unopenable)
-            .context(format!("cannot read {}: {error}", path.display()))
+    let target = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        music::cover::check_file(&target).map_err(|unusable| {
+            anyhow::Error::new(unusable).context(format!("unusable cover {}", target.display()))
+        })?;
+        std::fs::read(&target).map_err(|error| {
+            anyhow::Error::new(music::cover::Unusable::Unopenable)
+                .context(format!("cannot read {}: {error}", target.display()))
+        })
     })
+    .await
+    .map_err(|error| {
+        anyhow::Error::new(music::cover::Unusable::Unopenable)
+            .context(format!("cannot check {}: {error}", path.display()))
+    })?
 }
 
 /// Applies the cover returned after creating a playlist when the provider's read has not shown it
@@ -5803,5 +5816,40 @@ mod tests {
             with_reported.cover_origin,
             music::CoverOrigin::Own { fallback: None }
         ));
+    }
+
+    #[tokio::test]
+    async fn read_cover_validates_missing_invalid_oversized_and_valid_files() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let missing = dir.path().join("missing.png");
+        let err = read_cover(&missing).await.unwrap_err();
+        assert_eq!(
+            music::cover::unusable(&err),
+            Some(music::cover::Unusable::Unopenable)
+        );
+
+        let not_image = dir.path().join("notes.txt");
+        std::fs::write(&not_image, b"definitely not a picture").unwrap();
+        let err = read_cover(&not_image).await.unwrap_err();
+        assert_eq!(
+            music::cover::unusable(&err),
+            Some(music::cover::Unusable::NotAPicture)
+        );
+
+        let too_large = dir.path().join("huge.png");
+        let file = std::fs::File::create(&too_large).unwrap();
+        file.set_len(41 * 1024 * 1024).unwrap();
+        let err = read_cover(&too_large).await.unwrap_err();
+        assert_eq!(
+            music::cover::unusable(&err),
+            Some(music::cover::Unusable::TooLarge)
+        );
+
+        let valid = dir.path().join("valid.png");
+        let png_head = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        std::fs::write(&valid, png_head).unwrap();
+        let bytes = read_cover(&valid).await.unwrap();
+        assert_eq!(bytes, png_head);
     }
 }
