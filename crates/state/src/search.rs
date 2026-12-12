@@ -434,18 +434,16 @@ impl Search {
     }
 
     /// Provider song hits for `query` — any resolved song link followed by provider catalog
-    /// results fetched for `query`, independent of mixed-shelf ranking caps.
+    /// results fetched for `query`, independent of mixed-shelf ranking caps and deduplicated by
+    /// `TrackId`.
     pub fn catalog_songs(&self, query: &str) -> Vec<Track> {
-        let query = query.trim();
-        let linked = match (&self.linked, self.query == query) {
-            (Some(Hit::Song(track)), true) => Some(track.as_ref().clone()),
-            _ => None,
-        };
-        let catalog = match self.tracks_served.as_deref() == Some(query) {
-            true => self.catalog.tracks.as_slice(),
-            false => &[],
-        };
-        linked.into_iter().chain(catalog.iter().cloned()).collect()
+        catalog_songs_for(
+            query,
+            &self.query,
+            self.linked.as_ref(),
+            self.tracks_served.as_deref(),
+            &self.catalog.tracks,
+        )
     }
 
     /// The resolved item name used to search for matches to a pasted link.
@@ -487,17 +485,19 @@ impl Search {
     fn forget_results(&mut self) {
         self.task = None;
         self.faces = None;
-        self.query.clear();
-        self.served = None;
-        self.tracks_served = None;
-        self.matching.clear();
-        self.linked = None;
-        self.catalog.clear();
         self.portraits.clear();
-        self.hits.clear();
-        self.preview_hits = None;
-        self.loading = false;
-        self.error = None;
+        reset_search_state(
+            &mut self.query,
+            &mut self.served,
+            &mut self.tracks_served,
+            &mut self.matching,
+            &mut self.linked,
+            &mut self.catalog,
+            &mut self.hits,
+            &mut self.preview_hits,
+            &mut self.loading,
+            &mut self.error,
+        );
     }
 
     /// Asks `query` like [`ask`](Self::ask), starting from what `suggested` already found for it
@@ -506,10 +506,16 @@ impl Search {
     pub fn ask_after(&mut self, query: &str, suggested: &Entity<Search>, cx: &mut Context<Self>) {
         let query = query.trim();
         let them = suggested.read(cx);
-        if self.query != query && them.served.as_deref() == Some(query) && them.linked.is_none() {
-            self.catalog = them.catalog.clone();
-            self.tracks_served = them.tracks_served.clone();
-        }
+        seed_suggested(
+            &self.query,
+            query,
+            &mut self.catalog,
+            &mut self.tracks_served,
+            them.served.as_deref(),
+            them.linked.as_ref(),
+            &them.catalog,
+            them.tracks_served.as_deref(),
+        );
         self.ask(query, cx);
     }
 
@@ -633,12 +639,17 @@ impl Search {
                     }
                     // suggestions show a quick kind at once rather than wait on the slowest
                     if this.suggesting {
-                        if matches!(part, SearchPart::Tracks(_)) {
-                            this.tracks_served = Some(query.clone());
+                        let applied = apply_suggest_part(
+                            &this.query,
+                            &query,
+                            &mut this.catalog,
+                            &mut this.tracks_served,
+                            part,
+                        );
+                        if applied {
+                            this.rank(cx);
                         }
-                        this.catalog.put(part);
-                        this.rank(cx);
-                        return true;
+                        return applied;
                     }
                     let pending = pending.get_or_insert_with(|| this.catalog.clone());
                     pending.put(part);
@@ -660,48 +671,25 @@ impl Search {
                 .unwrap_or_else(|error| Found::failed(error.into()));
 
             this.update(cx, |this, cx| {
-                if this.query != query {
+                let Some(network_issue) = finish_search_results(
+                    &this.query,
+                    &query,
+                    &mut this.catalog,
+                    &mut this.served,
+                    &mut this.tracks_served,
+                    &mut this.error,
+                    found,
+                ) else {
                     return;
-                }
+                };
                 this.loading = false;
                 this.preview_hits = None;
-
-                // a part that failed keeps what it showed before, so a refused request
-                // never blanks the page; the query counts as served only once every part
-                // answered, so asking it again fetches the rest
-                let mut trouble = Vec::new();
-                let Catalog {
-                    tracks,
-                    albums: kept_albums,
-                    playlists: kept_playlists,
-                    artists: kept_artists,
-                    ..
-                } = std::mem::take(&mut this.catalog);
-                let tracks_ok = found.tracks.is_ok();
-                this.catalog = Catalog {
-                    tracks: salvaged(found.tracks, tracks, &mut trouble),
-                    albums: salvaged(found.albums, kept_albums, &mut trouble),
-                    playlists: salvaged(found.playlists, kept_playlists, &mut trouble),
-                    artists: salvaged(found.artists, kept_artists, &mut trouble),
-                    // a kind kept from before has no place in the new ranking
-                    mixed: found.mixed.filter(|_| trouble.is_empty()),
-                };
-                if tracks_ok {
-                    this.tracks_served = Some(query.clone());
-                }
-                match trouble.first() {
-                    Some(reason) if !local => Network::failed(reason, cx),
+                match network_issue {
+                    Some(reason) if !local => Network::failed(&reason, cx),
                     Some(_) => {}
-                    None => {
-                        if !local {
-                            Network::reached(cx);
-                        }
-                        this.served = Some(query);
-                    }
+                    None if !local => Network::reached(cx),
+                    None => {}
                 }
-                trouble.dedup();
-                this.error =
-                    (!trouble.is_empty() && this.catalog.is_empty()).then(|| trouble.join(" · "));
                 this.rank(cx);
             })
             .ok();
@@ -1547,6 +1535,144 @@ fn capped<T>(scored: Vec<Scored<T>>) -> Vec<Scored<T>> {
     placed.into_iter().map(|(_, scored)| scored).collect()
 }
 
+/// Returns provider song hits for `query`: any resolved song link for the active query followed
+/// by catalog tracks served for `query`, deduplicated by `TrackId`.
+fn catalog_songs_for(
+    query: &str,
+    active_query: &str,
+    linked: Option<&Hit>,
+    tracks_served: Option<&str>,
+    catalog_tracks: &[Track],
+) -> Vec<Track> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let linked = match (linked, active_query == query) {
+        (Some(Hit::Song(track)), true) => Some(track.as_ref().clone()),
+        _ => None,
+    };
+    let catalog = match tracks_served == Some(query) {
+        true => catalog_tracks,
+        false => &[],
+    };
+    let mut seen = HashSet::new();
+    linked
+        .into_iter()
+        .chain(catalog.iter().cloned())
+        .filter(|track| track.id.as_ref().is_none_or(|id| seen.insert(id.clone())))
+        .collect()
+}
+
+/// Applies a streaming search part only if `active_query` still matches `expected_query`.
+fn apply_suggest_part(
+    active_query: &str,
+    expected_query: &str,
+    catalog: &mut Catalog,
+    tracks_served: &mut Option<String>,
+    part: SearchPart,
+) -> bool {
+    if active_query != expected_query {
+        return false;
+    }
+    if matches!(part, SearchPart::Tracks(_)) {
+        *tracks_served = Some(expected_query.to_owned());
+    }
+    catalog.put(part);
+    true
+}
+
+/// Completes a search request when `active_query` still matches `expected_query`, keeping
+/// `tracks_served` updated whenever `found.tracks` succeeded even if another kind failed.
+/// Returns `None` if stale, `Some(None)` when every kind succeeded, or `Some(Some(reason))`.
+fn finish_search_results(
+    active_query: &str,
+    expected_query: &str,
+    catalog: &mut Catalog,
+    served: &mut Option<String>,
+    tracks_served: &mut Option<String>,
+    error: &mut Option<String>,
+    found: Found,
+) -> Option<Option<String>> {
+    if active_query != expected_query {
+        return None;
+    }
+    let mut trouble = Vec::new();
+    let Catalog {
+        tracks,
+        albums: kept_albums,
+        playlists: kept_playlists,
+        artists: kept_artists,
+        ..
+    } = std::mem::take(catalog);
+    let tracks_ok = found.tracks.is_ok();
+    *catalog = Catalog {
+        tracks: salvaged(found.tracks, tracks, &mut trouble),
+        albums: salvaged(found.albums, kept_albums, &mut trouble),
+        playlists: salvaged(found.playlists, kept_playlists, &mut trouble),
+        artists: salvaged(found.artists, kept_artists, &mut trouble),
+        // a kind kept from before has no place in the new ranking
+        mixed: found.mixed.filter(|_| trouble.is_empty()),
+    };
+    if tracks_ok {
+        *tracks_served = Some(expected_query.to_owned());
+    }
+    if trouble.is_empty() {
+        *served = Some(expected_query.to_owned());
+    }
+    let first_issue = trouble.first().cloned();
+    trouble.dedup();
+    *error = (!trouble.is_empty() && catalog.is_empty()).then(|| trouble.join(" · "));
+    Some(first_issue)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reset_search_state(
+    query: &mut String,
+    served: &mut Option<String>,
+    tracks_served: &mut Option<String>,
+    matching: &mut String,
+    linked: &mut Option<Hit>,
+    catalog: &mut Catalog,
+    hits: &mut Vec<Hit>,
+    preview_hits: &mut Option<Vec<Hit>>,
+    loading: &mut bool,
+    error: &mut Option<String>,
+) {
+    query.clear();
+    *served = None;
+    *tracks_served = None;
+    matching.clear();
+    *linked = None;
+    catalog.clear();
+    hits.clear();
+    *preview_hits = None;
+    *loading = false;
+    *error = None;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn seed_suggested(
+    active_query: &str,
+    query: &str,
+    catalog: &mut Catalog,
+    tracks_served: &mut Option<String>,
+    suggested_served: Option<&str>,
+    suggested_linked: Option<&Hit>,
+    suggested_catalog: &Catalog,
+    suggested_tracks_served: Option<&str>,
+) {
+    if active_query == query {
+        return;
+    }
+    if suggested_served == Some(query) && suggested_linked.is_none() {
+        *catalog = suggested_catalog.clone();
+        *tracks_served = suggested_tracks_served.map(str::to_owned);
+    } else if tracks_served.as_deref() != Some(query) {
+        *tracks_served = None;
+    }
+}
+
 /// The rows a search part answered with, or the rows it showed before when the request
 /// failed. The failure is logged and recorded in `trouble`.
 fn salvaged<T>(found: Result<Vec<T>>, kept: Vec<T>, trouble: &mut Vec<String>) -> Vec<T> {
@@ -1906,5 +2032,236 @@ mod tests {
         assert!(matching(&library, &albums, &[], "zzzz", Kind::Song, 20).is_empty());
         assert!(matching(&library, &albums, &[], "zzzz", Kind::Album, 20).is_empty());
         assert!(matching(&library, &albums, &[], "zzzz", Kind::Artist, 20).is_empty());
+    }
+
+    fn id_track(id: &str, name: &str) -> Track {
+        Track {
+            id: Some(TrackId::Provider(id.to_owned())),
+            name: name.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn catalog_songs_ignores_stale_suggest_and_finish_responses() {
+        let mut catalog = Catalog::default();
+        let mut served = None;
+        let mut tracks_served = None;
+        let mut error = None;
+        let track_a = id_track("a1", "Alpha");
+
+        // User changed active query from "A" to "B" while "A" was in flight.
+        let active_query = "B";
+        assert!(!apply_suggest_part(
+            active_query,
+            "A",
+            &mut catalog,
+            &mut tracks_served,
+            SearchPart::Tracks(vec![track_a.clone()]),
+        ));
+        assert_eq!(tracks_served, None);
+        assert!(
+            catalog_songs_for(
+                "B",
+                active_query,
+                None,
+                tracks_served.as_deref(),
+                &catalog.tracks
+            )
+            .is_empty()
+        );
+
+        let finished = finish_search_results(
+            active_query,
+            "A",
+            &mut catalog,
+            &mut served,
+            &mut tracks_served,
+            &mut error,
+            Found {
+                tracks: Ok(vec![track_a]),
+                albums: Ok(Vec::new()),
+                playlists: Ok(Vec::new()),
+                artists: Ok(Vec::new()),
+                mixed: None,
+            },
+        );
+        assert!(finished.is_none());
+        assert_eq!(tracks_served, None);
+        assert!(
+            catalog_songs_for(
+                "B",
+                active_query,
+                None,
+                tracks_served.as_deref(),
+                &catalog.tracks
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn catalog_songs_handles_partial_and_track_failures() {
+        let mut catalog = Catalog::default();
+        let mut served = None;
+        let mut tracks_served = None;
+        let mut error = None;
+        let track_a = id_track("a1", "Alpha");
+
+        // Tracks succeed while albums fail: tracks_served updates and songs are returned.
+        let partial = finish_search_results(
+            "alpha",
+            "alpha",
+            &mut catalog,
+            &mut served,
+            &mut tracks_served,
+            &mut error,
+            Found {
+                tracks: Ok(vec![track_a.clone()]),
+                albums: Err(anyhow::anyhow!("albums unavailable")),
+                playlists: Ok(Vec::new()),
+                artists: Ok(Vec::new()),
+                mixed: None,
+            },
+        );
+        assert!(matches!(partial, Some(Some(_))));
+        assert_eq!(served, None);
+        assert_eq!(tracks_served.as_deref(), Some("alpha"));
+        let hits = catalog_songs_for(
+            "alpha",
+            "alpha",
+            None,
+            tracks_served.as_deref(),
+            &catalog.tracks,
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, track_a.id);
+
+        // Next query fails on tracks: old catalog tracks are kept for ranking, but tracks_served
+        // must not claim the failed query and catalog_songs("beta") returns none.
+        let failed = finish_search_results(
+            "beta",
+            "beta",
+            &mut catalog,
+            &mut served,
+            &mut tracks_served,
+            &mut error,
+            Found::failed(anyhow::anyhow!("tracks failed")),
+        );
+        assert!(matches!(failed, Some(Some(_))));
+        assert_eq!(tracks_served.as_deref(), Some("alpha"));
+        assert!(
+            catalog_songs_for(
+                "beta",
+                "beta",
+                None,
+                tracks_served.as_deref(),
+                &catalog.tracks
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn catalog_songs_puts_linked_song_first_and_deduplicates_by_track_id() {
+        let linked_track = id_track("t1", "Linked Song");
+        let dup_catalog = id_track("t1", "Catalog Duplicate");
+        let second_track = id_track("t2", "Second Song");
+        let linked = Hit::Song(Box::new(linked_track));
+        let catalog_tracks = vec![dup_catalog, second_track.clone(), second_track];
+
+        let hits = catalog_songs_for(
+            "https://music.example/t1",
+            "https://music.example/t1",
+            Some(&linked),
+            Some("https://music.example/t1"),
+            &catalog_tracks,
+        );
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].name, "Linked Song");
+        assert_eq!(hits[1].id, Some(TrackId::Provider("t2".to_owned())));
+    }
+
+    #[test]
+    fn catalog_songs_trims_whitespace_and_rejects_empty_queries() {
+        let track_a = id_track("a1", "Alpha");
+        let tracks = vec![track_a.clone()];
+
+        let trimmed = catalog_songs_for("  alpha \t ", "alpha", None, Some("alpha"), &tracks);
+        assert_eq!(trimmed.len(), 1);
+        assert_eq!(trimmed[0].id, track_a.id);
+
+        assert!(catalog_songs_for("", "", None, Some(""), &tracks).is_empty());
+        assert!(catalog_songs_for("   ", "", None, Some(""), &tracks).is_empty());
+    }
+
+    #[test]
+    fn forget_results_and_ask_after_reset_tracks_served() {
+        let mut query = "alpha".to_owned();
+        let mut served = Some("alpha".to_owned());
+        let mut tracks_served = Some("alpha".to_owned());
+        let mut matching_text = "alpha".to_owned();
+        let mut linked = Some(Hit::Song(Box::new(id_track("a1", "Alpha"))));
+        let mut catalog = Catalog {
+            tracks: vec![id_track("a1", "Alpha")],
+            ..Default::default()
+        };
+        let mut hits = vec![Hit::Song(Box::new(id_track("a1", "Alpha")))];
+        let mut preview_hits = Some(hits.clone());
+        let mut loading = true;
+        let mut error = Some("err".to_owned());
+
+        reset_search_state(
+            &mut query,
+            &mut served,
+            &mut tracks_served,
+            &mut matching_text,
+            &mut linked,
+            &mut catalog,
+            &mut hits,
+            &mut preview_hits,
+            &mut loading,
+            &mut error,
+        );
+        assert_eq!(tracks_served, None);
+        assert_eq!(served, None);
+        assert!(catalog.tracks.is_empty());
+        assert!(linked.is_none());
+
+        // ask_after resets tracks_served when suggested does not serve the new query.
+        let mut dest_tracks_served = Some("old".to_owned());
+        let mut dest_catalog = Catalog {
+            tracks: vec![id_track("old", "Old")],
+            ..Default::default()
+        };
+        let suggested_catalog = Catalog {
+            tracks: vec![id_track("b1", "Beta")],
+            ..Default::default()
+        };
+        seed_suggested(
+            "old",
+            "gamma",
+            &mut dest_catalog,
+            &mut dest_tracks_served,
+            Some("other"),
+            None,
+            &suggested_catalog,
+            Some("other"),
+        );
+        assert_eq!(dest_tracks_served, None);
+
+        // ask_after copies tracks_served when suggested served the matching unlinked query.
+        seed_suggested(
+            "old",
+            "beta",
+            &mut dest_catalog,
+            &mut dest_tracks_served,
+            Some("beta"),
+            None,
+            &suggested_catalog,
+            Some("beta"),
+        );
+        assert_eq!(dest_tracks_served.as_deref(), Some("beta"));
+        assert_eq!(dest_catalog.tracks.len(), 1);
     }
 }
