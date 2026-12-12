@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use gpui::accesskit::{Role, Toggled};
@@ -226,14 +226,17 @@ pub(crate) struct PlaylistEditor {
     song_scrollbar: Entity<Scrollbar>,
     picked_tracks: Vec<Track>,
     focus: ModalFocus,
+    shelf_focuses: [FocusHandle; 2],
     cover_focus: FocusHandle,
     remove_cover_focus: FocusHandle,
-    song_row_focuses: Vec<FocusHandle>,
+    chip_focuses: HashMap<TrackId, FocusHandle>,
+    song_row_focuses: HashMap<TrackId, FocusHandle>,
+    song_row_order: Vec<TrackId>,
+    focused_song: Option<TrackId>,
     import_focuses: [FocusHandle; 2],
     cancel_focus: FocusHandle,
     apply_focus: FocusHandle,
     tab_order: Vec<FocusHandle>,
-    song_count: usize,
 }
 
 struct Installed(Entity<PlaylistEditor>);
@@ -277,8 +280,6 @@ impl PlaylistEditor {
                     cx.observe(&library, |_, _, cx| cx.notify()).detach();
                 }
 
-                let song_row_focuses = (0..MAX_CANDIDATES).map(|_| cx.focus_handle()).collect();
-
                 Self {
                     edit: None,
                     name,
@@ -290,14 +291,17 @@ impl PlaylistEditor {
                     song_scrollbar,
                     picked_tracks: Vec::new(),
                     focus: ModalFocus::new(cx),
+                    shelf_focuses: [cx.focus_handle(), cx.focus_handle()],
                     cover_focus: cx.focus_handle(),
                     remove_cover_focus: cx.focus_handle(),
-                    song_row_focuses,
+                    chip_focuses: HashMap::new(),
+                    song_row_focuses: HashMap::new(),
+                    song_row_order: Vec::new(),
+                    focused_song: None,
                     import_focuses: [cx.focus_handle(), cx.focus_handle()],
                     cancel_focus: cx.focus_handle(),
                     apply_focus: cx.focus_handle(),
                     tab_order: Vec::new(),
-                    song_count: 0,
                 }
             });
             cx.set_global(Installed(editor));
@@ -332,6 +336,10 @@ impl PlaylistEditor {
         self.picking_task = None;
         self.tried = false;
         self.picked_tracks.clear();
+        self.chip_focuses.clear();
+        self.song_row_focuses.clear();
+        self.song_row_order.clear();
+        self.focused_song = None;
         self.song_scrollbar
             .read(cx)
             .scroll()
@@ -365,6 +373,10 @@ impl PlaylistEditor {
         self.picking_task = None;
         self.tried = false;
         self.picked_tracks.clear();
+        self.chip_focuses.clear();
+        self.song_row_focuses.clear();
+        self.song_row_order.clear();
+        self.focused_song = None;
         self.focus.release(window, cx);
         cx.notify();
     }
@@ -439,13 +451,52 @@ impl PlaylistEditor {
     }
 
     fn toggle_track(&mut self, track: Track, cx: &mut Context<Self>) {
+        if let Some(id) = track.id.clone() {
+            self.focused_song = Some(id);
+        }
         toggle_picked(&mut self.picked_tracks, track);
+        if let Some(removed) = self
+            .chip_focuses
+            .keys()
+            .find(|id| {
+                !self
+                    .picked_tracks
+                    .iter()
+                    .any(|t| t.id.as_ref() == Some(*id))
+            })
+            .cloned()
+        {
+            self.chip_focuses.remove(&removed);
+        }
         cx.notify();
     }
 
-    fn remove_picked_track(&mut self, id: &TrackId, cx: &mut Context<Self>) {
-        self.picked_tracks
-            .retain(|track| track.id.as_ref() != Some(id));
+    fn remove_picked_track(
+        &mut self,
+        id: &TrackId,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pos) = self
+            .picked_tracks
+            .iter()
+            .position(|track| track.id.as_ref() == Some(id))
+        else {
+            return;
+        };
+        self.picked_tracks.remove(pos);
+        self.chip_focuses.remove(id);
+        if let Some(window) = window {
+            let next_focus = self
+                .picked_tracks
+                .get(pos)
+                .or_else(|| pos.checked_sub(1).and_then(|i| self.picked_tracks.get(i)))
+                .and_then(|track| track.id.as_ref())
+                .and_then(|next_id| self.chip_focuses.get(next_id))
+                .cloned()
+                .unwrap_or_else(|| self.song_query.read(cx).focus_handle(cx));
+            window.focus(&next_focus, cx);
+        }
         cx.notify();
     }
 
@@ -487,7 +538,12 @@ impl PlaylistEditor {
         let name = self.name.read(cx).text();
         let (shelf, exclude) = match &self.edit {
             Some(Edit::Create { shelf, .. }) => (*shelf, None),
-            Some(Edit::Details(playlist)) => (Shelf::of(&playlist.id), Some(&playlist.id)),
+            Some(Edit::Details(playlist)) => {
+                if name.trim() == playlist.name.trim() {
+                    return None;
+                }
+                (Shelf::of(&playlist.id), Some(&playlist.id))
+            }
             _ => return None,
         };
         let library = Sonora::global(cx).library.read(cx);
@@ -568,6 +624,10 @@ impl PlaylistEditor {
         }
         self.tried = false;
         self.picked_tracks.clear();
+        self.chip_focuses.clear();
+        self.song_row_focuses.clear();
+        self.song_row_order.clear();
+        self.focused_song = None;
         cx.notify();
     }
 }
@@ -575,53 +635,58 @@ impl PlaylistEditor {
 impl PlaylistEditor {
     fn step_modal_focus(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         step_focus(&self.tab_order, by, window, cx);
-        if let Some(index) = self
-            .song_row_focuses
-            .iter()
-            .take(self.song_count)
-            .position(|focus| focus.is_focused(window))
-        {
+        if let Some((index, id)) = self.song_row_order.iter().enumerate().find(|(_, id)| {
+            self.song_row_focuses
+                .get(id)
+                .is_some_and(|focus| focus.is_focused(window))
+        }) {
+            self.focused_song = Some(id.clone());
             self.song_scrollbar.read(cx).scroll().scroll_to_item(index);
         }
     }
 
-    fn step_song_list(
-        &mut self,
-        by: isize,
-        row_count: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn step_song_list(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let query_focus = self.song_query.read(cx).focus_handle(cx);
+        let row_count = self.song_row_order.len();
         if query_focus.is_focused(window) {
-            if by > 0 && row_count > 0 {
-                window.focus(&self.song_row_focuses[0], cx);
+            if by > 0
+                && let Some(first_id) = self.song_row_order.first()
+                && let Some(handle) = self.song_row_focuses.get(first_id)
+            {
+                self.focused_song = Some(first_id.clone());
+                window.focus(handle, cx);
                 self.song_scrollbar.read(cx).scroll().scroll_to_item(0);
                 return true;
             }
             return false;
         }
-        let Some(at) = self
-            .song_row_focuses
-            .iter()
-            .take(row_count)
-            .position(|focus| focus.is_focused(window))
-        else {
+        let Some(at) = self.song_row_order.iter().position(|id| {
+            self.song_row_focuses
+                .get(id)
+                .is_some_and(|focus| focus.is_focused(window))
+        }) else {
             return false;
         };
         if by > 0 {
-            if at + 1 < row_count {
-                let next = at + 1;
-                window.focus(&self.song_row_focuses[next], cx);
-                self.song_scrollbar.read(cx).scroll().scroll_to_item(next);
+            if at + 1 < row_count
+                && let Some(next_id) = self.song_row_order.get(at + 1)
+                && let Some(handle) = self.song_row_focuses.get(next_id)
+            {
+                self.focused_song = Some(next_id.clone());
+                window.focus(handle, cx);
+                self.song_scrollbar.read(cx).scroll().scroll_to_item(at + 1);
             }
             return true;
         }
-        if at > 0 {
-            let prev = at - 1;
-            window.focus(&self.song_row_focuses[prev], cx);
-            self.song_scrollbar.read(cx).scroll().scroll_to_item(prev);
+        if at > 0
+            && let Some(prev_id) = self.song_row_order.get(at - 1)
+            && let Some(handle) = self.song_row_focuses.get(prev_id)
+        {
+            self.focused_song = Some(prev_id.clone());
+            window.focus(handle, cx);
+            self.song_scrollbar.read(cx).scroll().scroll_to_item(at - 1);
         } else {
+            self.focused_song = None;
             window.focus(&query_focus, cx);
         }
         true
@@ -779,19 +844,43 @@ impl PlaylistEditor {
         if !addition.is_empty() || session.local_paths().is_empty() {
             return None;
         }
+        let theme = *cx.theme();
         let chosen = *shelf;
         let options = [
             (SharedString::from(provider), Shelf::Streaming),
             (t!("common-local-files"), Shelf::Local),
         ];
-        let bar = TabBar::segmented(
-            "playlist-shelf",
-            options.map(|(label, option)| (option, label)),
-            chosen,
-            cx.listener(|this, option: &Shelf, _, cx| this.choose_shelf(*option, cx)),
-        )
-        .name(t!("playlist-create-shelf"))
-        .flex_none();
+        let items = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, (label, option))| {
+                Button::new(("playlist-shelf", index))
+                    .label(label)
+                    .small()
+                    .ghost()
+                    .selected(option == chosen)
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .track_focus(&self.shelf_focuses[index])
+                    .tab_index(0)
+                    .focus_visible(|style| style.border_color(theme.primary))
+                    .on_action(cx.listener(move |this, _: &Submit, _, cx| {
+                        cx.stop_propagation();
+                        this.choose_shelf(option, cx);
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
+                            cx.stop_propagation();
+                            this.choose_shelf(option, cx);
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose_shelf(option, cx)))
+            })
+            .collect::<Vec<_>>();
+        let bar = TabBar::new("playlist-shelf")
+            .items(items)
+            .name(t!("playlist-create-shelf"))
+            .flex_none();
         // The modal sets each child in a block that would stretch the bar to its full width.
         Some(div().flex().child(bar))
     }
@@ -923,18 +1012,49 @@ impl PlaylistEditor {
     }
 
     /// Searchable song list and selected chips for picking songs when creating a new playlist.
-    fn songs_picker(&self, edit: &Edit, cx: &mut Context<Self>) -> (Option<Div>, usize) {
+    fn songs_picker(
+        &mut self,
+        edit: &Edit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let Edit::Create { addition, shelf } = edit else {
-            return (None, 0);
+            self.song_row_order.clear();
+            self.focused_song = None;
+            return None;
         };
         if !addition.is_empty() {
-            return (None, 0);
+            self.song_row_order.clear();
+            self.focused_song = None;
+            return None;
         }
         let shelf = *shelf;
         let theme = *cx.theme();
         let query = self.song_query.read(cx).text().trim().to_owned();
         let candidates = self.song_candidates(shelf, cx);
         let total = candidates.len();
+        let new_order: Vec<TrackId> = candidates
+            .iter()
+            .filter_map(|track| track.id.clone())
+            .collect();
+        for id in &new_order {
+            self.song_row_focuses
+                .entry(id.clone())
+                .or_insert_with(|| cx.focus_handle());
+        }
+        if let Some(focused_id) = self.focused_song.clone()
+            && self
+                .song_row_focuses
+                .get(&focused_id)
+                .is_some_and(|focus| focus.is_focused(window))
+            && !new_order.contains(&focused_id)
+        {
+            self.focused_song = None;
+            let query_focus = self.song_query.read(cx).focus_handle(cx);
+            window.focus(&query_focus, cx);
+        }
+        self.song_row_order = new_order;
+
         let primary = Sonora::global(cx).session.read(cx).primary_shelf() == shelf;
         let loading = !query.is_empty()
             && primary
@@ -947,12 +1067,18 @@ impl PlaylistEditor {
             && self
                 .song_search
                 .as_ref()
-                .is_some_and(|search| search.read(cx).error().is_some());
-        let picked_ids: HashSet<&TrackId> = self
+                .is_some_and(|search| search.read(cx).tracks_error(&query).is_some());
+        let picked_ids: HashSet<TrackId> = self
             .picked_tracks
             .iter()
-            .filter_map(|track| track.id.as_ref())
+            .filter_map(|track| track.id.clone())
             .collect();
+        for id in &picked_ids {
+            self.chip_focuses
+                .entry(id.clone())
+                .or_insert_with(|| cx.focus_handle());
+        }
+        self.chip_focuses.retain(|id, _| picked_ids.contains(id));
 
         let header = div()
             .flex()
@@ -990,6 +1116,9 @@ impl PlaylistEditor {
                     let id = track.id.clone()?;
                     let button_id = SharedString::from(format!("playlist-picked-song-{id}"));
                     let name = SharedString::from(track.name.clone());
+                    let chip_focus = self.chip_focuses.get(&id)?;
+                    let id_submit = id.clone();
+                    let id_space = id.clone();
                     Some(
                         Button::new(button_id)
                             .secondary()
@@ -997,8 +1126,27 @@ impl PlaylistEditor {
                             .icon("icons/x.svg")
                             .label(name)
                             .name(t!("playlist-songs-remove", name = &track.name))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.remove_picked_track(&id, cx);
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .track_focus(chip_focus)
+                            .tab_index(0)
+                            .focus_visible(|style| style.border_color(theme.primary))
+                            .on_action(cx.listener(move |this, _: &Submit, window, cx| {
+                                cx.stop_propagation();
+                                this.remove_picked_track(&id_submit, Some(window), cx);
+                            }))
+                            .on_key_down(cx.listener(
+                                move |this, event: &KeyDownEvent, window, cx| {
+                                    if event.keystroke.key == "space"
+                                        && !event.keystroke.modifiers.modified()
+                                    {
+                                        cx.stop_propagation();
+                                        this.remove_picked_track(&id_space, Some(window), cx);
+                                    }
+                                },
+                            ))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.remove_picked_track(&id, Some(window), cx);
                             })),
                     )
                 }))
@@ -1056,7 +1204,10 @@ impl PlaylistEditor {
                             };
                             let row_id = SharedString::from(format!("playlist-song-option-{key}"));
                             let check_id = SharedString::from(format!("playlist-song-check-{key}"));
-                            let row_focus = &self.song_row_focuses[index];
+                            let row_focus = track
+                                .id
+                                .as_ref()
+                                .and_then(|id| self.song_row_focuses.get(id));
                             let toggle_click = track.clone();
                             let toggle_submit = track.clone();
                             let toggle_space = track.clone();
@@ -1077,9 +1228,11 @@ impl PlaylistEditor {
                                 .border_1()
                                 .border_color(gpui::transparent_black())
                                 .cursor_pointer()
-                                .track_focus(row_focus)
-                                .tab_index(0)
-                                .focus_visible(|style| style.border_color(theme.primary))
+                                .when_some(row_focus, |row, focus| {
+                                    row.track_focus(focus)
+                                        .tab_index(0)
+                                        .focus_visible(|style| style.border_color(theme.primary))
+                                })
                                 .when(picked, |row| row.bg(theme.secondary))
                                 .hover(move |style| style.bg(theme.secondary_hover))
                                 .on_action(cx.listener(move |this, _: &Submit, _, cx| {
@@ -1145,46 +1298,43 @@ impl PlaylistEditor {
                 .into_any_element()
         };
 
-        (
-            Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                        if event.keystroke.modifiers.modified() {
-                            return;
-                        }
-                        let step = match event.keystroke.key.as_str() {
-                            "down" => 1isize,
-                            "up" => -1isize,
-                            _ => return,
-                        };
-                        if this.step_song_list(step, total, window, cx) {
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(header)
-                    .when_some(selected, |col, row| col.child(row))
-                    .child(
-                        div()
-                            .key_context(FORM_CONTEXT)
-                            .on_action(|_: &Submit, _, cx| cx.stop_propagation())
-                            .child(self.song_query.clone()),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .h(SONG_LIST_HEIGHT)
-                            .w_full()
-                            .rounded(theme.radius)
-                            .border_1()
-                            .border_color(theme.border)
-                            .overflow_hidden()
-                            .child(list_body),
-                    ),
-            ),
-            total,
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let step = match event.keystroke.key.as_str() {
+                        "down" => 1isize,
+                        "up" => -1isize,
+                        _ => return,
+                    };
+                    if this.step_song_list(step, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(header)
+                .when_some(selected, |col, row| col.child(row))
+                .child(
+                    div()
+                        .key_context(FORM_CONTEXT)
+                        .on_action(|_: &Submit, _, cx| cx.stop_propagation())
+                        .child(self.song_query.clone()),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .h(SONG_LIST_HEIGHT)
+                        .w_full()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .overflow_hidden()
+                        .child(list_body),
+                ),
         )
     }
 }
@@ -1196,19 +1346,24 @@ impl Overlay for PlaylistEditor {
 }
 
 impl Render for PlaylistEditor {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(edit) = self.edit.clone() else {
             return div().into_any_element();
         };
         let theme = *cx.theme();
         let shelves = self.shelves(&edit, cx);
-        let (songs, song_count) = self.songs_picker(&edit, cx);
+        let songs = self.songs_picker(&edit, window, cx);
         let (imports, import_count) = self.imports(&edit, shelves.is_some(), cx);
 
         let mut tab_order = Vec::new();
-        if !edit.plain() {
-            tab_order.push(self.name.read(cx).focus_handle(cx));
+        if shelves.is_some() {
+            tab_order.extend(self.shelf_focuses.iter().cloned());
         }
+        let name_at = (!edit.plain()).then(|| {
+            let at = tab_order.len();
+            tab_order.push(self.name.read(cx).focus_handle(cx));
+            at
+        });
         match &edit {
             Edit::Create { shelf, .. } => {
                 let (covers, removable, _) = self.cover_controls(*shelf, None, cx);
@@ -1232,20 +1387,28 @@ impl Render for PlaylistEditor {
             _ => {}
         }
         if songs.is_some() {
+            for track in &self.picked_tracks {
+                if let Some(handle) = track.id.as_ref().and_then(|id| self.chip_focuses.get(id)) {
+                    tab_order.push(handle.clone());
+                }
+            }
             tab_order.push(self.song_query.read(cx).focus_handle(cx));
-            tab_order.extend(self.song_row_focuses.iter().take(song_count).cloned());
+            for id in &self.song_row_order {
+                if let Some(handle) = self.song_row_focuses.get(id) {
+                    tab_order.push(handle.clone());
+                }
+            }
         }
         tab_order.extend(self.import_focuses.iter().take(import_count).cloned());
         tab_order.push(self.cancel_focus.clone());
         if !self.picker.is_picking() {
             tab_order.push(self.apply_focus.clone());
         }
-        self.song_count = song_count;
         self.tab_order = tab_order;
 
-        let placed = match !edit.plain() && self.tab_order.len() > 1 {
-            true => self.tab_order[1..].to_vec(),
-            false => Vec::new(),
+        let placed = match name_at {
+            Some(at) if at + 1 < self.tab_order.len() => self.tab_order[at + 1..].to_vec(),
+            _ => Vec::new(),
         };
 
         let width = theme.metrics.cover * 2.8;
@@ -1415,7 +1578,7 @@ fn validate_playlist_name(
     let folded = fold(trimmed);
     if existing
         .iter()
-        .any(|playlist| exclude != Some(&playlist.id) && fold(&playlist.name) == folded)
+        .any(|playlist| exclude != Some(&playlist.id) && fold(playlist.name.trim()) == folded)
     {
         return Some(NameProblem::Duplicate);
     }
@@ -1649,6 +1812,11 @@ mod tests {
                 name: "Workout".to_owned(),
                 ..Default::default()
             },
+            Playlist {
+                id: ItemId::local("pl-3"),
+                name: " Mix ".to_owned(),
+                ..Default::default()
+            },
         ];
 
         assert_eq!(
@@ -1661,6 +1829,10 @@ mod tests {
         );
         assert_eq!(
             validate_playlist_name("  chill vibes ", &existing, None),
+            Some(NameProblem::Duplicate)
+        );
+        assert_eq!(
+            validate_playlist_name("Mix", &existing, None),
             Some(NameProblem::Duplicate)
         );
         assert_eq!(validate_playlist_name("Late Night", &existing, None), None);

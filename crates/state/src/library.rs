@@ -3002,16 +3002,22 @@ impl Library {
                 shelf,
             },
             move |client| async move {
-                let image = match (&cover, &covers) {
-                    (Some(path), Some(_)) => Some((path.clone(), read_cover(path).await?)),
-                    _ => None,
+                let (image, read_issue) = match (&cover, &covers) {
+                    (Some(path), Some(_)) => match read_cover(path).await {
+                        Ok(bytes) => (Some((path.clone(), bytes)), None),
+                        Err(error) => {
+                            log::warn!("library: cannot read the new playlist's cover: {error:#}");
+                            (None, Some(cover_issue_key(&error)))
+                        }
+                    },
+                    _ => (None, None),
                 };
                 let tracks = addition.resolve(&client).await?;
                 let id = client.create_playlist(&name).await?;
                 if !tracks.is_empty() {
                     client.add_tracks_to_playlist(&id, &texts(&tracks)).await?;
                 }
-                let (applied_cover, cover_issue) = match (covers, image) {
+                let (applied_cover, write_issue) = match (covers, image) {
                     (Some(covers), Some((path, image))) => {
                         match covers
                             .edit_playlist_appearance(&id, None, Some(&image))
@@ -3028,16 +3034,13 @@ impl Library {
                                 log::warn!(
                                     "library: cannot set the new playlist's cover: {error:#}"
                                 );
-                                let key = match music::cover::unusable(&error) {
-                                    Some(unusable) => cover_problem(unusable),
-                                    None => "toast-playlist-created-cover-failed",
-                                };
-                                (None, Some(key))
+                                (None, Some(cover_issue_key(&error)))
                             }
                         }
                     }
                     _ => (None, None),
                 };
+                let cover_issue = read_issue.or(write_issue);
                 let (mut playlist, contents) = match client.playlist(&id).await {
                     Ok(detail) => {
                         let contents = if tracks.is_empty() {
@@ -3088,8 +3091,9 @@ impl Library {
                         },
                     );
                 }
+                let needs_refresh = unread || this.playlists_mut(&playlist.id).is_none();
                 this.insert_playlist(playlist, cx);
-                if unread {
+                if needs_refresh {
                     this.read_playlists(shelf, cx);
                 }
                 match cover_issue {
@@ -5678,18 +5682,21 @@ where
     Ok(done)
 }
 
-/// Validates size and image format before reading the picked cover picture file in a single
-/// blocking task, reporting missing/unreadable, oversized, or non-image paths with
+fn cover_issue_key(error: &anyhow::Error) -> &'static str {
+    match music::cover::unusable(error) {
+        Some(unusable) => cover_problem(unusable),
+        None => "toast-playlist-created-cover-failed",
+    }
+}
+
+/// Validates size and image format on the bytes read from the picked cover picture file in a
+/// single blocking task, reporting missing/unreadable, oversized, or non-image paths with
 /// `music::cover::Unusable`.
 async fn read_cover(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
     let target = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        music::cover::check_file(&target).map_err(|unusable| {
+        music::cover::read_file(&target).map_err(|unusable| {
             anyhow::Error::new(unusable).context(format!("unusable cover {}", target.display()))
-        })?;
-        std::fs::read(&target).map_err(|error| {
-            anyhow::Error::new(music::cover::Unusable::Unopenable)
-                .context(format!("cannot read {}: {error}", target.display()))
         })
     })
     .await

@@ -70,6 +70,25 @@ pub fn check_file(path: &Path) -> Result<(), Unusable> {
     check(&head)
 }
 
+/// Opens `path` once, reads at most [`MAX_SOURCE`] bytes, and verifies the image signature on
+/// the bytes read.
+pub fn read_file(path: &Path) -> Result<Vec<u8>, Unusable> {
+    let file = std::fs::File::open(path).map_err(|_| Unusable::Unopenable)?;
+    let size = file.metadata().map_err(|_| Unusable::Unopenable)?.len();
+    if size > MAX_SOURCE {
+        return Err(Unusable::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(MAX_SOURCE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Unusable::Unopenable)?;
+    if bytes.len() as u64 > MAX_SOURCE {
+        return Err(Unusable::TooLarge);
+    }
+    check(&bytes)?;
+    Ok(bytes)
+}
+
 /// Whether `bytes` start like a picture [`square_jpeg`] can decode.
 fn check(bytes: &[u8]) -> Result<(), Unusable> {
     let format = ImageReader::new(Cursor::new(bytes))

@@ -362,6 +362,9 @@ pub struct Search {
     suggesting: bool,
     loading: bool,
     error: Option<String>,
+    /// Failure message from the tracks category of the active search, even if another category
+    /// succeeded.
+    tracks_error: Option<String>,
     session: Entity<Session>,
     library: Entity<Library>,
     stations: Entity<RadioStations>,
@@ -413,6 +416,7 @@ impl Search {
             suggesting: true,
             loading: false,
             error: None,
+            tracks_error: None,
             session,
             library,
             stations,
@@ -482,6 +486,15 @@ impl Search {
         self.error.as_deref()
     }
 
+    /// The failure message from the tracks category when `query` is the active search and its
+    /// song request failed, independent of whether other categories returned results.
+    pub fn tracks_error(&self, query: &str) -> Option<&str> {
+        let query = query.trim();
+        (!query.is_empty() && self.query == query)
+            .then_some(self.tracks_error.as_deref())
+            .flatten()
+    }
+
     fn forget_results(&mut self) {
         self.task = None;
         self.faces = None;
@@ -497,6 +510,7 @@ impl Search {
             &mut self.preview_hits,
             &mut self.loading,
             &mut self.error,
+            &mut self.tracks_error,
         );
     }
 
@@ -528,10 +542,12 @@ impl Search {
             return;
         }
         self.query = query.clone();
+        self.served = None;
         self.preview_hits = None;
         self.matching = query.clone();
         self.linked = None;
         self.error = None;
+        self.tracks_error = None;
         self.task = None;
         let linked = self.session.read(cx).read_link(&query);
         if linked.is_some() {
@@ -678,6 +694,7 @@ impl Search {
                     &mut this.served,
                     &mut this.tracks_served,
                     &mut this.error,
+                    &mut this.tracks_error,
                     found,
                 ) else {
                     return;
@@ -1583,8 +1600,9 @@ fn apply_suggest_part(
 }
 
 /// Completes a search request when `active_query` still matches `expected_query`, keeping
-/// `tracks_served` updated whenever `found.tracks` succeeded even if another kind failed.
+/// `tracks_served` and `tracks_error` updated for `found.tracks` even if another kind failed.
 /// Returns `None` if stale, `Some(None)` when every kind succeeded, or `Some(Some(reason))`.
+#[allow(clippy::too_many_arguments)]
 fn finish_search_results(
     active_query: &str,
     expected_query: &str,
@@ -1592,6 +1610,7 @@ fn finish_search_results(
     served: &mut Option<String>,
     tracks_served: &mut Option<String>,
     error: &mut Option<String>,
+    tracks_error: &mut Option<String>,
     found: Found,
 ) -> Option<Option<String>> {
     if active_query != expected_query {
@@ -1605,7 +1624,7 @@ fn finish_search_results(
         artists: kept_artists,
         ..
     } = std::mem::take(catalog);
-    let tracks_ok = found.tracks.is_ok();
+    let tracks_issue = found.tracks.as_ref().err().map(|error| error.to_string());
     *catalog = Catalog {
         tracks: salvaged(found.tracks, tracks, &mut trouble),
         albums: salvaged(found.albums, kept_albums, &mut trouble),
@@ -1614,8 +1633,14 @@ fn finish_search_results(
         // a kind kept from before has no place in the new ranking
         mixed: found.mixed.filter(|_| trouble.is_empty()),
     };
-    if tracks_ok {
-        *tracks_served = Some(expected_query.to_owned());
+    match tracks_issue {
+        None => {
+            *tracks_served = Some(expected_query.to_owned());
+            *tracks_error = None;
+        }
+        Some(issue) => {
+            *tracks_error = Some(issue);
+        }
     }
     if trouble.is_empty() {
         *served = Some(expected_query.to_owned());
@@ -1638,6 +1663,7 @@ fn reset_search_state(
     preview_hits: &mut Option<Vec<Hit>>,
     loading: &mut bool,
     error: &mut Option<String>,
+    tracks_error: &mut Option<String>,
 ) {
     query.clear();
     *served = None;
@@ -1649,6 +1675,7 @@ fn reset_search_state(
     *preview_hits = None;
     *loading = false;
     *error = None;
+    *tracks_error = None;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2071,6 +2098,7 @@ mod tests {
             .is_empty()
         );
 
+        let mut tracks_error = None;
         let finished = finish_search_results(
             active_query,
             "A",
@@ -2078,6 +2106,7 @@ mod tests {
             &mut served,
             &mut tracks_served,
             &mut error,
+            &mut tracks_error,
             Found {
                 tracks: Ok(vec![track_a]),
                 albums: Ok(Vec::new()),
@@ -2088,6 +2117,7 @@ mod tests {
         );
         assert!(finished.is_none());
         assert_eq!(tracks_served, None);
+        assert_eq!(tracks_error, None);
         assert!(
             catalog_songs_for(
                 "B",
@@ -2106,9 +2136,11 @@ mod tests {
         let mut served = None;
         let mut tracks_served = None;
         let mut error = None;
+        let mut tracks_error = None;
         let track_a = id_track("a1", "Alpha");
 
-        // Tracks succeed while albums fail: tracks_served updates and songs are returned.
+        // Tracks succeed while albums fail: tracks_served updates, tracks_error stays clear, and
+        // songs are returned.
         let partial = finish_search_results(
             "alpha",
             "alpha",
@@ -2116,6 +2148,7 @@ mod tests {
             &mut served,
             &mut tracks_served,
             &mut error,
+            &mut tracks_error,
             Found {
                 tracks: Ok(vec![track_a.clone()]),
                 albums: Err(anyhow::anyhow!("albums unavailable")),
@@ -2127,6 +2160,7 @@ mod tests {
         assert!(matches!(partial, Some(Some(_))));
         assert_eq!(served, None);
         assert_eq!(tracks_served.as_deref(), Some("alpha"));
+        assert_eq!(tracks_error, None);
         let hits = catalog_songs_for(
             "alpha",
             "alpha",
@@ -2137,8 +2171,8 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, track_a.id);
 
-        // Next query fails on tracks: old catalog tracks are kept for ranking, but tracks_served
-        // must not claim the failed query and catalog_songs("beta") returns none.
+        // Next query fails on tracks while albums succeed: aggregate error is cleared because the
+        // catalog holds albums, but tracks_error exposes the song failure to the picker.
         let failed = finish_search_results(
             "beta",
             "beta",
@@ -2146,9 +2180,18 @@ mod tests {
             &mut served,
             &mut tracks_served,
             &mut error,
-            Found::failed(anyhow::anyhow!("tracks failed")),
+            &mut tracks_error,
+            Found {
+                tracks: Err(anyhow::anyhow!("tracks failed")),
+                albums: Ok(vec![music::Album::default()]),
+                playlists: Ok(Vec::new()),
+                artists: Ok(Vec::new()),
+                mixed: None,
+            },
         );
         assert!(matches!(failed, Some(Some(_))));
+        assert_eq!(error, None);
+        assert!(tracks_error.is_some());
         assert_eq!(tracks_served.as_deref(), Some("alpha"));
         assert!(
             catalog_songs_for(
@@ -2180,6 +2223,18 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].name, "Linked Song");
         assert_eq!(hits[1].id, Some(TrackId::Provider("t2".to_owned())));
+
+        // Even before catalog tracks arrive (or when title search returns none), the resolved
+        // Hit::Song link still appears for the active query.
+        let linked_only = catalog_songs_for(
+            "https://music.example/t1",
+            "https://music.example/t1",
+            Some(&linked),
+            None,
+            &[],
+        );
+        assert_eq!(linked_only.len(), 1);
+        assert_eq!(linked_only[0].name, "Linked Song");
     }
 
     #[test]
@@ -2210,6 +2265,7 @@ mod tests {
         let mut preview_hits = Some(hits.clone());
         let mut loading = true;
         let mut error = Some("err".to_owned());
+        let mut tracks_error = Some("track err".to_owned());
 
         reset_search_state(
             &mut query,
@@ -2222,8 +2278,10 @@ mod tests {
             &mut preview_hits,
             &mut loading,
             &mut error,
+            &mut tracks_error,
         );
         assert_eq!(tracks_served, None);
+        assert_eq!(tracks_error, None);
         assert_eq!(served, None);
         assert!(catalog.tracks.is_empty());
         assert!(linked.is_none());

@@ -691,6 +691,7 @@ impl LibraryView {
     fn playlists_header(&self, cx: &App) -> AnyElement {
         let theme = *cx.theme();
         let library = self.library.read(cx);
+        let ready = library.state(self.lead(cx)).ready().is_some();
         let count = library.state(Shelf::Streaming).playlists().len()
             + library.state(Shelf::Local).playlists().len();
         let view = self.me.clone();
@@ -708,9 +709,13 @@ impl LibraryView {
                         .outline()
                         .icon("icons/plus.svg")
                         .label(t!("menu-new-playlist"))
-                        .track_focus(&focus)
-                        .tab_index(0)
-                        .focus_visible(|style| style.border_color(theme.primary))
+                        .disabled(!ready)
+                        .when(ready, |button| {
+                            button
+                                .track_focus(&focus)
+                                .tab_index(0)
+                                .focus_visible(|style| style.border_color(theme.primary))
+                        })
                         .on_click(move |_, window, cx| {
                             window.focus(&focus, cx);
                             view.update(cx, |this, cx| this.create_playlist(window, cx))
