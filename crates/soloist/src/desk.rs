@@ -222,8 +222,9 @@ struct Want {
     within: Option<Collection>,
     lineup: Vec<QueuedTrack>,
     stage: Stage,
-    /// Whether Soloist's queue has shown Sonora's order since the song started. A song started
-    /// by its uri finds what Soloist kept queued from before, which is no other app's edit.
+    /// Whether Soloist's queue has shown Sonora's order since the song started. Any song Sonora
+    /// starts finds what the account kept queued by hand from before, even across restarts, and
+    /// that is no other app's edit.
     settled: bool,
 }
 
@@ -823,7 +824,7 @@ impl Desk {
                 route,
                 stopped: false,
             };
-            want.settled = route != Route::Uri;
+            want.settled = false;
             let uri = want.uri.clone();
             // in the collection's own order Spotify reads the collection itself, and in any other
             // order the queue's next songs go along, so the other apps show what comes next. The
@@ -1572,12 +1573,24 @@ impl Desk {
         }
         let queue = self.queue.clone().unwrap_or_default();
         let mut listed: Vec<&Entry> = queue.iter().collect();
+        let loose = self.loose();
+        let queued: Vec<bool> = self
+            .want
+            .iter()
+            .flat_map(|want| want.lineup.iter().map(|track| track.queued))
+            .collect();
         let next: Vec<Queued> = wanted
             .iter()
-            .map(|uri| {
+            .enumerate()
+            .map(|(index, uri)| {
+                // a song Sonora did not queue by hand never takes the entry of a copy the account
+                // queued by hand, or that copy would stay queued in Spotify after the next start
+                let by_hand = queued.get(index).copied().unwrap_or_default();
                 let entry = listed
                     .iter()
-                    .position(|entry| entry.uri == *uri)
+                    .position(|entry| {
+                        entry.uri == *uri && (loose || by_hand || entry.source != "queue")
+                    })
                     .map(|at| listed.remove(at));
                 Queued {
                     uri: uri.clone(),
@@ -1886,5 +1899,70 @@ mod tests {
                 "reported before load: {reported_before_load}"
             );
         }
+    }
+
+    /// Replays Soloist's report of one queue, each song as `(uri id, source)`.
+    fn queue(desk: &mut Desk, upcoming: &[(&str, &str)]) {
+        let upcoming: Vec<Value> = upcoming
+            .iter()
+            .enumerate()
+            .map(|(at, (id, source))| {
+                json!({
+                    "uid": format!("{source}{at}"),
+                    "source": source,
+                    "item": {"uri": format!("spotify:track:{id}")},
+                })
+            })
+            .collect();
+        desk.message(
+            &json!({"type": "queue_changed", "is_active": true, "previous": [], "upcoming": upcoming})
+                .to_string(),
+        );
+    }
+
+    /// Replays the reports of a lab run on 2026-12-09, where songs the account kept queued by hand
+    /// from an earlier session came ahead of the playlist Sonora started, and checks that Sonora's
+    /// queue keeps its own songs and Soloist is told to drop the leftovers.
+    #[test]
+    fn leftover_account_queue_is_no_edit() {
+        let (events, mut received) = unbounded_channel();
+        let mut desk = Desk::new(events, Arc::new(ReplayBridge), 50);
+        desk.ready = true;
+        load(&mut desk, "current", &["next", "after"]);
+        let serial = desk.launches.pop().expect("a connect start").serial;
+        desk.launched(serial, Ok(()));
+        report(&mut desk, "current", "spotify:internal:queue");
+        desk.message(r#"{"type":"playback_changed","status":"playing"}"#);
+        desk.message(r#"{"type":"position_sync","position":{"position_ms":3000,"speed":1}}"#);
+        let leftovers = [("old", "queue"), ("next", "queue")];
+        let full = [
+            leftovers.as_slice(),
+            &[("next", "context"), ("after", "context")],
+        ]
+        .concat();
+        for list in [leftovers.as_slice(), &leftovers, &full, &full] {
+            queue(&mut desk, list);
+        }
+        if let Some((_, since)) = &mut desk.suspect {
+            *since -= EDIT_SETTLE;
+        }
+        desk.tick();
+        queue(&mut desk, &full);
+        let adopted = std::iter::from_fn(|| received.try_recv().ok())
+            .any(|event| matches!(event, PlaybackEvent::Commanded(Command::SetQueue { .. })));
+        assert!(!adopted, "the leftovers were taken for another app's edit");
+        let requeue = desk.requeues.last().expect("a reorder");
+        let next: Vec<(&str, bool)> = requeue
+            .next
+            .iter()
+            .map(|entry| (entry.uri.as_str(), entry.by_hand))
+            .collect();
+        assert_eq!(
+            next,
+            [
+                ("spotify:track:next", false),
+                ("spotify:track:after", false)
+            ]
+        );
     }
 }
