@@ -53,6 +53,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Playing something new through Soloist no longer brings back songs left in your Spotify queue from before.
 - Album grids no longer jitter while a sidebar opens or closes.
 - Navidrome playlists show under Add to playlist whatever capitals your username uses.
 - Covers no longer show a light line along their edges while they move or resize.
