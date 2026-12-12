@@ -1016,15 +1016,15 @@ impl LibraryView {
         let tile = Card::tile_height(card, window, cx);
         let heading = head_height(window, cx);
         let has_header = self.section == Section::Playlists;
-        let deck_offset = match (
+        let (prev_lead, prev_anchor) = deck_offsets(
             has_header,
-            scroll.bounds_for_item(0),
-            scroll.bounds_for_item(1),
-        ) {
-            (true, Some(first), Some(deck)) => deck.origin.y - first.origin.y + inset,
-            _ => deck_lead(&self.card_rows, inset, window),
-        };
-        let depth = (scrolled(&scroll) - deck_offset).max(Pixels::ZERO);
+            scroll.bounds_for_item(0).map(|b| b.origin.y),
+            scroll.bounds_for_item(1).map(|b| b.origin.y),
+            &self.card_rows,
+            inset,
+            head_lead(window),
+        );
+        let depth = (scrolled(&scroll) - prev_anchor).max(Pixels::ZERO);
 
         // Any change in a row's height counts, since a slow resize grows every row above the
         // top by less than a pixel per frame and the deck would drift by their sum.
@@ -1060,13 +1060,12 @@ impl LibraryView {
         }
         self.card_tile = tile;
         self.card_heading = heading;
-        let lead = match has_header {
-            true => inset,
-            false => deck_lead(&self.card_rows, inset, window),
-        };
-        let anchor_offset = match has_header {
-            true => deck_offset,
-            false => lead,
+        let (lead, anchor_offset) = match has_header {
+            true => (prev_lead, prev_anchor),
+            false => {
+                let lead = deck_lead(&self.card_rows, inset, window);
+                (lead, lead)
+            }
         };
 
         let heights = deck_heights(&self.card_rows, tile, heading);
@@ -1614,14 +1613,43 @@ fn head_lead(window: &Window) -> Pixels {
     snapped(window.rem_size() * 0.5, window)
 }
 
+fn deck_lead_for(rows: &[DeckRow], inset: Pixels, head_lead: Pixels) -> Pixels {
+    match rows.first() {
+        Some(DeckRow::Heading(_)) => (inset - head_lead).max(Pixels::ZERO),
+        _ => inset,
+    }
+}
+
 /// The room above the first row of a deck. A letter heading brings room of its own above its
 /// title, so a deck that opens on one starts that much higher and the title lines up with the
 /// cards' side inset. Pass the rows the deck draws this frame, or it stays shifted until the
 /// next redraw.
 fn deck_lead(rows: &[DeckRow], inset: Pixels, window: &Window) -> Pixels {
-    match rows.first() {
-        Some(DeckRow::Heading(_)) => (inset - head_lead(window)).max(Pixels::ZERO),
-        _ => inset,
+    deck_lead_for(rows, inset, head_lead(window))
+}
+
+/// Computes `(page_lead, deck_anchor_offset)` for grid cards, accounting for the playlists hero
+/// header above the deck when present.
+fn deck_offsets(
+    has_header: bool,
+    first_top: Option<Pixels>,
+    deck_top: Option<Pixels>,
+    rows: &[DeckRow],
+    inset: Pixels,
+    head_lead: Pixels,
+) -> (Pixels, Pixels) {
+    match has_header {
+        true => {
+            let anchor_offset = match (first_top, deck_top) {
+                (Some(first), Some(deck)) => (deck - first + inset).max(inset),
+                _ => inset,
+            };
+            (inset, anchor_offset)
+        }
+        false => {
+            let lead = deck_lead_for(rows, inset, head_lead);
+            (lead, lead)
+        }
     }
 }
 
@@ -1689,5 +1717,31 @@ mod tests {
 
         assert_eq!(anchor, DeckKey::Heading(0));
         assert_eq!(deck_row(&rows, anchor), Some(0));
+    }
+
+    #[test]
+    fn deck_offsets_account_for_playlists_header_and_fallback() {
+        let rows = vec![DeckRow::Heading(0), DeckRow::Cards(vec![(0, 10)])];
+        let inset = px(16.);
+        let lead_room = px(8.);
+
+        // Without header, first heading reduces top inset so the heading lines up with cards.
+        assert_eq!(
+            deck_offsets(false, None, None, &rows, inset, lead_room),
+            (px(8.), px(8.))
+        );
+
+        // With header and measured bounds (header 152px tall above deck), anchor offset includes
+        // the header height plus page inset while page lead stays at inset.
+        assert_eq!(
+            deck_offsets(true, Some(px(16.)), Some(px(168.)), &rows, inset, lead_room),
+            (px(16.), px(168.))
+        );
+
+        // First frame / missing bounds still falls back safely to inset.
+        assert_eq!(
+            deck_offsets(true, Some(px(16.)), None, &rows, inset, lead_room),
+            (px(16.), px(16.))
+        );
     }
 }
