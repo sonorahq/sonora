@@ -1,0 +1,217 @@
+use std::collections::HashMap;
+use std::time::Duration;
+
+use gpui::{App, Context, Entity, Task};
+use music::EpisodeProgress;
+use music::features::ResumePoints as ResumeSource;
+
+use crate::{Io, Playback, PlaybackState, Session, SessionEvent, Shelf, join};
+
+/// How far into an episode playback must be before its point is worth keeping, and how close
+/// to the start it must stand for a kept point to move it there.
+const LEAD: Duration = Duration::from_secs(5);
+/// How near its end an episode counts as heard, so it starts over rather than resuming there.
+const TAIL: Duration = Duration::from_secs(30);
+/// How many playback updates a starting episode waits for a position left by the track before.
+const SETTLE: usize = 20;
+
+/// How far the listener got through each podcast episode: the points the provider keeps, read
+/// once per sign-in, and the progress made here since. An episode that starts from its
+/// beginning moves to its kept point.
+pub struct Resumes {
+    playback: Entity<Playback>,
+    session: Entity<Session>,
+    points: HashMap<String, EpisodeProgress>,
+    loading: Option<Task<()>>,
+    asked: bool,
+    /// Whether the provider's points have arrived, or failed to.
+    loaded: bool,
+    /// The episode already moved to its kept point, so it is moved once.
+    resumed: Option<String>,
+    /// How many updates the playing episode has waited for its position to settle.
+    waits: usize,
+    /// The episode seen playing from its beginning before its point was decided, with the
+    /// playback's seek count then, so a slow answer from the provider still moves it unless the
+    /// listener moved it themselves meanwhile.
+    top: Option<(String, u64)>,
+}
+
+impl Resumes {
+    pub fn new(
+        playback: Entity<Playback>,
+        session: Entity<Session>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&playback, |this, _, cx| this.follow(cx))
+            .detach();
+        // plain position reports notify only the ticks, so listening goes on being kept
+        let ticks = playback.read(cx).ticks().clone();
+        cx.observe(&ticks, |this, _, cx| this.follow(cx)).detach();
+        cx.subscribe(&session, |this, _, event, cx| {
+            if matches!(event, SessionEvent::SignedOut | SessionEvent::SignedIn) {
+                this.points.clear();
+                this.loading = None;
+                this.asked = false;
+                this.loaded = false;
+                this.resumed = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        Self {
+            playback,
+            session,
+            points: HashMap::new(),
+            loading: None,
+            asked: false,
+            loaded: false,
+            resumed: None,
+            waits: 0,
+            top: None,
+        }
+    }
+
+    /// How far the listener got through the episode `id`, the playing one counted live.
+    pub fn progress(&self, id: &str, cx: &App) -> Option<EpisodeProgress> {
+        let playback = self.playback.read(cx);
+        let playing = playback
+            .track()
+            .and_then(|track| track.provider_id())
+            .is_some_and(|playing| playing == id);
+        match playing {
+            true => Some(EpisodeProgress::At(playback.live_position())),
+            false => self.points.get(id).copied(),
+        }
+    }
+
+    /// Reads the provider's points the first time something shows them.
+    pub fn want(&mut self, cx: &mut Context<Self>) {
+        if self.asked {
+            return;
+        }
+        let Some(source) = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .get::<dyn ResumeSource>()
+        else {
+            return;
+        };
+        self.asked = true;
+        let io = Io::global(cx);
+        self.loading = Some(cx.spawn(async move |this, cx| {
+            let found = join(io.spawn(async move { source.resume_points().await })).await;
+            this.update(cx, |this, cx| {
+                match found {
+                    // what was heard here since stays, as it is newer than the provider's copy
+                    Ok(found) => {
+                        for (id, progress) in found {
+                            this.points.entry(id).or_insert(progress);
+                        }
+                    }
+                    Err(error) => log::warn!("resumes: {error:#}"),
+                }
+                this.loaded = true;
+                this.follow(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Keeps the playing episode's point, and moves an episode that starts from its beginning
+    /// to the point kept for it. Another track playing forgets which episode was moved, so the
+    /// same one moves again when it comes back.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let playback = self.playback.read(cx);
+        let Some(track) = playback.track().filter(|track| track.is_episode()) else {
+            self.resumed = None;
+            self.waits = 0;
+            self.top = None;
+            return;
+        };
+        let Some(id) = track.provider_id().map(str::to_owned) else {
+            self.resumed = None;
+            return;
+        };
+        let at = playback.live_position();
+        let total = track.duration;
+        let playing = *playback.state() == PlaybackState::Playing;
+        let seeks = playback.seeks();
+        if self.resumed.as_deref() != Some(id.as_str()) {
+            // another episode came up, so the one moved before is decided afresh when it returns
+            self.resumed = None;
+            if playing && at < LEAD && self.top.as_ref().is_none_or(|(top, _)| *top != id) {
+                self.top = Some((id.clone(), seeks));
+            }
+            if !self.asked {
+                self.want(cx);
+            }
+            if self.asked && !self.loaded {
+                return;
+            }
+            // a seek sent while the episode loads is dropped when it starts, and the position
+            // until then is the track before's, so this waits until it plays
+            if !playing {
+                return;
+            }
+            let kept = match self.points.get(&id).copied() {
+                Some(EpisodeProgress::At(kept))
+                    if kept > LEAD && (total.is_zero() || kept + TAIL < total) =>
+                {
+                    Some(kept)
+                }
+                _ => None,
+            };
+            let top = self
+                .top
+                .as_ref()
+                .is_some_and(|(top, at)| *top == id && *at == seeks);
+            // a seek the listener made since this episode started from the top is their choice
+            let sought = self
+                .top
+                .as_ref()
+                .is_some_and(|(top, at)| *top == id && *at != seeks);
+            match kept {
+                // the player already went back there itself
+                Some(kept) if at.abs_diff(kept) <= LEAD => self.resumed = Some(id.clone()),
+                // started from the top, so it moves to where it was left
+                Some(kept) if top || (at < LEAD && !sought) => {
+                    log::debug!("resumes: moving {id} to {kept:?}");
+                    self.resumed = Some(id);
+                    self.waits = 0;
+                    self.top = None;
+                    // only the engine here, and not as the listener's seek: another device that
+                    // took playback meanwhile plays a track of its own
+                    self.playback.update(cx, |playback, cx| {
+                        if playback.steered(cx).is_none() {
+                            playback.locally(cx, |playback, cx| playback.seek(kept, cx));
+                        }
+                    });
+                    return;
+                }
+                // the position may still belong to the track before, so this waits a few
+                // updates for it to settle, and then takes it as where the listener chose
+                Some(_) if self.waits < SETTLE => {
+                    self.waits += 1;
+                    return;
+                }
+                Some(_) => self.resumed = Some(id.clone()),
+                None => self.resumed = Some(id.clone()),
+            }
+            self.waits = 0;
+            self.top = None;
+        }
+        if at < LEAD {
+            return;
+        }
+        let heard = !total.is_zero() && at + TAIL >= total;
+        self.points.insert(
+            id,
+            match heard {
+                true => EpisodeProgress::Finished,
+                false => EpisodeProgress::At(at),
+            },
+        );
+    }
+}

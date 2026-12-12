@@ -4,8 +4,9 @@ use gpui::{Pixels, Window, deferred, div};
 use input::{
     CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenAlbums, OpenArtists,
     OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch, OpenSettings,
-    OpenSongs, Refresh, ShowMembers, Throttle as _, ToggleComments, ToggleFullscreen, ToggleLyrics,
-    TogglePowerbar, ToggleQueue, ToggleWindowFullscreen, ZoomWindow,
+    OpenSongs, Refresh, ShowMembers, Throttle as _, ToggleChapters, ToggleComments,
+    ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleWindowFullscreen,
+    ZoomWindow,
 };
 use music::TrackId;
 use music::features::Playcounts;
@@ -1824,6 +1825,11 @@ impl Render for Root {
             .on_action(
                 cx.listener(|this, _: &ToggleComments, _, cx| {
                     this.show_side(SideTab::Comments, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleChapters, _, cx| {
+                    this.show_side(SideTab::Chapters, cx)
                 }),
             )
             // The ambient background sits behind everything, title bar included.

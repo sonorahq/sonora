@@ -105,6 +105,18 @@ impl Page {
         self
     }
 
+    /// Places `element`, which draws the rows of `state` itself, where a table would stand, so
+    /// the keys that walk and page the rows and the viewport they measure reach the table.
+    pub(crate) fn listing<S: TableSource>(
+        mut self,
+        state: &Entity<TableState<S>>,
+        element: impl IntoElement,
+    ) -> Self {
+        self.table = Some((self.parts.len(), state.boxed()));
+        self.parts.push(Part::Element(element.into_any_element()));
+        self
+    }
+
     /// Whether a table that fills the page stands framed. It does once the content area
     /// outgrows `metrics.page` and the page stands centred.
     pub(crate) fn framed(window: &Window, cx: &App) -> bool {

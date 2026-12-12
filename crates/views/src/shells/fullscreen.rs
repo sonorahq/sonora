@@ -218,6 +218,9 @@ impl FullscreenView {
         let sponsorblock = Sonora::global(cx).sponsorblock.clone();
         cx.observe(&sponsorblock, |this, _, cx| this.redraw(cx))
             .detach();
+        let chapters = Sonora::global(cx).chapters.clone();
+        cx.observe(&chapters, |this, _, cx| this.redraw(cx))
+            .detach();
         // the seek bar and the lyrics follow the position as it moves
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| this.redraw(cx)).detach();
@@ -1130,7 +1133,14 @@ impl FullscreenView {
             .over_seek
             .or(self.pending)
             .filter(|_| !streaming)
-            .map(|at| (at, clock(total.mul_f32(at))));
+            .map(|at| {
+                let at_time = total.mul_f32(at);
+                let text = match Sonora::global(cx).chapters.read(cx).title_at(at_time) {
+                    Some(title) => SharedString::from(format!("{} · {title}", clock(at_time))),
+                    None => clock(at_time),
+                };
+                (at, text)
+            });
 
         let label = move |id: &'static str, value: SharedString, align_end: bool| {
             Label::new(value)
@@ -1162,6 +1172,10 @@ impl FullscreenView {
                         .ranges(
                             Sonora::global(cx).sponsorblock.read(cx).ranges(cx),
                             theme.foreground.opacity(0.4),
+                        )
+                        .marks(
+                            Sonora::global(cx).chapters.read(cx).marks(total),
+                            theme.background,
                         )
                         .enabled(seekable)
                         .when_some(bubble, |this, (at, text)| this.bubble(at, text))

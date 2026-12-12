@@ -4,8 +4,8 @@
 
 use gpui::{App, Window};
 use input::{
-    OpenSearch, ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
-    ToggleQueue,
+    OpenSearch, ShowMembers, ToggleChapters, ToggleComments, ToggleFullscreen, ToggleLyrics,
+    TogglePowerbar, ToggleQueue,
 };
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
 use state::{Item, SideTab, Sonora};
@@ -75,6 +75,7 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Settings => &Settings,
         Item::Songs => &Library(LibraryTab::Songs),
         Item::Albums => &Library(LibraryTab::Albums),
+        Item::Podcasts => &Library(LibraryTab::Podcasts),
         Item::Artists => &Library(LibraryTab::Artists),
         Item::Playlists => &Library(LibraryTab::Playlists),
         Item::Radio => &Radio,
@@ -87,6 +88,7 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Queue => &Side(SideTab::Queue),
         Item::Members => &Side(SideTab::Members),
         Item::Comments => &Side(SideTab::Comments),
+        Item::Chapters => &Side(SideTab::Chapters),
         Item::Sessions => &Sessions,
         Item::QuickSearch => &QuickSearch,
         Item::Separator => &Separator,
@@ -217,6 +219,7 @@ impl Tool for Library {
         match self.0 {
             LibraryTab::Songs => NavEntry::Songs.key(),
             LibraryTab::Albums => NavEntry::Albums.key(),
+            LibraryTab::Podcasts => NavEntry::Podcasts.key(),
             LibraryTab::Artists => NavEntry::Artists.key(),
             LibraryTab::Playlists => NavEntry::Playlists.key(),
         }
@@ -356,6 +359,7 @@ impl Tool for Side {
             SideTab::Queue => "queue-title",
             SideTab::Members => "members-title",
             SideTab::Comments => "comments-title",
+            SideTab::Chapters => "chapters-title",
         }
     }
 
@@ -365,6 +369,7 @@ impl Tool for Side {
             SideTab::Queue => "icons/list-music.svg",
             SideTab::Members => "icons/users-round-collaboration.svg",
             SideTab::Comments => "icons/message-circle.svg",
+            SideTab::Chapters => "icons/list.svg",
         }
     }
 
@@ -376,6 +381,15 @@ impl Tool for Side {
             && match self.0 {
                 SideTab::Lyrics => sonora.settings.read(cx).lyrics_enabled(),
                 SideTab::Comments => sonora.comments.read(cx).available(cx),
+                // a video its publisher split shows them too, though it is not an episode
+                SideTab::Chapters => {
+                    !sonora.chapters.read(cx).chapters().is_empty()
+                        || sonora
+                            .playback
+                            .read(cx)
+                            .shown_track(cx)
+                            .is_some_and(|track| track.is_episode())
+                }
                 SideTab::Queue | SideTab::Members => true,
             }
     }
@@ -391,6 +405,7 @@ impl Tool for Side {
             SideTab::Queue => window.dispatch_action(Box::new(ToggleQueue), cx),
             SideTab::Members => window.dispatch_action(Box::new(ShowMembers), cx),
             SideTab::Comments => window.dispatch_action(Box::new(ToggleComments), cx),
+            SideTab::Chapters => window.dispatch_action(Box::new(ToggleChapters), cx),
         }
     }
 }

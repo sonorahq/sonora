@@ -449,16 +449,20 @@ impl Addition {
         matches!(self, Self::Tracks(ids) if ids.is_empty())
     }
 
-    /// The track ids to add, reading an album's tracks from `client` first.
+    /// The track ids to add, reading an album's tracks from `client` first. A podcast is
+    /// refused before anything is written, since its episodes go to no playlist, wherever the
+    /// addition came from.
     async fn resolve(self, client: &Arc<dyn MusicApi>) -> anyhow::Result<Vec<TrackId>> {
         match self {
             Self::Tracks(ids) => Ok(ids),
-            Self::Album(id) => Ok(client
-                .album_tracks(id.as_str())
-                .await?
-                .into_iter()
-                .filter_map(|track| track.id)
-                .collect()),
+            Self::Album(id) => {
+                let tracks = client.album_tracks(id.as_str()).await?;
+                anyhow::ensure!(
+                    !tracks.iter().any(Track::is_episode),
+                    "a podcast's episodes go to no playlist"
+                );
+                Ok(tracks.into_iter().filter_map(|track| track.id).collect())
+            }
         }
     }
 }
@@ -779,7 +783,8 @@ fn empty(state: &mut LibraryState, part: LibraryPart) {
 }
 
 /// Marks one part as fully arrived. Once every part has, a shelf whose fatal parts all failed
-/// is failed as a whole.
+/// is failed as a whole. A part that failed only after some of its rows arrived still holds
+/// those rows, so it does not count as failed here.
 fn settle(
     state: &mut LibraryState,
     awaited: &mut Vec<LibraryPart>,
@@ -794,8 +799,15 @@ fn settle(
         let LibraryState::Ready(ready) = state else {
             return;
         };
+        let holds = |part: &LibraryPart| match part {
+            LibraryPart::Tracks => !ready.tracks.is_empty(),
+            LibraryPart::Playlists => !ready.playlists.is_empty(),
+            LibraryPart::Albums => !ready.albums.is_empty(),
+            LibraryPart::Artists => !ready.artists.is_empty(),
+        };
         let reasons: Vec<&str> = fatal
             .iter()
+            .filter(|part| !holds(part))
             .filter_map(|part| ready.problems.iter().find(|problem| problem.part == *part))
             .map(|problem| problem.reason.as_str())
             .collect();
@@ -986,7 +998,10 @@ impl Library {
                 match result {
                     Some(Ok(())) if saved => S::admit(this, item, cx),
                     // a refresh while the toast held the removal back can have listed it again
-                    Some(Ok(())) => S::hold(this, item, false),
+                    Some(Ok(())) => {
+                        S::hold(this, item.clone(), false);
+                        S::dismissed(this, item, cx);
+                    }
                     None => {
                         if let Some(previous) = previous {
                             S::hold(this, previous, true);
@@ -1232,6 +1247,9 @@ trait Savable: Clone + Send + Sized + 'static {
     /// What else the shelf does once the provider has agreed to the favorite. Nothing for
     /// most kinds.
     fn admit(_library: &mut Library, _item: Self, _cx: &mut Context<Library>) {}
+    /// What else the shelf does once the provider has agreed to take the favorite away.
+    /// Nothing for most kinds.
+    fn dismissed(_library: &mut Library, _item: Self, _cx: &mut Context<Library>) {}
     /// Tells the rest of the app that the provider confirmed the change. Nothing for most kinds.
     fn confirmed(&self, _saved: bool, _cx: &mut Context<Library>) {}
     /// Settles what the shelf kept while the request for `id` was out, once it is answered.
@@ -1378,6 +1396,18 @@ impl Savable for Album {
             return;
         }
         ready.albums.insert(0, album);
+    }
+
+    /// Takes an unfollowed show off the Podcasts page too, since following a show is the one
+    /// mark both its heart and its place in the library stand for.
+    fn dismissed(library: &mut Library, album: Self, cx: &mut Context<Library>) {
+        let shelf = Shelf::of(&album.id);
+        if !album.is_show() || !library.session.read(cx).shape_of(shelf).editable() {
+            return;
+        }
+        if let Some(ready) = library.held_mut(shelf).ready_mut() {
+            ready.albums.retain(|known| known.id != album.id);
+        }
     }
 
     async fn ask(client: Arc<dyn MusicApi>, id: ItemId, saved: bool) -> anyhow::Result<()> {
@@ -2823,6 +2853,10 @@ impl Library {
         let gone = Gone::LibraryAlbum(album.clone());
         album.stamp_added();
         self.set_in_library(MediaKind::Album, present, gone, cx, move |this, shelf| {
+            // a show in the library is a followed show, so its heart follows it in
+            if present && album.is_show() {
+                this.set_album_saved(album.clone(), true);
+            }
             if let Some(ready) = this.held_mut(shelf).ready_mut() {
                 ready.albums.retain(|known| known.id != album.id);
                 if present {
@@ -5667,6 +5701,30 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    #[test]
+    fn albums_that_arrived_before_a_failure_keep_the_shelf() {
+        let fatal = [
+            LibraryPart::Tracks,
+            LibraryPart::Playlists,
+            LibraryPart::Albums,
+        ];
+        let mut state = LibraryState::Ready(Ready::default());
+        let mut awaited = fatal.to_vec();
+        fn failed<T>() -> anyhow::Result<Vec<T>> {
+            Err(anyhow::anyhow!("offline"))
+        }
+        extend(&mut state, Landed::Albums(Ok(vec![Album::default()])));
+        place(&mut state, &mut awaited, Landed::Albums(failed()), &fatal);
+        place(&mut state, &mut awaited, Landed::Tracks(failed()), &fatal);
+        place(
+            &mut state,
+            &mut awaited,
+            Landed::Playlists(failed()),
+            &fatal,
+        );
+        assert!(matches!(state, LibraryState::Ready(ref ready) if ready.albums.len() == 1));
+    }
 
     #[tokio::test]
     async fn local_add_uses_the_snapshot_after_the_write() {

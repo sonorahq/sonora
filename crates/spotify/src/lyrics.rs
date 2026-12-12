@@ -10,8 +10,11 @@ use super::{auth, search};
 use lyrics::{catalog, lrc};
 use music::{Lyrics, LyricsHit, LyricsLine, LyricsProvider, LyricsQuery, LyricsWord, Voice};
 use spotifyapis::proto::color_lyrics::{Line, Sheet, SyncData, SyncType};
+use spotifyapis::proto::transcripts::Transcript;
 
 const SOURCE: &str = "Spotify";
+/// How long the last word of a transcript lasts, with no sentence after it to end it.
+const WORD_TAIL_MS: i64 = 500;
 
 /// A lyrics-only connection, independent of the selected playback provider.
 pub struct SpotifyLyrics {
@@ -38,6 +41,10 @@ impl LyricsProvider for SpotifyLyrics {
         SOURCE
     }
 
+    fn reads_episodes(&self) -> bool {
+        true
+    }
+
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>> {
         let Some(session) = self.account.session().await? else {
             return Ok(Vec::new());
@@ -49,6 +56,10 @@ impl LyricsProvider for SpotifyLyrics {
                 .map(|sheet| catalog::hit(SOURCE, query, sheet))
                 .into_iter()
                 .collect());
+        }
+        // an episode is read only by its own id, never matched to a song of the same name
+        if query.episode {
+            return Ok(Vec::new());
         }
         let tracks =
             search::lyric_tracks(&session, &format!("{} {}", query.title, query.artist)).await?;
@@ -84,6 +95,19 @@ impl LyricsProvider for SpotifyLyrics {
 }
 
 pub async fn lyrics(session: &Session, track_id: &str) -> Result<Option<Lyrics>> {
+    // Spotify keeps no lyrics for an episode and answers 400 for one, but it keeps the
+    // read-along transcript, which reads as word-synced lyrics
+    if crate::podcasts::is_episode(track_id) {
+        let id = track_id
+            .strip_prefix(spotifyapis::id::EPISODE_PREFIX)
+            .context("cannot read the episode id")?;
+        let transcript = session
+            .api()
+            .episode_transcript(id)
+            .await
+            .context("cannot fetch the Spotify transcript")?;
+        return Ok(transcript.and_then(read_along));
+    }
     let answer = session
         .api()
         .lyrics(track_id)
@@ -91,6 +115,61 @@ pub async fn lyrics(session: &Session, track_id: &str) -> Result<Option<Lyrics>>
         .map_err(auth::sign_in_error)
         .context("cannot fetch Spotify lyrics")?;
     Ok(answer.and_then(|answer| answer.lyrics).and_then(sheet))
+}
+
+/// A transcript as synced lyrics: a line per sentence, each word timed from its own start to
+/// the next one, and the last to the next sentence.
+fn read_along(transcript: Transcript) -> Option<Lyrics> {
+    let sentences: Vec<_> = transcript
+        .section
+        .into_iter()
+        // a section without a start has no place in time, so it is left out
+        .filter_map(|section| Some((section.start_ms?, section.text?.sentence?)))
+        .filter(|(_, sentence)| !sentence.text.trim().is_empty())
+        .collect();
+    let mut lines = Vec::with_capacity(sentences.len());
+    for (index, (start, sentence)) in sentences.iter().enumerate() {
+        let next = sentences.get(index + 1).map(|(start, _)| *start);
+        let Some(start) = stamp(*start) else {
+            continue;
+        };
+        let end = next.and_then(stamp).filter(|end| *end > start);
+        // a word missing its start or length leaves the whole line without word timing, so no
+        // neighbour takes its time
+        let words: Option<Vec<(i64, u32)>> = sentence
+            .highlight
+            .iter()
+            .map(|word| Some((word.start_ms?, word.num_chars?)))
+            .collect();
+        let words = words.unwrap_or_default();
+        let data: Vec<SyncData> = words
+            .iter()
+            .enumerate()
+            .map(|(at, &(begins, chars))| SyncData {
+                start_time_ms: begins,
+                end_time_ms: words
+                    .get(at + 1)
+                    .map(|after| after.0)
+                    .or(next)
+                    .unwrap_or(begins + WORD_TAIL_MS)
+                    .max(begins + 1),
+                num_chars: chars.into(),
+            })
+            .collect();
+        lines.push(LyricsLine {
+            start,
+            end,
+            text: sentence.text.trim().to_owned(),
+            romanized: None,
+            words: segments(&sentence.text, &data),
+            secondary: Vec::new(),
+            voice: Voice::Lead,
+        });
+    }
+    lrc::normalize(&mut lines);
+    (!lines.is_empty()).then(|| Lyrics::Synced {
+        lines: lines.into(),
+    })
 }
 
 fn sheet(sheet: Sheet) -> Option<Lyrics> {

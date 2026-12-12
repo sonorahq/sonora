@@ -7,8 +7,8 @@ use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, SharedString, TextAlign};
 use i18n::t;
-use music::Album;
 use music::ItemId;
+use music::{Album, ReleaseType};
 use state::{
     Collection, Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora,
 };
@@ -125,7 +125,23 @@ pub(super) const COLUMNS: &[ColumnSpec<AlbumField>] = &[
     RANDOM,
 ];
 
+/// Which albums of the library a page lists: the music or the podcasts, which share one saved
+/// list and tell apart by release type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Albums,
+    Podcasts,
+}
+
+impl Kind {
+    /// Whether the page lists `album`.
+    fn keeps(self, album: &Album) -> bool {
+        (album.release_type == ReleaseType::Podcast) == (self == Self::Podcasts)
+    }
+}
+
 pub(super) struct AlbumSource {
+    kind: Kind,
     library: Entity<Library>,
     playback: Entity<Playback>,
     /// The state of the row menu's Add to playlist submenu.
@@ -153,11 +169,13 @@ struct Spread {
 
 impl AlbumSource {
     pub(super) fn shelved(
+        kind: Kind,
         library: Entity<Library>,
         playback: Entity<Playback>,
         menu: ItemMenu,
     ) -> Self {
         Self {
+            kind,
             library,
             playback,
             menu,
@@ -208,10 +226,11 @@ impl AlbumSource {
             return read(spread);
         }
 
+        let kept = || albums.iter().filter(|album| self.kind.keeps(album));
         let spread = Spread {
             stamp,
-            years: stops(albums.iter().map(|album| album.year as f32)),
-            counts: stops(albums.iter().map(|album| album.track_count as f32)),
+            years: stops(kept().map(|album| album.year as f32)),
+            counts: stops(kept().map(|album| album.track_count as f32)),
         };
         let value = read(&spread);
         *self.spread.borrow_mut() = Some(spread);
@@ -378,6 +397,13 @@ impl TableSource for AlbumSource {
             }
             _ => false,
         }
+    }
+
+    /// The albums page leaves out the podcasts, and the podcasts page lists only them.
+    fn listed(&self, row: usize, cx: &App) -> bool {
+        self.albums(cx)
+            .get(row)
+            .is_some_and(|album| self.kind.keeps(album))
     }
 
     fn filtered(&self, _cx: &App) -> bool {

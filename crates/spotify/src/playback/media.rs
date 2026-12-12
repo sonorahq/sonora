@@ -663,8 +663,13 @@ async fn head_file(file_id: &str) -> Option<Bytes> {
 
 /// Resolves the track and its playable file for playback or saving.
 async fn resolve_media(session: &Session, id: &str, quality: Quality) -> Result<ResolvedMedia> {
-    let requested = format!("spotify:track:{id}");
-    let (track, wire) = metadata(session, &[requested])
+    let requested = spotifyapis::id::track_uri(id);
+    // an episode decodes as a track, since the fields playback reads share their numbers
+    let kind = match crate::podcasts::is_episode(id) {
+        true => ExtensionKind::EpisodeV4,
+        false => ExtensionKind::TrackV4,
+    };
+    let (track, wire) = metadata(session, &[requested], kind)
         .await?
         .into_iter()
         .next()
@@ -678,7 +683,7 @@ async fn resolve_media(session: &Session, id: &str, quality: Quality) -> Result<
                 .filter_map(|track| spotifyapis::id::base62(track.gid()))
                 .map(|id| format!("spotify:track:{id}"))
                 .collect();
-            metadata(session, &alternatives)
+            metadata(session, &alternatives, ExtensionKind::TrackV4)
                 .await?
                 .into_iter()
                 .find_map(|(track, wire)| {
@@ -735,8 +740,8 @@ async fn open_file(session: &Session, file_id: &str) -> Result<(Resuming, Addres
 async fn metadata(
     session: &Session,
     uris: &[String],
+    kind: ExtensionKind,
 ) -> Result<Vec<(TrackMessage, MetadataPayload)>> {
-    let kind = ExtensionKind::TrackV4;
     let requests: Vec<_> = uris
         .iter()
         .map(|uri| (uri.as_str(), std::slice::from_ref(&kind)))

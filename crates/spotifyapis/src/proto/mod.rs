@@ -15,14 +15,17 @@ pub mod color_lyrics;
 pub mod connect_state;
 pub mod event_sender;
 pub mod extended_metadata;
+pub mod herodotus;
 pub mod list_read_service;
 pub(crate) mod login5;
 pub mod playlist_v2;
+pub mod podcast_charts;
 pub mod searchview;
 pub mod sequence_proxy;
 pub mod social_connect;
 mod storage_resolve;
 pub mod track_credits;
+pub mod transcripts;
 pub mod user_profile_view;
 
 const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC

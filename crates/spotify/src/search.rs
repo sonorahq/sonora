@@ -92,6 +92,11 @@ pub(super) async fn albums(session: &Session, term: &str) -> Result<Vec<Album>> 
     hits(session, term, SearchKind::Album, album).await
 }
 
+/// Searches podcasts, listed as releases of the podcast type.
+pub(super) async fn shows(session: &Session, term: &str) -> Result<Vec<Album>> {
+    hits(session, term, SearchKind::Show, show).await
+}
+
 pub(super) async fn artists(session: &Session, term: &str) -> Result<Vec<SavedArtist>> {
     hits(session, term, SearchKind::Artist, |hit| {
         Some(SavedArtist {
@@ -153,6 +158,25 @@ fn album(hit: Entity) -> Option<Album> {
         release_type,
         year: album.release_year,
         release_date,
+        ..Default::default()
+    })
+}
+
+/// A show hit as a podcast release, by its URI as the provider keeps a show's id.
+fn show(hit: Entity) -> Option<Album> {
+    if !crate::podcasts::is_show(&hit.uri) {
+        return None;
+    }
+    let cover = wire::playlist_image(&hit.image_uri);
+    let cover_large = cover
+        .as_deref()
+        .and_then(|cover| wire::cover_at(cover, CoverSize::Large));
+    Some(Album {
+        id: ItemId::provider(&hit.uri),
+        name: hit.name,
+        cover,
+        cover_large,
+        release_type: ReleaseType::Podcast,
         ..Default::default()
     })
 }

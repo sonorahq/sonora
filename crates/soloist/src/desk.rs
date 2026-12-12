@@ -52,6 +52,7 @@ const EDIT_SETTLE: Duration = Duration::from_secs(1);
 const START_PATIENCE: Duration = Duration::from_secs(8);
 
 const TRACK_PREFIX: &str = "spotify:track:";
+const EPISODE_PREFIX: &str = "spotify:episode:";
 
 /// What Soloist needs from the Spotify provider, which owns the account's Connect session.
 pub trait Bridge: Send + Sync {
@@ -634,7 +635,7 @@ impl Desk {
         within: Option<Collection>,
         lineup: Vec<QueuedTrack>,
     ) {
-        let Some(uri) = id.provider().map(|id| format!("{TRACK_PREFIX}{id}")) else {
+        let Some(uri) = id.provider().map(uri_of) else {
             return self.emit(PlaybackEvent::Unavailable {
                 id: Some(id),
                 timed_out: false,
@@ -1163,8 +1164,8 @@ impl Desk {
     /// from, so Sonora's queue takes it over. It plays on meanwhile and is kept once the queue
     /// loads it.
     fn hand(&mut self, heard: Heard) {
-        let Some(track) = heard.uri.strip_prefix(TRACK_PREFIX) else {
-            // an episode or an ad has no place in Sonora's queue
+        let Some(track) = id_of(&heard.uri) else {
+            // an ad has no place in Sonora's queue
             return self.ended();
         };
         log::debug!("soloist: another app started {}", heard.uri);
@@ -1443,12 +1444,7 @@ impl Desk {
         let lined: Vec<(String, bool)> = want
             .lineup
             .iter()
-            .map(|track| {
-                (
-                    format!("{TRACK_PREFIX}{}", track.id),
-                    !loose && track.queued,
-                )
-            })
+            .map(|track| (uri_of(&track.id), !loose && track.queued))
             .collect();
         // a round of a repeating collection adds only its own songs at the end
         let extends = |list: &[(String, bool)]| {
@@ -1476,7 +1472,7 @@ impl Desk {
         let mut held = want.lineup.clone();
         let mut upcoming = Vec::new();
         for entry in next {
-            let Some(id) = entry.uri.strip_prefix(TRACK_PREFIX) else {
+            let Some(id) = id_of(&entry.uri) else {
                 continue;
             };
             let queued = entry.source == "queue";
@@ -1545,7 +1541,7 @@ impl Desk {
     fn loose(&self) -> bool {
         self.context
             .as_deref()
-            .is_none_or(|uri| uri.is_empty() || uri.starts_with(TRACK_PREFIX))
+            .is_none_or(|uri| uri.is_empty() || id_of(uri).is_some())
     }
 
     /// Asks Soloist for its whole queue, unless a read is under way or Soloist plays nothing of
@@ -1606,7 +1602,7 @@ impl Desk {
             .played
             .iter()
             .rev()
-            .filter(|entry| entry.uri.starts_with(TRACK_PREFIX))
+            .filter(|entry| id_of(&entry.uri).is_some())
             .map(|entry| Queued {
                 uri: entry.uri.clone(),
                 uid: Some(entry.uid.clone()),
@@ -1676,7 +1672,7 @@ impl Desk {
             && want
                 .lineup
                 .first()
-                .is_some_and(|next| uri.strip_prefix(TRACK_PREFIX) == Some(next.id.as_str()))
+                .is_some_and(|next| id_of(uri) == Some(next.id.as_str()))
     }
 
     /// Hands the wanted track back as played out, so Sonora's queue picks the next one.
@@ -1720,10 +1716,7 @@ fn uris_of(uris: &[String]) -> Vec<&str> {
 
 /// The uris of the songs Sonora's queue plays after `want`.
 fn lined(want: &Want) -> Vec<String> {
-    want.lineup
-        .iter()
-        .map(|track| format!("{TRACK_PREFIX}{}", track.id))
-        .collect()
+    want.lineup.iter().map(|track| uri_of(&track.id)).collect()
 }
 
 /// Reads the entries of a queue report.
@@ -1748,6 +1741,31 @@ impl Want {
         self.duration
             .is_some_and(|duration| duration.saturating_sub(at) <= slack)
     }
+}
+
+/// Whether a track id names a song or an episode Soloist can be asked to play.
+pub(crate) fn playable(id: &str) -> bool {
+    let id = id.strip_prefix(EPISODE_PREFIX).unwrap_or(id);
+    id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+/// The URI Soloist plays a track id as. The Spotify provider names a song by its base62 id and
+/// an episode by its whole URI.
+fn uri_of(id: &str) -> String {
+    match id.starts_with(EPISODE_PREFIX) {
+        true => id.to_owned(),
+        false => format!("{TRACK_PREFIX}{id}"),
+    }
+}
+
+/// The track id of a song or episode URI, or `None` for anything else Soloist plays, such as
+/// an ad.
+fn id_of(uri: &str) -> Option<&str> {
+    if let Some(id) = uri.strip_prefix(TRACK_PREFIX) {
+        return Some(id).filter(|id| !id.is_empty());
+    }
+    let episode = uri.strip_prefix(EPISODE_PREFIX)?;
+    (!episode.is_empty()).then_some(uri)
 }
 
 #[cfg(test)]

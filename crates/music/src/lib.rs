@@ -46,14 +46,14 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Comment, Contributor, CoverOrigin, CoverSize, Credit, CreditSection, Engagement, Fan, Fans,
-    Featured, Filed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsAttribution, LyricsHit, LyricsLane, LyricsLine, LyricsQuery,
-    LyricsSubmitter, LyricsWord, Meta, Mixed, OutlineEntry, PinOutcome, PinTarget, PinTargetKind,
-    Playlist, PlaylistDetail, PlaylistFolder, Plays, RadioStation, ReleaseType, RomanizedText,
-    SavedArtist, ScanDepth, ScanReport, SectionLink, SkipSegment, StationDraft, Track, TrackKey,
-    TrackMeta, TrackNotes, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice,
-    WritingSystem, share_text,
+    Chapter, Comment, Contributor, CoverOrigin, CoverSize, Credit, CreditSection, Engagement,
+    EpisodeProgress, Fan, Fans, Featured, Filed, Found, Genre, GenreDetail, GenreItem,
+    GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsAttribution, LyricsHit, LyricsLane,
+    LyricsLine, LyricsQuery, LyricsSubmitter, LyricsWord, Meta, Mixed, OutlineEntry, PinOutcome,
+    PinTarget, PinTargetKind, Playlist, PlaylistDetail, PlaylistFolder, Plays, PodcastChart,
+    RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, SectionLink,
+    ShowAbout, SkipSegment, StationDraft, Track, TrackKey, TrackMeta, TrackNotes, TrackTags,
+    UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{
@@ -635,6 +635,12 @@ pub trait MusicApi: Send + Sync {
 pub trait LyricsProvider: Send + Sync {
     fn name(&self) -> &'static str;
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>>;
+
+    /// Whether the source reads a podcast episode's own transcript. Only such a source is
+    /// asked about an episode, since the others would match songs that share its title.
+    fn reads_episodes(&self) -> bool {
+        false
+    }
 }
 
 /// What an engine is started with. `equalizer` is shared rather than copied: the engine keeps
@@ -1330,6 +1336,32 @@ pub fn whole<T: Send + 'static>(items: Vec<T>) -> Pages<T> {
     receiver
 }
 
+/// `pages`, then `last` as one more page, or its failure as where the listing ends. Every total
+/// counts `last`'s rows too. A listing whose tail fails this way keeps the rows its head already
+/// landed, and a library that held a snapshot keeps the whole snapshot, so a provider hands over
+/// rows from a second source, such as followed podcasts, without risking the first.
+pub fn followed_by<T: Send + 'static>(mut pages: Pages<T>, last: Result<Vec<T>>) -> Pages<T> {
+    let extra = last.as_ref().map_or(0, Vec::len);
+    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        while let Some(page) = pages.recv().await {
+            let failed = page.is_err();
+            let page = page.map(|page| Page {
+                total: page.total.map(|total| total + extra),
+                ..page
+            });
+            if sender.send(page).await.is_err() || failed {
+                return;
+            }
+        }
+        sender
+            .send(last.map(|items| Page { total: None, items }))
+            .await
+            .ok();
+    });
+    receiver
+}
+
 /// A cookie sign-in the app runs in its own browser window. `url` opens first and `landing` scopes
 /// URL-based cookie reads. The user is through once the cookies for `domain` carry one of the
 /// `proof` names. The header those cookies make is what `SignInPrompt::Secret` then receives.
@@ -1635,6 +1667,19 @@ fn remaster_note(note: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_failed_tail_keeps_the_pages_before_it() {
+        let mut pages = followed_by(whole(vec![1, 2]), Err(anyhow::anyhow!("no shows")));
+        let head = pages.recv().await.unwrap().unwrap();
+        assert_eq!((head.total, head.items), (Some(2), vec![1, 2]));
+        assert!(pages.recv().await.unwrap().is_err());
+        assert!(pages.recv().await.is_none());
+
+        let mut pages = followed_by(whole(vec![1, 2]), Ok(vec![3]));
+        assert_eq!(pages.recv().await.unwrap().unwrap().total, Some(3));
+        assert_eq!(pages.recv().await.unwrap().unwrap().items, vec![3]);
+    }
 
     #[test]
     fn iso_8601_to_epoch_parses_correctly() {

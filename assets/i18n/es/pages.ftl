@@ -280,3 +280,13 @@ releases-unsupported = Este servicio aún no admite los nuevos lanzamientos.
 releases-guest = Nuevos lanzamientos no está disponible en modo invitado. Como no has iniciado sesión, Sonora no puede saber qué artistas sigues.
 releases-offline = Vuelve a conectarte para terminar de cargar los lanzamientos.
 releases-incomplete = No se pudieron cargar los lanzamientos de algunos artistas.
+
+show-about = Acerca de este pódcast
+show-rating =
+    { $whole },{ $tenth } ★ ({ $count ->
+        [one] { $count } valoración
+       *[other] { $count } valoraciones
+    })
+episodes-title = Episodios
+episode-left = Tiempo restante: { $left }
+episode-heard = Reproducido

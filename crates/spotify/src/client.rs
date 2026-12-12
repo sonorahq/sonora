@@ -6,14 +6,14 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins, PlaylistCovers,
-    PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio,
+    Chapters, CollectionRadio, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins,
+    PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
 
 use crate::{
-    albums, artists, collection, connect::sequence, folders, playlists, profiles, search, streams,
-    wire,
+    albums, artists, collection, connect::sequence, folders, playlists, podcasts, profiles, search,
+    streams, wire,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Credit,
@@ -60,6 +60,15 @@ impl MusicApi for SpotifyClient {
 
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String> {
         let kind = match kind {
+            MediaKind::Track if podcasts::is_episode(id) => {
+                return Some(format!(
+                    "https://open.spotify.com/episode/{}",
+                    podcast_id(id)
+                ));
+            }
+            MediaKind::Album if podcasts::is_show(id) => {
+                return Some(format!("https://open.spotify.com/show/{}", podcast_id(id)));
+            }
             MediaKind::Track => "track",
             MediaKind::Album => "album",
             MediaKind::Artist => "artist",
@@ -123,16 +132,27 @@ impl MusicApi for SpotifyClient {
     }
 
     async fn set_track_saved(&self, track_id: &str, saved: bool) -> Result<()> {
+        anyhow::ensure!(
+            !podcasts::is_episode(track_id),
+            "an episode is not kept among the liked songs"
+        );
         collection::set_saved(
             &self.session,
             collection::COLLECTION,
-            &format!("spotify:track:{track_id}"),
+            &spotifyapis::id::track_uri(track_id),
             saved,
         )
         .await
     }
 
     async fn track(&self, track_id: &str) -> Result<Track> {
+        if podcasts::is_episode(track_id) {
+            let uri = track_id.to_owned();
+            return podcasts::episodes(&self.session, std::slice::from_ref(&uri))
+                .await?
+                .remove(&uri)
+                .context("episode metadata is missing");
+        }
         let uri = format!("{}{track_id}", collection::TRACK_PREFIX);
         collection::metadata(&self.session, std::slice::from_ref(&uri))
             .await?
@@ -146,17 +166,32 @@ impl MusicApi for SpotifyClient {
     }
 
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
-        collection::available_tracks(&self.session, ids).await
+        let (episodes, songs): (Vec<_>, Vec<_>) =
+            ids.iter().cloned().partition(|id| podcasts::is_episode(id));
+        let mut found = collection::available_tracks(&self.session, &songs).await?;
+        if !episodes.is_empty() {
+            match podcasts::episodes(&self.session, &episodes).await {
+                Ok(read) => found.extend(read),
+                Err(error) => log::warn!("spotify: cannot read episodes: {error:#}"),
+            }
+        }
+        Ok(found)
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
         let items =
             collection::saved_items(&self.session, collection::COLLECTION, albums::ALBUM_PREFIX)
                 .await?;
-        albums::hydrate_saved_albums(&self.session, items).await
+        let mut saved = albums::hydrate_saved_albums(&self.session, items).await?;
+        // a failed read of the shows must not pass for having none, or their hearts go out
+        saved.extend(podcasts::saved_shows(&self.session).await?);
+        Ok(saved)
     }
 
     async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()> {
+        if podcasts::is_show(album_id) {
+            return collection::set_saved(&self.session, podcasts::SHOWS, album_id, saved).await;
+        }
         collection::set_saved(
             &self.session,
             collection::COLLECTION,
@@ -181,16 +216,25 @@ impl MusicApi for SpotifyClient {
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
+        if podcasts::is_show(album_id) {
+            return podcasts::show(&self.session, album_id).await;
+        }
         albums::album(&self.session, album_id).await
     }
 
     async fn song_album(&self, album_id: &str) -> Result<Option<Album>> {
+        if podcasts::is_show(album_id) {
+            return podcasts::show_only(&self.session, album_id).await.map(Some);
+        }
         albums::read_album(&self.session, album_id, albums::album_from)
             .await
             .map(Some)
     }
 
     async fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
+        if podcasts::is_show(album_id) {
+            return podcasts::show_episodes(&self.session, album_id).await;
+        }
         let (uris, prerelease) = albums::read_album(&self.session, album_id, |_, album| {
             (
                 albums::track_uris(album).collect::<Vec<_>>(),
@@ -211,6 +255,9 @@ impl MusicApi for SpotifyClient {
         album_id: &str,
         artist_id: Option<&str>,
     ) -> Result<AlbumCatalogue> {
+        if podcasts::is_show(album_id) {
+            return Ok(AlbumCatalogue::default());
+        }
         artists::album_catalogue(&self.session, album_id, artist_id).await
     }
 
@@ -257,7 +304,16 @@ impl MusicApi for SpotifyClient {
     }
 
     async fn search_albums(&self, query: &str) -> Result<Vec<Album>> {
-        search::albums(&self.session, query).await
+        let (albums, shows) = tokio::join!(
+            search::albums(&self.session, query),
+            search::shows(&self.session, query),
+        );
+        let mut found = albums?;
+        match shows {
+            Ok(shows) => found.extend(shows),
+            Err(error) => log::warn!("spotify: cannot search shows: {error:#}"),
+        }
+        Ok(found)
     }
 
     async fn search_artists(&self, query: &str) -> Result<Vec<SavedArtist>> {
@@ -492,5 +548,44 @@ impl Pins for SpotifyClient {
 
     fn pins(&self, kind: music::PinTargetKind, id: &str) -> bool {
         collection::pin_uri(kind, id).is_some()
+    }
+}
+
+/// The base62 id at the end of a show or episode URI, as open.spotify.com links name it.
+fn podcast_id(uri: &str) -> &str {
+    uri.rsplit(':').next().unwrap_or(uri)
+}
+
+#[async_trait]
+impl Chapters for SpotifyClient {
+    async fn chapters(&self, track_id: &str) -> Result<Vec<music::Chapter>> {
+        podcasts::chapters(&self.session, track_id).await
+    }
+}
+
+#[async_trait]
+impl music::features::ShowPages for SpotifyClient {
+    async fn show_about(&self, show_id: &str) -> Result<music::ShowAbout> {
+        podcasts::about(&self.session, show_id).await
+    }
+
+    async fn episode_description(&self, episode_id: &str) -> Result<Option<String>> {
+        podcasts::description(&self.session, episode_id).await
+    }
+}
+
+#[async_trait]
+impl music::features::PodcastCharts for SpotifyClient {
+    async fn podcast_charts(&self) -> Result<Vec<music::PodcastChart>> {
+        podcasts::charts(&self.session).await
+    }
+}
+
+#[async_trait]
+impl music::features::ResumePoints for SpotifyClient {
+    async fn resume_points(
+        &self,
+    ) -> Result<std::collections::HashMap<String, music::EpisodeProgress>> {
+        podcasts::resume_points(&self.session).await
     }
 }

@@ -5,6 +5,7 @@ mod accounts;
 mod ai;
 mod auth;
 mod cast;
+mod chapters;
 mod client;
 mod comments;
 mod credits;
@@ -14,6 +15,7 @@ mod links;
 mod lounge;
 mod lyrics;
 mod playback;
+mod podcasts;
 mod radio;
 mod search;
 mod segments;
@@ -28,9 +30,9 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    AiMarks, ArtistBios, CollectionRadio, Comments, Downloads, Keeps, PlaylistArrival,
+    AiMarks, ArtistBios, Chapters, CollectionRadio, Comments, Downloads, Keeps, PlaylistArrival,
     PlaylistCovers, PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
-    SkipSegments, SongArrival,
+    ShowPages, SkipSegments, SongArrival,
 };
 use music::{
     AccountChoices, AccountKind, Arrival, Features, InputSource, MusicProvider, PlaybackFactory,
@@ -348,6 +350,8 @@ fn features(client: &Arc<YouTubeClient>) -> Features {
         .with::<dyn SkipSegments>(client.clone())
         .with::<dyn AiMarks>(Arc::new(ai::Marks::default()))
         .with::<dyn Comments>(client.clone())
+        .with::<dyn ShowPages>(client.clone())
+        .with::<dyn Chapters>(client.clone())
         .fact(Keeps)
         .fact(Downloads)
         .fact(Qualities(playback::QUALITIES))

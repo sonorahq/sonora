@@ -26,6 +26,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Long comments fold to four lines until you choose Read more.
 - Repost a SoundCloud song from its menu or its page.
 - View account in the account menu opens your Spotify or SoundCloud profile.
+- Search, follow and play Spotify podcasts from their own library page.
+- Jump between podcast chapters and skip 15 seconds back or forward.
+- Discover top and trending podcasts and read show and episode descriptions.
+- Read along with podcast episodes through their word-synced transcripts.
+- Pick up podcast episodes where you left off, with the time left shown.
+- Search, save and play YouTube Music podcasts, with chapters for any video.
+- Search, follow and play Apple Podcasts shows, and see their top charts.
 - Find word-synced lyrics from Unison, the community lyrics database.
 - History keeps the songs you played on SoundCloud elsewhere.
 - The player's song title opens a SoundCloud song's own page.

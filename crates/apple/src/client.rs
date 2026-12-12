@@ -22,23 +22,26 @@ use engine::Loudness;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use music::features::{
     EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins, PlaylistFolders,
-    PlaylistOrder, PlaylistVisibility, Radio, ShelfPages,
+    PlaylistOrder, PlaylistVisibility, PodcastCharts, Radio, ShelfPages, ShowPages,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Filed, Found,
     Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, Isrc, ItemId, MediaKind, MusicApi,
     OutlineEntry, Page, Pages, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
-    PlaylistFolder, SavedArtist, SearchPart, SectionLink, Track, UserProfile, escape,
+    PlaylistFolder, PodcastChart, SavedArtist, SearchPart, SectionLink, ShowAbout, Track,
+    UserProfile, escape,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
 use crate::auth::{self, AGENT};
-use crate::recommend;
 use crate::wire::{self, Resource};
+use crate::{podcasts, recommend};
 
 /// The API the web player calls.
 const API: &str = "https://amp-api.music.apple.com/v1";
+/// The gateway of the Apple Podcasts catalog, which takes the same web token.
+const PODCASTS_API: &str = "https://amp-api.podcasts.apple.com/v1";
 
 /// Where the web player posts its play-activity beacon. It is a different host from the amp-api
 /// gateway, and the one that makes a play count toward the account's recently played and play
@@ -418,6 +421,22 @@ impl AppleClient {
             .and_then(Value::as_bool))
     }
 
+    /// The same session, sending to the Apple Podcasts catalog instead.
+    pub(crate) fn podcasts(&self) -> Self {
+        Self {
+            api: PODCASTS_API.into(),
+            ..self.clone()
+        }
+    }
+
+    /// The site the gateway in use answers for, which it checks requests come from.
+    fn origin(&self) -> &'static str {
+        match self.api.as_ref() == PODCASTS_API {
+            true => "https://podcasts.apple.com",
+            false => "https://music.apple.com",
+        }
+    }
+
     pub(crate) fn catalog(&self, path: &str) -> String {
         format!("/catalog/{}{path}", escape::component(&self.storefront))
     }
@@ -475,9 +494,13 @@ impl AppleClient {
                 format!("Bearer {}", self.bearer),
             )
             .header("Music-User-Token", self.user_token.as_ref())
-            .header(reqwest::header::ORIGIN, "https://music.apple.com")
-            .header(reqwest::header::REFERER, "https://music.apple.com/")
+            .header(reqwest::header::ORIGIN, self.origin())
+            .header(reqwest::header::REFERER, format!("{}/", self.origin()))
             .query(query);
+        // the podcast gateway reads the account token under the name its own site sends
+        if self.api.as_ref() == PODCASTS_API {
+            request = request.header("Media-User-Token", self.user_token.as_ref());
+        }
         request = match body {
             Some(body) => request.json(body),
             // Apple's gateway refuses a write with no length at all.
@@ -548,7 +571,7 @@ impl AppleClient {
             .map(|_| ())
     }
 
-    async fn post(
+    pub(crate) async fn post(
         &self,
         path: &str,
         query: &[(&str, &str)],
@@ -569,7 +592,7 @@ impl AppleClient {
             .map(|_| ())
     }
 
-    async fn delete(&self, path: &str, query: &[(&str, &str)]) -> Result<()> {
+    pub(crate) async fn delete(&self, path: &str, query: &[(&str, &str)]) -> Result<()> {
         self.send(reqwest::Method::DELETE, path, query, None, 1)
             .await
             .map(|_| ())
@@ -1648,6 +1671,9 @@ impl AppleClient {
 #[async_trait]
 impl MusicApi for AppleClient {
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String> {
+        if podcasts::is_show(id) || podcasts::is_episode(id) {
+            return podcasts::share_url(&self.storefront, id);
+        }
         let part = match kind {
             MediaKind::Track => "song",
             MediaKind::Album => "album",
@@ -1714,25 +1740,28 @@ impl MusicApi for AppleClient {
 
     async fn search_albums(&self, query: &str) -> Result<Vec<Album>> {
         let limit = HITS.to_string();
-        let body = self
-            .get(
-                &self.catalog("/search"),
-                &[
-                    ("term", query),
-                    ("types", "albums"),
-                    ("limit", &limit),
-                    ALBUM_ARTISTS,
-                ],
-            )
-            .await?;
+        let path = self.catalog("/search");
+        let asked = [
+            ("term", query),
+            ("types", "albums"),
+            ("limit", &limit),
+            ALBUM_ARTISTS,
+        ];
+        let (body, shows) = tokio::join!(self.get(&path, &asked), podcasts::search(self, query));
+        let body = body?;
         let answered: wire::Answer<wire::Search> = wire::answer(&body);
-        Ok(answered
+        let mut found: Vec<Album> = answered
             .results
             .albums
             .rows()
             .iter()
             .filter_map(wire::album)
-            .collect())
+            .collect();
+        match shows {
+            Ok(shows) => found.extend(shows),
+            Err(error) => log::warn!("apple: cannot search shows: {error:#}"),
+        }
+        Ok(found)
     }
 
     async fn search_artists(&self, query: &str) -> Result<Vec<SavedArtist>> {
@@ -1778,21 +1807,24 @@ impl MusicApi for AppleClient {
 
     /// Every kind in one catalog request. Apple counts requests against the web player's token,
     /// and four searches per query were enough to draw a 429 while typing.
+    /// The music catalog answers every kind in one request, and the shows come from the
+    /// podcast catalog beside it. A show search that fails leaves the albums as they are.
     async fn search_all(&self, query: &str) -> Found {
         let limit = HITS.to_string();
-        let body = self
-            .get(
-                &self.catalog("/search"),
-                &[
-                    ("term", query),
-                    ("types", "songs,albums,playlists,artists"),
-                    ("limit", &limit),
-                    ("include[songs]", "artists,albums"),
-                    ALBUM_ARTISTS,
-                    TRACK_COUNT,
-                ],
-            )
-            .await;
+        let path = self.catalog("/search");
+        let asked = [
+            ("term", query),
+            ("types", "songs,albums,playlists,artists"),
+            ("limit", &limit),
+            ("include[songs]", "artists,albums"),
+            ALBUM_ARTISTS,
+            TRACK_COUNT,
+        ];
+        let (body, shows) = tokio::join!(self.get(&path, &asked), podcasts::search(self, query));
+        let shows = shows.unwrap_or_else(|error| {
+            log::warn!("apple: cannot search shows: {error:#}");
+            Vec::new()
+        });
         let body = match body {
             Ok(body) => body,
             Err(error) => return Found::failed(error),
@@ -1811,6 +1843,7 @@ impl MusicApi for AppleClient {
                 .rows()
                 .iter()
                 .filter_map(wire::album)
+                .chain(shows)
                 .collect()),
             playlists: Ok(results
                 .playlists
@@ -1839,6 +1872,9 @@ impl MusicApi for AppleClient {
 
     /// A catalog song or library song, with its artists and album so both are somewhere to go.
     async fn track(&self, track_id: &str) -> Result<Track> {
+        if podcasts::is_episode(track_id) {
+            return podcasts::episode(self, track_id).await;
+        }
         if Self::is_mine(track_id) {
             let body = self
                 .get(
@@ -1872,6 +1908,9 @@ impl MusicApi for AppleClient {
     /// A catalog song's credits sheet. A library song reads the sheet of the catalog song it
     /// plays as, and an upload with no catalog copy gets none.
     async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        if podcasts::is_episode(track_id) {
+            return Ok(Vec::new());
+        }
         let catalog_id = match Self::is_mine(track_id) {
             true => {
                 let path = format!("/me/library/songs/{}", escape::component(track_id));
@@ -2014,13 +2053,23 @@ impl MusicApi for AppleClient {
         Ok(self.paged(SONGS, PAGE, SONGS_QUERY, move |row| songs.read(row, &root)))
     }
 
+    /// The library albums, then the followed shows, which Apple keeps in its podcast library.
     async fn all_albums(&self) -> Result<Vec<Album>> {
-        self.walk(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album)
-            .await
+        let (albums, shows) = tokio::join!(
+            self.walk(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album),
+            podcasts::saved(self),
+        );
+        let mut albums = albums?;
+        albums.extend(shows?);
+        Ok(albums)
     }
 
+    /// The library albums a page at a time, then the followed shows as one more page. A show
+    /// read that fails ends the listing with that failure after the albums, so they stay.
     async fn all_albums_paged(&self) -> Result<Pages<Album>> {
-        Ok(self.paged(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album))
+        let shows = podcasts::saved(self).await;
+        let albums = self.paged(ALBUMS, PAGE, ALBUMS_QUERY, wire::library_album);
+        Ok(music::followed_by(albums, shows))
     }
 
     /// Every artist with music in the library. Apple derives this list itself from the songs
@@ -2056,7 +2105,9 @@ impl MusicApi for AppleClient {
                 Some((library_id(row)?, wire::library_album(row)?))
             })
             .await?;
-        self.rated("albums", RATED_ALBUMS, albums).await
+        let mut saved = self.rated("albums", RATED_ALBUMS, albums).await?;
+        saved.extend(podcasts::saved(self).await?);
+        Ok(saved)
     }
 
     /// The favorite artists, read the same way as the albums.
@@ -2081,6 +2132,9 @@ impl MusicApi for AppleClient {
     }
 
     async fn set_album_saved(&self, album_id: &str, saved: bool) -> Result<()> {
+        if podcasts::is_show(album_id) {
+            return podcasts::set_saved(self, album_id, saved).await;
+        }
         self.favorite("albums", album_id, saved).await
     }
 
@@ -2089,6 +2143,9 @@ impl MusicApi for AppleClient {
     }
 
     async fn album(&self, album_id: &str) -> Result<AlbumDetail> {
+        if podcasts::is_show(album_id) {
+            return podcasts::show(self, album_id).await;
+        }
         let (path, query): (String, Vec<(&str, &str)>) = match Self::is_mine(album_id) {
             true => (
                 format!("/me/library/albums/{}", escape::component(album_id)),
@@ -2153,6 +2210,9 @@ impl MusicApi for AppleClient {
         album_id: &str,
         artist_id: Option<&str>,
     ) -> Result<AlbumCatalogue> {
+        if podcasts::is_show(album_id) {
+            return Ok(AlbumCatalogue::default());
+        }
         recommend::album_catalogue(self, album_id, artist_id).await
     }
 
@@ -2639,6 +2699,24 @@ impl MusicApi for AppleClient {
 }
 
 #[async_trait]
+impl ShowPages for AppleClient {
+    async fn show_about(&self, show_id: &str) -> Result<ShowAbout> {
+        podcasts::about(self, show_id).await
+    }
+
+    async fn episode_description(&self, episode_id: &str) -> Result<Option<String>> {
+        podcasts::episode_description(self, episode_id).await
+    }
+}
+
+#[async_trait]
+impl PodcastCharts for AppleClient {
+    async fn podcast_charts(&self) -> Result<Vec<PodcastChart>> {
+        podcasts::charts(self).await
+    }
+}
+
+#[async_trait]
 impl NewReleases for AppleClient {
     async fn releases_since(
         &self,
@@ -2802,8 +2880,9 @@ impl Pins for AppleClient {
         }
     }
 
-    fn pins(&self, kind: PinTargetKind, _id: &str) -> bool {
-        wire::pin_kind(kind).is_some()
+    /// A show is no album to Apple's pins, though Sonora lists it as one.
+    fn pins(&self, kind: PinTargetKind, id: &str) -> bool {
+        wire::pin_kind(kind).is_some() && !podcasts::is_show(id)
     }
 }
 
@@ -2814,6 +2893,9 @@ impl EditableLibrary for AppleClient {
     /// same library copy back. Removing needs the library id, which only the catalog resource
     /// can point at, so it is one request to find and one to remove.
     async fn set_in_library(&self, kind: MediaKind, id: &str, present: bool) -> Result<()> {
+        if podcasts::is_show(id) {
+            return podcasts::set_saved(self, id, present).await;
+        }
         let kind = match kind {
             MediaKind::Track => "songs",
             MediaKind::Album => "albums",

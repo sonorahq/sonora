@@ -22,7 +22,9 @@ use ui::{
     TableDelegate, TableEvent, TableState, Text, runtime,
 };
 
+use crate::shared::about::AboutShow;
 use crate::shared::artist_links::ArtistLinks as _;
+use crate::shared::episodes::EpisodeList;
 use crate::shared::menus::Item;
 use crate::shared::trouble;
 
@@ -46,6 +48,8 @@ use crate::shared::tracks::{
     playlist_columns,
 };
 
+/// Where podcast pages keep their sort and filters.
+const PODCAST_SORT: &str = "podcast";
 const PINNED: [&str; 3] = ["cover", "title", "name"];
 
 enum Saveable {
@@ -207,6 +211,21 @@ impl DetailView {
                 this.table.filter(FilterChange::Reset, cx);
                 this.restore_filters(cx);
             }
+            // a podcast is known as one only once its page arrives, and keeps its own order,
+            // filters and rows
+            let podcast = detail
+                .read(cx)
+                .album()
+                .is_some_and(|album| album.release_type == ReleaseType::Podcast);
+            this.table.update(cx, |table, cx| {
+                if table.delegate_mut().source_mut().set_episodes(podcast) {
+                    table.rebuild(cx);
+                }
+            });
+            if this.restore_sorting(cx) {
+                this.table.filter(FilterChange::Reset, cx);
+                this.restore_filters(cx);
+            }
             this.retune(cx);
             this.rebuild(cx);
             cx.notify();
@@ -277,6 +296,21 @@ impl DetailView {
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
 
         let current_playback = playback_status(&playback, cx);
+        // a podcast's list shows how far each episode got, the playing one live
+        let resumes = Sonora::global(cx).resumes.clone();
+        cx.observe(&resumes, |_, _, cx| cx.notify()).detach();
+        let ticks = playback.read(cx).ticks().clone();
+        cx.observe(&ticks, |this, _, cx| {
+            let podcast = this
+                .detail
+                .read(cx)
+                .album()
+                .is_some_and(|album| album.release_type == ReleaseType::Podcast);
+            if podcast {
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&playback, |this, playback, cx| {
             if !this.playback_status.changed(&playback, cx) {
                 return;
@@ -402,22 +436,31 @@ impl DetailView {
         });
     }
 
+    /// Where the page keeps its sort and filters. A podcast keeps its own, so an order picked
+    /// for albums never shuffles its episodes out of newest first.
     fn sort_key(&self, cx: &App) -> String {
-        match self.detail.read(cx).id() {
+        let detail = self.detail.read(cx);
+        let podcast = detail
+            .album()
+            .is_some_and(|album| album.release_type == ReleaseType::Podcast);
+        match detail.id() {
+            _ if podcast => PODCAST_SORT.to_owned(),
             Some(id) if self.section == "playlist" => format!("{}:{id}", self.section),
             _ => self.section.to_owned(),
         }
     }
 
-    fn restore_sorting(&mut self, cx: &mut Context<Self>) {
+    /// Applies the order kept for the page, answering whether its key changed.
+    fn restore_sorting(&mut self, cx: &mut Context<Self>) -> bool {
         let key = self.sort_key(cx);
         if self.sorted.as_deref() == Some(key.as_str()) {
-            return;
+            return false;
         }
         self.sorted = Some(key.clone());
 
         let sorting = TableMemory::of(&key).sorting(&self.settings, cx);
         self.table.clone().set_sorting(sorting, cx);
+        true
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {
@@ -889,6 +932,12 @@ impl Render for DetailView {
             cx.defer(move |cx| detail.update(cx, |detail, cx| detail.reload_released_album(cx)));
         }
         let countdown = countdown.map(|left| countdown::pill("album-release-countdown", left, cx));
+        let about = self.detail.read(cx).about().cloned();
+        let podcast = self
+            .detail
+            .read(cx)
+            .album()
+            .is_some_and(|album| album.release_type == ReleaseType::Podcast);
 
         div()
             .relative()
@@ -901,10 +950,27 @@ impl Render for DetailView {
                     .child(stage)
                     // The countdown keeps its place while it is away, so the table stays the
                     // page's third child and its rows are measured from the same child each frame.
-                    .child(div().when_some(countdown, |this, pill| {
-                        this.flex().px(inset).pb_6().child(pill)
-                    }))
-                    .table(&self.table)
+                    .child(
+                        div()
+                            .when_some(countdown, |this, pill| {
+                                this.flex().px(inset).pb_6().child(pill)
+                            })
+                            .when_some(about, |this, about| {
+                                this.px(inset)
+                                    .pb_6()
+                                    .child(AboutShow::new("show-about", about))
+                            }),
+                    )
+                    .map(|page| match podcast {
+                        true => page.listing(
+                            &self.table,
+                            div().px(inset).child(ui::TableRows::new(
+                                &self.table,
+                                EpisodeList::new(&self.table),
+                            )),
+                        ),
+                        false => page.table(&self.table),
+                    })
                     .children(self.notices(cx))
                     .child(
                         div()

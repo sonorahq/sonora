@@ -6,7 +6,8 @@ use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
 use music::features::{FolderEdits, PlaylistVisibility, Radio, ServerShares, SmartPlaylists};
 use music::{
-    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, Track, TrackId,
+    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, ReleaseType, SavedArtist,
+    Track, TrackId,
 };
 use router::{Destination, navigate};
 use state::{
@@ -369,6 +370,8 @@ impl ItemMenu {
         };
         let count = tracks.len();
         let many = count > 1;
+        // episodes go to no playlist and start no station
+        let episodes = tracks.iter().any(Track::is_episode);
         let held: Vec<TrackId> = tracks.iter().filter_map(|track| track.id.clone()).collect();
         let imported = !held.is_empty() && held.iter().all(TrackId::is_local);
         let ids: Vec<TrackId> = match imported {
@@ -417,7 +420,7 @@ impl ItemMenu {
             .read(cx)
             .features_of(shelf)
             .has::<dyn Radio>();
-        let radio = (!many && stations).then(|| {
+        let radio = (!many && stations && !episodes).then(|| {
             let track = track.clone();
             MenuItem::new("song-radio", t!("menu-start-radio"))
                 .icon("icons/radio.svg")
@@ -524,7 +527,7 @@ impl ItemMenu {
             groups.push(trailing.into_iter().collect());
             return sections(pin_shell("track-context-menu", pinnable, cx), groups);
         }
-        let add_to_playlist = match ids.is_empty() {
+        let add_to_playlist = match ids.is_empty() || episodes {
             true => None,
             false => Some(
                 MenuItem::new(
@@ -842,6 +845,7 @@ fn track_tiles(
     let actionable = |pending: fn(&Library, &TrackId) -> bool| -> Vec<Track> {
         tracks
             .iter()
+            .filter(|track| !track.is_episode())
             .filter(|track| track.id.as_ref().is_some_and(|id| !pending(state, id)))
             .cloned()
             .collect()
@@ -1086,20 +1090,24 @@ pub(crate) fn album_menu(
 ) -> Menu {
     let album_id = album.id.clone();
     let from = Origin::album(album_id.clone()).named(album.name.clone());
-    let add_to_playlist = MenuItem::new(
-        "add-album-to-playlist",
-        t!("menu-add-to-playlist", count = 1),
-    )
-    .icon("icons/square-plus.svg")
-    .submenu(
-        menus.playlist_rows(
-            Addition::Album(album_id.clone()),
-            Shelf::of(&album_id),
-            Vec::new(),
-            cx,
-        ),
-        menus.playlist_submenu.clone(),
-    );
+    // a podcast's episodes go to no playlist
+    let podcast = album.release_type == ReleaseType::Podcast;
+    let add_to_playlist = (!podcast).then(|| {
+        MenuItem::new(
+            "add-album-to-playlist",
+            t!("menu-add-to-playlist", count = 1),
+        )
+        .icon("icons/square-plus.svg")
+        .submenu(
+            menus.playlist_rows(
+                Addition::Album(album_id.clone()),
+                Shelf::of(&album_id),
+                Vec::new(),
+                cx,
+            ),
+            menus.playlist_submenu.clone(),
+        )
+    });
 
     sections(
         item_shell("album-context-menu", album_tiles(&album, cx)),
@@ -1110,17 +1118,22 @@ pub(crate) fn album_menu(
                 from.clone(),
                 playback.clone(),
             )],
-            vec![add_to_playlist],
-            radio_item(
-                RadioSeed::Album,
-                &album_id,
-                album.name.clone(),
-                &playback,
-                cx,
-            )
-            .into_iter()
-            .chain(collection_queue_items(from, playback, cx))
-            .collect(),
+            add_to_playlist.into_iter().collect(),
+            // a podcast starts no station
+            (!podcast)
+                .then(|| {
+                    radio_item(
+                        RadioSeed::Album,
+                        &album_id,
+                        album.name.clone(),
+                        &playback,
+                        cx,
+                    )
+                })
+                .flatten()
+                .into_iter()
+                .chain(collection_queue_items(from, playback, cx))
+                .collect(),
             vec![copy_link_item(
                 "copy-album-link",
                 MediaKind::Album,

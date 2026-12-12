@@ -50,6 +50,8 @@ pub(crate) const QUALITIES: &[Offer] = &[
 /// How long a playlist or license body may be. Both are small; this only bounds what a wrong
 /// answer can cost.
 const TEXT_CEILING: usize = 1 << 20;
+/// The one variant a podcast episode is kept as, since its publisher offers it in one quality.
+const EPISODE: &str = "episode";
 
 /// A track resolved down to what it takes to read it: where the media is, and which key opens
 /// it for encrypted catalog tracks, or a direct asset URL without a license for plain uploads.
@@ -99,6 +101,12 @@ struct Facts {
     song_id: String,
     duration_ms: Option<u64>,
     extended: bool,
+}
+
+/// What a kept podcast episode needs to play again without asking Apple for it.
+#[derive(Serialize, Deserialize)]
+struct EpisodeFacts {
+    duration_ms: Option<u64>,
 }
 
 /// The asset chosen to play: an encrypted CENC stream or a plain audio file.
@@ -572,6 +580,56 @@ async fn open_asset(
         .context("cannot fetch the encrypted track")?
         .error_for_status()
         .context("apple refused the encrypted track")
+}
+
+/// The kept copy of episode `id` and how long it lasts, when the vault has a whole one.
+pub async fn kept_episode(shelf: &Shelf, id: &str) -> Option<(Media, Option<Duration>)> {
+    let kept = shelf.find(id, EPISODE).await?;
+    let duration = serde_json::from_slice::<EpisodeFacts>(&kept.facts)
+        .ok()
+        .and_then(|facts| facts.duration_ms)
+        .map(Duration::from_millis);
+    log::info!("apple: episode {id} comes from the vault");
+    let media = Media::plain(NAME, kept.source, Some(kept.length))
+        .await
+        .ok()?;
+    Some((media, duration))
+}
+
+/// Opens the plain audio file of a podcast episode, on its publisher's host, and keeps it on
+/// `shelf` as it arrives. Nothing of the account goes with it, since that host is no part of
+/// Apple's. `http` gives up on a host that stops sending.
+pub async fn episode(
+    http: &reqwest::Client,
+    url: &str,
+    id: &str,
+    duration: Option<Duration>,
+    shelf: Option<&Shelf>,
+) -> Result<Media> {
+    let response = http
+        .get(url)
+        .header(reqwest::header::USER_AGENT, AGENT)
+        .send()
+        .await
+        .context("cannot reach the episode's audio")?
+        .error_for_status()
+        .context("the episode's host refused its audio")?;
+    let total = response.content_length();
+    let source = match shelf {
+        Some(shelf) => {
+            let facts = EpisodeFacts {
+                duration_ms: duration.map(|duration| duration.as_millis() as u64),
+            };
+            shelf.keep(
+                id,
+                EPISODE,
+                move || serde_json::to_vec(&facts).ok(),
+                response,
+            )
+        }
+        None => Recording::through(response),
+    };
+    Media::plain(NAME, source, total).await
 }
 
 /// Sends `request` and sends it once more when the connection could not be opened. The play

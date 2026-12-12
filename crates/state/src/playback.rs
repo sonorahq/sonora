@@ -2452,7 +2452,7 @@ impl Playback {
     fn preload_upcoming(&mut self, segue: bool, cx: &Context<Self>) {
         let queue = self.queue.clone();
         let queue = queue.read(cx);
-        let next = match self.repeat {
+        let next = match self.repeat_after(self.track.as_ref()) {
             // nothing plays after the track a sleep request ends on
             _ if self.sleep == Some(Sleep::EndOfTrack) => None,
             Repeat::One => None,
@@ -2753,7 +2753,7 @@ impl Playback {
         if ListenMode::of(ended.as_ref()).live() {
             return self.segue_queue(cx);
         }
-        match self.repeat {
+        match self.repeat_after(ended.as_ref()) {
             Repeat::One => match ended {
                 Some(track) => self.load_after(&track, Start::Segue, cx),
                 None => self.segue_queue(cx),
@@ -2910,6 +2910,15 @@ impl Playback {
     /// The repeat that steers next and previous.
     fn repeat_in_effect(&self) -> Repeat {
         self.listen_mode().repeat(self.repeat)
+    }
+
+    /// The repeat that decides what follows `track` once it ends. An episode is heard once, so
+    /// the repeat chosen for songs waits for them.
+    fn repeat_after(&self, track: Option<&Track>) -> Repeat {
+        match ListenMode::of(track) {
+            ListenMode::Episodes => Repeat::Off,
+            _ => self.repeat,
+        }
     }
 
     /// Tunes in to the last station in the queue, which is what previous does on the first one.
@@ -3335,6 +3344,22 @@ impl Playback {
             Some(_) => self.toggle_play(cx),
             None => self.play_origin(origin.clone(), cx),
         }
+    }
+
+    /// Moves `by` forward or back from where the shown track plays, on the steered device
+    /// while one is, staying within the track.
+    pub fn jump(&mut self, by: Duration, forward: bool, cx: &mut Context<Self>) {
+        let (at, duration) = match self.steered(cx) {
+            Some(_) => self.shown_time(cx),
+            None => (self.live_position(), self.shown_time(cx).1),
+        };
+        let target = match forward {
+            // a length the provider never gave bounds nothing
+            true if duration.is_zero() => at + by,
+            true => (at + by).min(duration),
+            false => at.saturating_sub(by),
+        };
+        self.seek(target, cx);
     }
 
     /// Moves to `position`. While playing, the clock parks there until the engine reports
@@ -4477,7 +4502,10 @@ impl Playback {
                     ),
                 }
                 cx.emit(PlaybackEvent::EndedPlayback);
-                match (exhausted || self.intent == Intent::Pause, self.repeat) {
+                match (
+                    exhausted || self.intent == Intent::Pause,
+                    self.repeat_after(self.track.as_ref()),
+                ) {
                     (true, _) => self.hold_next(cx),
                     (false, Repeat::One) => self.segue_queue(cx),
                     (false, _) => self.advance(failed, cx),
