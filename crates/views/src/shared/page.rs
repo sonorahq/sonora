@@ -4,7 +4,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, Entity, Pixels, StyleRefinement, Window, div, px};
 
 use ui::ActiveTheme as _;
-use ui::{Listing, Scrollbar, Scroller, Table, TableSource, TableState, Viewport, scrolled};
+use ui::{
+    Button, Listing, Scrollbar, Scroller, Table, TableSource, TableState, Viewport, scrolled,
+};
 
 use crate::chrome::Chrome;
 
@@ -265,4 +267,33 @@ fn bleed<S: TableSource>(table: Table<S>, framed: bool, cx: &App) -> impl IntoEl
 /// the table's head that sticks to the top as the page scrolls.
 fn below_head(window: &Window, cx: &App) -> Pixels {
     ui::snapped(cx.theme().metrics.header, window).max(Chrome::sheet_corners(cx).top_right)
+}
+
+/// Aligns a page heading and its controls.
+pub(crate) fn row(leading: impl IntoElement, trailing: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap_x_4()
+        .justify_between()
+        .child(leading)
+        .child(trailing)
+        .into_any_element()
+}
+
+/// Creates a small directional button used by paged decks and horizontal shelves.
+pub(crate) fn arrow_button(id: impl Into<ElementId>, previous: bool) -> Button {
+    Button::new(id)
+        .small()
+        .outline()
+        .icon(match previous {
+            true => "icons/chevron-left.svg",
+            false => "icons/chevron-right.svg",
+        })
+        .tooltip(match previous {
+            true => "common-previous",
+            false => "common-next",
+        })
 }

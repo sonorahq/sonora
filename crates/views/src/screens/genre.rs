@@ -10,7 +10,7 @@ use ui::{ActiveTheme as _, Label, Mode, Popovers, Scrollbar, Skeleton, Steady, T
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
 use crate::shared::cards;
-use crate::shared::page::Page;
+use crate::shared::page::{self, Page};
 use crate::shared::shelves::{self, CardRail, Shelves};
 use crate::shared::trouble;
 use music::{Featured, Genre, GenreItem, GenreSection};
@@ -231,21 +231,28 @@ impl Render for GenreView {
                             .flex()
                             .flex_col()
                             .gap_8()
-                            .when(title.is_none() && loading, |this| {
-                                this.child(
-                                    Skeleton::new()
-                                        .w(TITLE_SKELETON)
-                                        .h(theme.text(Text::Display)),
-                                )
-                            })
-                            .when_some(title, |this, title| {
-                                this.child(
-                                    Label::new(title)
-                                        .heading("genre-title", 1)
-                                        .text_size(theme.text(Text::Display))
-                                        .font_weight(FontWeight::BOLD),
-                                )
-                            })
+                            .child(page::row(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(title.is_none() && loading, |this| {
+                                        this.child(
+                                            Skeleton::new()
+                                                .w(TITLE_SKELETON)
+                                                .h(theme.text(Text::Display)),
+                                        )
+                                    })
+                                    .when_some(title, |this, title| {
+                                        this.child(
+                                            Label::new(title)
+                                                .heading("genre-title", 1)
+                                                .text_size(theme.text(Text::Display))
+                                                .font_weight(FontWeight::BOLD),
+                                        )
+                                    }),
+                                self.toolbar.clone(),
+                            ))
                             .when(empty, |this| {
                                 this.child(
                                     Label::new(t!("genre-empty")).vacant().status("genre-empty"),

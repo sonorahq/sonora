@@ -207,6 +207,9 @@ pub trait TableSource: 'static {
     fn columns(&self) -> &'static [ColumnSpec<Self::Field>];
     fn rows(&self, cx: &App) -> usize;
 
+    /// Clears cached source data before the table rebuilds after a content change.
+    fn invalidate(&mut self) {}
+
     /// Whether any of `rows`, the source rows the table shows, has something to draw for `field`.
     /// The table leaves out a column none of them fills. `rows` is empty while the table has no
     /// rows to show, and the source then names the columns its skeleton keeps.
@@ -460,6 +463,9 @@ pub struct TableDelegate<S: TableSource> {
     /// The headings drawn between the rows, in display order. Only the source's own order has
     /// any, since sorting scatters a section across the table.
     headings: Vec<Heading>,
+    /// Every row in the table's sort order, before the query and filters drop any. Dropped by
+    /// `reorder` and reused by `refilter`.
+    ranked: Option<Vec<usize>>,
     /// The most rows the table shows, counted after sorting so a shorter list is the head of
     /// the longer one in the same order.
     limit: Option<usize>,
@@ -499,6 +505,7 @@ impl<S: TableSource> TableDelegate<S> {
             filled,
             unnumbered: Vec::new(),
             headings: Vec::new(),
+            ranked: None,
             limit: None,
             revision: 0,
             locked: None,
@@ -925,23 +932,40 @@ impl<S: TableSource> TableDelegate<S> {
                 .partition_point(|&skipped| skipped < display)
     }
 
-    /// Lays the rows out again after a change to the source, its filters, the sort or the
-    /// limit.
+    /// Sorts every row again and then filters them. Use it when the rows or the sort changed.
     fn reorder(&mut self, cx: &App) {
+        self.ranked = None;
+        self.refilter(cx);
+    }
+
+    /// Filters the rows to the query and the source's filters, keeping the sorted order of the
+    /// last `reorder`. Dragging a range slider edits the filter on every step, so
+    /// sorting the whole list each time would stall it.
+    fn refilter(&mut self, cx: &App) {
+        let rows = self.source.rows(cx);
+        let ranked = match self.ranked.take() {
+            Some(ranked) if ranked.len() == rows => ranked,
+            _ => {
+                let mut all: Vec<usize> = (0..rows).collect();
+                if let Some((field, direction)) = self.sort {
+                    self.source.sort(field, direction, &mut all, cx);
+                }
+                all
+            }
+        };
         let every = !self.source.filtered(cx);
-        let mut kept: Vec<usize> = (0..self.source.rows(cx))
+        let mut kept: Vec<usize> = ranked
+            .iter()
+            .copied()
             .filter(|row| {
                 self.source.listed(*row, cx) && (every || self.source.matches(*row, "", cx))
             })
             .collect();
-
-        if let Some((field, direction)) = self.sort {
-            self.source.sort(field, direction, &mut kept, cx);
-        }
         kept.sort_by_key(|row| !self.source.leads(*row, cx));
         if let Some(limit) = self.limit {
             kept.truncate(limit);
         }
+        self.ranked = Some(ranked);
         self.kept = kept;
         self.search(cx);
     }
@@ -1903,6 +1927,7 @@ impl<S: TableSource> TableState<S> {
     /// Reads the rows again after the source changed. An open context menu follows its items
     /// to their new rows, and closes when the source names no rows or one of the items left.
     pub fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.delegate.source.invalidate();
         self.delegate.rebuild(cx);
         self.context_menu = self
             .context_menu
@@ -3331,7 +3356,7 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
     fn filter(&self, change: FilterChange, cx: &mut App) {
         self.update(cx, |table, cx| {
             if table.delegate_mut().source_mut().filter(change, cx) {
-                table.delegate_mut().reorder(cx);
+                table.delegate_mut().refilter(cx);
                 table.refresh(cx);
             }
         });

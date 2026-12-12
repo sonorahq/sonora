@@ -31,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The player's song title opens a SoundCloud song's own page.
 - A song's page has buttons to like it and open its comments.
 - Filter albums and playlists to your favorites only.
+- Filter tracks by release year, play count, popularity, collaborations and tags, with genre, mood and BPM filters where available.
 
 ### Changed
 
@@ -50,6 +51,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A song's page leaves out genres, tempo and other details its service lacks.
 - Liked songs start at once from their pin once the library has loaded.
 - Local and Deezer artists no longer show an empty About the artist card.
+- Page controls sit beside their content, and the filter button shows active filters.
+- Turn on release year and popularity columns in track lists.
 
 ### Fixed
 

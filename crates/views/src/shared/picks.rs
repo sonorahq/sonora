@@ -67,6 +67,7 @@ pub(crate) struct Picks {
     width: Pixels,
     page: usize,
     detailed: bool,
+    show_header: bool,
     loading: bool,
     on_previous: Option<PagingClick>,
     on_next: Option<PagingClick>,
@@ -91,6 +92,7 @@ impl Picks {
             width,
             page,
             detailed: false,
+            show_header: true,
             loading: false,
             on_previous: None,
             on_next: None,
@@ -117,6 +119,7 @@ impl Picks {
             width,
             page,
             detailed: false,
+            show_header: true,
             loading: false,
             on_previous: None,
             on_next: None,
@@ -137,6 +140,12 @@ impl Picks {
 
     pub(crate) fn detailed(mut self) -> Self {
         self.detailed = true;
+        self
+    }
+
+    /// Hides the deck heading when its parent supplies the section heading and controls.
+    pub(crate) fn without_header(mut self) -> Self {
+        self.show_header = false;
         self
     }
 
@@ -186,6 +195,7 @@ impl RenderOnce for Picks {
         let empty = rows.len() == 0;
         let barren = empty && !self.loading;
         let id = self.id;
+        let show_header = self.show_header;
         let on_previous = self.on_previous;
         let on_next = self.on_next;
         let on_context_menu = self.on_context_menu;
@@ -195,14 +205,14 @@ impl RenderOnce for Picks {
             .w_full()
             .flex()
             .flex_col()
-            .child(
+            .children(show_header.then(|| {
                 PagedHead::new(id, i18n::lookup(self.title, None))
                     .pb_3()
                     .arrows(
                         (empty || page == 0, on_previous),
                         (empty || page + 1 >= shape.pages, on_next),
-                    ),
-            )
+                    )
+            }))
             .when(barren, |this| {
                 let vacancy = i18n::lookup(self.vacancy, None);
                 this.child(

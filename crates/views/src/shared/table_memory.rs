@@ -68,10 +68,42 @@ impl<'a> TableMemory<'a> {
                     Filter::Flag(axis) => {
                         filters.remove(axis.key);
                     }
+                    Filter::Choice(axis) => {
+                        let picked: Vec<_> =
+                            axis.picked().map(|option| option.id.to_string()).collect();
+                        if picked.is_empty() {
+                            filters.remove(axis.key);
+                        } else {
+                            filters.insert(axis.key.to_owned(), FilterValue::Choice(picked));
+                        }
+                    }
                 }
             }
             settings.set_filters(self.sort, filters, cx);
         });
+    }
+
+    /// Applies an edit and clears saved choices that could outlive their available options.
+    pub(crate) fn filter(
+        self,
+        settings: &Entity<AppSettings>,
+        table: &dyn Listing,
+        change: FilterChange,
+        cx: &mut App,
+    ) {
+        if matches!(change, FilterChange::Reset | FilterChange::Choice(..)) {
+            settings.update(cx, |settings, cx| {
+                let mut filters = settings.filters(self.sort).unwrap_or_default();
+                match &change {
+                    FilterChange::Choice(key, ..) => {
+                        filters.remove(*key);
+                    }
+                    _ => filters.retain(|_, value| matches!(value, FilterValue::Text(_))),
+                }
+                settings.set_filters(self.sort, filters, cx);
+            });
+        }
+        table.filter(change, cx);
     }
 
     /// Restores known filters, clamping ranges to current bounds.
@@ -90,8 +122,8 @@ impl<'a> TableMemory<'a> {
                         low.clamp(axis.bounds.0, axis.bounds.1),
                         high.clamp(axis.bounds.0, axis.bounds.1),
                     );
-                    if value != axis.bounds {
-                        table.filter(FilterChange::Range(axis.key, value), cx);
+                    if value != axis.bounds && value != axis.value {
+                        table.filter(FilterChange::Range(axis.key, Some(value)), cx);
                     }
                 }
                 Filter::Flag(axis) => {
@@ -100,6 +132,25 @@ impl<'a> TableMemory<'a> {
                     };
                     if *on != axis.on {
                         table.filter(FilterChange::Flag(axis.key, *on), cx);
+                    }
+                }
+                Filter::Choice(axis) => {
+                    let Some(FilterValue::Choice(picked)) = stored.get(axis.key) else {
+                        continue;
+                    };
+                    for id in picked {
+                        if !axis.picked().any(|option| option.id == id.as_str()) {
+                            table.filter(
+                                FilterChange::Choice(axis.key, id.clone().into(), true),
+                                cx,
+                            );
+                        }
+                    }
+                    for option in axis
+                        .picked()
+                        .filter(|option| !picked.iter().any(|id| option.id == id.as_str()))
+                    {
+                        table.filter(FilterChange::Choice(axis.key, option.id.clone(), false), cx);
                     }
                 }
             }
