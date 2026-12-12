@@ -23,6 +23,8 @@ use crate::shared::text::{fold, holds};
 const MAX_CANDIDATES: usize = 50;
 /// Height of the scrollable song picker list in the create-playlist dialog.
 const SONG_LIST_HEIGHT: Pixels = px(196.);
+/// Maximum height of the selected-songs chip container before it scrolls.
+const SELECTED_CHIPS_MAX_HEIGHT: Pixels = px(72.);
 
 #[derive(Clone)]
 pub(crate) enum Edit {
@@ -494,13 +496,7 @@ impl PlaylistEditor {
             Edit::Create { addition, shelf } if !name.is_empty() => {
                 let addition = match addition {
                     Addition::Tracks(mut ids) => {
-                        for track in self.picked_tracks.drain(..) {
-                            if let Some(id) = track.id
-                                && !ids.contains(&id)
-                            {
-                                ids.push(id);
-                            }
-                        }
+                        merge_picked_tracks(&mut ids, self.picked_tracks.drain(..));
                         Addition::Tracks(ids)
                     }
                     other => other,
@@ -791,6 +787,12 @@ impl PlaylistEditor {
                 .song_search
                 .as_ref()
                 .is_some_and(|search| search.read(cx).is_loading());
+        let search_error = !query.is_empty()
+            && primary
+            && self
+                .song_search
+                .as_ref()
+                .is_some_and(|search| search.read(cx).error().is_some());
         let picked_ids: HashSet<&TrackId> = self
             .picked_tracks
             .iter()
@@ -807,20 +809,25 @@ impl PlaylistEditor {
                     .eyebrow()
                     .spoken("playlist-songs-label"),
             )
-            .when(!self.picked_tracks.is_empty(), |row| {
-                row.child(
-                    Label::new(t!(
-                        "playlist-songs-selected",
-                        count = self.picked_tracks.len()
-                    ))
-                    .spoken("playlist-songs-selected")
+            .child(match self.picked_tracks.is_empty() {
+                true => Label::new(t!("playlist-songs-none-selected"))
+                    .spoken("playlist-songs-none-selected")
                     .text_size(theme.text(Text::Small))
-                    .text_color(theme.primary),
-                )
+                    .text_color(theme.muted_foreground),
+                false => Label::new(t!(
+                    "playlist-songs-selected",
+                    count = self.picked_tracks.len()
+                ))
+                .spoken("playlist-songs-selected")
+                .text_size(theme.text(Text::Small))
+                .text_color(theme.primary),
             });
 
         let selected = (!self.picked_tracks.is_empty()).then(|| {
             div()
+                .id("playlist-picked-songs")
+                .max_h(SELECTED_CHIPS_MAX_HEIGHT)
+                .overflow_y_scroll()
                 .flex()
                 .flex_wrap()
                 .gap_1()
@@ -851,6 +858,12 @@ impl PlaylistEditor {
                 .px_3()
                 .child(match loading {
                     true => Spinner::new("playlist-songs-loading").into_any_element(),
+                    false if !query.is_empty() && search_error => {
+                        Label::new(t!("playlist-songs-error"))
+                            .vacant()
+                            .spoken("playlist-songs-error")
+                            .into_any_element()
+                    }
                     false if !query.is_empty() => Label::new(t!("search-no-matches"))
                         .vacant()
                         .spoken("playlist-songs-no-matches")
@@ -1132,6 +1145,18 @@ fn retain_shelf(picked: &mut Vec<Track>, shelf: Shelf) {
             .as_ref()
             .is_some_and(|id| Shelf::of_track(id) == shelf)
     });
+}
+
+/// Appends track IDs from `picked` onto `ids` in pick order, skipping tracks already present.
+fn merge_picked_tracks(ids: &mut Vec<TrackId>, picked: impl IntoIterator<Item = Track>) {
+    let mut seen: HashSet<TrackId> = ids.iter().cloned().collect();
+    for track in picked {
+        if let Some(id) = track.id
+            && seen.insert(id.clone())
+        {
+            ids.push(id);
+        }
+    }
 }
 
 /// Validates a playlist name for blank input or duplicate names on the same shelf.
@@ -1416,5 +1441,32 @@ mod tests {
         );
         assert_eq!(song_spoken_label("Untitled", "").as_ref(), "Untitled");
         assert_eq!(song_spoken_label("Untitled", "   ").as_ref(), "Untitled");
+    }
+
+    #[test]
+    fn merge_picked_tracks_preserves_pick_order_and_deduplicates() {
+        let mut ids = vec![
+            TrackId::Provider("p-existing".into()),
+            TrackId::Provider("p-first".into()),
+        ];
+        let picked = vec![
+            track(TrackId::Provider("p-first".into()), "Dup", "", ""),
+            track(TrackId::Provider("p-z".into()), "Zebra", "", ""),
+            track(TrackId::Provider("p-a".into()), "Alpha", "", ""),
+            track(TrackId::Provider("p-z".into()), "Zebra Again", "", ""),
+            track(TrackId::Provider("p-m".into()), "Middle", "", ""),
+        ];
+
+        merge_picked_tracks(&mut ids, picked);
+        assert_eq!(
+            ids,
+            vec![
+                TrackId::Provider("p-existing".into()),
+                TrackId::Provider("p-first".into()),
+                TrackId::Provider("p-z".into()),
+                TrackId::Provider("p-a".into()),
+                TrackId::Provider("p-m".into()),
+            ]
+        );
     }
 }

@@ -133,7 +133,9 @@ playlist-songs-selected = { $count ->
     [one] { $count } selected
    *[other] { $count } selected
 }
+playlist-songs-none-selected = None selected
 playlist-songs-empty = No songs in your library yet. Search to find some
+playlist-songs-error = Could not search for songs
 playlist-songs-remove = Remove { $name }
 
 # cover viewer
