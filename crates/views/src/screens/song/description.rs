@@ -243,11 +243,26 @@ fn moment(time: &str) -> Option<Duration> {
 /// An address without what closes a sentence or a bracket around it, which is not part of it.
 /// A bracket the address opened itself is.
 fn bare(mut address: &str) -> &str {
+    // how many brackets the address closes without having opened them, counted once since a
+    // description can end in thousands of them
+    let unopened = |open: char, close: char| {
+        let closed = address.matches(close).count();
+        closed.saturating_sub(address.matches(open).count())
+    };
+    let (mut round, mut square) = (unopened('(', ')'), unopened('[', ']'));
     while let Some(last) = address.chars().next_back() {
-        let closes = match last {
-            ')' => address.matches(')').count() > address.matches('(').count(),
-            ']' => address.matches(']').count() > address.matches('[').count(),
-            _ => matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\''),
+        let unopened = match last {
+            ')' => Some(&mut round),
+            ']' => Some(&mut square),
+            _ => None,
+        };
+        let closes = match unopened {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                true
+            }
+            Some(_) => false,
+            None => matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\''),
         };
         if !closes {
             break;

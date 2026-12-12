@@ -363,12 +363,13 @@ impl Waveform {
         }
     }
 
-    /// Plays the open song from where a press or a drag held the fill, once it lets go.
-    fn let_go(&mut self, cx: &mut Context<Self>) {
-        let Some(share) = self.held.take() else {
+    /// Plays the open song from `position`, where a press or a drag that held the fill let go.
+    /// A drag that ends on its first move never told where it went, so the release does.
+    fn let_go(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.held.take().is_none() {
             return;
-        };
-        self.play(share, cx);
+        }
+        self.play(self.share(position), cx);
         cx.notify();
     }
 
@@ -392,7 +393,8 @@ impl Waveform {
 
     /// The faces of the listeners who commented along `track`, each under its moment on bars
     /// `width` wide. Where comments crowd, the first of them shows. A face brings its comment
-    /// up while the pointer rests on it, and plays the song from its moment when pressed.
+    /// up while the pointer rests on it, and plays the song from its moment when pressed, where
+    /// the song can be played.
     fn faces(
         &self,
         pinned: &[Comment],
@@ -433,7 +435,6 @@ impl Waveform {
                     .absolute()
                     .top_0()
                     .left(left)
-                    .cursor_pointer()
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         match *hovered {
                             true => this.hovered = Some(id.clone()),
@@ -442,7 +443,10 @@ impl Waveform {
                         }
                         cx.notify();
                     }))
-                    .on_click(move |_, _, cx| play_from(&playback, &song, at, cx))
+                    .when(track.playable, |this| {
+                        this.cursor_pointer()
+                            .on_click(move |_, _, cx| play_from(&playback, &song, at, cx))
+                    })
                     .child(jam::adder_face(&comment.author, face))
                     .into_any_element(),
             );
@@ -471,6 +475,7 @@ impl Render for Waveform {
         let width = Page::content_width(window, theme.metrics.inset * 2., cx);
         let face = theme.text(Text::Small) * FACE;
         let rising = self.rising(&levels, window, cx);
+        let seekable = track.playable && !track.duration.is_zero();
         let over = self.over;
         let waited = self.waited;
         // a drag holds the fill under the pointer, and playback takes it back from there
@@ -551,52 +556,61 @@ impl Render for Waveform {
             .child(
                 div()
                     .id("song-waveform")
-                    .role(Role::Slider)
-                    .aria_label(t!("song-waveform"))
-                    .aria_value(clock(position))
-                    .aria_numeric_value(f64::from(played.unwrap_or_default()))
-                    .aria_min_numeric_value(0.)
-                    .aria_max_numeric_value(1.)
-                    .aria_numeric_value_step(f64::from(STEP))
-                    .on_a11y_action(Action::Increment, stepped(STEP))
-                    .on_a11y_action(Action::Decrement, stepped(-STEP))
                     .w_full()
                     .h(rems(HEIGHT))
-                    .cursor_pointer()
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                        let over = Some(this.share(event.position));
-                        if this.over != over {
-                            this.over = over;
-                            cx.notify();
-                        }
-                    }))
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if !hovered && this.over.take().is_some() {
-                            cx.notify();
-                        }
-                    }))
-                    // a press takes the fill, a drag carries it along and letting go plays the
-                    // song from there, as the player's own seek bar does
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            this.hold(event.position, cx);
-                        }),
-                    )
-                    .on_drag(Grab, |grab, _, _, cx| cx.new(|_| grab.clone()))
-                    .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Grab>, _, cx| {
-                        if this.held.is_some() {
-                            this.hold(event.event.position, cx);
-                        }
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _, cx| this.let_go(cx)),
-                    )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _, cx| this.let_go(cx)),
-                    )
+                    // a song that cannot play, or whose length nobody knows, only shows its bars
+                    .when(seekable, |this| {
+                        this.role(Role::Slider)
+                            .aria_label(t!("song-waveform"))
+                            .aria_value(clock(position))
+                            .aria_numeric_value(f64::from(played.unwrap_or_default()))
+                            .aria_min_numeric_value(0.)
+                            .aria_max_numeric_value(1.)
+                            .aria_numeric_value_step(f64::from(STEP))
+                            .on_a11y_action(Action::Increment, stepped(STEP))
+                            .on_a11y_action(Action::Decrement, stepped(-STEP))
+                            .cursor_pointer()
+                            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                                let over = Some(this.share(event.position));
+                                if this.over != over {
+                                    this.over = over;
+                                    cx.notify();
+                                }
+                            }))
+                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                if !hovered && this.over.take().is_some() {
+                                    cx.notify();
+                                }
+                            }))
+                            // a press takes the fill, a drag carries it along and letting go plays the
+                            // song from there, as the player's own seek bar does
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                    this.hold(event.position, cx);
+                                }),
+                            )
+                            .on_drag(Grab, |grab, _, _, cx| cx.new(|_| grab.clone()))
+                            .on_drag_move(cx.listener(
+                                |this, event: &DragMoveEvent<Grab>, _, cx| {
+                                    if this.held.is_some() {
+                                        this.hold(event.event.position, cx);
+                                    }
+                                },
+                            ))
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                                    this.let_go(event.position, cx)
+                                }),
+                            )
+                            .on_mouse_up_out(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                                    this.let_go(event.position, cx)
+                                }),
+                            )
+                    })
                     .child(drawn),
             )
             .when(!faces.is_empty(), |this| {
@@ -778,7 +792,9 @@ fn left(at: Duration, length: Duration, width: Pixels, face: Pixels) -> Pixels {
 /// Where comments crowd, one keeps its place for `HOLD` before a later one takes it, so they
 /// can be read rather than flicker by.
 fn popped(pinned: &[Comment], position: Duration, length: Duration) -> Option<&Comment> {
+    // the comment that is up with the moment it came up, and the latest one waiting its turn
     let mut up: Option<(&Comment, Duration)> = None;
+    let mut waiting: Option<&Comment> = None;
     for comment in pinned {
         let Some(at) = comment.at.filter(|at| *at <= length) else {
             continue;
@@ -786,12 +802,29 @@ fn popped(pinned: &[Comment], position: Duration, length: Duration) -> Option<&C
         if at > position {
             break;
         }
-        if up.is_none_or(|(_, since)| at >= since + HOLD) {
-            up = Some((comment, at));
+        // the one that waited took its turn before this moment came
+        if let Some((_, since)) = up
+            && since + HOLD < at
+            && let Some(next) = waiting.take()
+        {
+            up = Some((next, since + HOLD));
+        }
+        match up {
+            Some((_, since)) if at < since + HOLD => waiting = Some(comment),
+            _ => (up, waiting) = (Some((comment, at)), None),
         }
     }
-    up.filter(|(_, at)| position - *at < LINGER)
-        .map(|(comment, _)| comment)
+    if let Some((_, since)) = up
+        && since + HOLD <= position
+        && let Some(next) = waiting
+    {
+        up = Some((next, since + HOLD));
+    }
+    up.map(|(comment, _)| comment).filter(|comment| {
+        comment
+            .at
+            .is_some_and(|at| position.saturating_sub(at) < LINGER)
+    })
 }
 
 /// How much of the played colour bar `bar` takes with the playhead `head` bars along, from 0
@@ -894,9 +927,11 @@ mod tests {
         };
         assert_eq!(up(9), None);
         assert_eq!(up(10), Some("a"));
-        // one a second later waits for the first to be read, the next takes over
+        // one a second later waits for the first to be read, then takes its turn
         assert_eq!(up(11), Some("a"));
-        assert_eq!(up(13), Some("c"));
+        assert_eq!(up(12), Some("b"));
+        assert_eq!(up(13), Some("b"));
+        assert_eq!(up(14), Some("c"));
         assert_eq!(up(17), Some("c"));
         assert_eq!(up(18), None);
         // a comment past the end of the song never comes up
