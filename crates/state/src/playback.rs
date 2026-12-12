@@ -2452,7 +2452,7 @@ impl Playback {
     fn preload_upcoming(&mut self, segue: bool, cx: &Context<Self>) {
         let queue = self.queue.clone();
         let queue = queue.read(cx);
-        let next = match self.repeat {
+        let next = match self.repeat_after(self.track.as_ref()) {
             // nothing plays after the track a sleep request ends on
             _ if self.sleep == Some(Sleep::EndOfTrack) => None,
             Repeat::One => None,
@@ -2753,7 +2753,7 @@ impl Playback {
         if ListenMode::of(ended.as_ref()).live() {
             return self.segue_queue(cx);
         }
-        match self.repeat {
+        match self.repeat_after(ended.as_ref()) {
             Repeat::One => match ended {
                 Some(track) => self.load_after(&track, Start::Segue, cx),
                 None => self.segue_queue(cx),
@@ -2910,6 +2910,15 @@ impl Playback {
     /// The repeat that steers next and previous.
     fn repeat_in_effect(&self) -> Repeat {
         self.listen_mode().repeat(self.repeat)
+    }
+
+    /// The repeat that decides what follows `track` once it ends. An episode is heard once, so
+    /// the repeat chosen for songs waits for them.
+    fn repeat_after(&self, track: Option<&Track>) -> Repeat {
+        match ListenMode::of(track) {
+            ListenMode::Episodes => Repeat::Off,
+            _ => self.repeat,
+        }
     }
 
     /// Tunes in to the last station in the queue, which is what previous does on the first one.
@@ -4493,7 +4502,10 @@ impl Playback {
                     ),
                 }
                 cx.emit(PlaybackEvent::EndedPlayback);
-                match (exhausted || self.intent == Intent::Pause, self.repeat) {
+                match (
+                    exhausted || self.intent == Intent::Pause,
+                    self.repeat_after(self.track.as_ref()),
+                ) {
                     (true, _) => self.hold_next(cx),
                     (false, Repeat::One) => self.segue_queue(cx),
                     (false, _) => self.advance(failed, cx),

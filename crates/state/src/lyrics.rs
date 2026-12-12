@@ -1287,6 +1287,7 @@ fn query_for(track: &Track, key: Option<TrackKey>) -> LyricsQuery {
         album: (!track.album.is_empty()).then(|| track.album.to_string()),
         duration: track.duration,
         track: key,
+        episode: track.is_episode(),
     }
 }
 

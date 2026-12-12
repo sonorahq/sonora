@@ -111,14 +111,20 @@ impl Chapters {
         self.lookup = None;
     }
 
-    /// Starts a lookup when the playing track changes to one whose provider marks chapters.
+    /// Starts a lookup when the playing track changes to one whose provider marks chapters, or to
+    /// an episode whose provider describes it. Either lookup stands without the other.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let shown = self.playback.read(cx).shown_track(cx);
         let wanted = shown.as_ref().and_then(|track| {
             let id = track.id.as_ref()?;
             let features = self.session.read(cx).features_of(Shelf::of_track(id));
-            let source = features.get::<dyn ChapterSource>()?;
-            let pages = features.get::<dyn ShowPages>();
+            let source = features.get::<dyn ChapterSource>();
+            let pages = features
+                .get::<dyn ShowPages>()
+                .filter(|_| track.is_episode());
+            if source.is_none() && pages.is_none() {
+                return None;
+            }
             Some((track.provider_id()?.to_owned(), (source, pages)))
         });
         let id = wanted.as_ref().map(|(id, _)| id.clone());
@@ -148,10 +154,13 @@ impl Chapters {
                     None => None,
                 };
                 // the description stands on its own when the chapters cannot be read
-                let chapters = source.chapters(&requested).await.unwrap_or_else(|error| {
-                    log::warn!("chapters: {error:#}");
-                    Vec::new()
-                });
+                let chapters = match source {
+                    Some(source) => source.chapters(&requested).await.unwrap_or_else(|error| {
+                        log::warn!("chapters: {error:#}");
+                        Vec::new()
+                    }),
+                    None => Vec::new(),
+                };
                 anyhow::Ok((chapters, description))
             }))
             .await;

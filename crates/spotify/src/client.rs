@@ -183,10 +183,8 @@ impl MusicApi for SpotifyClient {
             collection::saved_items(&self.session, collection::COLLECTION, albums::ALBUM_PREFIX)
                 .await?;
         let mut saved = albums::hydrate_saved_albums(&self.session, items).await?;
-        match podcasts::saved_shows(&self.session).await {
-            Ok(shows) => saved.extend(shows),
-            Err(error) => log::warn!("spotify: cannot read the followed shows: {error:#}"),
-        }
+        // a failed read of the shows must not pass for having none, or their hearts go out
+        saved.extend(podcasts::saved_shows(&self.session).await?);
         Ok(saved)
     }
 

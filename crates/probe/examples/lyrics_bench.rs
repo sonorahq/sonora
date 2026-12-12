@@ -135,6 +135,7 @@ async fn measure(track: &Track, providers: &[Arc<dyn LyricsProvider>]) -> Row {
             kind: "spotify",
             id: id.clone(),
         }),
+        episode: track.is_episode(),
     };
 
     let mut tasks = tokio::task::JoinSet::new();

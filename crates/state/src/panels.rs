@@ -286,6 +286,9 @@ impl Panels {
     /// Places an item the layout has never held right after the item it follows in the default
     /// arrangement, or where it usually goes when the layout no longer holds that one.
     fn offer(&mut self, item: Item) {
+        if self.find(item).is_some() {
+            return;
+        }
         let default = Self::default();
         let after = default.find(item).and_then(|(slot, index)| {
             let before = *default.slot(slot).get(index.checked_sub(1)?)?;
@@ -469,5 +472,21 @@ mod offered_tests {
         let mut hidden = panels;
         hidden.hide(Item::Podcasts);
         assert_eq!(Panels::read(&hidden.stored()).find(Item::Podcasts), None);
+    }
+
+    #[test]
+    fn an_item_the_layout_already_holds_is_not_offered_again() {
+        let mut stored = StoredPanels::new();
+        stored.insert(
+            Slot::Library.id().to_owned(),
+            ["songs", "podcasts", "albums", "artists"]
+                .map(str::to_owned)
+                .to_vec(),
+        );
+        let panels = Panels::read(&stored);
+        assert_eq!(
+            panels.slot(Slot::Library),
+            &[Item::Songs, Item::Podcasts, Item::Albums, Item::Artists]
+        );
     }
 }

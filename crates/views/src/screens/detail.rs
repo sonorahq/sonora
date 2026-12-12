@@ -964,7 +964,10 @@ impl Render for DetailView {
                     .map(|page| match podcast {
                         true => page.listing(
                             &self.table,
-                            div().px(inset).child(EpisodeList::new(&self.table)),
+                            div().px(inset).child(ui::TableRows::new(
+                                &self.table,
+                                EpisodeList::new(&self.table),
+                            )),
                         ),
                         false => page.table(&self.table),
                     })

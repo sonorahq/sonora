@@ -23,6 +23,7 @@ use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use rodio::Source as _;
 use sound::aac::Aac;
 use sound::decode::{self, Decoded};
+use sound::ranged;
 use sound::trim;
 
 use crate::client::AppleClient;
@@ -55,12 +56,15 @@ pub struct Loaded {
 pub fn factory(client: AppleClient) -> Arc<dyn PlaybackFactory> {
     engine::factory(move |config| Apple {
         client: client.clone(),
+        media: ranged::media("apple", || client.http().clone()),
         shelf: config.vault.as_ref().map(|vault| vault.shelf("apple")),
     })
 }
 
 struct Apple {
     client: AppleClient,
+    /// For a podcast episode's audio on its publisher's host, which gives up on one that stalls.
+    media: reqwest::Client,
     /// Where played tracks are kept, still encrypted the way Apple sent them.
     shelf: Option<Shelf>,
 }
@@ -91,9 +95,22 @@ impl Fetch for Apple {
     async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
         let id = track.require_provider()?;
         if crate::podcasts::is_episode(id) {
-            let (url, duration) = crate::podcasts::asset(&self.client, id).await?;
+            let kept = match &self.shelf {
+                Some(shelf) => stream::kept_episode(shelf, id).await,
+                None => None,
+            };
+            let (media, duration) = match kept {
+                Some(kept) => kept,
+                None => {
+                    let (url, duration) = crate::podcasts::asset(&self.client, id).await?;
+                    let media =
+                        stream::episode(&self.media, &url, id, duration, self.shelf.as_ref())
+                            .await?;
+                    (media, duration)
+                }
+            };
             return Ok(Loaded {
-                media: stream::episode(self.client.http(), &url).await?,
+                media,
                 duration,
                 loudness: None,
                 extended: false,

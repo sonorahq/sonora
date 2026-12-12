@@ -57,6 +57,10 @@ impl LyricsProvider for SpotifyLyrics {
                 .into_iter()
                 .collect());
         }
+        // an episode is read only by its own id, never matched to a song of the same name
+        if query.episode {
+            return Ok(Vec::new());
+        }
         let tracks =
             search::lyric_tracks(&session, &format!("{} {}", query.title, query.artist)).await?;
         let candidates = catalog::candidates(SOURCE, query, tracks);

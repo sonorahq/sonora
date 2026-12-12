@@ -104,10 +104,14 @@ pub async fn saved(api: &YtMusic) -> Result<Vec<Album>> {
     let mut shows = Vec::new();
     for page in 1.. {
         shows.extend(rows(&response));
-        let Some(token) = crate::subscriptions::next_page(&response).filter(|_| page < MAX_PAGES)
-        else {
+        let Some(token) = crate::subscriptions::next_page(&response) else {
             break;
         };
+        // a library cut short must not pass for the whole of it
+        anyhow::ensure!(
+            page < MAX_PAGES,
+            "the saved shows run past {MAX_PAGES} pages"
+        );
         response = api
             .execute("browse", Client::Music, json!({ "continuation": token }))
             .await

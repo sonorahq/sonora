@@ -28,7 +28,9 @@ pub async fn chapters(api: &YtMusic, video_id: &str) -> Result<Vec<Chapter>> {
         .str_at(&["videoDetails", "lengthSeconds"])
         .and_then(|seconds| seconds.parse().ok())
         .map(Duration::from_secs)
-        .unwrap_or_default();
+        .with_context(|| {
+            format!("youtube gave no length for {video_id}, so its last chapter has no end")
+        })?;
     Ok(split(starts, length))
 }
 

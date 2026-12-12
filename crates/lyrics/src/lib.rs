@@ -458,6 +458,7 @@ mod tests {
             album: None,
             duration: Duration::from_secs(263),
             track: None,
+            episode: false,
         }
     }
 
@@ -539,6 +540,7 @@ mod tests {
             album: Some("In Waves".to_owned()),
             duration: Duration::from_secs(302),
             track: None,
+            episode: false,
         };
         let ranked = rank(&query, vec![noisy, hit("In Waves", "Trivium", 302, true)]);
 
@@ -603,6 +605,7 @@ mod tests {
             album: Some("Nautical Antiques".to_owned()),
             duration: Duration::from_secs(213),
             track: None,
+            episode: false,
         };
 
         let ranked = rank(

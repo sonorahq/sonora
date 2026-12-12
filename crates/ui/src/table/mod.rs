@@ -3237,6 +3237,47 @@ pub fn table<S: TableSource>(state: &Entity<TableState<S>>) -> Table<S> {
     }
 }
 
+/// Rows a screen draws itself in place of a table, still walked by the table's keys. It holds
+/// the table's focus and answers its actions, so the arrows, Enter and the paging keys reach
+/// the rows, and it brings the selected row back into view once a search is cleared.
+#[derive(IntoElement)]
+pub struct TableRows<S: TableSource> {
+    state: Entity<TableState<S>>,
+    rows: AnyElement,
+}
+
+impl<S: TableSource> TableRows<S> {
+    pub fn new(state: &Entity<TableState<S>>, rows: impl IntoElement) -> Self {
+        Self {
+            state: state.clone(),
+            rows: rows.into_any_element(),
+        }
+    }
+}
+
+impl<S: TableSource> RenderOnce for TableRows<S> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = self.state;
+        state.update(cx, |table, cx| table.reveal_after_clear(window, cx));
+        let focus = state.read(cx).focus.clone();
+        div()
+            .id("table-rows")
+            .key_context(TABLE_CONTEXT)
+            .track_focus(&focus)
+            .on_action(window.listener_for(&state, TableState::select_next))
+            .on_action(window.listener_for(&state, TableState::select_previous))
+            .on_action(window.listener_for(&state, TableState::page_down))
+            .on_action(window.listener_for(&state, TableState::page_up))
+            .on_action(window.listener_for(&state, TableState::select_first))
+            .on_action(window.listener_for(&state, TableState::select_last))
+            .on_action(window.listener_for(&state, TableState::select_all_rows))
+            .on_action(window.listener_for(&state, TableState::select_all))
+            .on_action(window.listener_for(&state, TableState::deselect))
+            .on_action(window.listener_for(&state, TableState::activate))
+            .child(self.rows)
+    }
+}
+
 #[derive(Default)]
 struct Shown(Option<Box<dyn Listing>>);
 

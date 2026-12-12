@@ -139,6 +139,8 @@ impl Resumes {
         let playing = *playback.state() == PlaybackState::Playing;
         let seeks = playback.seeks();
         if self.resumed.as_deref() != Some(id.as_str()) {
+            // another episode came up, so the one moved before is decided afresh when it returns
+            self.resumed = None;
             if playing && at < LEAD && self.top.as_ref().is_none_or(|(top, _)| *top != id) {
                 self.top = Some((id.clone(), seeks));
             }
@@ -165,17 +167,27 @@ impl Resumes {
                 .top
                 .as_ref()
                 .is_some_and(|(top, at)| *top == id && *at == seeks);
+            // a seek the listener made since this episode started from the top is their choice
+            let sought = self
+                .top
+                .as_ref()
+                .is_some_and(|(top, at)| *top == id && *at != seeks);
             match kept {
                 // the player already went back there itself
                 Some(kept) if at.abs_diff(kept) <= LEAD => self.resumed = Some(id.clone()),
                 // started from the top, so it moves to where it was left
-                Some(kept) if top || at < LEAD => {
+                Some(kept) if top || (at < LEAD && !sought) => {
                     log::debug!("resumes: moving {id} to {kept:?}");
                     self.resumed = Some(id);
                     self.waits = 0;
                     self.top = None;
-                    self.playback
-                        .update(cx, |playback, cx| playback.seek(kept, cx));
+                    // only the engine here, and not as the listener's seek: another device that
+                    // took playback meanwhile plays a track of its own
+                    self.playback.update(cx, |playback, cx| {
+                        if playback.steered(cx).is_none() {
+                            playback.locally(cx, |playback, cx| playback.seek(kept, cx));
+                        }
+                    });
                     return;
                 }
                 // the position may still belong to the track before, so this waits a few

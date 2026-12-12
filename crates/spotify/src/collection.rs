@@ -77,30 +77,47 @@ pub(super) fn saved_collection(session: Session) -> SavedCollectionPages {
         }
         tokio::join!(
             send_saved_tracks(&session, tracks_out, &tracks),
-            send_saved_page(albums_out, async {
-                let mut saved = hydrate_saved_albums(&session, albums).await?;
-                match crate::podcasts::saved_shows(&session).await {
-                    Ok(shows) => saved.extend(shows),
-                    Err(error) => log::warn!("spotify: cannot read the followed shows: {error:#}"),
-                }
-                Ok(saved)
-            }),
+            send_albums_and_shows(&session, albums_out, albums),
         );
     });
     SavedCollectionPages { tracks, albums }
 }
 
-/// Finishes one list independently and stops its hydration if the consumer leaves.
-async fn send_saved_page<T>(
-    out: mpsc::Sender<Result<Page<T>>>,
-    work: impl Future<Output = Result<Vec<T>>>,
+/// Sends the saved albums as one page and the followed shows as the next, or the show read's
+/// failure as where the listing ends. The albums stay when only the shows fail, and a library
+/// that held a snapshot keeps all of it rather than losing its shows to a failed read.
+async fn send_albums_and_shows(
+    session: &Session,
+    out: mpsc::Sender<Result<Page<music::Album>>>,
+    albums: Vec<CollectionItem>,
 ) {
-    tokio::select! {
+    let read = async {
+        tokio::join!(
+            hydrate_saved_albums(session, albums),
+            crate::podcasts::saved_shows(session)
+        )
+    };
+    let (albums, shows) = tokio::select! {
         biased;
-        () = out.closed() => {}
-        result = work => {
-            out.try_send(result.map(|items| Page { total: Some(items.len()), items })).ok();
+        () = out.closed() => return,
+        read = read => read,
+    };
+    let albums = match albums {
+        Ok(albums) => albums,
+        Err(error) => {
+            out.send(Err(error)).await.ok();
+            return;
         }
+    };
+    let total = albums.len() + shows.as_ref().map_or(0, Vec::len);
+    let first = Page {
+        total: Some(total),
+        items: albums,
+    };
+    if out.send(Ok(first)).await.is_ok() {
+        out.send(shows.map(|items| Page { total: None, items }))
+            .await
+            .ok();
     }
 }
 

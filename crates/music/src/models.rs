@@ -726,6 +726,11 @@ pub struct Album {
 }
 
 impl Album {
+    /// Whether this is a podcast show, whose episodes are its tracks.
+    pub fn is_show(&self) -> bool {
+        self.release_type == ReleaseType::Podcast
+    }
+
     /// Fills in release dates for tracks loaded alongside this album.
     pub fn date_tracks(&self, tracks: &mut [Track]) {
         let date = self
@@ -1367,6 +1372,9 @@ pub struct LyricsQuery {
     pub album: Option<String>,
     pub duration: Duration,
     pub track: Option<TrackKey>,
+    /// Whether this asks for a podcast episode's transcript rather than a song's lyrics, so a
+    /// source must never answer it with a song that happens to share its title.
+    pub episode: bool,
 }
 
 impl LyricsQuery {
