@@ -146,7 +146,6 @@ search-saved =
 
 # song page
 song-eyebrow = Këngë
-song-view-album = Shiko albumin
 song-about = Rreth kësaj kënge
 song-album = Albumi
 song-album-artist = Artisti i albumit

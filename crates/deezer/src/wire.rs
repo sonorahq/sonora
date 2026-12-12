@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use music::{
-    AccountChoice, Album, ArtistRef, Credit, Genre, GenreItem, GenreSection, ItemId, Playlist,
-    ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile, calendar, escape,
+    AccountChoice, Album, ArtistRef, CoverOrigin, Credit, Genre, GenreItem, GenreSection, ItemId,
+    Playlist, ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UserProfile, calendar, escape,
 };
 use serde_json::Value;
 
@@ -398,6 +398,7 @@ pub fn track(value: &Value) -> Option<Track> {
             .or_else(|| text(&album, &["release_date"]))
             .and_then(music::ReleaseDate::parse),
         meta: TrackMeta {
+            isrc: plain(value, &["ISRC", "isrc"]),
             bpm: value
                 .get("bpm")
                 .and_then(|bpm| bpm.as_f64().or_else(|| bpm.as_str()?.parse().ok()))
@@ -505,7 +506,13 @@ pub fn playlist(value: &Value, user_id: &str) -> Option<Playlist> {
     // a playlist with no picture of its own answers with a collage of four album hashes, and
     // PICTURE_TYPE is what says the url is built under `cover` rather than `playlist`
     let md5 = text(value, &["PLAYLIST_PICTURE", "picture"]);
-    let kind = text(value, &["PICTURE_TYPE"]).unwrap_or("playlist");
+    let picture_type = text(value, &["PICTURE_TYPE"]);
+    let cover_origin = match (picture_type, md5) {
+        (Some("cover"), _) => CoverOrigin::Provider,
+        (Some("playlist"), Some(_)) => CoverOrigin::Own { fallback: None },
+        _ => CoverOrigin::Unknown,
+    };
+    let kind = picture_type.unwrap_or("playlist");
     Some(Playlist {
         revision: None,
         id: ItemId::provider(playlist_id),
@@ -520,6 +527,7 @@ pub fn playlist(value: &Value, user_id: &str) -> Option<Playlist> {
             .unwrap_or_else(|| truthy(value, &["public"])),
         cover: image(kind, md5, 300)
             .or_else(|| text(value, &["picture_medium"]).map(str::to_owned)),
+        cover_origin,
         track_count: number(value, &["NB_SONG", "nb_tracks"]).unwrap_or(0) as u32,
         modified_at: when(value, &["DATE_MOD"]),
         read_only: false,
@@ -669,6 +677,7 @@ fn made(id: String, name: &str, cover: Option<String>, track_count: u32) -> Play
         blend: false,
         public: true,
         cover,
+        cover_origin: CoverOrigin::Unknown,
         track_count,
         modified_at: None,
         read_only: false,

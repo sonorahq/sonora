@@ -141,7 +141,6 @@ search-saved = { $count ->
 
 # song page
 song-eyebrow = Lagu
-song-view-album = Lihat album
 song-about = Tentang lagu ini
 song-album = Album
 song-album-artist = Artis album

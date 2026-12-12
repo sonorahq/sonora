@@ -141,7 +141,6 @@ search-saved =
 
 # song page
 song-eyebrow = 曲
-song-view-album = アルバムを表示
 song-about = この曲について
 song-album = アルバム
 song-album-artist = アルバムアーティスト

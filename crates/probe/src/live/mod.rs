@@ -8,4 +8,5 @@ mod playlist_reorder;
 mod podcasts;
 mod release_type;
 mod smart_playlist;
+mod song_matching;
 mod youtube_podcasts;

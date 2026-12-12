@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use ui::{
@@ -16,7 +17,8 @@ use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
-    AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora, Variant,
+    Addition, AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora,
+    Variant,
 };
 
 use crate::chrome::panels;
@@ -522,7 +524,11 @@ impl SidebarLeft {
             // out of reach above the first entry.
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedPin>, _, cx| {
-                    if !event.bounds.contains(&event.event.position) || this.drop_gap == Some(0) {
+                    // A selection only goes into playlists, so it never takes a place in the list.
+                    if !event.bounds.contains(&event.event.position)
+                        || event.drag(cx).is_group()
+                        || this.drop_gap == Some(0)
+                    {
                         return;
                     }
                     this.drop_gap = Some(0);
@@ -734,13 +740,14 @@ impl SidebarLeft {
                         }
                         return;
                     };
+                    let dragged = event.drag(cx);
                     let into = (drop_into(event.bounds, event.event.position)
-                        && this.accepts(&event.drag(cx).pin, &target, cx))
+                        && this.accepts(dragged, &target, cx))
                     .then(|| target.clone());
-                    let gap = match (&into, held) {
-                        (Some(_), _) => None,
-                        (None, true) => Some(gap),
-                        (None, false) => Some(count),
+                    let gap = match (&into, dragged.is_group(), held) {
+                        (Some(_), _, _) | (None, true, _) => None,
+                        (None, false, true) => Some(gap),
+                        (None, false, false) => Some(count),
                     };
                     if this.drop_gap != gap || this.drop_into != into {
                         this.drop_gap = gap;
@@ -764,14 +771,34 @@ impl SidebarLeft {
             .into_any_element()
     }
 
-    /// Whether `target` takes the dragged `song`: a playlist the listener may edit, on the same
-    /// shelf as the song, since a provider adds only its own tracks.
-    fn accepts(&self, song: &Pin, target: &Pin, cx: &App) -> bool {
+    /// Whether `target` takes every dragged song: a playlist the listener may edit, on the same
+    /// shelf as the songs, since a provider adds only its own tracks.
+    fn accepts(&self, dragged: &DraggedPin, target: &Pin, cx: &App) -> bool {
         let playlist = state::pinned_item(target);
-        song.kind == PinKind::Song
-            && target.kind == PinKind::Playlist
-            && Shelf::of_track(&state::pinned_track(song)) == Shelf::of(&playlist)
+        let shelf = Shelf::of(&playlist);
+        target.kind == PinKind::Playlist
+            && dragged.pins().iter().all(|song| {
+                song.kind == PinKind::Song && Shelf::of_track(&state::pinned_track(song)) == shelf
+            })
             && self.library.read(cx).is_editable(&playlist)
+    }
+
+    /// Adds a dropped selection of songs to a playlist in their order, leaving out the songs the
+    /// playlist is known to hold and repeats within the selection.
+    fn add_all_into(&self, target: &Pin, songs: &[Pin], cx: &mut Context<Self>) {
+        let playlist = state::pinned_item(target);
+        let library = self.library.read(cx);
+        let mut seen = HashSet::new();
+        let tracks = songs
+            .iter()
+            .map(state::pinned_track)
+            .filter(|track| {
+                library.holds(&playlist, track) != Some(true) && seen.insert(track.clone())
+            })
+            .collect();
+        self.library.update(cx, |library, cx| {
+            library.add_tracks_to_playlist(playlist, Addition::Tracks(tracks), cx)
+        });
     }
 
     /// Adds a dropped song to a playlist, and asks first when the playlist holds the song already.
@@ -833,6 +860,7 @@ impl Render for SidebarLeft {
         let theme = *cx.theme();
         let sidebar_bg = theme.sidebar;
         let sidebar_border = theme.sidebar_border;
+        let foot = super::foot_radius(window, cx);
 
         self.adapt(super::Chrome::reserved_right(cx), window, cx);
 
@@ -884,9 +912,11 @@ impl Render for SidebarLeft {
             .on_drop(cx.listener(|this, dragged: &DraggedPin, window, cx| {
                 let gap = this.drop_gap.take();
                 this.dropping = false;
-                match this.drop_into.take() {
-                    Some(playlist) => this.add_into(&playlist, &dragged.pin, window, cx),
-                    None => {
+                match (this.drop_into.take(), dragged.is_group()) {
+                    (Some(playlist), true) => this.add_all_into(&playlist, &dragged.pins(), cx),
+                    (Some(playlist), false) => this.add_into(&playlist, &dragged.pin, window, cx),
+                    (None, true) => {}
+                    (None, false) => {
                         let pin = dragged.pin.clone().origin(None);
                         this.pins.update(cx, |pins, cx| pins.place(pin, gap, cx));
                     }
@@ -895,6 +925,7 @@ impl Render for SidebarLeft {
             }))
             .when(!self.is_open() && !self.lingering, |this| this.hidden())
             .bg(sidebar_bg)
+            .rounded_bl(foot)
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.
             .border_color(match overlaid {

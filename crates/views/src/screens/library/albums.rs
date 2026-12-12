@@ -442,7 +442,7 @@ impl TableSource for AlbumSource {
         self.menu.reset(cx);
     }
 
-    fn populated(&self, field: AlbumField, cx: &App) -> bool {
+    fn populated(&self, field: AlbumField, _rows: &[usize], cx: &App) -> bool {
         match field {
             AlbumField::LikedAt => self.library.read(cx).dates_likes(LibraryPart::Albums),
             AlbumField::Random => false,
@@ -450,8 +450,8 @@ impl TableSource for AlbumSource {
         }
     }
 
-    fn sorts_by(&self, field: AlbumField, cx: &App) -> bool {
-        field == AlbumField::Random || self.populated(field, cx)
+    fn sorts_by(&self, field: AlbumField, populated: bool, _cx: &App) -> bool {
+        field == AlbumField::Random || populated
     }
 
     fn directed(&self, field: AlbumField) -> bool {

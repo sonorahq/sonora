@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    AiMarks, Chapters, CollectionRadio, Comments, Downloads, Keeps, PlaylistArrival,
+    AiMarks, ArtistBios, Chapters, CollectionRadio, Comments, Downloads, Keeps, PlaylistArrival,
     PlaylistCovers, PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
     ShowPages, SkipSegments, SongArrival,
 };
@@ -343,6 +343,7 @@ impl YouTubeProvider {
 /// but it lists the latest like first.
 fn features(client: &Arc<YouTubeClient>) -> Features {
     Features::default()
+        .fact(ArtistBios)
         .with::<dyn Radio>(client.clone())
         .with::<dyn CollectionRadio>(client.clone())
         .with::<dyn PlaylistVisibility>(client.clone())

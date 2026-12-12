@@ -1,6 +1,7 @@
 members-title = Members
 members-empty = Start or join a Session to see who is listening with you
 members-picked = Queued the song playing now
+members-listens-on = { $name }, listening on { $service }
 
 # login
 login-restoring = Checking your saved session…
@@ -192,7 +193,7 @@ search-saved =
 
 # song page
 song-eyebrow = Song
-song-view-album = View album
+song-show-in-folder = Show in folder
 song-about = About this song
 song-album = Album
 song-album-artist = Album artist

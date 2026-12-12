@@ -2,9 +2,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, EntityId, SpringConfig, SpringState, Subscription, Task, Window};
+use gpui::prelude::*;
+
+use gpui::{
+    App, Context, EntityId, Hsla, Pixels, SpringConfig, SpringState, Subscription, Task, Window,
+    div,
+};
 use music::{Listening, Spectrum};
-use ui::Levels;
+use ui::{Levels, Visualizer, VisualizerStyle};
 
 /// How long the drawn levels take to close 63% of the gap to the analyzer's. A time constant
 /// rather than a share per frame, so the motion is the same on a 60 Hz and a 144 Hz display
@@ -51,6 +56,9 @@ struct State {
     pacing: Option<Task<()>>,
     /// Waits for the window to become visible so rendering can resume the updates.
     visibility: Option<Subscription>,
+    /// The view that draws the spectrum alone, which a step that only moves the levels redraws
+    /// instead of the owner.
+    drawn_by: Option<EntityId>,
     /// How far the spectrum has come into view, from 0 hidden to 1 at full height.
     presence: SpringState,
 }
@@ -120,6 +128,17 @@ impl VisualizerDrive {
         }
         drop(state);
         self.arm(watch, window);
+    }
+
+    /// Has steps that only move the levels redraw `view`, a [`SpectrumView`] drawing them,
+    /// rather than the owner.
+    pub fn draw_through(&self, view: EntityId) {
+        self.state.borrow_mut().drawn_by = Some(view);
+    }
+
+    /// Notes that the spectrum was drawn, which keeps the updates going.
+    fn saw(&self) {
+        self.state.borrow_mut().seen = Some(Instant::now());
     }
 
     /// Starts the updates from the next frame.
@@ -219,11 +238,21 @@ impl VisualizerDrive {
             if redraw {
                 state.drawn = Some(now);
             }
-            redraw
+            // The owner draws how far the spectrum shows, so only levels moving at full height
+            // can be left to the view drawing them.
+            let alone = state.presence == before && state.presence == SHOWN;
+            redraw.then_some(match (alone, state.drawn_by) {
+                (true, Some(view)) => (view, None),
+                (false, Some(view)) => (watch, Some(view)),
+                (_, None) => (watch, None),
+            })
         };
 
-        if redraw {
-            cx.notify(watch);
+        if let Some((first, second)) = redraw {
+            cx.notify(first);
+            if let Some(second) = second {
+                cx.notify(second);
+            }
             // Arm the platform frame source as well as dirtying the view.
             window.on_next_frame(|_, _| {});
         }
@@ -239,6 +268,56 @@ impl VisualizerDrive {
                 .update(cx, |_, window, cx| Self { state }.step(watch, window, cx))
                 .ok();
         }));
+    }
+}
+
+/// What a [`SpectrumView`] draws besides the levels, decided by the view that places it.
+#[derive(Clone, Copy, PartialEq)]
+pub struct SpectrumLook {
+    /// How tall the box of the spectrum is.
+    pub max: Pixels,
+    pub style: VisualizerStyle,
+    pub tint: Option<Hsla>,
+    pub corner: Option<Pixels>,
+}
+
+/// The spectrum as a view of its own, so the levels moving redraw it alone. It reads the levels
+/// and how far the spectrum shows from its drive, and the rest from the look its owner sets.
+pub struct SpectrumView {
+    drive: VisualizerDrive,
+    look: Option<SpectrumLook>,
+}
+
+impl SpectrumView {
+    pub fn new(drive: VisualizerDrive) -> Self {
+        Self { drive, look: None }
+    }
+
+    /// Sets what the spectrum draws besides its levels, answering whether that changed.
+    pub fn set_look(&mut self, look: SpectrumLook) -> bool {
+        let changed = self.look != Some(look);
+        self.look = Some(look);
+        changed
+    }
+}
+
+impl Render for SpectrumView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.drive.saw();
+        let Some(look) = self.look else {
+            return div();
+        };
+        div().size_full().child(
+            Visualizer::new(self.drive.levels(), look.max)
+                .opacity(self.drive.presence())
+                .style_kind(look.style)
+                .when_some(look.tint, |this, tint| this.tint(tint))
+                .when_some(look.corner, |this, radius| this.corner_radius(radius))
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0(),
+        )
     }
 }
 

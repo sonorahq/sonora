@@ -3,10 +3,12 @@
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{Context, Entity, Render, Window, div};
+use gpui::{App, Context, Entity, Render, Window, div};
 use i18n::t;
 use state::{CdmState, Drm, Sonora};
 use ui::{ActiveTheme as _, Button, Label, Modal, ModalFocus, Text};
+
+use crate::shared::overlay::Overlay;
 
 pub(crate) struct WidevinePrompt {
     drm: Entity<Drm>,
@@ -37,6 +39,15 @@ impl WidevinePrompt {
             }
             _ => {}
         }
+    }
+}
+
+impl Overlay for WidevinePrompt {
+    fn open(&self, _: &Window, cx: &App) -> bool {
+        matches!(
+            self.drm.read(cx).state(),
+            CdmState::Wanted | CdmState::Offering | CdmState::Offered(_) | CdmState::Installing
+        )
     }
 }
 

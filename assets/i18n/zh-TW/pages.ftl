@@ -1,6 +1,7 @@
 members-title = 成員
 members-empty = 發起或加入一起聽，即可看到誰在和你一起收聽
 members-picked = 將正在播放的歌曲加入了播放佇列
+members-listens-on = { $name }，正在用 { $service } 聆聽
 
 # login
 login-restoring = 正在檢查已儲存的工作階段…
@@ -9,6 +10,7 @@ login-browser-confirmed = 登入完成。你可以返回 Sonora 了。
 login-signed-in = 已登入為 { $name }
 login-failed-title = 登入失敗
 login-window-title = 登入 { $provider }
+challenge-window-title = 向 { $provider } 證明你不是機器人
 login-problem-region = Spotify 不會從你所在的國家/地區開啟工作階段。請從你的居住國家/地區登入，或更改 Spotify 帳號上的國家/地區。
 login-problem-credentials = 你為此服務儲存的工作階段已失效。請重新登入以繼續。
 login-problem-password = 伺服器不接受該使用者名稱和密碼。請檢查後重試。
@@ -93,6 +95,7 @@ artist-releases = 發行作品
 artist-filter-all = 全部
 artist-filter-singles = 單曲
 artist-filter-eps = EP
+artist-playlists = 播放清單
 artist-appears-on = 收錄於
 album-also-like = 你可能也喜歡
 album-label = ℗ { $label }
@@ -148,12 +151,12 @@ search-saved =
 
 # song page
 song-eyebrow = 歌曲
-song-view-album = 檢視專輯
 song-about = 關於這首歌
 song-album = 專輯
 song-album-artist = 專輯藝人
 song-released = 發行日期
 song-streams = 播放次數
+song-description = 說明
 song-position = 位置
 song-label = 唱片公司
 song-popularity = 熱度
@@ -287,4 +290,15 @@ releases-unsupported = 此服務尚未支援最新發行功能。
 releases-guest = 訪客模式無法使用最新發行功能。請先登入，Sonora 才能得知你追蹤了哪些藝人。
 releases-offline = 請重新連線以完成載入最新發行作品。
 releases-incomplete = 無法載入部分藝人的作品。
+song-fans = 粉絲
+song-fans-boards = 粉絲排行榜
+song-fans-top = 最常聽
+song-fans-first = 初期最常聽
+song-fans-top-caption = 播放次數最多
+song-fans-first-caption = 發行後前 { $days ->
+   *[other] { $days } 天
+} 內播放次數最多
+song-fan-plays = { $count ->
+   *[other] { $shown } 次播放
+}
 

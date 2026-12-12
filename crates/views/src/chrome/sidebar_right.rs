@@ -240,6 +240,7 @@ impl Render for SidebarRight {
         }
 
         let theme = *cx.theme();
+        let foot = super::foot_radius(window, cx);
         // The tab switched to enters the way a page does: a scrim of the sidebar's own colour
         // fades off it, so the queue and lyrics stay cached. A see-through window has no such
         // colour, so there the tab carries the fade itself and is drawn uncached while it runs,
@@ -251,10 +252,13 @@ impl Render for SidebarRight {
             SideTab::Comments => self.comments.clone().into_any_element(),
             SideTab::Chapters => self.chapters.clone().into_any_element(),
             _ if dissolving => self.aside.clone().into_any_element(),
+            // The lyrics sheet redraws on its own while a song plays, which leaves the sidebar
+            // and the workspace around it be.
             _ => self
                 .aside
                 .clone()
                 .cached(StyleRefinement::default().size_full())
+                .when(self.tab == SideTab::Lyrics, |this| this.island())
                 .into_any_element(),
         };
 
@@ -272,6 +276,7 @@ impl Render for SidebarRight {
             // them. Under a see-through window the workspace lays its fill before the sheet, so a
             // blur at the sheet's edge finds the sidebar there rather than the desktop.
             .when(!theme.transparent, |this| this.bg(theme.sidebar))
+            .rounded_br(foot)
             .border_color(gpui::transparent_black())
             .child(
                 div()
@@ -291,7 +296,14 @@ impl Render for SidebarRight {
                             .child(tab),
                     )
                     .when(hidden > 0. && !theme.transparent, |this| {
-                        this.child(div().absolute().inset_0().bg(theme.sidebar).opacity(hidden))
+                        this.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded_br(foot)
+                                .bg(theme.sidebar)
+                                .opacity(hidden),
+                        )
                     }),
             )
             .into_any_element()

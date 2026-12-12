@@ -27,9 +27,9 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    AiMarks, Downloads, EditableLibrary, EditorsPicks, FolderEdits, Keeps, NewReleases, Pins,
-    PlaylistArrival, PlaylistFolders, PlaylistOrder, PodcastCharts, PublicService, Qualities,
-    Radio, ServiceIds, ShelfPages, ShowPages, SongArrival,
+    AiMarks, ArtistBios, Downloads, EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, Keeps,
+    NewReleases, Pins, PlaylistArrival, PlaylistFolders, PlaylistOrder, PodcastCharts,
+    PublicService, Qualities, Radio, ServiceIds, ShelfPages, ShowPages, SongArrival,
 };
 use music::{
     Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
@@ -142,6 +142,7 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
         // library comes newest first because its listing asks Apple to sort that way, and your
         // own playlists come oldest first.
         features: Features::default()
+            .fact(ArtistBios)
             .with::<dyn Radio>(api.clone())
             .with::<dyn NewReleases>(api.clone())
             .with::<dyn EditorsPicks>(api.clone())
@@ -153,6 +154,7 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
             .with::<dyn FolderEdits>(api.clone())
             .with::<dyn ShowPages>(api.clone())
             .with::<dyn PodcastCharts>(api.clone())
+            .with::<dyn IsrcLookup>(api.clone())
             .with::<dyn AiMarks>(marks)
             .fact(Keeps)
             .fact(Downloads)

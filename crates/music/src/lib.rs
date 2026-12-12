@@ -22,6 +22,8 @@ pub mod potoken;
 pub mod progress;
 mod redact;
 pub mod smart;
+mod song_ref;
+pub use song_ref::{Isrc, SongRef};
 pub mod stations;
 pub mod tls;
 pub use item_id::ItemId;
@@ -44,14 +46,14 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Chapter, Comment, Contributor, CoverSize, Credit, CreditSection, Engagement, EpisodeProgress,
-    Fan, Fans, Featured, Filed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsAttribution, LyricsHit, LyricsLane, LyricsLine, LyricsQuery,
-    LyricsSubmitter, LyricsWord, Meta, Mixed, OutlineEntry, PinOutcome, PinTarget, PinTargetKind,
-    Playlist, PlaylistDetail, PlaylistFolder, Plays, PodcastChart, RadioStation, ReleaseType,
-    RomanizedText, SavedArtist, ScanDepth, ScanReport, SectionLink, ShowAbout, SkipSegment,
-    StationDraft, Track, TrackKey, TrackMeta, TrackNotes, TrackTags, UpcomingRelease, UserDetail,
-    UserProfile, Voice, WritingSystem, share_text,
+    Chapter, Comment, Contributor, CoverOrigin, CoverSize, Credit, CreditSection, Engagement,
+    EpisodeProgress, Fan, Fans, Featured, Filed, Found, Genre, GenreDetail, GenreItem,
+    GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsAttribution, LyricsHit, LyricsLane,
+    LyricsLine, LyricsQuery, LyricsSubmitter, LyricsWord, Meta, Mixed, OutlineEntry, PinOutcome,
+    PinTarget, PinTargetKind, Playlist, PlaylistDetail, PlaylistFolder, Plays, PodcastChart,
+    RadioStation, ReleaseType, RomanizedText, SavedArtist, ScanDepth, ScanReport, SectionLink,
+    ShowAbout, SkipSegment, StationDraft, Track, TrackKey, TrackMeta, TrackNotes, TrackTags,
+    UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{

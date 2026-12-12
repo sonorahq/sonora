@@ -5,11 +5,13 @@ use gpui::{
 };
 use i18n::t;
 use music::features::{FixedCovers, FolderEdits, PlaylistCovers};
-use music::{Filed, ItemId, Playlist, TrackId};
+use music::{CoverOrigin, Filed, ItemId, Playlist, TrackId};
 use state::{Addition, CoverEdit, Leaving, Outcome, Shelf, Sonora, Toasts, cover_problem};
 use ui::{
     ActiveTheme as _, Artwork, Button, Field, Form, Input, Modal, ModalFocus, PinKind, TabBar,
 };
+
+use crate::shared::overlay::Overlay;
 
 #[derive(Clone)]
 pub(crate) enum Edit {
@@ -198,25 +200,25 @@ impl PlaylistEditor {
         }
     }
 
-    fn remove_cover(&mut self, cx: &mut Context<Self>) {
-        self.cover = CoverEdit::Remove;
+    /// Takes the cover off on saving, or only drops the picked picture when the playlist shows
+    /// the provider's own cover, since there is nothing of the listener's to take off then.
+    fn remove_cover(&mut self, origin: &CoverOrigin, cx: &mut Context<Self>) {
+        self.cover = match origin.removable() {
+            true => CoverEdit::Remove,
+            false => CoverEdit::Keep,
+        };
         cx.notify();
     }
 
-    /// The cover the preview shows: the picked file, nothing once removed, and otherwise the
-    /// playlist's current cover as the library knows it.
-    fn preview(&self, playlist: &Playlist, cx: &App) -> Option<SharedString> {
-        match &self.cover {
-            CoverEdit::Replace(path) => Some(format!("file://{}", path.display()).into()),
-            CoverEdit::Remove => None,
-            CoverEdit::Keep => Sonora::global(cx)
-                .library
-                .read(cx)
-                .playlist(&playlist.id)
-                .unwrap_or(playlist)
-                .cover
-                .clone()
-                .map(Into::into),
+    /// The cover the preview shows for `playlist` as the library knows it now: the picked file,
+    /// the cover the playlist falls back to once its own is removed, and otherwise its current
+    /// cover. A fallback the provider only reveals on saving shows as no cover.
+    fn preview(&self, playlist: &Playlist) -> Option<SharedString> {
+        match (&self.cover, &playlist.cover_origin) {
+            (CoverEdit::Replace(path), _) => Some(format!("file://{}", path.display()).into()),
+            (CoverEdit::Remove, CoverOrigin::Own { fallback }) => fallback.clone().map(Into::into),
+            (CoverEdit::Remove, _) => None,
+            (CoverEdit::Keep, _) => playlist.cover.clone().map(Into::into),
         }
     }
 
@@ -374,12 +376,21 @@ impl PlaylistEditor {
             .read(cx)
             .features_of(Shelf::of(&playlist.id));
         let covers = features.has::<dyn PlaylistCovers>();
-        let removable = self.cover != CoverEdit::Remove && !features.has::<FixedCovers>();
+        let library = Sonora::global(cx).library.read(cx);
+        let current = library.playlist(&playlist.id).unwrap_or(playlist);
+        let preview = self.preview(current);
+        let origin = current.cover_origin.clone();
+        let removable = !features.has::<FixedCovers>()
+            && match self.cover {
+                CoverEdit::Keep => origin.removable(),
+                CoverEdit::Replace(_) => true,
+                CoverEdit::Remove => false,
+            };
         div()
             .flex()
             .gap(theme.metrics.pad)
             .child(
-                Artwork::new(self.preview(playlist, cx))
+                Artwork::new(preview)
                     .size(theme.metrics.cover)
                     .corner_radius(theme.radius)
                     .fallback(PinKind::Playlist.icon())
@@ -417,14 +428,20 @@ impl PlaylistEditor {
                                             .small()
                                             .icon("icons/image-off.svg")
                                             .label(t!("playlist-cover-remove"))
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.remove_cover(cx)),
-                                            ),
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.remove_cover(&origin, cx)
+                                            })),
                                     )
                                 }),
                         )
                     }),
             )
+    }
+}
+
+impl Overlay for PlaylistEditor {
+    fn open(&self, _: &Window, _: &App) -> bool {
+        self.edit.is_some()
     }
 }
 
@@ -436,10 +453,17 @@ impl Render for PlaylistEditor {
         let theme = *cx.theme();
         let shelves = self.shelves(&edit, cx);
         let imports = self.imports(&edit, shelves.is_some(), cx);
+        let width = theme.metrics.cover * 2.8;
+        // The cover preview sits beside the name field, so the dialog widens by the preview and
+        // its gap to keep the field as wide as the one in the dialog that creates a playlist.
+        let width = match &edit {
+            Edit::Details(_) => width + theme.metrics.cover + theme.metrics.pad,
+            _ => width,
+        };
 
         Modal::new("playlist-editor", edit.title())
             .focus(self.focus.handle())
-            .w(theme.metrics.cover * 2.8)
+            .w(width)
             .when_some(edit.detail(), Modal::detail)
             .when_some(shelves, Modal::child)
             .map(|modal| match &edit {

@@ -158,7 +158,7 @@ impl Render for NowPlayingPreview {
                 (width, (width * ASPECT).round())
             }
         };
-        let sample = self.stage.playing_or_picked(cx);
+        let sample = self.stage.sample(cx);
         let cover = sample.large_cover(cx);
         let settings = Sonora::global(cx).settings.read(cx);
         let ambient = settings.ambient();

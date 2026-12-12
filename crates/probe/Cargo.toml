@@ -11,6 +11,7 @@ deezer.workspace = true
 image.workspace = true
 jellyfin.workspace = true
 local.workspace = true
+logic.workspace = true
 lyric-sources.workspace = true
 lyrics.workspace = true
 music.workspace = true

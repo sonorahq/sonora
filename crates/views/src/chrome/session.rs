@@ -11,6 +11,7 @@ use state::{Listening, Room, SESSION_CODE_LENGTH, Session, Sonora};
 use ui::{ActiveTheme as _, Button, Field, Form, Modal, ModalFocus, OtpInput, OtpSlots};
 
 use crate::shared::copy_text;
+use crate::shared::overlay::Overlay;
 
 /// How many digits a code shows in each group, with a dash between the groups.
 const GROUP: usize = 3;
@@ -56,6 +57,12 @@ impl SessionJoin {
         self.code.update(cx, |code, cx| code.set_value("", cx));
         self.listening
             .update(cx, |listening, cx| listening.show_join(false, cx));
+    }
+}
+
+impl Overlay for SessionJoin {
+    fn open(&self, _: &Window, cx: &App) -> bool {
+        self.listening.read(cx).join_shown()
     }
 }
 
@@ -131,14 +138,27 @@ impl SessionCode {
     }
 }
 
+impl Overlay for SessionCode {
+    fn open(&self, _: &Window, cx: &App) -> bool {
+        let listening = self.listening.read(cx);
+        listening.room().is_some() && listening.code_shown()
+    }
+}
+
 impl Render for SessionCode {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let listening = self.listening.read(cx);
         let shown = listening
             .room()
             .filter(|_| listening.code_shown())
-            .map(|room| (room.code.clone(), room.provider.clone()));
-        let Some((code, provider)) = shown else {
+            .map(|room| {
+                (
+                    room.code.clone(),
+                    room.provider.clone(),
+                    room.takes_any_provider(),
+                )
+            });
+        let Some((code, provider, any)) = shown else {
             self.focus.leave(window, cx);
             return div().into_any_element();
         };
@@ -148,13 +168,17 @@ impl Render for SessionCode {
             .read(cx)
             .account(&provider)
             .map_or(provider, |(name, _)| name.to_owned());
+        let detail = match any {
+            true => t!("devices-session-code-detail-any"),
+            false => t!("devices-session-code-detail", provider = provider),
+        };
         let spoken = spaced(&code);
         let copied = code.clone();
 
         Modal::new("session-code", t!("devices-session-code-title"))
             .focus(self.focus.handle())
             .w(cx.theme().metrics.cover * WIDTH)
-            .detail(t!("devices-session-code-detail", provider = provider))
+            .detail(detail)
             .child(
                 div().flex().justify_center().child(
                     // read out as the digits in their groups, not as one large number
@@ -212,6 +236,7 @@ pub(crate) fn people(room: &Room) -> Vec<JamMember> {
             image: member.image.clone(),
             host: member.host,
             you: room.is_you(member),
+            provider: member.provider.clone(),
         })
         .collect();
     people.sort_by_key(|member| !member.host);

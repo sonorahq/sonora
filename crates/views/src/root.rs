@@ -2,14 +2,15 @@ use gpui::{AnyView, Context, Entity, MouseButton, NavigationDirection, Render, T
 use gpui::{App, Font, FontFallbacks, SharedString, StyleRefinement, font, prelude::*};
 use gpui::{Pixels, Window, deferred, div};
 use input::{
-    CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenFilter, OpenSearch,
-    OpenSettings, Refresh, ShowMembers, Throttle as _, ToggleChapters, ToggleComments,
+    CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenAlbums, OpenArtists,
+    OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch, OpenSettings,
+    OpenSongs, Refresh, ShowMembers, Throttle as _, ToggleChapters, ToggleComments,
     ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleWindowFullscreen,
     ZoomWindow,
 };
 use music::TrackId;
 use music::features::Playcounts;
-use router::{Destination, NavigationEvent, back, forward, navigate};
+use router::{Destination, LibraryTab, NavigationEvent, back, forward, navigate};
 use state::{
     ArtistDetail, BrowsePage, Detail, FolderShuffle, GenreDetails, Genres, HistoryState, Home, Io,
     Library, LibraryState, Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan,
@@ -33,6 +34,7 @@ use crate::screens::settings::SettingsHeader;
 use crate::shared::ambient::{self, Ambient};
 use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
+use crate::shared::overlay::Overlays;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
 use crate::shared::shell_swap::{Phase, ShellSwap};
@@ -129,20 +131,24 @@ impl Dialogs {
         }
     }
 
-    fn views(&self) -> [AnyView; 11] {
+    /// The dialogs open now, in the order they stack. See [`Overlays`].
+    fn mount(&self, overlays: &mut Overlays, window: &Window, cx: &App) -> Vec<AnyView> {
         [
-            self.playlist_editor.clone().into(),
-            self.smart_playlist_editor.clone().into(),
-            self.station_editor.clone().into(),
-            self.tag_editor.clone().into(),
-            self.confirm.clone().into(),
-            self.widevine.clone().into(),
-            self.soloist.clone().into(),
-            self.jam_join.clone().into(),
-            self.jam_code.clone().into(),
-            self.session_join.clone().into(),
-            self.session_code.clone().into(),
+            overlays.mount(&self.playlist_editor, window, cx),
+            overlays.mount(&self.smart_playlist_editor, window, cx),
+            overlays.mount(&self.station_editor, window, cx),
+            overlays.mount(&self.tag_editor, window, cx),
+            overlays.mount(&self.confirm, window, cx),
+            overlays.mount(&self.widevine, window, cx),
+            overlays.mount(&self.soloist, window, cx),
+            overlays.mount(&self.jam_join, window, cx),
+            overlays.mount(&self.jam_code, window, cx),
+            overlays.mount(&self.session_join, window, cx),
+            overlays.mount(&self.session_code, window, cx),
         ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
@@ -195,6 +201,8 @@ pub struct Root {
     /// The quick search, drawn over whichever shell is up so it opens in fullscreen too.
     powerbar: Entity<Powerbar>,
     dialogs: Dialogs,
+    /// Which of the dialogs, prompts and menus over the shells are mounted.
+    overlays: Overlays,
     /// The toasts, hung above the player bar or the fullscreen dock, whichever shell is up.
     toasts: Entity<ToastStack>,
     shells: Shells,
@@ -486,6 +494,7 @@ impl Root {
             theme_invite: cx.new(ThemeInvite::new),
             powerbar,
             dialogs: Dialogs::new(cx),
+            overlays: Overlays::default(),
             toasts: cx.new(ToastStack::new),
             background: None,
             font: None,
@@ -1571,11 +1580,18 @@ impl Render for Root {
         if cx.try_global::<ShellSwap>().is_none_or(|was| *was != swap) {
             cx.set_global(swap);
         }
-        // A settled player replays while the ambient field under it drifts. Every move between
+        // A settled shell replays while something inside it redraws alone: the ambient field
+        // under the player, or the page and the lyrics sheet in the workspace. Every move between
         // the shells renders it whole, since a cached view would replay the opacity and zoom it
         // was cached under.
         let settled = zooming == 0. && hidden == 0. && left.is_none();
         let shell = match self.view {
+            RootView::Workspace if settled => self
+                .shells
+                .workspace
+                .clone()
+                .cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+                .into_any_element(),
             RootView::Workspace => self.shells.workspace.clone().into_any_element(),
             RootView::Fullscreen if settled => self
                 .shells
@@ -1706,11 +1722,11 @@ impl Render for Root {
                     .child(deferred(self.toasts.clone()).with_priority(TOAST_LAYER)),
             )
             // Mounted over both shells, so a menu left open while they swap draws once.
-            .child(CardMenu::entity(cx))
-            .children(self.dialogs.views())
-            .child(self.jam_invite.clone())
-            .child(self.theme_invite.clone())
-            .child(self.powerbar.clone());
+            .children(self.overlays.mount(&CardMenu::entity(cx), window, cx))
+            .children(self.dialogs.mount(&mut self.overlays, window, cx))
+            .children(self.overlays.mount(&self.jam_invite, window, cx))
+            .children(self.overlays.mount(&self.theme_invite, window, cx))
+            .children(self.overlays.mount(&self.powerbar, window, cx));
 
         let root = div()
             .relative()
@@ -1771,6 +1787,19 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &OpenFilter, window, cx| this.open_filter(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSearch, _, cx| this.open_search(cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(cx)))
+            .on_action(|_: &OpenHome, _, cx| navigate(Destination::Home, cx))
+            .on_action(|_: &OpenHistory, _, cx| navigate(Destination::History, cx))
+            .on_action(|_: &OpenSongs, _, cx| navigate(Destination::Library(LibraryTab::Songs), cx))
+            .on_action(|_: &OpenAlbums, _, cx| {
+                navigate(Destination::Library(LibraryTab::Albums), cx)
+            })
+            .on_action(|_: &OpenArtists, _, cx| {
+                navigate(Destination::Library(LibraryTab::Artists), cx)
+            })
+            .on_action(|_: &OpenPlaylists, _, cx| {
+                navigate(Destination::Library(LibraryTab::Playlists), cx)
+            })
+            .on_action(|_: &OpenRadio, _, cx| navigate(Destination::Radio, cx))
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
             .on_action(cx.listener(|this, _: &ToggleFullscreen, _, cx| this.toggle_fullscreen(cx)))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())

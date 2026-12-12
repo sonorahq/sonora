@@ -15,6 +15,7 @@ use ui::{
 };
 
 use crate::shared::hits::{HitActions as _, HitCard as _};
+use crate::shared::overlay::Overlay;
 use crate::shared::tracks::{PlaybackStatus, playback_status};
 use crate::shared::trouble;
 
@@ -542,6 +543,12 @@ impl Powerbar {
                     t!("powerbar-queue"),
                 ))
             })
+    }
+}
+
+impl Overlay for Powerbar {
+    fn open(&self, _: &Window, _: &App) -> bool {
+        self.open || !self.shown.resting()
     }
 }
 

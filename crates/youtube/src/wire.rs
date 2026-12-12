@@ -118,6 +118,7 @@ pub fn playlist(source: ytmusic::Playlist, owned: bool, public: bool) -> Playlis
         blend: false,
         public: source.public.unwrap_or(public),
         cover: cover(&source.thumbnails),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: source.track_count.unwrap_or(0),
         modified_at: None,
         read_only: false,

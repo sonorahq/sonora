@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, Entity, Pixels, StyleRefinement, Window, div, px};
 
@@ -9,6 +11,10 @@ use crate::chrome::Chrome;
 /// The width of the border around a framed table, which starts its rows this much lower than
 /// the box the page measures the scroll from.
 const TABLE_BORDER: Pixels = px(1.);
+
+/// How long after the page last moved its glass still blurs the cheaper way, which outlasts
+/// the gap between two frames of a slow scroll.
+const SCROLL_HOLD: Duration = Duration::from_millis(120);
 
 /// Draws the page's table once the page knows whether it stands framed.
 type DrawTable = Box<dyn FnOnce(bool, &App) -> AnyElement>;
@@ -138,6 +144,18 @@ impl Page {
         (Chrome::page(window, cx) - inset).max(ui::MIN_CONTENT)
     }
 
+    /// Lets the window blur the glass over the page more cheaply while the page scrolls, since
+    /// rows sliding under the table head and the player bar hide the difference.
+    fn coarsen_while_scrolling(&self, window: &mut Window, cx: &mut App) {
+        let offset = self.bar.read(cx).scroll().offset().y;
+        let last = window.use_keyed_state((self.id.clone(), "scrolled"), cx, |_, _| offset);
+        if *last.read(cx) == offset {
+            return;
+        }
+        last.update(cx, |last, _| *last = offset);
+        window.coarsen_backdrops(SCROLL_HOLD, cx);
+    }
+
     /// The padding the caller gave the top of the page, which is where the first child starts.
     fn lead(&mut self, window: &Window) -> Pixels {
         self.scroller
@@ -210,6 +228,7 @@ impl RenderOnce for Page {
                     framed,
                 };
                 seat.follow(table.as_ref(), &self.bar, window, cx);
+                self.coarsen_while_scrolling(window, cx);
                 // The table is measured where last frame laid it out, so when a child that comes
                 // or goes above it moves it to another place, the next frame measures it again.
                 let laid = window.use_keyed_state((self.id.clone(), "table"), cx, |_, _| *place);

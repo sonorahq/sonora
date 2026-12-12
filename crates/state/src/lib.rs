@@ -90,7 +90,9 @@ pub use library::{
     Shelf, cover_problem,
 };
 pub use links::{Links, Opened};
-pub use listening::{CODE_LENGTH as SESSION_CODE_LENGTH, Listening, Member as RoomMember, Room};
+pub use listening::{
+    CODE_LENGTH as SESSION_CODE_LENGTH, Held, Listening, Member as RoomMember, Room,
+};
 pub use logging::log_file;
 pub use logic::live::ListenMode;
 pub use lyrics::{Lyrics, LyricsState};

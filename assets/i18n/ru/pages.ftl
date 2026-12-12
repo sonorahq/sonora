@@ -1,6 +1,7 @@
 members-title = Участники
 members-empty = Начните сессию или присоединитесь к ней, чтобы увидеть, кто слушает вместе с вами
 members-picked = Добавил(а) трек, который сейчас играет
+members-listens-on = { $name }, слушает в { $service }
 
 # login
 login-restoring = Проверяем сохранённую сессию…
@@ -159,7 +160,6 @@ search-saved =
 
 # song page
 song-eyebrow = Трек
-song-view-album = Открыть альбом
 song-about = О треке
 song-album = Альбом
 song-album-artist = Исполнитель альбома

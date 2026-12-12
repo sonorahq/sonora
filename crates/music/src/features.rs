@@ -18,7 +18,7 @@ use jiff::civil::Date;
 
 use crate::{
     Arrival, ArtistCatalogue, Chapter, Comment, EpisodeProgress, Filed, GenreDetail,
-    ImportedPlaylist, ItemId, MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome,
+    ImportedPlaylist, Isrc, ItemId, MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome,
     PinTarget, PinTargetKind, PodcastChart, RadioSeed, RadioStation, RuleVocabulary, ShowAbout,
     SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackId,
     TrackTags,
@@ -353,6 +353,16 @@ pub trait AiMarks: Send + Sync {
     async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
 }
 
+/// The provider finds its songs by ISRC, which matches a song shared from another service
+/// more surely than a search by its name.
+#[async_trait]
+pub trait IsrcLookup: Send + Sync {
+    /// Every song of this provider that carries `isrc`. Several releases often share one, such as
+    /// the single, the album and a compilation, so the caller picks among them. A code the
+    /// provider does not know answers with none rather than an error.
+    async fn by_isrc(&self, isrc: &Isrc) -> Result<Vec<Track>>;
+}
+
 /// Listeners leave comments on tracks, some at a moment of the track.
 #[async_trait]
 pub trait Comments: Send + Sync {
@@ -493,6 +503,10 @@ impl BannerShape {
     }
 }
 
+/// Artists can carry a biography, so artist and song pages show an About the artist card. A
+/// provider without it, such as a folder of local files, has nothing to put on that card.
+pub struct ArtistBios;
+
 /// A track's title opens the track's own page rather than its album's, since the provider's
 /// tracks mostly stand on their own and the album a track names is at best one it was later
 /// put on, as with uploads to SoundCloud.
@@ -522,6 +536,7 @@ impl Feature for dyn ShowPages {}
 impl Feature for dyn PodcastCharts {}
 impl Feature for dyn ResumePoints {}
 impl Feature for dyn AiMarks {}
+impl Feature for dyn IsrcLookup {}
 impl Feature for dyn Comments {}
 impl Feature for dyn CommentLikes {}
 impl Feature for dyn CommentWriting {}
@@ -540,3 +555,4 @@ impl Feature for FixedCovers {}
 impl Feature for AccountPages {}
 impl Feature for BannerShape {}
 impl Feature for TrackOpensDetails {}
+impl Feature for ArtistBios {}

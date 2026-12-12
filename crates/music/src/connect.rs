@@ -246,6 +246,9 @@ pub struct JamMember {
     pub host: bool,
     /// Whether they are the listener.
     pub you: bool,
+    /// The slug of the provider they listen on, when the gathering spans several. `None` in a
+    /// provider's own Jam, where everyone listens on it.
+    pub provider: Option<String>,
 }
 
 /// A group listening session the listener has joined, in which the host's playback plays here
