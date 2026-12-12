@@ -72,6 +72,7 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Picks => &Picks,
         Item::Releases => &Releases,
         Item::History => &History,
+        Item::Stats => &Stats,
         Item::Settings => &Settings,
         Item::Songs => &Library(LibraryTab::Songs),
         Item::Albums => &Library(LibraryTab::Albums),
@@ -185,6 +186,23 @@ impl Tool for History {
 
     fn route(&self) -> Option<Destination> {
         Some(Destination::History)
+    }
+}
+
+/// Listening history and rankings for the selected stats source.
+struct Stats;
+
+impl Tool for Stats {
+    fn label(&self) -> &'static str {
+        NavEntry::Stats.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/gauge.svg"
+    }
+
+    fn route(&self) -> Option<Destination> {
+        Some(Destination::Stats)
     }
 }
 

@@ -27,7 +27,7 @@ impl LibraryTab {
 }
 
 /// A row the sidebar can hide from Settings. The four library pages are rows of their own,
-/// each opening its page of the merged streaming and local library. History and Settings always
+/// each opening its page of the merged streaming and local library. History, Settings and Stats
 /// sit in the account menu, so their rows are optional and stay out of the sidebar until asked for.
 /// Radio follows the library rows, but only while there is a station to play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,17 +45,19 @@ pub enum NavEntry {
     History,
     Releases,
     Settings,
+    Stats,
     Pins,
 }
 
 impl NavEntry {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Home,
         Self::Search,
         Self::New,
         Self::Releases,
         Self::History,
         Self::Settings,
+        Self::Stats,
         Self::Songs,
         Self::Albums,
         Self::Artists,
@@ -77,6 +79,7 @@ impl NavEntry {
             Self::History => "history",
             Self::Releases => "releases",
             Self::Settings => "settings",
+            Self::Stats => "stats",
             Self::Pins => "sidebar-pins",
         }
     }
@@ -94,6 +97,7 @@ impl NavEntry {
             Self::History => "nav-history",
             Self::Releases => "nav-releases",
             Self::Settings => "nav-settings",
+            Self::Stats => "nav-stats",
             Self::Pins => "nav-pinned",
         }
     }
@@ -101,7 +105,7 @@ impl NavEntry {
     /// Whether the row stays out of the sidebar until the listener adds it, rather than showing
     /// until hidden.
     pub fn optional(self) -> bool {
-        matches!(self, Self::Settings)
+        matches!(self, Self::Settings | Self::Stats)
     }
 }
 
@@ -110,6 +114,7 @@ pub enum Screen {
     Home,
     Search,
     History,
+    Stats,
     Songs,
     Albums,
     Playlists,
@@ -117,7 +122,7 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Home,
         Self::Search,
         Self::Songs,
@@ -125,6 +130,7 @@ impl Screen {
         Self::Artists,
         Self::Playlists,
         Self::History,
+        Self::Stats,
     ];
 
     pub fn id(self) -> &'static str {
@@ -132,6 +138,7 @@ impl Screen {
             Self::Home => "home",
             Self::Search => "search",
             Self::History => "history",
+            Self::Stats => "stats",
             Self::Songs => "songs",
             Self::Albums => "albums",
             Self::Playlists => "playlists",
@@ -144,6 +151,7 @@ impl Screen {
             Self::Home => "nav-home",
             Self::Search => "nav-search",
             Self::History => "nav-history",
+            Self::Stats => "nav-stats",
             Self::Songs => "nav-songs",
             Self::Albums => "nav-albums",
             Self::Playlists => "nav-playlists",
@@ -164,6 +172,7 @@ impl Screen {
             Self::Home => Destination::Home,
             Self::Search => Destination::Search,
             Self::History => Destination::History,
+            Self::Stats => Destination::Stats,
             Self::Songs => Destination::Library(LibraryTab::Songs),
             Self::Albums => Destination::Library(LibraryTab::Albums),
             Self::Playlists => Destination::Library(LibraryTab::Playlists),
@@ -388,6 +397,7 @@ pub enum Destination {
     History,
     /// The new releases of the followed artists, day by day.
     Releases,
+    Stats,
     Library(LibraryTab),
     Album(SharedString),
     Song(SharedString),

@@ -6,8 +6,8 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins, PlaylistCovers,
-    PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio,
+    CollectionRadio, EditorsPicks, FolderEdits, IsrcLookup, ListeningRankings, NewReleases, Pins,
+    PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio, TrackDescriptors,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
 
@@ -332,6 +332,25 @@ impl MusicApi for SpotifyClient {
 
     async fn playlist_snapshots(&self, ids: Vec<String>) -> Option<Vec<Playlist>> {
         Some(playlists::summaries(&self.session, ids).await)
+    }
+}
+
+#[async_trait]
+impl TrackDescriptors for SpotifyClient {
+    async fn descriptors(&self, ids: &[String]) -> Result<HashMap<String, music::Descriptors>> {
+        crate::stats::descriptors(&self.session, ids).await
+    }
+}
+
+#[async_trait]
+impl ListeningRankings for SpotifyClient {
+    fn stats_periods(&self) -> &'static [music::StatsPeriod] {
+        use music::StatsPeriod::*;
+        &[Weeks, Months, Year]
+    }
+
+    async fn stats(&self, period: music::StatsPeriod) -> Result<music::ListeningStats> {
+        crate::stats::stats(&self.session, period).await
     }
 }
 

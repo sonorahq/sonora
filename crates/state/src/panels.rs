@@ -38,6 +38,7 @@ pub enum Item {
     Picks,
     Releases,
     History,
+    Stats,
     Settings,
     Songs,
     Albums,
@@ -119,12 +120,13 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Home,
         Self::Search,
         Self::Picks,
         Self::Releases,
         Self::History,
+        Self::Stats,
         Self::Settings,
         Self::Songs,
         Self::Albums,
@@ -154,6 +156,7 @@ impl Item {
             Self::Picks => "new",
             Self::Releases => "releases",
             Self::History => "history",
+            Self::Stats => "stats",
             Self::Settings => "settings",
             Self::Songs => "songs",
             Self::Albums => "albums",

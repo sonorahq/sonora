@@ -16,6 +16,7 @@ mod playlists;
 mod profiles;
 mod search;
 mod session;
+mod stats;
 mod streams;
 mod wire;
 
@@ -27,8 +28,9 @@ use async_trait::async_trait;
 use crate::playback::Factory;
 use music::features::{
     AccountPages, AiMarks, ArtistBios, CollectionRadio, DownloadGap, Downloads, EditorsPicks,
-    FolderEdits, IsrcLookup, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers, PlaylistFolders,
-    PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
+    FolderEdits, IsrcLookup, Keeps, ListeningRankings, NewReleases, Pins, Playcounts,
+    PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, PublicService, Qualities,
+    Radio, ServiceIds, TrackDescriptors,
 };
 use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
@@ -89,6 +91,8 @@ impl SpotifyProvider {
             .with::<dyn PlaylistFolders>(client.clone())
             .with::<dyn FolderEdits>(client.clone())
             .with::<dyn IsrcLookup>(client.clone())
+            .with::<dyn ListeningRankings>(client.clone())
+            .with::<dyn TrackDescriptors>(client.clone())
             .with::<dyn AiMarks>(marks)
             .fact(AccountPages::Profiles)
             .fact(Playcounts)

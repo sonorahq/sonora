@@ -25,6 +25,7 @@ pub mod smart;
 mod song_ref;
 pub use song_ref::{Isrc, SongRef};
 pub mod stations;
+mod stats;
 pub mod tls;
 pub use item_id::ItemId;
 mod track_id;
@@ -46,8 +47,8 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Comment, Contributor, CoverOrigin, CoverSize, Credit, CreditSection, Engagement, Fan, Fans,
-    Featured, Filed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
+    Comment, Contributor, CoverOrigin, CoverSize, Credit, CreditSection, Descriptors, Engagement,
+    Fan, Fans, Featured, Filed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
     ImportedPlaylist, Lyrics, LyricsAttribution, LyricsHit, LyricsLane, LyricsLine, LyricsQuery,
     LyricsSubmitter, LyricsWord, Meta, Mixed, OutlineEntry, PinOutcome, PinTarget, PinTargetKind,
     Playlist, PlaylistDetail, PlaylistFolder, Plays, RadioStation, ReleaseType, RomanizedText,
@@ -64,6 +65,11 @@ pub use sound::audio::Meter;
 pub use sound::equalizer::{self, Equalizer};
 pub use sound::output::{self, Server as SoundServer, missing_bridge};
 pub use sound::spectrum::{Analyzer, Level, Listening, Spectrum, Watch};
+pub use stats::{
+    Board, HourMood, ListeningStats, Milestone, Overview, Ranked, StatsPeriod, TimeSlice,
+    TrackBreakdown, TrackTotals, Trait, album_key, album_of, compare, credits, infer_mood,
+    milestone_numbers, tag_key,
+};
 
 pub const LOCAL_TRACK_PREFIX: &str = "local:";
 pub const LOCAL_ALBUM_PREFIX: &str = "local-album:";

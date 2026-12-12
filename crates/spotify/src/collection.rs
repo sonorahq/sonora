@@ -150,6 +150,17 @@ pub(crate) async fn metadata(session: &Session, uris: &[String]) -> Result<HashM
         .context("cannot read track metadata")
 }
 
+/// Hydrates stats tracks with the descriptive tags used by the rankings.
+pub(super) async fn stats_metadata(
+    session: &Session,
+    uris: &[String],
+) -> Result<HashMap<String, Track>> {
+    project_batch(session, uris, TRACK_DETAILS, BATCH, false, |data, uri| {
+        take_track_details(data, uri, true)
+    })
+    .await
+}
+
 /// Hydrates independent track IDs, retaining tracks from every successful batch.
 pub(super) async fn available_tracks(
     session: &Session,
@@ -188,8 +199,18 @@ pub(super) fn take_track(
     data: &mut HashMap<MetadataKey, MetadataPayload>,
     uri: &str,
 ) -> Option<Track> {
+    take_track_details(data, uri, false)
+}
+
+/// Projects catalogue fields and optionally keeps the raw tags used by stats.
+fn take_track_details(
+    data: &mut HashMap<MetadataKey, MetadataPayload>,
+    uri: &str,
+    tags: bool,
+) -> Option<Track> {
     let mut track = track_from(uri, &take(data, ExtensionKind::TrackV4, uri)?);
     let mut moods = Vec::new();
+    let mut terms = Vec::new();
     if let Some(descriptors) = take::<TrackDescriptors>(data, ExtensionKind::TrackDescriptor, uri) {
         for descriptor in descriptors.descriptors {
             let label = non_empty(Some(&descriptor.localized_term))
@@ -203,6 +224,17 @@ pub(super) fn take_track(
                     values.push(label.to_owned());
                 }
             }
+            if tags && !descriptor.categories.contains(&1) {
+                let text = descriptor.text.trim();
+                let tag = text
+                    .strip_prefix("spotify:concept:")
+                    .unwrap_or(text)
+                    .replace('_', " ")
+                    .to_lowercase();
+                if !tag.is_empty() && tag != "track" && !terms.contains(&tag) {
+                    terms.push(tag);
+                }
+            }
         }
     }
     let playcount = take::<Reputation>(data, ExtensionKind::OnPlatformReputation, uri)
@@ -211,9 +243,9 @@ pub(super) fn take_track(
     let bpm = take::<AudioAttributes>(data, ExtensionKind::AudioAttributesV2, uri)
         .map(|attributes| attributes.bpm as f32)
         .filter(|bpm| bpm.is_finite() && *bpm > 0.);
-    track
-        .meta
-        .edit(|meta| (meta.moods, meta.playcount, meta.bpm) = (moods, playcount, bpm));
+    track.meta.edit(|meta| {
+        (meta.moods, meta.playcount, meta.bpm, meta.tags) = (moods, playcount, bpm, terms)
+    });
     Some(track)
 }
 
