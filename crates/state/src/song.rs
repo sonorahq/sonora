@@ -450,8 +450,15 @@ impl SongDetail {
                 // replies fill a page too, so the comments to show may start on a later one
                 let mut shown = Vec::new();
                 for _ in 0..COMMENT_PAGES {
-                    let Some(page) = pages.recv().await.transpose()? else {
-                        break;
+                    let page = match pages.recv().await.transpose() {
+                        Ok(Some(page)) => page,
+                        Ok(None) => break,
+                        // a later page that fails leaves what the earlier ones gave
+                        Err(error) if !shown.is_empty() => {
+                            log::warn!("song: cannot read more of the song's comments: {error:#}");
+                            break;
+                        }
+                        Err(error) => return Err(error),
                     };
                     shown.extend(page.items.into_iter().filter(|it| it.parent.is_none()));
                     if shown.len() >= COMMENTS_SHOWN {
