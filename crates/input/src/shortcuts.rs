@@ -439,14 +439,18 @@ pub fn shown(id: &str, overrides: &BTreeMap<String, Vec<String>>) -> Option<Stri
 }
 
 /// The bindings of every shortcut, each to the user's keys or to its defaults. A saved key that
-/// does not parse, from a hand edit of `settings.toml`, is skipped.
+/// does not parse, from a hand edit of `settings.toml`, is skipped, and so is a default the user
+/// already gave to another shortcut, so a shortcut added later never takes their key.
 pub(crate) fn bindings(overrides: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyBinding> {
+    let claimed = |key: &str| overrides.values().flatten().any(|own| same(own, key));
     shortcuts()
         .flat_map(|shortcut| {
+            let changed = shortcut.changed(overrides);
             shortcut
                 .keys(overrides)
                 .into_iter()
                 .filter(|key| parse(key).is_some())
+                .filter(move |key| changed || !claimed(key))
                 .filter_map(|key| (shortcut.bind)(&key, shortcut.context(&key).as_deref(), cx))
         })
         .collect()
@@ -652,6 +656,21 @@ mod tests {
     fn the_sidebar_toggles_while_a_text_field_has_focus(cx: &mut TestAppContext) {
         let binding = cx.update(|cx| binding_of::<ToggleSidebar>(cx));
         assert!(binding.predicate().is_none());
+    }
+
+    #[gpui::test]
+    fn a_new_default_leaves_a_key_the_user_gave_another_shortcut(cx: &mut TestAppContext) {
+        let overrides = BTreeMap::from([(
+            "toggle-powerbar".to_owned(),
+            vec!["cmd-b".to_owned(), "ctrl-b".to_owned()],
+        )]);
+        let sidebar = cx.update(|cx| {
+            crate::bindings(&overrides, cx)
+                .into_iter()
+                .filter(|binding| binding.action().as_any().is::<ToggleSidebar>())
+                .count()
+        });
+        assert_eq!(sidebar, 0);
     }
 
     #[gpui::test]

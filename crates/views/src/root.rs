@@ -362,10 +362,6 @@ impl Root {
 
         let title_bar = cx.new(TitleBar::new);
         cx.subscribe(&title_bar, |this, _, event, cx| match event {
-            TitleBarEvent::ToggleSidebar => this
-                .shells
-                .workspace
-                .update(cx, |workspace, cx| workspace.toggle_sidebar(cx)),
             TitleBarEvent::ToggleSidebarRight => this
                 .shells
                 .workspace
@@ -664,7 +660,7 @@ impl Root {
             .update(cx, |workspace, cx| workspace.show_side(tab, cx));
     }
 
-    /// Shows or hides the left sidebar, as its button in the title bar does. Only the workspace
+    /// Shows or hides the left sidebar, from the shortcut or the title bar. Only the workspace
     /// has one, so fullscreen and the sign-in screen leave it as it is.
     fn toggle_sidebar(&self, cx: &mut Context<Self>) {
         if self.signing_in || !matches!(self.view, RootView::Workspace) {
