@@ -357,6 +357,9 @@ impl PlaylistEditor {
     }
 
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picking.is_some() {
+            return;
+        }
         let name = self.name.read(cx).text().trim().to_owned();
         if matches!(&self.edit, Some(Edit::Create { .. })) && name.is_empty() {
             self.tried = true;
@@ -932,6 +935,7 @@ impl Render for PlaylistEditor {
                         |button| button.primary(),
                     )
                     .label(edit.confirm())
+                    .disabled(self.picking.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
             )
             .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
