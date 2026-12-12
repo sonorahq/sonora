@@ -17,10 +17,10 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, Isrc, ItemId,
-    MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind,
-    RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
-    SmartRules, StationDraft, Track, TrackId, TrackTags,
+    Arrival, ArtistCatalogue, Comment, Descriptors, Filed, GenreDetail, ImportedPlaylist, Isrc,
+    ItemId, ListeningStats, MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget,
+    PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist,
+    SmartPlaylistUpdate, SmartRules, StationDraft, StatsPeriod, Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -95,6 +95,23 @@ pub trait CollectionRadio: Send + Sync {
         id: &str,
         from: Option<&str>,
     ) -> Result<(Vec<Track>, Option<String>)>;
+}
+
+/// Rankings across devices from the provider's own listening data.
+#[async_trait]
+pub trait ListeningRankings: Send + Sync {
+    /// The windows the provider can rank.
+    fn stats_periods(&self) -> &'static [StatsPeriod];
+
+    /// The provider's rankings in order, with counts when available.
+    async fn stats(&self, period: StatsPeriod) -> Result<ListeningStats>;
+}
+
+/// The provider supplies genre, mood, tags and tempo for tracks it can describe.
+#[async_trait]
+pub trait TrackDescriptors: Send + Sync {
+    /// Looks up descriptors in a batch and leaves tracks without them out.
+    async fn descriptors(&self, ids: &[String]) -> Result<HashMap<String, Descriptors>>;
 }
 
 /// The provider lists new releases from the listener's followed artists.
@@ -480,6 +497,8 @@ pub struct ArtistBios;
 pub struct TrackOpensDetails;
 
 impl Feature for dyn Radio {}
+impl Feature for dyn ListeningRankings {}
+impl Feature for dyn TrackDescriptors {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
 impl Feature for dyn EditorsPicks {}

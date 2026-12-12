@@ -23,7 +23,8 @@ const ROWS: usize = 3;
 const STEADY: Pixels = px(0.5);
 const PENDING: usize = 3;
 const RAIL_GAP: Pixels = px(16.);
-const STACK_GAP: Pixels = px(32.);
+/// The space between the sections of a page that stacks rails and other sections.
+pub(crate) const STACK_GAP: Pixels = px(32.);
 const LANE_GAP: Pixels = px(8.);
 const HEADING_GAP: Pixels = px(12.);
 const LEADING: f32 = 1.4;
@@ -501,6 +502,7 @@ pub(crate) struct CardRail {
     featured: bool,
     /// The page the rail is the first row of, which its title opens.
     more: Option<Destination>,
+    note: Option<AnyElement>,
 }
 
 /// A section title with optional previous and next paging arrows centred on its line.
@@ -514,9 +516,16 @@ pub(crate) struct PagedHead {
     /// The page the section is the first row of. With one, the title and a chevron after it
     /// are the link that opens it.
     more: Option<Destination>,
+    note: Option<AnyElement>,
 }
 
 impl CardRail {
+    /// Places a note beside the heading.
+    pub(crate) fn note(mut self, note: Option<AnyElement>) -> Self {
+        self.note = note;
+        self
+    }
+
     /// A rail under `title`, unique on its page by `tag` and `place`, laid out across content
     /// `width` wide. It fills its parent, which reaches past the content by the page inset on
     /// either side.
@@ -530,6 +539,7 @@ impl CardRail {
             subject: 0,
             featured: false,
             more: None,
+            note: None,
         }
     }
 
@@ -577,6 +587,7 @@ impl RenderOnce for CardRail {
             subject,
             featured,
             more,
+            note,
         } = self;
         let layout = CardGrid::layout(width, window, cx);
         let (card, columns) = match featured {
@@ -597,6 +608,7 @@ impl RenderOnce for CardRail {
         let head = PagedHead::new(tag, title)
             .place(place)
             .more(more)
+            .note(note)
             .px(inset)
             .h(head(window, cx));
         let Some((count, draw)) = cards else {
@@ -606,7 +618,6 @@ impl RenderOnce for CardRail {
                 .child(pending.w_full().h(tall))
                 .into_any_element();
         };
-
         let page = window.current_view();
         let key = ElementId::NamedInteger(RAIL_STATE, keyed(tag, place, subject));
         let scroll = RailScroll::open(key, window, cx);
@@ -665,6 +676,12 @@ impl RenderOnce for CardRail {
 }
 
 impl PagedHead {
+    /// Places a note beside the heading.
+    pub(crate) fn note(mut self, note: Option<AnyElement>) -> Self {
+        self.note = note;
+        self
+    }
+
     pub(crate) fn new(tag: &'static str, title: impl Into<SharedString>) -> Self {
         Self {
             tag,
@@ -673,6 +690,7 @@ impl PagedHead {
             base: div(),
             arrows: None,
             more: None,
+            note: None,
         }
     }
 
@@ -714,6 +732,7 @@ impl RenderOnce for PagedHead {
             mut base,
             arrows,
             more,
+            note,
         } = self;
         let overrides = std::mem::take(base.style());
         let theme = *cx.theme();
@@ -749,7 +768,17 @@ impl RenderOnce for PagedHead {
             .items_end()
             .justify_between()
             .gap_4()
-            .child(heading)
+            .child(match note {
+                Some(note) => div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_w_0()
+                    .child(heading)
+                    .child(note)
+                    .into_any_element(),
+                None => heading,
+            })
             .when_some(arrows, |head, [back, forward]| {
                 head.child(
                     div()

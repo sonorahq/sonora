@@ -4277,6 +4277,7 @@ dependencies = [
  "deunicode",
  "fastrand",
  "futures",
+ "jiff 1.0.3",
  "log",
  "lyrics",
  "music",
@@ -6929,6 +6930,7 @@ version = "0.53.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "futures",
  "jiff 1.0.3",
  "log",
  "md-5",

@@ -37,6 +37,10 @@ const SCRIM_MIN: Pixels = px(14.);
 const PLAYING_GLYPH: &str = "icons/audio-lines.svg";
 /// The room between a card's title and its caption in rems, the `gap_1p5` of a track row.
 const TEXT_GAP: f32 = 0.375;
+const BADGE_INSET: Pixels = px(6.);
+const BADGE_PAD: Pixels = px(7.);
+const BADGE_HEIGHT: Pixels = px(20.);
+const BADGE_GAP: Pixels = px(3.);
 
 pub const CARD_GROUP: &str = "card";
 
@@ -45,6 +49,14 @@ type Summon = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type DragStart = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type Warm = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 type Ahead = Box<dyn Fn(bool, &mut App) + 'static>;
+
+/// A corner of a card's artwork that a badge can sit in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Corner {
+    TopLeft,
+    BottomLeft,
+    BottomRight,
+}
 
 #[derive(IntoElement)]
 pub struct Card {
@@ -96,6 +108,7 @@ pub struct Card {
     collapsed: bool,
     drag_start: Option<DragStart>,
     menu: Option<Summon>,
+    badges: Vec<(Corner, Option<SharedString>, SharedString)>,
 }
 
 impl Card {
@@ -144,6 +157,7 @@ impl Card {
             collapsed: false,
             drag_start: None,
             menu: None,
+            badges: Vec::new(),
         }
     }
 
@@ -309,6 +323,24 @@ impl Card {
         self
     }
 
+    /// Lays a small frosted label over a corner of the artwork. A badge in the bottom right
+    /// steps aside while the play button shows there.
+    pub fn badge(mut self, corner: Corner, label: impl Into<SharedString>) -> Self {
+        self.badges.push((corner, None, label.into()));
+        self
+    }
+
+    /// A badge with an icon before its label.
+    pub fn icon_badge(
+        mut self,
+        corner: Corner,
+        icon: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        self.badges.push((corner, Some(icon.into()), label.into()));
+        self
+    }
+
     pub fn tint(mut self, tint: Hsla) -> Self {
         self.tint = Some(tint);
         self
@@ -463,6 +495,7 @@ impl RenderOnce for Card {
             collapsed,
             drag_start,
             menu,
+            badges,
         } = self;
 
         let theme = *cx.theme();
@@ -549,6 +582,7 @@ impl RenderOnce for Card {
                 )
                 .into_any_element(),
         };
+        let has_play = play.is_some() && !glance;
         let leading = match play.filter(|_| !glance) {
             None => leading,
             Some(play) => {
@@ -668,6 +702,59 @@ impl RenderOnce for Card {
                             .into_any_element()
                     }
                 }
+            }
+        };
+
+        let leading = match badges.is_empty() {
+            true => leading,
+            false => {
+                let frosted = blurring(cx);
+                div()
+                    .relative()
+                    .flex_none()
+                    .size(art)
+                    .child(leading)
+                    .children(badges.into_iter().map(|(corner, icon, label)| {
+                        div()
+                            .absolute()
+                            .map(|this| match corner {
+                                Corner::TopLeft => this.top(BADGE_INSET).left(BADGE_INSET),
+                                Corner::BottomLeft => this.bottom(BADGE_INSET).left(BADGE_INSET),
+                                Corner::BottomRight => this.bottom(BADGE_INSET).right(BADGE_INSET),
+                            })
+                            .when(corner == Corner::BottomRight && has_play, |this| {
+                                // The play button is always there while playing, and only on
+                                // hover otherwise.
+                                match playing {
+                                    true => this.invisible(),
+                                    false => {
+                                        this.group_hover(CARD_GROUP, |style| style.invisible())
+                                    }
+                                }
+                            })
+                            .h(BADGE_HEIGHT)
+                            .min_w(BADGE_HEIGHT)
+                            .px(BADGE_PAD)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap(BADGE_GAP)
+                            .rounded_full()
+                            .bg(theme.overlay)
+                            .text_color(theme.overlay_foreground)
+                            .text_size(theme.text(Text::Small))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(frosted, |this| this.frost())
+                            .children(icon.map(|icon| {
+                                svg()
+                                    .path(icons::path(icon))
+                                    .size(theme.text(Text::Small))
+                                    .flex_none()
+                                    .text_color(theme.overlay_foreground)
+                            }))
+                            .child(label)
+                    }))
+                    .into_any_element()
             }
         };
 
