@@ -11,6 +11,10 @@ toast-local-delete-failed = Bazı parça dosyaları silinemedi
 toast-playlist-added = Çalma listesi kitaplığına eklendi
 toast-playlist-removed = Çalma listesi kitaplığından çıkarıldı
 toast-playlist-visibility = Çalma listesinin görünürlüğü değişti
+toast-folder-created = Klasör oluşturuldu
+toast-folder-renamed = Klasör yeniden adlandırıldı
+toast-folder-deleted = Klasör silindi
+toast-folder-left = Klasörden çıkarıldı
 toast-track-added = { $name } listesine eklendi
 toast-track-removed = { $name } listesinden çıkarıldı
 toast-track-moved = { $name } konumuna taşındı
@@ -26,6 +30,7 @@ toast-playlist-imported-partly = { $name } içe aktarıldı, kitaplığında olm
        *[other] { $count } şarkı
     } dışarıda bırakıldı
 toast-playlist-import-empty = { $name } içindeki şarkıların hiçbiri kitaplığında yok
+toast-playlist-folder-unscanned = { $name } müzik klasörlerinden biri değil
 toast-playlist-exported = Çalma listesi dışa aktarıldı
 toast-file-dialog-failed = Dosya penceresi açılamadı
 toast-queued-track = { $name } sıraya eklendi
@@ -51,6 +56,10 @@ toast-queue-removed-track = { $name } sıradan çıkarıldı
 toast-queue-removed-tracks = { $count } parça sıradan çıkarıldı
 toast-sleep-ended = Uyku zamanlayıcısı bitti
 toast-radio-failed = { $name } için radyo başlatılamadı
+toast-reposted = Takipçilerinle yeniden paylaşıldı
+toast-repost-removed = Yeniden paylaşım kaldırıldı
+toast-repost-failed = Yeniden paylaşım değiştirilemedi
+toast-comment-delete-failed = Yorum silinemedi
 toast-similar-failed = { $name } için benzer parça bulunamadı
 toast-open-failed = { $name } açılamadı
 toast-open-unsupported = { $name }, Sonora'nın çalabildiği bir ses dosyası değil
@@ -63,6 +72,8 @@ toast-soloist-refused = Soloist artık oturum açamıyor
 toast-soloist-ready = Spotify artık Soloist üzerinden çalıyor
 toast-soloist-remove-failed = Soloist kaldırılamadı
 toast-sign-in-to-play = { $name } yalnızca oturum açmış dinleyicilere yayınlanır
+toast-plan-refused = { $name } yalnızca ücretli planda müzik çalar
+toast-plan-upgrade = Planları gör
 toast-restore-failed = { $name } oturumu yeniden açılamadı, Sonora onsuz devam etti
 toast-session-invalidated = { $name } oturumun artık geçerli değil
 toast-sign-in = Oturum aç
@@ -143,6 +154,8 @@ toast-sessions-server-saved = Oturumlar sunucusu kaydedildi
 toast-sessions-server-empty = Önce sunucunun adresini gir
 toast-sessions-server-malformed = Geçerli bir sunucu adresi değil
 toast-sessions-server-silent = Bu adreste yanıt veren bir Sonora Sessions sunucusu olmadığı için adres kaydedilmedi
+toast-cover-server-saved = Kapak sunucusu kaydedildi
+toast-cover-server-empty = Önce kapak sunucunun adresini gir
 
 # trouble
 trouble-offline = Bağlantı yok
@@ -170,8 +183,11 @@ toast-downloads-cancelled = { $count ->
    *[other] { $count } parçanın indirmesi iptal edildi
 }
 toast-settings-broken = Değişiklikleri kaydetmek için settings.toml dosyasındaki { $name }. satırı düzelt
+toast-settings-unmoved = Ayarlarının korunması için { $name } sorununu giderip Sonora'yı yeniden başlat
 toast-tray-unavailable = Simgeyi koyacak bir sistem tepsisi yok
+toast-autostart-failed = Sonora'nın oturum açılışında başlaması değiştirilemedi
 toast-link-copied = Bağlantı kopyalandı
+toast-share-failed = Sunucu bir paylaşım bağlantısı oluşturamadı
 toast-lyrics-copied = Şarkı sözleri kopyalandı
 toast-link-sign-in = Bu bağlantıyı açmak için { $name } oturumu aç
 toast-keybind-taken = { $name } için atanmış olan bu kısayol kaldırıldı
@@ -196,6 +212,16 @@ toast-scan-issues = { $count ->
 }
 toast-folder-removed = { $name } kaldırıldı
 toast-folder-missing = { $name } artık diskte yok
+toast-station-not-saved = Radyo istasyonu kaydedilemedi
+toast-station-not-removed = Radyo istasyonu kaldırılamadı
+toast-stations-imported = { $count ->
+    [one] Bir radyo istasyonu içe aktarıldı
+   *[other] { $count } radyo istasyonu içe aktarıldı
+}
+toast-stations-none-found = Bu dosyada radyo istasyonu bulunamadı
+toast-stations-not-imported = Radyo istasyonları içe aktarılamadı
+toast-stations-exported = Radyo istasyonları dışa aktarıldı
+toast-stations-not-exported = Radyo istasyonları dışa aktarılamadı
 toast-history-removed = { $count ->
     [one] Geçmişten kaldırıldı
    *[other] { $count } şarkı geçmişten kaldırıldı

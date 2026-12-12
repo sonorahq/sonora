@@ -67,7 +67,7 @@ impl Shelves {
     /// Draws loading rows through the page edges, with their headings inside the content inset.
     pub(crate) fn pending(&self, width: Pixels, window: &Window, cx: &App) -> Vec<AnyElement> {
         let theme = *cx.theme();
-        let layout = CardGrid::layout(width, window);
+        let layout = CardGrid::layout(width, window, cx);
 
         (0..PENDING)
             .map(|shelf| {
@@ -155,7 +155,7 @@ impl Shelves {
         let head = head(window, cx) + HEADING_GAP;
         let body = match mode {
             Mode::Grid => {
-                let layout = CardGrid::layout(width, window);
+                let layout = CardGrid::layout(width, window, cx);
                 let rows = match self.whole {
                     true => section.items.len().div_ceil(layout.columns).max(1),
                     false => 1,
@@ -232,7 +232,7 @@ impl Shelves {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let layout = CardGrid::layout(width, window);
+        let layout = CardGrid::layout(width, window, cx);
         let total = section.items.len();
         let rows = section
             .items
@@ -601,7 +601,7 @@ impl RenderOnce for CardRail {
             featured,
             more,
         } = self;
-        let layout = CardGrid::layout(width, window);
+        let layout = CardGrid::layout(width, window, cx);
         let (card, columns) = match featured {
             true => {
                 let columns = (layout.columns * 2 / 3).max(1);

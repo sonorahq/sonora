@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use super::{auth::sign_in_error, collection, session::Session, wire};
 use music::{
-    Album, ArtistRef, CoverSize, ItemId, Playlist, ReleaseType, SavedArtist, Track, TrackId,
+    Album, ArtistRef, CoverSize, Isrc, ItemId, Playlist, ReleaseType, SavedArtist, Track, TrackId,
 };
 use spotifyapis::proto::searchview::{AlbumType, Entity, SearchKind};
 
@@ -47,6 +47,14 @@ pub(super) async fn tracks(session: &Session, term: &str) -> Result<Vec<Track>> 
         &[spotifyapis::proto::extended_metadata::ExtensionKind::TrackV4],
     )
     .await
+}
+
+/// The songs carrying `isrc`, found through the search's `isrc:` filter. Only a hit whose own
+/// metadata names the code is kept, so a search that reads the filter as plain words finds none.
+pub(super) async fn by_isrc(session: &Session, isrc: &Isrc) -> Result<Vec<Track>> {
+    let mut found = tracks(session, &format!("isrc:{isrc}")).await?;
+    found.retain(|track| track.meta.isrc.as_deref().and_then(Isrc::read).as_ref() == Some(isrc));
+    Ok(found)
 }
 
 /// Reads recording identifiers and credits for lyric matching directly from SearchView.

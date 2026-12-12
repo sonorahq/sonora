@@ -18,7 +18,6 @@ menu-downloading = Mengunduh. Klik untuk berhenti
 menu-start-radio = Mulai radio
 menu-go-to-album = Buka album
 menu-go-to-artist = Buka artis
-menu-go-to-playlist = Buka daftar putar
 menu-view-details = Lihat detail
 menu-copy-link = Salin tautan
 menu-select-all = Pilih semua

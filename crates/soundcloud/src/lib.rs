@@ -20,9 +20,9 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    AccountPages, CollectionRadio, CommentLikes, CommentWriting, Comments, FixedCovers, Playcounts,
-    PlaylistArrival, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Qualities, Radio, Reposts,
-    ServerShares, TrackOpensDetails, Waveforms,
+    AccountPages, ArtistBios, CollectionRadio, CommentLikes, CommentWriting, Comments, FixedCovers,
+    Playcounts, PlaylistArrival, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Qualities,
+    Radio, Reposts, ServerShares, TrackOpensDetails, Waveforms,
 };
 use music::{
     Arrival, Features, InputSource, MusicProvider, PromptSink, ProviderSession, Shape, SignIn,
@@ -94,6 +94,7 @@ fn session(client: SoundCloudClient, profile: music::UserProfile) -> ProviderSes
         shape: Shape::Saved,
         authenticated: true,
         features: Features::default()
+            .fact(ArtistBios)
             .with::<dyn Radio>(api.clone())
             .with::<dyn CollectionRadio>(api.clone())
             // a cover can be uploaded, but api-v2 has no call that takes one off

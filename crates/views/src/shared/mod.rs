@@ -24,6 +24,7 @@ pub(crate) mod marks;
 pub(crate) mod menus;
 pub(crate) mod nav;
 pub(crate) mod now_playing;
+pub(crate) mod overlay;
 pub(crate) mod page;
 pub(crate) mod part;
 pub(crate) mod picks;

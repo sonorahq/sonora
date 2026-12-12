@@ -276,7 +276,7 @@ impl QueuePanel {
                 }),
                 (Some(_), None) => {}
                 (None, gap) => self.playback.update(cx, |playback, cx| {
-                    playback.enqueue_pin(&dragged.pin, gap, cx)
+                    playback.enqueue_pins(&dragged.pins(), gap, cx)
                 }),
             },
             Dragged::Paths(paths) => self.playback.update(cx, |playback, cx| {

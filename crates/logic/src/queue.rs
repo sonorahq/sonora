@@ -88,6 +88,10 @@ pub struct Stub {
     /// The recording's ISRC, which scrobblers use to match the track after a restart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isrc: Option<String>,
+    /// Whether this upcoming song is one that already played and shuffle lined up again, so a
+    /// restart counts it once in the collection.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replay: bool,
 }
 
 impl<O> Default for Resume<O> {
@@ -247,6 +251,7 @@ fn stub(track: &Track) -> Option<Stub> {
         released: track.release_date,
         ai: track.meta.ai,
         isrc: track.meta.isrc.clone(),
+        replay: false,
     })
 }
 
@@ -297,16 +302,23 @@ fn record<'a, O: Clone + PartialEq + 'a>(
         });
         Some(stub)
     };
-    let past = past[past.len().saturating_sub(KEPT_PAST)..]
+    let past = &past[past.len().saturating_sub(KEPT_PAST)..];
+    let heard: HashSet<&str> = past
         .iter()
-        .filter_map(&mut save)
+        .chain(current)
+        .map(|entry| entry.uid.as_str())
         .collect();
-    let current = current.and_then(&mut save);
     let upcoming = upcoming
         .filter(|entry| entry.kind != QueueKind::Suggested)
         .take(KEPT_UPCOMING)
-        .filter_map(save)
+        .filter_map(|entry| {
+            let mut stub = save(entry)?;
+            stub.replay = heard.contains(entry.uid.as_str());
+            Some(stub)
+        })
         .collect();
+    let past = past.iter().filter_map(&mut save).collect();
+    let current = current.and_then(&mut save);
     Resume {
         provider: provider.to_owned(),
         position: 0.,
@@ -605,6 +617,7 @@ impl<O: Clone + PartialEq> Order<O> {
                 ..Entry::new(hydrate(stub), origin, kind)
             }
         };
+        let replays: Vec<bool> = resume.upcoming.iter().map(|stub| stub.replay).collect();
         self.past = resume.past.into_iter().map(entry).collect();
         self.current = resume.current.map(entry);
         self.upcoming = resume.upcoming.into_iter().map(entry).collect();
@@ -620,11 +633,17 @@ impl<O: Clone + PartialEq> Order<O> {
                 .filter(|entry| entry.kind == QueueKind::Context)
                 .for_each(|entry| entry.origin = Some(origin.clone()));
         }
+        let fresh = self
+            .upcoming
+            .iter()
+            .zip(&replays)
+            .filter(|(_, replay)| !**replay)
+            .map(|(entry, _)| entry);
         self.source = source_of(
             self.past
                 .iter()
                 .chain(self.current.as_ref())
-                .chain(self.upcoming.iter())
+                .chain(fresh)
                 .cloned(),
         );
         self.changed();
@@ -1374,12 +1393,15 @@ impl<O: Clone + PartialEq> Order<O> {
     }
 
     /// Starts the queue over from its first song, for repeat all. What was queued by hand joins
-    /// the collection it played in, so the next loop has no stale hand-queued run.
+    /// the collection it played in, so the next loop has no stale hand-queued run. A song that
+    /// shuffle lined up again after it played comes round once.
     pub fn rewind(&mut self) -> Option<Track> {
         self.drop_suggested();
         let mut entries = std::mem::take(&mut self.past);
         entries.extend(self.current.take());
         entries.extend(self.upcoming.drain(..));
+        let mut seen = HashSet::new();
+        entries.retain(|entry| seen.insert(entry.uid.clone()));
         for entry in &mut entries {
             entry.kind = QueueKind::Context;
         }
@@ -1517,8 +1539,8 @@ mod tests {
     use music::{ArtistRef, ItemId, Track, TrackId};
 
     use super::{
-        Entry, gap_target, hydrate, in_order, local, move_item, record, restore, scramble,
-        select_past, select_upcoming, sift, stub, trim,
+        Entry, Order, QueuePosition, gap_target, hydrate, in_order, local, move_item, record,
+        restore, scramble, select_past, select_upcoming, sift, stub, trim,
     };
 
     fn track(id: &str) -> Track {
@@ -1962,5 +1984,72 @@ mod tests {
 
         trim(&mut past, 0);
         assert!(past.is_empty());
+    }
+
+    /// Six songs queued in order, three of them played before shuffle came on and lined them up
+    /// again.
+    fn reshuffled_midway() -> Order<()> {
+        let mut order = Order::new(false);
+        order.start(
+            (0..6).map(|index| track(&index.to_string())).collect(),
+            0,
+            None,
+        );
+        for _ in 0..3 {
+            order.advance();
+        }
+        order.set_shuffle(true);
+        order
+    }
+
+    /// The names of every song the order holds, sorted.
+    fn held(order: &Order<()>) -> Vec<String> {
+        let mut names: Vec<String> = order
+            .past()
+            .chain(order.current())
+            .chain(order.upcoming())
+            .map(|track| track.name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_restart_keeps_each_song_of_a_reshuffled_queue_once() {
+        let saved = reshuffled_midway()
+            .record("local")
+            .expect("the queue holds songs");
+        let mut order = Order::new(true);
+
+        order.revive(saved);
+        order.reset();
+
+        assert_eq!(held(&order), ["0", "1", "2", "3", "4", "5"]);
+    }
+
+    #[test]
+    fn a_restart_keeps_a_lined_up_again_song_apart_from_its_played_copy() {
+        let saved = reshuffled_midway()
+            .record("local")
+            .expect("the queue holds songs");
+        let mut order = Order::new(true);
+
+        order.revive(saved);
+
+        let again = order
+            .upcoming()
+            .position(|track| track.name == "0")
+            .expect("shuffle lined the played song up again");
+        let uid = order.uid(QueuePosition::Upcoming(again)).unwrap();
+        assert_eq!(order.position(uid), Some(QueuePosition::Upcoming(again)));
+    }
+
+    #[test]
+    fn repeat_all_plays_a_reshuffled_song_once() {
+        let mut order = reshuffled_midway();
+
+        order.rewind();
+
+        assert_eq!(held(&order), ["0", "1", "2", "3", "4", "5"]);
     }
 }

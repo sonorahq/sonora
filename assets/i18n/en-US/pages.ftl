@@ -1,6 +1,7 @@
 members-title = Members
 members-empty = Start or join a Session to see who is listening with you
 members-picked = Queued the song playing now
+members-listens-on = { $name }, listening on { $service }
 
 # login
 login-restoring = Checking your saved session…
@@ -207,6 +208,7 @@ song-yours-playlists = { $count ->
     [one] In your playlist
    *[other] In your playlists
 }
+song-show-in-folder = Show in folder
 song-album-artist = Album artist
 song-streams-count = { $count ->
     [one] { $shown } stream

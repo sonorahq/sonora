@@ -17,130 +17,10 @@ pub(super) const LEGACY_FILE: &str = "settings.json";
 /// What the legacy file is renamed to once it has been moved over.
 const IMPORTED_FILE: &str = "settings.json.old";
 
-/// Where each key of the legacy file lives in `settings.toml`, dotted into tables.
-const MOVED: &[(&str, &str)] = &[
-    ("language", "general.language"),
-    ("font", "general.font"),
-    ("startup", "general.startup"),
-    ("provider", "general.provider"),
-    ("adaptive_menu", "general.adaptive_menu"),
-    ("stay_awake", "general.stay_awake"),
-    (
-        "now_playing_on_file_open",
-        "general.now_playing_on_file_open",
-    ),
-    ("taskbar_progress", "general.taskbar_progress"),
-    ("launch_at_login", "general.launch_at_login"),
-    ("close_to_tray", "general.close_to_tray"),
-    ("tray_icon", "general.tray_icon"),
-    ("check_updates", "updates.check"),
-    ("auto_update", "updates.install"),
-    ("update_channel", "updates.channel"),
-    ("appearance.theme", "appearance.theme"),
-    ("appearance.adaptive_theme", "appearance.adaptive_theme"),
-    ("appearance.ambient", "appearance.ambient"),
-    ("appearance.ambient_motion", "appearance.ambient_motion"),
-    ("appearance.icons", "appearance.icons"),
-    ("appearance.rounding", "appearance.rounding"),
-    ("appearance.row_size", "appearance.row_size"),
-    ("appearance.page_width", "appearance.page_width"),
-    ("appearance.font_size", "appearance.font_size"),
-    ("appearance.blur", "appearance.blur"),
-    (
-        "appearance.fullscreen_controls_autohide",
-        "appearance.fullscreen_controls_autohide",
-    ),
-    ("appearance.transparent", "window.transparent"),
-    ("appearance.transparency", "window.transparency"),
-    ("appearance.blur_window", "window.blur"),
-    (
-        "appearance.server_side_decorations",
-        "window.server_side_decorations",
-    ),
-    ("appearance.window_rounding", "window.rounding"),
-    ("appearance.window_controls", "window.controls"),
-    ("appearance.controls_on_left", "window.controls_on_left"),
-    ("appearance.traffic_light_controls", "window.traffic_lights"),
-    (
-        "appearance.traffic_light_reversed",
-        "window.traffic_lights_reversed",
-    ),
-    ("appearance.os_fullscreen", "window.os_fullscreen"),
-    ("appearance.reduce_motion", "motion.reduce"),
-    ("appearance.motion_pace", "motion.pace"),
-    ("appearance.battery_saver", "motion.battery_saver"),
-    ("appearance.frame_cap", "motion.frame_cap"),
-    ("appearance.player_bar_layout", "player_bar.layout"),
-    ("appearance.player_bar_island", "player_bar.island"),
-    (
-        "appearance.player_bar_island_page",
-        "player_bar.island_page",
-    ),
-    (
-        "appearance.player_bar_transparent",
-        "player_bar.transparent",
-    ),
-    ("appearance.player_bar_time_left", "player_bar.time_left"),
-    ("appearance.visualizer", "visualizer.enabled"),
-    ("appearance.visualizer_style", "visualizer.style"),
-    ("appearance.visualizer_absolute", "visualizer.absolute"),
-    ("appearance.visualizer_screens", "visualizer.screens"),
-    ("normalisation", "playback.normalisation"),
-    ("gapless", "playback.gapless"),
-    ("sponsorblock", "playback.sponsorblock"),
-    ("skip_ai_music", "playback.skip_ai_music"),
-    ("stream_quality", "playback.stream_quality"),
-    ("output_device", "output.device"),
-    ("output_rate", "output.rate"),
-    ("output_buffer", "output.buffer"),
-    ("output_match_rate", "output.match_rate"),
-    ("equalizer", "equalizer.enabled"),
-    ("equalizer_bass", "equalizer.bass"),
-    ("equalizer_treble", "equalizer.treble"),
-    ("equalizer_rules", "equalizer.rules"),
-    ("local_folders", "library.folders"),
-    ("offline_mode", "library.offline"),
-    ("keep_tracks", "library.keep_tracks"),
-    ("cache_gb", "library.cache_gb"),
-    ("subsonic_format", "subsonic.format"),
-    ("subsonic_bitrate", "subsonic.bitrate"),
-    ("lyrics_enabled", "lyrics.enabled"),
-    ("lyrics_providers", "lyrics.sources"),
-    ("lyrics_provider_priority", "lyrics.priority"),
-    ("lyrics_prefer_word_synced", "lyrics.prefer_word_synced"),
-    ("lyrics_for_local_files", "lyrics.local_files"),
-    ("karaoke_lyrics", "lyrics.karaoke"),
-    ("blur_lyrics", "lyrics.blur"),
-    ("scroll_plain_lyrics", "lyrics.scroll_plain"),
-    ("romanized_lyrics", "lyrics.romanized"),
-    ("panel_lyrics_scale", "lyrics.panel_scale"),
-    ("fullscreen_lyrics_scale", "lyrics.fullscreen_scale"),
-    ("romanization_scripts", "lyrics.romanization"),
-    ("spotify_connect", "spotify.connect"),
-    ("spotify_connect_name", "spotify.connect_name"),
-    ("spotify_connect_custom_name", "spotify.connect_custom_name"),
-    ("sessions_official", "sessions.official"),
-    ("sessions_server", "sessions.server"),
-    ("discord_presence", "discord.presence"),
-    ("discord_name", "discord.name"),
-    ("discord_show_paused", "discord.show_paused"),
-    ("discord_badge", "discord.badge"),
-    ("discord_without_details", "discord.without_details"),
-    ("discord_show_album", "discord.show_album"),
-    ("discord_hide_on_connect", "discord.hide_on_connect"),
-    ("discord_sonora_button", "discord.sonora_button"),
-    ("discord_provider_button", "discord.provider_button"),
-    ("artwork_for_local_files", "discord.local_artwork"),
-    ("discord_upload_covers", "discord.upload_covers"),
-    ("discord_cover_official", "discord.cover_official"),
-    ("discord_cover_server", "discord.cover_server"),
-    ("scrobbling_off", "scrobbling.off"),
-    ("unscrobbled", "scrobbling.skip_providers"),
-    ("scrobble_percent", "scrobbling.percent"),
-    ("scrobble_four_minutes", "scrobbling.four_minutes"),
-    ("panels", "panels"),
-    ("keybinds", "keybinds"),
-];
+/// Where each key of the legacy file lives in `settings.toml`, dotted into tables, as a JSON map
+/// from the old key to the new one. The Nix module reads the same file to move a configuration
+/// that still spells keys the old way.
+const MOVED: &str = include_str!("legacy-keys.json");
 
 /// What moving the legacy file over produced: the preferences, the text `settings.toml` was
 /// written with, and the named equalizer profiles now in their own files.
@@ -272,13 +152,18 @@ pub(super) fn import(
 
 /// The legacy file's flat keys laid out in the tables of `settings.toml`.
 fn nest(flat: &Json) -> Json {
+    let moved: Map<String, Json> =
+        serde_json::from_str(MOVED).expect("legacy-keys.json is a JSON object");
     let mut nested = Map::new();
-    for (from, to) in MOVED {
+    for (from, to) in &moved {
+        let Some(to) = to.as_str() else {
+            continue;
+        };
         let Some(value) = from.split('.').try_fold(flat, |value, key| value.get(key)) else {
             continue;
         };
         match to.split_once('.') {
-            None => _ = nested.insert((*to).to_owned(), value.clone()),
+            None => _ = nested.insert(to.to_owned(), value.clone()),
             Some((table, key)) => {
                 let table = nested
                     .entry(table.to_owned())

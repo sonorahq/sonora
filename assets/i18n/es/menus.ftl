@@ -21,7 +21,6 @@ menu-downloading = Descargando. Haz clic para detener
 menu-start-radio = Iniciar radio
 menu-go-to-album = Ir al álbum
 menu-go-to-artist = Ir al artista
-menu-go-to-playlist = Ir a la lista
 menu-view-details = Ver detalles
 menu-copy-link = Copiar enlace
 menu-select-all = Seleccionar todo

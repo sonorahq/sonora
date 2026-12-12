@@ -9,6 +9,7 @@ mod rail;
 mod waveform;
 mod yours;
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -73,6 +74,8 @@ const ARTIST_FACE: f32 = 1.5;
 /// How many rows a column of the songs like this one holds, fewer than a deck's usual five so
 /// the section does not outweigh the page.
 const SIMILAR_ROWS: usize = 3;
+/// The icon of showing a local song's file in its folder.
+const REVEAL_ICON: &str = "icons/folder-open.svg";
 
 /// A song's own page. Under the hero one column leads with what the song belongs to, its album
 /// or what its uploader wrote, and a narrower one beside it names who made it and who listens
@@ -306,11 +309,12 @@ impl SongView {
             })
     }
 
-    /// The hero's row of buttons, which play, like, repost and discuss the song and start its
-    /// station, and the line of who liked it when the row has no room for it, which then goes
-    /// under the hero. The buttons the row has no room for leave it, the station and the repost
-    /// first, since the song's menu offers both. Play, the heart and More always show. `panel`
-    /// is whether the window has room for the right sidebar, which the comments open in.
+    /// The hero's row of buttons, which play, like, repost and discuss the song, start its
+    /// station and show a local song's file, and the line of who liked it when the row has no
+    /// room for it, which then goes under the hero. The buttons the row has no room for leave
+    /// it, the station and the repost first, since the song's menu offers both, as it then
+    /// offers the file. Play, the heart and More always show. `panel` is whether the window has
+    /// room for the right sidebar, which the comments open in.
     fn actions(
         &self,
         track: &Track,
@@ -321,11 +325,6 @@ impl SongView {
         let gap = ACTION_GAP.to_pixels(window.rem_size());
         let play = HeroPlayButton::new("play-song", vec![track.clone()], self.playback.clone());
         let like = self.like_button(track, cx);
-        let overflow = Picker::icon("song-overflow", &self.popovers, "icons/ellipsis.svg")
-            .tooltip("common-more")
-            .large()
-            .left()
-            .menu(self.overflow(track, cx));
 
         let taken = play.width(window)
             + gap
@@ -349,6 +348,12 @@ impl SongView {
         let repost = fits(self.repost_button(track, cx));
         let radio = fits(self.radio_button(track, cx));
         let comments = opening.or_else(|| fits(comments));
+        let reveal = fits(Self::reveal_button(track));
+        let overflow = Picker::icon("song-overflow", &self.popovers, "icons/ellipsis.svg")
+            .tooltip("common-more")
+            .large()
+            .left()
+            .menu(self.overflow(track, reveal.is_none(), cx));
 
         let mut likers = self.likers(track, cx);
         let beside = spare >= rems(LIKERS).to_pixels(window.rem_size()) + gap;
@@ -362,6 +367,7 @@ impl SongView {
             .children(repost)
             .children(comments)
             .children(radio)
+            .children(reveal)
             .child(overflow)
             .children(likers.take_if(|_| beside).map(|line| {
                 div()
@@ -399,11 +405,29 @@ impl SongView {
     }
 
     /// The menu behind the hero's More button: the song's own, then what only its page offers.
-    fn overflow(&self, track: &Track, cx: &Context<Self>) -> Menu {
+    /// `revealing` adds showing a local song's file, for when its button left the row.
+    fn overflow(&self, track: &Track, revealing: bool, cx: &Context<Self>) -> Menu {
         let menu = self.track_menu.for_track(track, cx);
-        if !Sonora::global(cx).settings.read(cx).lyrics_enabled() {
+        let reveal = local_file(track).filter(|_| revealing).map(|path| {
+            MenuItem::new("song-reveal", t!("song-show-in-folder"))
+                .icon(REVEAL_ICON)
+                .on_click(move |_, _, cx| cx.reveal_path(&path))
+        });
+        let copy = Sonora::global(cx)
+            .settings
+            .read(cx)
+            .lyrics_enabled()
+            .then(|| self.copy_lyrics(cx));
+        if reveal.is_none() && copy.is_none() {
             return menu;
         }
+        menu.item(MenuItem::separator("song-page-actions"))
+            .items(reveal)
+            .items(copy)
+    }
+
+    /// The menu's line that copies the song's lyrics, greyed while they are still being found.
+    fn copy_lyrics(&self, cx: &Context<Self>) -> MenuItem {
         let detail = self.detail.clone();
         let loading = detail.read(cx).lyrics_loading();
         let copy = MenuItem::new(
@@ -431,11 +455,23 @@ impl SongView {
                 );
             });
         });
-        menu.item(MenuItem::separator("song-page-actions"))
-            .item(match loading {
-                true => copy.disabled(),
-                false => copy,
-            })
+        match loading {
+            true => copy.disabled(),
+            false => copy,
+        }
+    }
+
+    /// The button that shows a local song's file in the system's file manager. `None` for a song
+    /// that is not a file on disk.
+    fn reveal_button(track: &Track) -> Option<Button> {
+        let path = local_file(track)?;
+        Some(
+            Button::new("song-reveal")
+                .outline()
+                .icon(REVEAL_ICON)
+                .label(t!("song-show-in-folder"))
+                .on_click(move |_, _, cx| cx.reveal_path(&path)),
+        )
     }
 
     /// The heart that likes the song, filled while the listener does, with how many listeners
@@ -1061,6 +1097,11 @@ fn play_from(playback: &Entity<Playback>, song: &Track, at: Duration, cx: &mut A
             false => playback.start_from(song.clone(), at, cx),
         }
     });
+}
+
+/// Where a local song's file is on disk, or `None` for a song a provider streams.
+fn local_file(track: &Track) -> Option<PathBuf> {
+    Some(track.id.as_ref()?.local()?.to_owned())
 }
 
 /// Copies the original text of the whole sheet, including any backing vocals.

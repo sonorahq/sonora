@@ -8,8 +8,9 @@ use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Opera
 use ui::{FORM_CONTEXT, INPUT_CONTEXT, MENU_CONTEXT, TABLE_CONTEXT};
 
 use crate::{
-    CycleRepeat, DecreaseFontSize, IncreaseFontSize, NavigateBack, NavigateForward, OpenFilter,
-    OpenSearch, OpenSettings, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT, SeekBack,
+    CycleRepeat, DecreaseFontSize, IncreaseFontSize, NavigateBack, NavigateForward, OpenAlbums,
+    OpenArtists, OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch,
+    OpenSettings, OpenSongs, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT, SeekBack,
     SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, TogglePlayback,
     TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleWindowFullscreen, VolumeDown, VolumeUp,
     WORKSPACE_CONTEXT,
@@ -229,12 +230,75 @@ const SHORTCUTS: &[Shortcut] = &[
         mac: &["cmd-]"],
     },
     Shortcut {
+        id: "open-home",
+        key: "keybind-open-home",
+        section: Section::Navigation,
+        scope: Scope::Anywhere,
+        bind: bind::<OpenHome>,
+        defaults: &["ctrl-`"],
+        mac: &[],
+    },
+    Shortcut {
         id: "open-search",
         key: "keybind-open-search",
         section: Section::Navigation,
         scope: Scope::Anywhere,
         bind: bind::<OpenSearch>,
         defaults: &["cmd-f", "ctrl-f"],
+        mac: &[],
+    },
+    Shortcut {
+        id: "open-history",
+        key: "keybind-open-history",
+        section: Section::Navigation,
+        scope: Scope::Anywhere,
+        bind: bind::<OpenHistory>,
+        defaults: &["ctrl-h"],
+        mac: &[],
+    },
+    Shortcut {
+        id: "open-songs",
+        key: "keybind-open-songs",
+        section: Section::Navigation,
+        scope: Scope::Anywhere,
+        bind: bind::<OpenSongs>,
+        defaults: &["cmd-1", "ctrl-1"],
+        mac: &[],
+    },
+    Shortcut {
+        id: "open-albums",
+        key: "keybind-open-albums",
+        section: Section::Navigation,
+        scope: Scope::Anywhere,
+        bind: bind::<OpenAlbums>,
+        defaults: &["cmd-2", "ctrl-2"],
+        mac: &[],
+    },
+    Shortcut {
+        id: "open-artists",
+        key: "keybind-open-artists",
+        section: Section::Navigation,
+        scope: Scope::Anywhere,
+        bind: bind::<OpenArtists>,
+        defaults: &["cmd-3", "ctrl-3"],
+        mac: &[],
+    },
+    Shortcut {
+        id: "open-playlists",
+        key: "keybind-open-playlists",
+        section: Section::Navigation,
+        scope: Scope::Anywhere,
+        bind: bind::<OpenPlaylists>,
+        defaults: &["cmd-4", "ctrl-4"],
+        mac: &[],
+    },
+    Shortcut {
+        id: "open-radio",
+        key: "keybind-open-radio",
+        section: Section::Navigation,
+        scope: Scope::Anywhere,
+        bind: bind::<OpenRadio>,
+        defaults: &["cmd-5", "ctrl-5"],
         mac: &[],
     },
     Shortcut {
@@ -543,6 +607,26 @@ mod tests {
             shortcut("seek-forward").map(Shortcut::defaults),
             Some(vec!["right"])
         );
+    }
+
+    #[test]
+    fn no_default_key_belongs_to_two_shortcuts() {
+        let all: Vec<_> = shortcuts()
+            .flat_map(|shortcut| {
+                shortcut
+                    .defaults()
+                    .into_iter()
+                    .map(move |key| (shortcut.id, key))
+            })
+            .collect();
+        for (index, (id, key)) in all.iter().enumerate() {
+            for (other, other_key) in &all[index + 1..] {
+                assert!(
+                    !same(key, other_key),
+                    "{key} is a default of both {id} and {other}"
+                );
+            }
+        }
     }
 
     #[test]
