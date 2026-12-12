@@ -1,4 +1,5 @@
 toast-playlist-created = Playlist created
+toast-playlist-created-cover-failed = Playlist created, but its cover could not be saved
 toast-playlist-renamed = Playlist renamed
 toast-playlist-updated = Playlist updated
 toast-playlist-cover-changed = Playlist cover changed

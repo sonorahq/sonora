@@ -117,6 +117,7 @@ smart-rules-problem-bad-order = The order is asc or desc
 
 # playlist editor
 playlist-name-placeholder = Playlist name
+playlist-name-missing = Give the playlist a name
 playlist-create-title = Create playlist
 playlist-create-shelf = Save to
 playlist-edit-title = Edit playlist
@@ -125,6 +126,14 @@ playlist-cover-remove = Remove cover
 playlist-cover-unopenable = Sonora can't open this file
 playlist-cover-too-large = This picture is larger than 40 MB
 playlist-cover-not-a-picture = This file is not a JPEG, PNG or WebP picture
+playlist-songs-label = Songs to add
+playlist-songs-search = Search songs to add
+playlist-songs-selected = { $count ->
+    [one] { $count } selected
+   *[other] { $count } selected
+}
+playlist-songs-empty = No songs in your library yet. Search to find some
+playlist-songs-remove = Remove { $name }
 
 # cover viewer
 playlist-delete-title = Delete playlist

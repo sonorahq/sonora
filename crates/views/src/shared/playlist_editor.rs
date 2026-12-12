@@ -1,17 +1,29 @@
+use std::collections::HashSet;
+
+use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, Focusable as _, Global, PathPromptOptions, Render, SharedString,
-    Task, Window, div,
+    AnyElement, App, Context, Div, Entity, Focusable as _, Global, PathPromptOptions, Pixels,
+    Point, Render, ScrollHandle, SharedString, Task, Window, div, px,
 };
 use i18n::t;
 use music::features::{FixedCovers, FolderEdits, PlaylistCovers};
-use music::{CoverOrigin, Filed, ItemId, Playlist, TrackId};
-use state::{Addition, CoverEdit, Leaving, Outcome, Shelf, Sonora, Toasts, cover_problem};
+use music::{CoverOrigin, Filed, ItemId, Playlist, Track, TrackId};
+use state::{
+    Addition, CoverEdit, Hit, Kind, Leaving, Outcome, Search, Shelf, Sonora, Toasts, cover_problem,
+};
 use ui::{
-    ActiveTheme as _, Artwork, Button, Field, Form, Input, Modal, ModalFocus, PinKind, TabBar,
+    ActiveTheme as _, Artwork, Button, Checkbox, FORM_CONTEXT, Field, Form, Input, Label, Modal,
+    ModalFocus, PinKind, Scrollbar, Scroller, Spinner, Submit, TabBar, Text, clock, tabular,
 };
 
 use crate::shared::overlay::Overlay;
+use crate::shared::text::{fold, holds};
+
+/// Maximum number of song candidates shown in the create-playlist song picker.
+const MAX_CANDIDATES: usize = 50;
+/// Height of the scrollable song picker list in the create-playlist dialog.
+const SONG_LIST_HEIGHT: Pixels = px(196.);
 
 #[derive(Clone)]
 pub(crate) enum Edit {
@@ -106,6 +118,12 @@ pub(crate) struct PlaylistEditor {
     /// What saving does to the cover, which the preview already shows.
     cover: CoverEdit,
     picking: Option<Task<()>>,
+    /// Whether Save was pressed on a blank create form, so the missing-name error shows.
+    tried: bool,
+    song_query: Entity<Input>,
+    song_search: Option<Entity<Search>>,
+    song_scrollbar: Entity<Scrollbar>,
+    picked_tracks: Vec<Track>,
     focus: ModalFocus,
 }
 
@@ -116,12 +134,52 @@ impl Global for Installed {}
 impl PlaylistEditor {
     pub fn entity(cx: &mut App) -> Entity<Self> {
         if cx.try_global::<Installed>().is_none() {
-            let editor = cx.new(|cx| Self {
-                edit: None,
-                name: cx.new(|cx| Input::new("playlist-name-placeholder", cx)),
-                cover: CoverEdit::Keep,
-                picking: None,
-                focus: ModalFocus::new(cx),
+            let editor = cx.new(|cx| {
+                let id = cx.entity_id();
+                let name = cx.new(|cx| Input::new("playlist-name-placeholder", cx));
+                let song_query = cx.new(|cx| {
+                    Input::new("playlist-songs-search", cx)
+                        .icon("icons/search.svg")
+                        .compact()
+                        .clearable()
+                });
+                let song_scrollbar = cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id));
+
+                cx.observe(&name, |_, _, cx| cx.notify()).detach();
+                cx.observe(&song_query, |this: &mut Self, input, cx| {
+                    let query = input.read(cx).text().to_owned();
+                    this.song_scrollbar
+                        .read(cx)
+                        .scroll()
+                        .set_offset(Point::default());
+                    if let (Some(Edit::Create { shelf, .. }), Some(search)) =
+                        (&this.edit, &this.song_search)
+                        && cx
+                            .try_global::<Sonora>()
+                            .is_some_and(|sonora| sonora.session.read(cx).primary_shelf() == *shelf)
+                    {
+                        search.update(cx, |search, cx| search.ask(&query, cx));
+                    }
+                    cx.notify();
+                })
+                .detach();
+                if let Some(sonora) = cx.try_global::<Sonora>() {
+                    let library = sonora.library.clone();
+                    cx.observe(&library, |_, _, cx| cx.notify()).detach();
+                }
+
+                Self {
+                    edit: None,
+                    name,
+                    cover: CoverEdit::Keep,
+                    picking: None,
+                    tried: false,
+                    song_query,
+                    song_search: None,
+                    song_scrollbar,
+                    picked_tracks: Vec::new(),
+                    focus: ModalFocus::new(cx),
+                }
             });
             cx.set_global(Installed(editor));
         }
@@ -133,10 +191,40 @@ impl PlaylistEditor {
         editor.update(cx, |this, cx| this.show(edit, window, cx));
     }
 
+    fn ensure_song_search(&mut self, cx: &mut Context<Self>) {
+        if self.song_search.is_some() {
+            return;
+        }
+        let Some(sonora) = cx.try_global::<Sonora>() else {
+            return;
+        };
+        let session = sonora.session.clone();
+        let library = sonora.library.clone();
+        let stations = sonora.radio_stations.clone();
+        let io = state::Io::global(cx);
+        let search = cx.new(|cx| Search::new(session, library, stations, io, cx));
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        self.song_search = Some(search);
+    }
+
     fn show(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         let (name, hint) = edit.name();
         self.cover = CoverEdit::Keep;
         self.picking = None;
+        self.tried = false;
+        self.picked_tracks.clear();
+        self.song_scrollbar
+            .read(cx)
+            .scroll()
+            .set_offset(Point::default());
+        if matches!(edit, Edit::Create { .. }) {
+            self.ensure_song_search(cx);
+        }
+        if let Some(search) = &self.song_search {
+            search.update(cx, |search, cx| search.ask("", cx));
+        }
+        self.song_query
+            .update(cx, |input, cx| input.set_text("", cx));
         self.name.update(cx, |input, cx| {
             input.set_text(name, cx);
             input.set_hint(hint, cx);
@@ -155,6 +243,8 @@ impl PlaylistEditor {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit = None;
         self.picking = None;
+        self.tried = false;
+        self.picked_tracks.clear();
         self.focus.release(window, cx);
         cx.notify();
     }
@@ -196,14 +286,44 @@ impl PlaylistEditor {
     fn choose_shelf(&mut self, chosen: Shelf, cx: &mut Context<Self>) {
         if let Some(Edit::Create { shelf, .. }) = &mut self.edit {
             *shelf = chosen;
+            retain_shelf(&mut self.picked_tracks, chosen);
+            if !Sonora::global(cx)
+                .session
+                .read(cx)
+                .features_of(chosen)
+                .has::<dyn PlaylistCovers>()
+            {
+                self.cover = CoverEdit::Keep;
+            }
+            self.song_scrollbar
+                .read(cx)
+                .scroll()
+                .set_offset(Point::default());
+            let query = self.song_query.read(cx).text().to_owned();
+            if let Some(search) = &self.song_search
+                && Sonora::global(cx).session.read(cx).primary_shelf() == chosen
+            {
+                search.update(cx, |search, cx| search.ask(&query, cx));
+            }
             cx.notify();
         }
     }
 
+    fn toggle_track(&mut self, track: Track, cx: &mut Context<Self>) {
+        toggle_picked(&mut self.picked_tracks, track);
+        cx.notify();
+    }
+
+    fn remove_picked_track(&mut self, id: &TrackId, cx: &mut Context<Self>) {
+        self.picked_tracks
+            .retain(|track| track.id.as_ref() != Some(id));
+        cx.notify();
+    }
+
     /// Takes the cover off on saving, or only drops the picked picture when the playlist shows
     /// the provider's own cover, since there is nothing of the listener's to take off then.
-    fn remove_cover(&mut self, origin: &CoverOrigin, cx: &mut Context<Self>) {
-        self.cover = match origin.removable() {
+    fn remove_cover(&mut self, origin: Option<&CoverOrigin>, cx: &mut Context<Self>) {
+        self.cover = match origin.is_some_and(CoverOrigin::removable) {
             true => CoverEdit::Remove,
             false => CoverEdit::Keep,
         };
@@ -213,27 +333,61 @@ impl PlaylistEditor {
     /// The cover the preview shows for `playlist` as the library knows it now: the picked file,
     /// the cover the playlist falls back to once its own is removed, and otherwise its current
     /// cover. A fallback the provider only reveals on saving shows as no cover.
-    fn preview(&self, playlist: &Playlist) -> Option<SharedString> {
-        match (&self.cover, &playlist.cover_origin) {
+    fn preview(&self, playlist: Option<&Playlist>) -> Option<SharedString> {
+        match (
+            &self.cover,
+            playlist.map(|playlist| (&playlist.cover_origin, &playlist.cover)),
+        ) {
             (CoverEdit::Replace(path), _) => Some(format!("file://{}", path.display()).into()),
-            (CoverEdit::Remove, CoverOrigin::Own { fallback }) => fallback.clone().map(Into::into),
+            (CoverEdit::Remove, Some((CoverOrigin::Own { fallback }, _))) => {
+                fallback.clone().map(Into::into)
+            }
             (CoverEdit::Remove, _) => None,
-            (CoverEdit::Keep, _) => playlist.cover.clone().map(Into::into),
+            (CoverEdit::Keep, Some((_, cover))) => cover.clone().map(Into::into),
+            (CoverEdit::Keep, None) => None,
         }
     }
 
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).text().trim().to_owned();
+        if matches!(&self.edit, Some(Edit::Create { .. })) && name.is_empty() {
+            self.tried = true;
+            self.name.update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
+            return;
+        }
         let Some(edit) = self.edit.take() else {
             return;
         };
         self.focus.release(window, cx);
-        let name = self.name.read(cx).text().trim().to_owned();
         let library = Sonora::global(cx).library.clone();
 
         match edit {
             Edit::Create { addition, shelf } if !name.is_empty() => {
+                let addition = match addition {
+                    Addition::Tracks(mut ids) => {
+                        for track in self.picked_tracks.drain(..) {
+                            if let Some(id) = track.id
+                                && !ids.contains(&id)
+                            {
+                                ids.push(id);
+                            }
+                        }
+                        Addition::Tracks(ids)
+                    }
+                    other => other,
+                };
+                let covers = Sonora::global(cx)
+                    .session
+                    .read(cx)
+                    .features_of(shelf)
+                    .has::<dyn PlaylistCovers>();
+                let cover = match std::mem::replace(&mut self.cover, CoverEdit::Keep) {
+                    CoverEdit::Replace(path) if covers => Some(path),
+                    _ => None,
+                };
                 library.update(cx, |library, cx| {
-                    library.create_playlist(name, addition, shelf, cx);
+                    library.create_playlist(name, addition, cover, shelf, cx);
                 })
             }
             Edit::Details(playlist) => {
@@ -269,16 +423,96 @@ impl PlaylistEditor {
             }
             _ => {}
         }
+        self.tried = false;
+        self.picked_tracks.clear();
         cx.notify();
     }
 }
 
 impl PlaylistEditor {
-    /// The cover preview with its buttons beside the name field. The cover buttons show only
-    /// where the provider takes a cover.
     /// The playlist's name as a form of one field. Enter and Escape go on to the dialog around it.
-    fn name_form(&self, cx: &App) -> Form {
-        Form::new("playlist-name-form").field(Field::new(&self.name, cx))
+    fn name_form(&self, missing_error: bool, cx: &App) -> Form {
+        let missing = missing_error && self.tried && self.name.read(cx).text().trim().is_empty();
+        Form::new("playlist-name-form")
+            .field(Field::new(&self.name, cx).error(missing.then(|| t!("playlist-name-missing"))))
+    }
+
+    /// The cover preview with its buttons beside the name field, shared by creating and editing a
+    /// playlist. The cover buttons show only where the provider takes a cover.
+    fn appearance_row(
+        &self,
+        shelf: Shelf,
+        playlist: Option<&Playlist>,
+        missing_error: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = *cx.theme();
+        let features = Sonora::global(cx).session.read(cx).features_of(shelf);
+        let covers = features.has::<dyn PlaylistCovers>();
+        let preview = self.preview(playlist);
+        let origin = playlist.map(|playlist| playlist.cover_origin.clone());
+        let removable = match &origin {
+            Some(origin) => {
+                !features.has::<FixedCovers>()
+                    && match self.cover {
+                        CoverEdit::Keep => origin.removable(),
+                        CoverEdit::Replace(_) => true,
+                        CoverEdit::Remove => false,
+                    }
+            }
+            None => matches!(self.cover, CoverEdit::Replace(_)),
+        };
+
+        div()
+            .flex()
+            .gap(theme.metrics.pad)
+            .child(
+                Artwork::new(preview)
+                    .size(theme.metrics.cover)
+                    .corner_radius(theme.radius)
+                    .fallback(PinKind::Playlist.icon())
+                    .flex_none(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(self.name_form(missing_error, cx))
+                    .when(covers, |column| {
+                        column.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    Button::new("choose-playlist-cover")
+                                        .outline()
+                                        .small()
+                                        .icon("icons/image.svg")
+                                        .label(t!("playlist-cover-choose"))
+                                        .disabled(self.picking.is_some())
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.choose_cover(cx)),
+                                        ),
+                                )
+                                .when(removable, |row| {
+                                    row.child(
+                                        Button::new("remove-playlist-cover")
+                                            .ghost()
+                                            .small()
+                                            .icon("icons/image-off.svg")
+                                            .label(t!("playlist-cover-remove"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.remove_cover(origin.as_ref(), cx)
+                                            })),
+                                    )
+                                }),
+                        )
+                    }),
+            )
     }
 
     /// Where a blank new playlist goes, the streaming account or the local files. It shows only
@@ -370,72 +604,250 @@ impl PlaylistEditor {
     }
 
     fn details(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *cx.theme();
-        let features = Sonora::global(cx)
-            .session
+        let current = Sonora::global(cx)
+            .library
             .read(cx)
-            .features_of(Shelf::of(&playlist.id));
-        let covers = features.has::<dyn PlaylistCovers>();
-        let library = Sonora::global(cx).library.read(cx);
-        let current = library.playlist(&playlist.id).unwrap_or(playlist);
-        let preview = self.preview(current);
-        let origin = current.cover_origin.clone();
-        let removable = !features.has::<FixedCovers>()
-            && match self.cover {
-                CoverEdit::Keep => origin.removable(),
-                CoverEdit::Replace(_) => true,
-                CoverEdit::Remove => false,
-            };
-        div()
+            .playlist(&playlist.id)
+            .cloned()
+            .unwrap_or_else(|| playlist.clone());
+        self.appearance_row(Shelf::of(&playlist.id), Some(&current), false, cx)
+    }
+
+    fn song_candidates(&self, shelf: Shelf, cx: &App) -> Vec<Track> {
+        let sonora = Sonora::global(cx);
+        let library = sonora.library.read(cx);
+        let session = sonora.session.read(cx);
+        let query = self.song_query.read(cx).text().trim();
+        let search_hits: Vec<Track> = match (
+            !query.is_empty() && session.primary_shelf() == shelf,
+            &self.song_search,
+        ) {
+            (true, Some(search)) => search
+                .read(cx)
+                .of(Kind::Song)
+                .filter_map(|hit| match hit {
+                    Hit::Song(track) => Some(track.as_ref().clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        collect_candidates(
+            shelf,
+            query,
+            library.state(shelf).tracks(),
+            &search_hits,
+            MAX_CANDIDATES,
+        )
+    }
+
+    /// Searchable song list and selected chips for picking songs when creating a new playlist.
+    fn songs_picker(&self, edit: &Edit, cx: &mut Context<Self>) -> Option<Div> {
+        let Edit::Create { addition, shelf } = edit else {
+            return None;
+        };
+        if !addition.is_empty() {
+            return None;
+        }
+        let shelf = *shelf;
+        let theme = *cx.theme();
+        let query = self.song_query.read(cx).text().trim().to_owned();
+        let candidates = self.song_candidates(shelf, cx);
+        let total = candidates.len();
+        let primary = Sonora::global(cx).session.read(cx).primary_shelf() == shelf;
+        let loading = !query.is_empty()
+            && primary
+            && self
+                .song_search
+                .as_ref()
+                .is_some_and(|search| search.read(cx).is_loading());
+        let picked_ids: HashSet<&TrackId> = self
+            .picked_tracks
+            .iter()
+            .filter_map(|track| track.id.as_ref())
+            .collect();
+
+        let header = div()
             .flex()
-            .gap(theme.metrics.pad)
+            .items_center()
+            .justify_between()
+            .gap_2()
             .child(
-                Artwork::new(preview)
-                    .size(theme.metrics.cover)
-                    .corner_radius(theme.radius)
-                    .fallback(PinKind::Playlist.icon())
-                    .flex_none(),
+                Label::new(t!("playlist-songs-label"))
+                    .eyebrow()
+                    .spoken("playlist-songs-label"),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_2()
-                    .child(self.name_form(cx))
-                    .when(covers, |column| {
-                        column.child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(
-                                    Button::new("choose-playlist-cover")
-                                        .outline()
-                                        .small()
-                                        .icon("icons/image.svg")
-                                        .label(t!("playlist-cover-choose"))
-                                        .disabled(self.picking.is_some())
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.choose_cover(cx)),
-                                        ),
-                                )
-                                .when(removable, |row| {
-                                    row.child(
-                                        Button::new("remove-playlist-cover")
-                                            .ghost()
-                                            .small()
-                                            .icon("icons/image-off.svg")
-                                            .label(t!("playlist-cover-remove"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.remove_cover(&origin, cx)
-                                            })),
-                                    )
-                                }),
+            .when(!self.picked_tracks.is_empty(), |row| {
+                row.child(
+                    Label::new(t!(
+                        "playlist-songs-selected",
+                        count = self.picked_tracks.len()
+                    ))
+                    .spoken("playlist-songs-selected")
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.primary),
+                )
+            });
+
+        let selected = (!self.picked_tracks.is_empty()).then(|| {
+            div().flex().flex_wrap().gap_1().children(
+                self.picked_tracks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, track)| {
+                        let id = track.id.clone()?;
+                        let name = SharedString::from(track.name.clone());
+                        Some(
+                            Button::new(("playlist-picked-song", index))
+                                .secondary()
+                                .small()
+                                .icon("icons/x.svg")
+                                .label(name)
+                                .name(t!("playlist-songs-remove", name = &track.name))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.remove_picked_track(&id, cx);
+                                })),
                         )
                     }),
             )
+        });
+
+        let list_body: AnyElement = if candidates.is_empty() {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_3()
+                .child(match loading {
+                    true => Spinner::new("playlist-songs-loading").into_any_element(),
+                    false if !query.is_empty() => Label::new(t!("search-no-matches"))
+                        .vacant()
+                        .spoken("playlist-songs-no-matches")
+                        .into_any_element(),
+                    false => Label::new(t!("playlist-songs-empty"))
+                        .vacant()
+                        .spoken("playlist-songs-empty")
+                        .into_any_element(),
+                })
+                .into_any_element()
+        } else {
+            Scroller::new("playlist-song-results", &self.song_scrollbar)
+                .size_full()
+                .child(
+                    div()
+                        .id("playlist-song-list")
+                        .role(Role::List)
+                        .aria_label(t!("playlist-songs-label"))
+                        .p_1()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .children(candidates.into_iter().enumerate().map(|(index, track)| {
+                            let picked =
+                                track.id.as_ref().is_some_and(|id| picked_ids.contains(id));
+                            let subtitle = match track.artists.is_empty() {
+                                true => SharedString::default(),
+                                false => SharedString::from(track.artists.clone()),
+                            };
+                            let spoken = match subtitle.is_empty() {
+                                true => SharedString::from(track.name.clone()),
+                                false => SharedString::from(format!("{} — {subtitle}", track.name)),
+                            };
+                            let toggle = track.clone();
+
+                            div()
+                                .id(("playlist-song-option", index))
+                                .role(Role::CheckBox)
+                                .aria_label(spoken)
+                                .aria_toggled(Toggled::from(picked))
+                                .aria_position_in_set(index + 1)
+                                .aria_size_of_set(total)
+                                .flex()
+                                .items_center()
+                                .gap(theme.metrics.pad)
+                                .px_2()
+                                .py_1p5()
+                                .rounded(theme.radius)
+                                .cursor_pointer()
+                                .when(picked, |row| row.bg(theme.secondary))
+                                .hover(move |style| style.bg(theme.secondary_hover))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_track(toggle.clone(), cx);
+                                }))
+                                .child(
+                                    Checkbox::new(("playlist-song-check", index), picked).silent(),
+                                )
+                                .child(
+                                    Artwork::new(track.cover.clone())
+                                        .size(theme.metrics.control_small)
+                                        .corner_radius(theme.radius / 2.)
+                                        .fallback("icons/music.svg")
+                                        .flex_none(),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(theme.text(Text::Body))
+                                                .text_color(theme.foreground)
+                                                .child(track.name),
+                                        )
+                                        .when(!subtitle.is_empty(), |col| {
+                                            col.child(
+                                                div()
+                                                    .truncate()
+                                                    .text_size(theme.text(Text::Small))
+                                                    .text_color(theme.muted_foreground)
+                                                    .child(subtitle),
+                                            )
+                                        }),
+                                )
+                                .when(!track.duration.is_zero(), |row| {
+                                    row.child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground)
+                                            .font_features(tabular())
+                                            .child(clock(track.duration)),
+                                    )
+                                })
+                        })),
+                )
+                .into_any_element()
+        };
+
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(header)
+                .when_some(selected, |col, row| col.child(row))
+                .child(
+                    div()
+                        .key_context(FORM_CONTEXT)
+                        .on_action(|_: &Submit, _, cx| cx.stop_propagation())
+                        .child(self.song_query.clone()),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .h(SONG_LIST_HEIGHT)
+                        .w_full()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .overflow_hidden()
+                        .child(list_body),
+                ),
+        )
     }
 }
 
@@ -452,12 +864,15 @@ impl Render for PlaylistEditor {
         };
         let theme = *cx.theme();
         let shelves = self.shelves(&edit, cx);
+        let songs = self.songs_picker(&edit, cx);
         let imports = self.imports(&edit, shelves.is_some(), cx);
         let width = theme.metrics.cover * 2.8;
         // The cover preview sits beside the name field, so the dialog widens by the preview and
-        // its gap to keep the field as wide as the one in the dialog that creates a playlist.
+        // its gap to keep the field as wide as a plain name dialog.
         let width = match &edit {
-            Edit::Details(_) => width + theme.metrics.cover + theme.metrics.pad,
+            Edit::Create { .. } | Edit::Details(_) => {
+                width + theme.metrics.cover + theme.metrics.pad
+            }
             _ => width,
         };
 
@@ -467,10 +882,14 @@ impl Render for PlaylistEditor {
             .when_some(edit.detail(), Modal::detail)
             .when_some(shelves, Modal::child)
             .map(|modal| match &edit {
+                Edit::Create { shelf, .. } => {
+                    modal.child(self.appearance_row(*shelf, None, true, cx))
+                }
                 Edit::Details(playlist) => modal.child(self.details(playlist, cx)),
                 _ if edit.plain() => modal,
-                _ => modal.child(self.name_form(cx)),
+                _ => modal.child(self.name_form(false, cx)),
             })
+            .when_some(songs, Modal::child)
             .when_some(imports, Modal::child)
             .action(
                 Button::new("cancel-playlist-edit")
@@ -491,5 +910,132 @@ impl Render for PlaylistEditor {
             .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
             .on_submit(cx.listener(|this, _, window, cx| this.apply(window, cx)))
             .into_any_element()
+    }
+}
+
+/// Collects candidate tracks on `shelf` matching `query`, putting `search_hits` first when
+/// searching and deduplicating by `TrackId`.
+fn collect_candidates(
+    shelf: Shelf,
+    query: &str,
+    library_tracks: &[Track],
+    search_hits: &[Track],
+    limit: usize,
+) -> Vec<Track> {
+    let query = query.trim();
+    let folded = fold(query);
+    let mut seen = HashSet::new();
+    let mut candidates = Vec::new();
+
+    let mut push = |track: &Track| {
+        if candidates.len() >= limit {
+            return;
+        }
+        let Some(id) = track.id.as_ref() else {
+            return;
+        };
+        if Shelf::of_track(id) != shelf || !seen.insert(id.clone()) {
+            return;
+        }
+        candidates.push(track.clone());
+    };
+
+    if !query.is_empty() {
+        for track in search_hits {
+            push(track);
+        }
+    }
+    for track in library_tracks {
+        if query.is_empty()
+            || holds(&track.name, &folded)
+            || holds(&track.artists, &folded)
+            || holds(&track.album, &folded)
+        {
+            push(track);
+        }
+    }
+    candidates
+}
+
+fn toggle_picked(picked: &mut Vec<Track>, track: Track) {
+    let Some(id) = track.id.as_ref() else {
+        return;
+    };
+    if let Some(pos) = picked.iter().position(|held| held.id.as_ref() == Some(id)) {
+        picked.remove(pos);
+    } else {
+        picked.push(track);
+    }
+}
+
+fn retain_shelf(picked: &mut Vec<Track>, shelf: Shelf) {
+    picked.retain(|track| {
+        track
+            .id
+            .as_ref()
+            .is_some_and(|id| Shelf::of_track(id) == shelf)
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: TrackId, name: &str, artists: &str, album: &str) -> Track {
+        Track {
+            id: Some(id),
+            name: name.to_owned(),
+            artists: artists.into(),
+            album: album.into(),
+            ..Track::default()
+        }
+    }
+
+    #[test]
+    fn candidates_filter_shelf_and_deduplicate() {
+        let s1 = track(
+            TrackId::Provider("yt-1".into()),
+            "Nightcall",
+            "Kavinsky",
+            "OutRun",
+        );
+        let s2 = track(
+            TrackId::Provider("yt-2".into()),
+            "Midnight",
+            "M83",
+            "Hurry Up",
+        );
+        let local = track(TrackId::Local("night.flac".into()), "Night", "Local", "");
+        let library = vec![s1.clone(), s2.clone(), local.clone()];
+        let search = vec![s1.clone()];
+
+        let streaming = collect_candidates(Shelf::Streaming, "night", &library, &search, 50);
+        assert_eq!(streaming.len(), 2);
+        assert_eq!(streaming[0].id, s1.id);
+        assert_eq!(streaming[1].id, s2.id);
+
+        let local_only = collect_candidates(Shelf::Local, "night", &library, &search, 50);
+        assert_eq!(local_only.len(), 1);
+        assert_eq!(local_only[0].id, local.id);
+    }
+
+    #[test]
+    fn toggle_and_shelf_retention_keep_valid_selection() {
+        let streaming = track(TrackId::Provider("yt-1".into()), "Song A", "Artist", "");
+        let local = track(TrackId::Local("a.flac".into()), "Song B", "Artist", "");
+        let mut picked = Vec::new();
+
+        toggle_picked(&mut picked, streaming.clone());
+        toggle_picked(&mut picked, local.clone());
+        assert_eq!(picked.len(), 2);
+
+        toggle_picked(&mut picked, streaming.clone());
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].id, local.id);
+
+        toggle_picked(&mut picked, streaming);
+        retain_shelf(&mut picked, Shelf::Streaming);
+        assert_eq!(picked.len(), 1);
+        assert!(picked[0].id.as_ref().is_some_and(|id| !id.is_local()));
     }
 }
