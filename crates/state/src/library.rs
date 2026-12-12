@@ -2979,28 +2979,66 @@ impl Library {
         }
     }
 
-    /// Creates a playlist called `name` and fills it with `addition`, which may be empty.
+    /// Creates a playlist called `name`, fills it with `addition`, which may be empty, and gives
+    /// it the picture at `cover` when the shelf's provider takes covers.
     pub fn create_playlist(
         &mut self,
         name: String,
         addition: Addition,
+        cover: Option<PathBuf>,
         shelf: Shelf,
         cx: &mut Context<Self>,
     ) {
+        let covers = cover
+            .as_ref()
+            .and_then(|_| self.feature::<dyn PlaylistCovers>(shelf, cx));
         self.mutate_playlist(
             PlaylistMutation {
                 action: "create playlist",
-                done: Some("toast-playlist-created"),
+                done: None,
                 name: None,
                 target: None,
                 invalidated: Vec::new(),
                 shelf,
             },
             move |client| async move {
+                let image = match (&cover, &covers) {
+                    (Some(path), Some(_)) => Some((path.clone(), read_cover(path).await?)),
+                    _ => None,
+                };
                 let tracks = addition.resolve(&client).await?;
                 let id = client.create_playlist(&name).await?;
-                client.add_tracks_to_playlist(&id, &texts(&tracks)).await?;
-                let (playlist, contents) = match client.playlist(&id).await {
+                if !tracks.is_empty() {
+                    client.add_tracks_to_playlist(&id, &texts(&tracks)).await?;
+                }
+                let (applied_cover, cover_issue) = match (covers, image) {
+                    (Some(covers), Some((path, image))) => {
+                        match covers
+                            .edit_playlist_appearance(&id, None, Some(&image))
+                            .await
+                        {
+                            Ok(reported) => (
+                                Some(
+                                    reported
+                                        .unwrap_or_else(|| format!("file://{}", path.display())),
+                                ),
+                                None,
+                            ),
+                            Err(error) => {
+                                log::warn!(
+                                    "library: cannot set the new playlist's cover: {error:#}"
+                                );
+                                let key = match music::cover::unusable(&error) {
+                                    Some(unusable) => cover_problem(unusable),
+                                    None => "toast-playlist-created-cover-failed",
+                                };
+                                (None, Some(key))
+                            }
+                        }
+                    }
+                    _ => (None, None),
+                };
+                let (mut playlist, contents) = match client.playlist(&id).await {
                     Ok(detail) => {
                         let contents = if tracks.is_empty() {
                             Some(HashSet::new())
@@ -3036,9 +3074,10 @@ impl Library {
                         (playlist, contents)
                     }
                 };
-                Ok((playlist, contents))
+                apply_created_cover(&mut playlist, applied_cover);
+                Ok((playlist, contents, cover_issue))
             },
-            move |this, (playlist, contents), cx| {
+            move |this, (playlist, contents, cover_issue), cx| {
                 let unread = contents.is_none();
                 if let Some(tracks) = contents {
                     this.contents.insert(
@@ -3052,6 +3091,10 @@ impl Library {
                 this.insert_playlist(playlist, cx);
                 if unread {
                     this.read_playlists(shelf, cx);
+                }
+                match cover_issue {
+                    Some(key) => Toasts::show(Outcome::Failed, key, cx),
+                    None => Toasts::show(Outcome::Done, "toast-playlist-created", cx),
                 }
             },
             cx,
@@ -3421,10 +3464,7 @@ impl Library {
             },
             move |_| async move {
                 let image = match &picture {
-                    Some(path) => Some(tokio::fs::read(path).await.map_err(|error| {
-                        anyhow::Error::new(music::cover::Unusable::Unopenable)
-                            .context(format!("cannot read {}: {error}", path.display()))
-                    })?),
+                    Some(path) => Some(read_cover(path).await?),
                     None => None,
                 };
                 let reported = covers
@@ -5638,6 +5678,28 @@ where
     Ok(done)
 }
 
+/// Reads the picked cover picture file, reporting an unreadable path as `Unusable::Unopenable`.
+async fn read_cover(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
+    tokio::fs::read(path).await.map_err(|error| {
+        anyhow::Error::new(music::cover::Unusable::Unopenable)
+            .context(format!("cannot read {}: {error}", path.display()))
+    })
+}
+
+/// Applies the cover returned after creating a playlist when the provider's read has not shown it
+/// yet, and marks its origin as owned by the listener.
+fn apply_created_cover(playlist: &mut Playlist, cover: Option<String>) {
+    let Some(cover) = cover else {
+        return;
+    };
+    if playlist.cover.is_none() {
+        playlist.cover = Some(cover);
+    }
+    if !matches!(playlist.cover_origin, music::CoverOrigin::Own { .. }) {
+        playlist.cover_origin = music::CoverOrigin::Own { fallback: None };
+    }
+}
+
 /// Writes first; a failed follow-up read does not turn a confirmed write into a failure.
 async fn read_after_local_add<R>(
     write: impl Future<Output = anyhow::Result<()>>,
@@ -5715,5 +5777,31 @@ mod tests {
         let failed_read =
             read_after_local_add(async { Ok(()) }, || async { anyhow::bail!("read failed") }).await;
         assert!(matches!(failed_read, Ok(Err(_))));
+    }
+
+    #[test]
+    fn created_cover_fills_missing_cover_and_marks_origin_owned() {
+        let mut playlist = Playlist::default();
+        apply_created_cover(&mut playlist, Some("file:///cover.png".to_owned()));
+        assert_eq!(playlist.cover.as_deref(), Some("file:///cover.png"));
+        assert!(matches!(
+            playlist.cover_origin,
+            music::CoverOrigin::Own { fallback: None }
+        ));
+
+        let mut with_reported = Playlist {
+            cover: Some("https://cdn.example/cover.jpg".to_owned()),
+            cover_origin: music::CoverOrigin::Provider,
+            ..Playlist::default()
+        };
+        apply_created_cover(&mut with_reported, Some("file:///cover.png".to_owned()));
+        assert_eq!(
+            with_reported.cover.as_deref(),
+            Some("https://cdn.example/cover.jpg")
+        );
+        assert!(matches!(
+            with_reported.cover_origin,
+            music::CoverOrigin::Own { fallback: None }
+        ));
     }
 }

@@ -686,6 +686,33 @@ impl LibraryView {
         cx.notify();
     }
 
+    fn playlists_header(&self, cx: &App) -> AnyElement {
+        let library = self.library.read(cx);
+        let count = library.state(Shelf::Streaming).playlists().len()
+            + library.state(Shelf::Local).playlists().len();
+        let view = self.me.clone();
+
+        PageHero::new("playlists-hero", t!("nav-playlists"))
+            .fallback(LibraryTab::Playlists.icon())
+            .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
+            .eyebrow(t!("nav-library"))
+            .meta(HeroMetaStrip::new().text(t!("count-playlists", count = count)))
+            .actions(
+                div().flex().items_center().gap_2().child(
+                    Button::new("playlists-create")
+                        .outline()
+                        .icon("icons/plus.svg")
+                        .label(t!("menu-new-playlist"))
+                        .on_click(move |_, window, cx| {
+                            view.update(cx, |this, cx| this.create_playlist(window, cx))
+                                .ok();
+                        }),
+                ),
+            )
+            .into_any_element()
+    }
+
     fn header(&self, cx: &Context<Self>) -> AnyElement {
         let state = self.tracks().read(cx);
         let delegate = state.delegate();
@@ -943,9 +970,13 @@ impl LibraryView {
             .ceil()
             .max(1.) as usize;
         let circle = self.section == Section::Artists;
+        let has_header = self.section == Section::Playlists;
 
         Page::new("library-cards", &self.card_scrollbar)
             .py(inset)
+            .when(has_header, |page| {
+                page.child(Stage::new(self.playlists_header(cx), &self.card_scrollbar).accent())
+            })
             .child(
                 div()
                     .flex()
@@ -976,8 +1007,16 @@ impl LibraryView {
         let gap = deck_gap(window);
         let tile = Card::tile_height(card, window, cx);
         let heading = head_height(window, cx);
-        let depth =
-            (scrolled(&scroll) - deck_lead(&self.card_rows, inset, window)).max(Pixels::ZERO);
+        let has_header = self.section == Section::Playlists;
+        let deck_offset = match (
+            has_header,
+            scroll.bounds_for_item(0),
+            scroll.bounds_for_item(1),
+        ) {
+            (true, Some(first), Some(deck)) => deck.origin.y - first.origin.y + inset,
+            _ => deck_lead(&self.card_rows, inset, window),
+        };
+        let depth = (scrolled(&scroll) - deck_offset).max(Pixels::ZERO);
 
         // Any change in a row's height counts, since a slow resize grows every row above the
         // top by less than a pixel per frame and the deck would drift by their sum.
@@ -1013,7 +1052,14 @@ impl LibraryView {
         }
         self.card_tile = tile;
         self.card_heading = heading;
-        let lead = deck_lead(&self.card_rows, inset, window);
+        let lead = match has_header {
+            true => inset,
+            false => deck_lead(&self.card_rows, inset, window),
+        };
+        let anchor_offset = match has_header {
+            true => deck_offset,
+            false => lead,
+        };
 
         let heights = deck_heights(&self.card_rows, tile, heading);
         if let Some((index, share)) =
@@ -1024,7 +1070,7 @@ impl LibraryView {
                 .copied()
                 .unwrap_or(Pixels::ZERO);
             let into = heights.get(index).copied().unwrap_or(Pixels::ZERO) * share;
-            scroll.set_offset(point(Pixels::ZERO, -(top + into + lead)));
+            scroll.set_offset(point(Pixels::ZERO, -(top + into + anchor_offset)));
         }
 
         let rows = self.card_rows.clone();
@@ -1036,6 +1082,9 @@ impl LibraryView {
         Page::new("library-cards", &self.card_scrollbar)
             .pt(lead)
             .pb(inset)
+            .when(has_header, |page| {
+                page.child(Stage::new(self.playlists_header(cx), &self.card_scrollbar).accent())
+            })
             .child(
                 Deck::new("library-deck")
                     .rows(heights)
@@ -1304,14 +1353,19 @@ impl Render for LibraryView {
                 local::unconfigured("configure-local-folder", cx).into_any_element()
             }
             (section, Mode::List) => {
-                // Only the songs have a header, and a table that opens an unframed page meets
-                // its top edge
-                let header = section.listing();
+                // Only songs and playlists have a hero header; other tables meet an unframed top edge.
+                let header = match section {
+                    Section::Songs => Some(self.header(cx)),
+                    Section::Playlists => Some(self.playlists_header(cx)),
+                    Section::Albums | Section::Artists => None,
+                };
                 let page = Page::new("library-page", &self.scrollbar)
-                    .when(header || Page::framed(window, cx), |page| page.pt(inset))
+                    .when(header.is_some() || Page::framed(window, cx), |page| {
+                        page.pt(inset)
+                    })
                     .pb(inset)
-                    .when(header, |page| {
-                        page.child(Stage::new(self.header(cx), &self.scrollbar).accent())
+                    .when_some(header, |page, header| {
+                        page.child(Stage::new(header, &self.scrollbar).accent())
                     });
                 match section {
                     Section::Songs => page.table(&self.songs),
@@ -1323,6 +1377,15 @@ impl Render for LibraryView {
                 .into_any_element()
             }
             (_, Mode::Grid) if note.is_none() && self.waiting(cx) => self.pending_cards(window, cx),
+            (Section::Playlists, Mode::Grid) => match note {
+                Some(note) => Page::new("library-cards", &self.card_scrollbar)
+                    .pt(inset)
+                    .pb(inset)
+                    .child(Stage::new(self.playlists_header(cx), &self.card_scrollbar).accent())
+                    .child(note)
+                    .into_any_element(),
+                None => self.cards(window, cx),
+            },
             (_, Mode::Grid) => match note {
                 Some(note) => crate::chrome::Chrome::sides(Pixels::ZERO, window, cx)
                     .pad(note.size_full())
