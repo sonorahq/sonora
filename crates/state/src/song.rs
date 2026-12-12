@@ -15,6 +15,8 @@ const SIMILAR_LIMIT: usize = 15;
 
 /// How many of the song's comments the page shows before the panel that lists them all.
 const COMMENTS_SHOWN: usize = 3;
+/// How many pages of comments the page reads at the most to find them.
+const COMMENT_PAGES: usize = 3;
 
 /// Signals a change to the song page itself.
 pub struct SongPageChanged;
@@ -445,8 +447,18 @@ impl SongDetail {
         self.comments_task = Some(self.io.load(
             async move {
                 let mut pages = comments.comments(&track).await?;
-                let first = pages.recv().await.transpose()?;
-                anyhow::Ok(first.map(|page| page.items).unwrap_or_default())
+                // replies fill a page too, so the comments to show may start on a later one
+                let mut shown = Vec::new();
+                for _ in 0..COMMENT_PAGES {
+                    let Some(page) = pages.recv().await.transpose()? else {
+                        break;
+                    };
+                    shown.extend(page.items.into_iter().filter(|it| it.parent.is_none()));
+                    if shown.len() >= COMMENTS_SHOWN {
+                        break;
+                    }
+                }
+                anyhow::Ok(shown)
             },
             move |this: &mut Self, loaded, cx| {
                 if this.id.as_ref() != Some(&id) {

@@ -555,9 +555,10 @@ impl SongView {
         })
     }
 
-    /// The button that plays the provider's station of the song, where it seeds one.
+    /// The button that plays the provider's station of the song, where it seeds one and the
+    /// song itself can be played.
     fn radio_button(&self, track: &Track, cx: &Context<Self>) -> Option<Button> {
-        let id = track.id.as_ref()?;
+        let id = track.id.as_ref().filter(|_| track.playable)?;
         let session = Sonora::global(cx).session.read(cx);
         if !session.features_of(Shelf::of_track(id)).has::<dyn Radio>() {
             return None;
@@ -717,8 +718,11 @@ impl SongView {
             .detailed()
             .credited()
             .loading(loading)
-            .on_previous(cx.listener(|this, _, _, cx| {
-                this.similar_page = this.similar_page.saturating_sub(1);
+            .on_previous(cx.listener(move |this, _, _, cx| {
+                // back from the page that shows, which a deck grown wider leaves below the
+                // one last chosen
+                let shown = this.similar_page.min(pages.saturating_sub(1));
+                this.similar_page = shown.saturating_sub(1);
                 this.context_menu = None;
                 cx.notify();
             }))

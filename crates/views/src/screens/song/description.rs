@@ -170,9 +170,12 @@ fn rich(text: SharedString, moments: Option<(Duration, OnMoment)>, cx: &App) -> 
 fn pressable(text: &str, length: Option<Duration>) -> Vec<(Range<usize>, Pressed)> {
     words(text)
         .filter_map(|(at, word)| {
+            // the address starts at the first scheme in the word, whichever that is, so one
+            // that carries another address inside it stays whole
             let found = SCHEMES
                 .iter()
-                .find_map(|scheme| Some((scheme, word.find(scheme)?)));
+                .filter_map(|scheme| Some((scheme, word.find(scheme)?)))
+                .min_by_key(|(_, start)| *start);
             if let Some((scheme, start)) = found {
                 let address = bare(&word[start..]);
                 return (address.len() > scheme.len()).then(|| {
@@ -282,6 +285,13 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn an_address_that_carries_another_stays_whole() {
+        let text = "http://example.com/?next=https://example.org/a";
+        let found = pressable(text, None);
+        assert_eq!(found, [(0..text.len(), Pressed::Link(text.to_owned()))]);
     }
 
     #[test]

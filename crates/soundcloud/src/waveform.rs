@@ -47,8 +47,8 @@ fn levels(drawn: &Value) -> Option<Vec<f32>> {
     let levels: Vec<f32> = drawn["samples"]
         .as_array()?
         .iter()
-        .filter_map(Value::as_f64)
-        .map(|sample| (sample / height).clamp(0., 1.) as f32)
+        // a sample that is no number stays in its place as silence, so the rest keep theirs
+        .map(|sample| (sample.as_f64().unwrap_or(0.) / height).clamp(0., 1.) as f32)
         .collect();
     (!levels.is_empty()).then_some(levels)
 }
@@ -64,6 +64,8 @@ mod tests {
         let drawn = json!({ "width": 4, "height": 140, "samples": [0, 70, 140, 200] });
         assert_eq!(levels(&drawn), Some(vec![0., 0.5, 1., 1.]));
         assert_eq!(levels(&json!({ "height": 140, "samples": [] })), None);
+        let holed = json!({ "height": 140, "samples": [140, null, 70] });
+        assert_eq!(levels(&holed), Some(vec![1., 0., 0.5]));
     }
 
     #[test]
