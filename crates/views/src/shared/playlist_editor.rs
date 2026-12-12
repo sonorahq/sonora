@@ -880,10 +880,7 @@ impl PlaylistEditor {
                                 true => SharedString::default(),
                                 false => SharedString::from(track.artists.clone()),
                             };
-                            let spoken = match subtitle.is_empty() {
-                                true => SharedString::from(track.name.clone()),
-                                false => SharedString::from(format!("{} — {subtitle}", track.name)),
-                            };
+                            let spoken = song_spoken_label(&track.name, &track.artists);
                             let key: SharedString = match track.id.as_ref() {
                                 Some(id) => id.to_string().into(),
                                 None => format!("row-{index}").into(),
@@ -1039,6 +1036,13 @@ impl Render for PlaylistEditor {
                 Button::new("cancel-playlist-edit")
                     .ghost()
                     .label(t!("common-cancel"))
+                    .focusable()
+                    .tab_index(0)
+                    .focus_visible(|style| style.border_color(theme.primary))
+                    .on_action(cx.listener(|this, _: &Submit, window, cx| {
+                        cx.stop_propagation();
+                        this.close(window, cx);
+                    }))
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             )
             .action(
@@ -1050,6 +1054,14 @@ impl Render for PlaylistEditor {
                     )
                     .label(edit.confirm())
                     .disabled(self.picker.is_picking())
+                    .when(!self.picker.is_picking(), |button| {
+                        button
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .focusable()
+                            .tab_index(0)
+                            .focus_visible(|style| style.border_color(theme.foreground))
+                    })
                     .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
             )
             .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
@@ -1140,6 +1152,15 @@ fn validate_playlist_name(
         return Some(NameProblem::Duplicate);
     }
     None
+}
+
+/// Formats the screen-reader label for a song picker row as `"title, artist"`, or `"title"` alone
+/// when no artist is present.
+fn song_spoken_label(title: &str, artists: &str) -> SharedString {
+    match artists.trim().is_empty() {
+        true => SharedString::from(title.to_owned()),
+        false => SharedString::from(format!("{title}, {artists}")),
+    }
 }
 
 #[cfg(test)]
@@ -1385,5 +1406,15 @@ mod tests {
             validate_playlist_name("WORKOUT", &existing, Some(&ItemId::local("pl-1"))),
             Some(NameProblem::Duplicate)
         );
+    }
+
+    #[test]
+    fn song_spoken_label_formats_title_and_artist() {
+        assert_eq!(
+            song_spoken_label("Nightcall", "Kavinsky").as_ref(),
+            "Nightcall, Kavinsky"
+        );
+        assert_eq!(song_spoken_label("Untitled", "").as_ref(), "Untitled");
+        assert_eq!(song_spoken_label("Untitled", "   ").as_ref(), "Untitled");
     }
 }

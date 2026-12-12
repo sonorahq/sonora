@@ -14,8 +14,8 @@ use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, MouseButton, Pixels, Point, Render,
-    ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, FontWeight, MouseButton, Pixels,
+    Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
 };
 use i18n::t;
 use music::features::SongArrival;
@@ -262,6 +262,7 @@ pub struct LibraryView {
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
     sliders: [Sliders; 4],
+    create_focus: FocusHandle,
     me: WeakEntity<Self>,
 }
 
@@ -459,6 +460,7 @@ impl LibraryView {
             toolbar,
             popovers: Popovers::default(),
             sliders: Section::ALL.map(|_| Sliders::default()),
+            create_focus: cx.focus_handle(),
             me: me.downgrade(),
         };
         view.restore(cx);
@@ -687,10 +689,12 @@ impl LibraryView {
     }
 
     fn playlists_header(&self, cx: &App) -> AnyElement {
+        let theme = *cx.theme();
         let library = self.library.read(cx);
         let count = library.state(Shelf::Streaming).playlists().len()
             + library.state(Shelf::Local).playlists().len();
         let view = self.me.clone();
+        let focus = self.create_focus.clone();
 
         PageHero::new("playlists-hero", t!("nav-playlists"))
             .fallback(LibraryTab::Playlists.icon())
@@ -699,12 +703,16 @@ impl LibraryView {
             .eyebrow(t!("nav-library"))
             .meta(HeroMetaStrip::new().text(t!("count-playlists", count = count)))
             .actions(
-                div().flex().items_center().gap_2().child(
+                div().flex().flex_wrap().items_center().gap_2().child(
                     Button::new("playlists-create")
                         .outline()
                         .icon("icons/plus.svg")
                         .label(t!("menu-new-playlist"))
+                        .track_focus(&focus)
+                        .tab_index(0)
+                        .focus_visible(|style| style.border_color(theme.primary))
                         .on_click(move |_, window, cx| {
+                            window.focus(&focus, cx);
                             view.update(cx, |this, cx| this.create_playlist(window, cx))
                                 .ok();
                         }),
