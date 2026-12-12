@@ -28,18 +28,18 @@ use state::{
 use ui::{
     ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Label, Mode, Pin, Pinnable,
     Popovers, Popup, Scrollbar, Sort, SortAxis, TableDelegate, TableEvent, TableSource, TableState,
-    Text, Vacancy, runtime, scrolled, snapped,
+    Text, Vacancy, scrolled, snapped,
 };
 
 use crate::shared::album_grid::{AlbumTiles, CardGrid, TileLook};
 use crate::shared::blend::{self, Joined};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
-use crate::shared::page::Page;
+use crate::shared::page::{self, Page};
 use crate::shared::pins::Pinned as _;
 use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
-    PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks,
+    LIBRARY_COLUMNS, PlaybackStatus, TrackField, TrackSource, TrackTable as _, Tracks,
     playback_status,
 };
 use crate::shared::{cards, local, text, trouble};
@@ -285,7 +285,7 @@ impl LibraryView {
             let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
             crate::shared::tracks::follow_downloads(cx);
             let source = TrackSource::new(
-                SONGS_COLUMNS,
+                LIBRARY_COLUMNS,
                 ShelfTracks {
                     library: library.clone(),
                 },
@@ -458,7 +458,10 @@ impl LibraryView {
             context_menu: None,
             toolbar,
             popovers: Popovers::default(),
-            sliders: Section::ALL.map(|_| Sliders::default()),
+            sliders: Section::ALL.map(|section| match section {
+                Section::Songs => Sliders::for_tracks(id, cx),
+                _ => Sliders::default(),
+            }),
             me: me.downgrade(),
         };
         view.restore(cx);
@@ -686,7 +689,10 @@ impl LibraryView {
         cx.notify();
     }
 
-    fn header(&self, cx: &Context<Self>) -> AnyElement {
+    fn header(&self, cx: &App) -> AnyElement {
+        if !self.section.listing() {
+            return self.compact_header(cx);
+        }
         let state = self.tracks().read(cx);
         let delegate = state.delegate();
         let kept = delegate.kept();
@@ -721,10 +727,9 @@ impl LibraryView {
                 duration
             }
         };
-        let mut strip = HeroMetaStrip::new().text(t!("count-songs", count = count));
-        if !duration.is_zero() {
-            strip = strip.text(runtime(duration));
-        }
+        let strip = HeroMetaStrip::new()
+            .text(t!("count-songs", count = count))
+            .duration(duration);
         let liked = self.liked_only(cx);
         let (title, icon, eyebrow) = match liked {
             true => (
@@ -739,7 +744,7 @@ impl LibraryView {
             .fallback(icon)
             .accent()
             .when(Stage::shown(cx), PageHero::shadowed)
-            .eyebrow(eyebrow)
+            .top_bar(eyebrow, self.toolbar.clone())
             .meta(strip)
             .actions(
                 div()
@@ -758,7 +763,7 @@ impl LibraryView {
                     )),
             )
             .when(liked, |hero| {
-                let view = cx.entity().downgrade();
+                let view = self.me.clone();
                 hero.pin(Some(Pin::liked()))
                     .drag_start(move |event, window, cx| {
                         window.prevent_default();
@@ -770,6 +775,40 @@ impl LibraryView {
                     })
             })
             .into_any_element()
+    }
+
+    /// Heading and toolbar for album, artist and playlist shelves.
+    fn compact_header(&self, cx: &App) -> AnyElement {
+        let title = match self.section {
+            Section::Songs => t!("nav-songs"),
+            Section::Albums => t!("nav-albums"),
+            Section::Playlists => t!("nav-playlists"),
+            Section::Artists => t!("nav-artists"),
+        };
+        let inset = cx.theme().metrics.inset;
+
+        div()
+            .id(("library-section-heading", self.section.slot()))
+            .px(inset)
+            .py_3()
+            .child(page::row(
+                Label::new(title)
+                    .heading(("library-section-title", self.section.slot()), 1)
+                    .text_size(cx.theme().text(Text::Title))
+                    .font_weight(FontWeight::BOLD)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+                self.toolbar.clone(),
+            ))
+            .into_any_element()
+    }
+
+    /// Card-view scroller with its section heading and page insets.
+    fn card_scroller(&self, cx: &App) -> Page {
+        Page::new("library-cards", &self.card_scrollbar)
+            .pb(cx.theme().metrics.inset)
+            .child(self.compact_header(cx))
     }
 
     fn play(&mut self, display: usize, cx: &mut Context<Self>) {
@@ -944,8 +983,7 @@ impl LibraryView {
             .max(1.) as usize;
         let circle = self.section == Section::Artists;
 
-        Page::new("library-cards", &self.card_scrollbar)
-            .py(inset)
+        self.card_scroller(cx)
             .child(
                 div()
                     .flex()
@@ -976,26 +1014,27 @@ impl LibraryView {
         let gap = deck_gap(window);
         let tile = Card::tile_height(card, window, cx);
         let heading = head_height(window, cx);
-        let depth =
-            (scrolled(&scroll) - deck_lead(&self.card_rows, inset, window)).max(Pixels::ZERO);
+        let hero = scroll
+            .bounds_for_item(0)
+            .map(|bounds| bounds.size.height)
+            .unwrap_or_default();
+        let position = scrolled(&scroll);
+        let depth = (position - hero).max(Pixels::ZERO);
 
-        // Any change in a row's height counts, since a slow resize grows every row above the
-        // top by less than a pixel per frame and the deck would drift by their sum.
+        // Even subpixel changes accumulate across rows above the viewport during a resize.
         let repacked =
             self.card_columns != columns || self.card_tile != tile || self.card_heading != heading;
-        // A deck still at its top stays there, since only a row scrolled into needs holding.
-        let anchor =
-            (repacked && self.card_columns != 0 && !self.cards_dirty && depth > Pixels::ZERO)
-                .then(|| {
-                    let heights = deck_heights(&self.card_rows, self.card_tile, self.card_heading);
-                    let (index, offset) = Deck::at(&heights, gap, depth);
-                    let share = match heights.get(index) {
-                        Some(height) if *height > Pixels::ZERO => offset / *height,
-                        _ => 0.,
-                    };
-                    deck_key(&self.card_rows, index).map(|key| (key, share))
-                })
-                .flatten();
+        let anchor = (repacked && self.card_columns != 0 && !self.cards_dirty && position >= hero)
+            .then(|| {
+                let heights = deck_heights(&self.card_rows, self.card_tile, self.card_heading);
+                let (index, offset) = Deck::at(&heights, gap, depth);
+                let share = match heights.get(index) {
+                    Some(height) if *height > Pixels::ZERO => offset / *height,
+                    _ => 0.,
+                };
+                deck_key(&self.card_rows, index).map(|key| (key, share))
+            })
+            .flatten();
 
         if self.card_columns != columns {
             self.card_columns = columns;
@@ -1013,7 +1052,6 @@ impl LibraryView {
         }
         self.card_tile = tile;
         self.card_heading = heading;
-        let lead = deck_lead(&self.card_rows, inset, window);
 
         let heights = deck_heights(&self.card_rows, tile, heading);
         if let Some((index, share)) =
@@ -1024,7 +1062,7 @@ impl LibraryView {
                 .copied()
                 .unwrap_or(Pixels::ZERO);
             let into = heights.get(index).copied().unwrap_or(Pixels::ZERO) * share;
-            scroll.set_offset(point(Pixels::ZERO, -(top + into + lead)));
+            scroll.set_offset(point(Pixels::ZERO, -(top + into + hero)));
         }
 
         let rows = self.card_rows.clone();
@@ -1033,9 +1071,7 @@ impl LibraryView {
         let tiles = self.album_tiles.clone();
         let playback = self.playback.clone();
 
-        Page::new("library-cards", &self.card_scrollbar)
-            .pt(lead)
-            .pb(inset)
+        self.card_scroller(cx)
             .child(
                 Deck::new("library-deck")
                     .rows(heights)
@@ -1300,18 +1336,27 @@ impl Render for LibraryView {
         let section = self.section;
         let note = self.note(cx);
         let content = match (self.section, mode) {
-            _ if self.unconfigured(cx) => {
-                local::unconfigured("configure-local-folder", cx).into_any_element()
-            }
+            _ if self.unconfigured(cx) => div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(self.header(cx))
+                .child(
+                    local::unconfigured("configure-local-folder", cx)
+                        .flex_1()
+                        .min_h_0(),
+                )
+                .into_any_element(),
             (section, Mode::List) => {
-                // Only the songs have a header, and a table that opens an unframed page meets
-                // its top edge
                 let header = section.listing();
                 let page = Page::new("library-page", &self.scrollbar)
                     .when(header || Page::framed(window, cx), |page| page.pt(inset))
                     .pb(inset)
-                    .when(header, |page| {
-                        page.child(Stage::new(self.header(cx), &self.scrollbar).accent())
+                    .child(match header {
+                        true => Stage::new(self.header(cx), &self.scrollbar)
+                            .accent()
+                            .into_any_element(),
+                        false => self.compact_header(cx),
                     });
                 match section {
                     Section::Songs => page.table(&self.songs),
@@ -1324,8 +1369,9 @@ impl Render for LibraryView {
             }
             (_, Mode::Grid) if note.is_none() && self.waiting(cx) => self.pending_cards(window, cx),
             (_, Mode::Grid) => match note {
-                Some(note) => crate::chrome::Chrome::sides(Pixels::ZERO, window, cx)
-                    .pad(note.size_full())
+                Some(note) => self
+                    .card_scroller(cx)
+                    .child(note.size_full())
                     .into_any_element(),
                 None => self.cards(window, cx),
             },
@@ -1416,7 +1462,6 @@ impl Tooled for LibraryView {
             Button::new("new-playlist")
                 .icon("icons/plus.svg")
                 .tooltip("menu-new-playlist")
-                .small()
                 .ghost()
                 .on_click(move |_, window, cx| {
                     created
@@ -1459,7 +1504,10 @@ impl Tooled for LibraryView {
             },
             cx,
         );
-        vec![create, views, filters, sorts]
+        match self.section == Section::Albums && self.mode() == Mode::Grid {
+            true => vec![sorts, create, views, filters],
+            false => vec![create, views, filters, sorts],
+        }
     }
 }
 
@@ -1467,7 +1515,7 @@ impl LibraryView {
     fn filter(&mut self, change: FilterChange, cx: &mut Context<Self>) {
         self.cards_dirty = true;
         let section = self.section;
-        self.table(section).filter(change, cx);
+        TableMemory::of(section.key()).filter(&self.settings, self.table(section), change, cx);
         self.persist(section, cx);
         cx.notify();
     }
@@ -1541,17 +1589,6 @@ fn head_height(window: &Window, cx: &App) -> Pixels {
 /// The room a letter heading keeps above its title, which `head` pads with `pt_2`.
 fn head_lead(window: &Window) -> Pixels {
     snapped(window.rem_size() * 0.5, window)
-}
-
-/// The room above the first row of a deck. A letter heading brings room of its own above its
-/// title, so a deck that opens on one starts that much higher and the title lines up with the
-/// cards' side inset. Pass the rows the deck draws this frame, or it stays shifted until the
-/// next redraw.
-fn deck_lead(rows: &[DeckRow], inset: Pixels, window: &Window) -> Pixels {
-    match rows.first() {
-        Some(DeckRow::Heading(_)) => (inset - head_lead(window)).max(Pixels::ZERO),
-        _ => inset,
-    }
 }
 
 fn deck_gap(window: &Window) -> Pixels {

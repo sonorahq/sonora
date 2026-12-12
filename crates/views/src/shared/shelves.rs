@@ -16,6 +16,7 @@ use ui::{
 
 use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
+use crate::shared::page;
 
 const PLATE: Pixels = px(260.);
 const LANES: usize = 5;
@@ -772,17 +773,7 @@ fn arrow(
     forward: bool,
     (disabled, on_click): (bool, Option<PagingClick>),
 ) -> Button {
-    Button::new(id)
-        .small()
-        .outline()
-        .icon(match forward {
-            true => "icons/chevron-right.svg",
-            false => "icons/chevron-left.svg",
-        })
-        .tooltip(match forward {
-            true => "common-next",
-            false => "common-previous",
-        })
+    page::arrow_button(id, !forward)
         .disabled(disabled)
         .when_some(on_click, Button::on_click)
 }

@@ -11,7 +11,7 @@ use music::{Album, Track, TrackId};
 use state::{Origin, Playback};
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, Label, MenuItem, Perch, Pin,
-    Pinnable as _, Skeleton, TableState, Tails as _, Text, Theme, Tipped as _,
+    Pinnable as _, Skeleton, TableState, Tails as _, Text, Theme, Tipped as _, runtime,
 };
 
 use crate::shared::tracks::{TrackSource, TrackTable as _};
@@ -112,6 +112,14 @@ impl HeroMetaStrip {
     pub(crate) fn item(mut self, item: impl IntoElement) -> Self {
         self.items.push(MetaItem::Element(item.into_any_element()));
         self
+    }
+
+    /// Adds a nonzero runtime to the metadata strip.
+    pub(crate) fn duration(self, duration: std::time::Duration) -> Self {
+        match duration.is_zero() {
+            true => self,
+            false => self.text(runtime(duration)),
+        }
     }
 }
 
@@ -375,6 +383,7 @@ pub(crate) struct PageHero {
     glyph: Option<SharedString>,
     accent: bool,
     eyebrow: Option<SharedString>,
+    tools: Option<AnyElement>,
     meta: Option<AnyElement>,
     actions: Option<AnyElement>,
     circle: bool,
@@ -398,6 +407,7 @@ impl PageHero {
             glyph: None,
             accent: false,
             eyebrow: None,
+            tools: None,
             meta: None,
             actions: None,
             circle: false,
@@ -483,6 +493,17 @@ impl PageHero {
         self
     }
 
+    /// Sets the eyebrow label and adjacent controls.
+    pub(crate) fn top_bar(
+        mut self,
+        category: impl Into<SharedString>,
+        tools: impl IntoElement,
+    ) -> Self {
+        self.eyebrow = Some(category.into());
+        self.tools = Some(tools.into_any_element());
+        self
+    }
+
     pub(crate) fn meta(mut self, meta: impl IntoElement) -> Self {
         self.meta = Some(meta.into_any_element());
         self
@@ -535,6 +556,8 @@ impl RenderOnce for PageHero {
         let row = div()
             .id(self.id.clone())
             .flex()
+            .w_full()
+            .min_w_0()
             .flex_none()
             .items_end()
             .gap(COVER_GAP)
@@ -551,7 +574,13 @@ impl RenderOnce for PageHero {
             .children(self.eyebrow.map(|eyebrow| {
                 div()
                     .when_some(shadow, |this, shadow| this.text_shadow(shadow))
-                    .child(Label::new(eyebrow).eyebrow().spoken("hero-eyebrow"))
+                    .child({
+                        let label = Label::new(eyebrow).eyebrow().spoken("hero-eyebrow");
+                        match self.tools {
+                            Some(tools) => crate::shared::page::row(label, tools),
+                            None => label.into_any_element(),
+                        }
+                    })
             }));
 
         if self.pending {
@@ -710,7 +739,15 @@ impl RenderOnce for PageHero {
                             .when_some(shadow, |this, shadow| this.text_shadow(shadow))
                             .child(meta)
                     }))
-                    .children(self.actions.map(|actions| div().pt_1().child(actions))),
+                    .children(self.actions.map(|actions| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .min_w_0()
+                            .pt_1()
+                            .child(actions)
+                    })),
             )
     }
 }

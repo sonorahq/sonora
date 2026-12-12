@@ -5,9 +5,10 @@ mod sort;
 use i18n::t;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::hash::{BuildHasher as _, DefaultHasher, Hash as _, Hasher as _, RandomState};
 use std::rc::Rc;
-use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
+use ui::{ActiveTheme as _, Choice, ChoiceAxis, Filter, FilterChange, RangeAxis, Unit};
 
 use crate::shared::cells::{
     ArtistsCell, ArtistsUnder, ArtworkCell, IndexCell, LinkCell, LocalBadge, TextCell, TitleCell,
@@ -36,13 +37,19 @@ use crate::shared::blend::{Joined, Reach};
 use crate::shared::pins::{Pinned as _, origin_tag};
 
 pub(crate) use columns::{
-    HISTORY_COLUMNS, LIBRARY_COLUMNS, SONGS_COLUMNS, STATION_COLUMNS, TrackField, album_columns,
-    artist_columns, playlist_columns,
+    HISTORY_COLUMNS, LIBRARY_COLUMNS, STATION_COLUMNS, TrackField, album_columns, artist_columns,
+    playlist_columns,
 };
 pub(crate) use sieve::TrackSieve;
 pub(crate) use sort::initial;
 
+use sieve::{BPM, DURATION, FACETS, RANGES, filter_label};
 use sort::hits;
+
+/// Choice filter keys used to initialize their submenus.
+pub(crate) fn choice_filters() -> impl Iterator<Item = &'static str> {
+    FACETS.iter().map(|(key, _)| *key)
+}
 
 /// How strongly an unsaved track's heart shows on its row.
 const SETTLED: f32 = 0.5;
@@ -310,17 +317,65 @@ pub(crate) struct TrackSource {
     menu: ItemMenu,
     table: Option<WeakEntity<TableState<TrackSource>>>,
     sieve: TrackSieve,
-    spread: RefCell<Option<Spread>>,
     /// The first row the playing track sits on, kept for the rows and the track it was found for.
     playing: RefCell<Option<(Stamp, TrackId, Option<usize>)>>,
     /// Keys the Random sort, so the shuffle holds still until the page is opened again or
     /// refreshed.
     seed: RandomState,
+    /// Retains active slider bounds when their source values disappear.
+    active_ranges: HashMap<&'static str, RangeAxis>,
+    axes: RefCell<Option<(i18n::Language, Vec<Filter>)>>,
 }
 
-struct Spread {
-    stamp: usize,
-    extent: Option<(f32, f32)>,
+/// Builds a range axis, collecting stops only for snapped sliders.
+fn range_axis(
+    key: &'static str,
+    mut values: impl Iterator<Item = f32>,
+    unit: Unit,
+) -> Option<Filter> {
+    let first = values.next()?;
+    let mut stops = (key != DURATION && key != BPM).then(|| vec![first]);
+    let bounds = values.fold((first, first), |(low, high), value| {
+        if let Some(stops) = &mut stops {
+            stops.push(value);
+        }
+        (low.min(value), high.max(value))
+    });
+    if let Some(stops) = &mut stops {
+        stops.sort_by(f32::total_cmp);
+        stops.dedup();
+    }
+    (bounds.1 - bounds.0 > f32::EPSILON).then(|| {
+        Filter::Range(RangeAxis {
+            key,
+            label: filter_label(key),
+            bounds,
+            value: bounds,
+            unit,
+            values: stops.map(Into::into),
+        })
+    })
+}
+
+/// Ranks options by frequency, then by id.
+fn choices<'a>(words: impl Iterator<Item = &'a String>) -> Vec<Choice> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for word in words {
+        *counts.entry(word).or_default() += 1;
+    }
+    let mut ranked: Vec<_> = counts.into_iter().collect();
+    ranked.sort_by(|(a, x), (b, y)| y.cmp(x).then(a.cmp(b)));
+    ranked
+        .into_iter()
+        .map(|(id, _)| choice(id, false))
+        .collect()
+}
+
+/// Builds an option, translating inferred mood labels.
+fn choice(id: &str, on: bool) -> Choice {
+    let id: SharedString = id.to_owned().into();
+    let label = sort::mood_label(&id);
+    Choice { id, label, on }
 }
 
 /// What tells one list of rows from another without reading them all: how many there are,
@@ -403,9 +458,10 @@ impl TrackSource {
             menu: ItemMenu::new(playlist_scrollbar, cx),
             table: None,
             sieve: TrackSieve::default(),
-            spread: RefCell::new(None),
             playing: RefCell::new(None),
             seed: RandomState::new(),
+            active_ranges: HashMap::new(),
+            axes: RefCell::new(None),
         }
     }
 
@@ -415,29 +471,36 @@ impl TrackSource {
         changed
     }
 
-    /// The shortest and longest track in the whole list, `None` only when the list is empty.
-    /// The span deliberately ignores the sieve and the search, so narrowing the table can never
-    /// shrink the slider that did the narrowing and leave the user with no way back.
-    pub(crate) fn extent(&self, cx: &App) -> Option<(f32, f32)> {
-        let tracks = self.provider.tracks(cx);
-        let stamp = tracks.len();
-        if let Some(spread) = self.spread.borrow().as_ref()
-            && spread.stamp == stamp
+    /// Caches unfiltered options until the source changes. Filtering must not hide its own controls.
+    fn axes(&self, cx: &App) -> Vec<Filter> {
+        let language = i18n::language();
+        let mut cache = self.axes.borrow_mut();
+        if cache
+            .as_ref()
+            .is_some_and(|(cached, _)| *cached != language)
         {
-            return spread.extent;
+            *cache = None;
         }
-
-        let mut low = f32::MAX;
-        let mut high = f32::MIN;
-        for track in tracks {
-            let seconds = track.duration.as_secs_f32();
-            low = low.min(seconds);
-            high = high.max(seconds);
-        }
-        let extent = (low <= high).then_some((low, high));
-        *self.spread.borrow_mut() = Some(Spread { stamp, extent });
-
-        extent
+        cache
+            .get_or_insert_with(|| {
+                let tracks = self.provider.tracks(cx);
+                let mut axes: Vec<_> = RANGES
+                    .iter()
+                    .filter_map(|(key, read, unit)| {
+                        range_axis(key, tracks.iter().filter_map(read), *unit)
+                    })
+                    .collect();
+                axes.extend(FACETS.iter().map(|(key, words)| {
+                    Filter::Choice(ChoiceAxis {
+                        key,
+                        label: filter_label(key),
+                        options: Rc::new(choices(tracks.iter().flat_map(words))),
+                    })
+                }));
+                (language, axes)
+            })
+            .1
+            .clone()
     }
 
     // resolved when play starts
@@ -923,6 +986,10 @@ impl TrackSource {
 impl TableSource for TrackSource {
     type Field = TrackField;
 
+    fn invalidate(&mut self) {
+        *self.axes.get_mut() = None;
+    }
+
     fn columns(&self) -> &'static [ColumnSpec<TrackField>] {
         self.columns
     }
@@ -941,10 +1008,11 @@ impl TableSource for TrackSource {
             return false;
         }
         if field == TrackField::LikedAt {
-            return self
-                .is_liked
-                .as_ref()
-                .is_some_and(|library| library.read(cx).dates_likes(LibraryPart::Tracks));
+            return self.shelved
+                && self
+                    .is_liked
+                    .as_ref()
+                    .is_some_and(|library| library.read(cx).dates_likes(LibraryPart::Tracks));
         }
         if rows.is_empty() {
             return field != TrackField::AddedAt || self.provider.dates_rows(cx);
@@ -954,7 +1022,12 @@ impl TableSource for TrackSource {
         match field {
             TrackField::Artists => shown.any(|track| !track.artists.is_empty()),
             TrackField::Album => shown.any(|track| !track.album.is_empty()),
-            TrackField::Genre => shown.any(|track| !track.genres.is_empty()),
+            TrackField::Genre | TrackField::Mood | TrackField::Tags => {
+                shown.any(|track| !sort::words(track, field).is_empty())
+            }
+            TrackField::Bpm => shown.any(|track| track.meta.bpm.is_some()),
+            TrackField::Year => shown.any(|track| track.release_date.is_some()),
+            TrackField::Popularity => shown.any(|track| track.popularity > 0),
             TrackField::AddedAt => shown.any(|track| self.provider.added_at(track, cx).is_some()),
             TrackField::PlayedAt => shown.any(|track| track.added_at.is_some()),
             TrackField::AddedBy => shown.any(|track| track.meta.added_by.is_some()),
@@ -1000,76 +1073,136 @@ impl TableSource for TrackSource {
     }
 
     fn filter_axes(&self, cx: &App) -> Vec<Filter> {
-        let duration = self.extent(cx).map(|bounds| {
-            Filter::Range(
-                RangeAxis {
-                    key: "filter-duration",
-                    label: t!("filter-duration"),
-                    bounds,
-                    value: self.sieve.duration.unwrap_or(bounds),
-                    unit: Unit::Clock,
-                    values: None,
+        if self.provider.tracks(cx).len() <= 1 && !self.sieve.active() {
+            return Vec::new();
+        }
+        let mut axes = self.axes(cx);
+        for saved in self.active_ranges.values() {
+            let mut kept = saved.clone();
+            kept.label = filter_label(saved.key);
+            if let Some(Filter::Range(current)) = axes
+                .iter_mut()
+                .find(|axis| matches!(axis, Filter::Range(axis) if axis.key == saved.key))
+            {
+                // Widen for new data without losing the selected range's original ends.
+                kept.bounds = (
+                    kept.bounds.0.min(current.bounds.0),
+                    kept.bounds.1.max(current.bounds.1),
+                );
+                if let (Some(values), Some(fresh)) = (&kept.values, &current.values)
+                    && values != fresh
+                {
+                    let mut merged = values.to_vec();
+                    merged.extend(fresh.iter().copied());
+                    merged.sort_by(f32::total_cmp);
+                    merged.dedup();
+                    kept.values = Some(merged.into());
                 }
-                .clamped(),
-            )
+                *current = kept;
+            } else {
+                axes.push(Filter::Range(kept));
+            }
+        }
+        axes.sort_by_key(|axis| match axis {
+            Filter::Range(axis) => RANGES.iter().position(|(key, _, _)| *key == axis.key),
+            _ => Some(RANGES.len()),
         });
-
-        let mut axes: Vec<Filter> = duration.into_iter().collect();
-        axes.push(Filter::Flag(FlagAxis {
-            key: "filter-hide-explicit",
-            label: t!("filter-hide-explicit"),
-            on: self.sieve.hide_explicit,
-        }));
-        if self.starrable(cx) {
-            axes.push(Filter::Flag(FlagAxis {
-                key: "filter-favorites",
-                label: t!("filter-favorites"),
-                on: self.sieve.favorites,
-            }));
+        for axis in &mut axes {
+            match axis {
+                Filter::Range(axis) => {
+                    let (low, high) = self
+                        .sieve
+                        .ranges
+                        .get(axis.key)
+                        .copied()
+                        .unwrap_or(axis.bounds);
+                    axis.value = (
+                        low.clamp(axis.bounds.0, axis.bounds.1),
+                        high.clamp(axis.bounds.0, axis.bounds.1),
+                    );
+                }
+                Filter::Choice(axis) => {
+                    // The cached options start with nothing picked and are shared, so an axis
+                    // nobody picked from stays untouched instead of being copied every frame.
+                    if let Some(picked) = self.sieve.picks.get(axis.key) {
+                        let options = Rc::make_mut(&mut axis.options);
+                        for option in options.iter_mut() {
+                            option.on = picked.contains(option.id.as_ref());
+                        }
+                        // Keep stale picks visible so they can still be cleared.
+                        for id in picked {
+                            if !options.iter().any(|option| option.id == id.as_str()) {
+                                options.push(choice(id, true));
+                            }
+                        }
+                    }
+                }
+                Filter::Flag(_) => {}
+            }
         }
-        // Offline mode already keeps a shelf to its downloads, so the filter would do nothing.
+        axes.retain(|axis| !matches!(axis, Filter::Choice(axis) if axis.options.is_empty()));
+        // Offline mode already keeps a shelf to its downloads, so that filter would do nothing.
         let offered = self.sieve.downloaded || !Sonora::global(cx).downloads.read(cx).is_empty();
-        if offered && !self.all_downloads_only(cx) {
-            axes.push(Filter::Flag(FlagAxis {
-                key: "filter-downloaded",
-                label: t!("filter-downloaded"),
-                on: self.sieve.downloaded,
-            }));
-        }
+        axes.extend(
+            self.sieve
+                .flags(self.starrable(cx), offered && !self.all_downloads_only(cx)),
+        );
         if self.shelved {
             axes.extend(self.reach.axes(self.provider.tracks(cx).mixed()));
         }
         axes
     }
 
-    fn filter(&mut self, change: FilterChange, _cx: &App) -> bool {
+    fn filter(&mut self, change: FilterChange, cx: &App) -> bool {
         if self.reach.filter(&change) {
             return true;
         }
         match change {
-            FilterChange::Range("filter-duration", value) => {
-                self.sieve.duration = Some(value);
-                true
+            FilterChange::Range(key, value) => {
+                if !RANGES.iter().any(|(known, ..)| *known == key)
+                    || self.sieve.ranges.get(key).copied() == value
+                {
+                    return false;
+                }
+                match value {
+                    Some(value) => {
+                        // The axis as it first narrowed keeps its bounds if the values behind
+                        // them disappear. Later steps of the same drag leave it alone.
+                        if !self.active_ranges.contains_key(key) {
+                            let saved =
+                                self.filter_axes(cx)
+                                    .into_iter()
+                                    .find_map(|axis| match axis {
+                                        Filter::Range(axis) if axis.key == key => Some(axis),
+                                        _ => None,
+                                    });
+                            self.active_ranges.extend(saved.map(|axis| (key, axis)));
+                        }
+                        self.sieve.ranges.insert(key, value);
+                    }
+                    None => {
+                        self.active_ranges.remove(key);
+                        self.sieve.ranges.remove(key);
+                    }
+                }
             }
-            FilterChange::Flag("filter-hide-explicit", value) => {
-                self.sieve.hide_explicit = value;
-                true
+            FilterChange::Choice(key, id, on) => {
+                self.sieve.pick(key, &id, on);
             }
-            FilterChange::Flag("filter-favorites", value) => {
-                self.sieve.favorites = value;
-                true
-            }
-            FilterChange::Flag("filter-downloaded", value) => {
-                self.sieve.downloaded = value;
-                true
-            }
+            FilterChange::Flag(key, value) => match key {
+                "filter-hide-explicit" => self.sieve.hide_explicit = value,
+                "filter-collaborations" => self.sieve.collaborations = value,
+                "filter-favorites" => self.sieve.favorites = value,
+                "filter-downloaded" => self.sieve.downloaded = value,
+                _ => return false,
+            },
             FilterChange::Reset => {
                 self.sieve = Default::default();
+                self.active_ranges.clear();
                 self.reach = Reach::default();
-                true
             }
-            _ => false,
         }
+        true
     }
 
     fn filtered(&self, _cx: &App) -> bool {
@@ -1154,9 +1287,51 @@ impl TableSource for TrackSource {
             TrackField::Title => self.title_cell(&cell, track, title, detail, cx),
             TrackField::Artists => self.artist_cell(&cell, track, detail),
             TrackField::Album => self.album_cell(&cell, track, detail, cx),
-            TrackField::Genre => TextCell::new(&cell, track.genres.join(", "))
-                .text_color(detail)
-                .into_any_element(),
+            TrackField::Genre | TrackField::Tags => {
+                TextCell::new(&cell, sort::words(track, cell.field).join(", "))
+                    .text_color(detail)
+                    .into_any_element()
+            }
+            TrackField::Mood => TextCell::new(
+                &cell,
+                track
+                    .meta
+                    .moods
+                    .iter()
+                    .map(|mood| sort::mood_label(mood).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )
+            .text_color(detail)
+            .into_any_element(),
+            TrackField::Bpm => TextCell::new(
+                &cell,
+                track
+                    .meta
+                    .bpm
+                    .map(|bpm| format!("{bpm:.1}"))
+                    .unwrap_or_default(),
+            )
+            .text_color(detail)
+            .into_any_element(),
+            TrackField::Year => TextCell::new(
+                &cell,
+                track
+                    .release_date
+                    .map(|date| date.year().to_string())
+                    .unwrap_or_default(),
+            )
+            .text_color(detail)
+            .into_any_element(),
+            TrackField::Popularity => TextCell::new(
+                &cell,
+                match track.popularity {
+                    0 => String::new(),
+                    popularity => popularity.to_string(),
+                },
+            )
+            .text_color(detail)
+            .into_any_element(),
             TrackField::AddedAt => {
                 TextCell::new(&cell, format::stamp(self.provider.added_at(track, cx)))
                     .text_color(detail)
