@@ -1089,9 +1089,8 @@ impl FullscreenView {
             // The bar occludes the page, whose own listener would never hear the pointer here.
             .on_mouse_move(cx.listener(Self::hover))
             .on_click(|_, _, cx| cx.stop_propagation());
-        // It stands on the player's own ground. The border along the bar's top keeps its width
-        // here and draws nothing, so the controls inside stand where the bar has them.
-        let base = base.border_t_1().border_color(gpui::transparent_black());
+        // It stands on the player's own ground. The bar's top line takes no room, so nothing
+        // here stands in for it and the controls inside stand where the bar has them.
         PlayerBar::arrange(base, parts, window, cx)
     }
 
