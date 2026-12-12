@@ -12,8 +12,8 @@ use crate::{
     OpenArtists, OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch,
     OpenSettings, OpenSongs, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT, SeekBack,
     SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, TogglePlayback,
-    TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleWindowFullscreen, VolumeDown, VolumeUp,
-    WORKSPACE_CONTEXT,
+    TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleSidebar, ToggleWindowFullscreen, VolumeDown,
+    VolumeUp, WORKSPACE_CONTEXT,
 };
 
 /// The modifiers that make a keystroke a command rather than typing. A key pressed without any
@@ -365,6 +365,15 @@ const SHORTCUTS: &[Shortcut] = &[
         mac: &[],
     },
     Shortcut {
+        id: "toggle-sidebar",
+        key: "keybind-toggle-sidebar",
+        section: Section::View,
+        scope: Scope::Anywhere,
+        bind: bind::<ToggleSidebar>,
+        defaults: &["cmd-b", "ctrl-b"],
+        mac: &[],
+    },
+    Shortcut {
         id: "toggle-window-fullscreen",
         key: "keybind-toggle-window-fullscreen",
         section: Section::View,
@@ -637,6 +646,12 @@ mod tests {
                 Some(Section::Playback)
             );
         }
+    }
+
+    #[gpui::test]
+    fn the_sidebar_toggles_while_a_text_field_has_focus(cx: &mut TestAppContext) {
+        let binding = cx.update(|cx| binding_of::<ToggleSidebar>(cx));
+        assert!(binding.predicate().is_none());
     }
 
     #[gpui::test]
