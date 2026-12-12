@@ -28,6 +28,10 @@ use music::{
 use storage::{Cache, Database};
 
 pub use lyrics::LocalLyrics;
+/// Starts the engine that plays files and radio stations, which needs no sign-in, for a
+/// caller with no provider session to ask one from. `start_with_emit` is the same engine
+/// over a caller sink instead of a device.
+pub use playback::{factory, start_with_emit};
 
 pub struct LocalProvider {
     cache_dir: PathBuf,

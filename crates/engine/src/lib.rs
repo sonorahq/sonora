@@ -31,7 +31,7 @@ use music::{
 };
 use sound::audio::{Chain, Volume};
 use sound::decode::Decoded;
-use sound::sink::{Cue, Paced, packet, watch_for_output};
+use sound::sink::{Cue, Emit, Paced, packet, watch_for_output};
 use sound::spectrum::Spectrum;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
@@ -211,6 +211,28 @@ pub fn start<F: Fetch>(
     fetch: F,
     config: PlaybackConfig,
 ) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
+    start_inner(fetch, config, None)
+}
+
+/// Starts an engine for `fetch` that hands its samples to `emit` instead of an output device.
+/// Everything else is the engine the app uses: decoding, resampling, the equalizer chain and
+/// the paced queue. What a headless caller needs it for decides what the sink does with them,
+/// a pipe, a file, or its own platform player, and a sink that is never full lets the engine
+/// run as fast as it can decode. No device is opened, so this runs where none can be.
+pub fn start_with_emit<F: Fetch>(
+    fetch: F,
+    config: PlaybackConfig,
+    emit: Box<dyn Emit>,
+) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
+    start_inner(fetch, config, Some(emit))
+}
+
+/// [`start`] and [`start_with_emit`] over the sink one of them was given, if any.
+fn start_inner<F: Fetch>(
+    fetch: F,
+    config: PlaybackConfig,
+    emit: Option<Box<dyn Emit>>,
+) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
     let (commands, command_rx) = unbounded_channel();
     let (events, event_rx) = unbounded_channel();
     let spectrum = Spectrum::new();
@@ -220,7 +242,16 @@ pub fn start<F: Fetch>(
     let offline = fetch.plays_offline();
     let spawned = std::thread::Builder::new()
         .name(format!("{name}-playback"))
-        .spawn(move || run(Arc::new(fetch), config, command_rx, events, engine_spectrum));
+        .spawn(move || {
+            run(
+                Arc::new(fetch),
+                config,
+                command_rx,
+                events,
+                engine_spectrum,
+                emit,
+            )
+        });
     if let Err(error) = spawned {
         log::error!("playback: cannot spawn the {name} engine thread: {error}");
     }
@@ -530,6 +561,7 @@ fn run<F: Fetch>(
     commands: UnboundedReceiver<Command>,
     events: UnboundedSender<PlaybackEvent>,
     spectrum: Spectrum,
+    emit: Option<Box<dyn Emit>>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -541,7 +573,7 @@ fn run<F: Fetch>(
             return;
         }
     };
-    runtime.block_on(engine_loop(fetch, config, commands, events, spectrum));
+    runtime.block_on(engine_loop(fetch, config, commands, events, spectrum, emit));
 }
 
 async fn engine_loop<F: Fetch>(
@@ -550,6 +582,7 @@ async fn engine_loop<F: Fetch>(
     mut commands: UnboundedReceiver<Command>,
     events: UnboundedSender<PlaybackEvent>,
     spectrum: Spectrum,
+    emit: Option<Box<dyn Emit>>,
 ) {
     let (cue, mut written) = Cue::new();
     let (changed, mut gone) = unbounded_channel();
@@ -585,6 +618,7 @@ async fn engine_loop<F: Fetch>(
                 interval,
                 normalisation,
                 heard_audio,
+                emit,
             )
         });
     if let Err(error) = spawned {
@@ -1294,19 +1328,26 @@ fn audio_loop<F: Fetch>(
     interval: Duration,
     mut normalise: bool,
     heard: Heard,
+    emit: Option<Box<dyn Emit>>,
 ) {
-    let mut paced = match Paced::open(cue.clone(), chain, changed.clone()) {
-        Ok(paced) => paced,
-        Err(error) => {
-            // Nothing can be decoded without an output, so the thread only holds its channels
-            // until the engine is dropped. Returning would close `joins` and end the engine, and
-            // the watch below ends with the engine before its first try, so playback would stay
-            // silent. A device that would not open once usually opens on the watch's next try.
-            log::error!("playback: cannot open audio output: {error:#}");
-            watch_for_output(changed);
-            while jobs.recv().is_ok() {}
-            return;
-        }
+    // A headless engine's sink needs no device, so it cannot fail to open and never waits
+    // for one to come back: decoding starts at once, paced only by the sink itself.
+    let emit_mode = emit.is_some();
+    let mut paced = match emit {
+        Some(emit) => Paced::open_emit(cue.clone(), chain, changed.clone(), emit),
+        None => match Paced::open(cue.clone(), chain, changed.clone()) {
+            Ok(paced) => paced,
+            Err(error) => {
+                // Nothing can be decoded without an output, so the thread only holds its channels
+                // until the engine is dropped. Returning would close `joins` and end the engine, and
+                // the watch below ends with the engine before its first try, so playback would stay
+                // silent. A device that would not open once usually opens on the watch's next try.
+                log::error!("playback: cannot open audio output: {error:#}");
+                watch_for_output(changed);
+                while jobs.recv().is_ok() {}
+                return;
+            }
+        },
     };
 
     let mut current: Option<Playing<F>> = None;
@@ -1319,6 +1360,12 @@ fn audio_loop<F: Fetch>(
     let mut stashed: Option<Job<F>> = None;
 
     loop {
+        // an emit sink is serviced on every pass, so what it left pending when it filled
+        // resumes without another packet ever being written, and a sink that fails while
+        // paused or full is reported here rather than at the next play or write
+        if paced.service().is_err() {
+            return;
+        }
         // anything but decoding means waiting for work rather than spinning: no
         // track, a paused one, or a full queue. A restored track sits paused
         // with an empty queue, which the old condition mistook for decoding.
@@ -1335,7 +1382,8 @@ fn audio_loop<F: Fetch>(
                     .as_ref()
                     .map_or_else(|| paced.rate(), |held| held.rate);
                 let report_in = interval.saturating_sub(reported_at.elapsed());
-                let waited = match idle_wait(playing, joining.is_some(), rate, report_in) {
+                let waited = match idle_wait(playing, joining.is_some(), rate, report_in, emit_mode)
+                {
                     Some(timeout) => jobs.recv_timeout(timeout),
                     None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
                 };
@@ -1649,11 +1697,20 @@ fn audio_loop<F: Fetch>(
 /// How long an idle audio thread waits for a job, or `None` to wait however long the next one
 /// takes. A pending join keeps the short poll even paused, as the output can take a few samples
 /// after a pause and the join's events land on the sample, and a full queue while playing frees a
-/// place once per chunk at `rate` Hz with the next position report due in `report_in`.
-fn idle_wait(playing: bool, joining: bool, rate: u32, report_in: Duration) -> Option<Duration> {
+/// place once per chunk at `rate` Hz with the next position report due in `report_in`. An emit
+/// sink keeps the short poll while paused too, as nothing but this thread notices it filling
+/// again or failing, and pending audio resumes only when it is looked at.
+fn idle_wait(
+    playing: bool,
+    joining: bool,
+    rate: u32,
+    report_in: Duration,
+    emit: bool,
+) -> Option<Duration> {
     let chunk = Duration::from_secs_f64(CHUNK as f64 / f64::from(rate.max(1)));
     match (playing, joining) {
         (_, true) => Some(Paced::poll()),
+        (false, false) if emit => Some(Paced::poll()),
         (false, false) => None,
         (true, false) => Some(report_in.min(chunk).max(Paced::poll())),
     }
@@ -1905,6 +1962,165 @@ mod tests {
             analyzer: Default::default(),
             vault: None,
         }
+    }
+
+    /// An emit sink that only counts what it is handed, and at what format.
+    #[derive(Clone, Default)]
+    struct Counted {
+        heard: Arc<Mutex<Vec<(usize, u16, u32)>>>,
+    }
+
+    impl Emit for Counted {
+        fn rate(&self) -> u32 {
+            44_100
+        }
+
+        fn write(&mut self, samples: &[f32], channels: u16, rate: u32) {
+            self.heard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((samples.len(), channels, rate));
+        }
+    }
+
+    /// A headless engine plays a whole track into its sink and reports its end, with no
+    /// output device opened at all.
+    #[tokio::test]
+    async fn an_engine_with_an_emit_sink_plays_to_its_end() {
+        let counted = Counted::default();
+        let (player, mut events) =
+            start_with_emit(Clips::default(), config(), Box::new(counted.clone()));
+        let one = TrackId::from("one");
+        player.load(&one, Duration::ZERO, false).unwrap();
+        player.play();
+        until(
+            &mut events,
+            |event| matches!(event, PlaybackEvent::Ended { id } if id.as_ref() == Some(&one)),
+        )
+        .await;
+        let heard = counted.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let total: usize = heard.iter().map(|(samples, _, _)| samples).sum();
+        assert!(total > 0, "the sink heard nothing");
+        assert!(
+            heard
+                .iter()
+                .all(|(_, channels, rate)| *channels == 1 && *rate == 44_100),
+            "every write runs at the sink's rate in the track's channels: {heard:?}"
+        );
+    }
+
+    /// An emit sink that fills on its first write and stays full until it is unbarred, unless
+    /// the barring was given up first.
+    #[derive(Clone)]
+    struct Gated {
+        heard: Arc<Mutex<Vec<(usize, u16, u32)>>>,
+        barred: Arc<AtomicBool>,
+        armed: Arc<AtomicBool>,
+    }
+
+    impl Gated {
+        fn new() -> Self {
+            Self {
+                heard: Arc::default(),
+                barred: Arc::new(AtomicBool::new(false)),
+                armed: Arc::new(AtomicBool::new(true)),
+            }
+        }
+    }
+
+    impl Emit for Gated {
+        fn rate(&self) -> u32 {
+            44_100
+        }
+
+        fn full(&self) -> bool {
+            self.barred.load(Ordering::SeqCst)
+        }
+
+        fn write(&mut self, samples: &[f32], channels: u16, rate: u32) {
+            self.heard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((samples.len(), channels, rate));
+            if self.armed.load(Ordering::SeqCst) {
+                self.barred.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// A sink that fills mid-track holds the decoder back, and once it has room again the
+    /// pending audio resumes with no further packet written, so the track still ends.
+    #[tokio::test]
+    async fn a_gated_emit_sink_resumes_and_the_track_ends() {
+        let gated = Gated::new();
+        let (player, mut events) =
+            start_with_emit(Clips::default(), config(), Box::new(gated.clone()));
+        let one = TrackId::from("one");
+        player.load(&one, Duration::ZERO, false).unwrap();
+        player.play();
+        eventually("the gated sink never heard a first write", || {
+            !gated
+                .heard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        gated.armed.store(false, Ordering::SeqCst);
+        gated.barred.store(false, Ordering::SeqCst);
+        until(
+            &mut events,
+            |event| matches!(event, PlaybackEvent::Ended { id } if id.as_ref() == Some(&one)),
+        )
+        .await;
+        let heard = gated.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        let total: usize = heard.iter().map(|(samples, _, _)| samples).sum();
+        assert!(total > 0, "the sink heard nothing");
+        assert!(
+            heard
+                .iter()
+                .all(|(_, channels, rate)| *channels == 1 && *rate == 44_100),
+            "every write runs at the sink's rate in the track's channels: {heard:?}"
+        );
+    }
+
+    /// An emit sink that can be failed on demand.
+    #[derive(Clone, Default)]
+    struct Dead {
+        failed: Arc<AtomicBool>,
+    }
+
+    impl Emit for Dead {
+        fn rate(&self) -> u32 {
+            44_100
+        }
+
+        fn write(&mut self, _samples: &[f32], _channels: u16, _rate: u32) {}
+
+        fn failed(&self) -> bool {
+            self.failed.load(Ordering::SeqCst)
+        }
+    }
+
+    /// A sink that fails while its track sits paused is reported as a lost output, without
+    /// waiting for a play or a write that may never come.
+    #[tokio::test]
+    async fn a_failed_emit_sink_is_reported_while_paused() {
+        let clips = Clips::default();
+        let dead = Dead::default();
+        let (player, mut events) = start_with_emit(clips.clone(), config(), Box::new(dead.clone()));
+        let one = TrackId::from("one");
+        player.load_paused_at(&one, Duration::ZERO).unwrap();
+        eventually("the engine never fetched the track", || {
+            clips.loads_of(&one) >= 1
+        })
+        .await;
+        dead.failed.store(true, Ordering::SeqCst);
+        until(&mut events, |event| {
+            matches!(event, PlaybackEvent::OutputChanged { .. })
+        })
+        .await;
     }
 
     /// Reads events until one matches `wanted`.
