@@ -632,7 +632,7 @@ impl PlaylistEditor {
         ) {
             (true, Some(search)) => {
                 let search = search.read(cx);
-                match search.served() == Some(query) {
+                match search.songs_served() == Some(query) {
                     true => search
                         .of(Kind::Song)
                         .filter_map(|hit| match hit {

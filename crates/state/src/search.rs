@@ -346,6 +346,8 @@ struct SearchRows<'a> {
 pub struct Search {
     query: String,
     served: Option<String>,
+    /// The query string whose song results are currently held in `catalog.tracks`.
+    tracks_served: Option<String>,
     /// The typed query or the linked item's name used to rank matching results.
     matching: String,
     /// The resolved item kept ahead of ordinary matches for the same name.
@@ -401,6 +403,7 @@ impl Search {
         Self {
             query: String::new(),
             served: None,
+            tracks_served: None,
             matching: String::new(),
             linked: None,
             catalog: Catalog::default(),
@@ -430,9 +433,9 @@ impl Search {
         &self.query
     }
 
-    /// The query string whose full results are currently held, if any.
-    pub fn served(&self) -> Option<&str> {
-        self.served.as_deref()
+    /// The query string whose song results are currently held, even if another kind failed.
+    pub fn songs_served(&self) -> Option<&str> {
+        self.tracks_served.as_deref()
     }
 
     /// The resolved item name used to search for matches to a pasted link.
@@ -476,6 +479,7 @@ impl Search {
         self.faces = None;
         self.query.clear();
         self.served = None;
+        self.tracks_served = None;
         self.matching.clear();
         self.linked = None;
         self.catalog.clear();
@@ -494,6 +498,7 @@ impl Search {
         let them = suggested.read(cx);
         if self.query != query && them.served.as_deref() == Some(query) && them.linked.is_none() {
             self.catalog = them.catalog.clone();
+            self.tracks_served = them.tracks_served.clone();
         }
         self.ask(query, cx);
     }
@@ -516,6 +521,7 @@ impl Search {
         if linked.is_some() {
             self.matching.clear();
             self.catalog.clear();
+            self.tracks_served = None;
             self.faces = None;
             self.portraits.clear();
         }
@@ -524,6 +530,7 @@ impl Search {
             self.task = None;
             self.catalog.clear();
             self.served = Some(String::new());
+            self.tracks_served = Some(String::new());
             self.loading = false;
             self.rank(cx);
             return;
@@ -616,6 +623,9 @@ impl Search {
                     }
                     // suggestions show a quick kind at once rather than wait on the slowest
                     if this.suggesting {
+                        if matches!(part, SearchPart::Tracks(_)) {
+                            this.tracks_served = Some(query.clone());
+                        }
                         this.catalog.put(part);
                         this.rank(cx);
                         return true;
@@ -657,6 +667,7 @@ impl Search {
                     artists: kept_artists,
                     ..
                 } = std::mem::take(&mut this.catalog);
+                let tracks_ok = found.tracks.is_ok();
                 this.catalog = Catalog {
                     tracks: salvaged(found.tracks, tracks, &mut trouble),
                     albums: salvaged(found.albums, kept_albums, &mut trouble),
@@ -665,6 +676,9 @@ impl Search {
                     // a kind kept from before has no place in the new ranking
                     mixed: found.mixed.filter(|_| trouble.is_empty()),
                 };
+                if tracks_ok {
+                    this.tracks_served = Some(query.clone());
+                }
                 match trouble.first() {
                     Some(reason) if !local => Network::failed(reason, cx),
                     Some(_) => {}
