@@ -118,6 +118,7 @@ smart-rules-problem-bad-order = The order is asc or desc
 # playlist editor
 playlist-name-placeholder = Playlist name
 playlist-name-missing = Give the playlist a name
+playlist-name-duplicate = A playlist with this name already exists
 playlist-create-title = Create playlist
 playlist-create-shelf = Save to
 playlist-edit-title = Edit playlist

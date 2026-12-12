@@ -111,6 +111,22 @@ impl Edit {
     }
 }
 
+/// Reason a playlist name cannot be saved yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NameProblem {
+    Missing,
+    Duplicate,
+}
+
+impl NameProblem {
+    fn label(self) -> SharedString {
+        match self {
+            Self::Missing => t!("playlist-name-missing"),
+            Self::Duplicate => t!("playlist-name-duplicate"),
+        }
+    }
+}
+
 /// Tracks the in-progress cover edit alongside a generation counter so a slow or cancelled file
 /// prompt or validation check cannot apply after closing, cancelling, removing, or reopening.
 #[derive(Debug)]
@@ -200,7 +216,7 @@ pub(crate) struct PlaylistEditor {
     /// What saving does to the cover and whether an async cover pick/check is running.
     picker: CoverPicker,
     picking_task: Option<Task<()>>,
-    /// Whether Save was pressed on a blank create form, so the missing-name error shows.
+    /// Whether Save was pressed while the playlist name was missing or a duplicate.
     tried: bool,
     song_query: Entity<Input>,
     song_search: Option<Entity<Search>>,
@@ -446,12 +462,23 @@ impl PlaylistEditor {
         }
     }
 
+    fn name_problem(&self, cx: &App) -> Option<NameProblem> {
+        let name = self.name.read(cx).text();
+        let (shelf, exclude) = match &self.edit {
+            Some(Edit::Create { shelf, .. }) => (*shelf, None),
+            Some(Edit::Details(playlist)) => (Shelf::of(&playlist.id), Some(&playlist.id)),
+            _ => return None,
+        };
+        let library = Sonora::global(cx).library.read(cx);
+        validate_playlist_name(name, library.state(shelf).playlists(), exclude)
+    }
+
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.is_picking() {
             return;
         }
         let name = self.name.read(cx).text().trim().to_owned();
-        if matches!(&self.edit, Some(Edit::Create { .. })) && name.is_empty() {
+        if self.name_problem(cx).is_some() {
             self.tried = true;
             self.name.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
@@ -532,10 +559,12 @@ impl PlaylistEditor {
 
 impl PlaylistEditor {
     /// The playlist's name as a form of one field. Enter and Escape go on to the dialog around it.
-    fn name_form(&self, missing_error: bool, cx: &App) -> Form {
-        let missing = missing_error && self.tried && self.name.read(cx).text().trim().is_empty();
-        Form::new("playlist-name-form")
-            .field(Field::new(&self.name, cx).error(missing.then(|| t!("playlist-name-missing"))))
+    fn name_form(&self, validate: bool, cx: &App) -> Form {
+        let error = match validate && self.tried {
+            true => self.name_problem(cx).map(NameProblem::label),
+            false => None,
+        };
+        Form::new("playlist-name-form").field(Field::new(&self.name, cx).error(error))
     }
 
     /// The cover preview with its buttons beside the name field, shared by creating and editing a
@@ -718,7 +747,7 @@ impl PlaylistEditor {
             .playlist(&playlist.id)
             .cloned()
             .unwrap_or_else(|| playlist.clone());
-        self.appearance_row(Shelf::of(&playlist.id), Some(&current), false, cx)
+        self.appearance_row(Shelf::of(&playlist.id), Some(&current), true, cx)
     }
 
     fn song_candidates(&self, shelf: Shelf, cx: &App) -> Vec<Track> {
@@ -1093,6 +1122,26 @@ fn retain_shelf(picked: &mut Vec<Track>, shelf: Shelf) {
     });
 }
 
+/// Validates a playlist name for blank input or duplicate names on the same shelf.
+fn validate_playlist_name(
+    name: &str,
+    existing: &[Playlist],
+    exclude: Option<&ItemId>,
+) -> Option<NameProblem> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Some(NameProblem::Missing);
+    }
+    let folded = fold(trimmed);
+    if existing
+        .iter()
+        .any(|playlist| exclude != Some(&playlist.id) && fold(&playlist.name) == folded)
+    {
+        return Some(NameProblem::Duplicate);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1296,5 +1345,45 @@ mod tests {
             assert_eq!(picker.is_picking(), expected_picking, "{label}");
             assert_eq!(picker.cover(), &expected_cover, "{label}");
         }
+    }
+
+    #[test]
+    fn playlist_name_validation_checks_missing_and_duplicates() {
+        let existing = vec![
+            Playlist {
+                id: ItemId::local("pl-1"),
+                name: "Chill Vibes".to_owned(),
+                ..Default::default()
+            },
+            Playlist {
+                id: ItemId::local("pl-2"),
+                name: "Workout".to_owned(),
+                ..Default::default()
+            },
+        ];
+
+        assert_eq!(
+            validate_playlist_name("", &existing, None),
+            Some(NameProblem::Missing)
+        );
+        assert_eq!(
+            validate_playlist_name("   \t ", &existing, None),
+            Some(NameProblem::Missing)
+        );
+        assert_eq!(
+            validate_playlist_name("  chill vibes ", &existing, None),
+            Some(NameProblem::Duplicate)
+        );
+        assert_eq!(validate_playlist_name("Late Night", &existing, None), None);
+
+        // Editing pl-1 may keep its own name, but cannot rename to pl-2's name.
+        assert_eq!(
+            validate_playlist_name("Chill Vibes", &existing, Some(&ItemId::local("pl-1"))),
+            None
+        );
+        assert_eq!(
+            validate_playlist_name("WORKOUT", &existing, Some(&ItemId::local("pl-1"))),
+            Some(NameProblem::Duplicate)
+        );
     }
 }
