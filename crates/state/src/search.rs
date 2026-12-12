@@ -617,15 +617,21 @@ impl Search {
                 let api = client.clone();
                 let found =
                     join(io.spawn(async move { linked_hit(api.as_ref(), linked).await })).await;
-                let Ok(hit) = found else {
-                    this.update(cx, |this, cx| {
-                        if this.query == query {
-                            this.loading = false;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                    return;
+                let hit = match found {
+                    Ok(hit) => hit,
+                    Err(error) => {
+                        let message = error.to_string();
+                        this.update(cx, |this, cx| {
+                            if this.query == query {
+                                this.loading = false;
+                                this.error = Some(message.clone());
+                                this.tracks_error = Some(message);
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                        return;
+                    }
                 };
                 asked = hit_name(&hit).to_owned();
                 this.update(cx, |this, cx| {

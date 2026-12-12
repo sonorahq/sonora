@@ -3007,7 +3007,7 @@ impl Library {
                         Ok(bytes) => (Some((path.clone(), bytes)), None),
                         Err(error) => {
                             log::warn!("library: cannot read the new playlist's cover: {error:#}");
-                            (None, Some(cover_issue_key(&error)))
+                            (None, Some("toast-playlist-created-cover-failed"))
                         }
                     },
                     _ => (None, None),
@@ -3034,7 +3034,7 @@ impl Library {
                                 log::warn!(
                                     "library: cannot set the new playlist's cover: {error:#}"
                                 );
-                                (None, Some(cover_issue_key(&error)))
+                                (None, Some("toast-playlist-created-cover-failed"))
                             }
                         }
                     }
@@ -5680,13 +5680,6 @@ where
         }
     }
     Ok(done)
-}
-
-fn cover_issue_key(error: &anyhow::Error) -> &'static str {
-    match music::cover::unusable(error) {
-        Some(unusable) => cover_problem(unusable),
-        None => "toast-playlist-created-cover-failed",
-    }
 }
 
 /// Validates size and image format on the bytes read from the picked cover picture file in a

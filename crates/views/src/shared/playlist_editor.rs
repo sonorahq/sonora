@@ -590,7 +590,7 @@ impl PlaylistEditor {
                 })
             }
             Edit::Details(playlist) => {
-                let renamed = (!name.is_empty() && name != playlist.name).then_some(name);
+                let renamed = (!name.is_empty() && name != playlist.name.trim()).then_some(name);
                 let cover = self.picker.take_cover();
                 library.update(cx, |library, cx| {
                     library.edit_playlist(playlist.id, renamed, cover, cx);
@@ -975,21 +975,6 @@ impl PlaylistEditor {
         )
     }
 
-    fn details(
-        &self,
-        playlist: &Playlist,
-        placed: &[FocusHandle],
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let current = Sonora::global(cx)
-            .library
-            .read(cx)
-            .playlist(&playlist.id)
-            .cloned()
-            .unwrap_or_else(|| playlist.clone());
-        self.appearance_row(Shelf::of(&playlist.id), Some(&current), true, placed, cx)
-    }
-
     fn song_candidates(&self, shelf: Shelf, cx: &App) -> Vec<Track> {
         let sonora = Sonora::global(cx);
         let library = sonora.library.read(cx);
@@ -1351,6 +1336,17 @@ impl Render for PlaylistEditor {
             return div().into_any_element();
         };
         let theme = *cx.theme();
+        let current_details = match &edit {
+            Edit::Details(playlist) => Some(
+                Sonora::global(cx)
+                    .library
+                    .read(cx)
+                    .playlist(&playlist.id)
+                    .cloned()
+                    .unwrap_or_else(|| playlist.clone()),
+            ),
+            _ => None,
+        };
         let shelves = self.shelves(&edit, cx);
         let songs = self.songs_picker(&edit, window, cx);
         let (imports, import_count) = self.imports(&edit, shelves.is_some(), cx);
@@ -1364,8 +1360,8 @@ impl Render for PlaylistEditor {
             tab_order.push(self.name.read(cx).focus_handle(cx));
             at
         });
-        match &edit {
-            Edit::Create { shelf, .. } => {
+        match (&edit, &current_details) {
+            (Edit::Create { shelf, .. }, _) => {
                 let (covers, removable, _) = self.cover_controls(*shelf, None, cx);
                 if covers {
                     tab_order.push(self.cover_focus.clone());
@@ -1374,7 +1370,7 @@ impl Render for PlaylistEditor {
                     tab_order.push(self.remove_cover_focus.clone());
                 }
             }
-            Edit::Details(playlist) => {
+            (Edit::Details(_), Some(playlist)) => {
                 let (covers, removable, _) =
                     self.cover_controls(Shelf::of(&playlist.id), Some(playlist), cx);
                 if covers {
@@ -1407,8 +1403,12 @@ impl Render for PlaylistEditor {
         self.tab_order = tab_order;
 
         let placed = match name_at {
-            Some(at) if at + 1 < self.tab_order.len() => self.tab_order[at + 1..].to_vec(),
-            _ => Vec::new(),
+            Some(at) => self.tab_order[at + 1..]
+                .iter()
+                .chain(self.tab_order[..at].iter())
+                .cloned()
+                .collect(),
+            None => Vec::new(),
         };
 
         let width = theme.metrics.cover * 2.8;
@@ -1438,11 +1438,17 @@ impl Render for PlaylistEditor {
                     .w(width)
                     .when_some(edit.detail(), Modal::detail)
                     .when_some(shelves, Modal::child)
-                    .map(|modal| match &edit {
-                        Edit::Create { shelf, .. } => {
+                    .map(|modal| match (&edit, &current_details) {
+                        (Edit::Create { shelf, .. }, _) => {
                             modal.child(self.appearance_row(*shelf, None, true, &placed, cx))
                         }
-                        Edit::Details(playlist) => modal.child(self.details(playlist, &placed, cx)),
+                        (Edit::Details(_), Some(playlist)) => modal.child(self.appearance_row(
+                            Shelf::of(&playlist.id),
+                            Some(playlist),
+                            true,
+                            &placed,
+                            cx,
+                        )),
                         _ if edit.plain() => modal,
                         _ => modal.child(self.name_form(false, &placed, cx)),
                     })
