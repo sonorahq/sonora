@@ -385,6 +385,24 @@ pub trait Reposts: Send + Sync {
     async fn set_reposted(&self, track_id: &str, reposted: bool) -> Result<()>;
 }
 
+/// The provider draws how loud a track is along its length, as SoundCloud does under its
+/// player.
+#[async_trait]
+pub trait Waveforms: Send + Sync {
+    /// How loud the track is at evenly spaced moments from its start to its end, each from 0
+    /// to 1. `None` for a track the provider drew no waveform for.
+    async fn waveform(&self, track_id: &str) -> Result<Option<Vec<f32>>>;
+}
+
+/// A song's own page learns more about it than [`MusicApi::track`] does, as YouTube Music
+/// names each artist and the album only in the song's watch panel.
+#[async_trait]
+pub trait SongPages: Send + Sync {
+    /// The track `track_id` as its page shows it. It costs more than [`MusicApi::track`], so
+    /// only the song page asks.
+    async fn song_track(&self, track_id: &str) -> Result<Track>;
+}
+
 /// Tracks carry a play count worth a column of its own.
 pub struct Playcounts;
 
@@ -504,6 +522,8 @@ impl Feature for dyn Comments {}
 impl Feature for dyn CommentLikes {}
 impl Feature for dyn CommentWriting {}
 impl Feature for dyn Reposts {}
+impl Feature for dyn Waveforms {}
+impl Feature for dyn SongPages {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}
