@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Display, ElementId, ElementTooltip,
-    EntityId, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId,
-    LayoutId, MouseMoveEvent, Pixels, Position, SharedString, Style, StyledText, TooltipId, Window,
-    anchored, canvas, div, point, px,
+    AnyElement, App, Bounds, Context, DispatchPhase, Display, ElementId, ElementTooltip, EntityId,
+    GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, LayoutId,
+    MouseMoveEvent, Pixels, Point, Position, SharedString, Size, Style, StyledText, TooltipId,
+    Window, canvas, div, point, px,
 };
 
 use crate::metrics::Text;
@@ -35,7 +35,7 @@ pub enum Perch {
     /// Centred to the right of the element, or to its left when the window has no room there.
     Trailing,
     /// Below and to the left of the pointer, shown the moment the pointer arrives and moved
-    /// along with it.
+    /// along with it. Near a window edge it stops at the window margin and waits there.
     Follow,
 }
 
@@ -80,7 +80,8 @@ pub struct ClippedTip {
 }
 
 /// Places a tooltip bubble centred against its host, on the preferred side when the window has
-/// room there and on the other side otherwise, and keeps it inside the window margin.
+/// room there and on the other side otherwise, and keeps it inside the window margin. A
+/// following bubble hangs below and left of a host that is the pointer itself.
 struct Beside {
     host: Bounds<Pixels>,
     perch: Perch,
@@ -260,19 +261,14 @@ impl Render for Tooltip {
             })
             .when(follow, |this| this.child(tracker(cx.entity_id())));
 
-        match follow {
-            true => anchored()
-                .position(window.mouse_position() + point(-OFFSET, OFFSET))
-                .anchor(Anchor::TopRight)
-                .snap_to_window_with_margin(MARGIN)
-                .child(bubble)
-                .into_any_element(),
-            false => Beside {
-                host: self.host,
-                perch: self.perch,
-                child: bubble.into_any_element(),
-            }
-            .into_any_element(),
+        let host = match follow {
+            true => Bounds::new(window.mouse_position(), Default::default()),
+            false => self.host,
+        };
+        Beside {
+            host,
+            perch: self.perch,
+            child: bubble.into_any_element(),
         }
     }
 }
@@ -318,37 +314,7 @@ impl Element for Beside {
         let viewport = window.viewport_size();
         let margin = MARGIN + window.client_inset().unwrap_or_default();
 
-        let (x, y) = match self.perch {
-            Perch::Trailing => {
-                let right = self.host.right() + OFFSET;
-                let left = self.host.left() - OFFSET - size.width;
-                let fits_right = right + size.width <= viewport.width - margin;
-                let x = match fits_right || left < margin {
-                    true => right,
-                    false => left,
-                };
-                (x, self.host.center().y - size.height / 2.)
-            }
-            perch => {
-                let below = self.host.bottom() + OFFSET;
-                let above = self.host.top() - OFFSET - size.height;
-                let fits_below = below + size.height <= viewport.height - margin;
-                let fits_above = above >= margin;
-                let up = match perch == Perch::Above {
-                    true => fits_above || !fits_below,
-                    false => fits_above && !fits_below,
-                };
-                let y = match up {
-                    true => above,
-                    false => below,
-                };
-                (self.host.center().x - size.width / 2., y)
-            }
-        };
-        let origin = point(
-            inside(x, size.width, viewport.width, margin).round(),
-            inside(y, size.height, viewport.height, margin).round(),
-        );
+        let origin = spot(self.perch, self.host, size, viewport, margin);
 
         window.with_element_offset(origin - bounds.origin, |window| {
             self.child.prepaint(window, cx)
@@ -417,6 +383,48 @@ fn recorder(host: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
         .inset_0()
 }
 
+/// Where a bubble of `size` goes against `host` in a `viewport`, kept `margin` inside every edge.
+fn spot(
+    perch: Perch,
+    host: Bounds<Pixels>,
+    size: Size<Pixels>,
+    viewport: Size<Pixels>,
+    margin: Pixels,
+) -> Point<Pixels> {
+    let (x, y) = match perch {
+        Perch::Follow => (host.left() - OFFSET - size.width, host.top() + OFFSET),
+        Perch::Trailing => {
+            let right = host.right() + OFFSET;
+            let left = host.left() - OFFSET - size.width;
+            let fits_right = right + size.width <= viewport.width - margin;
+            let x = match fits_right || left < margin {
+                true => right,
+                false => left,
+            };
+            (x, host.center().y - size.height / 2.)
+        }
+        perch => {
+            let below = host.bottom() + OFFSET;
+            let above = host.top() - OFFSET - size.height;
+            let fits_below = below + size.height <= viewport.height - margin;
+            let fits_above = above >= margin;
+            let up = match perch == Perch::Above {
+                true => fits_above || !fits_below,
+                false => fits_above && !fits_below,
+            };
+            let y = match up {
+                true => above,
+                false => below,
+            };
+            (host.center().x - size.width / 2., y)
+        }
+    };
+    point(
+        inside(x, size.width, viewport.width, margin).round(),
+        inside(y, size.height, viewport.height, margin).round(),
+    )
+}
+
 /// Moves a span starting at `start` so it stays `margin` inside `0..limit`, keeping the start
 /// edge visible when the span is too long to fit.
 fn inside(start: Pixels, len: Pixels, limit: Pixels, margin: Pixels) -> Pixels {
@@ -437,4 +445,28 @@ fn tracker(view: EntityId) -> impl IntoElement {
         },
     )
     .absolute()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A following bubble slides down with the pointer until it meets the bottom margin, then
+    /// stays there, without dipping into the margin first.
+    #[test]
+    fn follow_stops_at_the_margin() {
+        let size = Size::new(px(120.), px(30.));
+        let viewport = Size::new(px(800.), px(600.));
+        let margin = px(18.);
+        let floor = viewport.height - margin - size.height;
+        let mut last = px(0.);
+        for y in 500..600 {
+            let pointer = Bounds::new(point(px(400.), px(y as f32)), Size::default());
+            let top = spot(Perch::Follow, pointer, size, viewport, margin).y;
+            assert!(top <= floor, "pointer at {y} put the bubble at {top:?}");
+            assert!(top >= last, "pointer at {y} moved the bubble back up");
+            last = top;
+        }
+        assert_eq!(last, floor);
+    }
 }
