@@ -326,8 +326,8 @@ impl Render for Workspace {
         // An overlaid sidebar floats over the page with an edge of its own and takes no room
         // beside it, so the sheet stays square under it.
         Chrome::set_sheet(
-            beside(left_target, left_breadth),
-            beside(right_target, right_breadth),
+            f32::from(left_target > Pixels::ZERO),
+            f32::from(right_target > Pixels::ZERO),
             underlap,
             cx,
         );
