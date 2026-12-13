@@ -147,15 +147,12 @@ async fn drive(
         if writing.is_none() {
             writing = desk.write.take().map(|write| send(bridge.clone(), write));
         }
+        let mut reconnect = None;
         tokio::select! {
             biased;
             _ = &mut stopped => return false,
             () = &mut supervision => return true,
-            Ok(()) = launches.changed() => {
-                socket = None;
-                desk.lost();
-                opening = Some(Box::pin(open(data.clone())));
-            }
+            Ok(()) = launches.changed() => reconnect = Some(Duration::ZERO),
             opened = ready(&mut opening) => {
                 opening = None;
                 socket = Some(opened);
@@ -164,9 +161,7 @@ async fn drive(
                 Some(text) => desk.message(&text),
                 None => {
                     log::debug!("soloist: the websocket closed");
-                    socket = None;
-                    desk.lost();
-                    opening = Some(Box::pin(open(data.clone())));
+                    reconnect = Some(Duration::ZERO);
                 }
             },
             Some(order) = orders.recv() => desk.order(order),
@@ -179,18 +174,22 @@ async fn drive(
         if std::mem::take(&mut desk.stalled) {
             stalls.send(()).ok();
         }
-        let Some(open) = &mut socket else {
-            desk.outbox.clear();
-            continue;
-        };
-        for command in std::mem::take(&mut desk.outbox) {
-            if let Err(error) = open.send(Message::text(command.to_string())).await {
-                log::debug!("soloist: cannot send a command: {error}");
-                socket = None;
-                desk.lost();
-                opening = Some(Box::pin(open_later(data.clone())));
-                break;
+        let commands = std::mem::take(&mut desk.outbox);
+        if reconnect.is_none()
+            && let Some(open) = &mut socket
+        {
+            for command in commands {
+                if let Err(error) = open.send(Message::text(command.to_string())).await {
+                    log::debug!("soloist: cannot send a command: {error}");
+                    reconnect = Some(CONNECT_POLL);
+                    break;
+                }
             }
+        }
+        if let Some(delay) = reconnect {
+            socket = None;
+            desk.lost();
+            opening = Some(Box::pin(open(data.clone(), delay)));
         }
     }
 }
@@ -228,7 +227,7 @@ async fn supervise(
     let mut delay = RETRY_FIRST;
     let mut refreshed = false;
     let mut refused_before = false;
-    loop {
+    'launch: loop {
         let started = Instant::now();
         // a port left by an earlier run would point the connection at nothing
         std::fs::remove_file(data.join(PORT_FILE)).ok();
@@ -238,37 +237,27 @@ async fn supervise(
                 let daemon = child.insert(daemon);
                 loop {
                     tokio::select! {
-                        exit = daemon.wait(|_| {}) => break Ended::Exit(exit.map_err(anyhow::Error::from)),
+                        exit = daemon.wait(|_| {}) => break exit.map_err(anyhow::Error::from),
                         Some(()) = stalls.recv() => {
                             if let Ok(Some(_)) = tokio::task::spawn_blocking(binary::earlier).await {
-                                break Ended::Stalled;
+                                daemon.stop().await;
+                                *child = None;
+                                match tokio::task::spawn_blocking(binary::roll_back)
+                                    .await.map_err(anyhow::Error::from).flatten()
+                                {
+                                    Ok(build) => log::warn!(
+                                        "soloist: going back to {} since this build stops songs",
+                                        build.version
+                                    ),
+                                    Err(error) => log::warn!("soloist: cannot roll back after a stall: {error:#}"),
+                                }
+                                continue 'launch;
                             }
                         }
                     }
                 }
             }
-            Err(error) => Ended::Exit(Err(error)),
-        };
-        let exit = match exit {
-            Ended::Exit(exit) => exit,
-            Ended::Stalled => {
-                if let Some(daemon) = child.as_mut() {
-                    daemon.stop().await;
-                }
-                *child = None;
-                let rollback = tokio::task::spawn_blocking(binary::roll_back)
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .flatten();
-                match rollback {
-                    Ok(build) => log::warn!(
-                        "soloist: going back to {} since this build stops songs",
-                        build.version
-                    ),
-                    Err(error) => log::warn!("soloist: cannot roll back after a stall: {error:#}"),
-                }
-                continue;
-            }
+            Err(error) => Err(error),
         };
         if started.elapsed() >= RETRY_LAST {
             delay = RETRY_FIRST;
@@ -306,16 +295,11 @@ async fn supervise(
     }
 }
 
-/// How a daemon's run ended.
-enum Ended {
-    /// It exited, or a sign-in refusal ended it with no status.
-    Exit(Result<Option<std::process::ExitStatus>>),
-    /// Playback stalled and an earlier build is available.
-    Stalled,
-}
-
 /// Connects to the daemon's WebSocket once it has written its port, retrying until it answers.
-async fn open(data: PathBuf) -> Socket {
+async fn open(data: PathBuf, delay: Duration) -> Socket {
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
     loop {
         if let Some(port) = port(&data) {
             match tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}")).await {
@@ -325,12 +309,6 @@ async fn open(data: PathBuf) -> Socket {
         }
         tokio::time::sleep(CONNECT_POLL).await;
     }
-}
-
-/// Connects again after a pause, for a connection that just failed while the daemon runs.
-async fn open_later(data: PathBuf) -> Socket {
-    tokio::time::sleep(CONNECT_POLL).await;
-    open(data).await
 }
 
 fn port(data: &Path) -> Option<u16> {

@@ -58,7 +58,6 @@ pub enum SoloistUpdate {
     Current,
     Available(Build),
     Installing,
-    Installed(Build),
     Failed,
 }
 
@@ -88,6 +87,7 @@ pub struct Soloist {
     build: Option<Build>,
     update: SoloistUpdate,
     version_task: Option<Task<()>>,
+    removing: bool,
     /// Whether the engine was last told to play through Soloist.
     in_use: bool,
     session: Entity<Session>,
@@ -147,6 +147,7 @@ impl Soloist {
             build: None,
             update: SoloistUpdate::Idle,
             version_task: None,
+            removing: false,
             in_use: false,
             session,
             io,
@@ -176,47 +177,75 @@ impl Soloist {
 
     /// Shares installation and status handling with the automatic refresh near expiry.
     fn run_update(&mut self, automatic: bool, cx: &mut Context<Self>) {
-        let SoloistState::Ready(build) = &self.state else {
-            return;
-        };
-        if self.version_task.is_some() {
+        if !matches!(self.state, SoloistState::Ready(_))
+            || self.version_task.is_some()
+            || self.removing
+        {
             return;
         }
-        let build = build.clone();
-        let update = std::mem::take(&mut self.update);
-        self.update = if automatic || matches!(update, SoloistUpdate::Available(_)) {
+        let install = automatic || matches!(self.update, SoloistUpdate::Available(_));
+        self.update = if install {
             SoloistUpdate::Installing
         } else {
             SoloistUpdate::Checking
         };
+        let download = install.then(|| soloist::update(automatic));
         let work = self.io.spawn(async move {
-            match update {
-                _ if automatic => soloist::refresh().await.map(SoloistUpdate::Installed),
-                SoloistUpdate::Available(_) => soloist::fetch().await.map(SoloistUpdate::Installed),
-                _ => Ok(soloist::check_update(build)
-                    .await?
-                    .map_or(SoloistUpdate::Current, SoloistUpdate::Available)),
-            }
+            let before = tokio::task::spawn_blocking(soloist::installed).await?;
+            let result = match (download, before.clone()) {
+                (Some(download), _) => download.await.map(Some),
+                (None, Some(build)) => soloist::check_update(build).await,
+                _ => Err(anyhow::anyhow!("cannot read the installed soloist build")),
+            };
+            Ok::<_, anyhow::Error>((before, result))
         });
         self.version_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await.map_err(anyhow::Error::from).flatten();
             this.update(cx, |this, cx| {
                 this.version_task = None;
-                this.update = result.unwrap_or_else(|error| {
-                    log::warn!("soloist: cannot check or install the update: {error:#}");
-                    if automatic {
-                        SoloistUpdate::Idle
-                    } else {
-                        SoloistUpdate::Failed
-                    }
-                });
-                if let SoloistUpdate::Installed(build) = &this.update {
-                    let changed = this.build.as_ref() != Some(build);
-                    this.build = Some(build.clone());
-                    this.update = SoloistUpdate::Current;
-                    if !this.settle(cx) && this.in_use && changed {
+                if this.removing {
+                    return;
+                }
+                let show = !matches!(this.update, SoloistUpdate::Idle);
+                let (before, outcome) =
+                    result.unwrap_or_else(|error| (this.build.clone(), Err(error)));
+                let installed = outcome
+                    .as_ref()
+                    .ok()
+                    .filter(|_| install)
+                    .and_then(Option::as_ref);
+                if show || installed.is_some() {
+                    let changed = installed.is_some_and(|build| Some(build) != before.as_ref());
+                    this.build = installed.cloned().or(before);
+                    let switched = match this.state {
+                        // Discard a disk read that may have started before the install.
+                        SoloistState::Looking => {
+                            this.look(cx);
+                            false
+                        }
+                        SoloistState::Setup(_) => true,
+                        _ => this.settle(cx),
+                    };
+                    if changed && this.in_use && !switched {
                         cx.emit(SoloistSwitched);
                     }
+                }
+                let status = outcome.map_or_else(
+                    |error| {
+                        log::warn!("soloist: cannot check or install the update: {error:#}");
+                        if automatic {
+                            SoloistUpdate::Idle
+                        } else {
+                            SoloistUpdate::Failed
+                        }
+                    },
+                    |release| match release {
+                        Some(build) if !install => SoloistUpdate::Available(build),
+                        _ => SoloistUpdate::Current,
+                    },
+                );
+                if show {
+                    this.update = status;
                 }
                 cx.notify();
             })
@@ -226,7 +255,10 @@ impl Soloist {
     }
 
     fn clear_update(&mut self) {
-        self.version_task = None;
+        if matches!(self.update, SoloistUpdate::Checking) {
+            self.version_task = None;
+        }
+        // The installer owns a disk change shared by every session. Keep its completion alive.
         self.update = SoloistUpdate::Idle;
     }
 
@@ -278,7 +310,7 @@ impl Soloist {
     /// build close to its end is replaced quietly, since the listener agreed to the download
     /// when they set it up.
     pub fn look(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.state, SoloistState::Setup(_)) {
+        if self.removing || matches!(self.state, SoloistState::Setup(_)) {
             return;
         }
         self.clear_update();
@@ -352,7 +384,7 @@ impl Soloist {
     /// when it is on its way, and on the key when it is here. A setup that is only switched off
     /// is switched back on instead.
     pub fn begin(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.state, SoloistState::Setup(_)) {
+        if self.removing || matches!(self.state, SoloistState::Setup(_)) {
             return;
         }
         if matches!(self.state, SoloistState::Ready(_)) && !self.in_use {
@@ -377,9 +409,9 @@ impl Soloist {
         self.state = SoloistState::Setup(SoloistStep::Fetching);
         cx.notify();
 
-        let io = self.io.clone();
+        let fetched = self.io.spawn(soloist::fetch());
         self.download = Some(cx.spawn(async move |this, cx| {
-            let fetched = io.spawn(soloist::fetch()).await;
+            let fetched = fetched.await;
             this.update(cx, |this, cx| {
                 this.download = None;
                 let fetched = match fetched {
@@ -511,74 +543,62 @@ impl Soloist {
         self.stop_pairing();
         self.problem = None;
         self.offered = false;
-        self.settle(cx);
+        if !self.removing {
+            self.settle(cx);
+        }
     }
 
     /// Removes the setup and the program, which restores the built-in player. Soloist is
     /// switched off and its program stopped first, since a running program holds its own files.
     /// A removal that fails leaves whatever is still on disk, with Remove still on offer.
     pub fn remove(&mut self, cx: &mut Context<Self>) {
+        if self.removing {
+            return;
+        }
         self.clear_update();
         self.stop_pairing();
         self.download = None;
+        self.removing = true;
+        self.state = SoloistState::Looking;
         cx.notify();
 
         let io = self.io.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            // Without the switch off the engine would keep the program running, and waiting for
-            // it to stop would never end. The setup is left as it is for another try.
-            let off = match io.spawn_blocking(|| soloist::enable(false)).await {
-                Ok(off) => off.map_err(|error| format!("{error:#}")),
-                Err(error) => Err(error.to_string()),
-            };
-            if let Err(error) = off {
-                log::warn!("soloist: cannot switch off before removing: {error}");
+            let removed: anyhow::Result<()> = async {
+                // Let the engine release the daemon before waiting for it to stop.
+                io.spawn_blocking(|| soloist::enable(false)).await??;
                 this.update(cx, |this, cx| {
-                    this.task = None;
-                    Toasts::with_detail(
-                        Outcome::Failed,
-                        "toast-soloist-remove-failed",
-                        None,
-                        error,
-                        cx,
-                    );
                     this.settle(cx);
+                    this.state = SoloistState::Looking;
                 })
                 .ok();
-                return;
-            }
-            // the engine lets go of Soloist here, and the program stops with it
-            this.update(cx, |this, cx| {
-                this.settle(cx);
-                this.state = SoloistState::Looking;
-            })
-            .ok();
-            io.spawn(soloist::stopped()).await.ok();
-            let removed = io
-                .spawn_blocking(|| {
+                io.spawn(soloist::stopped()).await?;
+                io.spawn_blocking(|| {
                     let removed = soloist::remove();
                     if removed.is_err() {
                         soloist::reload();
                     }
-                    (removed, soloist::installed())
+                    removed
                 })
-                .await;
+                .await?
+            }
+            .await;
+            let build = io.spawn_blocking(soloist::installed).await.ok().flatten();
             this.update(cx, |this, cx| {
                 this.task = None;
-                let (removed, build) = match removed {
-                    Ok((removed, build)) => (removed.map_err(|error| format!("{error:#}")), build),
-                    Err(error) => (Err(error.to_string()), None),
-                };
-                let error = removed.err();
-                if let Some(error) = error {
-                    log::warn!("soloist: cannot remove the setup: {error}");
+                this.removing = false;
+                if let Err(error) = removed {
+                    log::warn!("soloist: cannot remove the setup: {error:#}");
                     Toasts::with_detail(
                         Outcome::Failed,
                         "toast-soloist-remove-failed",
                         None,
-                        error,
+                        format!("{error:#}"),
                         cx,
                     );
+                } else {
+                    // Uninstall has invalidated any download that is still in flight.
+                    this.version_task = None;
                 }
                 this.build = build;
                 this.settle(cx);

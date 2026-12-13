@@ -59,7 +59,8 @@ pub struct Build {
     built: Option<SystemTime>,
 }
 
-/// Checks the version inside Spotify's archive without replacing the installed program.
+/// Checks Spotify's published build without replacing the installed program. The manual
+/// updater lets the listener retry a refused build, while automatic refresh skips it.
 pub async fn check_update(current: Build) -> Result<Option<Build>> {
     let latest = get(Download::Check).await?;
     match (latest.built, current.built) {
@@ -127,6 +128,29 @@ pub(crate) fn path() -> PathBuf {
     store().join(program())
 }
 
+/// Windows locks the running image, so the daemon uses a separate copy of the installed build.
+pub(super) fn daemon_path() -> PathBuf {
+    if cfg!(windows) {
+        store().join("running").join(program())
+    } else {
+        path()
+    }
+}
+
+/// Copies the current installed build after the previous daemon has stopped, on Windows only.
+pub(super) fn prepare_daemon() -> Result<()> {
+    if cfg!(windows) {
+        let _held = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        let folder = store().join("running");
+        std::fs::create_dir_all(&folder).context("cannot create the soloist daemon folder")?;
+        let staging = tempfile::tempdir_in(folder).context("cannot stage the soloist daemon")?;
+        let part = staging.path().join(program());
+        std::fs::copy(path(), &part).context("cannot copy the installed soloist for launch")?;
+        settle(&part, &daemon_path())?;
+    }
+    Ok(())
+}
+
 /// Hides the Windows console and uses the Nix loader when configured.
 pub(crate) fn command(program: &Path) -> Command {
     #[cfg(target_os = "linux")]
@@ -159,23 +183,18 @@ pub fn installed() -> Option<Build> {
 }
 
 /// Downloads the build Spotify publishes now and installs it once it runs, whatever its version.
-pub async fn fetch() -> Result<Build> {
-    get(Download::Install).await
+pub fn fetch() -> impl Future<Output = Result<Build>> {
+    update(false)
 }
 
-/// Replaces a build close to its end with the one Spotify publishes now, unless that is the
-/// version Sonora went back from because it stopped songs.
-pub async fn refresh() -> Result<Build> {
-    let waited = std::fs::metadata(refused_path())
-        .and_then(|refused| refused.modified())
-        .ok()
-        .and_then(|checked| checked.elapsed().ok())
-        .is_none_or(|elapsed| elapsed >= REFUSED_RECHECK);
-    ensure!(
-        waited,
-        "spotify still published the refused build less than a day ago"
-    );
-    get(Download::Refresh).await
+/// Starts an installation. An automatic update skips builds Sonora went back from.
+/// Removal invalidates the request even if it happens before the future is polled.
+pub fn update(automatic: bool) -> impl Future<Output = Result<Build>> {
+    get(if automatic {
+        Download::Refresh
+    } else {
+        Download::Install
+    })
 }
 
 /// Puts the build kept from before the last update back in place of the installed one, and
@@ -220,13 +239,31 @@ enum Download {
     Refresh,
 }
 
-async fn get(mode: Download) -> Result<Build> {
-    let name = archive().context("spotify builds no soloist for this computer")?;
-    let url = format!("{CDN}/{name}");
-    log::info!("soloist: fetching {name} from spotify");
+fn get(mode: Download) -> impl Future<Output = Result<Build>> {
     let removals = REMOVALS.load(Ordering::Relaxed);
-    let bytes = download(&url).await?;
-    tokio::task::spawn_blocking(move || install(&bytes, name, removals, mode)).await?
+    async move {
+        ensure!(
+            REMOVALS.load(Ordering::Relaxed) == removals,
+            "soloist was removed before the download began"
+        );
+        if mode == Download::Refresh {
+            let waited = tokio::fs::metadata(refused_path())
+                .await
+                .and_then(|refused| refused.modified())
+                .ok()
+                .and_then(|checked| checked.elapsed().ok())
+                .is_none_or(|elapsed| elapsed >= REFUSED_RECHECK);
+            ensure!(
+                waited,
+                "spotify still published the refused build less than a day ago"
+            );
+        }
+        let name = archive().context("spotify builds no soloist for this computer")?;
+        let url = format!("{CDN}/{name}");
+        log::info!("soloist: fetching {name} from spotify");
+        let bytes = download(&url).await?;
+        tokio::task::spawn_blocking(move || install(&bytes, name, removals, mode)).await?
+    }
 }
 
 async fn download(url: &str) -> Result<Vec<u8>> {
@@ -296,19 +333,20 @@ fn install(bytes: &[u8], name: &str, removals: u64, mode: Download) -> Result<Bu
     if mode == Download::Check {
         return Ok(build);
     }
-    if refused().as_deref() == Some(&build.version) {
-        if mode == Download::Refresh {
-            // the next refresh waits a day from now before it downloads again
-            std::fs::write(refused_path(), &build.version).ok();
-            bail!(
-                "spotify still publishes soloist {}, which stopped songs here",
-                build.version
-            );
-        }
-        std::fs::remove_file(refused_path()).ok();
+    let retrying_refused = refused().as_deref() == Some(&build.version);
+    if retrying_refused && mode == Download::Refresh {
+        // the next refresh waits a day from now before it downloads again
+        std::fs::write(refused_path(), &build.version).ok();
+        bail!(
+            "spotify still publishes soloist {}, which stopped songs here",
+            build.version
+        );
     }
     keep(&build);
     settle(&part, &path())?;
+    if retrying_refused {
+        std::fs::remove_file(refused_path()).ok();
+    }
     log::info!("soloist: {} is installed", build.version);
     Ok(build)
 }
@@ -395,7 +433,7 @@ fn runnable(_path: &Path) -> Result<()> {
 }
 
 /// Runs the program for its version and fails when it does not run or its build is too old.
-fn probe(path: &Path) -> Result<Build> {
+pub(super) fn probe(path: &Path) -> Result<Build> {
     let output = command(path)
         .arg("--version")
         .output()

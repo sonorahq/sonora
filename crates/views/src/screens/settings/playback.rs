@@ -470,7 +470,6 @@ impl SettingsView {
             SoloistUpdate::Checking => Some(t!("update-checking")),
             SoloistUpdate::Current => Some(t!("settings-soloist-current")),
             SoloistUpdate::Installing => Some(t!("soloist-downloading")),
-            SoloistUpdate::Installed(_) => None,
             SoloistUpdate::Failed => Some(t!("settings-soloist-update-failed")),
         };
         let on = soloist.in_use();
