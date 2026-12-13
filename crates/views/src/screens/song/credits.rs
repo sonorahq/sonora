@@ -158,7 +158,6 @@ impl RenderOnce for Credits {
                 .px(pad)
                 .pb_1()
                 .truncate()
-                .tails()
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)
                 .child(ui::ClippedText::new("roles", roles.clone()));
