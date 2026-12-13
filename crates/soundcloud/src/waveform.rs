@@ -10,11 +10,18 @@ use crate::client::{PATIENCE, SoundCloudClient};
 const HOST: &str = ".sndcdn.com";
 
 impl SoundCloudClient {
-    /// How loud `track` is at evenly spaced moments from its start to its end, each from 0 to
-    /// 1. `None` for a track SoundCloud drew no waveform for.
+    /// How loud `track` is at evenly spaced moments from its start to its end, each level
+    /// between 0 and 1, or `None` for a track SoundCloud drew no waveform for. The track is read
+    /// for where its waveform is only when no read of it just noted that.
     pub(crate) async fn levels(&self, track: &str) -> Result<Option<Vec<f32>>> {
-        let listed = self.get(&format!("tracks/{track}"), &[]).await?;
-        let Some(address) = listed["waveform_url"].as_str().and_then(address) else {
+        let noted = match self.waveform_of(track) {
+            Some(noted) => Some(noted),
+            None => {
+                let listed = self.get(&format!("tracks/{track}"), &[]).await?;
+                listed["waveform_url"].as_str().map(str::to_owned)
+            }
+        };
+        let Some(address) = noted.as_deref().and_then(address) else {
             return Ok(None);
         };
         let drawn: Value = self

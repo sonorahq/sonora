@@ -394,6 +394,9 @@ impl MusicApi for SoundCloudClient {
             .get(&format!("tracks/{}", numeric(track_id)?), &[])
             .await
             .context("cannot load the track")?;
+        if let Some(address) = track["waveform_url"].as_str() {
+            self.note_waveform(numeric(track_id)?, address);
+        }
         wire::track(&track).context("soundcloud answered without the track")
     }
 
