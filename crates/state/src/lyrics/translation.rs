@@ -21,10 +21,27 @@ const KEYCHAIN_URL: &str = "sonora://deepl";
 pub(super) struct Translation {
     provider: LyricTranslator,
     target: String,
-    task: Option<Task<()>>,
-    /// A blank entry keeps the place of an instrumental or unchanged line. An empty
-    /// vector means a lookup failed or missed offline, so redraws must not retry it.
-    lines: Option<Vec<String>>,
+    revision: u64,
+    state: TranslationState,
+}
+
+enum TranslationState {
+    Idle,
+    Loading { _task: Task<()> },
+    WaitingForNetwork,
+    Ready(Vec<String>),
+    Failed,
+}
+
+impl TranslationState {
+    /// A successful lookup or a provider error must not trigger another request on reconnect.
+    fn reconnected(&mut self) -> bool {
+        if matches!(self, Self::WaitingForNetwork) {
+            *self = Self::Idle;
+            return true;
+        }
+        false
+    }
 }
 
 /// Repeated lines such as choruses share one request slot. Blanks never leave the app.
@@ -38,8 +55,8 @@ impl Translation {
         Self {
             provider: settings.lyric_translator(),
             target: settings.lyric_translation_target(),
-            task: None,
-            lines: None,
+            revision: 0,
+            state: TranslationState::Idle,
         }
     }
 
@@ -54,24 +71,36 @@ impl Translation {
 }
 
 impl Lyrics {
-    /// Invalidates the pending request and the layout measurements of the previous sheet.
+    /// Drop any pending request and invalidate the annotations, leaving the source sheet alone.
     pub(super) fn reset_translation(&mut self) {
-        self.translation.task = None;
-        self.translation.lines = None;
-        self.revision = self.revision.wrapping_add(1);
+        self.translation.state = TranslationState::Idle;
+        self.translation.revision = self.translation.revision.wrapping_add(1);
+    }
+
+    pub fn translation_revision(&self) -> u64 {
+        self.translation.revision
+    }
+
+    /// Only a visible sheet should issue the deferred request.
+    pub(crate) fn resume_translation(&mut self, cx: &mut Context<Self>) {
+        if self.translation.state.reconnected() {
+            cx.notify();
+        }
     }
 
     /// One translation per primary verse or plain-text line, in source order.
     pub fn translations(&self) -> &[String] {
-        self.translation.lines.as_deref().unwrap_or_default()
+        match &self.translation.state {
+            TranslationState::Ready(lines) => lines,
+            _ => &[],
+        }
     }
 
     /// Wait for the winning lyric source. Prefetching the next song never submits its lyrics.
     pub fn needs_translation(&self) -> bool {
         self.translation.provider != LyricTranslator::Off
-            && self.translation.lines.is_none()
-            && self.translation.task.is_none()
-            && self.saving_deepl_key.is_none()
+            && matches!(self.translation.state, TranslationState::Idle)
+            && !self.deepl_key_busy()
             && (self.settled || self.picked)
             && self.state == LyricsState::Ready
             && self.current().is_some()
@@ -85,8 +114,7 @@ impl Lyrics {
         }
         let Some(hit) = self.current() else { return };
         let sheet = hit.lyrics.clone();
-        let online = !self.offline
-            && !Network::lost(cx)
+        let allowed = !self.offline
             && self
                 .following
                 .as_ref()
@@ -94,26 +122,27 @@ impl Lyrics {
         let provider = self.translation.provider;
         let target = self.translation.target.clone();
         let io = self.io.clone();
-        self.translation.task = Some(cx.spawn(async move |this, cx| {
-            let result = lookup(sheet, provider, target, online, io, cx).await;
+        let task = cx.spawn(async move |this, cx| {
+            let result = lookup(sheet, provider, target, allowed, io, cx).await;
             this.update(cx, |this, cx| {
-                this.translation.task = None;
-                match result {
-                    Ok(lines) => {
+                this.translation.state = match result {
+                    Ok(Some(lines)) => {
                         if lines.iter().any(|line| !line.is_empty()) {
-                            this.revision = this.revision.wrapping_add(1);
+                            this.translation.revision = this.translation.revision.wrapping_add(1);
                         }
-                        this.translation.lines = Some(lines);
+                        TranslationState::Ready(lines)
                     }
+                    Ok(None) => TranslationState::WaitingForNetwork,
                     Err(error) => {
-                        this.translation.lines = Some(Vec::new());
                         this.translation_failed(error, cx);
+                        TranslationState::Failed
                     }
-                }
+                };
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        self.translation.state = TranslationState::Loading { _task: task };
     }
 
     /// A retry only applies to the song and settings that raised this message.
@@ -124,12 +153,12 @@ impl Lyrics {
             Some(translate::DeepLError::Quota) => "toast-lyrics-deepl-quota",
             None => "toast-lyrics-translation-failed",
         };
-        let revision = self.revision;
+        let revision = self.translation.revision;
         let lyrics = cx.weak_entity();
         let toast = Toast::new(Outcome::Failed, message).action("trouble-retry", move |cx| {
             lyrics
                 .update(cx, |this, cx| {
-                    if this.revision == revision {
+                    if this.translation.revision == revision {
                         this.reset_translation();
                         cx.notify();
                     }
@@ -139,13 +168,17 @@ impl Lyrics {
         Toasts::post(toast, cx);
     }
 
-    /// Stores the listener's own key only in the system keychain. Nothing is written to TOML.
-    pub fn set_deepl_key(&mut self, key: Option<String>, cx: &mut Context<Self>) {
-        if self.saving_deepl_key.is_some() {
-            return;
+    pub fn deepl_key_busy(&self) -> bool {
+        self.saving_deepl_key.is_some()
+    }
+
+    /// True when the keychain operation was accepted and the editor can clear its draft.
+    pub fn set_deepl_key(&mut self, key: Option<String>, cx: &mut Context<Self>) -> bool {
+        if self.deepl_key_busy() {
+            return false;
         }
         let (save, success) = match key {
-            Some(key) if key.trim().is_empty() => return,
+            Some(key) if key.trim().is_empty() => return false,
             Some(key) => (
                 cx.write_credentials(KEYCHAIN_URL, "DeepL", key.trim().as_bytes()),
                 "toast-lyrics-key-saved",
@@ -171,6 +204,7 @@ impl Lyrics {
             .ok();
         }));
         cx.notify();
+        true
     }
 }
 
@@ -228,15 +262,36 @@ impl Lines {
     }
 }
 
-/// A cache hit never needs network access or a keychain prompt.
+/// A machine without a working keyring can still use a DeepL environment key.
+/// Platform errors may include credential details, so keep the warning generic.
+fn deepl_key(
+    read: Result<Option<(String, Vec<u8>)>>,
+    environment: impl Iterator<Item = String>,
+) -> Option<String> {
+    let stored = match read {
+        Ok(None) => None,
+        Ok(Some((_, bytes))) => String::from_utf8(bytes).ok(),
+        Err(_) => {
+            log::warn!("lyrics: could not read the DeepL key from the system keychain");
+            None
+        }
+    };
+    stored
+        .into_iter()
+        .chain(environment)
+        .find(|key| !key.trim().is_empty())
+}
+
+/// A cache hit never needs network access or a keychain prompt. Only a cache miss
+/// blocked by a lost connection returns None, so only that case waits for recovery.
 async fn lookup(
     sheet: Sheet,
     provider: LyricTranslator,
     target: String,
-    online: bool,
+    allowed: bool,
     io: Io,
     cx: &mut gpui::AsyncApp,
-) -> Result<Vec<String>> {
+) -> Result<Option<Vec<String>>> {
     let cache = storage::Cache::standard();
     let reader = cache.clone();
     let locale = target.clone();
@@ -255,17 +310,22 @@ async fn lookup(
         })
         .await;
     if let Some(cached) = cached {
-        return lines.align(&cached);
+        return lines.align(&cached).map(Some);
     }
-    if !online || lines.unique.is_empty() {
-        return Ok(Vec::new());
+    if !allowed || lines.unique.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    // The connection may have come back while the cache was being read.
+    if cx.update(|cx| Network::lost(cx)) {
+        return Ok(None);
     }
     let credential = match provider {
-        LyricTranslator::DeepL => cx
-            .update(|cx| cx.read_credentials(KEYCHAIN_URL))
-            .await?
-            .map(|(_, bytes)| String::from_utf8(bytes))
-            .transpose()?,
+        LyricTranslator::DeepL => deepl_key(
+            cx.update(|cx| cx.read_credentials(KEYCHAIN_URL)).await,
+            ["DEEPL_AUTH_KEY", "DEEPL_API_KEY"]
+                .into_iter()
+                .filter_map(|name| std::env::var(name).ok()),
+        ),
         _ => None,
     };
     let request = io.spawn(async move {
@@ -287,13 +347,39 @@ async fn lookup(
         }
     })
     .await;
-    Ok(aligned)
+    Ok(Some(aligned))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use music::LyricsLine;
+
+    #[test]
+    fn reconnect_retries_only_the_deferred_sheet_once() {
+        let mut deferred = TranslationState::WaitingForNetwork;
+        assert!(deferred.reconnected());
+        assert!(matches!(deferred, TranslationState::Idle));
+        assert!(!deferred.reconnected());
+
+        let mut cached = TranslationState::Ready(vec!["Chove".into()]);
+        assert!(!cached.reconnected());
+        assert!(matches!(cached, TranslationState::Ready(lines) if lines == ["Chove"]));
+        assert!(!TranslationState::Failed.reconnected());
+    }
+
+    #[test]
+    fn keyring_failure_falls_back_to_the_first_usable_environment_key() {
+        let environment = || [String::new(), "fallback".into()].into_iter();
+        let unavailable = Err(anyhow::anyhow!("keyring unavailable"));
+        assert_eq!(
+            deepl_key(unavailable, environment()).as_deref(),
+            Some("fallback")
+        );
+        let stored = Ok(Some(("DeepL".into(), b"stored".to_vec())));
+        assert_eq!(deepl_key(stored, environment()).as_deref(), Some("stored"));
+        assert!(deepl_key(Ok(None), std::iter::empty()).is_none());
+    }
 
     #[test]
     fn repeated_lines_and_breaks_keep_their_slots_in_both_formats() {

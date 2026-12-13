@@ -525,6 +525,8 @@ impl SettingsView {
                 .compact()
         });
         cx.observe(&deepl_key, |_, _, cx| cx.notify()).detach();
+        cx.observe(&Sonora::global(cx).lyrics.clone(), |_, _, cx| cx.notify())
+            .detach();
 
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));

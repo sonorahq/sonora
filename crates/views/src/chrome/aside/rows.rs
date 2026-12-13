@@ -18,9 +18,8 @@ pub(super) struct RowLook {
     pub(super) index: usize,
     /// The row of the sheet the line stands at, counting the melody breaks before it.
     pub(super) row: usize,
-    /// The revision of the lyrics the look was made from, so a row of a sheet put up since never
-    /// replays.
-    pub(super) take: u64,
+    /// The revisions of the source sheet and its translations. Either invalidates a cached row.
+    pub(super) take: (u64, u64),
     pub(super) active: bool,
     pub(super) growing: bool,
     pub(super) shrinking: bool,

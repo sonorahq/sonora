@@ -223,9 +223,9 @@ pub(crate) struct LyricsSheet {
     /// How far the reader scrolled a plain sheet away from where the song puts it, which it
     /// keeps while it goes on scrolling at the song's pace.
     plain_shift: Pixels,
-    /// Where a plain sheet scrolling with the song stood last frame, so a move between frames
-    /// tells the reader's scroll apart from the sheet's own.
-    plain_at: Option<Pixels>,
+    /// Last offset and scroll range. A change in height also moves the reader's
+    /// place relative to the song, even when the scrollbar held the same offset.
+    plain_at: Option<(Pixels, Pixels)>,
     pub(super) panel: PanelFrame,
     aiming: bool,
     rested: Option<Pixels>,
@@ -240,8 +240,8 @@ pub(crate) struct LyricsSheet {
     arrived: Instant,
     arrival: u64,
     departure: u64,
-    /// The width, text size and font the verses were last wrapped at.
-    wrapped_at: Option<(Pixels, Pixels, Font)>,
+    /// The width, text size, font and annotation revision used for the last layout.
+    wrapped_at: Option<(Pixels, Pixels, Font, u64)>,
     lyrics_wraps: HashMap<usize, Wrapped>,
     /// The fastest the karaoke fill may run through the shown lyrics, kept with the line count and
     /// last line start of the sheet it was worked out for.
@@ -786,6 +786,7 @@ impl LyricsSheet {
         let following =
             (self.verse_of.as_ref() != lyrics.following()).then(|| lyrics.following().cloned());
         let take = lyrics.revision();
+        let annotations = lyrics.translation_revision();
         let settings = self.settings.read(cx);
         let karaoke_effects = settings.karaoke_lyrics() && effects();
         let romanization_scripts = settings
@@ -894,11 +895,17 @@ impl LyricsSheet {
         // Both voices and wrapped phrases share the same inset from either panel edge.
         let wrap_width = (row_width - verse_pad * 2.).max(Pixels::ZERO);
         let wrap_font = window.text_style().font();
-        let rewrapped = self.wrapped_at.as_ref().is_none_or(|(width, size, font)| {
-            (*width, *size) != (wrap_width, wrap_size) || *font != wrap_font
-        });
+        // A translation changes row heights just like wrapping at a new width.
+        // Reuse the scroller's hold instead of re-anchoring the sheet.
+        let rewrapped = self
+            .wrapped_at
+            .as_ref()
+            .is_none_or(|(width, size, font, revision)| {
+                (*width, *size, *revision) != (wrap_width, wrap_size, annotations)
+                    || *font != wrap_font
+            });
         if rewrapped {
-            self.wrapped_at = Some((wrap_width, wrap_size, wrap_font));
+            self.wrapped_at = Some((wrap_width, wrap_size, wrap_font, annotations));
             self.forget_measurements();
             self.reflowed = true;
             // The hold keeps the followed line where it stood while the rows take their new
@@ -1146,7 +1153,7 @@ impl LyricsSheet {
                     let look = RowLook {
                         index,
                         row,
-                        take,
+                        take: (take, annotations),
                         active,
                         growing,
                         shrinking,
@@ -1830,7 +1837,7 @@ impl LyricsSheet {
         let reach = scroll.max_offset().y;
         if reach <= Pixels::ZERO || total.is_zero() {
             self.nudges = nudges;
-            self.plain_at = Some(Pixels::ZERO);
+            self.plain_at = Some((Pixels::ZERO, reach));
             return;
         }
         let span = total.saturating_sub(PLAIN_TAIL);
@@ -1848,13 +1855,13 @@ impl LyricsSheet {
         // A wheel glide goes on moving the sheet for a while after the last nudge.
         let moved = !self.pinned
             && (gliding
-                || self
-                    .plain_at
-                    .is_some_and(|was| f32::from(at - was).abs() > PLAIN_REST));
+                || self.plain_at.is_some_and(|(was, range)| {
+                    range != reach || f32::from(at - was).abs() > PLAIN_REST
+                }));
         if stirred || moved {
             self.pinned = false;
             self.plain_shift = at - due;
-            self.plain_at = Some(at);
+            self.plain_at = Some((at, reach));
             return;
         }
         let goal = snapped((due + self.plain_shift).clamp(Pixels::ZERO, reach), window);
@@ -1868,7 +1875,7 @@ impl LyricsSheet {
             false if gap > 0. => bar.place(-goal),
             false => {}
         });
-        self.plain_at = Some(goal);
+        self.plain_at = Some((goal, reach));
     }
 
     /// Seeks to a verse and holds the panel on `row`, since until the clock reports the new

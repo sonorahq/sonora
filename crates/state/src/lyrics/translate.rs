@@ -228,18 +228,13 @@ async fn deepl(
     Ok(translations)
 }
 
-/// Uses the stored key before checking the process environment and marks the auth header sensitive.
+/// Choose the endpoint from the key and mark the authorization header sensitive.
 fn deepl_auth(key: Option<String>) -> Result<(&'static str, HeaderValue)> {
     let key = key
-        .into_iter()
-        .chain(
-            ["DEEPL_AUTH_KEY", "DEEPL_API_KEY"]
-                .into_iter()
-                .filter_map(|name| std::env::var(name).ok()),
-        )
-        .find(|key| !key.trim().is_empty())
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
         .ok_or(DeepLError::Missing)?;
-    let key = key.trim();
     let mut auth = HeaderValue::from_str(&format!("DeepL-Auth-Key {key}"))
         .map_err(|_| DeepLError::Rejected)?;
     auth.set_sensitive(true);

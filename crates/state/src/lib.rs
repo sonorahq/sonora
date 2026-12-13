@@ -464,6 +464,10 @@ pub fn init(
         )
     });
     let lyrics = cx.new(|cx| {
+        cx.subscribe(&network, |lyrics: &mut Lyrics, _, _: &Reconnected, cx| {
+            lyrics.resume_translation(cx);
+        })
+        .detach();
         Lyrics::new(
             playback.clone(),
             queue.clone(),

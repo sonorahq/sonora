@@ -139,13 +139,14 @@ impl SettingsView {
 
     /// Edits the key in a masked field. Sonora never fills the field with the saved key.
     pub(super) fn deepl_key_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let busy = Sonora::global(cx).lyrics.read(cx).deepl_key_busy();
         let save = Button::new("deepl-key-save")
             .flex_none()
             .secondary()
             .small()
             .label(t!("common-save"))
             .name(t!("settings-deepl-key-save"))
-            .disabled(self.deepl_key.read(cx).text().trim().is_empty())
+            .disabled(busy || self.deepl_key.read(cx).text().trim().is_empty())
             .on_click(cx.listener(|this, _, _, cx| this.save_deepl_key(cx)));
         let remove = Button::new("deepl-key-remove")
             .flex_none()
@@ -153,6 +154,7 @@ impl SettingsView {
             .small()
             .label(t!("settings-deepl-key-remove"))
             .name(t!("settings-deepl-key-remove-name"))
+            .disabled(busy)
             .on_click(cx.listener(|this, _, _, cx| this.update_deepl_key(None, cx)));
         let buttons = div()
             .flex()
@@ -166,7 +168,9 @@ impl SettingsView {
             .min_w_0()
             .max_w(Picker::WIDE)
             .field(Field::new(&self.deepl_key, cx).end(buttons))
-            .on_submit(cx.listener(|this, _, _, cx| this.save_deepl_key(cx)));
+            .when(!busy, |form| {
+                form.on_submit(cx.listener(|this, _, _, cx| this.save_deepl_key(cx)))
+            });
 
         Row::new(
             t!("settings-deepl-key"),
@@ -185,12 +189,14 @@ impl SettingsView {
     }
 
     fn update_deepl_key(&self, key: Option<String>, cx: &mut Context<Self>) {
-        self.deepl_key
-            .update(cx, |input, cx| input.set_text("", cx));
-        Sonora::global(cx)
+        let accepted = Sonora::global(cx)
             .lyrics
             .clone()
             .update(cx, |lyrics, cx| lyrics.set_deepl_key(key, cx));
+        if accepted {
+            self.deepl_key
+                .update(cx, |input, cx| input.set_text("", cx));
+        }
     }
 
     pub(super) fn lyrics_sources_groups(&self) -> Vec<Group> {

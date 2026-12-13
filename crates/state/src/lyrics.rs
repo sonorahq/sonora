@@ -299,13 +299,19 @@ impl Lyrics {
         self.revision
     }
 
+    /// Only a change to the source sheet should restart following the current verse.
+    fn replace_sheet(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.reset_translation();
+    }
+
     pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.hits.len() || index == self.chosen {
             return;
         }
         self.chosen = index;
         self.picked = true;
-        self.reset_translation();
+        self.replace_sheet();
         cx.notify();
     }
 
@@ -353,7 +359,7 @@ impl Lyrics {
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
-        self.reset_translation();
+        self.replace_sheet();
 
         let query = self.query(&track, &id, cx);
         // A file's own lyrics are never cached, so an edit to its tags shows on the next play.
@@ -721,7 +727,7 @@ impl Lyrics {
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
-        self.reset_translation();
+        self.replace_sheet();
         self.state = LyricsState::Idle;
         cx.notify();
     }
@@ -1086,7 +1092,7 @@ impl Lyrics {
         self.chosen = 0;
         self.picked &= held;
         if before.as_ref() != self.current().map(|hit| &hit.lyrics) {
-            self.reset_translation();
+            self.replace_sheet();
         }
     }
 
