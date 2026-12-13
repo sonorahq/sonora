@@ -134,6 +134,8 @@ impl Tags {
         let name = tags.title.clone();
         let target = Some(Target::Song(SharedString::from(id.to_string())));
         let has_local_folder = !self.session.read(cx).local_paths().is_empty();
+        let provider = self.session.read(cx).local_provider();
+        let path = id.local().map(|path| path.to_path_buf());
         let keep_dates = self.settings.read(cx).keep_tag_dates();
         let library = self.library.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -151,14 +153,31 @@ impl Tags {
                 };
                 editor
                     .set_track_tags(&id.to_string(), tags, cover, keep_dates)
-                    .await
+                    .await?;
+                // The file is read back so the queue and the player swap in its new tags at
+                // once instead of waiting for the rescan, which never comes for a file outside
+                // the library.
+                let fresh = match path {
+                    Some(path) => {
+                        tokio::task::spawn_blocking(move || provider.track_from_path(&path))
+                            .await
+                            .ok()
+                            .flatten()
+                    }
+                    None => None,
+                };
+                Ok(fresh)
             }))
             .await;
 
             this.update(cx, |this, cx| {
                 this.saving = false;
                 match written {
-                    Ok(()) => {
+                    Ok(fresh) => {
+                        if let Some(fresh) = fresh {
+                            this.session
+                                .update(cx, |session, cx| session.note_local_track(fresh, cx));
+                        }
                         this.track = None;
                         if has_local_folder {
                             library.update(cx, |library, cx| {

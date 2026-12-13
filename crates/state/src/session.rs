@@ -347,6 +347,16 @@ impl Session {
         self.local_client.clone()
     }
 
+    /// Notes a track read fresh from its file outside a scan, so the queue and the player
+    /// swap in its tags at once.
+    pub(crate) fn note_local_track(&mut self, track: Track, cx: &mut Context<Self>) {
+        let Some(id) = track.id.clone() else {
+            return;
+        };
+        self.local_tracks.insert(id, track);
+        cx.emit(SessionEvent::LocalChanged);
+    }
+
     /// Updated metadata for an indexed file, following an exact move when its old path is gone.
     pub(crate) fn refreshed_local_track(&self, id: &TrackId) -> Option<&Track> {
         self.local_tracks.get(id).or_else(|| {
