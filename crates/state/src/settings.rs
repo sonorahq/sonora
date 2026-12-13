@@ -1192,7 +1192,11 @@ struct StateValues {
     shuffle: bool,
     repeat: Repeat,
     radio: bool,
-    provider: String,
+    /// The provider the last session signed in to, or `None` while nothing was ever chosen or
+    /// every account was signed out. It is left out of the saved value when `None`, so an older
+    /// build reads its own default instead of failing on a null.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
     tables: HashMap<String, Layout>,
     sorting: HashMap<String, Option<Sorting>>,
     filters: HashMap<String, HashMap<String, FilterValue>>,
@@ -1235,7 +1239,7 @@ impl Default for StateValues {
             shuffle: false,
             repeat: Repeat::Off,
             radio: true,
-            provider: "spotify".to_owned(),
+            provider: None,
             tables: HashMap::new(),
             sorting: HashMap::new(),
             filters: HashMap::new(),
@@ -1960,12 +1964,16 @@ impl AppSettings {
         &self.values.general.font
     }
 
-    pub fn provider(&self) -> &str {
+    /// The provider to open at launch: the one picked for startup, or else the last one signed
+    /// in to. `None` means there is nothing to open and the sign-in page comes up. Older builds
+    /// wrote an empty slug for that, which reads as `None` too.
+    pub fn provider(&self) -> Option<&str> {
         self.values
             .general
             .provider
             .as_deref()
-            .unwrap_or(&self.state.provider)
+            .or(self.state.provider.as_deref())
+            .filter(|slug| !slug.is_empty())
     }
 
     /// The provider explicitly selected for startup, or `None` to restore the last-used provider.
@@ -3045,8 +3053,10 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_provider(&mut self, provider: impl Into<String>, cx: &mut Context<Self>) {
-        let provider = provider.into();
+    /// Remembers the provider a session signed in to, or forgets it with `None` once nothing is
+    /// left to open.
+    pub fn set_provider(&mut self, provider: Option<&str>, cx: &mut Context<Self>) {
+        let provider = provider.map(str::to_owned);
         if self.state.provider == provider {
             return;
         }
@@ -4413,7 +4423,7 @@ mod tests {
         let store = StateStore::new(Database::at(path));
         let state = StateValues {
             volume: 0.2,
-            provider: "youtube".to_owned(),
+            provider: Some("youtube".to_owned()),
             sidebar_right_open: true,
             pinned: vec![held("spotify", "album")],
             ..StateValues::default()
@@ -4423,9 +4433,23 @@ mod tests {
         let loaded = store.load().expect("state loads").expect("state exists");
 
         assert_eq!(loaded.volume, 0.2);
-        assert_eq!(loaded.provider, "youtube");
+        assert_eq!(loaded.provider.as_deref(), Some("youtube"));
         assert!(loaded.sidebar_right_open);
         assert_eq!(loaded.pinned.len(), 1);
+    }
+
+    /// A first launch remembers no provider, and saving that writes no `provider` key, so an
+    /// older build that expects a string falls back to its own default instead of a decode error.
+    #[test]
+    fn runtime_state_without_a_provider_leaves_the_key_out() {
+        let fresh = StateValues::default();
+        assert_eq!(fresh.provider, None);
+
+        let encoded = serde_json::to_value(&fresh).unwrap();
+        assert!(encoded.get("provider").is_none());
+
+        let decoded: StateValues = serde_json::from_str("{}").unwrap();
+        assert_eq!(decoded.provider, None);
     }
 
     fn ids(pinned: &[Held]) -> Vec<&str> {
