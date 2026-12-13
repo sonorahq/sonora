@@ -203,7 +203,6 @@ song-yours-plays = { $count ->
    *[other] Played { $count } times
 }
 song-yours-liked = Liked on { $date }
-song-yours-offline = Plays without a connection
 song-yours-playlists = { $count ->
     [one] In your playlist
    *[other] In your playlists

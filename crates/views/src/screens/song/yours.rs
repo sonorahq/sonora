@@ -23,7 +23,7 @@ pub(crate) struct Yours {
     plays: Option<(usize, i64)>,
     /// The Unix time the listener liked the song, where their library tells it.
     liked: Option<i64>,
-    /// Whether the song is downloaded and plays with no network.
+    /// Whether the song is downloaded.
     downloaded: bool,
     /// The listener's playlists that hold the song, each as the link that opens it.
     playlists: Vec<InlineLink>,
@@ -137,11 +137,8 @@ impl RenderOnce for Yours {
             )
         });
         let downloaded = self.downloaded.then(|| {
-            fact("icons/download.svg").child(
-                lines()
-                    .child(said("song-yours-downloaded", t!("filter-downloaded")))
-                    .child(caption("song-yours-offline", t!("song-yours-offline"))),
-            )
+            fact("icons/download.svg")
+                .child(lines().child(said("song-yours-downloaded", t!("filter-downloaded"))))
         });
 
         div()

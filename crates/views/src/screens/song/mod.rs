@@ -29,8 +29,8 @@ use state::{
     SongPageChanged, Sonora, Spot, Toasts,
 };
 use ui::{
-    ActiveTheme as _, Avatar, Button, Card, InlineLink, InlineLinks, Menu, MenuItem, Picker,
-    Popovers, Popup, Room, Scrollbar, Text, clock,
+    ActiveTheme as _, Button, Card, InlineLink, InlineLinks, Menu, MenuItem, Picker, Popovers,
+    Popup, Room, Scrollbar, clock,
 };
 
 use self::chips::Chips;
@@ -69,8 +69,6 @@ const GUTTER: f32 = 2.5;
 const LIKERS: f32 = 14.;
 /// How many rows stand in for the page's lists while it loads.
 const PENDING_ROWS: usize = 5;
-/// How large the artist's face in the hero is against the small text it leads.
-const ARTIST_FACE: f32 = 1.5;
 /// How many rows a column of the songs like this one holds, fewer than a deck's usual five so
 /// the section does not outweigh the page.
 const SIMILAR_ROWS: usize = 3;
@@ -239,29 +237,12 @@ impl SongView {
         let theme = *cx.theme();
         let cover = self.cover(track, cx);
 
-        // the lead artist's face, where the page found one, ahead of the names
-        let portrait = track
-            .artist_refs
-            .first()
-            .and_then(|artist| artist.id.as_ref())
-            .and_then(|id| self.detail.read(cx).portraits().get(&id.to_string()))
-            .cloned();
-        let mut meta = HeroMetaStrip::new().item(
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .min_w_0()
-                .children(portrait.map(|portrait| {
-                    Avatar::new(Some(portrait)).size(theme.text(Text::Small) * ARTIST_FACE)
-                }))
-                .child(InlineLinks::artists(
-                    "song-artists",
-                    &track.artist_refs,
-                    track.artists.clone(),
-                    theme.muted_foreground,
-                )),
-        );
+        let mut meta = HeroMetaStrip::new().item(InlineLinks::artists(
+            "song-artists",
+            &track.artist_refs,
+            track.artists.clone(),
+            theme.muted_foreground,
+        ));
         if let Some(album) = self.album_link(track, cx) {
             meta = meta.item(album);
         }
