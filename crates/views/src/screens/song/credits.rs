@@ -157,6 +157,8 @@ impl RenderOnce for Credits {
                 .min_w_0()
                 .px(pad)
                 .pb_1()
+                .truncate()
+                .tails()
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)
                 .child(ui::ClippedText::new("roles", roles.clone()));
@@ -216,10 +218,13 @@ fn credit_row(index: usize, person: Person, roles: &SharedString, cx: &App) -> A
         None => Initials::new(name.clone(), thumb).into_any_element(),
     };
     let row = person_row(("song-credit", index), cx)
-        // A row with a page takes the link role from `Link`, and one without stays a label.
-        // The name is the credit's and its roles follow as the description.
-        .when(id.is_none(), |this| this.role(Role::Label))
-        .aria_label(name.clone())
+        // A row with a page takes the link role from `Link` and is named by its label. One
+        // without stays a label, which AccessKit names by its value. The roles follow as the
+        // description.
+        .map(|this| match id.is_some() {
+            true => this.aria_label(name.clone()),
+            false => this.role(Role::Label).aria_value(name.clone()),
+        })
         .aria_description(roles.clone())
         .child(avatar)
         .child(
