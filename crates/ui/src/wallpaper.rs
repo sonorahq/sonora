@@ -2,7 +2,7 @@ use std::io::Cursor;
 
 use gpui::{App, Global, ImageCacheError, RenderImage};
 use image::{
-    AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage,
+    AnimationDecoder, ColorType, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
     imageops,
 };
@@ -58,7 +58,10 @@ pub fn wallpaper(bytes: &[u8], room: (u32, u32)) -> Result<RenderImage, ImageCac
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
-            decoder.set_limits(Limits::default())?;
+            // The WebP decoder ignores `set_limits`, so its canvas is checked against the
+            // allocation limit here, before anything is decoded.
+            let (width, height) = decoder.dimensions();
+            Limits::default().reserve_buffer(width, height, ColorType::Rgba8)?;
             match decoder.has_animation() {
                 true => {
                     let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
@@ -245,6 +248,19 @@ mod tests {
     }
 
     #[test]
+    fn webp_with_a_huge_canvas_is_refused_before_allocating_it() {
+        // An animated WebP whose canvas is 65535x65535 and whose one frame holds nothing.
+        let mut webp = b"RIFF\x44\0\0\0WEBPVP8X\x0a\0\0\0\x02\0\0\0".to_vec();
+        webp.extend_from_slice(&[0xfe, 0xff, 0x00, 0xfe, 0xff, 0x00]);
+        webp.extend_from_slice(b"ANIM\x06\0\0\0\0\0\0\0\0\0");
+        webp.extend_from_slice(b"ANMF\x18\0\0\0");
+        webp.extend_from_slice(&[0; 16]);
+        webp.extend_from_slice(b"VP8L\0\0\0\0");
+        let error = wallpaper(&webp, (1, 1)).err().unwrap().to_string();
+        assert!(error.to_lowercase().contains("limit"), "{error}");
+    }
+
+    #[test]
     fn transparent_pixels_do_not_darken_the_visible_ones_when_scaled() {
         let mut picture = RgbaImage::new(4, 2);
         for (x, _, pixel) in picture.enumerate_pixels_mut() {
@@ -259,7 +275,7 @@ mod tests {
             .unwrap();
 
         let image = wallpaper(&png, (2, 1)).unwrap();
-        for pixel in image.as_bytes(0).unwrap().chunks_exact(4) {
+        for pixel in image.as_bytes(0).unwrap().as_chunks::<4>().0 {
             assert_eq!(
                 pixel[..3],
                 [pixel[3]; 3],
