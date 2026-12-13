@@ -420,15 +420,18 @@ fn spot(
         }
     };
     point(
-        inside(x, size.width, viewport.width, margin).round(),
-        inside(y, size.height, viewport.height, margin).round(),
+        inside(x, size.width, viewport.width, margin),
+        inside(y, size.height, viewport.height, margin),
     )
 }
 
-/// Moves a span starting at `start` so it stays `margin` inside `0..limit`, keeping the start
-/// edge visible when the span is too long to fit.
+/// Moves a span starting at `start` to a whole pixel that keeps it `margin` inside `0..limit`,
+/// keeping the start edge visible when the span is too long to fit.
 fn inside(start: Pixels, len: Pixels, limit: Pixels, margin: Pixels) -> Pixels {
-    start.min(limit - margin - len).max(margin)
+    start
+        .round()
+        .min((limit - margin - len).floor())
+        .max(margin.ceil())
 }
 
 /// Notifies the tooltip `view` on every pointer move so a following tooltip renders at the new
@@ -455,10 +458,10 @@ mod tests {
     /// stays there, without dipping into the margin first.
     #[test]
     fn follow_stops_at_the_margin() {
-        let size = Size::new(px(120.), px(30.));
+        let size = Size::new(px(120.), px(30.5));
         let viewport = Size::new(px(800.), px(600.));
         let margin = px(18.);
-        let floor = viewport.height - margin - size.height;
+        let floor = (viewport.height - margin - size.height).floor();
         let mut last = px(0.);
         for y in 500..600 {
             let pointer = Bounds::new(point(px(400.), px(y as f32)), Size::default());
