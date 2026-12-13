@@ -73,6 +73,7 @@ keybind-refresh = Actualizar
 keybind-toggle-fullscreen = Sonando ahora
 keybind-toggle-queue = Mostrar la cola
 keybind-toggle-lyrics = Mostrar la letra
+keybind-toggle-sidebar = Mostrar u ocultar la barra lateral
 keybind-toggle-window-fullscreen = Ventana en pantalla completa
 keybind-increase-font-size = Texto más grande
 keybind-decrease-font-size = Texto más pequeño

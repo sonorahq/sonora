@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{Action, App, Global, Window};
 
-use crate::{ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleWindowFullscreen};
+use crate::{
+    ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleSidebar,
+    ToggleWindowFullscreen,
+};
 
 /// How long after a toggle acts every further press of the same toggle is ignored.
 const QUIET: Duration = Duration::from_millis(300);
@@ -37,13 +40,14 @@ impl Presses {
 
 /// Throttles the toggle shortcuts for everything under an element, which is the window's root.
 pub trait Throttle: InteractiveElement + Sized {
-    /// Drops a press of fullscreen, lyrics, queue, powerbar or window fullscreen that comes within
-    /// [`QUIET`] of the last one that acted, from a key or from a button. It listens in
-    /// the capture phase, so it sees each press before any view that handles it.
+    /// Drops a press of fullscreen, lyrics, queue, sidebar, powerbar or window fullscreen that comes
+    /// within [`QUIET`] of the last one that acted, from a key or from a button. It listens in the
+    /// capture phase, so it sees each press before any view that handles it.
     fn throttle_toggles(self) -> Self {
         self.capture_action(gate::<ToggleFullscreen>)
             .capture_action(gate::<ToggleLyrics>)
             .capture_action(gate::<ToggleQueue>)
+            .capture_action(gate::<ToggleSidebar>)
             .capture_action(gate::<TogglePowerbar>)
             .capture_action(gate::<ToggleWindowFullscreen>)
     }

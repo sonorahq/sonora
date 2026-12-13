@@ -73,6 +73,7 @@ keybind-refresh = 새로고침
 keybind-toggle-fullscreen = 전체 화면 플레이어
 keybind-toggle-queue = 재생 목록 표시
 keybind-toggle-lyrics = 가사 표시
+keybind-toggle-sidebar = 사이드바 표시/숨기기
 keybind-toggle-window-fullscreen = 전체 화면 창
 keybind-increase-font-size = 글자 크게
 keybind-decrease-font-size = 글자 작게

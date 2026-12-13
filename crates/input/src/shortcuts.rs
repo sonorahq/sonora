@@ -12,8 +12,8 @@ use crate::{
     OpenArtists, OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch,
     OpenSettings, OpenSongs, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT, SeekBack,
     SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, TogglePlayback,
-    TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleWindowFullscreen, VolumeDown, VolumeUp,
-    WORKSPACE_CONTEXT,
+    TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleSidebar, ToggleWindowFullscreen, VolumeDown,
+    VolumeUp, WORKSPACE_CONTEXT,
 };
 
 /// The modifiers that make a keystroke a command rather than typing. A key pressed without any
@@ -102,12 +102,19 @@ impl Shortcut {
         keys
     }
 
-    /// The keys the shortcut answers to now, the user's own when they chose any.
+    /// The keys the shortcut answers to now: the user's own when they chose any, otherwise its
+    /// defaults less any the user gave to another shortcut, so a shortcut added later never
+    /// takes their key. Settings shows these, so it never lists a key that does something else.
     pub fn keys(&self, overrides: &BTreeMap<String, Vec<String>>) -> Vec<String> {
-        match overrides.get(self.id) {
-            Some(keys) => keys.clone(),
-            None => self.defaults().into_iter().map(str::to_owned).collect(),
+        if let Some(keys) = overrides.get(self.id) {
+            return keys.clone();
         }
+        let claimed = |key: &str| overrides.values().flatten().any(|own| same(own, key));
+        self.defaults()
+            .into_iter()
+            .filter(|key| !claimed(key))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Whether the user changed the shortcut's keys from its defaults.
@@ -365,6 +372,15 @@ const SHORTCUTS: &[Shortcut] = &[
         mac: &[],
     },
     Shortcut {
+        id: "toggle-sidebar",
+        key: "keybind-toggle-sidebar",
+        section: Section::View,
+        scope: Scope::Anywhere,
+        bind: bind::<ToggleSidebar>,
+        defaults: &["cmd-b", "ctrl-b"],
+        mac: &[],
+    },
+    Shortcut {
         id: "toggle-window-fullscreen",
         key: "keybind-toggle-window-fullscreen",
         section: Section::View,
@@ -414,23 +430,23 @@ pub fn shortcut(id: &str) -> Option<&'static Shortcut> {
 
 /// The keystroke to show for the shortcut `id`: the first of the user's keys, or the default
 /// this platform's users know best, which on macOS is the one with ⌘ and elsewhere the one
-/// without the Super key. `None` when the shortcut has no key.
+/// without the Super key, leaving out any the user gave to another shortcut. `None` when the
+/// shortcut has no key.
 pub fn shown(id: &str, overrides: &BTreeMap<String, Vec<String>>) -> Option<String> {
     let shortcut = shortcut(id)?;
-    if let Some(keys) = overrides.get(id) {
-        return keys.first().cloned();
+    let keys = shortcut.keys(overrides);
+    if shortcut.changed(overrides) {
+        return keys.into_iter().next();
     }
-    let defaults = shortcut.defaults();
     let mac = cfg!(target_os = "macos");
-    defaults
-        .iter()
+    keys.iter()
         .find(|key| key.split('-').any(|part| part == "cmd") == mac)
-        .or_else(|| defaults.first())
-        .map(|key| (*key).to_owned())
+        .or_else(|| keys.first())
+        .cloned()
 }
 
-/// The bindings of every shortcut, each to the user's keys or to its defaults. A saved key that
-/// does not parse, from a hand edit of `settings.toml`, is skipped.
+/// The bindings of every shortcut, each to the keys it is bound to now. A saved key that does
+/// not parse, from a hand edit of `settings.toml`, is skipped.
 pub(crate) fn bindings(overrides: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyBinding> {
     shortcuts()
         .flat_map(|shortcut| {
@@ -478,16 +494,18 @@ pub fn reset(overrides: &mut BTreeMap<String, Vec<String>>, id: &str) -> Vec<&'s
 }
 
 /// Takes every one of `keystrokes` from each shortcut but `id` that answers to it, and returns
-/// those shortcuts.
+/// those shortcuts. Each shortcut's keys are read as they were before the call, so a key taken
+/// from one shortcut never shows up among the defaults of a later one.
 fn take(
     overrides: &mut BTreeMap<String, Vec<String>>,
     id: &str,
     keystrokes: &[&str],
 ) -> Vec<&'static Shortcut> {
     let wanted = |key: &String| keystrokes.iter().any(|keystroke| same(key, keystroke));
+    let before = overrides.clone();
     let mut taken = Vec::new();
     for other in shortcuts().filter(|other| other.id != id) {
-        let keys = other.keys(overrides);
+        let keys = other.keys(&before);
         if keys.iter().any(wanted) {
             let left = keys.into_iter().filter(|key| !wanted(key)).collect();
             overrides.insert(other.id.to_owned(), left);
@@ -637,6 +655,47 @@ mod tests {
                 Some(Section::Playback)
             );
         }
+    }
+
+    #[gpui::test]
+    fn the_sidebar_toggles_while_a_text_field_has_focus(cx: &mut TestAppContext) {
+        let binding = cx.update(|cx| binding_of::<ToggleSidebar>(cx));
+        assert!(binding.predicate().is_none());
+    }
+
+    #[gpui::test]
+    fn a_new_default_leaves_a_key_the_user_gave_another_shortcut(cx: &mut TestAppContext) {
+        let overrides = BTreeMap::from([(
+            "toggle-powerbar".to_owned(),
+            vec!["cmd-b".to_owned(), "ctrl-b".to_owned()],
+        )]);
+        let sidebar = cx.update(|cx| {
+            crate::bindings(&overrides, cx)
+                .into_iter()
+                .filter(|binding| binding.action().as_any().is::<ToggleSidebar>())
+                .count()
+        });
+        assert_eq!(sidebar, 0);
+    }
+
+    #[test]
+    fn settings_shows_no_key_the_user_gave_another_shortcut() {
+        let overrides = BTreeMap::from([(
+            "toggle-powerbar".to_owned(),
+            vec!["cmd-b".to_owned(), "ctrl-b".to_owned()],
+        )]);
+        assert_eq!(crate::shown("toggle-sidebar", &overrides), None);
+        assert!(crate::shown("toggle-sidebar", &BTreeMap::new()).is_some());
+    }
+
+    #[test]
+    fn taking_a_default_never_hands_over_a_key_the_user_gave_another_shortcut() {
+        let mut overrides =
+            BTreeMap::from([("toggle-powerbar".to_owned(), vec!["ctrl-b".to_owned()])]);
+        crate::assign(&mut overrides, "refresh", "cmd-b");
+        let sidebar = overrides.get("toggle-sidebar").cloned().unwrap_or_default();
+        assert!(!sidebar.iter().any(|key| key == "ctrl-b"));
+        assert_eq!(crate::shown("toggle-sidebar", &overrides), None);
     }
 
     #[gpui::test]
