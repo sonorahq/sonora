@@ -1,6 +1,7 @@
 members-title = Participantes
 members-empty = Inicia una Sesión o únete a una para ver quién escucha contigo
 members-picked = Añadió a la cola la canción que suena ahora
+members-listens-on = { $name }, escuchando en { $service }
 
 # login
 login-restoring = Comprobando tu sesión guardada…
@@ -9,6 +10,7 @@ login-browser-confirmed = Inicio de sesión completado. Ya puedes volver a Sonor
 login-signed-in = Sesión iniciada como { $name }
 login-failed-title = No se pudo iniciar sesión
 login-window-title = Iniciar sesión en { $provider }
+challenge-window-title = Demuéstrale a { $provider } que no eres un robot
 login-problem-region = Spotify no abre una sesión desde el país en el que estás. Inicia sesión desde tu país de origen o cambia el país en tu cuenta de Spotify.
 login-problem-credentials = Tu sesión guardada de este servicio ya no es válida. Inicia sesión de nuevo para continuar.
 login-problem-password = El servidor no aceptó ese nombre de usuario y contraseña. Revísalos e inténtalo de nuevo.
@@ -45,6 +47,7 @@ login-usage-consent = Ayúdanos a estimar cuánta gente usa Sonora.
 login-device-code = Introduce este código en { $url }
 login-server-title = Conéctate a tu servidor Subsonic
 login-server-detail = Navidrome, Gonic o cualquier servidor OpenSubsonic.
+login-subsonic-hint = Para Navidrome, Gonic y cualquier otro servidor OpenSubsonic.
 login-server-hint = https://music.example.com
 login-jellyfin-title = Conectar con Jellyfin
 login-jellyfin-detail = Inicia sesión con tu cuenta de Jellyfin.
@@ -68,6 +71,8 @@ login-welcome-detail = Puedes añadir más servicios más tarde en Ajustes.
 login-or = o
 login-offline-title = Sin conexión
 login-offline-use = Continuar sin conexión
+folder-empty = Esta carpeta está vacía
+folder-missing = Esta carpeta ya no está en tu biblioteca
 
 # album and playlist pages
 
@@ -123,10 +128,15 @@ release-countdown-seconds = { $count ->
 artist-filter-all = Todo
 artist-filter-singles = Sencillos
 artist-filter-eps = EP
+artist-playlists = Listas
 artist-appears-on = Aparece en
 album-also-like = También te puede gustar
+album-more-by = Más de { $artist }
+album-similar-artists = Artistas similares
 album-label = ℗ { $label }
 album-disc = Disco { $number }
+album-disc-work = Disco { $number } · { $work }
+album-other-tracks = Otras pistas
 
 # user profile page
 user-eyebrow = Perfil
@@ -165,11 +175,13 @@ search-open-link = Abrir el enlace en Sonora
 search-recent = Búsquedas recientes
 search-forget = Quitar del historial
 genre-empty = Todavía no hay nada que mostrar aquí
+genre-featured = Destacados
 search-best-match = Mejor coincidencia
 search-no-matches = Sin coincidencias
 search-results = Resultados
 search-artists = Artistas
 search-albums-playlists = Álbumes y listas
+search-songs-stations = Canciones y estaciones de radio
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -180,7 +192,9 @@ search-saved =
 # song page
 song-eyebrow = Canción
 song-view-album = Ver álbum
+song-show-in-folder = Mostrar en la carpeta
 song-album-artist = Artista del álbum
+song-description = Descripción
 song-position = Posición
 song-label = Sello
 song-credits = Créditos
@@ -264,7 +278,37 @@ releases-no-artists = Sigue a artistas para ver aquí sus nuevos lanzamientos.
 releases-filtered = No hay lanzamientos de estos tipos.
 releases-not-loaded = No se pudieron cargar los nuevos lanzamientos.
 releases-load-more = Cargar más
+releases-this-week = Esta semana
+releases-last-week = La semana pasada
+releases-month = { $month ->
+    [1] enero
+    [2] febrero
+    [3] marzo
+    [4] abril
+    [5] mayo
+    [6] junio
+    [7] julio
+    [8] agosto
+    [9] septiembre
+    [10] octubre
+    [11] noviembre
+   *[12] diciembre
+}
+releases-month-year = { releases-month } de { $year }
 releases-unsupported = Este servicio aún no admite los nuevos lanzamientos.
 releases-guest = Nuevos lanzamientos no está disponible en modo invitado. Como no has iniciado sesión, Sonora no puede saber qué artistas sigues.
 releases-offline = Vuelve a conectarte para terminar de cargar los lanzamientos.
 releases-incomplete = No se pudieron cargar los lanzamientos de algunos artistas.
+song-fans = Fans
+song-fans-boards = Tabla de fans
+song-fans-top = Más escuchas
+song-fans-first = Primeros
+song-fans-top-caption = Quienes más la han escuchado
+song-fans-first-caption = Quienes más la escucharon en { $days ->
+    [one] su primer día
+   *[other] sus primeros { $days } días
+}
+song-fan-plays = { $count ->
+    [one] { $shown } reproducción
+   *[other] { $shown } reproducciones
+}

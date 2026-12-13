@@ -181,6 +181,7 @@ search-saved =
 # song page
 song-eyebrow = 곡
 song-view-album = 앨범 보기
+song-show-in-folder = 폴더에서 보기
 song-album-artist = 앨범 아티스트
 song-description = 설명
 song-position = 트랙 위치

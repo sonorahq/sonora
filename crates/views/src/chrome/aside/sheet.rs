@@ -10,7 +10,7 @@ use gpui::prelude::*;
 
 use gpui::accesskit::Role;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, Entity, FontWeight,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, Entity, Font, FontWeight,
     MouseUpEvent, Pixels, Render, ScrollHandle, SharedString, Size, SpringState, Stateful,
     StyleRefinement, Task, Window, canvas, div, ease_in_out, px,
 };
@@ -240,8 +240,8 @@ pub(crate) struct LyricsSheet {
     arrived: Instant,
     arrival: u64,
     departure: u64,
-    /// The width and text size the verses were last wrapped at.
-    wrapped_at: Option<(Pixels, Pixels)>,
+    /// The width, text size and font the verses were last wrapped at.
+    wrapped_at: Option<(Pixels, Pixels, Font)>,
     lyrics_wraps: HashMap<usize, Wrapped>,
     /// The fastest the karaoke fill may run through the shown lyrics, kept with the line count and
     /// last line start of the sheet it was worked out for.
@@ -889,9 +889,12 @@ impl LyricsSheet {
         let row_width = scroll.bounds().size.width - sheet_padding * 2.;
         // Both voices and wrapped phrases share the same inset from either panel edge.
         let wrap_width = (row_width - verse_pad * 2.).max(Pixels::ZERO);
-        let rewrapped = self.wrapped_at != Some((wrap_width, wrap_size));
+        let wrap_font = window.text_style().font();
+        let rewrapped = self.wrapped_at.as_ref().is_none_or(|(width, size, font)| {
+            (*width, *size) != (wrap_width, wrap_size) || *font != wrap_font
+        });
         if rewrapped {
-            self.wrapped_at = Some((wrap_width, wrap_size));
+            self.wrapped_at = Some((wrap_width, wrap_size, wrap_font));
             self.forget_measurements();
             self.reflowed = true;
             // The hold keeps the followed line where it stood while the rows take their new

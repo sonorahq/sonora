@@ -241,6 +241,11 @@ impl SidebarLeft {
     }
 
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
+        // Arranging panels holds a full sidebar open, so a toggle there would only flip the saved
+        // state and hide it once the user is done.
+        if self.arranging && !self.cramped {
+            return;
+        }
         self.slides += 1;
         match self.cramped {
             true => self.forced = Some(!self.is_open()),

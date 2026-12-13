@@ -22,7 +22,7 @@ use crate::chrome::panels;
 use crate::shared::cells;
 use crate::shared::marks::ProviderMark;
 use i18n::t;
-use input::Refresh;
+use input::{Refresh, ToggleSidebar};
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
 use state::{AppSettings, Item, ProviderInfo, Session, Shelf, Slot, Sonora, Source};
 
@@ -86,7 +86,6 @@ impl Default for TitleBarOptions {
 }
 
 pub(crate) enum TitleBarEvent {
-    ToggleSidebar,
     ToggleSidebarRight,
 }
 
@@ -251,7 +250,7 @@ impl TitleBar {
         items.push(
             MenuItem::new("toolbar-sidebar", t!("toolbar-sidebar"))
                 .checked(self.options.sidebar_open)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(TitleBarEvent::ToggleSidebar))),
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
         );
         if let Some(open) = self
             .options
@@ -468,7 +467,7 @@ impl TitleBar {
             .bg(theme.border)
     }
 
-    fn toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn toggle(&self) -> impl IntoElement {
         let icon = match self.options.sidebar_open {
             true => "icons/panel-left-close.svg",
             false => "icons/panel-left-open.svg",
@@ -488,7 +487,7 @@ impl TitleBar {
                     .icon(icon)
                     .tooltip("nav-sidebar")
                     .aria_expanded(self.options.sidebar_open)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TitleBarEvent::ToggleSidebar))),
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
             )
     }
 }
@@ -609,7 +608,7 @@ impl Render for TitleBar {
                     .when(leading, |this| {
                         this.child(window_controls(true, traffic_light))
                     })
-                    .when(navigation, |this| this.child(self.toggle(cx))),
+                    .when(navigation, |this| this.child(self.toggle())),
             )
             .child(
                 div()
