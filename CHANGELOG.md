@@ -9,47 +9,73 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Settings → Appearance has a Background image. Pick a picture or an animated GIF and it shows behind the whole app, and Opacity sets how much of it shows.
+- Show or hide the sidebar with Cmd+B, or Ctrl+B on Linux and Windows.
 - Jump to Home, Recents, your library pages and Radio with keyboard shortcuts.
 - Album and playlist pages show their blurred cover behind the header.
 - Use Sonora in Traditional Chinese, picked automatically on matching systems.
 - Songs, Liked Songs, History, Radio and Releases show the accent colour behind the header.
 - Keep a file's date when editing its tags, so it holds its place.
 - Remove songs you already played from the queue history.
+- A song's page tells your plays, like date, playlists and download of it.
+- Song pages show the first comments, and seed a radio from the header.
+- SoundCloud song pages draw the waveform, and comments pop up along it.
+- Times and links in a SoundCloud song's description can be pressed.
+- YouTube Music song pages name the album and every artist.
 - Sign in to SoundCloud to play your likes, playlists, albums and followed artists.
 - SoundCloud artist pages list their singles and playlists, loading more as you scroll.
 - A SoundCloud song's album name opens the album it came out on.
+- Show a local song's file in its folder from the song page.
 - SoundCloud song pages show its top fans and which people you follow liked it.
 - Read SoundCloud and YouTube Music song comments in the Comments panel.
 - Like, reply to, write and delete comments on SoundCloud songs.
 - Comments left at a moment of a song pop up as it plays.
+- Long comments fold to four lines until you choose Read more.
 - Repost a SoundCloud song from its menu or its page.
 - View account in the account menu opens your Spotify or SoundCloud profile.
 - Find word-synced lyrics from Unison, the community lyrics database.
 - History keeps the songs you played on SoundCloud elsewhere.
 - The player's song title opens a SoundCloud song's own page.
 - A song's page has buttons to like it and open its comments.
+- Filter albums and playlists to your favorites only.
+- Sonora updates Soloist to the build Spotify publishes when it starts.
+- Select several songs in the queue, with Ctrl and Shift, and move them together.
+- Drag several songs at once to a new place in a playlist or the queue.
 
 ### Changed
 
 - Scrolling, lyrics and the fullscreen player use much less CPU.
+- The tag editor and other forms are more compact.
 - Settings previews show the song playing, or the last one you played.
 - Compact sidebar covers open their page, and album and playlist menus offer Play.
 - Library playlists open instantly and update in the background.
 - Albums, artists and playlists open instantly when the pointer rested on their link first.
 - Settings live in a commented `settings.toml` holding only what you changed.
 - Equalizer profiles are saved as one file each in the `equalizer` folder.
+- Undoing a song's removal from a playlist puts it back in its place.
 - The Nix `programs.sonora.settings` option takes `settings.toml` tables and warns about old key names.
 - `theme_overrides` is gone from settings; put colours in a theme file instead.
 - Local releases sort by their full tagged date, not only the year.
 - Search suggestions show songs, artists and albums as each one arrives.
 - A song's page leaves out genres, tempo and other details its service lacks.
+- Song pages are redesigned around the song's album, credits and similar songs.
 - Liked songs start at once from their pin once the library has loaded.
+- Local and Deezer artists no longer show an empty About the artist card.
 
 ### Fixed
 
+- Apple Music shows every album in your library and favorites, including ones Apple lists with only a name.
+- On Linux, Sonora names its audio stream, so volume mixers list it as Sonora and remember its volume, and Discord screen share can find it.
+- Scrolling on macOS no longer falls a frame behind the trackpad or stalls while the window keeps redrawing.
+- Playing something new through Soloist no longer brings back songs left in your Spotify queue from before.
+- Album grids no longer jitter while a sidebar opens or closes.
+- Navidrome playlists show under Add to playlist whatever capitals your username uses.
+- Covers no longer show a light line along their edges while they move or resize.
+- Dragging several selected songs onto a playlist or the queue takes all of them.
 - Sidebars open and close at the chosen animation speed.
 - The window has rounded corners on GNOME, which draws no frame of its own.
 - Letters like "fi" and "fl" no longer overlap on the sung lyrics line.
+- A name written with reversed text no longer flips the line it is in.
 - Search suggestions no longer offer artists whose page opens nothing.
 - Local playlist counts stay in sync when adding tracks again.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
@@ -61,6 +87,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Remove songs from the queue one after another without moving the mouse.
 - Leaving Customize panels no longer flashes a remove badge under the pointer.
 - Lyrics no longer jump a pixel as a new line settles into place.
+- Comment, like and play counts write their fraction the way your language does, as in 2,7K in German.
+- With Soloist, Spotify Connect shows recently played tracks from Sonora, and jumping within the queue keeps the current playlist and queue intact.
 
 ## [0.53.0] - 2026-12-08
 

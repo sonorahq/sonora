@@ -295,7 +295,7 @@ impl Render for Workspace {
             .update(cx, |sidebar, cx| sidebar.linger(left > Pixels::ZERO, cx));
         self.sidebar_right
             .update(cx, |sidebar, cx| sidebar.linger(right > Pixels::ZERO, cx));
-        Chrome::publish(left, right, reserved, cx);
+        Chrome::publish((left, left_target), (right, right_target), reserved, cx);
         let covered = self.sidebar_right.read(cx).covers_content(window);
         let overlay = self.sidebar.read(cx).overlays();
         let bar_height = PlayerBar::height(window, cx);

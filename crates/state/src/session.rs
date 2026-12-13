@@ -1405,7 +1405,7 @@ impl Session {
         self.settings.update(cx, |settings, cx| {
             settings.set_provider(slug, cx);
         });
-        self.catalog = Some(self.streaming_catalog(session.api.clone()));
+        self.catalog = Some(self.streaming_catalog(session.api.clone(), &session.features));
         self.client = Some(session.api);
         self.playback = Some(session.playback);
         self.shape = session.shape;
@@ -1509,8 +1509,8 @@ impl Session {
     }
 
     /// The catalog of the active streaming provider, which keeps every playlist it reads whole.
-    fn streaming_catalog(&self, api: Arc<dyn MusicApi>) -> Arc<CatalogSource> {
-        let catalog = CatalogSource::new(api);
+    fn streaming_catalog(&self, api: Arc<dyn MusicApi>, features: &Features) -> Arc<CatalogSource> {
+        let catalog = CatalogSource::new(api, features);
         Arc::new(match self.provider_slug() {
             Some(slug) => catalog.keeping_playlists(slug),
             None => catalog,
@@ -1519,7 +1519,7 @@ impl Session {
 
     fn reconnected(&mut self, session: ProviderSession, cx: &mut Context<Self>) {
         self.attempt = 0;
-        self.catalog = Some(self.streaming_catalog(session.api.clone()));
+        self.catalog = Some(self.streaming_catalog(session.api.clone(), &session.features));
         self.client = Some(session.api);
         self.playback = Some(session.playback);
         self.shape = session.shape;
@@ -1815,7 +1815,10 @@ impl Session {
     }
 
     fn local_signed_in(&mut self, session: ProviderSession, cx: &mut Context<Self>) {
-        self.local_catalog = Some(Arc::new(CatalogSource::new(session.api.clone())));
+        self.local_catalog = Some(Arc::new(CatalogSource::new(
+            session.api.clone(),
+            &session.features,
+        )));
         self.local_client = Some(session.api);
         if self.local_playback.is_none() {
             self.local_playback = Some(session.playback);

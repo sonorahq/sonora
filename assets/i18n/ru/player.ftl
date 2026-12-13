@@ -115,6 +115,7 @@ comments-replies = { $count ->
 }
 comments-replies-hide = Скрыть ответы
 comments-replies-more = Ещё ответы
+comments-read-more = Читать дальше
 comments-loading-replies = Загружаем ответы…
 comments-like = Нравится
 comments-unlike = Убрать лайк

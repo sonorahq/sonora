@@ -10,10 +10,10 @@ use music::cover::{self, CoverLimits};
 use music::features::{FileDeletion, PlaylistCovers, PlaylistFiles, PlaylistOrder, TagEditing};
 use music::order;
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Genre, GenreDetail,
-    GenreItem, GenreSection, HomeFeed, ImportedPlaylist, ItemId, LOCAL_GENRE_PREFIX, MediaKind,
-    MusicApi, Playlist, PlaylistDetail, SavedArtist, ScanReport, Track, TrackId, TrackTags,
-    UserProfile, distinct_covers,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverOrigin, Genre,
+    GenreDetail, GenreItem, GenreSection, HomeFeed, ImportedPlaylist, ItemId, LOCAL_GENRE_PREFIX,
+    MediaKind, MusicApi, Playlist, PlaylistDetail, SavedArtist, ScanReport, Track, TrackId,
+    TrackTags, UserProfile, distinct_covers,
 };
 use storage::Database;
 use tokio::sync::watch;
@@ -398,10 +398,19 @@ impl LocalClient {
     }
 }
 
+/// A stored playlist as the app shows it. Its cover is the picture the listener gave it, or
+/// else the cover of its first song that has one.
 fn playlist_from(stored: Stored, tracks: &[impl Borrow<Track>]) -> Playlist {
-    let own = stored
-        .cover
-        .map(|path| format!("file://{}", path.display()));
+    let fallback = tracks
+        .iter()
+        .find_map(|track| track.borrow().cover.as_deref().map(str::to_owned));
+    let (cover, cover_origin) = match stored.cover {
+        Some(path) => (
+            Some(format!("file://{}", path.display())),
+            CoverOrigin::Own { fallback },
+        ),
+        None => (fallback, CoverOrigin::Provider),
+    };
     Playlist {
         revision: None,
         id: ItemId::local(stored.id),
@@ -412,11 +421,8 @@ fn playlist_from(stored: Stored, tracks: &[impl Borrow<Track>]) -> Playlist {
         collaborative: false,
         blend: false,
         public: false,
-        cover: own.or_else(|| {
-            tracks
-                .iter()
-                .find_map(|track| track.borrow().cover.as_deref().map(str::to_owned))
-        }),
+        cover,
+        cover_origin,
         track_count: tracks.len() as u32,
         modified_at: Some(stored.modified_at / 1_000),
         read_only: false,
@@ -1292,6 +1298,35 @@ mod tests {
             disc_number: 1,
             ..Track::default()
         }
+    }
+
+    /// The editor offers to take a cover off only when it is the listener's own, and shows the
+    /// first song's cover as what the playlist goes back to.
+    #[test]
+    fn playlist_cover_is_own_only_with_a_stored_picture() {
+        let bare = test_track("/music/a.mp3", "A", "X", "Album");
+        let mut covered = test_track("/music/b.mp3", "B", "X", "Album");
+        covered.cover = Some("file:///art/b.jpg".into());
+        let tracks = [bare, covered];
+        let stored = |cover: Option<&str>| Stored {
+            id: "lab".to_owned(),
+            name: "Lab".to_owned(),
+            modified_at: 0,
+            cover: cover.map(PathBuf::from),
+        };
+
+        let plain = playlist_from(stored(None), &tracks);
+        assert_eq!(plain.cover.as_deref(), Some("file:///art/b.jpg"));
+        assert_eq!(plain.cover_origin, CoverOrigin::Provider);
+
+        let own = playlist_from(stored(Some("/covers/lab.jpg")), &tracks);
+        assert_eq!(own.cover.as_deref(), Some("file:///covers/lab.jpg"));
+        assert_eq!(
+            own.cover_origin,
+            CoverOrigin::Own {
+                fallback: Some("file:///art/b.jpg".to_owned())
+            }
+        );
     }
 
     #[tokio::test]

@@ -36,7 +36,8 @@ use tokio::time::Instant;
 
 use music::connect::{
     Collection, Command, Connect, Device, DeviceKind, Elsewhere, Event, Mode, Naming, QueuedTrack,
-    Repeat, Request as Input, Roster, Snapshot, Start,
+    RECENT_QUEUE_LIMIT as PREVIOUS, Repeat, Request as Input, Roster, Snapshot, Start,
+    UPCOMING_QUEUE_LIMIT as UPCOMING,
 };
 
 const DEVICE_NAME: &str = "Sonora";
@@ -61,8 +62,6 @@ const PLAYLIST_PREFIX: &str = "spotify:playlist:";
 /// an empty context uri, which older builds and the official apps take.
 const SOLOIST_LIST: &str = "spotify:internal:queue";
 const DERIVED_UID: usize = 20;
-const CARRIED: usize = 80;
-const PREVIOUS: usize = 10;
 
 // Give playback time to apply a remote command before publishing its resulting state.
 const ACK_DELAY: Duration = Duration::from_millis(600);
@@ -914,7 +913,7 @@ impl Worker {
                 .api()
                 .connect_device(self.session.device_id(), device, &connection);
         let result = if forward {
-            device.skip_to(target).await
+            device.skip_to(target, true).await
         } else if target.is_queued() {
             return;
         } else {
@@ -1016,7 +1015,7 @@ impl Worker {
                             .filter(|index| index.page == 0)
                             .map(|index| index.track as usize),
                         previous: listed(&state.prev_tracks, state.prev_tracks.len()),
-                        upcoming: listed(&state.next_tracks, CARRIED),
+                        upcoming: listed(&state.next_tracks, UPCOMING),
                     }),
                 }
             });
@@ -1378,34 +1377,45 @@ async fn move_playback(session: &Session, from: &str, to: &str) -> anyhow::Resul
         .map_err(sign_in_error)
 }
 
-/// Starts `start` on `device` through Spotify Connect and says whether Spotify took it, as Soloist
-/// is started inside an album or playlist.
-pub(crate) async fn start_on(session: &Session, device: &str, start: &Start) -> anyhow::Result<()> {
-    let connection = session.connection_id();
-    let remote = session
-        .api()
-        .connect_device(session.device_id(), device, &connection);
-    play_from(&remote, start, session.username(), SOLOIST_LIST)
-        .await
-        .map_err(sign_in_error)
-}
-
-/// Replaces what the account's device `device` played before and plays next, as
-/// [`ConnectDevice::set_queue`] does.
-pub(crate) async fn requeue_on(
+/// Sends a queue or playback command to the paired Soloist device.
+pub(crate) async fn write_soloist(
     session: &Session,
     device: &str,
-    previous: &[(String, Option<String>, bool)],
-    next: &[(String, Option<String>, bool)],
+    write: soloist::Write,
 ) -> anyhow::Result<()> {
     let connection = session.connection_id();
     let remote = session
         .api()
         .connect_device(session.device_id(), device, &connection);
-    remote
-        .set_queue(previous, next)
-        .await
-        .map_err(sign_in_error)
+    match write {
+        soloist::Write::Start(start) => {
+            play_from(&remote, &start, session.username(), SOLOIST_LIST).await
+        }
+        soloist::Write::Jump { entry, forward } => {
+            remote.skip_to(&soloist_entry(entry), forward).await
+        }
+        soloist::Write::Queue { previous, next } => {
+            let previous: Vec<_> = previous.into_iter().map(soloist_entry).collect();
+            let next: Vec<_> = next.into_iter().map(soloist_entry).collect();
+            remote.set_queue(&previous, &next).await
+        }
+    }
+    .map_err(sign_in_error)
+}
+
+/// Keeps Soloist's occurrence UID and manual-queue provenance in a Connect command.
+fn soloist_entry(entry: soloist::Queued) -> ProvidedTrack {
+    let by_hand = entry.by_hand();
+    let mut track = ProvidedTrack {
+        uri: entry.uri,
+        uid: entry.uid.unwrap_or_default(),
+        provider: if by_hand { "queue" } else { "context" }.into(),
+        ..Default::default()
+    };
+    if by_hand {
+        track.metadata.insert("is_queued".into(), "true".into());
+    }
+    track
 }
 
 /// Sends a control to the remote device without changing the local queue.
@@ -2004,7 +2014,7 @@ fn started_by_transfer(state: TransferState, now: i64, remote: Option<&Snapshot>
         // The transfer owns the explicit queue. Only the context order comes from the report.
         snapshot.upcoming = queued
             .chain(snapshot.upcoming.into_iter().filter(|track| !track.queued))
-            .take(CARRIED)
+            .take(UPCOMING)
             .collect();
         snapshot
     } else {
@@ -2037,7 +2047,7 @@ fn started_by_transfer(state: TransferState, now: i64, remote: Option<&Snapshot>
             previous,
             upcoming: queued
                 .chain(following(&rows, place))
-                .take(CARRIED)
+                .take(UPCOMING)
                 .collect(),
             playing: true,
             ..Default::default()
@@ -2112,7 +2122,7 @@ fn started_by_play(play: &PlayCommand, rows: &ResolvedSequence) -> Option<Start>
     if context.is_none() && track.is_none() {
         return None;
     }
-    let upcoming = following(rows, index).take(CARRIED).collect();
+    let upcoming = following(rows, index).take(UPCOMING).collect();
     let overrides = play.options.player_options_override.as_ref();
     Some(Start {
         state: Arc::new(Snapshot {

@@ -12,7 +12,7 @@ use crate::chrome::Chrome;
 use crate::shared::blend::Joined;
 use crate::shared::format;
 use i18n::t;
-use music::features::{BannerShape, Playcounts};
+use music::features::{ArtistBios, BannerShape, Playcounts};
 use music::{ItemId, ReleaseType, SavedArtist, Track};
 use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
@@ -42,6 +42,7 @@ use crate::shared::tracks::{
     PlaybackStatus, TrackSource, TrackTable as _, Tracks, playback_status,
 };
 use crate::shared::trouble;
+use crate::shared::unfold::unfold;
 
 const SECTION: &str = "artist";
 const RELEASE_ROWS: usize = 2;
@@ -518,7 +519,7 @@ impl ArtistView {
             return Pixels::ZERO;
         }
 
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         let card = Card::tile_height(grid.card, window, cx);
         card * rows as f32 + release_gap(window) * rows.saturating_sub(1) as f32
     }
@@ -589,7 +590,7 @@ impl ArtistView {
     /// so the same releases stay where they were. The row heights are uniform here, so the
     /// anchor is the first card of that row and nothing but the packing has to be remembered.
     fn hold_releases(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         let columns = grid.columns.max(1);
         let tile = Card::tile_height(grid.card, window, cx);
         let (was_columns, was_tile) = (self.release_columns, self.release_tile);
@@ -697,7 +698,7 @@ impl ArtistView {
             false => cards::release_filters(local, albums.iter().map(|album| album.release_type)),
         };
 
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         let gap = release_gap(window);
         let releases = match loading {
             true => div()
@@ -831,18 +832,11 @@ impl ArtistView {
         let expanded = self.releases_expanded;
 
         Some(
-            Button::new("artist-releases-more")
-                .label(match expanded {
-                    true => t!("common-show-less"),
-                    false => t!("common-show-all"),
-                })
-                .trailing(chevron(expanded))
-                .small()
-                .ghost()
-                .aria_expanded(expanded)
-                .on_click(cx.listener(move |this, _, window, cx| {
+            unfold("artist-releases-more", expanded).on_click(cx.listener(
+                move |this, _, window, cx| {
                     this.set_release_view(this.release_filter, !expanded, columns, window, cx);
-                })),
+                },
+            )),
         )
     }
 
@@ -919,25 +913,16 @@ impl ArtistView {
         let theme = *cx.theme();
         let expanded = self.shown > LISTED;
         let more = (self.popular.len() > LISTED).then(|| {
-            Button::new("artist-popular-more")
-                .label(match expanded {
-                    true => t!("common-show-less"),
-                    false => t!("common-show-all"),
-                })
-                .trailing(chevron(expanded))
-                .small()
-                .ghost()
-                .aria_expanded(expanded)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.show(
-                        match expanded {
-                            true => LISTED,
-                            false => LISTED_MAX,
-                        },
-                        cx,
-                    );
-                    cx.notify();
-                }))
+            unfold("artist-popular-more", expanded).on_click(cx.listener(move |this, _, _, cx| {
+                this.show(
+                    match expanded {
+                        true => LISTED,
+                        false => LISTED_MAX,
+                    },
+                    cx,
+                );
+                cx.notify();
+            }))
         });
 
         div()
@@ -1118,8 +1103,19 @@ impl ArtistView {
         )
     }
 
+    /// The About the artist card, left out when the artist's provider keeps no biographies.
     fn about(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let artist = self.detail.read(cx).artist()?;
+        let detail = self.detail.read(cx);
+        let shelf = Shelf::of(detail.id()?);
+        if !Sonora::global(cx)
+            .session
+            .read(cx)
+            .features_of(shelf)
+            .has::<ArtistBios>()
+        {
+            return None;
+        }
+        let artist = detail.artist()?;
         let card = AboutArtist::new("artist-about", artist.name.clone())
             .cover(artist.cover_large.clone())
             .biography(artist.biography.clone())
@@ -1381,11 +1377,4 @@ fn artist_meta(listeners: Option<SharedString>, followers: Option<SharedString>)
 
 fn release_gap(window: &Window) -> Pixels {
     snapped(window.rem_size() * 1.5, window)
-}
-
-fn chevron(expanded: bool) -> &'static str {
-    match expanded {
-        true => "icons/chevron-up.svg",
-        false => "icons/chevron-down.svg",
-    }
 }
