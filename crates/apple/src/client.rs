@@ -944,7 +944,7 @@ impl AppleClient {
                     }
                 }
             })
-            .buffer_unordered(FAN)
+            .buffered(FAN)
             .filter_map(std::future::ready)
             .collect()
             .await
