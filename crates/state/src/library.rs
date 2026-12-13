@@ -3074,29 +3074,30 @@ impl Library {
                     log::warn!("library: cannot add songs to the new playlist: {error:#}");
                     tracks_failed = true;
                 }
-                let (applied_cover, cover_failed) =
-                    match (covers, cover) {
-                        (Some(covers), Some(cover)) => {
-                            match covers
-                                .edit_playlist_appearance(&id, None, Some(&cover.bytes))
-                                .await
-                            {
-                                Ok(reported) => (
-                                    Some(reported.unwrap_or_else(|| {
-                                        format!("file://{}", cover.path.display())
-                                    })),
-                                    false,
-                                ),
-                                Err(error) => {
-                                    log::warn!(
-                                        "library: cannot set the new playlist's cover: {error:#}"
-                                    );
-                                    (None, true)
-                                }
+                let (applied_cover, cover_failed) = match (covers, cover) {
+                    (Some(covers), Some(cover)) => {
+                        match covers
+                            .edit_playlist_appearance(&id, None, Some(&cover.bytes))
+                            .await
+                        {
+                            Ok(reported) => (
+                                Some(reported.unwrap_or_else(|| {
+                                    stage_fallback_cover_sync(&id, &cover.bytes).unwrap_or_else(
+                                        || format!("file://{}", cover.path.display()),
+                                    )
+                                })),
+                                false,
+                            ),
+                            Err(error) => {
+                                log::warn!(
+                                    "library: cannot set the new playlist's cover: {error:#}"
+                                );
+                                (None, true)
                             }
                         }
-                        _ => (None, false),
-                    };
+                    }
+                    _ => (None, false),
+                };
                 let mut summary_fallback = false;
                 let (mut playlist, contents) = match client.playlist(&id).await {
                     Ok(detail) => {
@@ -3544,9 +3545,13 @@ impl Library {
                     .edit_playlist_appearance(id.as_str(), name.as_deref(), image)
                     .await?;
                 Ok(match picture {
-                    Some(picked) if reported.is_none() || reported == before => {
-                        (Some(format!("file://{}", picked.path.display())), true)
-                    }
+                    Some(picked) if reported.is_none() || reported == before => (
+                        Some(
+                            stage_fallback_cover_sync(id.as_str(), &picked.bytes)
+                                .unwrap_or_else(|| format!("file://{}", picked.path.display())),
+                        ),
+                        true,
+                    ),
                     Some(_) => (reported, false),
                     None => (reported, true),
                 })
@@ -5775,6 +5780,54 @@ fn created_playlist_issue(tracks_failed: bool, cover_failed: bool) -> Option<&'s
     }
 }
 
+/// Writes a durable copy of the submitted cover bytes into the cache folder so fallback cover
+/// URLs read the exact uploaded snapshot rather than a source path that may have changed.
+fn stage_fallback_cover_sync(playlist_id: &str, bytes: &[u8]) -> Option<String> {
+    let dir = dirs::cache_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("sonora")
+        .join("covers");
+    stage_fallback_cover_in(&dir, playlist_id, bytes)
+}
+
+fn stage_fallback_cover_in(
+    dir: &std::path::Path,
+    playlist_id: &str,
+    bytes: &[u8],
+) -> Option<String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_COVER: AtomicU64 = AtomicU64::new(1);
+
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        log::warn!("library: cannot create cover cache folder: {error}");
+        return None;
+    }
+    let prefix: String = playlist_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let seq = NEXT_COVER.fetch_add(1, Ordering::Relaxed);
+    let file_name = format!("{prefix}-{seq}.cover");
+    let dest = dir.join(&file_name);
+    if let Err(error) = std::fs::write(&dest, bytes) {
+        log::warn!("library: cannot write fallback cover snapshot: {error}");
+        return None;
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let match_prefix = format!("{prefix}-");
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if name != file_name && name.starts_with(&match_prefix) && name.ends_with(".cover") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Some(format!("file://{}", dest.display()))
+}
+
 /// Writes first; a failed follow-up read does not turn a confirmed write into a failure.
 async fn read_after_local_add<R>(
     write: impl Future<Output = anyhow::Result<()>>,
@@ -5895,5 +5948,19 @@ mod tests {
             created_playlist_issue(true, true),
             Some("toast-playlist-created-partial-failed")
         );
+    }
+
+    #[test]
+    fn stage_fallback_cover_keeps_submitted_bytes_and_replaces_old_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let first_url = stage_fallback_cover_in(dir.path(), "pl:1", b"first-bytes").unwrap();
+        let first_path = first_url.strip_prefix("file://").unwrap();
+        assert_eq!(std::fs::read(first_path).unwrap(), b"first-bytes");
+
+        let second_url = stage_fallback_cover_in(dir.path(), "pl:1", b"second-bytes").unwrap();
+        let second_path = second_url.strip_prefix("file://").unwrap();
+        assert_ne!(first_url, second_url);
+        assert_eq!(std::fs::read(second_path).unwrap(), b"second-bytes");
+        assert!(!std::path::Path::new(first_path).exists());
     }
 }
