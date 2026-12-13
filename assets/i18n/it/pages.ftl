@@ -146,7 +146,6 @@ search-saved = { $count ->
 
 # song page
 song-eyebrow = Brano
-song-view-album = Mostra album
 song-about = Informazioni sul brano
 song-album = Album
 song-album-artist = Artista album
@@ -197,3 +196,4 @@ tags-composer = Compositore
 tags-publisher = Editore
 tags-isrc = ISRC
 tags-comment = Commento
+tags-keep-dates = Mantieni data del file

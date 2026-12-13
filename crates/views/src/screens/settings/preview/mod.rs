@@ -48,11 +48,6 @@ pub(super) struct Stage {
     /// The ambient field the Now playing and Lyrics previews paint behind themselves, following
     /// the cover of the track they show.
     ambient: Entity<Ambient>,
-    /// A random number drawn each time settings open, which picks the track from history.
-    seed: Cell<u64>,
-    /// The track from history the previews show while nothing plays, kept from the moment it
-    /// is picked until settings open again.
-    picked: RefCell<Option<Sample>>,
 }
 
 /// The track a preview shows, as much of it as the previews draw.
@@ -81,19 +76,12 @@ pub(super) struct Tick {
 
 impl Previews {
     pub(super) fn new(cx: &mut Context<SettingsView>) -> Self {
-        // history may still be loading when settings first draw, and a pick waits for it
+        // history may still be loading when settings first draw, and the last play waits for it
         let history = Sonora::global(cx).history.clone();
-        cx.observe(&history, |this, _, cx| {
-            if this.previews.stage.picked.borrow().is_none() {
-                cx.notify();
-            }
-        })
-        .detach();
+        cx.observe(&history, |_, _, cx| cx.notify()).detach();
 
         let stage = Rc::new(Stage {
             ambient: cx.new(Ambient::framed),
-            seed: Cell::new(random()),
-            picked: RefCell::new(None),
         });
         Self {
             now_playing: cx.new(|cx| now_playing::NowPlayingPreview::new(stage.clone(), cx)),
@@ -104,10 +92,8 @@ impl Previews {
         }
     }
 
-    /// Settings opened: the next track from history is a new pick.
+    /// Settings opened, so the Discord card counts from a new start.
     pub(super) fn opened(&self) {
-        self.stage.seed.set(random());
-        self.stage.picked.replace(None);
         self.discord.opened();
     }
 
@@ -123,39 +109,22 @@ impl Previews {
         }
     }
 
-    /// The track picked from history this time settings opened, or a placeholder while history
-    /// is empty.
-    pub(super) fn picked(&self, cx: &App) -> Sample {
-        self.stage.picked(cx)
+    /// The track the previews show, as [`Stage::sample`] picks it.
+    pub(super) fn sample(&self, cx: &App) -> Sample {
+        self.stage.sample(cx)
     }
 }
 
 impl Stage {
-    /// The track playing, or while nothing is loaded the one picked from history this time
-    /// settings opened, or a placeholder while history is empty.
-    pub(super) fn playing_or_picked(&self, cx: &App) -> Sample {
-        match Sonora::global(cx).playback.read(cx).track() {
+    /// The track playing, or while nothing is loaded the last one played, or a placeholder
+    /// while history is empty.
+    pub(super) fn sample(&self, cx: &App) -> Sample {
+        let sonora = Sonora::global(cx);
+        let track = sonora.playback.read(cx).track();
+        match track.or_else(|| sonora.history.read(cx).tracks().first()) {
             Some(track) => Sample::of(track),
-            None => self.picked(cx),
+            None => Sample::placeholder(),
         }
-    }
-
-    /// The track picked from history this time settings opened, or a placeholder while history
-    /// is empty. A pick is kept, so it never changes under the user while settings stay open.
-    pub(super) fn picked(&self, cx: &App) -> Sample {
-        if let Some(picked) = self.picked.borrow().as_ref() {
-            return picked.clone();
-        }
-        let history = Sonora::global(cx).history.read(cx);
-        let tracks = history.tracks();
-        let Some(track) =
-            (!tracks.is_empty()).then(|| &tracks[(self.seed.get() % tracks.len() as u64) as usize])
-        else {
-            return Sample::placeholder();
-        };
-        let picked = Sample::of(track);
-        self.picked.replace(Some(picked.clone()));
-        picked
     }
 
     /// The ambient field following `cover`, for a preview to place.

@@ -60,8 +60,10 @@ impl Window {
         let view = unsafe {
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &configuration)
         };
-        unsafe { view.setCustomUserAgent(Some(&NSString::from_str(USER_AGENT))) };
-        if let Some(source) = &target.script {
+        let agent = target.agent.as_deref().unwrap_or(USER_AGENT);
+        unsafe { view.setCustomUserAgent(Some(&NSString::from_str(agent))) };
+        let styling = crate::styling(target);
+        for source in target.script.iter().chain(&styling) {
             // The view copied the configuration, so the script goes into the copy it kept.
             let script = unsafe {
                 WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
@@ -98,10 +100,9 @@ impl Window {
         window.setMinSize(NSSize::new(f64::from(MIN_WIDTH), f64::from(MIN_HEIGHT)));
         window.setContentView(Some(&view));
         window.center();
-        // A scripted window is never looked at. WebKit drives a view in a window that was never
+        // A background window is never looked at. WebKit drives a view in a window that was never
         // ordered front all the same, so it stays off the screen.
-        let shown = !target.scripted();
-        if shown {
+        if target.shown {
             window.makeKeyAndOrderFront(None);
         }
         unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
@@ -111,7 +112,7 @@ impl Window {
             view,
             cookies,
             fetch: Rc::new(RefCell::new(Fetch::Idle)),
-            shown,
+            shown: target.shown,
             dismissed: Rc::new(RefCell::new(false)),
         })
     }

@@ -20,6 +20,9 @@ const API_TIMEOUT: Duration = Duration::from_secs(20);
 // Catalogue reads can batch hundreds of entities and several extensions per entity.
 const MAX_API_BODY: usize = 32 * 1024 * 1024;
 const MAX_DECODED_BODY: usize = 128 * 1024 * 1024;
+/// How long a read Spotify turned away as one too many waits before asking once more. The error
+/// keeps only the status of the answer, so the pause is fixed rather than what Spotify asked for.
+const THROTTLED_PAUSE: Duration = Duration::from_secs(2);
 
 /// Shares HTTPS connections for Spotify Accounts and the regional API.
 static HTTP: OnceCell<Client> = OnceCell::const_new();
@@ -195,17 +198,26 @@ async fn read(
     body: Bytes,
 ) -> Result<Bytes> {
     let (hosts, token) = tokio::try_join!(session.api_urls(), session.access_token())?;
-    read_hosts(hosts, |base| {
-        send_to(
-            base,
-            method.clone(),
-            path,
-            &token,
-            headers.clone(),
-            body.clone(),
-        )
-    })
-    .await
+    let attempt = || {
+        read_hosts(hosts, |base| {
+            send_to(
+                base,
+                method.clone(),
+                path,
+                &token,
+                headers.clone(),
+                body.clone(),
+            )
+        })
+    };
+    match attempt().await {
+        Err(error) if status(&error) == Some(StatusCode::TOO_MANY_REQUESTS) => {
+            log::debug!("spotify: {path} was throttled, asking once more");
+            tokio::time::sleep(THROTTLED_PAUSE).await;
+            attempt().await
+        }
+        result => result,
+    }
 }
 
 async fn send_to(

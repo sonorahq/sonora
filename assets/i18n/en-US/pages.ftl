@@ -1,6 +1,7 @@
 members-title = Members
 members-empty = Start or join a Session to see who is listening with you
 members-picked = Queued the song playing now
+members-listens-on = { $name }, listening on { $service }
 
 # login
 login-restoring = Checking your saved session…
@@ -9,6 +10,7 @@ login-browser-confirmed = Sign-in complete. You can return to Sonora.
 login-signed-in = Signed in as { $name }
 login-failed-title = Sign-in failed
 login-window-title = Sign in to { $provider }
+challenge-window-title = Show { $provider } you are not a robot
 login-problem-region = Spotify will not open a session from the country you are in. Sign in from your home country, or change the country on your Spotify account.
 login-problem-credentials = Your saved session for this service is no longer valid. Sign in again to continue.
 login-problem-password = The server did not accept that username and password. Check them and try again.
@@ -128,6 +130,7 @@ release-countdown-seconds = { $count ->
 artist-filter-all = All
 artist-filter-singles = Singles
 artist-filter-eps = EPs
+artist-playlists = Playlists
 artist-appears-on = Appears on
 album-also-like = You might also like
 album-more-by = More by { $artist }
@@ -174,6 +177,7 @@ search-open-link = Open link in Sonora
 search-recent = Recent searches
 search-forget = Remove from history
 genre-empty = Nothing to show here yet
+genre-featured = Featured
 search-best-match = Best match
 search-no-matches = No matches
 search-results = Results
@@ -189,12 +193,13 @@ search-saved =
 
 # song page
 song-eyebrow = Song
-song-view-album = View album
+song-show-in-folder = Show in folder
 song-about = About this song
 song-album = Album
 song-album-artist = Album artist
 song-released = Released
 song-streams = Streams
+song-description = Description
 song-position = Position
 song-label = Label
 song-popularity = Popularity
@@ -272,6 +277,7 @@ tags-composer = Composer
 tags-publisher = Publisher
 tags-isrc = ISRC
 tags-comment = Comment
+tags-keep-dates = Keep file date
 
 # New releases
 releases-eyebrow = From artists you follow
@@ -286,7 +292,37 @@ releases-no-artists = Follow artists to see their new releases here.
 releases-filtered = No releases of these types.
 releases-not-loaded = New releases could not be loaded.
 releases-load-more = Load more
+releases-this-week = This week
+releases-last-week = Last week
+releases-month = { $month ->
+    [1] January
+    [2] February
+    [3] March
+    [4] April
+    [5] May
+    [6] June
+    [7] July
+    [8] August
+    [9] September
+    [10] October
+    [11] November
+   *[12] December
+}
+releases-month-year = { releases-month } { $year }
 releases-unsupported = This service doesn't support New Releases yet.
 releases-guest = New Releases is unavailable in guest mode. Without a signed-in account, Sonora can't see which artists you follow.
 releases-offline = Reconnect to finish loading new releases.
 releases-incomplete = Some artists' releases could not be loaded.
+song-fans = Fans
+song-fans-boards = Fans board
+song-fans-top = Top
+song-fans-first = First
+song-fans-top-caption = Played it the most
+song-fans-first-caption = Played it the most in its first { $days ->
+    [one] day
+   *[other] { $days } days
+}
+song-fan-plays = { $count ->
+    [one] { $shown } play
+   *[other] { $shown } plays
+}

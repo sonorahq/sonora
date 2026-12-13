@@ -18,7 +18,7 @@ crates/
   sound/      the real-time sound path: decoders, progressive download, equalizer, analysers,
               paced output queue, output devices (no models, no GPUI)
   engine/     the one playback engine every provider plays through, Spotify included
-  spotify/ youtube/ apple/ tidal/ deezer/ subsonic/ jellyfin/ plex/ local/
+  spotify/ youtube/ apple/ tidal/ deezer/ soundcloud/ subsonic/ jellyfin/ plex/ local/
               one crate per provider
   spotifyapis/
               Spotify's own protocol: OAuth, access point, spclient, dealer websocket and protobufs
@@ -109,6 +109,14 @@ sonora → views → state → logic → lyrics → music → sound
   features belong in a `state` entity, not a view. An entity that caches provider data clears on
   `SessionEvent::SignedOut`.
 - **Never drive a player from a view.** Go through `state::Playback`.
+- **Animations glide on their own.** gpui keeps whatever an animation moves through layout off
+  the pixel grid until it settles, text included, and lands it on the grid once it stops. Move
+  things through layout (`left`, `top`, sizes), since a prepaint offset stays on whole pixels.
+  Never smooth a motion with `pixel_snap(false)`, a whole-pixel layout plus a `layer_translate`
+  remainder or a minimum width. A spring scroll is the exception, since its offset is applied
+  after layout: the lyrics sheet scrolls by whole pixels and draws the remainder with
+  `layer_translate`. `pixel_snap(false)` stays for text that draws unhinted on purpose, as the
+  karaoke verse does.
 - **Assets are picked up from their folder.** Drop an icon into `assets/icons/<pack>/` or a face
   into `assets/fonts/`. Call sites spell `"icons/<name>.svg"` and resolve it with `icons::path` at
   render.
@@ -175,8 +183,10 @@ cargo clippy --workspace --all-targets
 The devShell brings cargo, clippy and rustfmt of the pinned `rust-toolchain.toml`. The flake's
 default package compiles the working tree. CI caches the `stable` branch, the `nightly` branch and
 main on sonora.cachix.org.
-`.cargo/config.toml` links with mold on `x86_64-unknown-linux-gnu`, so mold must be on PATH, or
-build with `RUSTFLAGS=""`. `crates/widevine` compiles C++, so a C++ compiler is needed too.
+Linking uses the toolchain's default linker, rust-lld on `x86_64-unknown-linux-gnu`. To link with
+mold instead, set `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold"` in
+your own environment and keep it out of the repository, since packagers build without mold.
+`crates/widevine` compiles C++, so a C++ compiler is needed too.
 `dx serve --hot-patch` patches a running debug build in about a second on every save. The first
 build is a full one into its own `desktop-dev` profile. `RUSTC_WRAPPER=` keeps sccache out, since a
 sccache server of another version fails the build. A changed struct layout, a dependency, gpui or
@@ -244,7 +254,7 @@ nobody can see needs none.
 ## Changelog
 
 `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Add to
-`## [Unreleased]` as features land, under `Added`, `Changed` or `Fixed`. Each entry is one short
-line saying what someone using Sonora can now do, since the notes are posted to Discord. Leave out
-implementation details and any work no user can observe. Cutting a release is the
-`release-sonora` skill.
+`## [Unreleased]` as features land, under `Added`, `Changed` or `Fixed`. Each entry is one line
+of about ten words at most saying what someone using Sonora can now do, since the notes are posted
+to Discord. Leave out implementation details and any work no user can observe. Cutting a release is
+the `release-sonora` skill.

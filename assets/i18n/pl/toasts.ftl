@@ -201,7 +201,7 @@ toast-downloads-cancelled = { $count ->
     [few] Anulowano pobieranie { $count } utworów
    *[other] Anulowano pobieranie { $count } utworów
 }
-toast-settings-broken = Popraw wiersz { $name } w settings.json, aby zapisać zmiany
+toast-settings-broken = Popraw wiersz { $name } w settings.toml, aby zapisać zmiany
 toast-tray-unavailable = Brak zasobnika systemowego, w którym można umieścić ikonę
 toast-link-copied = Skopiowano link
 toast-lyrics-copied = Skopiowano tekst
@@ -213,7 +213,7 @@ toast-theme-install-failed = Nie można zainstalować { $name }
 toast-theme-delete-failed = Nie można usunąć { $name }
 toast-code-copied = Skopiowano kod
 toast-settings-save-failed = Nie udało się zapisać ustawień
-toast-settings-overwritten = Plik settings.json zmienił się na dysku, więc ostatnia zmiana nie została zapisana
+toast-settings-overwritten = Plik settings.toml zmienił się na dysku, więc ostatnia zmiana nie została zapisana
 toast-widevine-download-failed = Nie udało się pobrać Widevine
 toast-widevine-install-failed = Nie udało się zainstalować Widevine
 toast-widevine-remove-failed = Nie udało się usunąć Widevine

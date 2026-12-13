@@ -146,7 +146,6 @@ search-saved =
 
 # song page
 song-eyebrow = Këngë
-song-view-album = Shiko albumin
 song-about = Rreth kësaj kënge
 song-album = Albumi
 song-album-artist = Artisti i albumit
@@ -197,3 +196,4 @@ tags-composer = Kompozitori
 tags-publisher = Botuesi
 tags-isrc = ISRC
 tags-comment = Komenti
+tags-keep-dates = Ruaj datën e skedarit

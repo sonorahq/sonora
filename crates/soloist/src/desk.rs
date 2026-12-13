@@ -6,11 +6,12 @@
 //!
 //! When Soloist moves on at the end of a song, Sonora's queue picks the next one, and Soloist keeps
 //! playing what it moved to when that is the same song. When Sonora's queue changes in the middle
-//! of a song, as a shuffle does, Soloist's next songs are put in the new order through Connect,
-//! so the song plays on and the next one still joins without a gap. When another app moves Soloist in the
-//! middle of a song, Sonora takes over what that app picked. Repeat is kept the same on
-//! both sides. Sonora shuffles its own queue and hands Soloist that order, so Soloist itself never
-//! shuffles, and shuffle switched on in another app switches on Sonora's.
+//! of a song, as a shuffle does, Soloist's next songs are put in the new order through Connect, so
+//! the song plays on and the next one still joins without a gap. When Soloist skips ahead to the
+//! song Sonora's queue plays next, the queue skips along. When another app moves Soloist to any
+//! other song in the middle of one, Sonora takes over what that app picked. Repeat is kept the same
+//! on both sides. Sonora shuffles its own queue and hands Soloist that order, so Soloist itself
+//! never shuffles, and shuffle switched on in another app switches on Sonora's.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -25,6 +26,8 @@ use music::{PlaybackEvent, TrackId};
 
 /// How close to its end a song counts as played out rather than left by someone.
 const END_SLACK: Duration = Duration::from_secs(2);
+/// Soloist can segue before the reported duration, so allow more time when it plays the queued next song.
+const SEGUE_SLACK: Duration = Duration::from_secs(6);
 /// The furthest Soloist's timestamp may lie from this clock and still be trusted as Unix time.
 const CLOCK_TRUST: Duration = Duration::from_secs(60);
 /// How long after a start Soloist may still put its volume back to full on its own.
@@ -219,8 +222,9 @@ struct Want {
     within: Option<Collection>,
     lineup: Vec<QueuedTrack>,
     stage: Stage,
-    /// Whether Soloist's queue has shown Sonora's order since the song started. A song started
-    /// by its uri finds what Soloist kept queued from before, which is no other app's edit.
+    /// Whether Soloist's queue has shown Sonora's order since the song started. Any song Sonora
+    /// starts finds what the account kept queued by hand from before, even across restarts, and
+    /// that is no other app's edit.
     settled: bool,
 }
 
@@ -291,6 +295,7 @@ struct Options {
 struct Heard {
     uri: String,
     duration: Option<Duration>,
+    context: Option<String>,
 }
 
 struct Drift {
@@ -513,6 +518,7 @@ impl Desk {
                 };
                 self.heard = Some(Heard {
                     uri: uri.to_owned(),
+                    context: self.context.clone(),
                     duration: item["decorations"]["playback"]["duration_ms"]
                         .as_u64()
                         .map(Duration::from_millis),
@@ -684,7 +690,12 @@ impl Desk {
             uri: want.uri.clone(),
         };
         let (id, playing) = (Some(want.id.clone()), want.playing);
+        let kept = want.uri.clone();
         self.want = Some(want);
+        // Soloist can move on again before Sonora's queue loads the song it moved to
+        if let Some(heard) = self.heard.clone().filter(|heard| heard.uri != kept) {
+            return self.moved_on(heard, None, false);
+        }
         self.emit(PlaybackEvent::Loading {
             id: id.clone(),
             at: heard,
@@ -813,7 +824,7 @@ impl Desk {
                 route,
                 stopped: false,
             };
-            want.settled = route != Route::Uri;
+            want.settled = false;
             let uri = want.uri.clone();
             // in the collection's own order Spotify reads the collection itself, and in any other
             // order the queue's next songs go along, so the other apps show what comes next. The
@@ -1024,6 +1035,7 @@ impl Desk {
         };
         let heard = Heard {
             uri: uri.to_owned(),
+            context: self.context.clone(),
             duration: item["decorations"]["playback"]["duration_ms"]
                 .as_u64()
                 .map(Duration::from_millis),
@@ -1035,6 +1047,12 @@ impl Desk {
             .as_ref()
             .is_some_and(|before| before.uri != heard.uri);
         let before = self.heard_at();
+        let changed_context = self
+            .heard
+            .as_ref()
+            .and_then(|before| before.context.as_ref())
+            .zip(heard.context.as_ref())
+            .is_some_and(|(before, now)| before != now);
         if moved {
             self.anchor = None;
             self.suspect = None;
@@ -1059,29 +1077,55 @@ impl Desk {
             }
             Stage::Asked { .. } => {}
             Stage::Started { uri: ours } if *ours == heard.uri => {}
-            Stage::Started { .. } => {
-                let near_end = before.is_some_and(|at| want.near_end(at));
-                let follows = self.follows(want, &heard.uri);
-                match (near_end, follows) {
-                    // Soloist moved on to the song Sonora's queue plays next, which plays on
-                    // while the queue loads it
-                    (true, true) => {
-                        self.drift = Some(Drift {
-                            uri: heard.uri,
-                            duration: heard.duration,
-                            until: Instant::now() + SEGUE_GRACE,
-                        });
-                        self.ended();
-                    }
-                    // Soloist went on to a song Sonora's queue does not play next, as autoplay
-                    // or an order not reordered in time, which stops before it is heard
-                    (true, false) => {
-                        self.command(Sent::Other, json!({"command": "pause"}));
-                        self.ended();
-                    }
-                    (false, _) => self.hand(heard),
-                }
+            Stage::Started { .. } => self.moved_on(heard, before, changed_context),
+        }
+    }
+
+    /// Follows Soloist from the started song to `heard`, another one. `before` is where the
+    /// started song was last heard, and `changed_context` says Soloist plays from another album,
+    /// playlist or list of songs now.
+    fn moved_on(&mut self, heard: Heard, before: Option<Duration>, changed_context: bool) {
+        let Some(want) = self.want.as_ref().filter(|want| want.started()) else {
+            return;
+        };
+        let follows = self.follows(want, &heard.uri);
+        let slack = match follows && want.playing && !changed_context {
+            true => SEGUE_SLACK,
+            false => END_SLACK,
+        };
+        let near_end = before.is_some_and(|at| want.near_end(at, slack));
+        match (near_end, follows) {
+            // Soloist moved on to the song Sonora's queue plays next, which plays on while the
+            // queue loads it
+            (true, true) => {
+                self.drift = Some(Drift {
+                    uri: heard.uri,
+                    duration: heard.duration,
+                    until: Instant::now() + SEGUE_GRACE,
+                });
+                self.ended();
             }
+            // Soloist went on to a song Sonora's queue does not play next, as autoplay or an
+            // order not reordered in time, which stops before it is heard
+            (true, false) => {
+                self.command(Sent::Other, json!({"command": "pause"}));
+                self.ended();
+            }
+            // Soloist skipped ahead to the song Sonora's queue plays next, as another app's next
+            // or Soloist running past a song it had just started does, so the queue skips with
+            // it and keeps the rest
+            (false, true) if !changed_context => {
+                log::debug!("soloist: skipped ahead to {}", heard.uri);
+                self.seeking = false;
+                self.want = None;
+                self.drift = Some(Drift {
+                    uri: heard.uri,
+                    duration: heard.duration,
+                    until: Instant::now() + SEGUE_GRACE,
+                });
+                self.emit(PlaybackEvent::Commanded(Command::Next));
+            }
+            (false, _) => self.hand(heard),
         }
     }
 
@@ -1181,7 +1225,7 @@ impl Desk {
                 want.playing = true;
                 self.emit(PlaybackEvent::Playing { id, at });
             }
-            Status::Paused if want.playing && want.near_end(at) => self.ended(),
+            Status::Paused if want.playing && want.near_end(at, END_SLACK) => self.ended(),
             Status::Paused => {
                 want.playing = false;
                 self.emit(PlaybackEvent::Paused { id, at });
@@ -1206,7 +1250,7 @@ impl Desk {
             && want.playing
             && self.repeat != Repeat::Off
             && at < END_SLACK
-            && before.is_some_and(|before| want.near_end(before));
+            && before.is_some_and(|before| want.near_end(before, END_SLACK));
         if wrapped && let Stage::Started { uri } = &want.stage {
             self.drift = Some(Drift {
                 uri: uri.clone(),
@@ -1529,12 +1573,24 @@ impl Desk {
         }
         let queue = self.queue.clone().unwrap_or_default();
         let mut listed: Vec<&Entry> = queue.iter().collect();
+        let loose = self.loose();
+        let queued: Vec<bool> = self
+            .want
+            .iter()
+            .flat_map(|want| want.lineup.iter().map(|track| track.queued))
+            .collect();
         let next: Vec<Queued> = wanted
             .iter()
-            .map(|uri| {
+            .enumerate()
+            .map(|(index, uri)| {
+                // a song Sonora did not queue by hand never takes the entry of a copy the account
+                // queued by hand, or that copy would stay queued in Spotify after the next start
+                let by_hand = queued.get(index).copied().unwrap_or_default();
                 let entry = listed
                     .iter()
-                    .position(|entry| entry.uri == *uri)
+                    .position(|entry| {
+                        entry.uri == *uri && (loose || by_hand || entry.source != "queue")
+                    })
                     .map(|at| listed.remove(at));
                 Queued {
                     uri: uri.clone(),
@@ -1688,8 +1744,225 @@ impl Want {
         matches!(self.stage, Stage::Started { .. })
     }
 
-    fn near_end(&self, at: Duration) -> bool {
+    fn near_end(&self, at: Duration, slack: Duration) -> bool {
         self.duration
-            .is_some_and(|duration| at + END_SLACK >= duration)
+            .is_some_and(|duration| duration.saturating_sub(at) <= slack)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    /// A Connect bridge for replaying local Soloist messages without Spotify.
+    struct ReplayBridge;
+
+    impl Bridge for ReplayBridge {
+        fn start(&self, _: String, _: Start) -> BoxFuture<'static, anyhow::Result<()>> {
+            panic!("replay does not send Connect commands");
+        }
+
+        fn requeue(
+            &self,
+            _: String,
+            _: Vec<Queued>,
+            _: Vec<Queued>,
+        ) -> BoxFuture<'static, anyhow::Result<()>> {
+            panic!("replay does not send Connect commands");
+        }
+
+        fn collection(&self, _: &str) -> Option<Collection> {
+            None
+        }
+    }
+
+    /// What a replayed report made Soloist's desk tell Sonora's queue.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Outcome {
+        Ended,
+        Next,
+        HandedOver,
+    }
+
+    impl Outcome {
+        fn of(event: PlaybackEvent) -> Self {
+            match event {
+                PlaybackEvent::Ended { .. } => Self::Ended,
+                PlaybackEvent::Commanded(Command::Next) => Self::Next,
+                PlaybackEvent::Commanded(Command::Start(_)) => Self::HandedOver,
+                event => panic!("unexpected {event:?}"),
+            }
+        }
+    }
+
+    /// A desk playing `current` inside `playlist` at `position_ms` of its 69 seconds, with
+    /// `lineup` after it.
+    fn playing(
+        current: &str,
+        lineup: &[&str],
+        position_ms: u64,
+    ) -> (Desk, tokio::sync::mpsc::UnboundedReceiver<PlaybackEvent>) {
+        let (events, mut received) = unbounded_channel();
+        let mut desk = Desk::new(events, Arc::new(ReplayBridge), 50);
+        desk.ready = true;
+        load(&mut desk, current, lineup);
+        report(&mut desk, current, "playlist");
+        desk.message(r#"{"type":"playback_changed","status":"playing"}"#);
+        desk.message(
+            &json!({"type": "position_sync", "position": {"position_ms": position_ms}}).to_string(),
+        );
+        while received.try_recv().is_ok() {}
+        (desk, received)
+    }
+
+    fn load(desk: &mut Desk, current: &str, lineup: &[&str]) {
+        desk.order(Order::Load {
+            id: TrackId::Provider(current.into()),
+            at: Duration::ZERO,
+            playing: true,
+            within: None,
+            lineup: lineup
+                .iter()
+                .map(|id| QueuedTrack::new((*id).into(), false))
+                .collect(),
+        });
+    }
+
+    /// Replays Soloist moving to `track` inside `context`.
+    fn report(desk: &mut Desk, track: &str, context: &str) {
+        desk.message(
+            &json!({"type": "context_changed", "is_active": true, "context": {"uri": context}})
+                .to_string(),
+        );
+        desk.message(
+            &json!({
+                "type": "track_changed",
+                "is_active": true,
+                "item": {
+                    "uri": format!("spotify:track:{track}"),
+                    "decorations": {"playback": {"duration_ms": 69_000}}
+                }
+            })
+            .to_string(),
+        );
+    }
+
+    /// The last event that tells Sonora's queue to move, skipping reports of where a song is.
+    fn outcome(received: &mut tokio::sync::mpsc::UnboundedReceiver<PlaybackEvent>) -> Outcome {
+        std::iter::from_fn(|| received.try_recv().ok())
+            .filter(|event| {
+                matches!(
+                    event,
+                    PlaybackEvent::Ended { .. } | PlaybackEvent::Commanded(_)
+                )
+            })
+            .map(Outcome::of)
+            .last()
+            .expect("no event moved the queue")
+    }
+
+    /// Replays an early segue and checks that only the expected next song advances Sonora's
+    /// queue, and that a skip to it mid-song skips the queue rather than replacing it.
+    #[test]
+    fn early_segue_keeps_the_queue() {
+        for (next, position_ms, context, expected) in [
+            ("next", 65_000, "playlist", Outcome::Ended),
+            ("other", 65_000, "playlist", Outcome::HandedOver),
+            ("next", 30_000, "playlist", Outcome::Next),
+            ("next", 65_000, "different-playlist", Outcome::HandedOver),
+        ] {
+            let (mut desk, mut received) = playing("current", &["next"], position_ms);
+            report(&mut desk, next, context);
+            assert_eq!(outcome(&mut received), expected, "{next} at {position_ms}");
+        }
+    }
+
+    /// Replays #2213, where a seek to the very end made Soloist run through the song after it
+    /// within milliseconds, and checks that Sonora's queue skips along instead of emptying.
+    #[test]
+    fn running_past_the_next_song_keeps_the_queue() {
+        for reported_before_load in [false, true] {
+            let (mut desk, mut received) = playing("current", &["next", "after", "last"], 68_500);
+            report(&mut desk, "next", "playlist");
+            assert_eq!(outcome(&mut received), Outcome::Ended);
+            if reported_before_load {
+                report(&mut desk, "after", "playlist");
+            }
+            load(&mut desk, "next", &["after", "last"]);
+            if !reported_before_load {
+                report(&mut desk, "after", "playlist");
+            }
+            assert_eq!(
+                outcome(&mut received),
+                Outcome::Next,
+                "reported before load: {reported_before_load}"
+            );
+        }
+    }
+
+    /// Replays Soloist's report of one queue, each song as `(uri id, source)`.
+    fn queue(desk: &mut Desk, upcoming: &[(&str, &str)]) {
+        let upcoming: Vec<Value> = upcoming
+            .iter()
+            .enumerate()
+            .map(|(at, (id, source))| {
+                json!({
+                    "uid": format!("{source}{at}"),
+                    "source": source,
+                    "item": {"uri": format!("spotify:track:{id}")},
+                })
+            })
+            .collect();
+        desk.message(
+            &json!({"type": "queue_changed", "is_active": true, "previous": [], "upcoming": upcoming})
+                .to_string(),
+        );
+    }
+
+    /// Replays the reports of a lab run on 2026-12-09, where songs the account kept queued by hand
+    /// from an earlier session came ahead of the playlist Sonora started, and checks that Sonora's
+    /// queue keeps its own songs and Soloist is told to drop the leftovers.
+    #[test]
+    fn leftover_account_queue_is_no_edit() {
+        let (events, mut received) = unbounded_channel();
+        let mut desk = Desk::new(events, Arc::new(ReplayBridge), 50);
+        desk.ready = true;
+        load(&mut desk, "current", &["next", "after"]);
+        let serial = desk.launches.pop().expect("a connect start").serial;
+        desk.launched(serial, Ok(()));
+        report(&mut desk, "current", "spotify:internal:queue");
+        desk.message(r#"{"type":"playback_changed","status":"playing"}"#);
+        desk.message(r#"{"type":"position_sync","position":{"position_ms":3000,"speed":1}}"#);
+        let leftovers = [("old", "queue"), ("next", "queue")];
+        let full = [
+            leftovers.as_slice(),
+            &[("next", "context"), ("after", "context")],
+        ]
+        .concat();
+        for list in [leftovers.as_slice(), &leftovers, &full, &full] {
+            queue(&mut desk, list);
+        }
+        if let Some((_, since)) = &mut desk.suspect {
+            *since -= EDIT_SETTLE;
+        }
+        desk.tick();
+        queue(&mut desk, &full);
+        let adopted = std::iter::from_fn(|| received.try_recv().ok())
+            .any(|event| matches!(event, PlaybackEvent::Commanded(Command::SetQueue { .. })));
+        assert!(!adopted, "the leftovers were taken for another app's edit");
+        let requeue = desk.requeues.last().expect("a reorder");
+        let next: Vec<(&str, bool)> = requeue
+            .next
+            .iter()
+            .map(|entry| (entry.uri.as_str(), entry.by_hand))
+            .collect();
+        assert_eq!(
+            next,
+            [
+                ("spotify:track:next", false),
+                ("spotify:track:after", false)
+            ]
+        );
     }
 }

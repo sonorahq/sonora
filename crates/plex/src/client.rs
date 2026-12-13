@@ -482,6 +482,7 @@ impl PlexClient {
             collaborative: false,
             blend: false,
             public: false,
+            cover_origin: music::CoverOrigin::Unknown,
             track_count: item.leaf_count.unwrap_or(0),
             modified_at: item.updated_at,
             read_only: item.smart || item.content.is_some(),
@@ -1347,12 +1348,14 @@ impl MusicApi for PlexClient {
             sections.push(GenreSection {
                 title: "home-recently-added".to_owned(),
                 items: newest,
+                more: None,
             });
         }
         if !played.is_empty() {
             sections.push(GenreSection {
                 title: "home-recently-played".to_owned(),
                 items: played,
+                more: None,
             });
         }
         let random = random.unwrap_or_default();
@@ -1407,11 +1410,13 @@ impl MusicApi for PlexClient {
             .map(|item| GenreItem::Album(self.album(item)))
             .collect();
         Ok(GenreDetail {
+            featured: Vec::new(),
             sections: match items.is_empty() {
                 true => Vec::new(),
                 false => vec![GenreSection {
                     title: name.clone(),
                     items,
+                    more: None,
                 }],
             },
             name,

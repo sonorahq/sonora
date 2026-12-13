@@ -2,7 +2,7 @@
 //!
 //! Each bar has one or more [`Slot`]s, and every slot holds an ordered list of [`Item`]s. An item
 //! stands in at most one slot, except the separator, which can repeat. An item in no slot waits
-//! on the customize page. [`Panels`] is the whole arrangement, which `settings.json` keeps by id.
+//! on the customize page. [`Panels`] is the whole arrangement, which `settings.toml` keeps by id.
 
 use std::collections::BTreeMap;
 
@@ -34,6 +34,8 @@ pub enum Variant {
 pub enum Item {
     Home,
     Search,
+    /// The page of what the provider's editors picked as new.
+    Picks,
     Releases,
     History,
     Settings,
@@ -52,6 +54,8 @@ pub enum Item {
     Queue,
     /// The right panel's list of who listens along in a Sonora Session.
     Members,
+    /// The right panel's comments on the song playing.
+    Comments,
     Sessions,
     /// The quick search over pages, songs and actions.
     QuickSearch,
@@ -65,7 +69,7 @@ pub struct Panels {
     slots: [Vec<Item>; Slot::ALL.len()],
 }
 
-/// [`Panels`] as `settings.json` keeps it: item ids by slot id.
+/// [`Panels`] as `settings.toml` keeps it: item ids by slot id.
 pub(crate) type StoredPanels = BTreeMap<String, Vec<String>>;
 
 impl Slot {
@@ -115,9 +119,10 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::Home,
         Self::Search,
+        Self::Picks,
         Self::Releases,
         Self::History,
         Self::Settings,
@@ -134,6 +139,7 @@ impl Item {
         Self::Lyrics,
         Self::Queue,
         Self::Members,
+        Self::Comments,
         Self::Sessions,
         Self::QuickSearch,
         Self::Separator,
@@ -145,6 +151,7 @@ impl Item {
         match self {
             Self::Home => "home",
             Self::Search => "search",
+            Self::Picks => "new",
             Self::Releases => "releases",
             Self::History => "history",
             Self::Settings => "settings",
@@ -161,6 +168,7 @@ impl Item {
             Self::Lyrics => "lyrics",
             Self::Queue => "queue",
             Self::Members => "members",
+            Self::Comments => "comments",
             Self::Sessions => "sessions",
             Self::QuickSearch => "quick-search",
             Self::Separator => "separator",
@@ -200,7 +208,7 @@ impl Default for Panels {
                 Vec::new(),
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Sessions, Lyrics, Queue],
+                vec![Sessions, Comments, Lyrics, Queue],
             ],
         }
     }
@@ -364,7 +372,7 @@ fn usual(item: Item) -> Slot {
     match Panels::default().find(item) {
         Some((slot, _)) => slot,
         None => match item {
-            Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
+            Item::Picks | Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
             Item::Members => Slot::Player,
             _ => Slot::TitleEnd,
         },

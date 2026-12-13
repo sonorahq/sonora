@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use music::{
     Album, Artist, ArtistProfile, ArtistRef, ItemId, PinTarget, PinTargetKind, Playlist,
-    ReleaseType, SavedArtist, Track, TrackId, UpcomingRelease, calendar,
+    ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UpcomingRelease, calendar,
 };
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
@@ -157,6 +157,26 @@ pub struct Resource<'a> {
     pub relationships: Relationships<'a>,
     #[serde(deserialize_with = "loose")]
     pub views: Views<'a>,
+    /// What Apple notes about a recommendation group for its own metrics.
+    #[serde(deserialize_with = "loose")]
+    pub meta: RowMeta<'a>,
+}
+
+/// The `meta` of a row. Only a recommendation group's is read.
+#[derive(Default, Deserialize)]
+#[serde(default, bound(deserialize = "'de: 'a"))]
+pub struct RowMeta<'a> {
+    #[serde(deserialize_with = "loose")]
+    pub metrics: Metrics<'a>,
+}
+
+/// The metrics Apple sends with a recommendation group.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", bound(deserialize = "'de: 'a"))]
+pub struct Metrics<'a> {
+    /// Which kind of shelf the group is, as a number in text, such as `"9"` for the new
+    /// releases picked for the listener. It stays the same in every storefront and language.
+    pub module_type: Leaf<'a>,
 }
 
 /// The attributes of every kind of resource read here, in one shape.
@@ -167,6 +187,8 @@ pub struct Attributes<'a> {
     pub artist_name: Leaf<'a>,
     pub album_name: Leaf<'a>,
     pub curator_name: Leaf<'a>,
+    /// The few words over a pick in an editorial carousel, such as "NEW ALBUM".
+    pub design_badge: Leaf<'a>,
     pub content_rating: Leaf<'a>,
     pub release_date: Leaf<'a>,
     pub record_label: Leaf<'a>,
@@ -175,6 +197,7 @@ pub struct Attributes<'a> {
     pub date_added: Leaf<'a>,
     pub last_modified_date: Leaf<'a>,
     pub duration_in_millis: Leaf<'a>,
+    pub isrc: Leaf<'a>,
     pub track_number: Leaf<'a>,
     pub disc_number: Leaf<'a>,
     pub track_count: Leaf<'a>,
@@ -191,6 +214,8 @@ pub struct Attributes<'a> {
     pub in_favorites: Leaf<'a>,
     /// What a recommendation group is, such as `recently-played`.
     pub kind: Leaf<'a>,
+    /// Whether a recommendation group has a page of its own that lists more than its shelf.
+    pub has_see_all: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
     pub genre_names: Vec<Leaf<'a>>,
     /// Present whenever Apple sent play parameters, which is what makes a song streamable. Apple
@@ -290,6 +315,12 @@ pub struct Relationships<'a> {
     pub tracks: Relation<'a>,
     #[serde(deserialize_with = "loose")]
     pub contents: Relation<'a>,
+    /// The tabs of an editorial grouping, the page the web player's New is drawn from.
+    #[serde(deserialize_with = "loose")]
+    pub tabs: Relation<'a>,
+    /// The shelves of an editorial tab.
+    #[serde(deserialize_with = "loose")]
+    pub children: Relation<'a>,
     #[serde(rename = "audio-analysis", deserialize_with = "loose")]
     pub audio_analysis: Relation<'a>,
 }
@@ -392,6 +423,8 @@ macro_rules! objects {
 objects!(
     Outline,
     Meta,
+    RowMeta,
+    Metrics,
     Search,
     Charts,
     Seeded,
@@ -1102,6 +1135,7 @@ pub fn playlist(value: &Resource) -> Option<Playlist> {
         blend: false,
         public: true,
         cover: artwork(attributes, ART),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: match number(&attributes.track_count) {
             0 => value.relationships.tracks.rows().len() as u32,
             count => count,
@@ -1126,6 +1160,7 @@ pub fn library_playlist(value: &Resource, owner: &str) -> Option<Playlist> {
         blend: false,
         public: attributes.is_public.as_bool().unwrap_or(false),
         cover: artwork(attributes, ART),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: number(&attributes.track_count),
         modified_at: moment(attributes.last_modified_date.as_str())
             .or_else(|| moment(attributes.date_added.as_str())),
@@ -1439,6 +1474,11 @@ fn song_as(value: &Resource, id: String, root: &str) -> Option<Track> {
             .filter(|genre| *genre != root)
             .map(str::to_owned)
             .collect(),
+        meta: TrackMeta {
+            isrc: text(&attributes.isrc),
+            ..TrackMeta::default()
+        }
+        .into(),
         ..Track::default()
     })
 }
@@ -1525,12 +1565,13 @@ mod tests {
                 "contentRating": "explicit",
                 "genreNames": ["Alternative", "Music"],
                 "playParams": { "id": "1440857781", "kind": "song" },
-                "artwork": { "url": "https://is1.mzstatic.com/a/{w}x{h}bb.{f}" }
+                "artwork": { "url": "https://is1.mzstatic.com/a/{w}x{h}bb.{f}" },
+                "isrc": "USQW18300001"
             },
             "relationships": {
                 "artists": { "data": [{ "id": "555", "attributes": { "name": "New Order" } }] },
                 "albums": { "data": [{ "id": "888" }] }
-            }
+            },
         })
     }
 
@@ -1553,6 +1594,7 @@ mod tests {
             track.artist_refs[0].id.as_ref().map(ItemId::as_str),
             Some("555")
         );
+        assert_eq!(track.meta.isrc.as_deref(), Some("USQW18300001"))
     }
 
     #[test]

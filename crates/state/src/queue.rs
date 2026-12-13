@@ -252,7 +252,7 @@ impl Queue {
         self.edit(cx, |order| order.move_upcoming_to_gap(from, gap));
     }
 
-    /// Removes an upcoming song or suggestion, retaining its position for Undo.
+    /// Removes a played or upcoming song or suggestion, retaining its position for Undo.
     pub fn remove(&mut self, position: QueuePosition, cx: &mut Context<Self>) {
         let Some(taken) = self.edit(cx, |order| order.remove(position)) else {
             return;

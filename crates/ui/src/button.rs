@@ -139,6 +139,11 @@ pub struct Button {
     pressed: Option<StyleRefinement>,
     tint: Option<Hsla>,
     tooltip: Option<(SharedString, Perch)>,
+    /// What to say on hover while the button is off, already in the listener's language. A
+    /// button with one keeps a tooltip while disabled, since why it cannot be pressed is then
+    /// the one thing worth hovering for, and screen readers hear it as the button's
+    /// description.
+    reason: Option<SharedString>,
     on_click: Option<Click>,
     /// The caller's hover listener, which the button calls from its own.
     on_hover: Option<Hover>,
@@ -183,6 +188,7 @@ impl Button {
             pressed: None,
             tint: None,
             tooltip: None,
+            reason: None,
             on_click: None,
             on_hover: None,
         }
@@ -442,6 +448,14 @@ impl Button {
         self
     }
 
+    /// Why the button is off, shown on hover in its place of its usual tooltip while it is
+    /// disabled. The text is resolved by the caller, since such a reason usually names the thing
+    /// it is waiting on.
+    pub fn reason(mut self, reason: impl Into<SharedString>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -525,11 +539,12 @@ impl RenderOnce for Button {
             pressed,
             tint,
             tooltip,
+            reason,
             on_click,
             on_hover,
         } = self;
         // a button with a tooltip of its own keeps a cut-short label from raising a second one
-        let tipped = tooltip.is_some();
+        let tipped = tooltip.is_some() || reason.is_some();
 
         let shape = window.use_keyed_state(
             ElementId::NamedChild(Arc::new(id.clone()), "shape".into()),
@@ -626,6 +641,8 @@ impl RenderOnce for Button {
         let selected_background = theme.secondary_active;
         let radius = theme.radius;
         let interactive = !disabled;
+        // a reason stands where the tooltip would, so both perch the same way
+        let perch = tooltip.as_ref().map_or(Perch::Above, |(_, perch)| *perch);
         // The white hover tint follows `frosted` whatever the setting says, since it is
         // there for a button floating over artwork; only the blur itself is optional.
         let frosting = frosted && interactive && blurring(cx);
@@ -797,17 +814,22 @@ impl RenderOnce for Button {
             label.is_some() || name.is_some() || tooltip.is_some(),
             "button without label or tooltip is invisible to screen readers"
         );
+        // the reason a button is off is what a screen reader has to hear, the way the tooltip
+        // is what a pointer gets
+        let spoken = reason.clone().filter(|_| !interactive);
         let (accessible, description) = match name {
-            Some(name) => (Some(name), label.clone().or_else(|| detail.clone())),
+            Some(name) => (
+                Some(name),
+                label.clone().or_else(|| detail.clone()).or(spoken),
+            ),
             None => (
                 label
                     .clone()
                     .or_else(|| tooltip.as_ref().map(|(key, _)| i18n::lookup(key, None))),
-                detail.clone(),
+                detail.clone().or(spoken),
             ),
         };
 
-        let has_icon = icon.is_some();
         let button = base
             .role(match tab {
                 true => gpui::accesskit::Role::Tab,
@@ -829,25 +851,13 @@ impl RenderOnce for Button {
             .gap(gap)
             .h(height)
             .px(padding)
-            // With an icon, half the room a reserved slot leaves goes before the icon, so the
-            // space before the icon matches the space after the label.
-            .when_some(inset.filter(|_| has_icon), |this, inset| {
-                this.pl(padding + inset)
-            })
             .rounded(radius)
             // Mid-resize the box is narrower or wider than what it holds, so the content keeps
             // its own width from the leading edge and the box clips it as it grows, all but a
             // trailing icon, which rides the trailing edge so it stays put beside a button
-            // pinned there. It leaves the pixel grid while it springs, so its edge glides instead
-            // of stepping a pixel at a time, and only its width keeps a fraction.
+            // pinned there.
             .when_some(resizing, |this, width| {
-                this.w(width)
-                    .h(window.pixel_snap(height))
-                    .px(window.pixel_snap(padding))
-                    .gap(window.pixel_snap(gap))
-                    .overflow_hidden()
-                    .justify_start()
-                    .pixel_snap(false)
+                this.w(width).overflow_hidden().justify_start()
             })
             .text_color(foreground)
             .when(small, |this| this.text_size(theme.text(Text::Label)))
@@ -864,6 +874,9 @@ impl RenderOnce for Button {
                 tooltip.filter(|_| interactive && expanded != Some(true)),
                 |this, (key, perch)| this.tip(key, perch),
             )
+            .when_some(reason.filter(|_| !interactive), |this, reason| {
+                this.tip_label(reason, perch)
+            })
             .when_some(hovered, |this, style| this.hover(move |_| style))
             .when_some(pressed, |this, style| this.active(move |_| style))
             .when(tracked || on_hover.is_some(), |this| {
@@ -882,6 +895,18 @@ impl RenderOnce for Button {
                     })
             })
             .when_some(icon, |this, path| {
+                // With a reserved slot, half the room it leaves goes before the icon, so the
+                // space before the icon matches the space after the label. The icon and the label
+                // move over together rather than the button changing its width.
+                let shifted = |icon: gpui::AnyElement| match inset {
+                    Some(inset) => div()
+                        .flex_none()
+                        .relative()
+                        .left(inset)
+                        .child(icon)
+                        .into_any_element(),
+                    None => icon,
+                };
                 let tinted = |presence: f32| foreground.opacity(presence.clamp(0., 1.));
                 let popped = |presence: f32| POP_FROM + (1. - POP_FROM) * presence;
                 let still = Pixels::ZERO;
@@ -910,14 +935,15 @@ impl RenderOnce for Button {
                             popped(left),
                             travel * moved,
                         );
-                        this.child(
+                        this.child(shifted(
                             div()
                                 .relative()
                                 .flex_none()
                                 .size(ICON)
                                 .child(coming)
-                                .child(going.absolute().top_0().left_0()),
-                        )
+                                .child(going.absolute().top_0().left_0())
+                                .into_any_element(),
+                        ))
                     }
                     None => {
                         // A blend fades each icon over half the swap, the new one first, so
@@ -936,60 +962,43 @@ impl RenderOnce for Button {
                                 }),
                             ),
                         };
-                        match gone {
-                            Some(gone) => this.child(
-                                div()
-                                    .relative()
-                                    .flex_none()
-                                    .size(ICON)
-                                    .child(shown)
-                                    .child(gone.absolute().top_0().left_0()),
-                            ),
-                            None => this.child(shown),
-                        }
+                        this.child(shifted(match gone {
+                            Some(gone) => div()
+                                .relative()
+                                .flex_none()
+                                .size(ICON)
+                                .child(shown)
+                                .child(gone.absolute().top_0().left_0())
+                                .into_any_element(),
+                            None => shown.into_any_element(),
+                        }))
                     }
                 }
             })
             .children(leading)
             .when_some(label, |this, label| match reserved.zip(inset) {
-                // The slot keeps the widest label's room and the label glides inside it, off the
-                // pixel grid so it moves by fractions rather than whole pixels. A label wider
-                // than what is left of the slot runs on into the padding for the moment it
-                // starts there.
-                Some(((slot, _), inset)) => {
-                    // With an icon the inset sits in the padding before it, so the slot gives that
-                    // room back and the label follows the icon directly.
-                    let (width, lead) = match has_icon {
-                        true => (slot - inset, Pixels::ZERO),
-                        false => (slot, inset),
-                    };
-                    this.child(
-                        div().flex_none().w(width).pixel_snap(false).child(
-                            div()
-                                .pixel_snap(false)
-                                .ml(lead)
-                                .whitespace_nowrap()
-                                .child(label),
-                        ),
-                    )
-                }
+                // The slot keeps the widest label's room and the label glides inside it, so the
+                // button keeps its width as the label changes. A label wider than what is left of
+                // the slot runs on into the padding for the moment it starts there.
+                Some(((slot, _), inset)) => this.child(
+                    div().flex_none().w(slot).child(
+                        div()
+                            .relative()
+                            .left(inset)
+                            .whitespace_nowrap()
+                            .child(label),
+                    ),
+                ),
                 // Mid-resize a trailing icon holds to the trailing edge, so the label takes what
                 // room is left before it and is cut there without an ellipsis, which would flicker
-                // as the room grows. The label leaves the pixel grid the box leaves only across:
-                // text off it both ways is drawn unhinted on a fractional baseline and would drop
-                // as the box starts to move and jump back as it lands.
+                // as the room grows.
                 None => {
                     let grows = trailing.is_some() || detail.is_some() || aside.is_some();
                     let text = div()
                         .min_w_0()
                         .when_else(
                             resizing.is_some(),
-                            |this| {
-                                this.overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .pixel_snap(true)
-                                    .pixel_snap_x(false)
-                            },
+                            |this| this.overflow_hidden().whitespace_nowrap(),
                             |this| this.truncate(),
                         )
                         .when(grows && beside.is_none(), |this| this.flex_1())

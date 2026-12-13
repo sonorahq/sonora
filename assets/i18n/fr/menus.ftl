@@ -20,7 +20,6 @@ menu-downloading = Téléchargement en cours. Cliquer pour arrêter
 menu-start-radio = Lancer la radio
 menu-go-to-album = Aller à l'album
 menu-go-to-artist = Aller à l'artiste
-menu-go-to-playlist = Aller à la playlist
 menu-view-details = Voir les détails
 menu-copy-link = Copier le lien
 menu-select-all = Tout sélectionner

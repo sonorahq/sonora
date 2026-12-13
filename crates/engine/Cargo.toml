@@ -13,5 +13,8 @@ music.workspace = true
 sound.workspace = true
 tokio.workspace = true
 
+[dev-dependencies]
+rodio.workspace = true
+
 [lints]
 workspace = true

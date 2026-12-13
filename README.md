@@ -148,8 +148,8 @@ Configuration with NixOS or Home Manager is provided by the module under `progra
   programs.sonora = {
     enable = true;
     settings = {
-      provider = "youtube";
-      gapless = true;
+      general.provider = "youtube";
+      playback.gapless = true;
       appearance.theme = "dark";
     };
   };
@@ -197,26 +197,27 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1584/1584 | 100% |
-| Deutsch (`de`) | 1421/1584 | 90% |
-| Español (`es`) | 1485/1584 | 94% |
-| Català (`ca`) | 1454/1584 | 92% |
-| Français (`fr`) | 1421/1584 | 90% |
-| Italiano (`it`) | 1421/1584 | 90% |
-| Bahasa Indonesia (`id`) | 1475/1584 | 93% |
-| 日本語 (`ja`) | 1421/1584 | 90% |
-| 한국어 (`ko`) | 1584/1584 | 100% |
-| Русский (`ru`) | 1431/1584 | 90% |
-| Українська (`uk`) | 1427/1584 | 90% |
-| Polski (`pl`) | 1421/1584 | 90% |
-| Čeština (`cs`) | 1522/1584 | 96% |
-| Português (Brasil) (`pt-BR`) | 1421/1584 | 90% |
-| Português (Portugal) (`pt-PT`) | 1421/1584 | 90% |
-| 简体中文 (`zh-CN`) | 1421/1584 | 90% |
-| Türkçe (`tr`) | 1421/1584 | 90% |
-| Shqip (`sq`) | 1421/1584 | 90% |
-| Tiếng Việt (`vi`) | 1421/1584 | 90% |
-| فارسی (`fa`) | 1518/1584 | 96% |
+| English (`en-US`) | 1685/1685 | 100% |
+| Deutsch (`de`) | 1440/1685 | 85% |
+| Español (`es`) | 1685/1685 | 100% |
+| Català (`ca`) | 1447/1685 | 86% |
+| Français (`fr`) | 1414/1685 | 84% |
+| Italiano (`it`) | 1414/1685 | 84% |
+| Bahasa Indonesia (`id`) | 1599/1685 | 95% |
+| 日本語 (`ja`) | 1414/1685 | 84% |
+| 한국어 (`ko`) | 1685/1685 | 100% |
+| Русский (`ru`) | 1485/1685 | 88% |
+| Українська (`uk`) | 1433/1685 | 85% |
+| Polski (`pl`) | 1414/1685 | 84% |
+| Čeština (`cs`) | 1515/1685 | 90% |
+| Português (Brasil) (`pt-BR`) | 1414/1685 | 84% |
+| Português (Portugal) (`pt-PT`) | 1414/1685 | 84% |
+| 简体中文 (`zh-CN`) | 1414/1685 | 84% |
+| 繁體中文 (`zh-TW`) | 1684/1685 | 100% |
+| Türkçe (`tr`) | 1664/1685 | 99% |
+| Shqip (`sq`) | 1414/1685 | 84% |
+| Tiếng Việt (`vi`) | 1414/1685 | 84% |
+| فارسی (`fa`) | 1511/1685 | 90% |
 
 <!-- i18n:end -->
 

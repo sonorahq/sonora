@@ -72,6 +72,7 @@ pub struct Ghost {
     base: Div,
     position: Point<Pixels>,
     label: SharedString,
+    more: Option<SharedString>,
     cover: Option<String>,
     fallback: Option<SharedString>,
     badge: Option<SharedString>,
@@ -85,6 +86,7 @@ impl Ghost {
             base: div(),
             position,
             label: label.into(),
+            more: None,
             cover: None,
             fallback: None,
             badge: None,
@@ -106,6 +108,13 @@ impl Ghost {
 
     pub fn circle(mut self) -> Self {
         self.round = true;
+        self
+    }
+
+    /// A count of the other items that travel along, such as `+3`. It sits after the label and
+    /// stays whole while a long label truncates.
+    pub fn more(mut self, count: impl Into<SharedString>) -> Self {
+        self.more = Some(count.into());
         self
     }
 
@@ -148,6 +157,9 @@ impl RenderOnce for Ghost {
             .text_color(theme.foreground)
             .children(leading)
             .child(div().min_w_0().truncate().child(self.label))
+            .when_some(self.more, |chip, more| {
+                chip.child(div().flex_none().whitespace_nowrap().child(more))
+            })
             .when_some(self.badge, |chip, badge| {
                 chip.child(
                     svg()

@@ -149,16 +149,16 @@ pub use swipe::Swipe;
 pub use switch::Switch;
 pub use table::{
     Activate, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp, PageDown,
-    PageUp, Pending, ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectAllRows, SelectFirst,
-    SelectLast, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table, TableDelegate,
-    TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing, rank,
-    show_listing, shown_listing, table,
+    PageUp, Pending, Playing, ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectAllRows,
+    SelectFirst, SelectLast, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table,
+    TableDelegate, TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing,
+    rank, show_listing, shown_listing, table,
 };
 pub use tabs::{TabBar, Tabs};
 pub use theme::{
     ActiveTheme, BACKDROP_TRANSPARENCY, COMPOSITOR_OPACITY, CoverFill, Look, MAX_FONT,
     MAX_LYRICS_SCALE, MAX_TRANSPARENCY, MIN_FONT, MIN_LYRICS_SCALE, Theme, ThemeKind,
-    ThemeOverrides, WindowBlur, backdrop,
+    ThemeOverrides, WindowBlur, backdrop, contrast,
 };
 pub use themed::Themed;
 pub use time::{clock, runtime, tabular};

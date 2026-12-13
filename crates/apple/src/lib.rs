@@ -17,7 +17,6 @@ mod client;
 mod credits;
 mod links;
 mod playback;
-mod progressive;
 mod recommend;
 mod stream;
 mod wire;
@@ -27,8 +26,9 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    AiMarks, Downloads, EditableLibrary, FolderEdits, Keeps, NewReleases, Pins, PlaylistArrival,
-    PlaylistFolders, PlaylistOrder, PublicService, Qualities, Radio, ServiceIds, SongArrival,
+    AiMarks, ArtistBios, Downloads, EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, Keeps,
+    NewReleases, Pins, PlaylistArrival, PlaylistFolders, PlaylistOrder, PublicService, Qualities,
+    Radio, ServiceIds, ShelfPages, SongArrival,
 };
 use music::{
     Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
@@ -36,7 +36,7 @@ use music::{
 };
 
 pub use client::AppleClient;
-pub use progressive::Media;
+pub use music::cenc::Media;
 
 /// The account token a run without a window uses: whatever `SONORA_APPLE_MEDIA_USER_TOKEN`
 /// names, or the one the sign-in window stored.
@@ -141,13 +141,17 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
         // library comes newest first because its listing asks Apple to sort that way, and your
         // own playlists come oldest first.
         features: Features::default()
+            .fact(ArtistBios)
             .with::<dyn Radio>(api.clone())
             .with::<dyn NewReleases>(api.clone())
+            .with::<dyn EditorsPicks>(api.clone())
+            .with::<dyn ShelfPages>(api.clone())
             .with::<dyn Pins>(api.clone())
             .with::<dyn EditableLibrary>(api.clone())
             .with::<dyn PlaylistFolders>(api.clone())
             .with::<dyn PlaylistOrder>(api.clone())
             .with::<dyn FolderEdits>(api.clone())
+            .with::<dyn IsrcLookup>(api.clone())
             .with::<dyn AiMarks>(marks)
             .fact(Keeps)
             .fact(Downloads)
@@ -239,6 +243,7 @@ impl MusicProvider for AppleProvider {
             proof: auth::PROOF,
             // Apple's sign-in page is happy with whatever the backend's own engine says.
             agent: None,
+            style: None,
         })
     }
 }

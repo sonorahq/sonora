@@ -159,7 +159,6 @@ search-saved =
 
 # song page
 song-eyebrow = Трек
-song-view-album = Відкрити альбом
 song-about = Про трек
 song-album = Альбом
 song-album-artist = Виконавець альбому
@@ -210,3 +209,4 @@ tags-composer = Композитор
 tags-publisher = Видавець
 tags-isrc = ISRC
 tags-comment = Коментар
+tags-keep-dates = Зберегти дату файлу

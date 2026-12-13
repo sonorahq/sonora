@@ -11,6 +11,10 @@ toast-local-delete-failed = No se pudieron eliminar algunos archivos de pista
 toast-playlist-added = Lista añadida a tu biblioteca
 toast-playlist-removed = Lista quitada de tu biblioteca
 toast-playlist-visibility = Se cambió la visibilidad de la lista
+toast-folder-created = Carpeta creada
+toast-folder-renamed = Carpeta renombrada
+toast-folder-deleted = Carpeta eliminada
+toast-folder-left = Se sacó de la carpeta
 toast-track-added = Se añadió a { $name }
 toast-track-removed = Se quitó de { $name }
 toast-track-moved = Se movió a { $name }
@@ -64,6 +68,10 @@ toast-queue-removed-tracks = { $count ->
 }
 toast-sleep-ended = El temporizador terminó
 toast-radio-failed = No se pudo iniciar la radio de { $name }
+toast-reposted = Republicado para tus seguidores
+toast-repost-removed = Republicación quitada
+toast-repost-failed = No se pudo cambiar la republicación
+toast-comment-delete-failed = No se pudo eliminar el comentario
 toast-similar-failed = No se encontraron pistas similares a { $name }
 toast-open-failed = No se pudo abrir { $name }
 toast-open-unsupported = { $name } no es un archivo de audio que Sonora pueda reproducir
@@ -79,10 +87,14 @@ toast-soloist-refused = Soloist ya no puede iniciar sesión
 toast-soloist-ready = Spotify ahora suena a través de Soloist
 toast-soloist-remove-failed = No se pudo quitar Soloist
 toast-sign-in-to-play = { $name } solo se reproduce con la sesión iniciada
+toast-plan-refused = { $name } solo reproduce música con un plan de pago
+toast-plan-upgrade = Ver planes
 toast-restore-failed = { $name } no pudo volver a iniciar sesión, así que Sonora siguió sin él
 toast-session-invalidated = Tu sesión de { $name } dejó de ser válida
 toast-sign-in = Iniciar sesión
 toast-track-unplayable = No se pudo reproducir { $name }
+toast-track-unavailable = { $name } no está disponible en streaming
+toast-nothing-available = Ninguna de estas canciones está disponible en streaming
 toast-playback-stopped = La reproducción se detuvo porque no se pudieron reproducir varias pistas seguidas
 toast-track-timed-out = Se agotó el tiempo de espera de { $name }. Revisa tu conexión
 toast-playback-timed-out = La reproducción se detuvo porque no se pudieron reproducir varias pistas seguidas. Con la última se agotó el tiempo de espera, así que revisa tu conexión
@@ -144,8 +156,14 @@ toast-jam-ended = La Jam terminó
 toast-jam-left = Saliste de la Jam
 toast-jam-leave-failed = No se pudo terminar ni abandonar la Jam.
 toast-session-needs-provider = Inicia sesión en un servicio de streaming para empezar una Sesión.
+toast-session-join-needs-provider = Inicia sesión en un servicio de streaming para unirte a una Sesión.
 toast-session-not-found = No hay ninguna Sesión con ese código.
 toast-session-provider = Esta Sesión reproduce desde { $name }. Inicia sesión en { $name } para unirte.
+toast-session-not-here = { $name } no está en este servicio. La reproducción se pausa aquí hasta que la Sesión pase a otra canción.
+toast-session-lookup-failed = No se pudo buscar { $name } en este servicio. La reproducción se pausa aquí hasta que la Sesión pase a otra canción.
+toast-session-clean-only = En este servicio solo está la versión sin contenido explícito de { $name }, así que es la que suena aquí.
+toast-session-track-failed = { $name } no se puede reproducir aquí. La Sesión sigue en ella y la reproducción continúa con la siguiente canción.
+toast-session-unsupported = Los miembros de esta Sesión escuchan en servicios distintos. Actualiza Sonora para unirte.
 toast-session-full = Esa Sesión está llena.
 toast-session-rate-limited = Demasiados códigos incorrectos. Inténtalo de nuevo en unos minutos.
 toast-session-too-many = Tu red ya aloja todas las Sesiones que puede. Termina una para empezar otra.
@@ -159,6 +177,8 @@ toast-sessions-server-saved = Se guardó el servidor de Sesiones
 toast-sessions-server-empty = Escribe primero la dirección de tu servidor
 toast-sessions-server-malformed = Eso no parece una dirección de servidor
 toast-sessions-server-silent = Ningún servidor de Sonora Sessions responde en esta dirección, así que no se guardó
+toast-cover-server-saved = Servidor de portadas guardado
+toast-cover-server-empty = Primero escribe la dirección de tu servidor de portadas
 
 # trouble
 trouble-offline = Sin conexión
@@ -186,9 +206,12 @@ toast-downloads-cancelled = { $count ->
     [one] Se canceló la descarga de { $count } pista
    *[other] Se canceló la descarga de { $count } pistas
 }
-toast-settings-broken = Corrige la línea { $name } de settings.json para guardar los cambios
+toast-settings-broken = Corrige la línea { $name } de settings.toml para guardar los cambios
+toast-settings-unmoved = Corrige { $name } y reinicia Sonora para conservar tus ajustes
 toast-tray-unavailable = No hay ninguna bandeja del sistema donde poner el icono
+toast-autostart-failed = No se pudo cambiar si Sonora se abre al iniciar sesión
 toast-link-copied = Enlace copiado
+toast-share-failed = El servidor no pudo crear un enlace para compartir
 toast-lyrics-copied = Letra copiada
 toast-link-sign-in = Inicia sesión en { $name } para abrir este enlace
 toast-keybind-taken = { $name } ya no tiene ese atajo
@@ -198,7 +221,7 @@ toast-theme-install-failed = No se puede instalar { $name }
 toast-theme-delete-failed = No se puede eliminar { $name }
 toast-code-copied = Código copiado
 toast-settings-save-failed = No se pudieron guardar los ajustes
-toast-settings-overwritten = settings.json cambió en el disco, así que tu último cambio no se guardó
+toast-settings-overwritten = settings.toml cambió en el disco, así que tu último cambio no se guardó
 toast-widevine-download-failed = No se pudo descargar Widevine
 toast-widevine-install-failed = No se pudo instalar Widevine
 toast-widevine-remove-failed = No se pudo quitar Widevine
@@ -213,6 +236,16 @@ toast-scan-issues = { $count ->
 }
 toast-folder-removed = Se quitó { $name }
 toast-folder-missing = { $name } ya no está en el disco
+toast-station-not-saved = No se pudo guardar la estación de radio
+toast-station-not-removed = No se pudo quitar la estación de radio
+toast-stations-imported = { $count ->
+    [one] Se importó una estación de radio
+   *[other] Se importaron { $count } estaciones de radio
+}
+toast-stations-none-found = No se encontraron estaciones de radio en este archivo
+toast-stations-not-imported = No se pudieron importar las estaciones de radio
+toast-stations-exported = Estaciones de radio exportadas
+toast-stations-not-exported = No se pudieron exportar las estaciones de radio
 toast-history-removed = { $count ->
     [one] Se quitó del historial
    *[other] Se quitaron { $count } canciones del historial

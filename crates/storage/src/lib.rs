@@ -42,6 +42,17 @@ const SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS plays_scope_time
         ON plays (scope, played_at DESC);
+    CREATE TABLE IF NOT EXISTS forgotten_plays (
+        scope TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        played_at INTEGER NOT NULL,
+        PRIMARY KEY (scope, provider, track_id, played_at)
+    );
+    CREATE TABLE IF NOT EXISTS play_horizons (
+        scope TEXT PRIMARY KEY,
+        cleared_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS flags (
         key TEXT PRIMARY KEY,
         value INTEGER NOT NULL
@@ -134,7 +145,7 @@ impl Database {
 
     pub fn at(path: PathBuf) -> Self {
         Self {
-            file: Arc::new(File::new(path, SCHEMA, "app state")),
+            file: Arc::new(File::new(path, SCHEMA, None, "app state")),
         }
     }
 
@@ -152,6 +163,7 @@ impl Database {
 pub(crate) struct File {
     path: PathBuf,
     schema: &'static str,
+    migrate: Option<fn(&Connection) -> Result<()>>,
     /// Names the database in the errors a caller sees.
     what: &'static str,
     /// `None` until a connection prepared the file, then whether it runs in write-ahead mode.
@@ -161,10 +173,16 @@ pub(crate) struct File {
 }
 
 impl File {
-    pub(crate) fn new(path: PathBuf, schema: &'static str, what: &'static str) -> Self {
+    pub(crate) fn new(
+        path: PathBuf,
+        schema: &'static str,
+        migrate: Option<fn(&Connection) -> Result<()>>,
+        what: &'static str,
+    ) -> Self {
         Self {
             path,
             schema,
+            migrate,
             what,
             prepared: Mutex::new(None),
             idle: Mutex::new(Vec::new()),
@@ -204,6 +222,9 @@ impl File {
         connection
             .execute_batch(self.schema)
             .with_context(|| format!("cannot prepare {}", self.what))?;
+        if let Some(migrate) = self.migrate {
+            migrate(&connection).with_context(|| format!("cannot migrate {}", self.what))?;
+        }
         configure(&connection, ahead, self.what)?;
         *prepared = Some(ahead);
         Ok(connection)

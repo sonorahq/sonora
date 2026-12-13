@@ -83,7 +83,7 @@ impl UserView {
         let profile = self.profile.read(cx);
         let loading = profile.is_loading();
         let listed = profile.playlists();
-        let layout = CardGrid::layout(self.width.get(), window);
+        let layout = CardGrid::layout(self.width.get(), window, cx);
 
         let total = listed.len();
         let cards = match loading {

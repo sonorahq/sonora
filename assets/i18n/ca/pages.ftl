@@ -177,7 +177,6 @@ search-saved =
 
 # song page
 song-eyebrow = Cançó
-song-view-album = Mostra l'àlbum
 song-about = Sobre aquesta cançó
 song-album = Àlbum
 song-album-artist = Artista de l'àlbum
@@ -229,6 +228,7 @@ tags-composer = Compositor
 tags-publisher = Editor
 tags-isrc = ISRC
 tags-comment = Comentari
+tags-keep-dates = Conserva la data del fitxer
 
 # Noves publicacions
 releases-eyebrow = Dels artistes que segueixes

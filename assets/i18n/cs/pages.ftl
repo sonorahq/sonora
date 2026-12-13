@@ -199,7 +199,6 @@ search-saved =
 
 # song page
 song-eyebrow = Skladba
-song-view-album = Zobrazit album
 song-about = O této skladbě
 song-album = Album
 song-album-artist = Interpret alba
@@ -251,6 +250,7 @@ tags-composer = Skladatel
 tags-publisher = Vydavatel
 tags-isrc = ISRC
 tags-comment = Komentář
+tags-keep-dates = Zachovat datum souboru
 releases-eyebrow = Od interpretů, které sleduješ
 releases-checking = Kontroluje se { $done } z { $total } interpretů
 releases-filters = Typy vydání

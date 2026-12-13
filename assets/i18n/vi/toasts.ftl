@@ -159,7 +159,7 @@ toast-download-cancelled = Đã hủy tải xuống { $name }
 toast-downloads-cancelled = { $count ->
    *[other] Đã hủy tải xuống { $count } bài hát
 }
-toast-settings-broken = Hãy sửa dòng { $name } trong settings.json để lưu thay đổi
+toast-settings-broken = Hãy sửa dòng { $name } trong settings.toml để lưu thay đổi
 toast-tray-unavailable = Không có khay hệ thống để đặt biểu tượng
 toast-link-copied = Đã sao chép liên kết
 toast-lyrics-copied = Đã sao chép lời bài hát
@@ -171,7 +171,7 @@ toast-theme-install-failed = Không thể cài đặt { $name }
 toast-theme-delete-failed = Không thể xóa { $name }
 toast-code-copied = Đã sao chép mã
 toast-settings-save-failed = Không thể lưu cài đặt
-toast-settings-overwritten = settings.json đã thay đổi trên đĩa, nên thay đổi gần nhất của bạn chưa được lưu
+toast-settings-overwritten = settings.toml đã thay đổi trên đĩa, nên thay đổi gần nhất của bạn chưa được lưu
 toast-widevine-download-failed = Không thể tải xuống Widevine
 toast-widevine-install-failed = Không thể cài đặt Widevine
 toast-widevine-remove-failed = Không thể gỡ bỏ Widevine

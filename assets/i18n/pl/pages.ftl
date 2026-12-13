@@ -155,7 +155,6 @@ search-saved =
 
 # song page
 song-eyebrow = Utwór
-song-view-album = Zobacz album
 song-about = O utworze
 song-album = Album
 song-album-artist = Wykonawca albumu
@@ -206,3 +205,4 @@ tags-composer = Kompozytor
 tags-publisher = Wydawca
 tags-isrc = ISRC
 tags-comment = Komentarz
+tags-keep-dates = Zachowaj datę pliku

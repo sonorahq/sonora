@@ -184,7 +184,6 @@ search-saved =
 
 # song page
 song-eyebrow = آهنگ
-song-view-album = مشاهده آلبوم
 song-about = درباره این آهنگ
 song-album = آلبوم
 song-album-artist = هنرمند آلبوم
@@ -236,6 +235,7 @@ tags-composer = آهنگساز
 tags-publisher = ناشر
 tags-isrc = ISRC
 tags-comment = نظر
+tags-keep-dates = حفظ تاریخ فایل
 
 # New releases
 releases-eyebrow = از هنرمندانی که دنبال می‌کنید

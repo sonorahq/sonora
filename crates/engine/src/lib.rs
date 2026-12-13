@@ -151,6 +151,13 @@ pub trait Fetch: Send + Sync + 'static {
     /// then returns, so the audio thread can take the stop. The default has nothing to give up.
     fn abandon(&self, _loaded: &Self::Loaded) {}
 
+    /// Whether a track fetched ahead broke before it played and can no longer play in full. The
+    /// engine then drops it and fetches the track again when it is wanted, so a failure surfaces
+    /// as that load's error instead of a track that ends early. The default never spoils.
+    fn spoiled(&self, _loaded: &Self::Loaded) -> bool {
+        false
+    }
+
     /// What a live stream says it plays now, as it changes, for a track that names it. Every
     /// track but a radio station answers `None`.
     fn titles(
@@ -615,7 +622,36 @@ async fn engine_loop<F: Fetch>(
     let (downloads, mut downloaded) = unbounded_channel::<TrackId>();
 
     loop {
+        // A join comes first. The app answers the end it reports with a load, and that load has
+        // to find the engine already moved on, or it resumes a join that never happened.
         tokio::select! {
+            biased;
+            join = joined.recv() => {
+                // The audio thread has ended. One that lost its output tells `gone` before it
+                // returns, but joins are read first, so the closed `joined` is seen before
+                // `gone`. Without reading `gone` here the engine would end without telling the
+                // state to rebuild it, and playback would stay silent.
+                let Some(join) = join else {
+                    if gone.try_recv().is_ok() {
+                        events.send(PlaybackEvent::OutputChanged { heard: heard.position(&cue) }).ok();
+                        return;
+                    }
+                    break;
+                };
+                let before = current.clone();
+                // A join heard while a load is fetching comes from the decoder that load stopped.
+                if inflight.is_none() {
+                    // A segue that reached the audio thread after the end was heard never
+                    // joined, so a seamless load of it has to start it rather than resume.
+                    if current.as_ref() == Some(&join.ended) && join.next != segued {
+                        segued = None;
+                    }
+                    settle(&mut current, join);
+                }
+                if current != before {
+                    watch_ahead(&fetch, &current, &mut ahead, &downloads, &events, &mut watching);
+                }
+            }
             command = commands.recv() => {
                 let Some(command) = command else { break };
                 match command {
@@ -669,6 +705,7 @@ async fn engine_loop<F: Fetch>(
                             false => PlaybackEvent::Paused { id: Some(id.clone()), at: position },
                         });
 
+                        discard_spoiled(fetch.as_ref(), &mut ahead);
                         let held = ahead
                             .take_if(|(cached, _)| *cached == id)
                             .map(|(_, loaded)| loaded);
@@ -696,6 +733,7 @@ async fn engine_loop<F: Fetch>(
                         if current.is_none() || current.as_ref() == Some(&id) {
                             continue;
                         }
+                        discard_spoiled(fetch.as_ref(), &mut ahead);
                         let held = ahead
                             .as_ref()
                             .filter(|(cached, _)| *cached == id)
@@ -888,32 +926,6 @@ async fn engine_loop<F: Fetch>(
                     events.send(event).ok();
                 }
             }
-            join = joined.recv() => {
-                // The audio thread has ended. One that lost its output tells `gone` before it
-                // returns, but `select!` picks among ready branches at random and can see the
-                // closed `joined` first. Without reading `gone` here the engine would end
-                // without telling the state to rebuild it, and playback would stay silent.
-                let Some(join) = join else {
-                    if gone.try_recv().is_ok() {
-                        events.send(PlaybackEvent::OutputChanged { heard: heard.position(&cue) }).ok();
-                        return;
-                    }
-                    break;
-                };
-                let before = current.clone();
-                // A join heard while a load is fetching comes from the decoder that load stopped.
-                if inflight.is_none() {
-                    // A segue that reached the audio thread after the end was heard never
-                    // joined, so a seamless load of it has to start it rather than resume.
-                    if current.as_ref() == Some(&join.ended) && join.next != segued {
-                        segued = None;
-                    }
-                    settle(&mut current, join);
-                }
-                if current != before {
-                    watch_ahead(&fetch, &current, &mut ahead, &downloads, &events, &mut watching);
-                }
-            }
             done = downloaded.recv() => {
                 let Some(id) = done else { break };
                 if current.as_ref() == Some(&id) {
@@ -1061,6 +1073,17 @@ fn watch_ahead<F: Fetch>(
     *watching = ahead
         .take_if(|(id, _)| Some(&*id) == current.as_ref())
         .map(|(id, loaded)| watch(fetch, &id, &loaded, downloads, events));
+}
+
+/// Drops the track fetched ahead when it broke since it arrived, so the next load or preload of
+/// it fetches it again.
+fn discard_spoiled<F: Fetch>(fetch: &F, ahead: &mut Option<(TrackId, F::Loaded)>) {
+    if let Some((id, _)) = ahead.take_if(|(_, loaded)| fetch.spoiled(loaded)) {
+        log::debug!(
+            "playback: dropping {}, it broke while fetched ahead",
+            logged(&id)
+        );
+    }
 }
 
 /// Hands the audio thread a join that was waiting for the track it follows to start.
@@ -1414,7 +1437,9 @@ fn audio_loop<F: Fetch>(
                 // after a seek into the last seconds. The track lined up late still follows it on
                 // the sample, since the join has not been heard yet.
                 Job::Queue { id, loaded } => match &mut joining {
-                    Some(join) if current.is_none() && join.next.is_none() => {
+                    Some(join)
+                        if current.is_none() && join.next.is_none() && !fetch.spoiled(&loaded) =>
+                    {
                         let duration = fetch.length(&loaded);
                         current = Playing::open(
                             fetch.as_ref(),
@@ -1571,7 +1596,10 @@ fn audio_loop<F: Fetch>(
             else {
                 continue;
             };
-            let next = queued.take().and_then(|(id, loaded)| {
+            // A queued track that broke would only play the part it holds, so the track ahead
+            // ends without a join and the load that follows fetches it again.
+            let next = queued.take().filter(|(_, loaded)| !fetch.spoiled(loaded));
+            let next = next.and_then(|(id, loaded)| {
                 let duration = fetch.length(&loaded);
                 current = Playing::open(
                     fetch.as_ref(),
@@ -1744,6 +1772,199 @@ async fn unseal<F: Fetch>(fetch: &F, ids: Vec<TrackId>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// How long every clip of [`Clips`] plays. The decoder runs about 2.4 s ahead of the
+    /// output at 44.1 kHz, so a shorter clip ends before the join into it is heard.
+    const CLIP: Duration = Duration::from_secs(4);
+    /// How long a test waits for the engine before it fails.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// Every fetch of [`Clips`] in order, with the flag that spoils it.
+    type Loads = Mutex<Vec<(TrackId, Arc<AtomicBool>)>>;
+
+    /// A fetch whose tracks are silent clips, each numbered by which fetch of its track made it. A test can
+    /// spoil the last load of a track, as a refused key spoils a Spotify preload.
+    #[derive(Clone, Default)]
+    struct Clips {
+        loads: Arc<Loads>,
+        opened: Arc<Mutex<Vec<(TrackId, usize)>>>,
+    }
+
+    #[derive(Clone)]
+    struct Clip {
+        load: usize,
+        spoiled: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl Fetch for Clips {
+        type Loaded = Clip;
+
+        fn name(&self) -> &'static str {
+            "clips"
+        }
+
+        async fn load(&self, id: &TrackId, _ask: Ask) -> Result<Clip> {
+            let spoiled = Arc::new(AtomicBool::new(false));
+            let mut loads = self.loads.lock().unwrap();
+            loads.push((id.clone(), spoiled.clone()));
+            let load = loads.iter().filter(|(loaded, _)| loaded == id).count();
+            Ok(Clip { load, spoiled })
+        }
+
+        fn spoiled(&self, clip: &Clip) -> bool {
+            clip.spoiled.load(Ordering::SeqCst)
+        }
+
+        fn open(&self, id: &TrackId, clip: &Clip, _at: Duration) -> Option<Decoded> {
+            self.opened.lock().unwrap().push((id.clone(), clip.load));
+            let media = sound::decode::Media::new(std::io::Cursor::new(silence(CLIP)));
+            let decoder = rodio::Decoder::builder().with_data(media).build().ok()?;
+            Some(Decoded::new(decoder))
+        }
+    }
+
+    impl Clips {
+        /// How many times track `id` was fetched.
+        fn loads_of(&self, id: &TrackId) -> usize {
+            let loads = self.loads.lock().unwrap();
+            loads.iter().filter(|(loaded, _)| loaded == id).count()
+        }
+
+        /// Which loads of track `id` the audio thread opened, in order.
+        fn opened_of(&self, id: &TrackId) -> Vec<usize> {
+            let opened = self.opened.lock().unwrap();
+            opened
+                .iter()
+                .filter(|(loaded, _)| loaded == id)
+                .map(|(_, load)| *load)
+                .collect()
+        }
+
+        /// Breaks the last load of track `id`.
+        fn spoil(&self, id: &TrackId) {
+            let loads = self.loads.lock().unwrap();
+            let (_, spoiled) = loads.iter().rev().find(|(loaded, _)| loaded == id).unwrap();
+            spoiled.store(true, Ordering::SeqCst);
+        }
+
+        /// Waits until track `id` was fetched `count` times, and a moment more for the engine
+        /// to take in the last fetch.
+        async fn fetched(&self, id: &TrackId, count: usize) {
+            eventually("the engine never fetched the track", || {
+                self.loads_of(id) >= count
+            })
+            .await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Waits until `done` holds, and fails with `failure` when it never does.
+    async fn eventually(failure: &str, done: impl Fn() -> bool) {
+        let waited = tokio::time::timeout(PATIENCE, async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        waited.await.expect(failure);
+    }
+
+    /// A mono 16-bit WAV file of silence that lasts `length`.
+    fn silence(length: Duration) -> Vec<u8> {
+        const RATE: u32 = 44_100;
+        let data = (RATE as f32 * length.as_secs_f32()) as u32 * 2;
+        let mut wav = Vec::with_capacity(44 + data as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&RATE.to_le_bytes());
+        wav.extend_from_slice(&(RATE * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data.to_le_bytes());
+        wav.resize(44 + data as usize, 0);
+        wav
+    }
+
+    fn config() -> PlaybackConfig {
+        PlaybackConfig {
+            tuning: Tuning::default(),
+            position_interval: Duration::from_millis(100),
+            gain: 1.0,
+            equalizer: sound::equalizer::EqualizerWriter::new(
+                false,
+                sound::equalizer::Curve::bands(&[]),
+            )
+            .reader(),
+            meter: Default::default(),
+            analyzer: Default::default(),
+            vault: None,
+        }
+    }
+
+    /// Reads events until one matches `wanted`.
+    async fn until(
+        events: &mut Box<dyn PlaybackEvents>,
+        wanted: impl Fn(&PlaybackEvent) -> bool,
+    ) -> PlaybackEvent {
+        let waited = tokio::time::timeout(PATIENCE, async {
+            loop {
+                let event = events.next().await.expect("the engine ended");
+                if wanted(&event) {
+                    return event;
+                }
+            }
+        });
+        waited.await.expect("the engine never sent the event")
+    }
+
+    /// A preload that broke after it was fetched is fetched again when the track is loaded.
+    #[tokio::test]
+    async fn a_spoiled_preload_is_fetched_again_on_load() {
+        let fetch = Clips::default();
+        let (player, _events) = start(fetch.clone(), config());
+        let (one, two) = (TrackId::from("one"), TrackId::from("two"));
+        player.load_paused_at(&one, Duration::ZERO).unwrap();
+        player.preload(&two, false).unwrap();
+        fetch.fetched(&two, 1).await;
+        fetch.spoil(&two);
+        player.load(&two, Duration::ZERO, false).unwrap();
+        eventually("the broken fetch was not fetched again", || {
+            fetch.loads_of(&two) == 2
+        })
+        .await;
+    }
+
+    /// A track lined up for a gapless join that broke before the join is not joined. The track
+    /// ahead ends, and the load that follows fetches it again.
+    #[tokio::test]
+    #[ignore = "needs an audio output"]
+    async fn a_spoiled_segue_is_not_joined() {
+        let fetch = Clips::default();
+        let (player, mut events) = start(fetch.clone(), config());
+        let (one, two) = (TrackId::from("one"), TrackId::from("two"));
+        player.load_paused_at(&one, Duration::ZERO).unwrap();
+        player.preload(&two, true).unwrap();
+        fetch.fetched(&two, 1).await;
+        fetch.spoil(&two);
+        player.play();
+        until(
+            &mut events,
+            |event| matches!(event, PlaybackEvent::Ended { id } if id.as_ref() == Some(&one)),
+        )
+        .await;
+        player.load(&two, Duration::ZERO, true).unwrap();
+        eventually("the engine never opened the track", || {
+            !fetch.opened_of(&two).is_empty()
+        })
+        .await;
+        assert_eq!(fetch.opened_of(&two), vec![2], "the broken fetch played");
+    }
 
     /// Keeps a resource alive until a pending provider load is cancelled.
     fn pending_load() -> (tokio::task::AbortHandle, tokio::sync::oneshot::Receiver<()>) {

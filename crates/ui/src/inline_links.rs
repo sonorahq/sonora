@@ -37,13 +37,15 @@ impl InlineLink {
 }
 
 type ClickHandler = Rc<dyn Fn(SharedString, &mut App) + 'static>;
+type RestHandler = Rc<dyn Fn(SharedString, bool, &mut App) + 'static>;
 type SecondaryHandler = Rc<dyn Fn(&InlineLink, &MouseDownEvent, &mut Window, &mut App) + 'static>;
 type PinFor = Rc<dyn Fn(&InlineLink, &App) -> Option<Pin> + 'static>;
 
-/// What a link does when it is clicked, right-clicked and dragged.
+/// What a link does when it is clicked, right-clicked, dragged and rested on.
 #[derive(Clone, Default)]
 struct Handlers {
     click: Option<ClickHandler>,
+    rest: Option<RestHandler>,
     secondary: Option<SecondaryHandler>,
     pin: Option<PinFor>,
     /// The pin of each link, by its place in the line, resolved from `pin` once a render.
@@ -106,6 +108,13 @@ impl InlineLinks {
 
     pub fn on_click(mut self, handler: impl Fn(SharedString, &mut App) + 'static) -> Self {
         self.handlers.click = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs `handler` with a link's value when the pointer comes onto the link and again with
+    /// `false` when it leaves, so the caller can read ahead what a click would open.
+    pub fn on_rest(mut self, handler: impl Fn(SharedString, bool, &mut App) + 'static) -> Self {
+        self.handlers.rest = Some(Rc::new(handler));
         self
     }
 
@@ -482,6 +491,10 @@ fn link(
                     window.prevent_default();
                     handler(&link, event, window, cx);
                 })
+            })
+            .when_some(handlers.rest, |this, handler| {
+                let value = value.clone();
+                this.on_hover(move |resting, _, cx| handler(value.clone(), *resting, cx))
             })
             .when_some(handlers.click, |this, handler| {
                 this.on_click(move |_, _, cx| {
