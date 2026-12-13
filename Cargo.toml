@@ -75,8 +75,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "2dec30604ae1f0bb135788f45348f152d5a59ae5" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "2dec30604ae1f0bb135788f45348f152d5a59ae5", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "469cee3ae1d5b6156f77a36ec01c3a60b94b6997" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "469cee3ae1d5b6156f77a36ec01c3a60b94b6997", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -288,6 +288,10 @@ symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "
 # RustAudio/rodio#920, which moves rodio to Symphonia 0.6, with its seeks fixed to keep the channel
 # order and to end the track when a seek lands past what the demuxer can reach.
 rodio = { git = "https://github.com/sonorahq/rodio", rev = "aae5ad20127b258f293c1a073d3692bfa81c52ac" }
+# cpal 0.18.2 plus RustAudio/cpal#1409, which lets the PulseAudio host name the application and
+# its streams instead of `cpal-pulseaudio-<pid>`, so Discord's screen share and volume mixers see
+# Sonora.
+cpal = { git = "https://github.com/sonorahq/cpal", rev = "a37ee787063ba91ba78d3c5edd54b5a1fc44036d" }
 opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "addaa7a4a17b796cc3b6d4bcdea2aa9559d6132c" }
 
 [workspace.lints.clippy]

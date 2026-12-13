@@ -73,6 +73,7 @@ keybind-refresh = 重新整理
 keybind-toggle-fullscreen = 正在播放
 keybind-toggle-queue = 顯示播放佇列
 keybind-toggle-lyrics = 顯示歌詞
+keybind-toggle-sidebar = 顯示或隱藏側邊欄
 keybind-toggle-window-fullscreen = 視窗全螢幕
 keybind-increase-font-size = 增大文字
 keybind-decrease-font-size = 減小文字

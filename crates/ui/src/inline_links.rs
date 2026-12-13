@@ -67,6 +67,7 @@ pub struct InlineLinks {
     color: Hsla,
     text_size: Option<Pixels>,
     clip: bool,
+    wrap: bool,
     handlers: Handlers,
 }
 
@@ -85,6 +86,7 @@ impl InlineLinks {
             color,
             text_size: None,
             clip: false,
+            wrap: false,
             handlers: Handlers::default(),
         }
     }
@@ -96,6 +98,13 @@ impl InlineLinks {
 
     pub fn truncate(mut self) -> Self {
         self.clip = true;
+        self
+    }
+
+    /// Runs the links onto further lines where one is too short for them all, each link whole
+    /// and the separator closing the line it ends, rather than cutting the line at its box.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
         self
     }
 
@@ -151,6 +160,7 @@ impl RenderOnce for InlineLinks {
             color,
             text_size,
             clip,
+            wrap,
             handlers,
         } = self;
         let handlers = Handlers {
@@ -167,7 +177,8 @@ impl RenderOnce for InlineLinks {
         let mut links = base
             .flex()
             .min_w_0()
-            .when(!clip, |this| this.overflow_hidden())
+            .when(!clip && !wrap, |this| this.overflow_hidden())
+            .when(wrap && !clip, |this| this.flex_wrap())
             .text_color(color)
             .when_some(text_size, |this, text_size| this.text_size(text_size))
             .when(clip, |this| this.whitespace_nowrap());
@@ -195,6 +206,19 @@ impl RenderOnce for InlineLinks {
                     .into_any_element()
             })),
             (_, true) => links.child(Fitted::new(id, items, handlers)),
+            (_, false) if wrap => {
+                links.children(items.into_iter().enumerate().map(|(index, item)| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .max_w_full()
+                        .min_w_0()
+                        .child(link(&id, index, count, item, handlers.clone(), false, None))
+                        .when(index + 1 < count, |this| {
+                            this.child(div().flex_none().child(SEPARATOR))
+                        })
+                }))
+            }
             (_, false) => links.children(items.into_iter().enumerate().map(|(index, item)| {
                 joined(
                     index,
