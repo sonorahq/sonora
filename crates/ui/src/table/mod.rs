@@ -616,6 +616,15 @@ impl<S: TableSource> TableDelegate<S> {
         self.pick(row, false, false);
     }
 
+    /// Picks the shown rows from source row `first` to source row `last`, as a click on the
+    /// first and a shift click on the last would.
+    pub fn select_span(&mut self, first: usize, last: usize) {
+        self.pick(first, false, false);
+        if last != first {
+            self.pick(last, true, false);
+        }
+    }
+
     /// Marks every row the table shows, leaving out what a search, filter or limit holds back.
     /// The caret lands on the last of them and the anchor on the first, so a shift-walk carries
     /// on from the end. Answers whether anything was marked, which a source that takes one row
@@ -1196,9 +1205,10 @@ pub struct TableState<S: TableSource> {
     /// A row of a wider selection pressed down, which picks it alone only once the press ends
     /// in a click, so a drag from it carries the whole selection.
     held_pick: Option<usize>,
-    /// The source rows a drag carries, captured when it starts so a selection a key changes
-    /// while the drag runs cannot make the drop move rows the drag does not hold.
-    drag_rows: Option<Vec<usize>>,
+    /// The source rows a selection drag carries, beside the pins it was handed, captured when
+    /// it starts so a selection a key changes while the drag runs cannot make the drop move rows
+    /// the drag does not hold. The pins tell this drag from a later one this table did not start.
+    drag_rows: Option<(Rc<[Pin]>, Vec<usize>)>,
     /// The row views drawn lately, by source row, with the turn each was last drawn on. Rows
     /// off screen stay until more than [`KEPT_ROWS`] of them gather.
     drawn_rows: HashMap<usize, (Entity<TableRow<S>>, u64)>,
@@ -1391,12 +1401,18 @@ impl<S: TableSource> TableState<S> {
             true => self.delegate.picked(),
             false => vec![row],
         };
-        let pins = rows
+        let pins: Rc<[Pin]> = rows
             .iter()
             .filter_map(|&row| self.delegate.source.pin(row, cx))
             .collect();
-        self.drag_rows = Some(rows);
-        dragged.carry(pins);
+        dragged.carry(pins.clone());
+        self.drag_rows = Some((pins, rows));
+    }
+
+    /// The rows `dragged` carries when it is a selection drag this table started.
+    fn carried_rows(&self, dragged: &DraggedPin) -> Option<&[usize]> {
+        let (pins, rows) = self.drag_rows.as_ref()?;
+        (dragged.is_group() && Rc::ptr_eq(pins, &dragged.pins())).then_some(rows.as_slice())
     }
 
     /// Picks source row `row` as a mouse press with `modifiers` does.
@@ -1435,10 +1451,7 @@ impl<S: TableSource> TableState<S> {
         let Some(held) = dragged.spot(ROWS) else {
             return;
         };
-        let picked: &[usize] = match dragged.is_group() {
-            true => self.drag_rows.as_deref().unwrap_or_default(),
-            false => &[],
-        };
+        let picked = self.carried_rows(dragged).unwrap_or_default();
         let gap = drop_gap(event.bounds, event.event.position, target).filter(|gap| {
             match picked.is_empty() {
                 // a picked run that sits apart still moves at the gaps between its rows
@@ -1457,7 +1470,11 @@ impl<S: TableSource> TableState<S> {
     /// the drag captured when it started.
     fn land(&mut self, dragged: &DraggedPin, target: usize, cx: &mut Context<Self>) {
         let gap = self.drop_gap.take();
-        let rows = self.drag_rows.take().unwrap_or_default();
+        let rows = self
+            .carried_rows(dragged)
+            .map(<[usize]>::to_vec)
+            .unwrap_or_default();
+        self.drag_rows = None;
         cx.notify();
         let Some(held) = dragged.spot(ROWS) else {
             return;
@@ -3139,7 +3156,12 @@ impl<S: TableSource> Render for TableState<S> {
             // A row dragged out of the table no longer has a gap to land in.
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedPin>, _, cx| {
-                    if this.drop_gap.is_some() && !event.bounds.contains(&event.event.position) {
+                    let inside = event.bounds.contains(&event.event.position);
+                    let dragged = event.drag(cx);
+                    if this.carried_rows(dragged).is_some() {
+                        dragged.mark_moving(inside && this.row_moves(cx) == RowMoves::On);
+                    }
+                    if this.drop_gap.is_some() && !inside {
                         this.drop_gap = None;
                         cx.notify();
                     }
