@@ -885,6 +885,7 @@ impl QueuePanel {
         &self,
         listing: QueueView,
         sections: Sections,
+        pitch: Pixels,
         cx: &mut Context<Self>,
     ) -> gpui::UniformList {
         let remote = !listing.editable();
@@ -901,7 +902,7 @@ impl QueuePanel {
         let past_group = self.past_picked_pins(cx);
         // A uniform list only draws rows inside its padding, so the space under a see-through
         // player bar is made of blank rows, which keeps the songs scrolling under it drawn.
-        let under = (self.panel.bottom(cx) / cx.theme().metrics.list_row).ceil() as usize;
+        let under = (self.panel.bottom(cx) / pitch).ceil() as usize;
 
         uniform_list(
             "queue-rows",
@@ -914,7 +915,7 @@ impl QueuePanel {
                 let row = |index, cx: &mut Context<Self>| match sections.slot(index) {
                     None => div().into_any_element(),
                     Some(Slot::Header(key)) => {
-                        let label = section_label(key, cx);
+                        let label = section_label(key, pitch);
                         match (key, from.clone()) {
                             ("queue-now-playing", Some((name, place))) => label
                                 .w_full()
@@ -1103,9 +1104,12 @@ impl Render for QueuePanel {
                         )
                     })
                     .when(!empty, |this| {
+                        // UniformList measures the first section heading to place every slot.
+                        let pitch = snapped(cx.theme().metrics.list_row, window);
                         this.child(
                             div().flex_1().min_h_0().child(
                                 Scroller::listing("queue-rows", &self.scrollbar)
+                                    .uniform_rows(cx.theme().metrics.pad, pitch, sections.len())
                                     .bottom_inset(self.panel.bottom(cx))
                                     .bar_bottom(self.panel.bar_clearance)
                                     .when(effects(), |this| {
@@ -1128,7 +1132,7 @@ impl Render for QueuePanel {
                                         this.fade_edges(over, under)
                                     })
                                     .child(
-                                        self.rows(listing, sections.clone(), cx)
+                                        self.rows(listing, sections.clone(), pitch, cx)
                                             .px_2()
                                             .pt(cx.theme().metrics.pad)
                                             .track_scroll(&self.scroll)

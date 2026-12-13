@@ -3117,17 +3117,22 @@ impl<S: TableSource> Render for TableState<S> {
         div()
             .when_some(self.bar.clone(), |this, bar| {
                 let scroll = bar.read(cx).scroll().clone();
-                let covered = self.viewport.covered;
+                let viewport = self.viewport;
+                let count = self.delegate.slots();
                 this.on_children_prepainted(move |bounds, _, cx| {
-                    let marker = playing_slot.and_then(|slot| {
-                        bounds.first().map(|bounds| {
-                            let top =
-                                bounds.top() - masked - scroll.bounds().top() - scroll.offset().y;
-                            crate::RowMarker {
-                                center: top + head + row * (slot as f32 + 0.5),
-                                covered_top: head,
-                                covered_bottom: covered,
-                            }
+                    let marker = bounds.first().and_then(|bounds| {
+                        let top = bounds.top() - masked - scroll.bounds().top() - scroll.offset().y;
+                        // The page can reserve the top of the scroll area for a pinned hero.
+                        // The column heading already takes the same space before every row.
+                        let inset =
+                            (scroll.bounds().size.height - viewport.height).max(Pixels::ZERO);
+                        bar.read(cx)
+                            .glide()
+                            .rows(count, |i| top - inset + row * i as f32);
+                        playing_slot.map(|slot| crate::RowMarker {
+                            center: top + head + row * (slot as f32 + 0.5),
+                            covered_top: head,
+                            covered_bottom: viewport.covered,
                         })
                     });
                     bar.update(cx, |bar, cx| bar.set_table_marker(marker, cx));
@@ -3623,6 +3628,66 @@ mod tests {
             )
         });
         (view, scroll, cx, row, head)
+    }
+
+    #[gpui::test]
+    async fn a_wheel_glide_targets_a_row_below_the_sticky_heading(cx: &mut TestAppContext) {
+        struct Page(Entity<Scrollbar>, Entity<TableState<Rows>>);
+
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().h(px(400.)).child(
+                    crate::Scroller::new("rows", &self.0)
+                        .magnetic()
+                        .child(div().flex_none().h(px(137.)))
+                        .child(self.1.clone()),
+                )
+            }
+        }
+
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (page, cx) = cx.add_window_view(|_, cx| {
+            let bar = cx.new(|_| Scrollbar::new(ScrollHandle::new()));
+            let table = cx.new(|cx| {
+                let mut table =
+                    TableState::new(TableDelegate::new(Rows, px(800.), cx), cx).follow(&bar, cx);
+                table.set_viewport(Viewport {
+                    height: px(300.),
+                    ..Viewport::default()
+                });
+                table
+            });
+            Page(bar, table)
+        });
+        cx.run_until_parked();
+        page.update_in(cx, |page, window, cx| {
+            let row = snapped(
+                page.1.read(cx).delegate.row_height(cx.theme().metrics),
+                window,
+            );
+            page.0.update(cx, |bar, _| {
+                let first = px(37.) + row * 1.4;
+                bar.scroll().set_offset(point(Pixels::ZERO, -first));
+                bar.nudge(window);
+                assert_eq!(-bar.goal(), first);
+                bar.scroll().set_offset(point(Pixels::ZERO, -row * 1.4));
+                bar.nudge(window);
+                assert_eq!(-bar.goal(), first + row * 1.4);
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        page.update_in(cx, |page, window, cx| {
+            let row = snapped(
+                page.1.read(cx).delegate.row_height(cx.theme().metrics),
+                window,
+            );
+            let bar = page.0.read(cx);
+            assert_eq!(
+                -bar.glide().landing_goal(bar.scroll(), cx).y,
+                px(37.) + row * 3.
+            );
+        });
     }
 
     /// Searches, picks source row `pick` and clears the search, all before the next render.

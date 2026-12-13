@@ -65,7 +65,7 @@ impl Page {
         let id = id.into();
         Self {
             id: id.clone(),
-            scroller: Scroller::new(id, bar),
+            scroller: Scroller::new(id, bar).magnetic(),
             bar: bar.clone(),
             side: Pixels::ZERO,
             snapped: false,

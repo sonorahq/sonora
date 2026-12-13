@@ -950,6 +950,7 @@ impl Render for SidebarLeft {
                     .when(closing, |this| this.hidden())
                     .child(
                         Scroller::new("sidebar-left-rows", &self.scrollbar)
+                            .magnetic()
                             .bottom_inset(super::Chrome::bottom(cx))
                             // The rows start right under the title bar, so they fade out there
                             // as they scroll away instead of being cut off at its edge.
@@ -968,6 +969,7 @@ impl Render for SidebarLeft {
                             .size_full()
                             .child(
                                 div()
+                                    .on_children_prepainted(ui::snap_rows)
                                     .id("sidebar-navigation")
                                     .role(Role::Navigation)
                                     .flex()

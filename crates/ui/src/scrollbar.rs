@@ -166,6 +166,7 @@ pub struct Scrollbar {
     /// Whether the pointer is over the thumb, which stands in from that strip and so hears the
     /// pointer apart from it.
     on_thumb: bool,
+    dragging: bool,
     always_visible: bool,
     /// Whether the bar only shows where the region is while it scrolls and takes no pointer.
     passive: bool,
@@ -204,6 +205,7 @@ impl Scrollbar {
             awake: false,
             hovered: false,
             on_thumb: false,
+            dragging: false,
             always_visible: false,
             passive: false,
             marker: None,
@@ -365,12 +367,20 @@ impl Scrollbar {
         self.nudges = self.nudges.wrapping_add(1);
     }
 
+    pub(crate) fn glide(&self) -> &Glide {
+        &self.glide
+    }
+
     pub fn nudge(&mut self, window: &mut Window) {
+        self.input(false, window);
+    }
+
+    pub(crate) fn input(&mut self, precise: bool, window: &mut Window) {
         self.following = false;
         self.nudges = self.nudges.wrapping_add(1);
         match &self.list {
-            Some(list) => self.glide.nudge(list, window),
-            None => self.glide.nudge(&self.scroll, window),
+            Some(list) => self.glide.input(list, precise, window),
+            None => self.glide.input(&self.scroll, precise, window),
         }
     }
 
@@ -448,6 +458,7 @@ impl Scrollbar {
         self.remainder.set(wanted - placed);
         if placed != offset.y {
             self.scroll.set_offset(point(offset.x, placed));
+            self.glide.quantized(placed - offset.y);
         }
     }
 
@@ -568,8 +579,7 @@ impl Scrollbar {
         let offset =
             (target.offset() + px(direction * speed * elapsed)).clamp(Pixels::ZERO, hidden);
         if offset != target.offset() {
-            target.set_offset(offset);
-            self.moved(offset, cx);
+            self.moved(&target, offset, cx);
             self.middle_scroll = Some(middle);
             self.schedule_middle_scroll(window, cx);
         } else {
@@ -659,7 +669,21 @@ impl Scrollbar {
         self.always_visible || self.awake || self.fade.position() > 0.
     }
 
-    fn moved(&mut self, offset: Pixels, cx: &mut Context<Self>) {
+    fn release_thumb(
+        &mut self,
+        _: &gpui::MouseUpEvent,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        if std::mem::take(&mut self.dragging) {
+            self.target().drag_ended();
+            self.input(true, window);
+        }
+    }
+
+    fn moved(&mut self, target: &Target, offset: Pixels, cx: &mut Context<Self>) {
+        self.glide.dragged(target.offset() - offset);
+        target.set_offset(offset);
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
@@ -791,7 +815,7 @@ impl Render for Scrollbar {
             });
         let jump = target.clone();
         let drag = target.clone();
-        let started = target.clone();
+        let started = target;
         let owner = cx.entity_id();
         let bar = cx.weak_entity();
         let tick_bar = bar.clone();
@@ -855,7 +879,7 @@ impl Render for Scrollbar {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     let local = event.position.y
                         - jump.top()
                         - this.track_inset
@@ -863,9 +887,8 @@ impl Render for Scrollbar {
                         - thumb / 2.;
                     let fraction = (local / travel).clamp(0., 1.);
                     let offset = hidden * fraction;
-                    this.stirred();
-                    jump.set_offset(offset);
-                    this.moved(offset, cx);
+                    this.moved(&jump, offset, cx);
+                    this.input(true, window);
                 }),
             )
             .child(
@@ -883,22 +906,14 @@ impl Render for Scrollbar {
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                             this.stirred();
+                            this.dragging = true;
                             started.drag_started();
                             this.wake(cx);
                             cx.stop_propagation();
                         }),
                     )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener({
-                            let released = target.clone();
-                            move |_, _, _, _| released.drag_ended()
-                        }),
-                    )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(move |_, _, _, _| target.drag_ended()),
-                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::release_thumb))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_thumb))
                     .on_drag(
                         Grab {
                             owner,
@@ -922,8 +937,7 @@ impl Render for Scrollbar {
                             let moved = event.event.position.y - start;
                             let scrolled = base + moved * (hidden / travel);
                             let clamped = scrolled.clamp(Pixels::ZERO, hidden);
-                            drag.set_offset(clamped);
-                            this.moved(clamped, cx);
+                            this.moved(&drag, clamped, cx);
                         }),
                     )
                     .glowed(theme.muted_foreground.opacity(ACTIVE * shown))

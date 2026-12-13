@@ -13,7 +13,7 @@ use router::{Destination, navigate};
 use state::{Active, Collection, Downloads, Pending, Sonora, Subject};
 use ui::{
     ActiveTheme as _, ArrowRing, Artwork, Button, Faint as _, Glowing as _, Label, Menu, Picker,
-    Popovers, Scrollbar, Scroller, Text, Theme,
+    Popovers, Scrollbar, Scroller, Text, Theme, snapped,
 };
 
 /// How tall the list of running downloads grows before it scrolls.
@@ -83,26 +83,28 @@ impl DownloadsButton {
     }
 
     /// The scrolling list of rows, as tall as they are up to `LIST`.
-    fn list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let row = cx.theme().metrics.control_small;
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let row = snapped(cx.theme().metrics.control_small, window);
         let height = (row * self.rows.len() as f32).min(LIST);
         div()
             .w_full()
             .h(height)
             .child(
-                Scroller::listing("downloads-rows", &self.scrollbar).child(
-                    uniform_list(
-                        "downloads-rows",
-                        self.rows.len(),
-                        cx.processor(move |this, range: Range<usize>, _, cx| {
-                            range
-                                .map(|at| this.row(&this.rows[at], row, cx))
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .track_scroll(&self.scroll)
-                    .size_full(),
-                ),
+                Scroller::listing("downloads-rows", &self.scrollbar)
+                    .uniform_rows(Pixels::ZERO, row, self.rows.len())
+                    .child(
+                        uniform_list(
+                            "downloads-rows",
+                            self.rows.len(),
+                            cx.processor(move |this, range: Range<usize>, _, cx| {
+                                range
+                                    .map(|at| this.row(&this.rows[at], row, cx))
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.scroll)
+                        .size_full(),
+                    ),
             )
             .into_any_element()
     }
@@ -237,7 +239,7 @@ impl DownloadsButton {
 }
 
 impl Render for DownloadsButton {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(remaining) = self.downloads.read(cx).remaining() else {
             self.popovers.close();
             self.rows = Rc::from([]);
@@ -278,7 +280,7 @@ impl Render for DownloadsButton {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(self.list(cx))
+                .child(self.list(window, cx))
                 .child(footer),
         );
         let downloads = self.downloads.clone();

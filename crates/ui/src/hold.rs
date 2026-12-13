@@ -26,6 +26,7 @@ pub struct Hold {
     keep: Option<ElementId>,
     child: AnyElement,
     frame: Option<Rc<RefCell<Frame>>>,
+    glide: Option<crate::Glide>,
 }
 
 /// An item of a held region, anchored by its `key`, which has to stay the same across frames and
@@ -73,8 +74,10 @@ struct Mark {
 /// What a hold gathers from its content during one frame: the anchors laid out under it, and
 /// the marks they leave while they are prepainted against the edge.
 struct Frame {
+    glide: Option<crate::Glide>,
     axis: Axis,
     edge: Pixels,
+    origin: Pixels,
     anchors: Vec<Anchor>,
     marks: Vec<Mark>,
 }
@@ -109,7 +112,13 @@ impl Hold {
             keep: None,
             child: child.into_any_element(),
             frame: None,
+            glide: None,
         }
+    }
+
+    pub(crate) fn glide(mut self, glide: Option<crate::Glide>) -> Self {
+        self.glide = glide;
+        self
     }
 
     /// Leaves the scroll alone while `active` is false, for a region that places itself, such as
@@ -178,6 +187,29 @@ pub(crate) fn register_run(id: &ElementId, layout: LayoutId, run: Run, across: b
     }
 }
 
+/// Mark the children of a nested column as rows in the nearest magnetic scroller.
+pub fn snap_rows(rows: Vec<Bounds<Pixels>>, _: &mut Window, cx: &mut App) {
+    snap_column(
+        rows.len(),
+        |i| {
+            rows.get(i)
+                .map_or_else(|| rows[i - 1].bottom(), |row| row.top())
+        },
+        cx,
+    );
+}
+
+/// Convert window coordinates to the enclosing scroller's content coordinates.
+pub(crate) fn snap_column(count: usize, edge: impl Fn(usize) -> Pixels, cx: &mut App) {
+    let Some(frame) = nearest(Some(Axis::Vertical), cx) else {
+        return;
+    };
+    let frame = frame.borrow();
+    if let Some(glide) = &frame.glide {
+        glide.rows(count, |i| edge(i) - frame.origin);
+    }
+}
+
 /// Notes where the edge of the hold a deck is prepainted under falls among its rows, when it
 /// falls in them at all. `lead` is where the deck's run begins on screen.
 pub(crate) fn mark_run(id: &ElementId, run: &Run, lead: Pixels, across: bool, cx: &mut App) {
@@ -222,7 +254,9 @@ impl gpui::Element for Hold {
         let frame = Rc::new(RefCell::new(Frame {
             axis: self.axis,
             edge: Pixels::ZERO,
+            origin: Pixels::ZERO,
             anchors: Vec::new(),
+            glide: self.glide.clone(),
             marks: Vec::new(),
         }));
         cx.default_global::<Holds>().0.push(frame.clone());
@@ -274,6 +308,7 @@ impl gpui::Element for Hold {
             {
                 let mut frame = frame.borrow_mut();
                 frame.edge = along(bounds.origin, axis);
+                frame.origin = frame.edge + along(self.scroll.offset(), axis);
                 frame.marks.clear();
             }
             cx.default_global::<Holds>().0.push(frame.clone());

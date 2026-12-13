@@ -40,6 +40,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sonora updates Soloist to the build Spotify publishes when it starts.
 - Select several songs in the queue, with Ctrl and Shift, and move them together.
 - Drag several songs at once to a new place in a playlist or the queue.
+- Scrolling settles smoothly on rows and cards.
 
 ### Changed
 

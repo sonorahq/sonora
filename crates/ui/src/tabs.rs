@@ -277,6 +277,8 @@ impl RenderOnce for TabBar {
                     false => window.request_animation_frame(),
                 }
             }
+            rail.glide
+                .measure(&rail.scroll, Some(gpui::Axis::Horizontal));
             rail.glide.sync(&rail.scroll);
 
             let (at, hidden) = rail.reach();
@@ -310,10 +312,9 @@ impl RenderOnce for TabBar {
                         if rails.scroll.max_offset().x <= Pixels::ZERO {
                             return;
                         }
-                        match event.delta.precise() {
-                            true => rails.glide.sync(&rails.scroll),
-                            false => rails.glide.nudge(&rails.scroll, window),
-                        }
+                        rails
+                            .glide
+                            .input(&rails.scroll, event.delta.precise(), window);
                         cx.stop_propagation();
                     })
             })
