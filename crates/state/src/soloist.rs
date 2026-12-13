@@ -49,18 +49,6 @@ pub enum SoloistState {
     Ready(Build),
 }
 
-/// Result of the version check in settings, or progress installing the checked release.
-#[derive(Default)]
-pub enum SoloistUpdate {
-    #[default]
-    Idle,
-    Checking,
-    Current,
-    Available(Build),
-    Installing,
-    Failed,
-}
-
 /// Why the last step of the setup did not go through, for the dialog to say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SoloistProblem {
@@ -85,8 +73,15 @@ pub struct Soloist {
     problem: Option<SoloistProblem>,
     /// The build of the installed program, when one is installed, set up or not.
     build: Option<Build>,
-    update: SoloistUpdate,
-    version_task: Option<Task<()>>,
+    /// The update Sonora runs by itself once a run, kept apart from `task` so sign-outs, disk
+    /// reads and removals do not lose what it installs.
+    updating: Option<Task<()>>,
+    /// Whether this run looks or already looked for a newer build. A look that failed is tried
+    /// again on a later settle.
+    checked: bool,
+    /// Whether a newer build was installed while the setup dialog or a disk read was in the way,
+    /// so the engine still has to start over on it.
+    restart: bool,
     removing: bool,
     /// Whether the engine was last told to play through Soloist.
     in_use: bool,
@@ -133,10 +128,7 @@ impl Soloist {
                     .is_some_and(soloist::ready_for);
                 this.look(cx);
             }
-            SessionEvent::SignedOut => {
-                this.clear_update();
-                this.close(cx);
-            }
+            SessionEvent::SignedOut => this.close(cx),
             _ => {}
         })
         .detach();
@@ -145,8 +137,9 @@ impl Soloist {
             state: SoloistState::Off,
             problem: None,
             build: None,
-            update: SoloistUpdate::Idle,
-            version_task: None,
+            updating: None,
+            checked: false,
+            restart: false,
             removing: false,
             in_use: false,
             session,
@@ -166,100 +159,43 @@ impl Soloist {
         &self.state
     }
 
-    pub fn version_update(&self) -> &SoloistUpdate {
-        &self.update
-    }
-
-    /// Uses the version button to check for a release or install a checked download.
-    pub fn update_version(&mut self, cx: &mut Context<Self>) {
-        self.run_update(false, cx);
-    }
-
-    /// Shares installation and status handling with the automatic refresh near expiry.
-    fn run_update(&mut self, automatic: bool, cx: &mut Context<Self>) {
-        if !matches!(self.state, SoloistState::Ready(_))
-            || self.version_task.is_some()
-            || self.removing
-        {
+    /// Installs the build Spotify publishes now over the one in use, once a run. The engine
+    /// starts over on the new build, and the track carries over where it stands.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.checked || !self.in_use || self.removing {
             return;
         }
-        let install = automatic || matches!(self.update, SoloistUpdate::Available(_));
-        self.update = if install {
-            SoloistUpdate::Installing
-        } else {
-            SoloistUpdate::Checking
-        };
-        let download = install.then(|| soloist::update(automatic));
-        let work = self.io.spawn(async move {
-            let before = tokio::task::spawn_blocking(soloist::installed).await?;
-            let result = match (download, before.clone()) {
-                (Some(download), _) => download.await.map(Some),
-                (None, Some(build)) => soloist::check_update(build).await,
-                _ => Err(anyhow::anyhow!("cannot read the installed soloist build")),
-            };
-            Ok::<_, anyhow::Error>((before, result))
-        });
-        self.version_task = Some(cx.spawn(async move |this, cx| {
-            let result = work.await.map_err(anyhow::Error::from).flatten();
+        self.checked = true;
+        let update = self.io.spawn(soloist::update());
+        self.updating = Some(cx.spawn(async move |this, cx| {
+            let updated = update.await.map_err(anyhow::Error::from).flatten();
             this.update(cx, |this, cx| {
-                this.version_task = None;
-                if this.removing {
-                    return;
-                }
-                let show = !matches!(this.update, SoloistUpdate::Idle);
-                let (before, outcome) =
-                    result.unwrap_or_else(|error| (this.build.clone(), Err(error)));
-                let installed = outcome
-                    .as_ref()
-                    .ok()
-                    .filter(|_| install)
-                    .and_then(Option::as_ref);
-                if show || installed.is_some() {
-                    let changed = installed.is_some_and(|build| Some(build) != before.as_ref());
-                    this.build = installed.cloned().or(before);
-                    let switched = match this.state {
-                        // Discard a disk read that may have started before the install.
-                        SoloistState::Looking => {
-                            this.look(cx);
-                            false
+                this.updating = None;
+                match updated {
+                    Ok(Some(build)) => {
+                        this.build = Some(build);
+                        this.restart = true;
+                        match this.state {
+                            // a disk read under way may have seen the build this one replaced, and
+                            // a removal under way reads the disk again once it ends
+                            SoloistState::Looking => this.look(cx),
+                            // closing the dialog settles, and that restarts the engine
+                            SoloistState::Setup(_) => {}
+                            _ => {
+                                this.settle(cx);
+                            }
                         }
-                        SoloistState::Setup(_) => true,
-                        _ => this.settle(cx),
-                    };
-                    if changed && this.in_use && !switched {
-                        cx.emit(SoloistSwitched);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::warn!("soloist: cannot update the program: {error:#}");
+                        // the next settle, such as a sign-in, tries again
+                        this.checked = false;
                     }
                 }
-                let status = outcome.map_or_else(
-                    |error| {
-                        log::warn!("soloist: cannot check or install the update: {error:#}");
-                        if automatic {
-                            SoloistUpdate::Idle
-                        } else {
-                            SoloistUpdate::Failed
-                        }
-                    },
-                    |release| match release {
-                        Some(build) if !install => SoloistUpdate::Available(build),
-                        _ => SoloistUpdate::Current,
-                    },
-                );
-                if show {
-                    this.update = status;
-                }
-                cx.notify();
             })
             .ok();
         }));
-        cx.notify();
-    }
-
-    fn clear_update(&mut self) {
-        if matches!(self.update, SoloistUpdate::Checking) {
-            self.version_task = None;
-        }
-        // The installer owns a disk change shared by every session. Keep its completion alive.
-        self.update = SoloistUpdate::Idle;
     }
 
     /// What went wrong in the step before the one on show.
@@ -306,14 +242,13 @@ impl Soloist {
         self.in_use && self.shown(cx)
     }
 
-    /// Reads what is on disk: whether the setup is complete and which build is installed. A
-    /// build close to its end is replaced quietly, since the listener agreed to the download
-    /// when they set it up.
+    /// Reads what is on disk: whether the setup is complete and which build is installed. Once a
+    /// run, a newer build Spotify publishes replaces the installed one quietly, since the
+    /// listener agreed to the download when they set it up.
     pub fn look(&mut self, cx: &mut Context<Self>) {
         if self.removing || matches!(self.state, SoloistState::Setup(_)) {
             return;
         }
-        self.clear_update();
         self.state = SoloistState::Looking;
         cx.notify();
 
@@ -325,12 +260,8 @@ impl Soloist {
             let (build, wanted) = looked.unwrap_or((None, false));
             this.update(cx, |this, cx| {
                 this.task = None;
-                let stale = build.as_ref().is_some_and(Build::stale);
                 this.build = build;
                 this.settle(cx);
-                if stale && this.in_use {
-                    this.run_update(true, cx);
-                }
                 if wanted || this.denied {
                     this.offer(cx);
                 }
@@ -555,7 +486,6 @@ impl Soloist {
         if self.removing {
             return;
         }
-        self.clear_update();
         self.stop_pairing();
         self.download = None;
         self.removing = true;
@@ -597,8 +527,9 @@ impl Soloist {
                         cx,
                     );
                 } else {
-                    // Uninstall has invalidated any download that is still in flight.
-                    this.version_task = None;
+                    // an update that landed just before the uninstall would bring back its build
+                    this.updating = None;
+                    this.restart = false;
                 }
                 this.build = build;
                 this.settle(cx);
@@ -617,7 +548,8 @@ impl Soloist {
     }
 
     /// Takes the state from what is on disk and tells the engine when Soloist started or
-    /// stopped being what plays. Answers whether it told the engine.
+    /// stopped being what plays, or when it plays on a newly installed build. Answers whether it
+    /// told the engine, and looks for a newer build once Soloist plays.
     fn settle(&mut self, cx: &mut Context<Self>) -> bool {
         let paired = self
             .session
@@ -630,10 +562,12 @@ impl Soloist {
             _ => SoloistState::Off,
         };
         let switched = std::mem::replace(&mut self.in_use, ready) != ready;
-        if switched {
+        let restart = std::mem::take(&mut self.restart) && ready;
+        if switched || restart {
             cx.emit(SoloistSwitched);
         }
+        self.refresh(cx);
         cx.notify();
-        switched
+        switched || restart
     }
 }

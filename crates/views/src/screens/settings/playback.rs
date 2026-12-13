@@ -7,7 +7,7 @@ use i18n::t;
 use music::drm::Origin;
 use music::features::{AiMarks, SkipSegments, Transcodes};
 use music::{Codec, Encoding, Offer, Quality, Transcode};
-use state::{CdmState, Shelf, Sleep, SoloistState, SoloistUpdate};
+use state::{CdmState, Shelf, Sleep, SoloistState};
 use ui::{ActiveTheme as _, Button, Label, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
 
 use super::Row;
@@ -460,19 +460,18 @@ impl SettingsView {
     /// Soloist changes before they turn it on and after.
     pub(super) fn soloist_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        let soloist = self.soloist.read(cx);
-        let state = soloist.state().clone();
-        let removable =
-            soloist.installed() && matches!(state, SoloistState::Off | SoloistState::Ready(_));
-        let update = soloist.version_update();
-        let status = match update {
-            SoloistUpdate::Idle | SoloistUpdate::Available(_) => None,
-            SoloistUpdate::Checking => Some(t!("update-checking")),
-            SoloistUpdate::Current => Some(t!("settings-soloist-current")),
-            SoloistUpdate::Installing => Some(t!("soloist-downloading")),
-            SoloistUpdate::Failed => Some(t!("settings-soloist-update-failed")),
+        let state = self.soloist.read(cx).state().clone();
+        let removable = self.soloist.read(cx).installed()
+            && matches!(state, SoloistState::Off | SoloistState::Ready(_));
+        let note = match &state {
+            SoloistState::Looking => t!("settings-looking"),
+            SoloistState::Off => t!("settings-soloist-off"),
+            SoloistState::Setup(_) => t!("settings-soloist-setting-up"),
+            SoloistState::Ready(build) => {
+                t!("settings-soloist-ready", version = build.version.as_str())
+            }
         };
-        let on = soloist.in_use();
+        let on = self.soloist.read(cx).in_use();
         let detail = match on {
             true => t!("settings-soloist-on-detail"),
             false => t!("settings-soloist-detail"),
@@ -485,36 +484,7 @@ impl SettingsView {
             .gap_2()
             .text_color(theme.muted_foreground)
             .text_size(theme.text(Text::Label))
-            .child(match &state {
-                SoloistState::Ready(build) => {
-                    let label = match update {
-                        SoloistUpdate::Available(update) => {
-                            t!("settings-soloist-update", version = update.version.as_str())
-                        }
-                        _ => t!("settings-soloist-ready", version = build.version.as_str()),
-                    };
-                    Button::new("soloist-version")
-                        .label(label)
-                        .small()
-                        .outline()
-                        .disabled(matches!(
-                            update,
-                            SoloistUpdate::Checking | SoloistUpdate::Installing
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.soloist
-                                .update(cx, |soloist, cx| soloist.update_version(cx));
-                        }))
-                        .into_any_element()
-                }
-                state => Label::new(match state {
-                    SoloistState::Looking => t!("settings-looking"),
-                    SoloistState::Setup(_) => t!("settings-soloist-setting-up"),
-                    _ => t!("settings-soloist-off"),
-                })
-                .spoken("settings-soloist-note")
-                .into_any_element(),
-            })
+            .child(Label::new(note).spoken("settings-soloist-note"))
             .when(state == SoloistState::Off, |row| {
                 row.child(
                     Button::new("setup-soloist")
@@ -553,12 +523,9 @@ impl SettingsView {
                 )
             });
 
-        let row = super::Row::new(t!("settings-soloist"), action.into_any_element()).detail(detail);
-        match status {
-            Some(status) => row.status(status),
-            None => row,
-        }
-        .into_any_element()
+        super::Row::new(t!("settings-soloist"), action.into_any_element())
+            .detail(detail)
+            .into_any_element()
     }
 }
 

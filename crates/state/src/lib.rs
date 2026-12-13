@@ -127,9 +127,7 @@ pub use settings::{
     equalizer_profile_label, remember_window, window_placement,
 };
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
-pub use soloist::{
-    Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched, SoloistUpdate,
-};
+pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
 pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
