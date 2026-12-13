@@ -5,12 +5,12 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, FontWeight, SharedString, Window, div};
 use i18n::t;
 use music::{Credit, CreditSection, ItemId};
-use router::{Destination, Link as _};
-use state::{Peek, SongDetail, Spot};
-use ui::{ActiveTheme as _, Avatar, Glowing as _, Initials, SMALL_INSET, Tails as _, Text};
+use router::Destination;
+use state::{Peek, SongDetail};
+use ui::{ActiveTheme as _, Avatar, Initials, SMALL_INSET, Tails as _, Text};
 
 use super::rail::Rail;
-use crate::shared::ahead::rest;
+use crate::shared::person_row::{opening, person_row};
 use crate::shared::unfold::unfold;
 
 /// How many rows of the credits show until all of them are asked for.
@@ -162,7 +162,7 @@ impl RenderOnce for Credits {
                 .child(ui::ClippedText::new("roles", roles.clone()));
             let rows = group.people.into_iter().take(shown).map(|person| {
                 index += 1;
-                credit_row(index, person, &roles, &theme)
+                credit_row(index, person, &roles, cx)
             });
             groups.push(
                 div()
@@ -208,29 +208,19 @@ impl RenderOnce for Credits {
 
 /// The row of `person`, credited with `roles`, which opens their page when they have one.
 /// `index` keys the row and must differ for every row of the credits.
-fn credit_row(index: usize, person: Person, roles: &SharedString, theme: &ui::Theme) -> AnyElement {
-    let pad = theme.metrics.pad;
+fn credit_row(index: usize, person: Person, roles: &SharedString, cx: &App) -> AnyElement {
+    let thumb = cx.theme().metrics.thumb;
     let Person { name, id, portrait } = person;
     let avatar = match portrait {
-        Some(portrait) => Avatar::new(Some(portrait))
-            .size(theme.metrics.thumb)
-            .into_any_element(),
-        None => Initials::new(name.clone(), theme.metrics.thumb).into_any_element(),
+        Some(portrait) => Avatar::new(Some(portrait)).size(thumb).into_any_element(),
+        None => Initials::new(name.clone(), thumb).into_any_element(),
     };
-    let row = div()
-        .id(("song-credit", index))
+    let row = person_row(("song-credit", index), cx)
         // A row with a page takes the link role from `Link`, and one without stays a label.
         // The name is the credit's and its roles follow as the description.
         .when(id.is_none(), |this| this.role(Role::Label))
         .aria_label(name.clone())
         .aria_description(roles.clone())
-        .flex()
-        .items_center()
-        .min_w_0()
-        .gap_3()
-        .px(pad)
-        .py(pad / 2.)
-        .rounded(theme.radius)
         .child(avatar)
         .child(
             div()
@@ -242,14 +232,12 @@ fn credit_row(index: usize, person: Person, roles: &SharedString, theme: &ui::Th
                 .child(ui::ClippedText::new("name", name)),
         );
     match id {
-        Some(id) => row
-            .link(Destination::Artist(id.text().into()))
-            .glowed(theme.secondary_hover)
-            .on_hover({
-                let peek = Peek::Artist(id);
-                move |resting, _, cx| rest(peek.clone(), Spot::Link, *resting, cx)
-            })
-            .into_any_element(),
+        Some(id) => opening(
+            row,
+            Destination::Artist(id.text().into()),
+            Some(Peek::Artist(id)),
+            cx,
+        ),
         None => row.into_any_element(),
     }
 }

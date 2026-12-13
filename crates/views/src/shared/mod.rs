@@ -27,6 +27,7 @@ pub(crate) mod now_playing;
 pub(crate) mod overlay;
 pub(crate) mod page;
 pub(crate) mod part;
+pub(crate) mod person_row;
 pub(crate) mod picks;
 pub(crate) mod pins;
 pub(crate) mod playlist_editor;

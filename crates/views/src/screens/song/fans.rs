@@ -5,13 +5,13 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ElementId, FontWeight, Pixels, SharedString, Window, div, px};
 use i18n::t;
 use music::{Fan, Fans};
-use router::Link as _;
 use state::{Shelf, SongDetail};
-use ui::{ActiveTheme as _, Button, Glowing as _, Label, TabBar, Text, tabular};
+use ui::{ActiveTheme as _, Button, Label, TabBar, Text, tabular};
 
 use super::rail::Rail;
 use crate::chrome::jam;
 use crate::shared::cells;
+use crate::shared::person_row::{opening, person_row};
 use crate::shared::text::short;
 
 /// How wide a fan's place on the board is, in the small text it is set in, so one to five line up.
@@ -178,7 +178,7 @@ fn stand(
         false => (theme.secondary, theme.foreground),
     };
     let plays = plays(fan);
-    div()
+    let stand = div()
         .id(("song-fan", place))
         // the link role comes from `Link`, with the plays read after the name
         .aria_label(SharedString::from(fan.who.name.clone()))
@@ -244,11 +244,13 @@ fn stand(
                 .text_color(theme.muted_foreground)
                 .font_features(tabular())
                 .child(plays),
-        )
-        .cursor_pointer()
-        .link(cells::account(fan.who.id.clone(), shelf, cx))
-        .glowed(theme.secondary_hover)
-        .into_any_element()
+        );
+    opening(
+        stand,
+        cells::account(fan.who.id.clone(), shelf, cx),
+        None,
+        cx,
+    )
 }
 
 /// One row of the board: the fan's place, face and name, and how many times they played the
@@ -256,20 +258,12 @@ fn stand(
 fn fan_row(place: usize, fan: &Fan, count: usize, shelf: Shelf, cx: &App) -> AnyElement {
     let theme = *cx.theme();
     let plays = plays(fan);
-    div()
-        .id(("song-fan", place))
+    let row = person_row(("song-fan", place), cx)
         // the link role comes from `Link`, with the plays read after the name
         .aria_label(SharedString::from(fan.who.name.clone()))
         .aria_description(plays.clone())
         .aria_position_in_set(place + 1)
         .aria_size_of_set(count)
-        .flex()
-        .items_center()
-        .min_w_0()
-        .gap_3()
-        .px(theme.metrics.pad)
-        .py(theme.metrics.pad / 2.)
-        .rounded(theme.radius)
         .child(
             div()
                 .flex_none()
@@ -289,11 +283,8 @@ fn fan_row(place: usize, fan: &Fan, count: usize, shelf: Shelf, cx: &App) -> Any
                 .text_color(theme.muted_foreground)
                 .font_features(tabular())
                 .child(plays),
-        )
-        .cursor_pointer()
-        .link(cells::account(fan.who.id.clone(), shelf, cx))
-        .glowed(theme.secondary_hover)
-        .into_any_element()
+        );
+    opening(row, cells::account(fan.who.id.clone(), shelf, cx), None, cx)
 }
 
 /// The fan's name on one line, cut where it runs out of room, with the mark of an account the
