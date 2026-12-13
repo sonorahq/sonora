@@ -458,6 +458,7 @@ impl Scrollbar {
         self.remainder.set(wanted - placed);
         if placed != offset.y {
             self.scroll.set_offset(point(offset.x, placed));
+            self.glide.quantized(placed - offset.y);
         }
     }
 

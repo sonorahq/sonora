@@ -193,6 +193,16 @@ impl Glide {
         }
     }
 
+    /// Table rounding changes the baseline for the next gesture, never the wheel target.
+    pub(crate) fn quantized(&self, adjustment: Pixels) {
+        let mut drift = self.drift.borrow_mut();
+        if drift.last_input.is_some()
+            && let Some(placed) = &mut drift.placed
+        {
+            placed.y += adjustment;
+        }
+    }
+
     pub fn nudge(&self, scroll: &impl ScrollPosition, window: &mut Window) {
         self.input(scroll, false, window);
     }
@@ -203,7 +213,11 @@ impl Glide {
         {
             let mut drift = self.drift.borrow_mut();
             let landed = scroll.offset();
-            let step = landed - drift.shown;
+            let baseline = match drift.last_input {
+                Some(_) => drift.placed.unwrap_or(drift.shown),
+                None => drift.shown,
+            };
+            let step = landed - baseline;
             if precise {
                 drift.shown = landed;
                 drift.target = landed;
@@ -455,11 +469,8 @@ impl Drift {
         };
         let now = scroll.offset();
         let moved = now - placed;
-        // Preserve fractional progress while tables quantize intermediate frames.
-        if self.last_input.is_none() || moved.x.abs() > REST || moved.y.abs() > REST {
-            self.shown += moved;
-            self.target += moved;
-        }
+        self.shown += moved;
+        self.target += moved;
         self.placed = Some(now);
     }
 }
@@ -576,6 +587,22 @@ fn held(at: Point<Pixels>, scroll: &impl ScrollPosition) -> Point<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    async fn table_rounding_does_not_reverse_a_slow_gesture(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| {
+            let scroll = ScrollHandle::new();
+            let mut bar = crate::Scrollbar::new(scroll.clone());
+            bar.glide().measure(&scroll, Some(Axis::Vertical));
+            scroll.set_offset(point(Pixels::ZERO, px(-10.375)));
+            bar.input(true, window);
+            bar.quantize(window);
+            scroll.set_offset(scroll.offset() - point(Pixels::ZERO, px(0.125)));
+            bar.input(true, window);
+            assert_eq!(bar.glide().drift.borrow().last_step.y, px(-0.125));
+        });
+    }
 
     #[test]
     fn row_lookup_respects_gaps_and_ignores_the_header_and_footer() {

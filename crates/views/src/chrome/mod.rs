@@ -104,7 +104,7 @@ pub(crate) fn foot_radius(window: &Window, cx: &App) -> Pixels {
     Pixels::ZERO
 }
 
-pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> {
+pub(crate) fn section_label(key: &'static str, height: Pixels) -> gpui::Stateful<Div> {
     div()
         .id(SharedString::from(format!("queue-section-{key}")))
         .role(Role::Heading)
@@ -112,7 +112,7 @@ pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> 
         .flex()
         .flex_none()
         .items_end()
-        .h(cx.theme().metrics.list_row)
+        .h(height)
         .px_2()
         .pb_1()
         .child(Label::new(i18n::lookup(key, None)).eyebrow())
