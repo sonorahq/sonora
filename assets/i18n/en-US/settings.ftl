@@ -73,6 +73,7 @@ keybind-refresh = Refresh
 keybind-toggle-fullscreen = Now playing
 keybind-toggle-queue = Show the queue
 keybind-toggle-lyrics = Show lyrics
+keybind-toggle-sidebar = Show or hide the sidebar
 keybind-toggle-window-fullscreen = Full screen window
 keybind-increase-font-size = Larger text
 keybind-decrease-font-size = Smaller text
