@@ -65,6 +65,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Apple Music shows every album in your library and favorites, including ones Apple lists with only a name.
+- On Linux, Sonora names its audio stream, so volume mixers list it as Sonora and remember its volume, and Discord screen share can find it.
 - Scrolling on macOS no longer falls a frame behind the trackpad or stalls while the window keeps redrawing.
 - Playing something new through Soloist no longer brings back songs left in your Spotify queue from before.
 - Album grids no longer jitter while a sidebar opens or closes.
