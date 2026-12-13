@@ -196,17 +196,26 @@ pub(crate) fn foot_fade(
         )
 }
 
-/// Snaps a grip to closed, the optional icon rail, or a freely resizable full panel.
+/// The edge drag and slide state of one sidebar. A drag snaps to closed, to the icon rail
+/// when there is one, or to any width from the minimum up.
 #[derive(Default)]
 struct SidebarResize {
+    /// The snapped width the held grip asks for. It is cleared when the drag ends and the
+    /// sidebar saves it.
     drag: Option<Pixels>,
+    /// The width the panel lays out at while a drag or slide moves it, never below the minimum,
+    /// so its rows keep their layout while the workspace clips them. It is cleared at rest.
     panel: Option<Pixels>,
+    /// How wide the workspace showed the sidebar on the last frame.
     shown: Pixels,
+    /// How many slides a toggle or a snap has started. The workspace springs only when this
+    /// moves.
     slides: usize,
 }
 
 impl SidebarResize {
-    /// Start a spring only when crossing a midpoint. Ordinary resizing tracks the pointer.
+    /// Snaps the grip at `width` and starts a slide when the snap crosses a midpoint. Widths
+    /// above the minimum follow the pointer without a slide.
     fn drag_to(&mut self, width: Pixels, rest: Pixels, rail: Pixels, minimum: Pixels) {
         let target = if width < rail / 2. {
             Pixels::ZERO
@@ -221,7 +230,8 @@ impl SidebarResize {
         self.drag = Some(target);
     }
 
-    /// Keep the panel wide enough for its contents while the workspace slides it offscreen.
+    /// Records the width the workspace shows this frame and answers whether the panel has to
+    /// redraw.
     fn present(&mut self, shown: Pixels, target: Pixels, minimum: Pixels) -> bool {
         let previous = (self.panel, self.shown > Pixels::ZERO);
         let moving = self.drag.is_some() || (self.panel.is_some() && shown != target);

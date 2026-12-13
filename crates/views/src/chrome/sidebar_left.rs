@@ -180,12 +180,14 @@ impl SidebarLeft {
         self.narrow && !self.cramped
     }
 
-    /// Whether the sidebar is drawn as the rail, by choice or because the window is narrow.
+    /// Whether the sidebar is drawn as the rail, which it is whenever its current width is
+    /// below halfway between the rail and the minimum, partway through a slide or drag too.
     fn folded(&self) -> bool {
         self.breadth() < (self.rail_width + MIN_WIDTH) / 2.
     }
 
-    /// Keep drawing through the last frame of a slide, including a drag past the minimum.
+    /// Takes the width the workspace shows this frame, so the sidebar keeps drawing until a
+    /// slide or drag is over.
     pub(crate) fn present(&mut self, shown: Pixels, target: Pixels, cx: &mut Context<Self>) {
         if self.resize.present(shown, target, self.rail_width) {
             cx.notify();
@@ -201,6 +203,7 @@ impl SidebarLeft {
         self.resize.panel.unwrap_or_else(|| self.rest_width())
     }
 
+    /// The width the sidebar settles at once no drag or slide moves it.
     fn rest_width(&self) -> Pixels {
         match self.rail || self.squeezed() {
             true => self.rail_width,
@@ -209,9 +212,10 @@ impl SidebarLeft {
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if !self.overlays() {
+        if !(self.cramped && self.is_open()) {
             return;
         }
+        self.resize.slides += 1;
         self.forced = Some(false);
         cx.notify();
     }
@@ -274,7 +278,9 @@ impl SidebarLeft {
         cx.refresh_windows();
     }
 
-    /// Keep the saved layout on a drag to closed so the toggle restores it.
+    /// Ends an edge drag. One let go of at zero closes the sidebar and keeps the saved width and
+    /// fold, so the toggle reopens it as it was. Runs inside a render, so it asks for a window
+    /// refresh for the title bar's toggle to follow.
     pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
         let Some(width) = self.resize.drag.take() else {
             return;
@@ -867,6 +873,11 @@ impl Render for SidebarLeft {
                 let width = match this.squeezed() {
                     true => (*width).min(this.rail_width),
                     false => *width,
+                };
+                // Arranging the bars holds a full sidebar open, so a drag stops at the rail.
+                let width = match this.arranging && !this.cramped {
+                    true => width.max(this.rail_width),
+                    false => width,
                 };
                 this.resize
                     .drag_to(width, this.rest_width(), this.rail_width, MIN_WIDTH);

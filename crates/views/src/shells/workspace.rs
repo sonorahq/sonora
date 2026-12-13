@@ -61,16 +61,20 @@ pub(crate) struct Workspace {
     island_glide: Option<((Pixels, Pixels), Sprung)>,
 }
 
-/// Follow ordinary resizing directly and spring across sidebar snap points.
+/// How far a sidebar beside the page has slid out. It springs when the listener opens or closes
+/// the sidebar or a drag snaps it across a midpoint, and follows any other change of width at
+/// once.
 #[derive(Default)]
 struct Slide {
     spring: Option<Sprung>,
-    /// Last transition started by a toggle or the resize grip.
+    /// The sidebar's count of slides as last seen.
     slides: usize,
 }
 
 impl Slide {
-    /// A new transition starts from the current position, including mid-flight reversals.
+    /// Steps towards `width` and answers how wide the sidebar shows this frame. A new count in
+    /// `slides` starts a slide from where the last one is, so a reversal turns back mid-flight.
+    /// The first call lands at once, so the window opens with its sidebars already out.
     fn follow(&mut self, width: Pixels, slides: usize, window: &Window, cx: &App) -> Pixels {
         let target = width / px(1.);
         let spring = self.spring.get_or_insert_with(|| Sprung::at(target));

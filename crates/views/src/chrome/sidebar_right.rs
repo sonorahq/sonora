@@ -91,7 +91,8 @@ impl SidebarRight {
         self.resize.panel.unwrap_or(self.width)
     }
 
-    /// Keep drawing through the last frame of a slide, including a drag past the minimum.
+    /// Takes the width the workspace shows this frame, so the sidebar keeps drawing until a
+    /// slide or drag is over.
     pub(crate) fn present(&mut self, shown: Pixels, target: Pixels, cx: &mut Context<Self>) {
         if self.resize.present(shown, target, MIN_WIDTH) {
             cx.notify();
@@ -123,7 +124,8 @@ impl SidebarRight {
         }
     }
 
-    /// Only save a new width when the panel stays open.
+    /// Ends an edge drag. One let go of at zero closes the sidebar and keeps its saved width,
+    /// and any other width is saved.
     pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
         let Some(width) = self.resize.drag.take() else {
             return;
