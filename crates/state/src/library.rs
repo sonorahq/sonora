@@ -3067,14 +3067,14 @@ impl Library {
             move |client| async move {
                 let tracks = addition.resolve(&client).await?;
                 let id = client.create_playlist(&name).await?;
-                let mut tracks_issue = None;
+                let mut tracks_failed = false;
                 if !tracks.is_empty()
                     && let Err(error) = client.add_tracks_to_playlist(&id, &texts(&tracks)).await
                 {
                     log::warn!("library: cannot add songs to the new playlist: {error:#}");
-                    tracks_issue = Some("toast-playlist-created-tracks-failed");
+                    tracks_failed = true;
                 }
-                let (applied_cover, cover_issue) =
+                let (applied_cover, cover_failed) =
                     match (covers, cover) {
                         (Some(covers), Some(cover)) => {
                             match covers
@@ -3085,25 +3085,26 @@ impl Library {
                                     Some(reported.unwrap_or_else(|| {
                                         format!("file://{}", cover.path.display())
                                     })),
-                                    None,
+                                    false,
                                 ),
                                 Err(error) => {
                                     log::warn!(
                                         "library: cannot set the new playlist's cover: {error:#}"
                                     );
-                                    (None, Some("toast-playlist-created-cover-failed"))
+                                    (None, true)
                                 }
                             }
                         }
-                        _ => (None, None),
+                        _ => (None, false),
                     };
+                let mut summary_fallback = false;
                 let (mut playlist, contents) = match client.playlist(&id).await {
                     Ok(detail) => {
                         let contents = if tracks.is_empty() {
                             Some(HashSet::new())
                         } else if detail.continuation.is_none()
                             && detail.tracks.len() >= tracks.len()
-                            && tracks_issue.is_none()
+                            && !tracks_failed
                         {
                             Some(
                                 detail
@@ -3114,36 +3115,36 @@ impl Library {
                             )
                         } else {
                             client.playlist_tracks(&id).await.ok().and_then(|listed| {
-                                (tracks_issue.is_none() && listed.len() >= tracks.len()).then(
-                                    || listed.into_iter().filter_map(|track| track.id).collect(),
-                                )
+                                (!tracks_failed && listed.len() >= tracks.len()).then(|| {
+                                    listed.into_iter().filter_map(|track| track.id).collect()
+                                })
                             })
                         };
                         (detail.playlist, contents)
                     }
                     Err(error) => {
                         log::warn!("library: a new playlist is not readable yet: {error:#}");
+                        summary_fallback = tracks_failed;
                         let playlist = Playlist {
                             id: shelf.id(id),
                             name,
                             owned: true,
-                            track_count: if tracks_issue.is_some() {
+                            track_count: if tracks_failed {
                                 0
                             } else {
                                 tracks.len() as u32
                             },
                             ..Default::default()
                         };
-                        let contents =
-                            (tracks.is_empty() && tracks_issue.is_none()).then(HashSet::new);
+                        let contents = (tracks.is_empty() && !tracks_failed).then(HashSet::new);
                         (playlist, contents)
                     }
                 };
                 apply_created_cover(&mut playlist, applied_cover);
-                let issue = tracks_issue.or(cover_issue);
-                Ok((playlist, contents, issue))
+                let issue = created_playlist_issue(tracks_failed, cover_failed);
+                Ok((playlist, contents, issue, summary_fallback))
             },
-            move |this, (playlist, contents, issue), cx| {
+            move |this, (playlist, contents, issue, summary_fallback), cx| {
                 let unread = contents.is_none();
                 if let Some(tracks) = contents {
                     this.contents.insert(
@@ -3154,8 +3155,15 @@ impl Library {
                         },
                     );
                 }
-                let needs_refresh = unread || this.playlists_mut(&playlist.id).is_none();
+                let id = playlist.id.clone();
+                let needs_refresh = unread || this.playlists_mut(&id).is_none();
                 this.insert_playlist(playlist, cx);
+                if summary_fallback {
+                    match shelf {
+                        Shelf::Streaming => this.relist(HashMap::from([(id, None)]), cx),
+                        Shelf::Local => this.refresh(Shelf::Local, cx),
+                    }
+                }
                 if needs_refresh {
                     this.read_playlists(shelf, cx);
                 }
@@ -5756,6 +5764,17 @@ fn apply_created_cover(playlist: &mut Playlist, cover: Option<String>) {
     }
 }
 
+/// Picks the partial-failure toast key after creating a playlist, reporting both failures when
+/// adding tracks and setting the cover both fail.
+fn created_playlist_issue(tracks_failed: bool, cover_failed: bool) -> Option<&'static str> {
+    match (tracks_failed, cover_failed) {
+        (true, true) => Some("toast-playlist-created-partial-failed"),
+        (true, false) => Some("toast-playlist-created-tracks-failed"),
+        (false, true) => Some("toast-playlist-created-cover-failed"),
+        (false, false) => None,
+    }
+}
+
 /// Writes first; a failed follow-up read does not turn a confirmed write into a failure.
 async fn read_after_local_add<R>(
     write: impl Future<Output = anyhow::Result<()>>,
@@ -5859,5 +5878,22 @@ mod tests {
             with_reported.cover_origin,
             music::CoverOrigin::Own { fallback: None }
         ));
+    }
+
+    #[test]
+    fn created_playlist_issue_reports_single_and_combined_failures() {
+        assert_eq!(created_playlist_issue(false, false), None);
+        assert_eq!(
+            created_playlist_issue(true, false),
+            Some("toast-playlist-created-tracks-failed")
+        );
+        assert_eq!(
+            created_playlist_issue(false, true),
+            Some("toast-playlist-created-cover-failed")
+        );
+        assert_eq!(
+            created_playlist_issue(true, true),
+            Some("toast-playlist-created-partial-failed")
+        );
     }
 }
