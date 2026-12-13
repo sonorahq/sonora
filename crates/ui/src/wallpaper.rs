@@ -2,7 +2,7 @@ use std::io::Cursor;
 
 use gpui::{App, Global, ImageCacheError, RenderImage};
 use image::{
-    AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, RgbaImage,
+    AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
     imageops,
 };
@@ -51,9 +51,14 @@ pub fn wallpaper(bytes: &[u8], room: (u32, u32)) -> Result<RenderImage, ImageCac
     let room = (room.0.clamp(1, MAX_EDGE), room.1.clamp(1, MAX_EDGE));
     let format = image::guess_format(bytes)?;
     let frames = match format {
-        ImageFormat::Gif => animation(GifDecoder::new(Cursor::new(bytes))?, room)?,
+        ImageFormat::Gif => {
+            let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(Limits::default())?;
+            animation(decoder, room)?
+        }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(Limits::default())?;
             match decoder.has_animation() {
                 true => {
                     let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
@@ -88,14 +93,14 @@ fn still(mut decoder: impl ImageDecoder, room: (u32, u32)) -> Result<Frame, Imag
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     let size = covering((image.width(), image.height()), room);
-    let mut image = scaled(image, size);
-    premultiply(&mut image);
+    let mut image = scaled(premultiplied(image), size);
     bgra(&mut image);
     Ok(Frame::new(image))
 }
 
 /// Decodes every frame of an animation at the size that covers `room`, halving all of them
-/// each time they outgrow `ANIMATION_BYTES`. A frame that does not decode is left out.
+/// each time they outgrow `ANIMATION_BYTES`. The animation ends at the first frame that does not
+/// decode, and fails when that is the first one or when its frames cannot be made to fit.
 fn animation<'a>(
     decoder: impl AnimationDecoder<'a>,
     room: (u32, u32),
@@ -107,21 +112,31 @@ fn animation<'a>(
     for frame in decoder.into_frames() {
         let frame = match frame {
             Ok(frame) => frame,
+            Err(error) if frames.is_empty() => return Err(error.into()),
             Err(error) => {
-                log::debug!("wallpaper: skipping an animation frame: {error}");
-                continue;
+                log::debug!(
+                    "wallpaper: the animation ends at a frame that does not decode: {error}"
+                );
+                break;
             }
         };
         let delay = frame.delay();
-        let image = DynamicImage::ImageRgba8(frame.into_buffer());
+        let mut buffer = frame.into_buffer();
+        premultiply(&mut buffer);
+        let image = DynamicImage::ImageRgba8(buffer);
         let (width, height) =
             *size.get_or_insert_with(|| covering((image.width(), image.height()), room));
         let image = scaled(image, (width, height));
         spent = spent.saturating_add(image.as_raw().len());
         frames.push(Frame::from_parts(image, 0, 0, delay));
 
-        if spent > ANIMATION_BYTES && width > 1 && height > 1 {
-            let half = (width / 2, height / 2);
+        if spent > ANIMATION_BYTES {
+            let half = ((width / 2).max(1), (height / 2).max(1));
+            if half == (width, height) {
+                return Err(ImageCacheError::Asset(
+                    "the animation has more frames than a background may hold".into(),
+                ));
+            }
             for frame in &mut frames {
                 let small = imageops::thumbnail(frame.buffer(), half.0, half.1);
                 *frame = Frame::from_parts(small, 0, 0, frame.delay());
@@ -139,10 +154,20 @@ fn animation<'a>(
         ));
     }
     for frame in &mut frames {
-        premultiply(frame.buffer_mut());
         bgra(frame.buffer_mut());
     }
     Ok(frames)
+}
+
+/// `image` with its colour premultiplied by alpha when it has an alpha channel. This has to
+/// happen before any scaling, or the colour of transparent pixels bleeds into the visible edges.
+fn premultiplied(image: DynamicImage) -> DynamicImage {
+    if !image.color().has_alpha() {
+        return image;
+    }
+    let mut image = image.into_rgba8();
+    premultiply(&mut image);
+    DynamicImage::ImageRgba8(image)
 }
 
 /// Scales each pixel's colour by its own alpha, which is how the renderer expects a translucent
@@ -187,4 +212,59 @@ fn scaled(image: DynamicImage, size: (u32, u32)) -> RgbaImage {
         _ => image.resize_exact(size.0, size.1, imageops::FilterType::Triangle),
     };
     image.into_rgba8()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+
+    use super::wallpaper;
+
+    /// A 1x1 GIF of one frame.
+    const GIF: &str = "47494638396101000100800000000000ffffff2c00000000010001000002024401003b";
+
+    fn gif(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn animation_without_its_trailer_keeps_the_frames_before_it() {
+        let image = wallpaper(&gif(&GIF[..GIF.len() - 2]), (1, 1)).unwrap();
+        assert_eq!(image.frame_count(), 1);
+    }
+
+    #[test]
+    fn animation_with_a_huge_logical_screen_is_refused_before_allocating_it() {
+        let huge = format!("{}ffffffff{}", &GIF[..12], &GIF[20..]);
+        assert!(wallpaper(&gif(&huge), (1, 1)).is_err());
+    }
+
+    #[test]
+    fn transparent_pixels_do_not_darken_the_visible_ones_when_scaled() {
+        let mut picture = RgbaImage::new(4, 2);
+        for (x, _, pixel) in picture.enumerate_pixels_mut() {
+            *pixel = match x % 2 {
+                0 => Rgba([255, 255, 255, 255]),
+                _ => Rgba([0, 0, 0, 0]),
+            };
+        }
+        let mut png = Vec::new();
+        DynamicImage::ImageRgba8(picture)
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+
+        let image = wallpaper(&png, (2, 1)).unwrap();
+        for pixel in image.as_bytes(0).unwrap().chunks_exact(4) {
+            assert_eq!(
+                pixel[..3],
+                [pixel[3]; 3],
+                "white premultiplied is its own alpha"
+            );
+        }
+    }
 }
