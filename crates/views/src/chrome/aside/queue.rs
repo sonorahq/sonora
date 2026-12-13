@@ -419,9 +419,10 @@ impl QueuePanel {
     }
 
     /// Clears every pick on Escape, which the workspace sends as `Deselect` or `Dismiss`, or lets
-    /// the key go on when nothing is picked.
+    /// the key go on when nothing is picked or a drag is running.
     fn deselect(&mut self, cx: &mut Context<Self>) {
-        if !self.has_picks() {
+        // A drag carries the picks it started with, so they stay until it ends.
+        if !self.has_picks() || cx.has_active_drag() {
             cx.propagate();
             return;
         }
@@ -642,9 +643,11 @@ impl QueuePanel {
                     _ => (Modifiers::default(), 2),
                 };
                 // One click on a row of this app's own queue picks it, and only a second click,
-                // or the play button, plays it.
+                // or the play button, plays it. A click with Shift or Ctrl always picks, so fast
+                // toggling never plays the row.
+                let picking = clicks < 2 || modifiers.shift || modifiers.secondary(cx);
                 if !remote
-                    && clicks < 2
+                    && picking
                     && let Some(uid) = press_uid.as_deref()
                 {
                     window.focus(&this.focus, cx);
@@ -1027,7 +1030,11 @@ impl Render for QueuePanel {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.drop_picks(cx)),
             )
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.drop_picks(cx)))
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if event.button == MouseButton::Left && this.context_menu.is_none() {
+                    this.drop_picks(cx);
+                }
+            }))
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
                     if this.drop_gap.take().is_some() {
@@ -1043,8 +1050,8 @@ impl Render for QueuePanel {
                     let spot = held.filter(|_| !group);
                     this.dragged_queue = spot.map(|spot| (spot, dragged.clone()));
                     dragged.mark_discard(spot.is_some() && !inside);
-                    if group {
-                        dragged.mark_moving(inside);
+                    if dragged.spot(QUEUE).is_some() {
+                        dragged.mark_moving(group && inside);
                     }
                 }),
             )
