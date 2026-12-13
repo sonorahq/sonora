@@ -548,6 +548,11 @@ struct Appearance {
 struct WindowStyle {
     transparent: bool,
     transparency: f32,
+    /// The image laid behind the whole window, by its path. None leaves the window plain.
+    background_image: Option<PathBuf>,
+    /// How see-through the window is over `background_image`. It is kept apart from
+    /// `transparency`, so taking the image away leaves the window as it was before.
+    background_image_transparency: f32,
     /// Whether a see-through window asks the platform to blur the desktop behind it.
     blur: bool,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -997,6 +1002,8 @@ impl Default for WindowStyle {
         Self {
             transparent: false,
             transparency: ui::BACKDROP_TRANSPARENCY,
+            background_image: None,
+            background_image_transparency: ui::WALLPAPER_TRANSPARENCY,
             blur: true,
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             server_side_decorations: true,
@@ -2221,15 +2228,29 @@ impl AppSettings {
             .clamp(ui::MIN_FONT, ui::MAX_FONT)
     }
 
+    /// Whether the window's fills are thinned to show what is behind them: the background
+    /// image when there is one, the desktop otherwise.
     pub fn transparent(&self) -> bool {
-        self.values.window.transparent
+        match self.background_image() {
+            Some(_) => self.transparency() > 0.,
+            None => self.values.window.transparent,
+        }
     }
 
+    /// How see-through the window is over the background image when there is one, and over
+    /// the desktop otherwise.
     pub fn transparency(&self) -> f32 {
-        self.values
-            .window
-            .transparency
-            .clamp(0., ui::MAX_TRANSPARENCY)
+        let window = &self.values.window;
+        match window.background_image {
+            Some(_) => window.background_image_transparency,
+            None => window.transparency,
+        }
+        .clamp(0., ui::MAX_TRANSPARENCY)
+    }
+
+    /// The image laid behind the whole window, when the listener chose one.
+    pub fn background_image(&self) -> Option<&Path> {
+        self.values.window.background_image.as_deref()
     }
 
     /// The colours and sizes the selected theme file sets, none for a built-in theme.
@@ -3248,13 +3269,36 @@ impl AppSettings {
         self.set_font_size(DEFAULT_FONT_SIZE, cx);
     }
 
+    /// Makes the window see-through to the desktop or opaque. A window with a background
+    /// image shows that instead, at its own transparency, so this waits until the image goes.
     pub fn set_transparent(&mut self, transparent: bool, cx: &mut Context<Self>) {
-        self.values.window.transparent = transparent;
+        if self.background_image().is_none() {
+            self.values.window.transparent = transparent;
+        }
         self.schedule_save(cx);
     }
 
+    /// Sets how see-through the window is over what `transparency` reads: the background
+    /// image when there is one, the desktop otherwise.
     pub fn set_transparency(&mut self, transparency: f32, cx: &mut Context<Self>) {
-        self.values.window.transparency = transparency.clamp(0., ui::MAX_TRANSPARENCY);
+        let transparency = transparency.clamp(0., ui::MAX_TRANSPARENCY);
+        let window = &mut self.values.window;
+        match window.background_image {
+            Some(_) => window.background_image_transparency = transparency,
+            None => window.transparency = transparency,
+        }
+        self.schedule_save(cx);
+    }
+
+    /// Lays `image` behind the whole window, or takes the image away with none. A window that
+    /// had no image starts at `ui::WALLPAPER_TRANSPARENCY`, wherever the slider was left the last
+    /// time one was shown. Swapping one image for another keeps the slider where it is.
+    pub fn set_background_image(&mut self, image: Option<PathBuf>, cx: &mut Context<Self>) {
+        let window = &mut self.values.window;
+        if image.is_some() && window.background_image.is_none() {
+            window.background_image_transparency = ui::WALLPAPER_TRANSPARENCY;
+        }
+        window.background_image = image;
         self.schedule_save(cx);
     }
 
