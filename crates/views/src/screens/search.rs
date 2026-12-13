@@ -472,7 +472,9 @@ impl SearchView {
     /// keyboard nowhere, so the page takes it then too. Losing the field puts the panel away.
     fn leave_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match on_search_page(cx) {
-            true if !self.focus.contains_focused(window, cx) => window.focus(&self.focus, cx),
+            true if self.typing(window, cx) || !self.focus.contains_focused(window, cx) => {
+                window.focus(&self.focus, cx)
+            }
             false if self.typing(window, cx) => FocusFallback::release(window, cx),
             _ => {}
         }
