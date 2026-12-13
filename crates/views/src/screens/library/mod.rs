@@ -686,7 +686,7 @@ impl LibraryView {
         cx.notify();
     }
 
-    fn header(&self, cx: &Context<Self>) -> AnyElement {
+    fn header(&self, cx: &Context<Self>) -> PageHero {
         let state = self.tracks().read(cx);
         let delegate = state.delegate();
         let kept = delegate.kept();
@@ -769,7 +769,6 @@ impl LibraryView {
                         .ok();
                     })
             })
-            .into_any_element()
     }
 
     fn play(&mut self, display: usize, cx: &mut Context<Self>) {
@@ -1311,7 +1310,12 @@ impl Render for LibraryView {
                     .when(header || Page::framed(window, cx), |page| page.pt(inset))
                     .pb(inset)
                     .when(header, |page| {
-                        page.child(Stage::new(self.header(cx), &self.scrollbar).accent())
+                        page.sticky_header(
+                            Stage::backdrop(&self.scrollbar).accent(),
+                            self.header(cx),
+                            window,
+                            cx,
+                        )
                     });
                 match section {
                     Section::Songs => page.table(&self.songs),

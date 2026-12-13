@@ -23,6 +23,12 @@ const META_SKELETON: Pixels = px(180.);
 const ACTION_SKELETON: Pixels = px(96.);
 /// The space between the cover and the text beside it.
 const COVER_GAP: Rems = rems(1.25);
+/// Space below the artwork in the expanded hero.
+const COVER_FOOT: Rems = rems(1.5);
+/// Give the artwork and eyebrow a head start before moving the controls.
+const SLIDE_START: f32 = 0.15;
+/// Put the metadata beside the title once the header is close to its compact layout.
+const INLINE_META_AT: f32 = 0.6;
 /// The blur of each shadow stacked under the hero's text over a banner. A tight one gives the
 /// shadow a core and a wider one softens its edge.
 const TEXT_SHADOW: [f32; 2] = [2., 8.];
@@ -385,6 +391,7 @@ pub(crate) struct PageHero {
     pin: Option<Pin>,
     pending: bool,
     shadowed: bool,
+    collapse: Option<(f32, Pixels)>,
 }
 
 impl PageHero {
@@ -408,6 +415,7 @@ impl PageHero {
             pin: None,
             pending: false,
             shadowed: false,
+            collapse: None,
         }
     }
 
@@ -516,19 +524,40 @@ impl PageHero {
         self.pending = pending;
         self
     }
+
+    pub(super) fn expanded_height(window: &Window, cx: &App) -> Pixels {
+        cx.theme().metrics.cover + COVER_FOOT.to_pixels(window.rem_size())
+    }
+
+    pub(super) fn compact_height(cx: &App) -> Pixels {
+        let theme = cx.theme();
+        let title = theme.text(Text::Large) * LEADING;
+        title.max(theme.metrics.control) + theme.metrics.pad * 2.
+    }
+
+    /// Draws this hero in the single header that travels with the page and compacts at the top.
+    pub(super) fn collapsing(mut self, progress: f32, height: Pixels) -> Self {
+        self.collapse = Some((progress, height));
+        self
+    }
 }
 
 impl RenderOnce for PageHero {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
 
-        let art = theme.metrics.cover;
+        let (progress, height) = self.collapse.unwrap_or_default();
+        let expanded = 1. - progress;
+        let art = theme.metrics.cover * expanded + theme.metrics.control * progress;
+        let radius = Self::cover_radius(&theme) * expanded + theme.radius * progress;
+        let title_size = theme.text(Text::Display) * expanded + theme.text(Text::Large) * progress;
         let drag_start = self.drag_start.map(Rc::from);
         let starter = drag_start.clone();
         let cover_click: Option<Rc<CoverHandler>> = self.cover_click.map(Rc::from);
         let shadow = (self.shadowed && ui::effects()).then(|| {
             TEXT_SHADOW.map(|blur| {
-                TextShadow::new(theme.background.opacity(TEXT_SHADOW_STRENGTH)).blur(px(blur))
+                TextShadow::new(theme.background.opacity(TEXT_SHADOW_STRENGTH * expanded))
+                    .blur(px(blur))
             })
         });
 
@@ -538,7 +567,16 @@ impl RenderOnce for PageHero {
             .flex_none()
             .items_end()
             .gap(COVER_GAP)
-            .pb_6();
+            .pb(COVER_FOOT)
+            .when_some(self.collapse, |row, _| {
+                let pad = theme.metrics.pad * progress;
+                row.h(height)
+                    .items_center()
+                    .gap(COVER_GAP.to_pixels(window.rem_size()) * expanded + pad)
+                    .pt(pad)
+                    .pb(COVER_FOOT.to_pixels(window.rem_size()) * expanded + pad)
+                    .px(pad)
+            });
         let column = div()
             .flex()
             .flex_col()
@@ -547,12 +585,12 @@ impl RenderOnce for PageHero {
             .min_h(art)
             .justify_end()
             .gap_2()
-            .line_height(relative(LEADING))
-            .children(self.eyebrow.map(|eyebrow| {
-                div()
-                    .when_some(shadow, |this, shadow| this.text_shadow(shadow))
-                    .child(Label::new(eyebrow).eyebrow().spoken("hero-eyebrow"))
-            }));
+            .line_height(relative(LEADING));
+        let eyebrow = self.eyebrow.map(|eyebrow| {
+            div()
+                .when_some(shadow, |this, shadow| this.text_shadow(shadow))
+                .child(Label::new(eyebrow).eyebrow().spoken("hero-eyebrow"))
+        });
 
         if self.pending {
             return row
@@ -565,6 +603,7 @@ impl RenderOnce for PageHero {
                 )
                 .child(
                     column
+                        .children(eyebrow)
                         .child(
                             skeleton_line(theme.text(Text::Display)).child(
                                 Skeleton::new()
@@ -590,7 +629,7 @@ impl RenderOnce for PageHero {
                 let artwork = |url| {
                     Artwork::new(url)
                         .size(art)
-                        .corner_radius(Self::cover_radius(&theme))
+                        .corner_radius(radius)
                         .when(self.circle, Artwork::circle)
                         .when_some(self.fallback.clone(), Artwork::fallback)
                         .when(self.accent, Artwork::accent)
@@ -608,13 +647,9 @@ impl RenderOnce for PageHero {
                         )
                         .into_any_element(),
                     None => match (self.glyph, self.cover.is_some()) {
-                        (Some(glyph), true) => ui::marked(
-                            artwork(self.cover),
-                            art,
-                            Self::cover_radius(&theme),
-                            glyph,
-                            cx,
-                        ),
+                        (Some(glyph), true) => {
+                            ui::marked(artwork(self.cover), art, radius, glyph, cx)
+                        }
                         _ => artwork(self.cover).into_any_element(),
                     },
                 };
@@ -623,7 +658,7 @@ impl RenderOnce for PageHero {
                 let artwork = div()
                     .map(|this| match self.circle {
                         true => this.rounded_full(),
-                        false => this.rounded(Self::cover_radius(&theme)),
+                        false => this.rounded(radius),
                     })
                     .when(self.shadowed, |this| this.bg(theme.background))
                     .child(artwork);
@@ -658,65 +693,246 @@ impl RenderOnce for PageHero {
                     None => cover.child(artwork).into_any_element(),
                 }
             })
-            .child(
-                column
+            .child({
+                let title = div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_w_0()
+                    .text_size(title_size)
+                    .font_weight(FontWeight::BOLD)
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
+                            .id((self.id.clone(), "title"))
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(self.title.clone())
                             .min_w_0()
-                            .text_size(theme.text(Text::Display))
-                            .font_weight(FontWeight::BOLD)
-                            .child(
-                                div()
-                                    .id((self.id.clone(), "title"))
-                                    .role(Role::Heading)
-                                    .aria_level(1)
-                                    .aria_label(self.title.clone())
-                                    .min_w_0()
-                                    .truncate()
-                                    .tails()
-                                    .when_some(shadow, |this, shadow| {
-                                        // The title clips its line, so it takes room for the
-                                        // shadow inside the clip and hands it back as margin.
-                                        this.text_shadow(shadow)
-                                            .pt(SHADOW_ROOM)
-                                            .mt(-SHADOW_ROOM)
-                                            .px(SHADOW_ROOM)
-                                            .mx(-SHADOW_ROOM)
-                                    })
-                                    .when_some(drag_start, |this, drag_start: Rc<DragStart>| {
-                                        this.on_mouse_down(
-                                            MouseButton::Right,
-                                            move |event, window, cx| drag_start(event, window, cx),
-                                        )
-                                    })
-                                    .child(ui::ClippedText::new("text", self.title)),
-                            )
-                            .when(self.explicit, |this| {
-                                this.child(
-                                    div()
-                                        .id((self.id.clone(), "explicit"))
-                                        .role(Role::Image)
-                                        .aria_label(t!("song-explicit"))
-                                        .flex_none()
-                                        .child(Badge::explicit()),
-                                )
-                            }),
+                            .truncate()
+                            .tails()
+                            .when_some(shadow, |this, shadow| {
+                                // The title clips its line, so it takes room for the
+                                // shadow inside the clip and hands it back as margin.
+                                this.text_shadow(shadow)
+                                    .pt(SHADOW_ROOM)
+                                    .mt(-SHADOW_ROOM)
+                                    .px(SHADOW_ROOM)
+                                    .mx(-SHADOW_ROOM)
+                            })
+                            .when_some(drag_start, |this, drag_start: Rc<DragStart>| {
+                                this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                                    drag_start(event, window, cx)
+                                })
+                            })
+                            .child(ui::ClippedText::new("text", self.title)),
                     )
-                    .children(self.meta.map(|meta| {
-                        div()
-                            .when_some(shadow, |this, shadow| this.text_shadow(shadow))
-                            .child(meta)
-                    }))
-                    .children(self.actions.map(|actions| div().pt_1().child(actions))),
-            )
+                    .when(self.explicit, |this| {
+                        this.child(
+                            div()
+                                .id((self.id.clone(), "explicit"))
+                                .role(Role::Image)
+                                .aria_label(t!("song-explicit"))
+                                .flex_none()
+                                .child(Badge::explicit()),
+                        )
+                    });
+                let meta = self.meta.map(|items| {
+                    div()
+                        .when_some(shadow, |this, shadow| this.text_shadow(shadow))
+                        .child(items)
+                });
+                match self.collapse {
+                    Some(_) => HeroParts {
+                        eyebrow,
+                        title,
+                        meta,
+                        actions: self.actions,
+                    }
+                    .collapse(
+                        self.id,
+                        art,
+                        title_size * LEADING,
+                        progress,
+                        window,
+                        cx,
+                    ),
+                    None => column
+                        .children(eyebrow)
+                        .child(title)
+                        .children(meta)
+                        .children(self.actions.map(|actions| div().pt_1().child(actions))),
+                }
+            })
     }
+}
+
+/// The same header elements, laid out in both the expanded and compact positions.
+struct HeroParts {
+    eyebrow: Option<Div>,
+    title: Div,
+    meta: Option<Div>,
+    actions: Option<AnyElement>,
+}
+
+impl HeroParts {
+    fn collapse(
+        self,
+        id: ElementId,
+        height: Pixels,
+        title_line: Pixels,
+        progress: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        let theme = cx.theme();
+        let gap = theme.metrics.pad;
+        let small_line = theme.text(Text::Small) * LEADING;
+        let action_line = theme.metrics.control;
+        let width = window.use_keyed_state((id, "hero-actions-width"), cx, |_, _| Pixels::ZERO);
+        let action_width = self.actions.as_ref().map(|_| *width.read(cx));
+        let (slide, align) = hero_phases(progress);
+        let action_top = height - action_line;
+        let below_title = match self.actions.is_some() {
+            true => action_top - gap,
+            false => height,
+        };
+        let meta_top = below_title - small_line;
+        let title_top = self.meta.as_ref().map_or(below_title, |_| meta_top - gap) - title_line;
+        let centered = |line: Pixels| ((height - line) / 2.).max(Pixels::ZERO);
+        let follows = |top: Pixels, line: Pixels| {
+            (top * (1. - align) + centered(line) * align).max(Pixels::ZERO)
+        };
+        let title_y = follows(title_top, title_line);
+        let action_y = follows(action_top, action_line);
+        let fade = 1. - smoothstep(progress * 4.);
+        let line = |y: Pixels, line_height: Pixels| {
+            let (fraction, inset) = action_width.map_or((0., Pixels::ZERO), |width| {
+                let separation = (action_y - y - line_height).max(y - action_y - action_line);
+                action_inset(width, slide, separation, gap)
+            });
+            div()
+                .absolute()
+                .top(y)
+                .left_0()
+                .right(relative(fraction))
+                .mr(inset)
+                .line_height(relative(LEADING))
+        };
+
+        let meta = self
+            .meta
+            .map(|meta| meta.flex_1().min_w_0().max_h(small_line).overflow_hidden());
+        let title = line(title_y, title_line);
+        let (title, subtitle) = match meta {
+            Some(meta) if progress >= INLINE_META_AT => (
+                title
+                    .flex()
+                    .items_center()
+                    .gap(gap)
+                    .child(self.title.flex_none().max_w(relative(0.5)))
+                    .child(meta),
+                None,
+            ),
+            meta => (
+                title.child(self.title),
+                meta.map(|meta| {
+                    line(title_y + title_line + gap, small_line)
+                        .flex()
+                        .child(meta)
+                }),
+            ),
+        };
+
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h(height)
+            .children(self.eyebrow.filter(|_| fade > 0.).map(|eyebrow| {
+                line(title_top - gap - small_line, small_line)
+                    .opacity(fade)
+                    .child(eyebrow)
+            }))
+            .child(title)
+            .children(subtitle)
+            .children(self.actions.map(|actions| {
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(action_y)
+                    .flex()
+                    .child(div().flex_basis(Pixels::ZERO).flex_grow(slide))
+                    .child(div().flex_none().child(actions).on_children_prepainted(
+                        move |bounds, _, cx| {
+                            let Some(bounds) = bounds.first() else {
+                                return;
+                            };
+                            let measured = bounds.size.width;
+                            if *width.read(cx) != measured {
+                                width.update(cx, |width, cx| {
+                                    *width = measured;
+                                    cx.notify();
+                                });
+                            }
+                        },
+                    ))
+                    .child(div().flex_basis(Pixels::ZERO).flex_grow(1. - slide))
+            }))
+    }
+}
+
+/// Reserves space to the right of a text line as the moving controls approach its height.
+/// When the rows cross, the text ends one gap before the actual leading edge of the controls.
+fn action_inset(width: Pixels, slide: f32, separation: Pixels, gap: Pixels) -> (f32, Pixels) {
+    let approaching = smoothstep(1. - separation / gap);
+    let fraction = (1. - slide) * approaching;
+    (fraction, (width + gap) * slide + gap * fraction)
+}
+
+/// Bring the rows level while sliding them into their columns.
+fn hero_phases(progress: f32) -> (f32, f32) {
+    (
+        smoothstep((progress - SLIDE_START) / 0.65),
+        smoothstep((progress - SLIDE_START) / (1. - SLIDE_START)),
+    )
+}
+
+fn smoothstep(progress: f32) -> f32 {
+    let progress = progress.clamp(0., 1.);
+    progress * progress * (3. - 2. * progress)
 }
 
 /// A row as tall as one line of text at `size`, so the skeleton bar inside it takes the room of
 /// the text it stands in for and the hero keeps its layout once the page loads.
 fn skeleton_line(size: Pixels) -> Div {
     div().flex().items_center().h(size * LEADING)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_controls_leave_a_gap_after_the_text() {
+        let row = px(800.);
+        let controls = px(190.);
+        let gap = px(8.);
+        let (fraction, inset) = action_inset(controls, 0.5, -px(4.), gap);
+        let text_end = row * (1. - fraction) - inset;
+        assert_eq!((row - controls) * 0.5 - text_end, gap);
+        assert_eq!(action_inset(controls, 0.5, gap, gap), (0., px(99.)));
+    }
+
+    #[test]
+    fn controls_slide_continuously_through_the_metadata_switch() {
+        assert_eq!(hero_phases(0.), (0., 0.));
+        assert_eq!(hero_phases(1.), (1., 1.));
+        for seam in [SLIDE_START, INLINE_META_AT, 0.8] {
+            let (before_slide, before_align) = hero_phases(seam - 0.001);
+            let (after_slide, after_align) = hero_phases(seam + 0.001);
+            assert!((after_slide - before_slide).abs() < 0.01);
+            assert!((after_align - before_align).abs() < 0.01);
+        }
+    }
 }
