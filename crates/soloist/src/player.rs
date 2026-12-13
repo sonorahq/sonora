@@ -5,6 +5,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, ensure};
@@ -141,11 +142,15 @@ async fn drive(
     let mut socket: Option<Socket> = None;
     let mut opening: Option<BoxFuture<'static, Socket>> = None;
     let mut writing: Option<Writing> = None;
+    let current = Arc::new(AtomicU64::new(0));
     let mut ticks = tokio::time::interval(interval);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
+        current.store(desk.serial(), Ordering::Relaxed);
         if writing.is_none() {
-            writing = desk.write.take().map(|write| send(bridge.clone(), write));
+            writing = desk
+                .take_write()
+                .map(|write| send(bridge.clone(), current.clone(), write));
         }
         let mut reconnect = None;
         tokio::select! {
@@ -194,13 +199,24 @@ async fn drive(
     }
 }
 
-/// Sends one Connect command while the event loop keeps reading the socket.
-fn send(bridge: Arc<dyn Bridge>, (serial, write): (u64, Write)) -> Writing {
+/// Sends one Connect command while the event loop keeps reading the socket. A command whose
+/// playback changed before its first send, as a Stop does, is dropped unsent.
+fn send(
+    bridge: Arc<dyn Bridge>,
+    current: Arc<AtomicU64>,
+    (serial, write): (u64, Write),
+) -> Writing {
     Box::pin(async move {
         let reply = match write {
             Write::Start(_) | Write::Jump { .. } => Written::Play as fn(Result<()>) -> Written,
             Write::Queue { .. } => Written::Queue,
         };
+        if current.load(Ordering::Relaxed) != serial {
+            return (
+                serial,
+                reply(Err(anyhow!("the request went stale before it was sent"))),
+            );
+        }
         let result = match super::device_id() {
             Some(device) => bridge.write(device, write).await,
             None => Err(anyhow!("soloist has no device id yet")),

@@ -534,6 +534,11 @@ impl Desk {
         let Some(want) = self.want.as_mut().filter(|want| want.stage != Stage::Held) else {
             return;
         };
+        // a jump not sent yet belongs to playback that is no longer here
+        if want.jumping() {
+            self.write = None;
+            self.serial += 1;
+        }
         if let Some(heard) = heard.filter(|_| want.started()) {
             want.at = heard;
         }
@@ -560,7 +565,7 @@ impl Desk {
             Err(error) => {
                 log::warn!("soloist: cannot start the song through connect: {error:#}");
                 if self.want.as_ref().is_some_and(Want::jumping) {
-                    self.ask();
+                    self.retry_jump();
                 } else {
                     self.by_uri();
                 }
@@ -576,7 +581,7 @@ impl Desk {
             .asked_at
             .is_some_and(|at| at.elapsed() >= START_PATIENCE);
         if waited && self.want.as_ref().is_some_and(Want::jumping) {
-            self.ask();
+            self.retry_jump();
         } else if waited
             && let Some(Want {
                 stage:
@@ -620,6 +625,38 @@ impl Desk {
         self.emit(PlaybackEvent::Position { id, at: position });
     }
 
+    /// The serial of the playback the latest request belongs to. A request with an older one
+    /// is stale.
+    pub(crate) fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// Hands the player the next Connect request. A jump's confirmation timer starts here, since
+    /// a request still under way can hold it back for longer than [`START_PATIENCE`].
+    pub(crate) fn take_write(&mut self) -> Option<(u64, Write)> {
+        let write = self.write.take()?;
+        if matches!(write.1, Write::Jump { .. }) {
+            self.asked_at = Some(Instant::now());
+        }
+        Some(write)
+    }
+
+    /// Starts the wanted track afresh after a jump failed or went unconfirmed. A listener who
+    /// paused meanwhile gets the track held until Play instead.
+    fn retry_jump(&mut self) {
+        let Some(want) = &mut self.want else {
+            return;
+        };
+        if want.playing {
+            return self.ask();
+        }
+        want.stage = Stage::Held;
+        let (id, at) = (Some(want.id.clone()), want.at);
+        self.forget_queue();
+        self.asked_at = None;
+        self.emit(PlaybackEvent::Paused { id, at });
+    }
+
     fn load(&mut self, id: TrackId, at: Duration, playing: bool) {
         let Some(uri) = id.provider().map(|id| format!("{TRACK_PREFIX}{id}")) else {
             return self.emit(PlaybackEvent::Unavailable {
@@ -652,6 +689,8 @@ impl Desk {
         if let Some((route, jump)) = self.jump_target(&want) {
             log::debug!("soloist: jumping within the current queue to {}", want.uri);
             self.begin();
+            // the timer starts once the player sends the jump
+            self.asked_at = None;
             want.ask(route);
             self.want = Some(want);
             self.write = Some((self.serial, jump));
@@ -801,6 +840,16 @@ impl Desk {
                 self.emit(PlaybackEvent::Paused { id, at });
             }
             Stage::Asked { .. } | Stage::Started { .. } => {
+                // a jump still waiting behind another request is held rather than sent
+                if matches!(want.stage, Stage::Asked { .. })
+                    && matches!(self.write, Some((_, Write::Jump { .. })))
+                {
+                    self.write = None;
+                    self.asked_at = None;
+                    want.stage = Stage::Held;
+                    let (id, at) = (Some(want.id.clone()), want.at);
+                    self.emit(PlaybackEvent::Paused { id, at });
+                }
                 if self.ready {
                     self.command(Sent::Other, json!({"command": "pause"}));
                 }
@@ -1122,12 +1171,15 @@ impl Desk {
         let selected = (!changed_context && heard.context.is_some())
             .then(|| self.selected_occurrence(want, &heard))
             .flatten();
+        let next = want.lineup.upcoming.first();
+        // another occurrence of the next song than the one bound to it is not what plays next
         let follows = self.follows(want, &heard.uri)
-            && selected.as_ref().is_none_or(|uid| {
-                want.lineup
-                    .upcoming
-                    .first()
-                    .is_some_and(|next| next.uid == *uid)
+            && selected
+                .as_ref()
+                .is_none_or(|uid| next.is_some_and(|next| next.uid == *uid))
+            && heard.uid.as_ref().is_none_or(|uid| {
+                next.and_then(|next| self.bindings.get(&next.uid))
+                    .is_none_or(|bound| bound == uid)
             });
         let slack = if follows && want.playing && !changed_context {
             SEGUE_SLACK
@@ -1172,8 +1224,16 @@ impl Desk {
         {
             return Some(local.uid.clone());
         }
+        // a report naming another occurrence than the one bound to the local song is no match
         want.unique_occurrence(id)
             .filter(|local| !local.uid.is_empty())
+            .filter(|local| {
+                heard.uid.as_ref().is_none_or(|uid| {
+                    self.bindings
+                        .get(&local.uid)
+                        .is_none_or(|bound| bound == uid)
+                })
+            })
             .map(|local| local.uid.clone())
     }
 
@@ -1200,6 +1260,11 @@ impl Desk {
         let Some(want) = &mut self.want else {
             return;
         };
+        // a jump to the song that already plays, sent or not, has nothing left to do
+        if want.jumping() {
+            self.write = None;
+            self.serial += 1;
+        }
         want.stage = Stage::Started { uri: heard.uri };
         want.duration = heard.duration;
         let (id, at, playing) = (Some(want.id.clone()), want.at, want.playing);
@@ -1433,18 +1498,16 @@ impl Desk {
         let under = self.heard.as_ref().map(|heard| heard.uri.clone());
         let same = under == self.queue_under;
         let listed: Vec<String> = next.iter().map(|entry| entry.uri.clone()).collect();
-        let suspect = self
-            .suspect
-            .take()
-            .filter(|(suspect, _)| same && *suspect == listed);
         let edited = same
             && self
                 .queue
                 .as_ref()
                 .is_some_and(|before| self.edited(before, &next));
+        let loose = self.loose();
         if let Some(want) = self.want.as_mut().filter(|want| want.started()) {
             bind(
                 &mut self.bindings,
+                loose,
                 matched(want.lineup.upcoming.iter(), next.iter()).chain(matched(
                     want.lineup.previous.iter().rev(),
                     self.played.iter(),
@@ -1452,6 +1515,25 @@ impl Desk {
             );
             want.settled |= lined_up(want, &next, self.repeat, &self.bindings);
         }
+        // bound ids, taken after this read bound its own, tell apart two orders of the same
+        // copies of a song, and the manual queue mark two edits of the same songs
+        let by_hand = |entry: &Queued| !loose && entry.by_hand();
+        let order: Vec<String> = next
+            .iter()
+            .map(|entry| {
+                let mark = if by_hand(entry) { " queued" } else { "" };
+                match &entry.uid {
+                    Some(uid) if self.bindings.values().any(|bound| bound == uid) => {
+                        format!("{} {uid}{mark}", entry.uri)
+                    }
+                    _ => format!("{}{mark}", entry.uri),
+                }
+            })
+            .collect();
+        let suspect = self
+            .suspect
+            .take()
+            .filter(|(suspect, _)| same && *suspect == order);
         if self.reordered.as_ref() == Some(&listed) {
             self.reordered = None;
         }
@@ -1461,7 +1543,7 @@ impl Desk {
             Some((_, since)) if since.elapsed() >= EDIT_SETTLE => self.adopt(),
             // a later tick reads it again
             Some(suspect) => self.suspect = Some(suspect),
-            None if edited => self.suspect = Some((listed, Instant::now())),
+            None if edited => self.suspect = Some((order, Instant::now())),
             None => self.requeue(),
         }
     }
@@ -1477,10 +1559,16 @@ impl Desk {
         };
         let loose = self.loose();
         let by_hand = |entry: &Queued| !loose && entry.by_hand();
-        let same = before
-            .iter()
-            .zip(next)
-            .all(|(a, b)| a.uri == b.uri && by_hand(a) == by_hand(b));
+        let bound = |entry: &Queued| {
+            entry
+                .uid
+                .as_ref()
+                .is_some_and(|uid| self.bindings.values().any(|bound| bound == uid))
+        };
+        // two copies of a song that trade places keep their uris, so their bound ids tell
+        let same = before.iter().zip(next).all(|(a, b)| {
+            a.uri == b.uri && by_hand(a) == by_hand(b) && (a.uid == b.uid || !bound(a) && !bound(b))
+        });
         // A repeating collection adds only its own songs at the end.
         let tail = |count| {
             next.get(count..).is_some_and(|extra| {
@@ -1496,7 +1584,12 @@ impl Desk {
                 .iter()
                 .zip(&want.lineup.upcoming)
                 .all(|(entry, track)| {
-                    entry.id() == Some(&track.id) && by_hand(entry) == (!loose && track.queued)
+                    entry.id() == Some(&track.id)
+                        && by_hand(entry) == (!loose && track.queued)
+                        && self.bindings.get(&track.uid).is_none_or(|uid| {
+                            entry.uid.as_ref() == Some(uid)
+                                || !next.iter().any(|entry| entry.uid.as_ref() == Some(uid))
+                        })
                 });
         let late = self
             .reordered
@@ -1549,6 +1642,9 @@ impl Desk {
             "soloist: another app reordered the next {} songs",
             upcoming.len()
         );
+        // a correction of the order before is moot, and its failure must not restart the song
+        self.write = None;
+        self.serial += 1;
         self.requeued = Some(true);
         self.emit(PlaybackEvent::Commanded(Command::SetQueue { upcoming }));
     }
@@ -1733,15 +1829,18 @@ fn rebind<'a>(
         .map(|track| {
             let uri = format!("{TRACK_PREFIX}{}", track.id);
             let expected = bindings.get(&track.uid);
+            let fits = |entry: &Queued| loose || track.queued || !entry.by_hand();
             listed
                 .iter()
                 .position(|entry| {
-                    entry.uri == uri && expected.is_some_and(|uid| entry.uid.as_ref() == Some(uid))
+                    entry.uri == uri
+                        && fits(entry)
+                        && expected.is_some_and(|uid| entry.uid.as_ref() == Some(uid))
                 })
                 .or_else(|| {
                     listed.iter().position(|entry| {
                         entry.uri == uri
-                            && (loose || track.queued || !entry.by_hand())
+                            && fits(entry)
                             && entry
                                 .uid
                                 .as_ref()
@@ -1784,14 +1883,17 @@ fn lined_up(
     })
 }
 
-/// Remembers the first pairing of each occurrence until the sounding track changes.
+/// Remembers the first pairing of each occurrence until the sounding track changes. Unless
+/// `loose`, a song Sonora plays from its collection is never bound to a copy queued by hand.
 fn bind<'a>(
     bindings: &mut HashMap<String, String>,
+    loose: bool,
     pairs: impl Iterator<Item = (&'a QueuedTrack, &'a Queued)>,
 ) {
     for (local, entry) in pairs {
         if let Some(uid) = &entry.uid
             && !local.uid.is_empty()
+            && (loose || local.queued || !entry.by_hand())
             && !bindings.contains_key(&local.uid)
             && !bindings.values().any(|bound| bound == uid)
         {
@@ -2285,5 +2387,135 @@ mod tests {
                 ("spotify:track:after", false)
             ]
         );
+    }
+
+    /// Gives each upcoming song of the desk's lineup a local occurrence id.
+    fn name_occurrences(desk: &mut Desk, uids: &[&str]) {
+        let mut lineup = desk.lineup.clone();
+        for (track, uid) in lineup.upcoming.iter_mut().zip(uids) {
+            track.uid = (*uid).into();
+        }
+        desk.order(Order::Lineup(lineup));
+    }
+
+    /// A jump held back behind another Connect request only starts its timer once sent, and a
+    /// pause before Spotify confirmed it, or before it was even sent, holds the song instead of
+    /// starting it over.
+    #[test]
+    fn jump_waits_for_its_send_and_for_play_after_a_pause() {
+        for sent in [true, false] {
+            let (mut desk, mut received) = playing("current", &["next", "later"], 3_000);
+            name_occurrences(&mut desk, &["local-next", "local-later"]);
+            for _ in 0..2 {
+                queue(&mut desk, &[("next", "context"), ("later", "context")]);
+            }
+            desk.order(Order::Lineup(QueueWindow {
+                current_uid: Some("local-later".into()),
+                ..QueueWindow::default()
+            }));
+            desk.order(Order::Load {
+                id: TrackId::Provider("later".into()),
+                at: Duration::ZERO,
+                playing: true,
+            });
+            assert!(desk.asked_at.is_none(), "the timer started before the send");
+            if sent {
+                desk.take_write().expect("a connect jump");
+                let at = desk.asked_at.expect("the timer starts with the send");
+                desk.order(Order::Pause);
+                desk.asked_at = Some(at - START_PATIENCE);
+                desk.outbox.clear();
+                desk.tick();
+            } else {
+                desk.order(Order::Pause);
+            }
+            assert!(desk.write.is_none(), "sent: {sent}");
+            let play = |desk: &Desk| {
+                desk.outbox
+                    .iter()
+                    .any(|command| command["command"] == "play")
+            };
+            assert!(!play(&desk), "sent: {sent}");
+            assert!(
+                desk.want
+                    .as_ref()
+                    .is_some_and(|want| want.stage == Stage::Held)
+            );
+            assert!(
+                std::iter::from_fn(|| received.try_recv().ok())
+                    .any(|event| matches!(event, PlaybackEvent::Paused { .. }))
+            );
+            desk.order(Order::Play);
+            assert!(play(&desk), "sent: {sent}");
+        }
+    }
+
+    /// A jump to an occurrence other than the one bound to Sonora's only copy of the song is no
+    /// selection of that copy.
+    #[test]
+    fn conflicting_occurrence_is_no_selection() {
+        for track in ["next", "later"] {
+            let (mut desk, mut received) = playing("current", &["next", "later"], 3_000);
+            name_occurrences(&mut desk, &["local-next", "local-later"]);
+            for _ in 0..2 {
+                queue(&mut desk, &[("next", "context"), ("later", "context")]);
+            }
+            report_occurrence(&mut desk, track, "playlist", Some("context9"));
+            assert_eq!(outcome(&mut received), Outcome::HandedOver, "{track}");
+        }
+    }
+
+    /// A copy the account queued by hand ahead of the playlist does not stand in for the
+    /// playlist's own copy of the song when Soloist's queue is put in Sonora's order.
+    #[test]
+    fn context_song_skips_a_manual_copy() {
+        let (mut desk, _) = playing("current", &["same", "after"], 3_000);
+        name_occurrences(&mut desk, &["local-same", "local-after"]);
+        for _ in 0..2 {
+            queue(
+                &mut desk,
+                &[("same", "queue"), ("same", "context"), ("after", "context")],
+            );
+        }
+        let Some((_, Write::Queue { next, .. })) = desk.write.take() else {
+            panic!("expected a reorder that drops the manual copy");
+        };
+        let uids: Vec<_> = next.iter().map(|entry| entry.uid.as_deref()).collect();
+        assert_eq!(uids, [Some("context1"), Some("context2")]);
+    }
+
+    /// Another app swapping two copies of a song is an edit Sonora's queue takes over, rather
+    /// than an order to push back.
+    #[test]
+    fn remote_swap_of_duplicates_is_an_edit() {
+        let (mut desk, mut received) = playing("current", &["same", "same"], 3_000);
+        name_occurrences(&mut desk, &["first", "second"]);
+        for _ in 0..2 {
+            queue(&mut desk, &[("same", "context"), ("same", "context")]);
+        }
+        assert!(desk.write.is_none());
+        let swapped = json!([
+            {"uid": "context1", "source": "context", "item": {"uri": "spotify:track:same"}},
+            {"uid": "context0", "source": "context", "item": {"uri": "spotify:track:same"}},
+        ]);
+        desk.read();
+        desk.queued(&json!([]), &swapped);
+        assert!(desk.write.is_none(), "the swap was pushed back");
+        if let Some((_, since)) = &mut desk.suspect {
+            *since -= EDIT_SETTLE;
+        }
+        desk.tick();
+        desk.queued(&json!([]), &swapped);
+        let adopted =
+            std::iter::from_fn(|| received.try_recv().ok()).find_map(|event| match event {
+                PlaybackEvent::Commanded(Command::SetQueue { upcoming }) => Some(upcoming),
+                _ => None,
+            });
+        let uids: Vec<_> = adopted
+            .expect("the swap was not taken over")
+            .into_iter()
+            .map(|track| track.uid)
+            .collect();
+        assert_eq!(uids, ["second", "first"]);
     }
 }
