@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
@@ -12,7 +11,7 @@ use music::features::{FixedCovers, FolderEdits, PlaylistCovers};
 use music::{CoverOrigin, Filed, ItemId, Playlist, Track, TrackId};
 use state::{
     Addition, CoverEdit, Leaving, Outcome, PickedCover, Search, SessionEvent, Shelf, Sonora,
-    Toasts, cover_problem,
+    Toasts, cover_problem, prepare_picked_cover,
 };
 use ui::{
     ActiveTheme as _, Artwork, Button, Checkbox, FORM_CONTEXT, Field, Form, Input, Label, Modal,
@@ -175,21 +174,18 @@ impl CoverPicker {
     fn finish(
         &mut self,
         generation: u64,
-        outcome: Option<(PathBuf, Result<Vec<u8>, music::cover::Unusable>)>,
+        outcome: Option<Result<PickedCover, music::cover::Unusable>>,
     ) -> Option<music::cover::Unusable> {
         if self.picking != Some(generation) {
             return None;
         }
         self.picking = None;
         match outcome {
-            Some((path, Ok(bytes))) => {
-                self.cover = CoverEdit::Replace(PickedCover {
-                    path,
-                    bytes: bytes.into(),
-                });
+            Some(Ok(picked)) => {
+                self.cover = CoverEdit::Replace(picked);
                 None
             }
-            Some((_, Err(unusable))) => Some(unusable),
+            Some(Err(unusable)) => Some(unusable),
             None => None,
         }
     }
@@ -441,15 +437,10 @@ impl PlaylistEditor {
                 .flatten()
                 .and_then(|paths| paths.into_iter().next());
             let checked = match path {
-                Some(path) => {
-                    let result = cx
-                        .background_spawn({
-                            let path = path.clone();
-                            async move { music::cover::read_file(&path) }
-                        })
-                        .await;
-                    Some((path, result))
-                }
+                Some(path) => Some(
+                    cx.background_spawn(async move { prepare_picked_cover(path) })
+                        .await,
+                ),
                 None => None,
             };
             this.update(cx, |this, cx| {
@@ -601,9 +592,7 @@ impl PlaylistEditor {
             self.picker.cover(),
             playlist.map(|playlist| (&playlist.cover_origin, &playlist.cover)),
         ) {
-            (CoverEdit::Replace(picked), _) => {
-                Some(format!("file://{}", picked.path.display()).into())
-            }
+            (CoverEdit::Replace(picked), _) => Some(picked.preview_url().into()),
             (CoverEdit::Remove, Some((CoverOrigin::Own { fallback }, _))) => {
                 fallback.clone().map(Into::into)
             }
@@ -669,17 +658,11 @@ impl PlaylistEditor {
                 }
             }
         }
-        let Some(edit) = self.edit.take() else {
-            return;
-        };
-        self.focus.release(window, cx);
-        let library = Sonora::global(cx).library.clone();
-
-        match edit {
-            Edit::Create { addition, shelf } if !name.is_empty() => {
-                let addition = match addition {
+        if let Some(Edit::Create { addition, shelf }) = self.edit.as_ref() {
+            if !name.is_empty() {
+                let addition = match addition.clone() {
                     Addition::Tracks(mut ids) => {
-                        merge_picked_tracks(&mut ids, self.picked_tracks.drain(..));
+                        merge_picked_tracks(&mut ids, self.picked_tracks.iter().cloned());
                         Addition::Tracks(ids)
                     }
                     other => other,
@@ -687,48 +670,66 @@ impl PlaylistEditor {
                 let covers = Sonora::global(cx)
                     .session
                     .read(cx)
-                    .features_of(shelf)
+                    .features_of(*shelf)
                     .has::<dyn PlaylistCovers>();
-                let cover = match self.picker.take_cover() {
-                    CoverEdit::Replace(picked) if covers => Some(picked),
+                let cover = match self.picker.cover() {
+                    CoverEdit::Replace(picked) if covers => Some(picked.clone()),
                     _ => None,
                 };
-                library.update(cx, |library, cx| {
-                    library.create_playlist(name, addition, cover, shelf, cx);
-                })
+                let shelf = *shelf;
+                let library = Sonora::global(cx).library.clone();
+                let started = library.update(cx, |library, cx| {
+                    library.create_playlist(name, addition, cover, shelf, cx)
+                });
+                if !started {
+                    return;
+                }
+                self.picker.take_cover();
             }
-            Edit::Details(playlist) => {
-                let renamed = (!name.is_empty() && name != playlist.name.trim()).then_some(name);
-                let cover = self.picker.take_cover();
-                library.update(cx, |library, cx| {
-                    library.edit_playlist(playlist.id, renamed, cover, cx);
-                })
+            self.edit = None;
+            self.focus.release(window, cx);
+        } else {
+            let Some(edit) = self.edit.take() else {
+                return;
+            };
+            self.focus.release(window, cx);
+            let library = Sonora::global(cx).library.clone();
+
+            match edit {
+                Edit::Details(playlist) => {
+                    let renamed =
+                        (!name.is_empty() && name != playlist.name.trim()).then_some(name);
+                    let cover = self.picker.take_cover();
+                    library.update(cx, |library, cx| {
+                        library.edit_playlist(playlist.id, renamed, cover, cx);
+                    })
+                }
+                Edit::Delete(playlist) => library.update(cx, |library, cx| {
+                    library.delete_playlist(playlist.id, cx);
+                }),
+                Edit::Again {
+                    playlist,
+                    track,
+                    leaving,
+                } => library.update(cx, |library, cx| match leaving {
+                    Some(leaving) => library.move_to_playlist(playlist.id, track, leaving, cx),
+                    None => library.add_to_playlist(playlist.id, track, cx),
+                }),
+                Edit::CreateFolder {
+                    shelf,
+                    parent,
+                    filing,
+                } if !name.is_empty() => library.update(cx, |library, cx| {
+                    library.create_folder(shelf, name, parent, filing, cx);
+                }),
+                Edit::RenameFolder { id, name: was } if !name.is_empty() && name != was => {
+                    library.update(cx, |library, cx| library.rename_folder(id, name, cx))
+                }
+                Edit::DeleteFolder { id, .. } => {
+                    library.update(cx, |library, cx| library.delete_folder(id, cx))
+                }
+                _ => {}
             }
-            Edit::Delete(playlist) => library.update(cx, |library, cx| {
-                library.delete_playlist(playlist.id, cx);
-            }),
-            Edit::Again {
-                playlist,
-                track,
-                leaving,
-            } => library.update(cx, |library, cx| match leaving {
-                Some(leaving) => library.move_to_playlist(playlist.id, track, leaving, cx),
-                None => library.add_to_playlist(playlist.id, track, cx),
-            }),
-            Edit::CreateFolder {
-                shelf,
-                parent,
-                filing,
-            } if !name.is_empty() => library.update(cx, |library, cx| {
-                library.create_folder(shelf, name, parent, filing, cx);
-            }),
-            Edit::RenameFolder { id, name: was } if !name.is_empty() && name != was => {
-                library.update(cx, |library, cx| library.rename_folder(id, name, cx))
-            }
-            Edit::DeleteFolder { id, .. } => {
-                library.update(cx, |library, cx| library.delete_folder(id, cx))
-            }
-            _ => {}
         }
         self.tried = false;
         self.picked_tracks.clear();
@@ -1327,7 +1328,7 @@ impl PlaylistEditor {
                                 .as_ref()
                                 .and_then(|id| self.song_row_focuses.get(id));
                             let toggle_click = track.clone();
-                            let toggle_space = track.clone();
+                            let toggle_submit = track.clone();
 
                             div()
                                 .id(row_id)
@@ -1352,19 +1353,10 @@ impl PlaylistEditor {
                                 })
                                 .when(picked, |row| row.bg(theme.secondary))
                                 .hover(move |style| style.bg(theme.secondary_hover))
-                                .on_action(cx.listener(|_, _: &Submit, _, cx| {
+                                .on_action(cx.listener(move |this, _: &Submit, _, cx| {
                                     cx.stop_propagation();
+                                    this.toggle_track(toggle_submit.clone(), cx);
                                 }))
-                                .on_key_down(cx.listener(
-                                    move |this, event: &KeyDownEvent, _, cx| {
-                                        if event.keystroke.key == "space"
-                                            && !event.keystroke.modifiers.modified()
-                                        {
-                                            cx.stop_propagation();
-                                            this.toggle_track(toggle_space.clone(), cx);
-                                        }
-                                    },
-                                ))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.toggle_track(toggle_click.clone(), cx);
                                 }))
@@ -1748,6 +1740,8 @@ fn song_spoken_label(title: &str, artists: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn track(id: TrackId, name: &str, artists: &str, album: &str) -> Track {
@@ -1814,22 +1808,12 @@ mod tests {
 
         let cover_a = PathBuf::from("a.png");
         let cover_b = PathBuf::from("b.png");
-        let picked_a = PickedCover {
-            path: cover_a.clone(),
-            bytes: vec![1, 2, 3].into(),
-        };
-        let picked_b = PickedCover {
-            path: cover_b.clone(),
-            bytes: vec![4, 5, 6].into(),
-        };
+        let picked_a = PickedCover::new(cover_a, vec![1, 2, 3].into(), None);
+        let picked_b = PickedCover::new(cover_b, vec![4, 5, 6].into(), None);
 
         enum Step {
             Start,
-            Finish(
-                u64,
-                Option<(PathBuf, Result<Vec<u8>, Unusable>)>,
-                Option<Unusable>,
-            ),
+            Finish(u64, Option<Result<PickedCover, Unusable>>, Option<Unusable>),
             Cancel,
             Remove(bool),
             ShelfCovers(bool),
@@ -1841,7 +1825,7 @@ mod tests {
                 "valid pick sets Replace",
                 vec![
                     Step::Start,
-                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
+                    Step::Finish(1, Some(Ok(picked_a.clone())), None),
                 ],
                 false,
                 CoverEdit::Replace(picked_a.clone()),
@@ -1850,11 +1834,7 @@ mod tests {
                 "unusable pick keeps previous cover and returns error",
                 vec![
                     Step::Start,
-                    Step::Finish(
-                        1,
-                        Some((cover_a.clone(), Err(Unusable::TooLarge))),
-                        Some(Unusable::TooLarge),
-                    ),
+                    Step::Finish(1, Some(Err(Unusable::TooLarge)), Some(Unusable::TooLarge)),
                 ],
                 false,
                 CoverEdit::Keep,
@@ -1864,7 +1844,7 @@ mod tests {
                 vec![
                     Step::Start,
                     Step::Cancel,
-                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
+                    Step::Finish(1, Some(Ok(picked_a.clone())), None),
                 ],
                 false,
                 CoverEdit::Keep,
@@ -1874,7 +1854,7 @@ mod tests {
                 vec![
                     Step::Start,
                     Step::Cancel,
-                    Step::Finish(1, Some((cover_a.clone(), Err(Unusable::TooLarge))), None),
+                    Step::Finish(1, Some(Err(Unusable::TooLarge)), None),
                 ],
                 false,
                 CoverEdit::Keep,
@@ -1885,7 +1865,7 @@ mod tests {
                     Step::Start,
                     Step::Reset,
                     Step::Start,
-                    Step::Finish(1, Some((cover_a.clone(), Err(Unusable::NotAPicture))), None),
+                    Step::Finish(1, Some(Err(Unusable::NotAPicture)), None),
                 ],
                 true,
                 CoverEdit::Keep,
@@ -1895,7 +1875,7 @@ mod tests {
                 vec![
                     Step::Start,
                     Step::Remove(true),
-                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
+                    Step::Finish(1, Some(Ok(picked_a.clone())), None),
                 ],
                 false,
                 CoverEdit::Remove,
@@ -1906,20 +1886,20 @@ mod tests {
                     Step::Start,
                     Step::Reset,
                     Step::Start,
-                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
-                    Step::Finish(2, Some((cover_b.clone(), Ok(vec![4, 5, 6]))), None),
+                    Step::Finish(1, Some(Ok(picked_a.clone())), None),
+                    Step::Finish(2, Some(Ok(picked_b.clone())), None),
                 ],
                 false,
-                CoverEdit::Replace(picked_b),
+                CoverEdit::Replace(picked_b.clone()),
             ),
             (
                 "switching to shelf without cover support cancels pick and clears cover",
                 vec![
                     Step::Start,
-                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
+                    Step::Finish(1, Some(Ok(picked_a.clone())), None),
                     Step::Start,
                     Step::ShelfCovers(false),
-                    Step::Finish(2, Some((cover_b, Ok(vec![4, 5, 6]))), None),
+                    Step::Finish(2, Some(Ok(picked_b)), None),
                 ],
                 false,
                 CoverEdit::Keep,
@@ -1928,7 +1908,7 @@ mod tests {
                 "switching to shelf with cover support preserves Replace",
                 vec![
                     Step::Start,
-                    Step::Finish(1, Some((cover_a, Ok(vec![1, 2, 3]))), None),
+                    Step::Finish(1, Some(Ok(picked_a.clone())), None),
                     Step::ShelfCovers(true),
                 ],
                 false,

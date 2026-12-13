@@ -509,11 +509,67 @@ struct PendingOrder {
     wanted: Vec<TrackId>,
 }
 
-/// A picked cover image whose bounded bytes have already been read and validated.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A picked cover image whose bounded bytes have already been read and validated, alongside
+/// an optional unique temporary file used to render the preview from the same bytes.
+#[derive(Clone, Debug)]
 pub struct PickedCover {
     pub path: PathBuf,
     pub bytes: Arc<[u8]>,
+    preview: Option<Arc<tempfile::NamedTempFile>>,
+}
+
+impl PickedCover {
+    /// Creates a picked cover from already-read bytes and an optional owned preview temp file.
+    pub fn new(
+        path: PathBuf,
+        bytes: Arc<[u8]>,
+        preview: Option<Arc<tempfile::NamedTempFile>>,
+    ) -> Self {
+        Self {
+            path,
+            bytes,
+            preview,
+        }
+    }
+
+    /// The `file://` URL used to preview the picked cover, preferring the owned temp snapshot.
+    pub fn preview_url(&self) -> String {
+        let path = self
+            .preview
+            .as_deref()
+            .map(tempfile::NamedTempFile::path)
+            .unwrap_or(self.path.as_path());
+        format!("file://{}", path.display())
+    }
+}
+
+impl PartialEq for PickedCover {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.bytes == other.bytes
+    }
+}
+
+impl Eq for PickedCover {}
+
+/// Reads and validates a cover file's bounded bytes, then writes a unique temporary snapshot
+/// so the preview renders from the exact bytes that Save will submit.
+pub fn prepare_picked_cover(path: PathBuf) -> Result<PickedCover, music::cover::Unusable> {
+    use std::io::Write as _;
+
+    let bytes = music::cover::read_file(&path)?;
+    let preview = tempfile::Builder::new()
+        .prefix("sonora-cover-")
+        .tempfile()
+        .and_then(|mut file| {
+            file.write_all(&bytes)?;
+            file.flush()?;
+            Ok(Arc::new(file))
+        })
+        .map_err(|error| {
+            log::warn!("library: cannot stage cover preview: {error}");
+        })
+        .ok();
+    Ok(PickedCover::new(path, bytes.into(), preview))
 }
 
 /// What the edit dialog does to a playlist's cover.
@@ -2995,7 +3051,7 @@ impl Library {
         cover: Option<PickedCover>,
         shelf: Shelf,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let covers = cover
             .as_ref()
             .and_then(|_| self.feature::<dyn PlaylistCovers>(shelf, cx));
@@ -3011,8 +3067,12 @@ impl Library {
             move |client| async move {
                 let tracks = addition.resolve(&client).await?;
                 let id = client.create_playlist(&name).await?;
-                if !tracks.is_empty() {
-                    client.add_tracks_to_playlist(&id, &texts(&tracks)).await?;
+                let mut tracks_issue = None;
+                if !tracks.is_empty()
+                    && let Err(error) = client.add_tracks_to_playlist(&id, &texts(&tracks)).await
+                {
+                    log::warn!("library: cannot add songs to the new playlist: {error:#}");
+                    tracks_issue = Some("toast-playlist-created-tracks-failed");
                 }
                 let (applied_cover, cover_issue) =
                     match (covers, cover) {
@@ -3043,6 +3103,7 @@ impl Library {
                             Some(HashSet::new())
                         } else if detail.continuation.is_none()
                             && detail.tracks.len() >= tracks.len()
+                            && tracks_issue.is_none()
                         {
                             Some(
                                 detail
@@ -3053,9 +3114,9 @@ impl Library {
                             )
                         } else {
                             client.playlist_tracks(&id).await.ok().and_then(|listed| {
-                                (listed.len() >= tracks.len()).then(|| {
-                                    listed.into_iter().filter_map(|track| track.id).collect()
-                                })
+                                (tracks_issue.is_none() && listed.len() >= tracks.len()).then(
+                                    || listed.into_iter().filter_map(|track| track.id).collect(),
+                                )
                             })
                         };
                         (detail.playlist, contents)
@@ -3066,17 +3127,23 @@ impl Library {
                             id: shelf.id(id),
                             name,
                             owned: true,
-                            track_count: tracks.len() as u32,
+                            track_count: if tracks_issue.is_some() {
+                                0
+                            } else {
+                                tracks.len() as u32
+                            },
                             ..Default::default()
                         };
-                        let contents = tracks.is_empty().then(HashSet::new);
+                        let contents =
+                            (tracks.is_empty() && tracks_issue.is_none()).then(HashSet::new);
                         (playlist, contents)
                     }
                 };
                 apply_created_cover(&mut playlist, applied_cover);
-                Ok((playlist, contents, cover_issue))
+                let issue = tracks_issue.or(cover_issue);
+                Ok((playlist, contents, issue))
             },
-            move |this, (playlist, contents, cover_issue), cx| {
+            move |this, (playlist, contents, issue), cx| {
                 let unread = contents.is_none();
                 if let Some(tracks) = contents {
                     this.contents.insert(
@@ -3092,13 +3159,13 @@ impl Library {
                 if needs_refresh {
                     this.read_playlists(shelf, cx);
                 }
-                match cover_issue {
+                match issue {
                     Some(key) => Toasts::show(Outcome::Failed, key, cx),
                     None => Toasts::show(Outcome::Done, "toast-playlist-created", cx),
                 }
             },
             cx,
-        );
+        )
     }
 
     /// Opens a playlist in the rules editor: the provider's smart view lands in

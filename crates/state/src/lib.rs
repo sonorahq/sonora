@@ -83,7 +83,7 @@ pub use history::{History, HistoryState};
 pub use home::Home;
 pub use library::{
     Addition, CoverEdit, Leaving, Library, LibraryEvent, LibraryPart, LibraryState, PickedCover,
-    Problem, Ready, Shelf, cover_problem,
+    Problem, Ready, Shelf, cover_problem, prepare_picked_cover,
 };
 pub use links::{Links, Opened};
 pub use listening::{
