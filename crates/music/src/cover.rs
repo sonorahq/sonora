@@ -164,3 +164,30 @@ fn squared(image: DynamicImage, side: u32) -> DynamicImage {
         false => rgb,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_file_validates_missing_invalid_oversized_and_valid_files() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let missing = dir.path().join("missing.png");
+        assert_eq!(read_file(&missing).unwrap_err(), Unusable::Unopenable);
+
+        let not_image = dir.path().join("notes.txt");
+        std::fs::write(&not_image, b"definitely not a picture").unwrap();
+        assert_eq!(read_file(&not_image).unwrap_err(), Unusable::NotAPicture);
+
+        let too_large = dir.path().join("huge.png");
+        let file = std::fs::File::create(&too_large).unwrap();
+        file.set_len(41 * 1024 * 1024).unwrap();
+        assert_eq!(read_file(&too_large).unwrap_err(), Unusable::TooLarge);
+
+        let valid = dir.path().join("valid.png");
+        let png_head = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        std::fs::write(&valid, png_head).unwrap();
+        assert_eq!(read_file(&valid).unwrap(), png_head);
+    }
+}

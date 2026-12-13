@@ -82,8 +82,8 @@ pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
 pub use library::{
-    Addition, CoverEdit, Leaving, Library, LibraryEvent, LibraryPart, LibraryState, Problem, Ready,
-    Shelf, cover_problem,
+    Addition, CoverEdit, Leaving, Library, LibraryEvent, LibraryPart, LibraryState, PickedCover,
+    Problem, Ready, Shelf, cover_problem,
 };
 pub use links::{Links, Opened};
 pub use listening::{

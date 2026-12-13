@@ -10,7 +10,10 @@ use gpui::{
 use i18n::t;
 use music::features::{FixedCovers, FolderEdits, PlaylistCovers};
 use music::{CoverOrigin, Filed, ItemId, Playlist, Track, TrackId};
-use state::{Addition, CoverEdit, Leaving, Outcome, Search, Shelf, Sonora, Toasts, cover_problem};
+use state::{
+    Addition, CoverEdit, Leaving, Outcome, PickedCover, Search, SessionEvent, Shelf, Sonora,
+    Toasts, cover_problem,
+};
 use ui::{
     ActiveTheme as _, Artwork, Button, Checkbox, FORM_CONTEXT, Field, Form, Input, Label, Modal,
     ModalFocus, NextField, PinKind, PreviousField, Scrollbar, Scroller, Spinner, Submit, TabBar,
@@ -172,15 +175,18 @@ impl CoverPicker {
     fn finish(
         &mut self,
         generation: u64,
-        outcome: Option<(PathBuf, Result<(), music::cover::Unusable>)>,
+        outcome: Option<(PathBuf, Result<Vec<u8>, music::cover::Unusable>)>,
     ) -> Option<music::cover::Unusable> {
         if self.picking != Some(generation) {
             return None;
         }
         self.picking = None;
         match outcome {
-            Some((path, Ok(()))) => {
-                self.cover = CoverEdit::Replace(path);
+            Some((path, Ok(bytes))) => {
+                self.cover = CoverEdit::Replace(PickedCover {
+                    path,
+                    bytes: bytes.into(),
+                });
                 None
             }
             Some((_, Err(unusable))) => Some(unusable),
@@ -213,6 +219,23 @@ impl CoverPicker {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StreamingAccount {
+    slug: &'static str,
+    own_id: Option<String>,
+}
+
+fn streaming_account(cx: &App) -> Option<StreamingAccount> {
+    let session = Sonora::global(cx).session.read(cx);
+    if !session.authenticated() || session.local_only() {
+        return None;
+    }
+    Some(StreamingAccount {
+        slug: session.provider_slug()?,
+        own_id: session.own_id().map(str::to_owned),
+    })
+}
+
 pub(crate) struct PlaylistEditor {
     edit: Option<Edit>,
     name: Entity<Input>,
@@ -224,7 +247,9 @@ pub(crate) struct PlaylistEditor {
     song_query: Entity<Input>,
     song_search: Option<Entity<Search>>,
     song_scrollbar: Entity<Scrollbar>,
+    chips_scroll: ScrollHandle,
     picked_tracks: Vec<Track>,
+    streaming_account: Option<StreamingAccount>,
     focus: ModalFocus,
     shelf_focuses: [FocusHandle; 2],
     cover_focus: FocusHandle,
@@ -277,7 +302,16 @@ impl PlaylistEditor {
                 .detach();
                 if let Some(sonora) = cx.try_global::<Sonora>() {
                     let library = sonora.library.clone();
+                    let session = sonora.session.clone();
                     cx.observe(&library, |_, _, cx| cx.notify()).detach();
+                    cx.subscribe(&session, |this: &mut Self, _, event, cx| match event {
+                        SessionEvent::SignedIn
+                        | SessionEvent::SignedOut
+                        | SessionEvent::Reconnected
+                        | SessionEvent::LocalChanged => this.handle_session_change(cx),
+                        SessionEvent::WentOffline => cx.notify(),
+                    })
+                    .detach();
                 }
 
                 Self {
@@ -289,7 +323,9 @@ impl PlaylistEditor {
                     song_query,
                     song_search: None,
                     song_scrollbar,
+                    chips_scroll: ScrollHandle::new(),
                     picked_tracks: Vec::new(),
+                    streaming_account: None,
                     focus: ModalFocus::new(cx),
                     shelf_focuses: [cx.focus_handle(), cx.focus_handle()],
                     cover_focus: cx.focus_handle(),
@@ -336,6 +372,9 @@ impl PlaylistEditor {
         self.picking_task = None;
         self.tried = false;
         self.picked_tracks.clear();
+        self.streaming_account = cx
+            .try_global::<Sonora>()
+            .and_then(|_| streaming_account(cx));
         self.chip_focuses.clear();
         self.song_row_focuses.clear();
         self.song_row_order.clear();
@@ -344,6 +383,7 @@ impl PlaylistEditor {
             .read(cx)
             .scroll()
             .set_offset(Point::default());
+        self.chips_scroll.set_offset(Point::default());
         if matches!(edit, Edit::Create { .. }) {
             self.ensure_song_search(cx);
         }
@@ -373,10 +413,12 @@ impl PlaylistEditor {
         self.picking_task = None;
         self.tried = false;
         self.picked_tracks.clear();
+        self.streaming_account = None;
         self.chip_focuses.clear();
         self.song_row_focuses.clear();
         self.song_row_order.clear();
         self.focused_song = None;
+        self.chips_scroll.set_offset(Point::default());
         self.focus.release(window, cx);
         cx.notify();
     }
@@ -403,7 +445,7 @@ impl PlaylistEditor {
                     let result = cx
                         .background_spawn({
                             let path = path.clone();
-                            async move { music::cover::check_file(&path) }
+                            async move { music::cover::read_file(&path) }
                         })
                         .await;
                     Some((path, result))
@@ -450,24 +492,48 @@ impl PlaylistEditor {
         }
     }
 
+    fn sync_chip_focuses(&mut self) {
+        let picked_ids: HashSet<TrackId> = self
+            .picked_tracks
+            .iter()
+            .filter_map(|track| track.id.clone())
+            .collect();
+        self.chip_focuses.retain(|id, _| picked_ids.contains(id));
+    }
+
+    fn handle_session_change(&mut self, cx: &mut Context<Self>) {
+        let current = streaming_account(cx);
+        if current != self.streaming_account {
+            self.streaming_account = current;
+            if matches!(self.edit, Some(Edit::Create { .. }))
+                && invalidate_streaming_picks(&mut self.picked_tracks)
+            {
+                self.sync_chip_focuses();
+                Toasts::show(Outcome::Failed, "toast-playlist-picks-cleared", cx);
+            }
+        }
+        if let (Some(Edit::Create { addition, shelf }), Some(search)) =
+            (&self.edit, &self.song_search)
+            && addition.is_empty()
+        {
+            let session = Sonora::global(cx).session.read(cx);
+            let query = self.song_query.read(cx).text().to_owned();
+            if !query.trim().is_empty()
+                && session.primary_shelf() == *shelf
+                && session.client_of(*shelf).is_some()
+            {
+                search.update(cx, |search, cx| search.ask(&query, cx));
+            }
+        }
+        cx.notify();
+    }
+
     fn toggle_track(&mut self, track: Track, cx: &mut Context<Self>) {
         if let Some(id) = track.id.clone() {
             self.focused_song = Some(id);
         }
         toggle_picked(&mut self.picked_tracks, track);
-        if let Some(removed) = self
-            .chip_focuses
-            .keys()
-            .find(|id| {
-                !self
-                    .picked_tracks
-                    .iter()
-                    .any(|t| t.id.as_ref() == Some(*id))
-            })
-            .cloned()
-        {
-            self.chip_focuses.remove(&removed);
-        }
+        self.sync_chip_focuses();
         cx.notify();
     }
 
@@ -487,15 +553,26 @@ impl PlaylistEditor {
         self.picked_tracks.remove(pos);
         self.chip_focuses.remove(id);
         if let Some(window) = window {
-            let next_focus = self
-                .picked_tracks
-                .get(pos)
-                .or_else(|| pos.checked_sub(1).and_then(|i| self.picked_tracks.get(i)))
-                .and_then(|track| track.id.as_ref())
-                .and_then(|next_id| self.chip_focuses.get(next_id))
-                .cloned()
-                .unwrap_or_else(|| self.song_query.read(cx).focus_handle(cx));
-            window.focus(&next_focus, cx);
+            let next_pos = (pos < self.picked_tracks.len())
+                .then_some(pos)
+                .or_else(|| pos.checked_sub(1));
+            let next_chip = next_pos.and_then(|i| {
+                self.picked_tracks
+                    .get(i)
+                    .and_then(|track| track.id.as_ref())
+                    .and_then(|next_id| self.chip_focuses.get(next_id))
+                    .map(|focus| (i, focus.clone()))
+            });
+            match next_chip {
+                Some((index, next_focus)) => {
+                    window.focus(&next_focus, cx);
+                    self.chips_scroll.scroll_to_item(index);
+                }
+                None => {
+                    let query_focus = self.song_query.read(cx).focus_handle(cx);
+                    window.focus(&query_focus, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -524,7 +601,9 @@ impl PlaylistEditor {
             self.picker.cover(),
             playlist.map(|playlist| (&playlist.cover_origin, &playlist.cover)),
         ) {
-            (CoverEdit::Replace(path), _) => Some(format!("file://{}", path.display()).into()),
+            (CoverEdit::Replace(picked), _) => {
+                Some(format!("file://{}", picked.path.display()).into())
+            }
             (CoverEdit::Remove, Some((CoverOrigin::Own { fallback }, _))) => {
                 fallback.clone().map(Into::into)
             }
@@ -550,8 +629,25 @@ impl PlaylistEditor {
         validate_playlist_name(name, library.state(shelf).playlists(), exclude)
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn can_apply(&self, cx: &App) -> bool {
         if self.picker.is_picking() {
+            return false;
+        }
+        if let Some(Edit::Create { shelf, .. }) = &self.edit
+            && Sonora::global(cx)
+                .library
+                .read(cx)
+                .state(*shelf)
+                .ready()
+                .is_none()
+        {
+            return false;
+        }
+        true
+    }
+
+    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_apply(cx) {
             return;
         }
         let name = self.name.read(cx).text().trim().to_owned();
@@ -560,6 +656,18 @@ impl PlaylistEditor {
             self.name.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
             return;
+        }
+        if matches!(&self.edit, Some(Edit::Create { .. })) {
+            let current = streaming_account(cx);
+            if current != self.streaming_account {
+                self.streaming_account = current;
+                if invalidate_streaming_picks(&mut self.picked_tracks) {
+                    self.sync_chip_focuses();
+                    Toasts::show(Outcome::Failed, "toast-playlist-picks-cleared", cx);
+                    cx.notify();
+                    return;
+                }
+            }
         }
         let Some(edit) = self.edit.take() else {
             return;
@@ -582,7 +690,7 @@ impl PlaylistEditor {
                     .features_of(shelf)
                     .has::<dyn PlaylistCovers>();
                 let cover = match self.picker.take_cover() {
-                    CoverEdit::Replace(path) if covers => Some(path),
+                    CoverEdit::Replace(picked) if covers => Some(picked),
                     _ => None,
                 };
                 library.update(cx, |library, cx| {
@@ -624,10 +732,12 @@ impl PlaylistEditor {
         }
         self.tried = false;
         self.picked_tracks.clear();
+        self.streaming_account = None;
         self.chip_focuses.clear();
         self.song_row_focuses.clear();
         self.song_row_order.clear();
         self.focused_song = None;
+        self.chips_scroll.set_offset(Point::default());
         cx.notify();
     }
 }
@@ -635,6 +745,15 @@ impl PlaylistEditor {
 impl PlaylistEditor {
     fn step_modal_focus(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         step_focus(&self.tab_order, by, window, cx);
+        if let Some(index) = self.picked_tracks.iter().position(|track| {
+            track
+                .id
+                .as_ref()
+                .and_then(|id| self.chip_focuses.get(id))
+                .is_some_and(|focus| focus.is_focused(window))
+        }) {
+            self.chips_scroll.scroll_to_item(index);
+        }
         if let Some((index, id)) = self.song_row_order.iter().enumerate().find(|(_, id)| {
             self.song_row_focuses
                 .get(id)
@@ -833,11 +952,13 @@ impl PlaylistEditor {
 
     /// Where a blank new playlist goes, the streaming account or the local files. It shows only
     /// while both are there to take one, since songs already picked decide it for themselves.
-    fn shelves(&self, edit: &Edit, cx: &mut Context<Self>) -> Option<Div> {
+    fn shelves(&self, edit: &Edit, cx: &mut Context<Self>) -> Option<(Div, [bool; 2])> {
         let Edit::Create { addition, shelf } = edit else {
             return None;
         };
-        let session = Sonora::global(cx).session.read(cx);
+        let sonora = Sonora::global(cx);
+        let session = sonora.session.read(cx);
+        let library = sonora.library.read(cx);
         let provider = session
             .provider_name()
             .filter(|_| session.authenticated())?;
@@ -850,31 +971,42 @@ impl PlaylistEditor {
             (SharedString::from(provider), Shelf::Streaming),
             (t!("common-local-files"), Shelf::Local),
         ];
+        let mut enabled = [false; 2];
         let items = options
             .into_iter()
             .enumerate()
             .map(|(index, (label, option))| {
+                let ready = library.state(option).ready().is_some();
+                enabled[index] = ready;
                 Button::new(("playlist-shelf", index))
                     .label(label)
                     .small()
                     .ghost()
                     .selected(option == chosen)
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .track_focus(&self.shelf_focuses[index])
-                    .tab_index(0)
-                    .focus_visible(|style| style.border_color(theme.primary))
-                    .on_action(cx.listener(move |this, _: &Submit, _, cx| {
-                        cx.stop_propagation();
-                        this.choose_shelf(option, cx);
-                    }))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
-                            cx.stop_propagation();
-                            this.choose_shelf(option, cx);
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_shelf(option, cx)))
+                    .disabled(!ready)
+                    .when(ready, |button| {
+                        button
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .track_focus(&self.shelf_focuses[index])
+                            .tab_index(0)
+                            .focus_visible(|style| style.border_color(theme.primary))
+                            .on_action(cx.listener(move |this, _: &Submit, _, cx| {
+                                cx.stop_propagation();
+                                this.choose_shelf(option, cx);
+                            }))
+                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                                if event.keystroke.key == "space"
+                                    && !event.keystroke.modifiers.modified()
+                                {
+                                    cx.stop_propagation();
+                                    this.choose_shelf(option, cx);
+                                }
+                            }))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.choose_shelf(option, cx)),
+                            )
+                    })
             })
             .collect::<Vec<_>>();
         let bar = TabBar::new("playlist-shelf")
@@ -882,7 +1014,7 @@ impl PlaylistEditor {
             .name(t!("playlist-create-shelf"))
             .flex_none();
         // The modal sets each child in a block that would stretch the bar to its full width.
-        Some(div().flex().child(bar))
+        Some((div().flex().child(bar), enabled))
     }
 
     /// What else the dialog for a blank new playlist offers. The local shelf takes a playlist
@@ -1092,6 +1224,7 @@ impl PlaylistEditor {
         let selected = (!self.picked_tracks.is_empty()).then(|| {
             div()
                 .id("playlist-picked-songs")
+                .track_scroll(&self.chips_scroll)
                 .max_h(SELECTED_CHIPS_MAX_HEIGHT)
                 .overflow_y_scroll()
                 .flex()
@@ -1194,7 +1327,6 @@ impl PlaylistEditor {
                                 .as_ref()
                                 .and_then(|id| self.song_row_focuses.get(id));
                             let toggle_click = track.clone();
-                            let toggle_submit = track.clone();
                             let toggle_space = track.clone();
 
                             div()
@@ -1220,9 +1352,8 @@ impl PlaylistEditor {
                                 })
                                 .when(picked, |row| row.bg(theme.secondary))
                                 .hover(move |style| style.bg(theme.secondary_hover))
-                                .on_action(cx.listener(move |this, _: &Submit, _, cx| {
+                                .on_action(cx.listener(|_, _: &Submit, _, cx| {
                                     cx.stop_propagation();
-                                    this.toggle_track(toggle_submit.clone(), cx);
                                 }))
                                 .on_key_down(cx.listener(
                                     move |this, event: &KeyDownEvent, _, cx| {
@@ -1350,10 +1481,15 @@ impl Render for PlaylistEditor {
         let shelves = self.shelves(&edit, cx);
         let songs = self.songs_picker(&edit, window, cx);
         let (imports, import_count) = self.imports(&edit, shelves.is_some(), cx);
+        let can_apply = self.can_apply(cx);
 
         let mut tab_order = Vec::new();
-        if shelves.is_some() {
-            tab_order.extend(self.shelf_focuses.iter().cloned());
+        if let Some((_, enabled)) = &shelves {
+            for (focus, is_enabled) in self.shelf_focuses.iter().zip(enabled.iter()) {
+                if *is_enabled {
+                    tab_order.push(focus.clone());
+                }
+            }
         }
         let name_at = (!edit.plain()).then(|| {
             let at = tab_order.len();
@@ -1397,7 +1533,7 @@ impl Render for PlaylistEditor {
         }
         tab_order.extend(self.import_focuses.iter().take(import_count).cloned());
         tab_order.push(self.cancel_focus.clone());
-        if !self.picker.is_picking() {
+        if can_apply {
             tab_order.push(self.apply_focus.clone());
         }
         self.tab_order = tab_order;
@@ -1437,7 +1573,7 @@ impl Render for PlaylistEditor {
                     .focus(self.focus.handle())
                     .w(width)
                     .when_some(edit.detail(), Modal::detail)
-                    .when_some(shelves, Modal::child)
+                    .when_some(shelves.map(|(view, _)| view), Modal::child)
                     .map(|modal| match (&edit, &current_details) {
                         (Edit::Create { shelf, .. }, _) => {
                             modal.child(self.appearance_row(*shelf, None, true, &placed, cx))
@@ -1477,8 +1613,8 @@ impl Render for PlaylistEditor {
                                 |button| button.primary(),
                             )
                             .label(edit.confirm())
-                            .disabled(self.picker.is_picking())
-                            .when(!self.picker.is_picking(), |button| {
+                            .disabled(!can_apply)
+                            .when(can_apply, |button| {
                                 button
                                     .border_1()
                                     .border_color(gpui::transparent_black())
@@ -1504,36 +1640,40 @@ fn collect_candidates(
     search_hits: &[Track],
     limit: usize,
 ) -> Vec<Track> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let query = query.trim();
     let folded = fold(query);
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
 
-    let mut push = |track: &Track| {
-        if candidates.len() >= limit {
-            return;
-        }
+    let mut push = |track: &Track| -> bool {
         let Some(id) = track.id.as_ref() else {
-            return;
+            return candidates.len() >= limit;
         };
         if Shelf::of_track(id) != shelf || !seen.insert(id.clone()) {
-            return;
+            return candidates.len() >= limit;
         }
         candidates.push(track.clone());
+        candidates.len() >= limit
     };
 
     if !query.is_empty() {
         for track in search_hits {
-            push(track);
+            if push(track) {
+                return candidates;
+            }
         }
     }
     for track in library_tracks {
-        if query.is_empty()
+        if (query.is_empty()
             || holds(&track.name, &folded)
             || holds(&track.artists, &folded)
-            || holds(&track.album, &folded)
+            || holds(&track.album, &folded))
+            && push(track)
         {
-            push(track);
+            return candidates;
         }
     }
     candidates
@@ -1557,6 +1697,12 @@ fn retain_shelf(picked: &mut Vec<Track>, shelf: Shelf) {
             .as_ref()
             .is_some_and(|id| Shelf::of_track(id) == shelf)
     });
+}
+
+fn invalidate_streaming_picks(picked: &mut Vec<Track>) -> bool {
+    let before = picked.len();
+    retain_shelf(picked, Shelf::Local);
+    picked.len() != before
 }
 
 /// Appends track IDs from `picked` onto `ids` in pick order, skipping tracks already present.
@@ -1668,12 +1814,20 @@ mod tests {
 
         let cover_a = PathBuf::from("a.png");
         let cover_b = PathBuf::from("b.png");
+        let picked_a = PickedCover {
+            path: cover_a.clone(),
+            bytes: vec![1, 2, 3].into(),
+        };
+        let picked_b = PickedCover {
+            path: cover_b.clone(),
+            bytes: vec![4, 5, 6].into(),
+        };
 
         enum Step {
             Start,
             Finish(
                 u64,
-                Option<(PathBuf, Result<(), Unusable>)>,
+                Option<(PathBuf, Result<Vec<u8>, Unusable>)>,
                 Option<Unusable>,
             ),
             Cancel,
@@ -1687,10 +1841,10 @@ mod tests {
                 "valid pick sets Replace",
                 vec![
                     Step::Start,
-                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
                 ],
                 false,
-                CoverEdit::Replace(cover_a.clone()),
+                CoverEdit::Replace(picked_a.clone()),
             ),
             (
                 "unusable pick keeps previous cover and returns error",
@@ -1710,7 +1864,7 @@ mod tests {
                 vec![
                     Step::Start,
                     Step::Cancel,
-                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
                 ],
                 false,
                 CoverEdit::Keep,
@@ -1741,7 +1895,7 @@ mod tests {
                 vec![
                     Step::Start,
                     Step::Remove(true),
-                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
                 ],
                 false,
                 CoverEdit::Remove,
@@ -1752,20 +1906,20 @@ mod tests {
                     Step::Start,
                     Step::Reset,
                     Step::Start,
-                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
-                    Step::Finish(2, Some((cover_b.clone(), Ok(()))), None),
+                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
+                    Step::Finish(2, Some((cover_b.clone(), Ok(vec![4, 5, 6]))), None),
                 ],
                 false,
-                CoverEdit::Replace(cover_b.clone()),
+                CoverEdit::Replace(picked_b),
             ),
             (
                 "switching to shelf without cover support cancels pick and clears cover",
                 vec![
                     Step::Start,
-                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                    Step::Finish(1, Some((cover_a.clone(), Ok(vec![1, 2, 3]))), None),
                     Step::Start,
                     Step::ShelfCovers(false),
-                    Step::Finish(2, Some((cover_b, Ok(()))), None),
+                    Step::Finish(2, Some((cover_b, Ok(vec![4, 5, 6]))), None),
                 ],
                 false,
                 CoverEdit::Keep,
@@ -1774,11 +1928,11 @@ mod tests {
                 "switching to shelf with cover support preserves Replace",
                 vec![
                     Step::Start,
-                    Step::Finish(1, Some((cover_a.clone(), Ok(()))), None),
+                    Step::Finish(1, Some((cover_a, Ok(vec![1, 2, 3]))), None),
                     Step::ShelfCovers(true),
                 ],
                 false,
-                CoverEdit::Replace(cover_a),
+                CoverEdit::Replace(picked_a),
             ),
         ];
 
@@ -1889,5 +2043,35 @@ mod tests {
                 TrackId::Provider("p-m".into()),
             ]
         );
+    }
+
+    #[test]
+    fn candidates_stop_at_limit_after_filtering_duplicates_and_other_shelves() {
+        let wrong_shelf = track(TrackId::Local("night.flac".into()), "Night", "Local", "");
+        let dup = track(TrackId::Provider("p-1".into()), "Night 1", "Artist", "");
+        let p2 = track(TrackId::Provider("p-2".into()), "Night 2", "Artist", "");
+        let p3 = track(TrackId::Provider("p-3".into()), "Night 3", "Artist", "");
+        let search = vec![wrong_shelf, dup.clone(), dup, p2.clone()];
+        let library = vec![p2, p3];
+
+        let picked = collect_candidates(Shelf::Streaming, "night", &library, &search, 2);
+        assert_eq!(picked.len(), 2);
+        assert_eq!(picked[0].id, Some(TrackId::Provider("p-1".into())));
+        assert_eq!(picked[1].id, Some(TrackId::Provider("p-2".into())));
+
+        let empty = collect_candidates(Shelf::Streaming, "night", &library, &search, 0);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn invalidate_streaming_picks_clears_only_streaming_tracks() {
+        let streaming = track(TrackId::Provider("sp-1".into()), "Song A", "Artist", "");
+        let local = track(TrackId::Local("local.flac".into()), "Song B", "Artist", "");
+        let mut picked = vec![streaming, local.clone()];
+
+        assert!(invalidate_streaming_picks(&mut picked));
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].id, local.id);
+        assert!(!invalidate_streaming_picks(&mut picked));
     }
 }

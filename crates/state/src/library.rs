@@ -509,12 +509,19 @@ struct PendingOrder {
     wanted: Vec<TrackId>,
 }
 
+/// A picked cover image whose bounded bytes have already been read and validated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickedCover {
+    pub path: PathBuf,
+    pub bytes: Arc<[u8]>,
+}
+
 /// What the edit dialog does to a playlist's cover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoverEdit {
     Keep,
-    /// Makes the picture at this path the cover.
-    Replace(PathBuf),
+    /// Makes the already-read picture the cover.
+    Replace(PickedCover),
     /// Puts the provider's own cover back.
     Remove,
 }
@@ -2985,7 +2992,7 @@ impl Library {
         &mut self,
         name: String,
         addition: Addition,
-        cover: Option<PathBuf>,
+        cover: Option<PickedCover>,
         shelf: Shelf,
         cx: &mut Context<Self>,
     ) {
@@ -3002,45 +3009,34 @@ impl Library {
                 shelf,
             },
             move |client| async move {
-                let (image, read_issue) = match (&cover, &covers) {
-                    (Some(path), Some(_)) => match read_cover(path).await {
-                        Ok(bytes) => (Some((path.clone(), bytes)), None),
-                        Err(error) => {
-                            log::warn!("library: cannot read the new playlist's cover: {error:#}");
-                            (None, Some("toast-playlist-created-cover-failed"))
-                        }
-                    },
-                    _ => (None, None),
-                };
                 let tracks = addition.resolve(&client).await?;
                 let id = client.create_playlist(&name).await?;
                 if !tracks.is_empty() {
                     client.add_tracks_to_playlist(&id, &texts(&tracks)).await?;
                 }
-                let (applied_cover, write_issue) = match (covers, image) {
-                    (Some(covers), Some((path, image))) => {
-                        match covers
-                            .edit_playlist_appearance(&id, None, Some(&image))
-                            .await
-                        {
-                            Ok(reported) => (
-                                Some(
-                                    reported
-                                        .unwrap_or_else(|| format!("file://{}", path.display())),
+                let (applied_cover, cover_issue) =
+                    match (covers, cover) {
+                        (Some(covers), Some(cover)) => {
+                            match covers
+                                .edit_playlist_appearance(&id, None, Some(&cover.bytes))
+                                .await
+                            {
+                                Ok(reported) => (
+                                    Some(reported.unwrap_or_else(|| {
+                                        format!("file://{}", cover.path.display())
+                                    })),
+                                    None,
                                 ),
-                                None,
-                            ),
-                            Err(error) => {
-                                log::warn!(
-                                    "library: cannot set the new playlist's cover: {error:#}"
-                                );
-                                (None, Some("toast-playlist-created-cover-failed"))
+                                Err(error) => {
+                                    log::warn!(
+                                        "library: cannot set the new playlist's cover: {error:#}"
+                                    );
+                                    (None, Some("toast-playlist-created-cover-failed"))
+                                }
                             }
                         }
-                    }
-                    _ => (None, None),
-                };
-                let cover_issue = read_issue.or(write_issue);
+                        _ => (None, None),
+                    };
                 let (mut playlist, contents) = match client.playlist(&id).await {
                     Ok(detail) => {
                         let contents = if tracks.is_empty() {
@@ -3441,7 +3437,7 @@ impl Library {
                 }
                 return;
             }
-            CoverEdit::Replace(path) => Some(path),
+            CoverEdit::Replace(picked) => Some(picked),
             CoverEdit::Remove => None,
         };
         let before = self
@@ -3467,17 +3463,14 @@ impl Library {
                 invalidated: vec![id.clone()],
             },
             move |_| async move {
-                let image = match &picture {
-                    Some(path) => Some(read_cover(path).await?),
-                    None => None,
-                };
+                let image = picture.as_ref().map(|picked| picked.bytes.as_ref());
                 let reported = covers
                     .context("this provider cannot change a playlist's cover")?
-                    .edit_playlist_appearance(id.as_str(), name.as_deref(), image.as_deref())
+                    .edit_playlist_appearance(id.as_str(), name.as_deref(), image)
                     .await?;
                 Ok(match picture {
-                    Some(path) if reported.is_none() || reported == before => {
-                        (Some(format!("file://{}", path.display())), true)
+                    Some(picked) if reported.is_none() || reported == before => {
+                        (Some(format!("file://{}", picked.path.display())), true)
                     }
                     Some(_) => (reported, false),
                     None => (reported, true),
@@ -5682,23 +5675,6 @@ where
     Ok(done)
 }
 
-/// Validates size and image format on the bytes read from the picked cover picture file in a
-/// single blocking task, reporting missing/unreadable, oversized, or non-image paths with
-/// `music::cover::Unusable`.
-async fn read_cover(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
-    let target = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        music::cover::read_file(&target).map_err(|unusable| {
-            anyhow::Error::new(unusable).context(format!("unusable cover {}", target.display()))
-        })
-    })
-    .await
-    .map_err(|error| {
-        anyhow::Error::new(music::cover::Unusable::Unopenable)
-            .context(format!("cannot check {}: {error}", path.display()))
-    })?
-}
-
 /// Applies the cover returned after creating a playlist when the provider's read has not shown it
 /// yet, and marks its origin as owned by the listener.
 fn apply_created_cover(playlist: &mut Playlist, cover: Option<String>) {
@@ -5816,40 +5792,5 @@ mod tests {
             with_reported.cover_origin,
             music::CoverOrigin::Own { fallback: None }
         ));
-    }
-
-    #[tokio::test]
-    async fn read_cover_validates_missing_invalid_oversized_and_valid_files() {
-        let dir = tempfile::tempdir().unwrap();
-
-        let missing = dir.path().join("missing.png");
-        let err = read_cover(&missing).await.unwrap_err();
-        assert_eq!(
-            music::cover::unusable(&err),
-            Some(music::cover::Unusable::Unopenable)
-        );
-
-        let not_image = dir.path().join("notes.txt");
-        std::fs::write(&not_image, b"definitely not a picture").unwrap();
-        let err = read_cover(&not_image).await.unwrap_err();
-        assert_eq!(
-            music::cover::unusable(&err),
-            Some(music::cover::Unusable::NotAPicture)
-        );
-
-        let too_large = dir.path().join("huge.png");
-        let file = std::fs::File::create(&too_large).unwrap();
-        file.set_len(41 * 1024 * 1024).unwrap();
-        let err = read_cover(&too_large).await.unwrap_err();
-        assert_eq!(
-            music::cover::unusable(&err),
-            Some(music::cover::Unusable::TooLarge)
-        );
-
-        let valid = dir.path().join("valid.png");
-        let png_head = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
-        std::fs::write(&valid, png_head).unwrap();
-        let bytes = read_cover(&valid).await.unwrap();
-        assert_eq!(bytes, png_head);
     }
 }
