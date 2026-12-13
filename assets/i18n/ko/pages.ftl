@@ -181,8 +181,25 @@ search-saved =
 # song page
 song-eyebrow = 곡
 song-view-album = 앨범 보기
+song-on-album = { $album } 수록곡
+song-similar = 비슷한 곡
+song-waveform = 파형
+song-yours = 내 활동
+song-yours-plays = { $count ->
+    [one] 1회 재생
+   *[other] { $count }회 재생
+}
+song-yours-liked = { $date }에 좋아요 표시
+song-yours-playlists = { $count ->
+    [one] 내 플레이리스트에 포함됨
+   *[other] 내 플레이리스트에 포함됨
+}
 song-show-in-folder = 폴더에서 보기
 song-album-artist = 앨범 아티스트
+song-streams-count = { $count ->
+    [one] 스트리밍 { $shown }회
+   *[other] 스트리밍 { $shown }회
+}
 song-description = 설명
 song-position = 트랙 위치
 song-label = 레이블
