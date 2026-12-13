@@ -593,6 +593,26 @@ impl RenderOnce for PageHero {
         });
 
         if self.pending {
+            let title = Skeleton::new().w(TITLE_SKELETON).max_w_full().h(title_size);
+            let placeholder = match progress > 0. {
+                true => column
+                    .h(art)
+                    .justify_center()
+                    .overflow_hidden()
+                    .child(title),
+                false => column
+                    .children(eyebrow)
+                    .child(skeleton_line(title_size).child(title))
+                    .child(
+                        skeleton_line(theme.text(Text::Small))
+                            .child(Skeleton::new().w(META_SKELETON).h(theme.metrics.pad)),
+                    )
+                    .child(
+                        div()
+                            .pt_1()
+                            .child(Skeleton::new().w(ACTION_SKELETON).h(theme.metrics.control)),
+                    ),
+            };
             return row
                 .child(
                     Skeleton::new()
@@ -601,26 +621,7 @@ impl RenderOnce for PageHero {
                         .rounded(theme.radius * 1.5)
                         .when(self.circle, |skeleton| skeleton.rounded_full()),
                 )
-                .child(
-                    column
-                        .children(eyebrow)
-                        .child(
-                            skeleton_line(theme.text(Text::Display)).child(
-                                Skeleton::new()
-                                    .w(TITLE_SKELETON)
-                                    .h(theme.text(Text::Display)),
-                            ),
-                        )
-                        .child(
-                            skeleton_line(theme.text(Text::Small))
-                                .child(Skeleton::new().w(META_SKELETON).h(theme.metrics.pad)),
-                        )
-                        .child(
-                            div()
-                                .pt_1()
-                                .child(Skeleton::new().w(ACTION_SKELETON).h(theme.metrics.control)),
-                        ),
-                );
+                .child(placeholder);
         }
 
         row.when_some(self.pin, |hero, pin| hero.pin(pin))
@@ -819,6 +820,48 @@ impl HeroParts {
                 .line_height(relative(LEADING))
         };
 
+        let actions = self.actions.map(|actions| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(action_y)
+                .flex()
+                .child(div().flex_basis(Pixels::ZERO).flex_grow(slide))
+                .child(div().flex_none().child(actions).on_children_prepainted(
+                    move |bounds, _, cx| {
+                        let Some(bounds) = bounds.first() else {
+                            return;
+                        };
+                        let measured = bounds.size.width;
+                        if *width.read(cx) != measured {
+                            width.update(cx, |width, cx| {
+                                *width = measured;
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(div().flex_basis(Pixels::ZERO).flex_grow(1. - slide))
+        });
+        let column = div().relative().flex_1().min_w_0().h(height);
+        // Anchor the stack above the controls so wrapped metadata grows upward.
+        if progress == 0. {
+            let stack = div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(height - below_title)
+                .flex()
+                .flex_col()
+                .gap(gap)
+                .line_height(relative(LEADING))
+                .children(self.eyebrow)
+                .child(self.title)
+                .children(self.meta);
+            return column.child(stack).children(actions);
+        }
+
         let meta = self
             .meta
             .map(|meta| meta.flex_1().min_w_0().max_h(small_line).overflow_hidden());
@@ -843,11 +886,7 @@ impl HeroParts {
             ),
         };
 
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h(height)
+        column
             .children(self.eyebrow.filter(|_| fade > 0.).map(|eyebrow| {
                 line(title_top - gap - small_line, small_line)
                     .opacity(fade)
@@ -855,30 +894,7 @@ impl HeroParts {
             }))
             .child(title)
             .children(subtitle)
-            .children(self.actions.map(|actions| {
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(action_y)
-                    .flex()
-                    .child(div().flex_basis(Pixels::ZERO).flex_grow(slide))
-                    .child(div().flex_none().child(actions).on_children_prepainted(
-                        move |bounds, _, cx| {
-                            let Some(bounds) = bounds.first() else {
-                                return;
-                            };
-                            let measured = bounds.size.width;
-                            if *width.read(cx) != measured {
-                                width.update(cx, |width, cx| {
-                                    *width = measured;
-                                    cx.notify();
-                                });
-                            }
-                        },
-                    ))
-                    .child(div().flex_basis(Pixels::ZERO).flex_grow(1. - slide))
-            }))
+            .children(actions)
     }
 }
 

@@ -1084,6 +1084,8 @@ pub struct Toggle {
 pub struct Viewport {
     pub top: Pixels,
     pub height: Pixels,
+    /// Sticky chrome already excluded from height, in the scrollbar's coordinates.
+    pub covered_top: Pixels,
     /// The band at the bottom of the viewport that chrome such as a see-through player bar
     /// covers. Rows under it are still drawn but a keyboard step scrolls them out from under it.
     pub covered: Pixels,
@@ -1101,6 +1103,7 @@ impl Viewport {
                 true => height,
                 false => window.viewport_size().height,
             },
+            covered_top: Pixels::ZERO,
             covered: Pixels::ZERO,
             // A top above the table's own is how far the page above it still reaches down.
             lead: (-top).max(Pixels::ZERO),
@@ -3117,7 +3120,8 @@ impl<S: TableSource> Render for TableState<S> {
         div()
             .when_some(self.bar.clone(), |this, bar| {
                 let scroll = bar.read(cx).scroll().clone();
-                let covered = self.viewport.covered;
+                let covered_top = head + self.viewport.covered_top;
+                let covered_bottom = self.viewport.covered;
                 this.on_children_prepainted(move |bounds, _, cx| {
                     let marker = playing_slot.and_then(|slot| {
                         bounds.first().map(|bounds| {
@@ -3125,8 +3129,8 @@ impl<S: TableSource> Render for TableState<S> {
                                 bounds.top() - masked - scroll.bounds().top() - scroll.offset().y;
                             crate::RowMarker {
                                 center: top + head + row * (slot as f32 + 0.5),
-                                covered_top: head,
-                                covered_bottom: covered,
+                                covered_top,
+                                covered_bottom,
                             }
                         })
                     });

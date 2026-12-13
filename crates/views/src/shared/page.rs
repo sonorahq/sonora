@@ -204,6 +204,7 @@ impl Page {
             window,
         )
         .covered(Chrome::bottom(cx));
+        viewport.covered_top = inset;
         if framed {
             viewport.top = (viewport.top - TABLE_BORDER).max(Pixels::ZERO);
         }
