@@ -61,6 +61,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Song pages are redesigned around the song's album, credits and similar songs.
 - Liked songs start at once from their pin once the library has loaded.
 - Local and Deezer artists no longer show an empty About the artist card.
+- Drag either sidebar smoothly all the way closed.
 
 ### Fixed
 

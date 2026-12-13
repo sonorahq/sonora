@@ -196,6 +196,41 @@ pub(crate) fn foot_fade(
         )
 }
 
+/// Snaps a grip to closed, the optional icon rail, or a freely resizable full panel.
+#[derive(Default)]
+struct SidebarResize {
+    drag: Option<Pixels>,
+    panel: Option<Pixels>,
+    shown: Pixels,
+    slides: usize,
+}
+
+impl SidebarResize {
+    /// Start a spring only when crossing a midpoint. Ordinary resizing tracks the pointer.
+    fn drag_to(&mut self, width: Pixels, rest: Pixels, rail: Pixels, minimum: Pixels) {
+        let target = if width < rail / 2. {
+            Pixels::ZERO
+        } else if width < (rail + minimum) / 2. {
+            rail
+        } else {
+            width.max(minimum)
+        };
+        if self.drag.unwrap_or(rest).min(minimum) != target.min(minimum) {
+            self.slides += 1;
+        }
+        self.drag = Some(target);
+    }
+
+    /// Keep the panel wide enough for its contents while the workspace slides it offscreen.
+    fn present(&mut self, shown: Pixels, target: Pixels, minimum: Pixels) -> bool {
+        let previous = (self.panel, self.shown > Pixels::ZERO);
+        let moving = self.drag.is_some() || (self.panel.is_some() && shown != target);
+        self.panel = moving.then(|| shown.max(minimum));
+        self.shown = shown;
+        previous != (self.panel, shown > Pixels::ZERO)
+    }
+}
+
 pub(crate) fn cap(min: Pixels, max: Pixels, keep: Pixels, window: &Window) -> Pixels {
     let room = window.viewport_size().width - keep;
     max.min(room.max(min))
@@ -499,7 +534,41 @@ mod tests {
     use gpui::px;
     use state::PageWidth;
 
-    use super::page_fit;
+    use super::{SidebarResize, page_fit};
+
+    #[test]
+    fn the_grip_springs_across_each_midpoint_before_release() {
+        let mut resize = SidebarResize::default();
+        let (rail, full) = (px(60.), px(160.));
+        for (width, target, slides) in [
+            (200., 200., 0),
+            (120., 160., 0),
+            (109., 60., 1),
+            (31., 60., 1),
+            (29., 0., 2),
+            (0., 0., 2),
+            (30., 60., 3),
+            (110., 160., 4),
+        ] {
+            resize.drag_to(px(width), full, rail, full);
+            assert_eq!((resize.drag, resize.slides), (Some(px(target)), slides));
+        }
+    }
+
+    #[test]
+    fn a_panel_without_a_rail_slides_shut_at_its_minimum_width() {
+        let mut resize = SidebarResize::default();
+        let full = px(240.);
+        resize.drag_to(px(119.), full, px(0.), full);
+        assert_eq!(resize.drag, Some(px(0.)));
+        resize.present(px(90.), px(0.), full);
+        assert_eq!(resize.panel, Some(full));
+        resize.drag = None;
+        resize.present(px(8.), px(0.), full);
+        assert_eq!(resize.panel, Some(full));
+        resize.present(px(0.), px(0.), full);
+        assert_eq!(resize.panel, None);
+    }
 
     #[test]
     fn centred_pages_stop_at_the_page_width_on_a_wide_window() {
