@@ -549,7 +549,6 @@ struct WindowStyle {
     transparent: bool,
     transparency: f32,
     /// The image laid behind the whole window, by its path. None leaves the window plain.
-    #[serde(skip_serializing_if = "Option::is_none")]
     background_image: Option<PathBuf>,
     /// How see-through the window is over `background_image`. It is kept apart from
     /// `transparency`, so taking the image away leaves the window as it was before.
