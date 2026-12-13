@@ -41,9 +41,8 @@ impl Presses {
 /// Throttles the toggle shortcuts for everything under an element, which is the window's root.
 pub trait Throttle: InteractiveElement + Sized {
     /// Drops a press of fullscreen, lyrics, queue, sidebar, powerbar or window fullscreen that comes
-    /// within
-    /// [`QUIET`] of the last one that acted, from a key or from a button. It listens in
-    /// the capture phase, so it sees each press before any view that handles it.
+    /// within [`QUIET`] of the last one that acted, from a key or from a button. It listens in the
+    /// capture phase, so it sees each press before any view that handles it.
     fn throttle_toggles(self) -> Self {
         self.capture_action(gate::<ToggleFullscreen>)
             .capture_action(gate::<ToggleLyrics>)
