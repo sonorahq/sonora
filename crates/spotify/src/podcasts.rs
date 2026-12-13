@@ -89,17 +89,23 @@ pub(super) async fn show_episodes(session: &Session, uri: &str) -> Result<Vec<Tr
     episodes_of(session, &album, &episodes).await
 }
 
-/// Reads episodes by their URIs, keyed by URI, each credited to its own show.
+/// Reads episodes by their URIs, keyed by URI, each credited to its own show. A batch that
+/// fails only leaves its own episodes out, so the batches read before it stay.
 pub(super) async fn episodes(
     session: &Session,
     uris: &[String],
 ) -> Result<std::collections::HashMap<String, Track>> {
-    collection::project(
+    let kind = ExtensionKind::EpisodeV4;
+    collection::project_batch(
         session,
         uris,
-        ExtensionKind::EpisodeV4,
+        std::slice::from_ref(&kind),
         collection::BATCH,
-        |uri, episode: EpisodeMessage| Some(episode_from(uri, &episode, None)),
+        true,
+        |data, uri| {
+            let episode: EpisodeMessage = collection::take(data, kind, uri)?;
+            Some(episode_from(uri, &episode, None))
+        },
     )
     .await
     .context("cannot read episode metadata")

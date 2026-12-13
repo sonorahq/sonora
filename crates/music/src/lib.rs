@@ -1337,27 +1337,44 @@ pub fn whole<T: Send + 'static>(items: Vec<T>) -> Pages<T> {
 }
 
 /// `pages`, then `last` as one more page, or its failure as where the listing ends. Every total
-/// counts `last`'s rows too. A listing whose tail fails this way keeps the rows its head already
-/// landed, and a library that held a snapshot keeps the whole snapshot, so a provider hands over
-/// rows from a second source, such as followed podcasts, without risking the first.
+/// counts `last`'s rows too. Either source failing keeps the rows of the other: a page of
+/// `pages` that fails still lets `last` land before the failure ends the listing. A library that
+/// held a snapshot keeps the whole snapshot, so a provider hands over rows from a second source,
+/// such as followed podcasts, without either source risking the other.
 pub fn followed_by<T: Send + 'static>(mut pages: Pages<T>, last: Result<Vec<T>>) -> Pages<T> {
     let extra = last.as_ref().map_or(0, Vec::len);
     let (sender, receiver) = tokio::sync::mpsc::channel(1);
     tokio::spawn(async move {
+        let mut failure = None;
         while let Some(page) = pages.recv().await {
-            let failed = page.is_err();
-            let page = page.map(|page| Page {
-                total: page.total.map(|total| total + extra),
-                ..page
-            });
-            if sender.send(page).await.is_err() || failed {
+            let page = match page {
+                Ok(page) => Page {
+                    total: page.total.map(|total| total + extra),
+                    ..page
+                },
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            };
+            if sender.send(Ok(page)).await.is_err() {
                 return;
             }
         }
-        sender
-            .send(last.map(|items| Page { total: None, items }))
-            .await
-            .ok();
+        let tail = last.map(|items| Page { total: None, items });
+        match (failure, tail) {
+            (Some(error), Ok(tail)) => {
+                if sender.send(Ok(tail)).await.is_ok() {
+                    sender.send(Err(error)).await.ok();
+                }
+            }
+            (Some(error), Err(_)) => {
+                sender.send(Err(error)).await.ok();
+            }
+            (None, tail) => {
+                sender.send(tail).await.ok();
+            }
+        }
     });
     receiver
 }
@@ -1679,6 +1696,15 @@ mod tests {
         let mut pages = followed_by(whole(vec![1, 2]), Ok(vec![3]));
         assert_eq!(pages.recv().await.unwrap().unwrap().total, Some(3));
         assert_eq!(pages.recv().await.unwrap().unwrap().items, vec![3]);
+
+        // a head that fails still hands over the tail before the failure
+        let (sender, head) = tokio::sync::mpsc::channel(1);
+        sender.try_send(Err(anyhow::anyhow!("no albums"))).ok();
+        drop(sender);
+        let mut pages = followed_by(head, Ok(vec![3]));
+        assert_eq!(pages.recv().await.unwrap().unwrap().items, vec![3]);
+        assert!(pages.recv().await.unwrap().is_err());
+        assert!(pages.recv().await.is_none());
     }
 
     #[test]

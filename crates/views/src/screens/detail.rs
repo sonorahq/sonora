@@ -966,6 +966,7 @@ impl Render for DetailView {
                             &self.table,
                             div().px(inset).child(ui::TableRows::new(
                                 &self.table,
+                                t!("episodes-title"),
                                 EpisodeList::new(&self.table),
                             )),
                         ),

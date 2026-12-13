@@ -79,9 +79,10 @@ impl Chapters {
         if total.is_zero() {
             return Vec::new();
         }
+        // the episode's start is no meeting of chapters, whichever chapter stands first
         self.chapters
             .iter()
-            .skip(1)
+            .filter(|chapter| !chapter.start.is_zero())
             .map(|chapter| (chapter.start.as_secs_f64() / total.as_secs_f64()) as f32)
             .collect()
     }

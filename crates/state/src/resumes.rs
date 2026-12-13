@@ -34,6 +34,9 @@ pub struct Resumes {
     /// playback's seek count then, so a slow answer from the provider still moves it unless the
     /// listener moved it themselves meanwhile.
     top: Option<(String, u64)>,
+    /// The episode last seen, playing or still loading, with the playback's seek count when it
+    /// first came up. A seek made while it loads counts against this.
+    seen: Option<(String, u64)>,
 }
 
 impl Resumes {
@@ -68,6 +71,7 @@ impl Resumes {
             resumed: None,
             waits: 0,
             top: None,
+            seen: None,
         }
     }
 
@@ -128,6 +132,7 @@ impl Resumes {
             self.resumed = None;
             self.waits = 0;
             self.top = None;
+            self.seen = None;
             return;
         };
         let Some(id) = track.provider_id().map(str::to_owned) else {
@@ -138,11 +143,15 @@ impl Resumes {
         let total = track.duration;
         let playing = *playback.state() == PlaybackState::Playing;
         let seeks = playback.seeks();
+        if self.seen.as_ref().is_none_or(|(seen, _)| *seen != id) {
+            self.seen = Some((id.clone(), seeks));
+        }
+        let since = self.seen.as_ref().map_or(seeks, |(_, since)| *since);
         if self.resumed.as_deref() != Some(id.as_str()) {
             // another episode came up, so the one moved before is decided afresh when it returns
             self.resumed = None;
             if playing && at < LEAD && self.top.as_ref().is_none_or(|(top, _)| *top != id) {
-                self.top = Some((id.clone(), seeks));
+                self.top = Some((id.clone(), since));
             }
             if !self.asked {
                 self.want(cx);

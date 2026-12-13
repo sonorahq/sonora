@@ -257,7 +257,9 @@ impl RenderOnce for EpisodeRow {
             .rounded(theme.radius)
             .cursor_pointer()
             .glow(theme.secondary, window, cx)
-            .when(self.selected, |this| this.bg(theme.secondary))
+            .when(self.selected, |this| {
+                this.bg(theme.secondary).aria_active_descendant()
+            })
             .when_some(pressed, |this, press| {
                 this.on_click(move |_, _, cx| press(cx))
             })

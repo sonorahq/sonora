@@ -2782,9 +2782,11 @@ impl Playback {
     }
 
     /// Ends a queue that has run out with repeat off, moving its last song to history so Play
-    /// can start it over. Does nothing while a track is loaded or more is queued.
+    /// can start it over. Does nothing while a track is loaded or more is queued. A last
+    /// episode ends it whatever repeat the songs use, since an episode is heard once.
     fn finish_queue(&mut self, cx: &mut Context<Self>) {
-        if self.repeat == Repeat::Off && self.track.is_none() && !self.queue.read(cx).has_next() {
+        let repeat = self.repeat_after(self.queue.read(cx).current());
+        if repeat == Repeat::Off && self.track.is_none() && !self.queue.read(cx).has_next() {
             self.fetch = None;
             self.queue.update(cx, |queue, cx| queue.finish(cx));
             cx.notify();

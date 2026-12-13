@@ -3239,17 +3239,25 @@ pub fn table<S: TableSource>(state: &Entity<TableState<S>>) -> Table<S> {
 
 /// Rows a screen draws itself in place of a table, still walked by the table's keys. It holds
 /// the table's focus and answers its actions, so the arrows, Enter and the paging keys reach
-/// the rows, and it brings the selected row back into view once a search is cleared.
+/// the rows, and it brings the selected row back into view once a search is cleared. It is the
+/// named group a screen reader lands in, so the row under the caret marks itself its active
+/// descendant.
 #[derive(IntoElement)]
 pub struct TableRows<S: TableSource> {
     state: Entity<TableState<S>>,
+    label: SharedString,
     rows: AnyElement,
 }
 
 impl<S: TableSource> TableRows<S> {
-    pub fn new(state: &Entity<TableState<S>>, rows: impl IntoElement) -> Self {
+    pub fn new(
+        state: &Entity<TableState<S>>,
+        label: impl Into<SharedString>,
+        rows: impl IntoElement,
+    ) -> Self {
         Self {
             state: state.clone(),
+            label: label.into(),
             rows: rows.into_any_element(),
         }
     }
@@ -3262,6 +3270,8 @@ impl<S: TableSource> RenderOnce for TableRows<S> {
         let focus = state.read(cx).focus.clone();
         div()
             .id("table-rows")
+            .role(gpui::accesskit::Role::Group)
+            .aria_label(self.label)
             .key_context(TABLE_CONTEXT)
             .track_focus(&focus)
             .on_action(window.listener_for(&state, TableState::select_next))

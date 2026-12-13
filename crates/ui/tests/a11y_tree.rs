@@ -41,7 +41,7 @@ use gpui::{
 use ui::{
     Button, Card, Checkbox, DraggedPin, Field, Form, Glowing as _, Hint, Input, Label, OptionCard,
     OtpInput, Pin, PinKind, Pinnable as _, Radio, RangeScrubber, RangeState, Scrubber,
-    ScrubberState, Spot, Theme, Toast,
+    ScrubberState, Spot, TableDelegate, TableRows, TableSource, TableState, Theme, Toast,
 };
 
 /// Formats what the frame builder would put in the tree for `element`.
@@ -949,5 +949,42 @@ async fn disabled_button_reads_its_reason_as_description(cx: &mut TestAppContext
             .iter()
             .any(|line| line.contains("description=Some(\"Waiting until the Session moves on\")")),
         "a button turned off drops its reason, so why it is off goes unheard: {lines:?}"
+    );
+}
+
+/// Rows a screen draws in place of a table hold the keyboard focus, so they are a named node a
+/// screen reader lands in rather than a silent wrapper.
+#[gpui::test]
+async fn table_rows_read_as_a_named_group(cx: &mut TestAppContext) {
+    struct Rows;
+    static COLUMNS: &[ui::ColumnSpec<()>] = &[];
+    impl TableSource for Rows {
+        type Field = ();
+        fn columns(&self) -> &'static [ui::ColumnSpec<()>] {
+            COLUMNS
+        }
+        fn rows(&self, _: &App) -> usize {
+            1
+        }
+        fn cell(&self, _: ui::Cell<()>, _: &mut App) -> gpui::AnyElement {
+            div().into_any_element()
+        }
+    }
+    let lines = open_probe(cx, |window, cx| {
+        let state = cx.new(|cx| {
+            let delegate = TableDelegate::new(Rows, gpui::px(400.), cx);
+            TableState::new(delegate, cx)
+        });
+        let element = TableRows::new(&state, "Episodes", div())
+            .render(window, cx)
+            .into_element();
+        snapshot("table-rows", &element)
+    });
+    let lines = rendered(&lines, "table-rows");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("role=Group") && line.contains("name=Some(\"Episodes\")")),
+        "rows drawn in place of a table take focus with no named node: {lines:?}"
     );
 }

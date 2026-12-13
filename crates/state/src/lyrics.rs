@@ -650,9 +650,11 @@ impl Lyrics {
         cx: &App,
     ) -> (Vec<&'static str>, Vec<Arc<dyn LyricsProvider>>) {
         let settings = self.settings.read(cx);
+        // a sheet a song-only source kept before the track showed as an episode is no transcript
         let enabled = self
             .providers
             .iter()
+            .filter(|provider| !episode || provider.reads_episodes())
             .map(|provider| provider.name())
             .filter(|name| settings.lyrics_provider_enabled(name))
             .collect();

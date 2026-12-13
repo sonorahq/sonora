@@ -83,9 +83,9 @@ pub(super) fn saved_collection(session: Session) -> SavedCollectionPages {
     SavedCollectionPages { tracks, albums }
 }
 
-/// Sends the saved albums as one page and the followed shows as the next, or the show read's
-/// failure as where the listing ends. The albums stay when only the shows fail, and a library
-/// that held a snapshot keeps all of it rather than losing its shows to a failed read.
+/// Sends the saved albums as one page and the followed shows as the next, or a failure as where
+/// the listing ends. Either read failing keeps the other's rows, and a library that held a
+/// snapshot keeps all of it rather than losing part of it to a failed read.
 async fn send_albums_and_shows(
     session: &Session,
     out: mpsc::Sender<Result<Page<music::Album>>>,
@@ -105,6 +105,15 @@ async fn send_albums_and_shows(
     let albums = match albums {
         Ok(albums) => albums,
         Err(error) => {
+            if let Ok(shows) = shows {
+                let page = Page {
+                    total: None,
+                    items: shows,
+                };
+                if out.send(Ok(page)).await.is_err() {
+                    return;
+                }
+            }
             out.send(Err(error)).await.ok();
             return;
         }
