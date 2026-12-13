@@ -1150,11 +1150,24 @@ impl TagEditing for LocalClient {
 
     async fn track_cover(&self, track_id: &str) -> Result<Option<String>> {
         let track_id = self.current_id(track_id);
-        Ok(self
+        if let Some(cover) = self
             .local_track(&track_id)
             .and_then(|track| track.cover.as_deref())
             .filter(|cover| wire::is_embedded(cover, &self.cache_dir))
-            .map(str::to_owned))
+        {
+            return Ok(Some(cover.to_owned()));
+        }
+        // A file outside the library has no scanned track, so its own picture is read here.
+        let Some(path) = wire::path_from_track_id(&track_id).map(Path::to_path_buf) else {
+            return Ok(None);
+        };
+        let cache_dir = self.cache_dir.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            wire::track_from_file(&path, None, None, &cache_dir)
+                .and_then(|tagged| tagged.track.cover)
+                .map(|cover| cover.to_string())
+        })
+        .await?)
     }
 }
 
