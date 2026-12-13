@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use gpui::Decorations;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, SharedString, Window, div, px};
+use gpui::{AnyElement, App, SharedString, Window, canvas, div, px};
 use gpui::{
     AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Rems, Render,
@@ -19,6 +19,7 @@ use ui::{
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::panels;
+use crate::screens::search::SearchView;
 use crate::shared::cells;
 use crate::shared::marks::ProviderMark;
 use i18n::t;
@@ -31,6 +32,9 @@ const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 const SEGMENT_RULE: Pixels = px(1.);
 /// The room between the back, forward and refresh buttons.
 const HISTORY_GAP: Rems = Rems(0.25);
+/// Preferred width of the centered search field, in field heights.
+const CENTER_SEARCH_SPAN: f32 = 12.;
+const CENTER_TOLERANCE: Pixels = px(0.5);
 /// The branch a debug build was compiled from, as `build.rs` found it, or `None` when it found none.
 /// An empty `SONORA_BRANCH` set for the build reaches rustc as it is, so it counts as none.
 const BRANCH: Option<&str> = match option_env!("SONORA_BRANCH") {
@@ -92,6 +96,8 @@ pub(crate) enum TitleBarEvent {
 pub(crate) struct TitleBar {
     navigation: Entity<Navigation>,
     settings: Entity<AppSettings>,
+    search: Entity<SearchView>,
+    center_shift: Pixels,
     options: TitleBarOptions,
     grabbed: bool,
     /// Set by a refresh and dropped once the page has its data or the user moves on, so the
@@ -114,7 +120,7 @@ pub(crate) struct TitleBar {
 impl EventEmitter<TitleBarEvent> for TitleBar {}
 
 impl TitleBar {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(search: Entity<SearchView>, cx: &mut Context<Self>) -> Self {
         let navigation = router::trail(cx);
         let settings = Sonora::global(cx).settings.clone();
 
@@ -124,6 +130,7 @@ impl TitleBar {
         })
         .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.observe(&Sonora::global(cx).session.clone(), |_, _, cx| cx.notify())
             .detach();
         // Radio placed in the bar shows once there is a station.
@@ -137,6 +144,8 @@ impl TitleBar {
         Self {
             navigation,
             settings,
+            search,
+            center_shift: Pixels::ZERO,
             options: TitleBarOptions::default(),
             grabbed: false,
             busy: None,
@@ -205,7 +214,8 @@ impl TitleBar {
         let base = div()
             .id(SharedString::from(format!("titlebar-{}", slot.id())))
             .flex()
-            .flex_none()
+            .when(slot == Slot::TitleCenter, |this| this.min_w_0())
+            .when(slot != Slot::TitleCenter, |this| this.flex_none())
             .items_center()
             .gap(panels::spacing(window))
             .occlude()
@@ -221,6 +231,13 @@ impl TitleBar {
             .map(|item| {
                 let element = match item {
                     Item::Refresh => self.refresh(slot, turn, window, cx),
+                    Item::Search if slot == Slot::TitleCenter => {
+                        let width = cx.theme().metrics.field * CENTER_SEARCH_SPAN;
+                        Some(
+                            self.search
+                                .update(cx, |search, cx| search.title_field(width, window, cx)),
+                        )
+                    }
                     item => panels::control(item, slot, slot.variant(), window, cx),
                 };
                 (item, element)
@@ -230,6 +247,43 @@ impl TitleBar {
             .aria_label(i18n::lookup(slot.key(), None))
             .children(panels::lay_out(slot, drawn, cx))
             .into_any_element()
+    }
+
+    /// Centers controls in the window while keeping them within the space left by side controls.
+    fn middle(&self, center: AnyElement, cx: &Context<Self>) -> impl IntoElement {
+        let title = cx.weak_entity();
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .max_w_full()
+                    .left(self.center_shift)
+                    .child(center),
+            )
+            .child(canvas(|_, _, _| {}, |_, _, _, _| {}).absolute().inset_0())
+            .on_children_prepainted(move |bounds, window, cx| {
+                let [center, available] = bounds.as_slice() else {
+                    return;
+                };
+                let free = (available.size.width - center.size.width).max(Pixels::ZERO) / 2.;
+                let shift =
+                    (window.viewport_size().width / 2. - available.center().x).clamp(-free, free);
+                title
+                    .update(cx, |title, cx| {
+                        if (shift - title.center_shift).abs() > CENTER_TOLERANCE {
+                            title.center_shift = shift;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+            })
     }
 
     /// Opens the bar's menu at `position`. The bars have nothing to offer while they are being
@@ -498,6 +552,7 @@ impl Render for TitleBar {
         panels::animate(window, cx);
         let turn = self.turn(window, cx);
         let start = self.items(Slot::TitleStart, turn, window, cx);
+        let center = self.items(Slot::TitleCenter, turn, window, cx);
         let end = self.items(Slot::TitleEnd, turn, window, cx);
         self.slots.settle();
         let menu = self.menu(window, cx);
@@ -621,7 +676,11 @@ impl Render for TitleBar {
                     .when(dev_badge_shown(), |this| {
                         this.child(div().min_w_0().child(dev_badge()))
                     })
-                    .child(div().flex_1())
+                    .when_else(
+                        navigation,
+                        |this| this.child(self.middle(center, cx)),
+                        |this| this.child(div().flex_1()),
+                    )
                     .when(navigation, |this| {
                         this.child(
                             div()

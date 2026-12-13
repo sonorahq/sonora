@@ -2184,7 +2184,7 @@ fn snap_icon_centre(mut pose: Pose, slot: Option<Slot>, window: &Window, cx: &Ap
     let half = pose.icon / 2.;
     let icon_x = window.pixel_snap(pose.centre.x - half);
     let icon_y = match slot {
-        Some(Slot::TitleStart | Slot::TitleEnd) => {
+        Some(Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd) => {
             let scale = window.scale_factor();
             let bar = (f32::from(cx.theme().metrics.title_bar) * scale).round() as i32;
             let border = (f32::from(window.pixel_snap(RULE)) * scale).round().max(1.) as i32;
@@ -2262,7 +2262,7 @@ fn slot_tint(item: Item, slot: Slot, pressed: bool, window: &Window, cx: &App) -
     let tint = match (slot, active || pressed) {
         (Slot::Player, true) => theme.secondary_active,
         (Slot::Player, false) => theme.secondary_hover,
-        (Slot::TitleStart | Slot::TitleEnd, _) => theme.sidebar_accent,
+        (Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd, _) => theme.sidebar_accent,
         (_, true) => theme.sidebar_accent,
         (_, false) => theme.table_hover,
     };

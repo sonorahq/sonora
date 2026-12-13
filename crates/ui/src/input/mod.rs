@@ -320,6 +320,7 @@ pub struct Input {
     icon: Option<SharedString>,
     compact: bool,
     tucked: bool,
+    pill: bool,
     blurred: bool,
     /// Whether the field draws no fill or border of its own, for one that is the whole surface
     /// it sits on.
@@ -366,6 +367,7 @@ impl Input {
             icon: None,
             compact: false,
             tucked: false,
+            pill: false,
             blurred: false,
             bare: false,
             clearable: false,
@@ -400,8 +402,22 @@ impl Input {
         self
     }
 
+    /// Switches between the normal field height and the height of a compact control.
+    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        if self.compact != compact {
+            self.compact = compact;
+            cx.notify();
+        }
+    }
+
     pub fn tucked(mut self) -> Self {
         self.tucked = true;
+        self
+    }
+
+    /// Rounds the field's ends fully, for a search field that stands on its own in a bar.
+    pub fn pill(mut self) -> Self {
+        self.pill = true;
         self
     }
 

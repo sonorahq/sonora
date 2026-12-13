@@ -42,6 +42,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Select several songs in the queue, with Ctrl and Shift, and move them together.
 - Drag several songs at once to a new place in a playlist or the queue.
 - Deezer tracks show their bit depth or bit rate in the signal path.
+- Center title-bar controls and use a wider search field there.
 
 ### Changed
 
