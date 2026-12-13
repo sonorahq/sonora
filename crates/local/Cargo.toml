@@ -23,10 +23,11 @@ serde_json.workspace = true
 sound.workspace = true
 storage.workspace = true
 symphonia.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 
-[dev-dependencies]
-tempfile.workspace = true
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

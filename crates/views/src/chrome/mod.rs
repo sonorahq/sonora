@@ -1,9 +1,11 @@
 mod aside;
+pub(crate) mod comments;
 mod downloads;
 pub(crate) mod jam;
 pub(crate) mod members;
 mod notice;
 mod output_picker;
+pub(crate) mod panels;
 mod player_bar;
 mod session;
 mod sessions_button;
@@ -19,7 +21,8 @@ mod toolbar;
 pub(crate) mod tools;
 mod wallpaper;
 
-pub(crate) use aside::{Aside, VerseLook, verse, verse_gap, verse_sizes};
+pub(crate) use aside::{Aside, PerchMoved, VerseLook, verse, verse_gap, verse_sizes};
+pub(crate) use comments::Comments;
 pub(crate) use jam::{JamCode, JamInvite, JamJoin};
 pub(crate) use members::Members;
 pub(crate) use notice::AppNotice;
@@ -36,31 +39,71 @@ pub(crate) use timeline::Timeline;
 #[cfg(target_os = "macos")]
 pub use title_bar::traffic_lights;
 pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
+pub(crate) use toasts::Footing;
 pub use toasts::ToastStack;
-pub(crate) use toolbar::{Searchable, Toolbar, Tooled};
+pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
 pub(crate) use wallpaper::Wallpaper;
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+use gpui::Decorations;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, Corners, Div, Edges, Entity, Global, Pixels, SharedString, Window, div};
+use gpui::{
+    App, Corners, Div, Edges, Entity, Global, Hsla, Pixels, SharedString, Window, div,
+    linear_color_stop, linear_gradient, px,
+};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use state::AppSettings;
 use state::{PageWidth, Sonora};
-use ui::{ActiveTheme as _, MIN_CONTENT, Room, Rounding, eyebrow};
+use ui::{ActiveTheme as _, Label, MIN_CONTENT, Room, Rounding, VeilEdge, VeilRamp, veil};
+
+/// How far what passes under a floating control blurs at the foot it floats over.
+const FOOT_BLUR: Pixels = px(6.);
+/// How far towards its ground colour what passes under a floating control fades at the foot.
+const FOOT_HAZE: f32 = 0.5;
+/// How many straight pieces the eased fade at a foot is drawn in, since a gradient only runs
+/// straight between two stops.
+const HAZE_PIECES: usize = 8;
+
+/// How many insets a page keeps beside it on its narrower side when it moves towards the
+/// window's centre. A page with less room than that around it stays where it is.
+const KEEP_INSETS: f32 = 6.;
 
 /// The radius every element touching a corner of the window rounds that corner with, or `None`
-/// under server-side decorations or `Rounding::Square`. It never exceeds half the title bar's
-/// height, since GPUI clamps a quad's radius to half its shorter side and the title bar would
-/// otherwise draw a tighter corner than the rest of the chrome.
+/// while the window is maximized, fullscreen or framed by the compositor, or under
+/// `Rounding::Square`. A compositor without server-side decorations, such as GNOME's, leaves the
+/// frame to Sonora even when they were asked for, and then the window takes `Rounding::Rounded`.
+/// It never exceeds half the title bar's height, since GPUI clamps a quad's radius to half its
+/// shorter side and the title bar would otherwise draw a tighter corner than the rest of the
+/// chrome.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(crate) fn window_radius(settings: &AppSettings, cx: &App, window: &Window) -> Option<Pixels> {
-    if window.is_fullscreen() || settings.server_side_decorations() {
+    if window.is_fullscreen()
+        || window.is_maximized()
+        || matches!(window.window_decorations(), Decorations::Server)
+    {
         return None;
     }
-    match settings.window_rounding() {
+    let rounding = match settings.server_side_decorations() {
+        true => Rounding::Rounded,
+        false => settings.window_rounding(),
+    };
+    match rounding {
         ui::Rounding::Square => None,
         rounding => Some(rounding.radius().min(cx.theme().metrics.title_bar / 2.)),
     }
+}
+
+/// The radius each element running under the player bar to the window's foot rounds the bottom
+/// corner it reaches with. It is zero while the bar stands below the page, since the bar then
+/// rounds those corners itself.
+pub(crate) fn foot_radius(window: &Window, cx: &App) -> Pixels {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if Chrome::bottom(cx) > Pixels::ZERO {
+        return window_radius(Sonora::global(cx).settings.read(cx), cx, window).unwrap_or_default();
+    }
+    let _ = (window, cx);
+    Pixels::ZERO
 }
 
 pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> {
@@ -74,12 +117,100 @@ pub(crate) fn section_label(key: &'static str, cx: &App) -> gpui::Stateful<Div> 
         .h(cx.theme().metrics.list_row)
         .px_2()
         .pb_1()
-        .child(eyebrow(i18n::lookup(key, None), cx))
+        .child(Label::new(i18n::lookup(key, None)).eyebrow())
+}
+
+/// The band `band` tall at the foot of a surface that controls float over, the island over the
+/// sheet or the comment field over its list. What scrolls under it blurs and fades part of the
+/// way into the surface's `ground` colour towards the foot, both easing in and out, so it passes
+/// behind the controls rather than through them. A see-through window only blurs, since the
+/// colour laid over the surface's own fill would darken the foot into a shadow. The bottom
+/// `guard` of it takes no hover or click, so nothing lights up around what floats there, though
+/// what is under it still scrolls. The band rounds its bottom corners with `corners`, where they
+/// meet the window's own.
+pub(crate) fn foot_fade(
+    band: Pixels,
+    guard: Pixels,
+    ground: Hsla,
+    corners: Corners<Pixels>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let mut edges: Vec<Pixels> = (0..=HAZE_PIECES)
+        .map(|piece| ui::snapped(band * (piece as f32 / HAZE_PIECES as f32), window))
+        .collect();
+    // A piece clamps its radius to half its own height, so the pieces along the foot merge into
+    // one tall enough to carry the corner.
+    let radius = corners.bottom_left.max(corners.bottom_right);
+    if radius > Pixels::ZERO {
+        let merged = ui::snapped(radius * 2., window).min(band);
+        edges.retain(|at| *at <= band - merged || *at == band);
+        edges.insert(edges.len() - 1, band - merged);
+    }
+    let last = edges.len() - 2;
+    let haze = |at: Pixels| ground.opacity(FOOT_HAZE * VeilRamp::Gentle.at(at / band));
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(band)
+        .child(veil(
+            VeilEdge::Bottom,
+            VeilRamp::Gentle,
+            band,
+            FOOT_BLUR,
+            ground,
+            corners,
+            window,
+        ))
+        .when(!theme.transparent, |this| {
+            this.child(div().absolute().inset_0().flex().flex_col().children(
+                edges.windows(2).enumerate().map(|(piece, span)| {
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .h(span[1] - span[0])
+                        .when(piece == last, |this| {
+                            this.rounded_bl(corners.bottom_left)
+                                .rounded_br(corners.bottom_right)
+                        })
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(haze(span[0]), 0.),
+                            linear_color_stop(haze(span[1]), 1.),
+                        ))
+                }),
+            ))
+        })
+        .child(
+            div()
+                .id("foot-guard")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(guard)
+                .block_mouse_except_scroll(),
+        )
 }
 
 pub(crate) fn cap(min: Pixels, max: Pixels, keep: Pixels, window: &Window) -> Pixels {
     let room = window.viewport_size().width - keep;
     max.min(room.max(min))
+}
+
+/// The content area a window leaves between sidebars `left` and `right` wide.
+fn content_beside(left: Pixels, right: Pixels, window: &Window) -> Pixels {
+    (window.viewport_size().width - left - right).max(MIN_CONTENT)
+}
+
+/// The width a page takes out of a content area of `content` under the chosen page width.
+/// This is the one place the choice is read.
+fn page_of(content: Pixels, cx: &App) -> Pixels {
+    let width = Sonora::global(cx).settings.read(cx).page_width();
+    page_fit(content, cx.theme().metrics.page, width)
 }
 
 /// The width a page takes out of a content area of `content`. The centred layout stops at
@@ -91,10 +222,28 @@ fn page_fit(content: Pixels, page: Pixels, width: PageWidth) -> Pixels {
     }
 }
 
+/// The padding on either side of a page, which differs when the page stands centred on the
+/// window rather than on the content area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Sides {
+    pub(crate) left: Pixels,
+    pub(crate) right: Pixels,
+}
+
+impl Sides {
+    /// Pads `element` on its left and right.
+    pub(crate) fn pad<E: Styled>(self, element: E) -> E {
+        element.pl(self.left).pr(self.right)
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Chrome {
     sidebar_left: Pixels,
     sidebar_right: Pixels,
+    /// How wide each sidebar beside the page will be once its slide lands.
+    rest_left: Pixels,
+    rest_right: Pixels,
     /// The width the left sidebar leaves free for an open right sidebar, counted even while
     /// the window is too narrow to show it.
     reserved_right: Pixels,
@@ -119,10 +268,19 @@ impl Chrome {
         cx.global::<Installed>().0.clone()
     }
 
-    pub(crate) fn publish(left: Pixels, right: Pixels, reserved_right: Pixels, cx: &mut App) {
+    /// Publishes each sidebar beside the page as how wide it shows this frame and how wide it
+    /// lands once its slide ends.
+    pub(crate) fn publish(
+        (left, rest_left): (Pixels, Pixels),
+        (right, rest_right): (Pixels, Pixels),
+        reserved_right: Pixels,
+        cx: &mut App,
+    ) {
         let next = Self {
             sidebar_left: left,
             sidebar_right: right,
+            rest_left,
+            rest_right,
             reserved_right,
             ..Self::get(cx)
         };
@@ -204,6 +362,16 @@ impl Chrome {
         Self::get(cx).player_bottom
     }
 
+    /// How much of a sidebar's foot the player bar covers: what it covers of a page when it runs
+    /// under the sidebar, nothing while it stands as an island clear of it.
+    pub fn sidebar_bottom(cx: &App) -> Pixels {
+        let chrome = Self::get(cx);
+        match chrome.island_clear {
+            true => Pixels::ZERO,
+            false => chrome.player_bottom,
+        }
+    }
+
     /// How far above a page's foot its scrollbar ends: clear of a translucent player bar, or of
     /// the sheet's rounded bottom corner where the page stops above an opaque one.
     pub fn track_bottom(cx: &App) -> Pixels {
@@ -247,7 +415,16 @@ impl Chrome {
 
     pub fn content(window: &Window, cx: &App) -> Pixels {
         let chrome = Self::get(cx);
-        (window.viewport_size().width - chrome.sidebar_left - chrome.sidebar_right).max(MIN_CONTENT)
+        content_beside(chrome.sidebar_left, chrome.sidebar_right, window)
+    }
+
+    /// How much wider the page will be once every sliding sidebar has landed, negative while one
+    /// slides out over it and nothing at rest. A layout that packs by width reads it to pack once
+    /// for where the page is going rather than again on every frame of the slide.
+    pub fn landing(window: &Window, cx: &App) -> Pixels {
+        let chrome = Self::get(cx);
+        let landed = content_beside(chrome.rest_left, chrome.rest_right, window);
+        page_of(landed, cx) - Self::page(window, cx)
     }
 
     pub fn room(window: &Window, cx: &App) -> Room {
@@ -255,10 +432,9 @@ impl Chrome {
     }
 
     /// The width a page lays itself out in. The centred layout stops it at `metrics.page`, and
-    /// the wide layout lets it fill the content area. This is the one place the choice is read.
+    /// the wide layout lets it fill the content area.
     pub fn page(window: &Window, cx: &App) -> Pixels {
-        let width = Sonora::global(cx).settings.read(cx).page_width();
-        page_fit(Self::content(window, cx), cx.theme().metrics.page, width)
+        page_of(Self::content(window, cx), cx)
     }
 
     /// How much wider than its page the content area is on each side. A page adds it to its
@@ -266,6 +442,50 @@ impl Chrome {
     /// background it bleeds still reach the edges.
     pub fn margin(window: &Window, cx: &App) -> Pixels {
         ((Self::content(window, cx) - Self::page(window, cx)) / 2.).max(Pixels::ZERO)
+    }
+
+    /// How far right of the content area's centre a column with `slack` free on either side
+    /// stands. On a window wide enough for the island it moves towards the window's centre, so
+    /// it lines up with the player bar, but only as far as keeps `KEEP_INSETS` insets free on
+    /// its narrower side. A page with little room beside it stays centred on the content area.
+    /// It stays put too while the bar is an island centred on the page.
+    pub fn shift(slack: Pixels, window: &Window, cx: &App) -> Pixels {
+        let page = Sonora::global(cx)
+            .settings
+            .read(cx)
+            .player_bar_island_page();
+        let on_window = Self::window_room(window).fits(Room::Grand)
+            && !(page && PlayerBar::floating(window, cx));
+        if !on_window {
+            return Pixels::ZERO;
+        }
+        let chrome = Self::get(cx);
+        let slack = (slack - cx.theme().metrics.inset * KEEP_INSETS).max(Pixels::ZERO);
+        window
+            .pixel_snap((chrome.sidebar_right - chrome.sidebar_left) / 2.)
+            .clamp(-slack, slack)
+    }
+
+    /// The side padding of a page that keeps `pad` of its own inside the margin, shifted as
+    /// [`shift`](Self::shift) moves the page.
+    pub fn sides(pad: Pixels, window: &Window, cx: &App) -> Sides {
+        let margin = Self::margin(window, cx);
+        let shift = Self::shift(margin, window, cx);
+        Sides {
+            left: pad + margin + shift,
+            right: pad + margin - shift,
+        }
+    }
+
+    /// Like [`sides`](Self::sides), with the padding either side of the shift on whole pixels.
+    pub fn snapped_sides(pad: Pixels, window: &Window, cx: &App) -> Sides {
+        let margin = Self::margin(window, cx);
+        let shift = Self::shift(margin, window, cx);
+        let pad = window.pixel_snap(pad + margin);
+        Sides {
+            left: pad + shift,
+            right: pad - shift,
+        }
     }
 
     /// Classifies chrome that spans the whole window, including the space under sidebars.

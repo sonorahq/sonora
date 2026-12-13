@@ -63,6 +63,17 @@ impl Session {
         Ok(market)
     }
 
+    /// Issues a single-use code that signs the Connect device behind `client_id` in as this
+    /// account, bound to that device's PKCE `challenge` and DPoP key thumbprint `jkt`.
+    pub async fn pairing_code(
+        &self,
+        client_id: &str,
+        challenge: &str,
+        jkt: &str,
+    ) -> Result<String> {
+        self.oauth.pairing_code(client_id, challenge, jkt).await
+    }
+
     /// Gets a valid bearer for Spotify requests.
     pub(crate) async fn access_token(&self) -> Result<String> {
         self.oauth.token().await

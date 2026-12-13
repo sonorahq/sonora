@@ -2,15 +2,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use lyric_sources::{kugou, lrclib, lrcred, musixmatch, netease};
+use lyric_sources::{kugou, lrclib, lrcred, netease};
 use music::{Lyrics, LyricsHit, LyricsProvider, LyricsQuery, MusicApi, Track, TrackKey};
 use spotify::{AuthConfig, SpotifyClient, auth};
 
-const SOURCES: [&str; 7] = [
+const SOURCES: [&str; 6] = [
     "Spotify",
     "YouTube Music",
     "Apple Music",
-    "Musixmatch",
     "LrcLib",
     "Kugou",
     "NetEase",
@@ -41,7 +40,6 @@ fn providers() -> Vec<Arc<dyn LyricsProvider>> {
         Arc::new(spotify::SpotifyLyrics::from_env()),
         Arc::new(youtube::YouTubeLyrics::new()),
         Arc::new(lrcred::LrcRed::new(http.clone())),
-        Arc::new(musixmatch::Musixmatch::new(http.clone())),
         Arc::new(lrclib::LrcLib::new(http.clone())),
         Arc::new(kugou::Kugou::new(http.clone())),
         Arc::new(netease::NetEase::new(http)),
@@ -126,14 +124,15 @@ async fn main() -> Result<()> {
 }
 
 async fn measure(track: &Track, providers: &[Arc<dyn LyricsProvider>]) -> Row {
-    let id = track.id.clone().unwrap_or_default();
+    let id = track.provider_id().unwrap_or_default().to_owned();
     let query = LyricsQuery {
         title: track.name.clone(),
-        artist: track.artists.clone(),
-        album: (!track.album.is_empty()).then(|| track.album.clone()),
+        artist: track.artists.to_string(),
+        album: (!track.album.is_empty()).then(|| track.album.to_string()),
         duration: track.duration,
         track: Some(TrackKey {
             provider: "spotify",
+            kind: "spotify",
             id: id.clone(),
         }),
     };
@@ -178,7 +177,7 @@ async fn measure(track: &Track, providers: &[Arc<dyn LyricsProvider>]) -> Row {
 
     Row {
         title: track.name.clone(),
-        artist: track.artists.clone(),
+        artist: track.artists.to_string(),
         winner: ranked.first().map(|hit| hit.source),
         won: ranked.first().map(|hit| hit.lyrics.clone()),
         raw: raw.first().map(|hit| hit.lyrics.clone()),
@@ -280,12 +279,7 @@ fn inspect(row: &Row) {
 fn spread(tracks: &[Track], sample: usize) -> Vec<Track> {
     let usable: Vec<&Track> = tracks
         .iter()
-        .filter(|track| {
-            track
-                .id
-                .as_deref()
-                .is_some_and(|id| !music::is_local_id(id))
-        })
+        .filter(|track| track.id.as_ref().is_some_and(|id| !id.is_local()))
         .collect();
     if usable.len() <= sample {
         return usable.into_iter().cloned().collect();

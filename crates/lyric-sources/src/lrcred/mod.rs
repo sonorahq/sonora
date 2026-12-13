@@ -28,8 +28,10 @@ impl LrcRed {
         Self { http }
     }
 
-    /// Searches the catalogue by title, artist and length, narrowed to `album` when given. The
-    /// catalogue may name an album edition differently, so a caller can retry without it.
+    /// Searches the catalogue by title, artist and length, narrowed to `album` when given, and
+    /// keeps the results for the queried song. The catalogue may name an album edition
+    /// differently or answer with another artist's song from that album, so a caller can retry
+    /// without it.
     async fn find(&self, query: &LyricsQuery, album: Option<&str>) -> Result<Vec<Match>> {
         let duration = query.duration.as_secs().to_string();
         let mut params = vec![
@@ -62,7 +64,14 @@ impl LrcRed {
             .json()
             .await
             .context("cannot read the apple lyrics catalogue response")?;
-        Ok(found.results)
+        Ok(found
+            .results
+            .into_iter()
+            .filter(|found| {
+                let duration = (found.duration > 0).then(|| Duration::from_secs(found.duration));
+                lyrics::matches(query, &found.track_name, &found.artist_name, duration)
+            })
+            .collect())
     }
 
     async fn sheet(&self, url: &str) -> Result<String> {
@@ -154,6 +163,7 @@ impl LyricsProvider for LrcRed {
             album: (!best.album_name.is_empty()).then(|| best.album_name.clone()),
             duration: (best.duration > 0).then(|| Duration::from_secs(best.duration)),
             writers: sheet.writers,
+            attribution: None,
         }])
     }
 }

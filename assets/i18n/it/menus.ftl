@@ -20,7 +20,6 @@ menu-downloading = Download in corso. Fai clic per interrompere
 menu-start-radio = Avvia radio
 menu-go-to-album = Vai all'album
 menu-go-to-artist = Vai all'artista
-menu-go-to-playlist = Vai alla playlist
 menu-view-details = Mostra dettagli
 menu-copy-link = Copia link
 menu-select-all = Seleziona tutto
@@ -129,7 +128,10 @@ cover-zoom-fit = Adatta alla finestra
 
 # confirm
 confirm-delete-track-files-title = Eliminare i file dei brani?
-confirm-delete-track-files = I file verranno eliminati definitivamente dal disco. Questa operazione non può essere annullata.
+confirm-delete-track-files = { $count ->
+    [one] Il file verrà eliminato definitivamente dal disco. Questa operazione non può essere annullata.
+   *[other] I { $count } file verranno eliminati definitivamente dal disco. Questa operazione non può essere annullata.
+    }
 confirm-uninstall-widevine-title = Disinstallare il modulo Widevine?
 confirm-uninstall-widevine = Sonora elimina la copia scaricata da Google. I brani di Apple Music non verranno riprodotti finché non lo scaricherai di nuovo.
 confirm-remove-soloist-title = Rimuovere Soloist?
@@ -137,3 +139,6 @@ confirm-remove-soloist = Sonora elimina il programma Soloist, la tua chiave API 
 confirm-remove-downloads-title = Rimuovere tutti i download?
 confirm-remove-downloads = Ogni brano scaricato verrà eliminato da questo computer, per tutti i servizi. Torneranno in streaming finché non li scaricherai di nuovo.
 confirm-delete-named = Eliminare “{ $name }”? Questa operazione non può essere annullata.
+confirm-open-website-title = Aprire un sito web?
+confirm-open-website = { $url } verrà aperto nel browser.
+confirm-continue = Continua

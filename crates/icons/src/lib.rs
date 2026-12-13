@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use std::ptr;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
@@ -12,7 +14,15 @@ const KIND: &str = ".svg";
 
 include!(concat!(env!("OUT_DIR"), "/packs.rs"));
 
+/// For each pack in `PACKS`, the icon it draws for each of `NAMES`.
+type Chased = Box<[Box<[Option<&'static Icon>]>]>;
+
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+/// Every pack's icon for each name: its own, else the shared one, else the base pack's. Built
+/// once, so a lookup is one search of `NAMES` whatever pack is active.
+static CHASED: OnceLock<Chased> = OnceLock::new();
+/// The title of each pack in `PACKS`, so drawing a pack's name allocates nothing.
+static TITLES: OnceLock<Box<[SharedString]>> = OnceLock::new();
 
 pub struct Icon {
     pub name: &'static str,
@@ -28,15 +38,8 @@ pub struct Pack {
 
 impl Pack {
     pub fn title(&self) -> SharedString {
-        let mut letters = self.id.chars();
-        match letters.next() {
-            Some(first) => first
-                .to_uppercase()
-                .chain(letters)
-                .collect::<String>()
-                .into(),
-            None => SharedString::default(),
-        }
+        let titles = TITLES.get_or_init(|| PACKS.iter().map(|pack| titled(pack.id)).collect());
+        titles.get(at(self)).cloned().unwrap_or_default()
     }
 
     pub fn icons(&self) -> &'static [Icon] {
@@ -74,19 +77,11 @@ pub fn set(id: &str) {
 }
 
 pub fn path(icon: impl AsRef<str>) -> SharedString {
-    shown(active(), icon)
+    shown_at(ACTIVE.load(Ordering::Relaxed), icon.as_ref())
 }
 
 pub fn shown(pack: &Pack, icon: impl AsRef<str>) -> SharedString {
-    let icon = icon.as_ref();
-    let name = stem(icon);
-    match chased(pack, name) {
-        Some(icon) => SharedString::new_static(icon.path),
-        None => {
-            log::warn!("icons: {name} is in no pack");
-            SharedString::from(icon.to_owned())
-        }
-    }
+    shown_at(at(pack), icon.as_ref())
 }
 
 pub fn asset(path: &str) -> Option<&'static [u8]> {
@@ -111,14 +106,58 @@ impl AssetSource for Assets {
     }
 }
 
-fn chased(pack: &Pack, name: &str) -> Option<&'static Icon> {
+/// The path the pack at `pack` in `PACKS` draws `icon` from, or `icon` itself when no pack has it.
+fn shown_at(pack: usize, icon: &str) -> SharedString {
+    let name = stem(icon);
+    match chased(pack, name) {
+        Some(icon) => SharedString::new_static(icon.path),
+        None => {
+            log::warn!("icons: {name} is in no pack");
+            SharedString::from(icon.to_owned())
+        }
+    }
+}
+
+fn chased(pack: usize, name: &str) -> Option<&'static Icon> {
+    let at = NAMES.binary_search(&name).ok()?;
+    let chased = CHASED.get_or_init(|| {
+        PACKS
+            .iter()
+            .map(|pack| NAMES.iter().map(|name| chase(pack, name)).collect())
+            .collect()
+    });
+    *chased.get(pack)?.get(at)?
+}
+
+/// The icon `pack` draws for `name`, looked up through its fallbacks.
+fn chase(pack: &Pack, name: &str) -> Option<&'static Icon> {
     pack.icon(name)
         .or_else(|| folder(SHARED)?.icon(name))
         .or_else(|| folder(BASE)?.icon(name))
 }
 
+/// Where `pack` sits in `PACKS`. Packs are only ever handed out from there.
+fn at(pack: &Pack) -> usize {
+    PACKS
+        .iter()
+        .position(|candidate| ptr::eq(candidate, pack))
+        .unwrap_or_default()
+}
+
 fn folder(id: &str) -> Option<&'static Pack> {
     PACKS.iter().find(|pack| pack.id == id)
+}
+
+fn titled(id: &str) -> SharedString {
+    let mut letters = id.chars();
+    match letters.next() {
+        Some(first) => first
+            .to_uppercase()
+            .chain(letters)
+            .collect::<String>()
+            .into(),
+        None => SharedString::default(),
+    }
 }
 
 fn stem(icon: &str) -> &str {

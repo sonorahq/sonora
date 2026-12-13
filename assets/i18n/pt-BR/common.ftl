@@ -43,23 +43,24 @@ unit-percent = { $value }%
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds }s
 runtime-minutes = { $minutes }min { $seconds }s
 runtime-hours = { $hours }h { $minutes }min
 
 # navigation
-nav-history = Histórico
+nav-history = Recentes
 nav-home = Início
 nav-search = Buscar
 nav-library = Sua Biblioteca
 sidebar-library = Biblioteca
 nav-settings = Configurações
 account-manage = Gerenciar contas
+account-label-numbered = { $label } ({ $number })
 nav-songs = Músicas
 nav-albums = Álbuns
 nav-playlists = Playlists
@@ -94,12 +95,16 @@ library-local-unconfigured = Configure sua biblioteca local
 
 # app menu
 app-refresh = Atualizar
+app-dev-badge = dev
+app-dev-build = Versão de desenvolvimento
+app-dev-build-branch = Versão de desenvolvimento de { $branch }
 downloads-active = Baixando
 downloads-left = { $count ->
     [one] Falta { $count } música
    *[other] Faltam { $count } músicas
 }
 downloads-eta = Cerca de { $minutes } min restantes
+downloads-paused = Pausado pelo serviço, retomando em { $seconds }s
 downloads-cancel = Cancelar download
 downloads-cancel-all = Cancelar todos os downloads
 app-sign-out = Sair
@@ -114,10 +119,10 @@ app-window = Janela
 app-close-window = Fechar janela
 app-minimize = Minimizar
 app-zoom = Zoom
-
-# tray menu
 window-maximize = Maximizar
 window-restore = Restaurar
+
+# tray menu
 tray-show = Mostrar Sonora
 tray-play = Tocar
 tray-pause = Pausar
@@ -130,7 +135,8 @@ column-artist = Artista
 column-album = Álbum
 column-genre = Gênero
 column-date-added = Data de adição
-column-date-liked = Data de adição às Favoritas
+column-date-liked = Favoritada em
+column-random = Aleatório
 column-added-by = Adicionado por
 column-modified = Modificado
 column-length = Duração
@@ -152,23 +158,24 @@ filter-album = Filtrar faixas do álbum
 filter-reset = Redefinir filtros
 filter-duration = Duração
 filter-year = Ano
+filter-tracks = Faixas
 filter-hide-explicit = Ocultar explícitas
 filter-favorites = Apenas favoritas
 filter-downloaded = Baixadas
 filter-owned = Suas
-
-# view
 filter-local-only = Apenas arquivos locais
 filter-streaming-only = Apenas streaming
+
+# view
 view-list = Lista
 view-cards = Grade
 
 # toolbar
 tool-sort = Ordenar
 tool-filters = Filtros
+tool-account = Conta
 
 # release kinds
-tool-account = Conta
 release-album = Álbum
 release-single = Single
 release-compilation = Compilação
@@ -216,6 +223,7 @@ date-minutes-ago = Há { $count } minutos
 date-today = Hoje às { $time }
 date-yesterday = Ontem às { $time }
 date-time = { $date } às { $time }
+date-month-year = { $month } de { $year }
 date-full = { $day } de { $month } de { $year }
 month-1 = Jan
 month-2 = Fev

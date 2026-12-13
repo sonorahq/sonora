@@ -23,6 +23,8 @@ equalizer-filters = Фильтры
 equalizer-no-filters = Фильтров пока нет. Добавьте фильтр, выберите пресет выше или импортируйте профиль.
 equalizer-add-filter = Добавить фильтр
 equalizer-remove-filter = Удалить фильтр
+equalizer-filter = Фильтр { $number }
+equalizer-filter-kind = Тип фильтра { $number }
 equalizer-kind-peak = Пиковый
 equalizer-kind-low-shelf = Низкая полка
 equalizer-kind-high-shelf = Высокая полка
@@ -75,6 +77,21 @@ equalizer-rule-other = Любое другое устройство
 equalizer-rule-playing = Сейчас играет
 equalizer-rule-replaces = Заменяет его правило
 equalizer-rule-choose-device = Выберите устройство
+equalizer-mode = Режим
+equalizer-preamp-level = Уровень предусиления
+equalizer-no-gain-spoken = Без усиления
+equalizer-filter-frequency = Частота фильтра { $number }
+equalizer-filter-gain = Усиление фильтра { $number }
+equalizer-filter-width = Ширина фильтра { $number }
+equalizer-graph = Частотная характеристика
+equalizer-graph-detail = { $count ->
+    [0] Нет фильтров
+    [one] { $count } фильтр
+    [few] { $count } фильтра
+    [many] { $count } фильтров
+   *[other] { $count } фильтра
+    }, предусиление { $db } дБ
+equalizer-rule-device = Устройство
 equalizer-rule-choose-sound = Выберите звучание
 equalizer-rule-add = Добавить правило
 equalizer-rule-remove = Удалить правило

@@ -18,6 +18,7 @@ pub(crate) struct TrackCard {
     tracks: Rc<Vec<Track>>,
     playback: Entity<Playback>,
     detailed: bool,
+    credited: bool,
     context: Option<ContextHandler>,
     start: Option<StartHandler>,
     /// The Fluent key naming the remove button, and what it does with the track's place.
@@ -37,6 +38,7 @@ impl TrackCard {
             tracks,
             playback,
             detailed: false,
+            credited: false,
             context: None,
             start: None,
             remove: None,
@@ -45,6 +47,13 @@ impl TrackCard {
 
     pub(crate) fn detailed(mut self, detailed: bool) -> Self {
         self.detailed = detailed;
+        self
+    }
+
+    /// Names the artists on a detailed row too, which otherwise names them only where a song
+    /// features someone. For a list of songs by different artists.
+    pub(crate) fn credited(mut self, credited: bool) -> Self {
+        self.credited = credited;
         self
     }
 
@@ -76,7 +85,7 @@ impl TrackCard {
         let transport_start = self.start.clone();
         let place = self.place;
 
-        let artists = (!self.detailed || featured(track))
+        let artists = (!self.detailed || self.credited || featured(track))
             .then(|| cards::track_artists(SharedString::new_static("pick-artist"), track, &theme));
         let length = self.detailed.then(|| {
             div()

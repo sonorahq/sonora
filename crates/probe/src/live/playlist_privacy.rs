@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use music::features::PlaylistVisibility;
 use music::{MusicApi, MusicProvider, ProviderSession};
 use spotify::SpotifyProvider;
 use youtube::YouTubeProvider;
@@ -14,7 +15,11 @@ async fn spotify_can_make_a_playlist_public_and_private() -> Result<()> {
     let provider = SpotifyProvider::from_env();
     let session = connected(&provider).await?;
 
-    exercise_playlist_privacy(session.api.as_ref()).await
+    let visibility = session
+        .features
+        .get::<dyn PlaylistVisibility>()
+        .context("the provider does not offer playlist visibility")?;
+    exercise_playlist_privacy(session.api.as_ref(), visibility.as_ref()).await
 }
 
 #[tokio::test]
@@ -23,7 +28,11 @@ async fn youtube_can_make_a_playlist_public_and_private() -> Result<()> {
     let provider = YouTubeProvider::new();
     let session = connected(&provider).await?;
 
-    exercise_playlist_privacy(session.api.as_ref()).await
+    let visibility = session
+        .features
+        .get::<dyn PlaylistVisibility>()
+        .context("the provider does not offer playlist visibility")?;
+    exercise_playlist_privacy(session.api.as_ref(), visibility.as_ref()).await
 }
 
 async fn connected(provider: &dyn MusicProvider) -> Result<ProviderSession> {
@@ -40,12 +49,15 @@ async fn connected(provider: &dyn MusicProvider) -> Result<ProviderSession> {
     Ok(session)
 }
 
-async fn exercise_playlist_privacy(api: &dyn MusicApi) -> Result<()> {
+async fn exercise_playlist_privacy(
+    api: &dyn MusicApi,
+    visibility: &dyn PlaylistVisibility,
+) -> Result<()> {
     let playlist_id = api.create_playlist(NAME).await?;
 
     let exercise = async {
         for wanted in [true, false, true] {
-            api.set_playlist_public(&playlist_id, wanted).await?;
+            visibility.set_playlist_public(&playlist_id, wanted).await?;
             wait_until_public(api, &playlist_id, wanted).await?;
         }
         Ok::<(), anyhow::Error>(())
@@ -92,7 +104,7 @@ async fn reported(api: &dyn MusicApi, playlist_id: &str) -> Option<bool> {
         .and_then(|playlists| {
             playlists
                 .into_iter()
-                .find(|playlist| playlist.id == playlist_id)
+                .find(|playlist| playlist.id.as_str() == playlist_id)
         })
         .map(|playlist| playlist.public);
 

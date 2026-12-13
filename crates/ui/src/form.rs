@@ -10,6 +10,7 @@ use gpui::{
 
 use crate::metrics::Text;
 use crate::theme::ActiveTheme as _;
+use crate::tooltip::ClippedText;
 
 actions!(form, [Submit, NextField, PreviousField]);
 
@@ -140,8 +141,8 @@ impl RenderOnce for Form {
                 .collect(),
         );
         let forward = order.clone();
-        // fields stand well apart one under another and closer side by side
-        let gap = theme.metrics.inset;
+        // fields stand a little further apart side by side than one under another
+        let gap = theme.metrics.pad * 1.5;
         let across = theme.metrics.pad * 2.;
 
         let lines = items.into_iter().map(|item| match item {
@@ -296,7 +297,7 @@ impl RenderOnce for Field {
                         .line_height(body)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(foreground)
-                        .child(label)
+                        .child(ClippedText::new("label", label))
                 }))
                 .children(aside)
         });
@@ -330,7 +331,7 @@ impl RenderOnce for Field {
             })
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_1p5()
             .min_w_0()
             .children(heading)
             .child(

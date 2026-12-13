@@ -7,7 +7,7 @@ use i18n::t;
 use state::{PlayerBarIsland, PlayerBarLayout};
 use ui::{ActiveTheme as _, OptionCard, Switch};
 
-use super::rows::{Announced as _, grid, segmented};
+use super::rows::{Announced as _, grid};
 use super::{Group, Row, SettingsView, Slot};
 
 /// How much of the page a transparent bar's miniature lets through. The real bar is far more
@@ -29,7 +29,7 @@ impl SettingsView {
     /// When the bar floats as an island, as one segmented control.
     pub(super) fn player_bar_island_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.settings.read(cx).player_bar_island();
-        let choices = segmented(
+        let choices = ui::TabBar::segmented(
             "player-bar-island",
             PlayerBarIsland::ALL.map(|island| (island, i18n::lookup(island.key(), None))),
             chosen,
@@ -39,7 +39,8 @@ impl SettingsView {
                     settings.set_player_bar_island(island, cx)
                 });
             }),
-        );
+        )
+        .flex_none();
         Row::new(
             t!("settings-player-bar-island"),
             choices
@@ -56,17 +57,15 @@ impl SettingsView {
         let settings = self.settings.read(cx);
         let on = settings.player_bar_island_page();
         let island = settings.player_bar_island() != PlayerBarIsland::Off;
-        Row::new(
+        Row::switch(
             t!("settings-player-bar-island-page"),
             Switch::new("player-bar-island-page", on)
-                .name(t!("settings-player-bar-island-page"))
                 .disabled(!island)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings.update(cx, |settings, cx| {
                         settings.set_player_bar_island_page(!on, cx);
                     });
-                }))
-                .into_any_element(),
+                })),
         )
         .detail(match island {
             true => t!("settings-player-bar-island-page-detail"),
@@ -77,23 +76,21 @@ impl SettingsView {
 
     pub(super) fn player_bar_time_left_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).player_bar_time_left();
-        Row::new(
+        Row::switch(
             t!("settings-player-bar-time-left"),
-            Switch::new("player-bar-time-left", on)
-                .name(t!("settings-player-bar-time-left"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings.update(cx, |settings, cx| {
-                        settings.set_player_bar_time_left(!on, cx);
-                    });
-                }))
-                .into_any_element(),
+            Switch::new("player-bar-time-left", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_player_bar_time_left(!on, cx);
+                });
+            })),
         )
         .detail(t!("settings-player-bar-time-left-detail"))
         .into_any_element()
     }
 
     /// Miniature layouts share the saved choice with the actual workspace player bar, and float
-    /// as islands while the bar may.
+    /// as islands while the bar may. Compact cannot be chosen then, since the bar draws it as
+    /// classic, and its card shows the bar along the window's foot that it comes back as.
     pub(super) fn player_bar_cards(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.settings.read(cx).player_bar_layout();
         let transparent = self.settings.read(cx).player_bar_translucent();
@@ -105,6 +102,7 @@ impl SettingsView {
                     .into_iter()
                     .enumerate()
                     .map(|(place, layout)| {
+                        let held = island && layout == PlayerBarLayout::Compact;
                         OptionCard::new(layout.id())
                             .choice(
                                 i18n::lookup(layout.key(), None),
@@ -113,9 +111,13 @@ impl SettingsView {
                                 PlayerBarLayout::ALL.len(),
                             )
                             .thumb_height(height)
-                            .thumb(sketch(layout, island, transparent, height, cx))
+                            .thumb(sketch(layout, island && !held, transparent, height, cx))
                             .label(i18n::lookup(layout.key(), None))
                             .selected(layout == chosen)
+                            .disabled(held)
+                            .when(held, |card| {
+                                card.tooltip("settings-player-bar-compact-needs-bar")
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.settings.update(cx, |settings, cx| {
                                     settings.set_player_bar_layout(layout, cx);
@@ -132,17 +134,15 @@ impl SettingsView {
         let settings = self.settings.read(cx);
         let on = settings.player_bar_transparent();
         let blur = settings.blur();
-        Row::new(
+        Row::switch(
             t!("settings-player-bar-transparent"),
             Switch::new("player-bar-transparent", on && blur)
-                .name(t!("settings-player-bar-transparent"))
                 .disabled(!blur)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings.update(cx, |settings, cx| {
                         settings.set_player_bar_transparent(!on, cx);
                     });
-                }))
-                .into_any_element(),
+                })),
         )
         .detail(match blur {
             true => t!("settings-player-bar-transparent-detail"),

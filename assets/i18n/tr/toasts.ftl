@@ -3,23 +3,34 @@ toast-playlist-renamed = Çalma listesi yeniden adlandırıldı
 toast-playlist-updated = Çalma listesi güncellendi
 toast-playlist-cover-changed = Çalma listesinin kapağı değişti
 toast-playlist-cover-removed = Çalma listesinin kapağı kaldırıldı
+toast-playlist-reorder-unsupported = Bu servis Sonora'nın çalma listesi sırasını değiştirmesine izin vermiyor
+toast-playlist-reorder-ruled = Bu çalma listesi kurallarına göre sıralanıyor. Sıralamayı Akıllı kurallar bölümünden değiştir
+toast-playlist-ruled = Bu çalma listesi şarkıları kendi kurallarına göre seçiyor
 toast-playlist-deleted = Çalma listesi silindi
 toast-local-delete-failed = Bazı parça dosyaları silinemedi
 toast-playlist-added = Çalma listesi kitaplığına eklendi
 toast-playlist-removed = Çalma listesi kitaplığından çıkarıldı
 toast-playlist-visibility = Çalma listesinin görünürlüğü değişti
+toast-folder-created = Klasör oluşturuldu
+toast-folder-renamed = Klasör yeniden adlandırıldı
+toast-folder-deleted = Klasör silindi
+toast-folder-left = Klasörden çıkarıldı
 toast-track-added = { $name } listesine eklendi
 toast-track-removed = { $name } listesinden çıkarıldı
+toast-track-moved = { $name } konumuna taşındı
 toast-track-removed-unnamed = Çalma listesinden çıkarıldı
 toast-playlist-failed = Bu değişiklik kaydedilemedi
 toast-playlist-busy = Başka bir değişiklik hâlâ sürüyor
+toast-playlist-load-before-removing = Parçaları çıkarmadan önce çalma listesinin tamamını yükle
 toast-playlist-signed-out = Çalma listelerini değiştirmek için oturum aç
+toast-guest-refused = Bunu yapmak için { $name } hesabında oturum aç
 toast-playlist-imported = { $name } içe aktarıldı
 toast-playlist-imported-partly = { $name } içe aktarıldı, kitaplığında olmayan { $count ->
         [one] bir şarkı
        *[other] { $count } şarkı
     } dışarıda bırakıldı
 toast-playlist-import-empty = { $name } içindeki şarkıların hiçbiri kitaplığında yok
+toast-playlist-folder-unscanned = { $name } müzik klasörlerinden biri değil
 toast-playlist-exported = Çalma listesi dışa aktarıldı
 toast-file-dialog-failed = Dosya penceresi açılamadı
 toast-queued-track = { $name } sıraya eklendi
@@ -35,15 +46,20 @@ toast-queued-artist = Sanatçı sıraya eklendi
 toast-next-artist = Sırada sanatçı çalacak
 toast-last-artist = Sanatçı en son çalacak
 toast-queue-failed = Bu, sıraya eklenemedi
+toast-transfer-failed = O cihazda çalınamadı
 toast-queue-local-elsewhere = Yerel dosyalar başka bir cihazda sıraya eklenemez
 toast-queued-tracks = { $count } parça sıraya eklendi
-toast-next-tracks = Sırada { $count } parça çalacak
+toast-next-tracks = { $count } parça hemen ardından çalacak
 toast-last-tracks = { $count } parça en son çalacak
 toast-queue-cleared = Sıra temizlendi
 toast-queue-removed-track = { $name } sıradan çıkarıldı
 toast-queue-removed-tracks = { $count } parça sıradan çıkarıldı
 toast-sleep-ended = Uyku zamanlayıcısı bitti
 toast-radio-failed = { $name } için radyo başlatılamadı
+toast-reposted = Takipçilerinle yeniden paylaşıldı
+toast-repost-removed = Yeniden paylaşım kaldırıldı
+toast-repost-failed = Yeniden paylaşım değiştirilemedi
+toast-comment-delete-failed = Yorum silinemedi
 toast-similar-failed = { $name } için benzer parça bulunamadı
 toast-open-failed = { $name } açılamadı
 toast-open-unsupported = { $name }, Sonora'nın çalabildiği bir ses dosyası değil
@@ -52,14 +68,25 @@ toast-open-some-failed = Bazı dosyalar açılamadı
 toast-keys-error = Çalma anahtarı hatası
 toast-keys-refused = Spotify çalışmayabilir
 toast-why = Neden?
+toast-soloist-refused = Soloist artık oturum açamıyor
+toast-soloist-ready = Spotify artık Soloist üzerinden çalıyor
+toast-soloist-remove-failed = Soloist kaldırılamadı
 toast-sign-in-to-play = { $name } yalnızca oturum açmış dinleyicilere yayınlanır
+toast-plan-refused = { $name } yalnızca ücretli planda müzik çalar
+toast-plan-upgrade = Planları gör
 toast-restore-failed = { $name } oturumu yeniden açılamadı, Sonora onsuz devam etti
+toast-session-invalidated = { $name } oturumun artık geçerli değil
+toast-sign-in = Oturum aç
 toast-track-unplayable = { $name } çalınamadı
 toast-playback-stopped = Arka arkaya birkaç parça çalınamadığı için çalma durdu
+toast-track-timed-out = { $name } zaman aşımına uğradı. Bağlantını denetle
+toast-playback-timed-out = Arka arkaya birkaç parça çalınamadığı için çalma durdu. Sonuncusu zaman aşımına uğradı, bağlantını denetle
 toast-widevine-failed = Çalma başarısız oldu
 toast-widevine-borrowed = Widevine'ı güncellemeyi dene
 toast-throttled = { $name } şimdilik çalmayı sınırlıyor. Birazdan yeniden denenecek
 toast-still-throttled = { $name } hâlâ çalmayı sınırlıyor. Yeniden denemek için Çal'a bas
+toast-network-blocked = { $name }, ağından gelen bağlantıları reddediyor. VPN kullanıyorsan başka bir sunucu dene ya da VPN'i kapat
+toast-subsonic-library-failed = Kitaplık seçimi kaydedilemedi
 toast-library-add-failed = { $name } kitaplığına eklenemedi
 toast-library-remove-failed = { $name } kitaplığından çıkarılamadı
 toast-library-added = Kitaplığına eklendi
@@ -102,37 +129,75 @@ toast-tags-saved = { $name } için etiketler kaydedildi
 toast-tags-failed = Etiketler kaydedilemedi
 toast-output-select-failed = { $name } seçilemedi
 toast-output-default-failed = Sistem varsayılanı cihaz seçilemedi
-toast-library-pin-failed = Spotify'daki sabitleme güncellenemedi.
+toast-output-direct-failed = Ses doğrudan cihazda çalınamadı
+toast-output-rate-failed = Cihazın örnekleme hızı değiştirilemedi
+toast-library-pin-failed = Sabitleme güncellenemedi.
 toast-jam-unreadable = Bu bağlantı katılabileceğin bir Jam'e götürmüyor.
 toast-jam-needs-connect = Jam'e katılmak için ayarlarda “Spotify cihazı olarak göster” seçeneğini aç
 toast-jam-failed = Jam başlatılamadı ya da Jam'e katılınamadı.
 toast-jam-ended = Jam bitti
 toast-jam-left = Jam'den ayrıldın
 toast-jam-leave-failed = Jam bitirilemedi ya da Jam'den ayrılınamadı.
+toast-session-needs-provider = Oturum başlatmak için bir müzik yayın servisinde oturum aç.
+toast-session-not-found = Bu koda ait bir oturum bulunamadı.
+toast-session-provider = Bu oturumda { $name } üzerinden müzik çalınıyor. Katılmak için { $name } ile oturum aç.
+toast-session-full = Bu oturum dolu.
+toast-session-rate-limited = Çok fazla yanlış kod girdin. Birkaç dakika sonra yeniden dene.
+toast-session-too-many = Ağındaki oturum sayısı üst sınıra ulaştı. Yeni bir oturum başlatmak için mevcut oturumlardan birini bitir.
+toast-session-unreachable = Sonora Sessions sunucusuna ulaşılamadı. Daha sonra yeniden dene.
+toast-session-failed = Oturum başlatılamadı ya da oturuma katılınamadı.
+toast-session-lost = Oturum bağlantısı kesildi
+toast-session-ended = Oturum sona erdi
+toast-session-left = Oturumdan ayrıldın
+toast-session-kicked = Ev sahibi seni oturumdan çıkardı
+toast-sessions-server-saved = Oturumlar sunucusu kaydedildi
+toast-sessions-server-empty = Önce sunucunun adresini gir
+toast-sessions-server-malformed = Geçerli bir sunucu adresi değil
+toast-sessions-server-silent = Bu adreste yanıt veren bir Sonora Sessions sunucusu olmadığı için adres kaydedilmedi
+toast-cover-server-saved = Kapak sunucusu kaydedildi
+toast-cover-server-empty = Önce kapak sunucunun adresini gir
 
 # trouble
 trouble-offline = Bağlantı yok
 trouble-offline-detail = İnternet bağlantını denetleyip yeniden dene.
 trouble-not-loaded = Yüklenemedi
 trouble-retry = Yeniden dene
+trouble-busy = Servis meşgul
+trouble-busy-detail = Aynı anda çok fazla istek gönderildi. Bir dakika bekleyip yeniden dene.
+trouble-blocked = Bu ağ engellendi
+trouble-blocked-detail = Servis, ağından gelen bağlantıları reddediyor. VPN kullanıyorsan başka bir sunucu dene ya da VPN'i kapat.
+trouble-failed-detail = Servis tarafında bir sorun oluştu. Biraz sonra yeniden dene.
 toast-offline = Bağlantı yok. Bağlantı gelene kadar internetten hiçbir şey çalınmaz.
 toast-offline-unsupported = { $name }, indirmeleri yalnızca çevrimiçiyken çalar.
 toast-offline-mode = Çevrimdışısın. Bu şarkıyı internetten çalmak için çevrimiçi ol.
 offline-title = Çevrimdışısın.
 offline-go-online = Çevrimiçi ol
 toast-download-failed = İndirilecek parçalar listelenemedi.
+toast-download-started = { $name } indirilmeye başlandı
+toast-downloads-started = { $count ->
+    [one] { $count } şarkı indirilmeye başlandı
+   *[other] { $count } şarkı indirilmeye başlandı
+}
 toast-download-cancelled = { $name } indirmesi iptal edildi
 toast-downloads-cancelled = { $count ->
    *[other] { $count } parçanın indirmesi iptal edildi
 }
-toast-settings-broken = Değişiklikleri kaydetmek için settings.json dosyasındaki { $name }. satırı düzelt
+toast-settings-broken = Değişiklikleri kaydetmek için settings.toml dosyasındaki { $name }. satırı düzelt
+toast-settings-unmoved = Ayarlarının korunması için { $name } sorununu giderip Sonora'yı yeniden başlat
 toast-tray-unavailable = Simgeyi koyacak bir sistem tepsisi yok
+toast-autostart-failed = Sonora'nın oturum açılışında başlaması değiştirilemedi
 toast-link-copied = Bağlantı kopyalandı
+toast-share-failed = Sunucu bir paylaşım bağlantısı oluşturamadı
+toast-lyrics-copied = Şarkı sözleri kopyalandı
 toast-link-sign-in = Bu bağlantıyı açmak için { $name } oturumu aç
+toast-keybind-taken = { $name } için atanmış olan bu kısayol kaldırıldı
 toast-link-unreadable = Bu bağlantı Sonora'nın açabileceği bir yere götürmüyor
+toast-theme-link-unreadable = Tema bağlantısı bozuk ya da tema dışında bir içerik barındırıyor
+toast-theme-install-failed = { $name } kurulamadı
+toast-theme-delete-failed = { $name } silinemedi
 toast-code-copied = Kod kopyalandı
 toast-settings-save-failed = Ayarlar kaydedilemedi
-toast-settings-overwritten = settings.json diskte değişti, bu yüzden son değişikliğin kaydedilmedi
+toast-settings-overwritten = settings.toml diskte değişti, bu yüzden son değişikliğin kaydedilmedi
 toast-widevine-download-failed = Widevine indirilemedi
 toast-widevine-install-failed = Widevine kurulamadı
 toast-widevine-remove-failed = Widevine kaldırılamadı
@@ -141,8 +206,22 @@ toast-library-scanned = { $count ->
    *[other] Kitaplık tarandı, { $count } şarkı bulundu
 }
 toast-scan-failed = Müzik klasörlerin taranamadı
+toast-scan-issues = { $count ->
+    [one] Bir müzik dosyası ya da klasörü okunamadı
+   *[other] { $count } müzik dosyası ya da klasörü okunamadı
+}
 toast-folder-removed = { $name } kaldırıldı
 toast-folder-missing = { $name } artık diskte yok
+toast-station-not-saved = Radyo istasyonu kaydedilemedi
+toast-station-not-removed = Radyo istasyonu kaldırılamadı
+toast-stations-imported = { $count ->
+    [one] Bir radyo istasyonu içe aktarıldı
+   *[other] { $count } radyo istasyonu içe aktarıldı
+}
+toast-stations-none-found = Bu dosyada radyo istasyonu bulunamadı
+toast-stations-not-imported = Radyo istasyonları içe aktarılamadı
+toast-stations-exported = Radyo istasyonları dışa aktarıldı
+toast-stations-not-exported = Radyo istasyonları dışa aktarılamadı
 toast-history-removed = { $count ->
     [one] Geçmişten kaldırıldı
    *[other] { $count } şarkı geçmişten kaldırıldı
@@ -171,43 +250,5 @@ toast-sample-save-failed = { $name } kaydedilemedi
 toast-sample-save-failed-detail = Sunucu 503 Service Unavailable yanıtını verdi
 toast-sample-lasting = Bu, sen kapatana kadar kalır
 toast-sample-burst = Bildirim { $name }
-toast-playlist-reorder-unsupported = Bu servis Sonora'nın çalma listesi sırasını değiştirmesine izin vermiyor
-toast-playlist-reorder-ruled = Bu çalma listesi kurallarına göre sıralanıyor. Sıralamayı Akıllı kurallar bölümünden değiştir
-toast-playlist-ruled = Bu çalma listesi şarkıları kendi kurallarına göre seçiyor
-toast-track-moved = { $name } konumuna taşındı
-toast-soloist-refused = Soloist artık oturum açamıyor
-toast-soloist-ready = Spotify artık Soloist üzerinden çalıyor
-toast-soloist-remove-failed = Soloist kaldırılamadı
-toast-session-invalidated = { $name } oturumun artık geçerli değil
-toast-sign-in = Oturum aç
-toast-subsonic-library-failed = Kitaplık seçimi kaydedilemedi
-toast-output-direct-failed = Ses doğrudan cihazda çalınamadı
-toast-output-rate-failed = Cihazın örnekleme hızı değiştirilemedi
-toast-session-needs-provider = Oturum başlatmak için bir müzik yayın servisinde oturum aç.
-toast-session-not-found = Bu koda ait bir oturum bulunamadı.
-toast-session-provider = Bu oturumda { $name } üzerinden müzik çalınıyor. Katılmak için { $name } ile oturum aç.
-toast-session-full = Bu oturum dolu.
-toast-session-rate-limited = Çok fazla yanlış kod girdin. Birkaç dakika sonra yeniden dene.
-toast-session-too-many = Ağındaki oturum sayısı üst sınıra ulaştı. Yeni bir oturum başlatmak için mevcut oturumlardan birini bitir.
-toast-session-unreachable = Sonora Sessions sunucusuna ulaşılamadı. Daha sonra yeniden dene.
-toast-session-failed = Oturum başlatılamadı ya da oturuma katılınamadı.
-toast-session-lost = Oturum bağlantısı kesildi
-toast-session-ended = Oturum sona erdi
-toast-session-left = Oturumdan ayrıldın
-toast-session-kicked = Ev sahibi seni oturumdan çıkardı
-toast-sessions-server-saved = Oturumlar sunucusu kaydedildi
-toast-sessions-server-empty = Önce sunucunun adresini gir
-toast-sessions-server-malformed = Geçerli bir sunucu adresi değil
-toast-sessions-server-silent = Bu adreste yanıt veren bir Sonora Sessions sunucusu olmadığı için adres kaydedilmedi
-trouble-busy = Servis meşgul
-trouble-busy-detail = Aynı anda çok fazla istek gönderildi. Bir dakika bekleyip yeniden dene.
-trouble-failed-detail = Servis tarafında bir sorun oluştu. Biraz sonra yeniden dene.
-toast-download-started = { $name } indirilmeye başlandı
-toast-downloads-started = { $count ->
-    [one] { $count } şarkı indirilmeye başlandı
-   *[other] { $count } şarkı indirilmeye başlandı
-}
-toast-keybind-taken = { $name } için atanmış olan bu kısayol kaldırıldı
-toast-theme-link-unreadable = Tema bağlantısı bozuk ya da tema dışında bir içerik barındırıyor
-toast-theme-install-failed = { $name } kurulamadı
-toast-theme-delete-failed = { $name } silinemedi
+toast-scrobble-key-refused = { $name } API anahtarını reddetti
+toast-scrobble-key-refused-note = 1 Aralık 2026'dan beri Last.fm yalnızca Last.fm Pro hesaplarını kabul ediyor.

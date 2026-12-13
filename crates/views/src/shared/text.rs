@@ -1,6 +1,9 @@
 use std::cmp::Ordering;
 use std::time::Duration;
 
+use gpui::SharedString;
+use i18n::t;
+
 /// Below this a lapse is worth a decimal, above it the fraction says nothing.
 const FINE: u64 = 10;
 
@@ -11,6 +14,24 @@ pub(crate) fn lapsed(took: Duration) -> String {
     match took.as_secs() < FINE {
         true => format!("{seconds:.1}"),
         false => format!("{}", seconds.round() as u64),
+    }
+}
+
+/// A count as lists of comments, likes and plays put it: in full under a thousand, else
+/// shortened, as in 2.7K, with the fraction written the way the active language writes it.
+pub(crate) fn short(count: u64) -> SharedString {
+    let separator = i18n::language().decimal_separator();
+    let tenths = |unit: u64| {
+        let scaled = count * 10 / unit;
+        match scaled.is_multiple_of(10) || scaled >= 100 {
+            true => (scaled / 10).to_string(),
+            false => format!("{}{separator}{}", scaled / 10, scaled % 10),
+        }
+    };
+    match count {
+        0..1_000 => SharedString::from(count.to_string()),
+        1_000..1_000_000 => t!("comments-count-thousands", value = tenths(1_000)),
+        _ => t!("comments-count-millions", value = tenths(1_000_000)),
     }
 }
 
@@ -44,6 +65,12 @@ pub(crate) fn holds(haystack: &str, needle: &str) -> bool {
     haystack
         .char_indices()
         .any(|(at, _)| starts(&haystack[at..], needle))
+}
+
+/// The text lowercased the way `folded` compares it, so two folds order as `folded` orders
+/// their texts.
+pub(crate) fn fold(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
 }
 
 pub(crate) fn folded(left: &str, right: &str) -> Ordering {

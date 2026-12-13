@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, ElementId, SharedString, Window, div};
 use i18n::t;
 use music::SignInProblem;
-use state::{Failure, Network};
+use state::{Failure, Network, Shelf};
 use ui::{ActiveTheme as _, Button, Notice, Text, Vacancy};
 
 /// Shows a sign-in failure with recovery guidance for known account problems.
@@ -62,10 +62,10 @@ pub(crate) fn trouble(failure: Failure, centered: bool, cx: &App) -> AnyElement 
         .into_any_element()
 }
 
-/// Whether a page built from `id` cannot be read at all because the network is gone. A local
-/// id never is, since nothing about it leaves the machine.
-pub(crate) fn unreachable(id: &str, cx: &App) -> bool {
-    !music::is_local_id(id) && Network::lost(cx)
+/// Whether a page of `shelf` cannot be read at all because the network is gone. A page of the
+/// music folder never is, since nothing about it leaves the machine.
+pub(crate) fn unreachable(shelf: Shelf, cx: &App) -> bool {
+    !shelf.local() && Network::lost(cx)
 }
 
 /// The page-filling state for a screen that cannot load, with a button that tries again.

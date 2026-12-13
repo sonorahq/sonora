@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use crate::{auth::sign_in_error, collection, profiles, wire};
 use music::cover::{self, CoverLimits};
 use music::order;
-use music::{Contributor, Playlist, PlaylistDetail, PlaylistPreview, Track};
+use music::{Contributor, ItemId, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
 
 const TRACK_PREFIX: &str = "spotify:track:";
 const PLAYLIST_PREFIX: &str = "spotify:playlist:";
@@ -417,7 +417,7 @@ async fn hydrate_tracks(
                 .as_ref()
                 .map(|stamp| stamp.seconds)
                 .filter(|&seconds| seconds > 0);
-            track.added_by = show_contributors
+            let added_by = show_contributors
                 .then(|| profiles::username(item.added_by_username.as_deref().unwrap_or_default()))
                 .filter(|id| !id.is_empty())
                 .map(|id| {
@@ -426,6 +426,7 @@ async fn hydrate_tracks(
                         .cloned()
                         .unwrap_or_else(|| Arc::new(Contributor::unnamed(id)))
                 });
+            track.meta.edit(|meta| meta.added_by = added_by);
             tracks.push(track);
         }
         if !pending.is_empty()
@@ -441,12 +442,14 @@ async fn hydrate_tracks(
         }
     }
     if playlist.is_some_and(|playlist| !playlist.blend) && show_contributors {
-        let mut contributors = tracks.iter().filter_map(|track| track.added_by.as_ref());
+        let mut contributors = tracks
+            .iter()
+            .filter_map(|track| track.meta.added_by.as_ref());
         if let Some(first) = contributors.next()
             && contributors.all(|added| added.id == first.id)
         {
             for track in &mut tracks {
-                track.added_by = None;
+                track.meta.edit(|meta| meta.added_by = None);
             }
         }
     }
@@ -549,7 +552,9 @@ async fn track_lists<'a>(
             };
             let tracks = if preview_limit.is_none() {
                 uris.iter()
-                    .filter_map(|uri| spotifyapis::id::track_id(uri).map(str::to_owned))
+                    .filter_map(|uri| {
+                        spotifyapis::id::track_id(uri).map(|id| TrackId::Provider(id.to_owned()))
+                    })
                     .collect()
             } else {
                 HashSet::new()
@@ -597,7 +602,7 @@ async fn edit_snapshot(session: &Session, playlist_id: &str) -> Result<Snapshot>
 }
 
 /// Keeps each list slot aligned with its index in the returned revision.
-async fn projected_snapshot(session: &Session, uri: String) -> Result<Snapshot> {
+pub(super) async fn projected_snapshot(session: &Session, uri: String) -> Result<Snapshot> {
     let (entity, revision) = session
         .api()
         .get_list(
@@ -650,7 +655,7 @@ async fn edit_rootlist_entry(
     .await
 }
 
-async fn rootlist_edit(session: &Session, body: &ListChanges) -> Result<()> {
+pub(super) async fn rootlist_edit(session: &Session, body: &ListChanges) -> Result<()> {
     session
         .api()
         .edit_rootlist(body, &session.connection_id())
@@ -694,9 +699,9 @@ fn position(content: &Snapshot, uri: &str) -> Option<i32> {
 const BATCH: usize = 100;
 
 /// An ordered playlist snapshot with the revision used to submit an edit.
-struct Snapshot {
-    items: Vec<String>,
-    revision: Bytes,
+pub(super) struct Snapshot {
+    pub(super) items: Vec<String>,
+    pub(super) revision: Bytes,
 }
 
 const ITEM_FIELDS: ListProjection<'static> = ListProjection {
@@ -859,7 +864,7 @@ pub(super) fn playlist_card(id: &str, attributes: Attributes) -> Option<Playlist
             _ => None,
         });
     Some(Playlist {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: attributes.name,
         owner: if attributes.owner_username == "spotify" {
             "Spotify".to_owned()

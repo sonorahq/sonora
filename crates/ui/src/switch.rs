@@ -4,7 +4,7 @@ use gpui::{
     Window, div, px,
 };
 
-use crate::motion::{Motion, Motioned as _, Movement, glow_fill, glowing};
+use crate::motion::{Glowing as _, Motion, Motioned as _, Movement, glow_fill};
 use crate::theme::ActiveTheme as _;
 
 const SCALE: f32 = 0.85;
@@ -162,7 +162,7 @@ impl RenderOnce for Switch {
 
         let (switch, level) = match disabled {
             true => (switch, 0.),
-            false => glowing(switch, &id, false, 1., window, cx),
+            false => switch.glow_level(&id, false, 1., window, cx),
         };
         // The track under the pointer, on its way between its own colour and the hover.
         let lit =

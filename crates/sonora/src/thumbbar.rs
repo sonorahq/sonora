@@ -672,7 +672,7 @@ fn shown(cx: &App, hwnd: HWND) -> Shown {
         .to_string(),
         next: t!("player-next").to_string(),
         playing,
-        idle: playback.shown_track(cx).is_none(),
+        idle: !playback.has_shown_track(cx),
         look: look(hwnd),
     }
 }
@@ -705,7 +705,7 @@ fn played(cx: &App) -> Progress {
         done: 0,
     };
     let playback = Sonora::global(cx).playback.read(cx);
-    if playback.shown_track(cx).is_none() {
+    if !playback.has_shown_track(cx) {
         return hidden;
     }
     let (mode, elapsed) = match playback.steered(cx) {

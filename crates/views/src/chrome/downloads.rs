@@ -8,11 +8,12 @@ use gpui::{
     Window, div, px, uniform_list,
 };
 use i18n::t;
+use music::ItemId;
 use router::{Destination, navigate};
 use state::{Active, Collection, Downloads, Pending, Sonora, Subject};
 use ui::{
-    ActiveTheme as _, ArrowRing, Artwork, Button, Glowing as _, Menu, Picker, Popovers, Scrollbar,
-    Scroller, Text, Theme, faint,
+    ActiveTheme as _, ArrowRing, Artwork, Button, Faint as _, Glowing as _, Label, Menu, Picker,
+    Popovers, Scrollbar, Scroller, Text, Theme,
 };
 
 /// How tall the list of running downloads grows before it scrolls.
@@ -26,13 +27,15 @@ const BULLET: &str = "·";
 /// One line of the list of running downloads.
 enum Row {
     /// The name and cover over the songs of an album or playlist, which opens its page and
-    /// cancels its download. A `Song` subject heads the songs picked on their own instead.
-    Heading {
-        subject: Subject,
-        id: String,
+    /// cancels its download.
+    Set {
+        kind: Collection,
+        set: ItemId,
         name: SharedString,
         cover: Option<String>,
     },
+    /// The heading over the songs picked on their own.
+    Songs,
     /// A song still to come, `place` of all the songs in the list. `credit` names its artists
     /// after the title, which an album leaves out since they are the same on every row. `alone`
     /// is set for one picked on its own, which the row cancels.
@@ -118,30 +121,23 @@ impl DownloadsButton {
                 .px_2()
         };
         match row {
-            Row::Heading {
-                subject: Subject::Song,
-                ..
-            } => base("download-heading-songs".into())
-                .child(faint(cx).child(t!("nav-songs")))
+            Row::Songs => base("download-heading-songs".into())
+                .child(Label::new(t!("nav-songs")).eyebrow())
                 .into_any_element(),
-            Row::Heading {
-                subject,
-                id,
+            Row::Set {
+                kind,
+                set,
                 name,
                 cover,
             } => {
-                let key = format!("{subject:?}-{id}");
-                let kind = match subject {
-                    Subject::Album => Collection::Album,
-                    _ => Collection::Playlist,
-                };
-                let destination = match subject {
-                    Subject::Album => Destination::Album(id.clone().into()),
-                    _ => Destination::Playlist(id.clone().into()),
+                let key = format!("{kind:?}-{set}");
+                let destination = match kind {
+                    Collection::Album => Destination::Album(set.text().into()),
+                    Collection::Playlist => Destination::Playlist(set.text().into()),
                 };
                 let popovers = self.popovers.clone();
                 let downloads = self.downloads.clone();
-                let id = id.clone();
+                let (kind, set) = (*kind, set.clone());
                 base(format!("download-heading-{key}"))
                     .child(
                         div()
@@ -156,11 +152,12 @@ impl DownloadsButton {
                             .cursor_pointer()
                             .child(Artwork::new(cover.clone()).size(COVER).flex_none())
                             .child(
-                                faint(cx)
+                                div()
+                                    .faint(cx)
                                     .id("download-name")
                                     .min_w_0()
                                     .truncate()
-                                    .child(name.clone())
+                                    .child(ui::ClippedText::new("text", name.clone()))
                                     .glowed_text(theme.muted_foreground, theme.foreground),
                             )
                             .on_click(move |_, _, cx| {
@@ -170,7 +167,7 @@ impl DownloadsButton {
                             }),
                     )
                     .child(cancel(format!("download-cancel-{key}"), move |cx| {
-                        downloads.update(cx, |downloads, cx| downloads.cancel_set(kind, &id, cx));
+                        downloads.update(cx, |downloads, cx| downloads.cancel_set(kind, &set, cx));
                     }))
                     .into_any_element()
             }
@@ -204,7 +201,7 @@ impl DownloadsButton {
                                     .flex_none()
                                     .max_w_full()
                                     .truncate()
-                                    .child(pending.name.clone()),
+                                    .child(ui::ClippedText::new("name", pending.name.clone())),
                             )
                             .when(*credit && !pending.artists.is_empty(), |this| {
                                 this.child(
@@ -213,7 +210,10 @@ impl DownloadsButton {
                                         .min_w_0()
                                         .truncate()
                                         .text_color(theme.muted_foreground)
-                                        .child(format!("{BULLET} {}", pending.artists)),
+                                        .child(ui::ClippedText::new(
+                                            "artists",
+                                            format!("{BULLET} {}", pending.artists),
+                                        )),
                                 )
                             }),
                     )
@@ -315,35 +315,35 @@ impl Render for DownloadsButton {
 fn rows(active: Vec<Active>) -> (Vec<Row>, usize) {
     let (sets, alone): (Vec<Active>, Vec<Active>) = active
         .into_iter()
-        .partition(|active| active.subject != Subject::Song);
+        .partition(|active| !active.subject.is_song());
     let mut rows = Vec::new();
     let mut place = 0;
-    for set in sets {
-        let group = SharedString::from(format!("{:?}-{}", set.subject, set.id));
-        rows.push(Row::Heading {
-            subject: set.subject,
-            id: set.id,
-            name: set.name,
-            cover: set.cover,
+    for active in sets {
+        let (kind, set) = match active.subject {
+            Subject::Album(set) => (Collection::Album, set),
+            Subject::Playlist(set) => (Collection::Playlist, set),
+            Subject::Song => continue,
+        };
+        let group = SharedString::from(format!("{kind:?}-{set}"));
+        rows.push(Row::Set {
+            kind,
+            set,
+            name: active.name,
+            cover: active.cover,
         });
-        for pending in set.left {
+        for pending in active.left {
             place += 1;
             rows.push(Row::Song {
                 group: group.clone(),
                 pending,
-                credit: set.subject != Subject::Album,
+                credit: kind != Collection::Album,
                 alone: false,
                 place,
             });
         }
     }
     if !alone.is_empty() {
-        rows.push(Row::Heading {
-            subject: Subject::Song,
-            id: String::new(),
-            name: SharedString::default(),
-            cover: None,
-        });
+        rows.push(Row::Songs);
         for pending in alone.into_iter().flat_map(|song| song.left) {
             place += 1;
             rows.push(Row::Song {

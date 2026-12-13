@@ -7,9 +7,9 @@ use gpui::{
     div, px,
 };
 
-use crate::glass::{GLASS_BLUR, blurring, popover_fill};
+use crate::glass::{Glass as _, blurring, popover_fill};
 use crate::linger::Linger;
-use crate::motion::{Fading as _, Rising as _};
+use crate::motion::Rising as _;
 use crate::theme::ActiveTheme as _;
 
 /// How far below its anchor the panel hangs.
@@ -105,14 +105,7 @@ impl RenderOnce for Dropdown {
             div()
                 .relative()
                 .when(blurring(cx), |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(theme.radius)
-                            .backdrop_blur(GLASS_BLUR)
-                            .fading("dropdown-frost"),
-                    )
+                    this.frost_under(theme.radius, "dropdown-frost")
                 })
                 .child(panel),
         );

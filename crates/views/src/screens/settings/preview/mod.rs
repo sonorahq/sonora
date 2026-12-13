@@ -2,13 +2,16 @@
 //! file here holding the preview's own state and what draws it, framed by `framed`.
 //! The tab lays it across its column, under the page's title and above its first group.
 
+use music::ItemId;
 use std::cell::{Cell, RefCell};
 use std::hash::{BuildHasher as _, RandomState};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, EdgesRefinement, Entity, Pixels, SharedString, Task, Window, div};
+use gpui::{
+    AnyElement, App, Context, EdgesRefinement, Entity, Pixels, SharedString, Task, Window, div,
+};
 use i18n::t;
 use state::Sonora;
 use ui::ActiveTheme as _;
@@ -45,22 +48,20 @@ pub(super) struct Stage {
     /// The ambient field the Now playing and Lyrics previews paint behind themselves, following
     /// the cover of the track they show.
     ambient: Entity<Ambient>,
-    /// A random number drawn each time settings open, which picks the track from history.
-    seed: Cell<u64>,
-    /// The track from history the previews show while nothing plays, kept from the moment it
-    /// is picked until settings open again.
-    picked: RefCell<Option<Sample>>,
 }
 
 /// The track a preview shows, as much of it as the previews draw.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sample {
-    pub(super) id: Option<String>,
+    pub(super) id: Option<music::TrackId>,
     pub(super) title: SharedString,
     pub(super) artist: SharedString,
     pub(super) album_artist: SharedString,
+    /// The first credited artist that has an artist page, whose picture the Discord badge can
+    /// show.
+    pub(super) artist_id: Option<ItemId>,
     pub(super) album: SharedString,
-    pub(super) album_id: Option<String>,
+    pub(super) album_id: Option<ItemId>,
     pub(super) cover: Option<String>,
     pub(super) duration: Duration,
 }
@@ -75,19 +76,12 @@ pub(super) struct Tick {
 
 impl Previews {
     pub(super) fn new(cx: &mut Context<SettingsView>) -> Self {
-        // history may still be loading when settings first draw, and a pick waits for it
+        // history may still be loading when settings first draw, and the last play waits for it
         let history = Sonora::global(cx).history.clone();
-        cx.observe(&history, |this, _, cx| {
-            if this.previews.stage.picked.borrow().is_none() {
-                cx.notify();
-            }
-        })
-        .detach();
+        cx.observe(&history, |_, _, cx| cx.notify()).detach();
 
         let stage = Rc::new(Stage {
             ambient: cx.new(Ambient::framed),
-            seed: Cell::new(random()),
-            picked: RefCell::new(None),
         });
         Self {
             now_playing: cx.new(|cx| now_playing::NowPlayingPreview::new(stage.clone(), cx)),
@@ -98,10 +92,8 @@ impl Previews {
         }
     }
 
-    /// Settings opened: the next track from history is a new pick.
+    /// Settings opened, so the Discord card counts from a new start.
     pub(super) fn opened(&self) {
-        self.stage.seed.set(random());
-        self.stage.picked.replace(None);
         self.discord.opened();
     }
 
@@ -117,39 +109,22 @@ impl Previews {
         }
     }
 
-    /// The track picked from history this time settings opened, or a placeholder while history
-    /// is empty.
-    pub(super) fn picked(&self, cx: &App) -> Sample {
-        self.stage.picked(cx)
+    /// The track the previews show, as [`Stage::sample`] picks it.
+    pub(super) fn sample(&self, cx: &App) -> Sample {
+        self.stage.sample(cx)
     }
 }
 
 impl Stage {
-    /// The track playing, or while nothing is loaded the one picked from history this time
-    /// settings opened, or a placeholder while history is empty.
-    pub(super) fn playing_or_picked(&self, cx: &App) -> Sample {
-        match Sonora::global(cx).playback.read(cx).track() {
+    /// The track playing, or while nothing is loaded the last one played, or a placeholder
+    /// while history is empty.
+    pub(super) fn sample(&self, cx: &App) -> Sample {
+        let sonora = Sonora::global(cx);
+        let track = sonora.playback.read(cx).track();
+        match track.or_else(|| sonora.history.read(cx).tracks().first()) {
             Some(track) => Sample::of(track),
-            None => self.picked(cx),
+            None => Sample::placeholder(),
         }
-    }
-
-    /// The track picked from history this time settings opened, or a placeholder while history
-    /// is empty. A pick is kept, so it never changes under the user while settings stay open.
-    pub(super) fn picked(&self, cx: &App) -> Sample {
-        if let Some(picked) = self.picked.borrow().as_ref() {
-            return picked.clone();
-        }
-        let history = Sonora::global(cx).history.read(cx);
-        let tracks = history.tracks();
-        let Some(track) =
-            (!tracks.is_empty()).then(|| &tracks[(self.seed.get() % tracks.len() as u64) as usize])
-        else {
-            return Sample::placeholder();
-        };
-        let picked = Sample::of(track);
-        self.picked.replace(Some(picked.clone()));
-        picked
     }
 
     /// The ambient field following `cover`, for a preview to place.
@@ -167,9 +142,14 @@ impl Sample {
             title: track.name.clone().into(),
             artist: track.artists.clone().into(),
             album_artist: track.album_artist.clone().into(),
+            artist_id: track
+                .artist_refs
+                .iter()
+                .filter(|artist| !artist.channel)
+                .find_map(|artist| artist.id.clone()),
             album: track.album.clone().into(),
             album_id: track.album_id.clone(),
-            cover: track.cover.clone(),
+            cover: track.cover.as_deref().map(str::to_owned),
             duration: track.duration,
         }
     }
@@ -181,6 +161,7 @@ impl Sample {
             title: t!("settings-preview-title"),
             artist: t!("settings-preview-artist"),
             album_artist: t!("settings-preview-artist"),
+            artist_id: None,
             album: t!("settings-preview-album"),
             album_id: None,
             cover: None,
@@ -191,7 +172,7 @@ impl Sample {
     /// The largest cover the app knows for the track, the one it was listed with otherwise.
     pub(super) fn large_cover(&self, cx: &App) -> Option<String> {
         self.album_id
-            .as_deref()
+            .as_ref()
             .and_then(|album| Sonora::global(cx).cover.read(cx).large_for(album))
             .map(str::to_owned)
             .or_else(|| self.cover.clone())
@@ -207,7 +188,7 @@ impl Tick {
         }
         let saved = match window.is_window_active() {
             true => None,
-            false => Sonora::global(cx).settings.read(cx).saver().interval(),
+            false => Sonora::global(cx).settings.read(cx).battery_saver(),
         };
         let wait = wait.max(saved.unwrap_or_default());
         self.pending.set(true);
@@ -224,45 +205,61 @@ impl Tick {
 /// rectangle, so a ring in the page colour, reaching a little past the frame, hides whatever
 /// `content` paints into the corners outside the rounding. The ring paints over the frame's
 /// neighbours by `CORNER_REACH` of the radius, which only ever lands on empty page.
-pub(super) fn framed(content: impl IntoElement, cx: &App) -> Div {
-    let theme = cx.theme();
-    // a ring whose inner edge is the frame's rounded outline covers each corner once its outer
-    // corner, rounded by the radius plus the reach, starts past the frame's own corner
-    let reach = theme.radius * CORNER_REACH;
-    let mut ring = div()
-        .absolute()
-        .top(-reach)
-        .left(-reach)
-        .right(-reach)
-        .bottom(-reach)
-        .rounded(theme.radius + reach)
-        .border_color(theme.background);
-    ring.style().border_widths = EdgesRefinement {
-        top: Some(reach.into()),
-        right: Some(reach.into()),
-        bottom: Some(reach.into()),
-        left: Some(reach.into()),
-    };
+#[derive(IntoElement)]
+pub(super) struct PreviewFrame {
+    content: AnyElement,
+}
 
-    div()
-        .relative()
-        .w_full()
-        .child(
-            div()
-                .w_full()
-                .overflow_hidden()
-                .rounded(theme.radius)
-                .child(content),
-        )
-        .when(reach > Pixels::ZERO, |this| this.child(ring))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border),
-        )
+impl PreviewFrame {
+    pub(super) fn new(content: impl IntoElement) -> Self {
+        Self {
+            content: content.into_any_element(),
+        }
+    }
+}
+
+impl RenderOnce for PreviewFrame {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let content = self.content;
+        let theme = cx.theme();
+        // a ring whose inner edge is the frame's rounded outline covers each corner once its outer
+        // corner, rounded by the radius plus the reach, starts past the frame's own corner
+        let reach = theme.radius * CORNER_REACH;
+        let mut ring = div()
+            .absolute()
+            .top(-reach)
+            .left(-reach)
+            .right(-reach)
+            .bottom(-reach)
+            .rounded(theme.radius + reach)
+            .border_color(theme.background);
+        ring.style().border_widths = EdgesRefinement {
+            top: Some(reach.into()),
+            right: Some(reach.into()),
+            bottom: Some(reach.into()),
+            left: Some(reach.into()),
+        };
+
+        div()
+            .relative()
+            .w_full()
+            .child(
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .rounded(theme.radius)
+                    .child(content),
+            )
+            .when(reach > Pixels::ZERO, |this| this.child(ring))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border),
+            )
+    }
 }
 
 /// A fresh random number from the standard library's own seeding.

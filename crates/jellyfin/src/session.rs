@@ -58,7 +58,8 @@ pub type Sender = Arc<
 
 impl Session {
     /// Reports `track` at `position`. The first report of a track starts its session on the
-    /// server, a stop ends it, and the beat runs in between.
+    /// server, a stop ends it, and the beat runs in between. `Report::Progress` is ignored,
+    /// since the beat already keeps the position moving.
     pub async fn report(
         &self,
         send: Sender,
@@ -66,6 +67,9 @@ impl Session {
         report: Report,
         position: Duration,
     ) -> Result<()> {
+        if report == Report::Progress {
+            return Ok(());
+        }
         let paused = report == Report::Paused;
         let started = {
             let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);

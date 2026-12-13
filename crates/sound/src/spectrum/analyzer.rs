@@ -43,7 +43,8 @@ pub struct Analyzer(Arc<Shared>);
 
 #[derive(Default)]
 struct Shared {
-    /// How many watches are held. Nothing is sent or analysed while there are none.
+    /// How many watches are held, which changes only under the `lanes` lock. Nothing is sent or
+    /// analysed while there are none.
     watchers: AtomicUsize,
     /// Bumped by every watch, after it has dropped what the lanes held, so each probe sends its
     /// format again.
@@ -59,7 +60,8 @@ pub struct Level {
     pub dbfs: f32,
 }
 
-/// Keeps the analyzer running while held. Dropping it stops the probes sending.
+/// Keeps the analyzer running while held. Dropping the last one stops the probes sending and
+/// lets go of every lane's transform and history, which run to megabytes at a high rate.
 pub struct Watch(Analyzer);
 
 /// The input side of one equalizer stage, on the audio thread.
@@ -137,12 +139,14 @@ impl Analyzer {
     /// Starts the analysis afresh and keeps it running until the watch is dropped. Whatever the
     /// probes sent before is dropped, and each starts again with its format.
     pub fn watch(&self) -> Watch {
-        for lane in self.lanes().iter_mut() {
+        let mut lanes = self.lanes();
+        for lane in lanes.iter_mut() {
             lane.listener.forget();
             lane.analysis = None;
         }
         self.0.generation.fetch_add(1, Ordering::Release);
         self.0.watchers.fetch_add(1, Ordering::Relaxed);
+        drop(lanes);
         Watch(self.clone())
     }
 
@@ -195,7 +199,12 @@ impl std::fmt::Debug for Analyzer {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        self.0.0.watchers.fetch_sub(1, Ordering::Relaxed);
+        let mut lanes = self.0.lanes();
+        if self.0.0.watchers.fetch_sub(1, Ordering::Relaxed) == 1 {
+            for lane in lanes.iter_mut() {
+                lane.analysis = None;
+            }
+        }
     }
 }
 

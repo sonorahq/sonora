@@ -81,10 +81,10 @@ fn lead<'a>(document: &'a Document<'a>, singers: &HashMap<&str, bool>) -> Option
 }
 
 fn line(paragraph: Node, lead: Option<&str>, singers: &HashMap<&str, bool>) -> Option<LyricsLine> {
-    let (words, secondary) = sung(paragraph);
+    let (mut words, secondary) = sung(paragraph);
     let text = match words.is_empty() {
         true => spoken(paragraph),
-        false => joined(&words),
+        false => joined(&mut words),
     };
     if text.is_empty() && secondary.is_empty() {
         return None;
@@ -137,7 +137,14 @@ fn sung(parent: Node) -> (Vec<LyricsWord>, Vec<LyricsLane>) {
         match role(child) {
             Some(BACKGROUND) => lanes.extend(lane(child)),
             Some(role) if ASIDES.contains(&role) => {}
-            _ if child.has_attribute("begin") => words.extend(word(child)),
+            _ if child.has_attribute("begin") => {
+                let Some(word) = word(child) else { continue };
+                match (word.text.trim().is_empty(), words.last_mut()) {
+                    (false, _) => words.push(word),
+                    (true, Some(previous)) => previous.text.push_str(&word.text),
+                    (true, None) => {}
+                }
+            }
             _ => {
                 let (inner, mut nested) = sung(child);
                 words.extend(inner);
@@ -149,8 +156,8 @@ fn sung(parent: Node) -> (Vec<LyricsWord>, Vec<LyricsLane>) {
 }
 
 fn lane(span: Node) -> Option<LyricsLane> {
-    let (words, _) = sung(span);
-    let text = joined(&words);
+    let (mut words, _) = sung(span);
+    let text = joined(&mut words);
     if text.is_empty() {
         return None;
     }
@@ -163,6 +170,8 @@ fn lane(span: Node) -> Option<LyricsLane> {
     })
 }
 
+/// A timed span as one word. A span that holds only a space is still a word here, so the caller
+/// can keep that space between the words around it.
 fn word(span: Node) -> Option<LyricsWord> {
     let start = stamp(span, "begin")?;
     let end = stamp(span, "end").unwrap_or(start);
@@ -171,7 +180,7 @@ fn word(span: Node) -> Option<LyricsWord> {
         .filter(Node::is_text)
         .filter_map(|node| node.text())
         .collect();
-    (!text.trim().is_empty()).then_some(LyricsWord {
+    Some(LyricsWord {
         start,
         end: end.max(start),
         text,
@@ -196,13 +205,17 @@ fn aside(node: Node) -> bool {
         .any(|role| role == BACKGROUND || ASIDES.contains(&role))
 }
 
-fn joined(words: &[LyricsWord]) -> String {
-    words
-        .iter()
-        .map(|word| word.text.as_str())
-        .collect::<String>()
-        .trim()
-        .to_owned()
+/// The text the words spell. The space before the first word and after the last is cut from the
+/// words too, so each word is still found in the text it is part of.
+fn joined(words: &mut [LyricsWord]) -> String {
+    if let Some(first) = words.first_mut() {
+        first.text = first.text.trim_start().to_owned();
+    }
+    if let Some(last) = words.last_mut() {
+        let kept = last.text.trim_end().len();
+        last.text.truncate(kept);
+    }
+    words.iter().map(|word| word.text.as_str()).collect()
 }
 
 fn role<'a>(node: Node<'a, 'a>) -> Option<&'a str> {

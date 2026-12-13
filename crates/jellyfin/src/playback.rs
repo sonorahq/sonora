@@ -16,7 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
-use music::{Encoding, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Transcode};
+use music::{Ask, Encoding, PlaybackFactory, TrackId, Transcode};
 use serde::{Deserialize, Serialize};
 use sound::aac::Aac;
 use sound::decode::{Decoded, Media};
@@ -38,35 +38,20 @@ pub struct Loaded {
     /// What a seek past the download fetches the file through. Only an original file the server
     /// sends with a length and answers ranges for has one, and a kept track is whole without it.
     file: Option<Arc<ranged::File>>,
+    /// The server sent the file as it is, rather than converting it.
+    original: bool,
 }
 
-pub struct Factory {
-    client: JellyfinClient,
-}
-
-impl Factory {
-    pub fn new(client: JellyfinClient) -> Self {
-        Self { client }
-    }
-}
-
-impl PlaybackFactory for Factory {
-    fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
-        engine::start(
-            Jellyfin {
-                client: self.client.clone(),
-                media: ranged::media("jellyfin", || self.client.http.clone()),
-                transcode: config.transcode,
-                shelf: config.vault.as_ref().map(|vault| {
-                    vault
-                        .shelf("jellyfin")
-                        .within(self.client.identity())
-                        .plain()
-                }),
-            },
-            config,
-        )
-    }
+/// Starts the playback engine for a session, signed in or offline.
+pub fn factory(client: JellyfinClient) -> Arc<dyn PlaybackFactory> {
+    engine::factory(move |config| Jellyfin {
+        client: client.clone(),
+        media: ranged::media("jellyfin", || client.http.clone()),
+        shelf: config
+            .vault
+            .as_ref()
+            .map(|vault| vault.shelf("jellyfin").within(client.identity()).plain()),
+    })
 }
 
 struct Jellyfin {
@@ -75,7 +60,6 @@ struct Jellyfin {
     /// stalled request sooner than the api client. A transcode keeps the api client, since the
     /// server may pause one that runs far ahead.
     media: reqwest::Client,
-    transcode: Transcode,
     /// Where played tracks are kept, so playing one again needs nothing from the server.
     shelf: Option<Shelf>,
 }
@@ -104,13 +88,17 @@ impl From<Details> for Facts {
 impl Jellyfin {
     /// What tells two kept copies of one track id apart: the server it came from and the
     /// conversion it was asked for.
-    fn variant(&self) -> String {
-        format!("{}|{:?}", self.client.identity(), self.transcode)
+    fn variant(&self, transcode: Transcode) -> String {
+        format!("{}|{transcode:?}", self.client.identity())
     }
 
     /// The track from the vault, when it was kept from this server in this format.
-    async fn recall(&self, id: &str) -> Option<Loaded> {
-        let kept = self.shelf.as_ref()?.find(id, &self.variant()).await?;
+    async fn recall(&self, id: &str, transcode: Transcode) -> Option<Loaded> {
+        let kept = self
+            .shelf
+            .as_ref()?
+            .find(id, &self.variant(transcode))
+            .await?;
         let facts = serde_json::from_slice::<Option<Facts>>(&kept.facts)
             .inspect_err(|error| {
                 log::warn!("playback: the kept facts of {id} do not read: {error}")
@@ -141,6 +129,7 @@ impl Jellyfin {
             details,
             prepared,
             file: None,
+            original: transcode == Transcode::default(),
         })
     }
 
@@ -150,11 +139,6 @@ impl Jellyfin {
         tokio::time::timeout(DETAILS_PATIENCE, self.client.details(id))
             .await
             .unwrap_or_default()
-    }
-
-    /// Whether the server sends the file as it is, rather than converting it.
-    fn original(&self) -> bool {
-        self.transcode == Transcode::default()
     }
 }
 
@@ -173,22 +157,24 @@ impl Fetch for Jellyfin {
     /// Opens the stream and asks for the length and loudness at the same time, so neither round
     /// trip waits on the other. An MP4 file whose index sits at its end fetches that index by
     /// a range request before the rest arrives. A kept track asks the server nothing.
-    async fn load(&self, id: &str) -> Result<Loaded> {
-        if let Some(loaded) = self.recall(id).await {
+    async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
+        let id = track.require_provider()?;
+        if let Some(loaded) = self.recall(id, ask.transcode).await {
             return Ok(loaded);
         }
+        let original = ask.transcode == Transcode::default();
         let told = Arc::new(OnceLock::new());
         let (stream, details) = tokio::join!(
             async {
-                let http = match self.original() {
+                let http = match original {
                     true => &self.media,
                     false => &self.client.http,
                 };
-                let response = self.client.open_stream(http, id, self.transcode).await?;
+                let response = self.client.open_stream(http, id, ask.transcode).await?;
                 let total = response.content_length();
                 let remote = Remote::new(&response)
                     .map(|remote| remote.authorized(self.client.server(), &self.client.header));
-                let seekable = self.original() && ranged::ranges(&response);
+                let seekable = original && ranged::ranges(&response);
                 let body = match &self.shelf {
                     Some(shelf) => {
                         let told = told.clone();
@@ -196,7 +182,7 @@ impl Fetch for Jellyfin {
                             let facts = told.get().cloned().map(Facts::from);
                             serde_json::to_vec(&facts).ok()
                         };
-                        shelf.keep(id, &self.variant(), facts, response)
+                        shelf.keep(id, &self.variant(ask.transcode), facts, response)
                     }
                     None => Recording::through(response),
                 };
@@ -223,10 +209,12 @@ impl Fetch for Jellyfin {
             details,
             prepared,
             file,
+            original,
         })
     }
 
-    async fn label(&self, id: &str) -> Option<String> {
+    async fn label(&self, track: &TrackId) -> Option<String> {
+        let id = track.provider()?;
         self.client.details(id).await.label
     }
 
@@ -241,7 +229,7 @@ impl Fetch for Jellyfin {
     /// The file's own encoding. A converted stream is whatever the conversion made, which the
     /// server does not describe, so it reports none.
     fn encoding(&self, loaded: &Loaded) -> Option<Encoding> {
-        self.original().then_some(loaded.details.encoding).flatten()
+        loaded.original.then_some(loaded.details.encoding).flatten()
     }
 
     fn gated(&self, error: &anyhow::Error) -> bool {
@@ -259,7 +247,8 @@ impl Fetch for Jellyfin {
 
     /// Opens a decoder over a stream whose metadata was prepared on the cancellable load task,
     /// and places it at `at`.
-    fn open(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+    fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
+        let id = track.provider()?;
         let total = loaded.stream.total();
         let mut builder = rodio::Decoder::builder()
             .with_symphonia_decoder::<Aac>()
@@ -291,7 +280,13 @@ impl Fetch for Jellyfin {
     /// Opens the track at `at`, from a download started near `at` when the main one is far from
     /// it and the file allows that. Otherwise the decoder waits for the main download to get
     /// there, as [`open`](Fetch::open) does.
-    fn open_near(&self, id: &str, loaded: &Loaded, at: Duration) -> Option<(Decoded, Duration)> {
+    fn open_near(
+        &self,
+        track: &TrackId,
+        loaded: &Loaded,
+        at: Duration,
+    ) -> Option<(Decoded, Duration)> {
+        let id = track.provider()?;
         let file = loaded.file.as_ref().zip(loaded.details.duration);
         let entered = file.and_then(|(file, length)| {
             file.enter(&loaded.stream, length, at, |reader| {
@@ -300,7 +295,7 @@ impl Fetch for Jellyfin {
         });
         entered
             .map(|(decoder, start)| (Decoded::new(decoder), start))
-            .or_else(|| self.open(id, loaded, at).map(|source| (source, at)))
+            .or_else(|| self.open(track, loaded, at).map(|source| (source, at)))
     }
 
     /// A decoder opened before its track finished arriving may only read forward, so every seek

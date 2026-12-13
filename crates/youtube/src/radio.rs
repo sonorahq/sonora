@@ -50,6 +50,20 @@ pub(crate) async fn collection(
     next(api, body, from).await
 }
 
+/// The song as its own watch panel lists it, which names each of its artists and its album
+/// where the player answers with one author and no album. `None` when the panel leaves it out.
+pub(crate) async fn listed(api: &YtMusic, video_id: &str) -> Result<Option<Track>> {
+    let body = json!({
+        "videoId": video_id,
+        "enablePersistentPlaylistPanel": true,
+        "isAudioOnly": true,
+    });
+    let (tracks, _) = next(api, body, None).await?;
+    Ok(tracks
+        .into_iter()
+        .find(|track| track.provider_id() == Some(video_id)))
+}
+
 /// The radio id behind an artist page's Start radio button.
 pub(crate) async fn artist_seed(api: &YtMusic, channel_id: &str) -> Result<String> {
     let response = api
@@ -90,8 +104,7 @@ fn panel(response: &Value, key: &str) -> (Vec<Track>, Option<String>) {
         .items(&["contents"])
         .iter()
         .filter_map(parse::panel_track)
-        .enumerate()
-        .map(|(index, track)| wire::track(track, index as u32))
+        .map(wire::track)
         .collect();
     let next = panel
         .items(&["continuations"])

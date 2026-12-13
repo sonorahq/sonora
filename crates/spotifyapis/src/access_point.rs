@@ -200,7 +200,7 @@ impl AccessPoint {
     /// Requests the key from the signed-in access point without sending it to the CDN.
     async fn audio_key(&self, track: [u8; 16], file: [u8; 20]) -> Result<[u8; 16]> {
         if *self.0.account.borrow() == Some(false) {
-            return Err(AudioKeyError::Denied.into());
+            return Err(AudioKeyError::Premium.into());
         }
         let (send, reply) = oneshot::channel();
         let deadline = Instant::now() + KEY_TIMEOUT;
@@ -379,8 +379,14 @@ async fn serve(
                         let result = match command {
                             KEY => body.get(4..20).and_then(|key| <[u8; 16]>::try_from(key).ok())
                                 .context("Spotify returned an invalid audio key"),
-                            _ if body.get(4..6) == Some([0, 1].as_slice()) => Err(AudioKeyError::Denied.into()),
-                            _ => Err(AudioKeyError::Throttled.into()),
+                            _ => {
+                                let code = body.get(4..6).map(|code| u16::from_be_bytes([code[0], code[1]]));
+                                log::debug!("spotify: the access point refused an audio key with code {code:?}");
+                                match code {
+                                    Some(1) => Err(AudioKeyError::Denied.into()),
+                                    _ => Err(AudioKeyError::Throttled.into()),
+                                }
+                            }
                         };
                         if let Ok(key) = &result {
                             if cache.len() >= KEY_CACHE {
@@ -399,7 +405,7 @@ async fn serve(
                     continue;
                 }
                 if *account.borrow() == Some(false) {
-                    let _ = request.reply.send(Err(AudioKeyError::Denied.into()));
+                    let _ = request.reply.send(Err(AudioKeyError::Premium.into()));
                     continue;
                 }
                 if let Some(key) = cache.get(&request.media) {
@@ -412,6 +418,7 @@ async fn serve(
                 body.extend_from_slice(&track);
                 body.extend_from_slice(&next.to_be_bytes());
                 body.extend_from_slice(&[0; 2]);
+                log::debug!("spotify: asking the access point for an audio key");
                 write_packet(&mut socket, (REQUEST_KEY, body), Some(request.deadline)).await?;
                 pending = Some((next, request));
                 next = next.wrapping_add(1);
@@ -446,17 +453,32 @@ async fn write_packet(
     Ok(())
 }
 
+/// Whether the account's product packet names a plan that gets audio keys. Only the free tiers
+/// count as refused, so a paid plan under a name this does not know still asks Spotify, whose
+/// own refusal then says what it thinks.
 fn product(bytes: &[u8]) -> Option<bool> {
     let xml = std::str::from_utf8(bytes)
         .ok()?
         .trim_matches(|c: char| c.is_whitespace() || c == '\0');
     let document = roxmltree::Document::parse(xml).ok()?;
-    let product = document
-        .descendants()
-        .find(|node| node.has_tag_name("type"))?
+    let types = || {
+        document
+            .descendants()
+            .filter(|node| node.has_tag_name("type"))
+    };
+    let product = types()
+        .find(|node| {
+            node.parent()
+                .is_some_and(|parent| parent.has_tag_name("product"))
+        })
+        .or_else(|| types().next())?
         .text()?
         .trim();
-    (!product.is_empty()).then_some(product == "premium")
+    if product.is_empty() {
+        return None;
+    }
+    log::debug!("spotify: the access point names the account's product {product:?}");
+    Some(!matches!(product, "free" | "open"))
 }
 
 struct Codec {

@@ -93,5 +93,5 @@ async fn artist_is_saved(api: &dyn MusicApi, artist_id: &str) -> Result<bool> {
         .saved_artists()
         .await?
         .iter()
-        .any(|artist| artist.id == artist_id))
+        .any(|artist| artist.id.as_str() == artist_id))
 }

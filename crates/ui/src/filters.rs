@@ -146,6 +146,8 @@ pub struct SortAxis {
     pub key: &'static str,
     pub label: SharedString,
     pub order: Option<Sort>,
+    /// Whether the order has a direction worth showing, which a shuffle has not.
+    pub directed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

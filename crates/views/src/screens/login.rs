@@ -1,19 +1,25 @@
 use std::time::Instant;
 
 use crate::shared::device_code::device_code;
+use crate::shared::marks::ProviderMark;
 use crate::shared::popups::{AccountPicker, CookiePrompt, Credentials, CredentialsPrompt};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FontWeight, Hsla, IntoElement, Pixels, Point,
-    Render, SharedString, Task, Window, div, hsla, img, point, px, relative, svg,
+    AnyElement, App, ClipboardItem, Context, Entity, Hsla, IntoElement, Pixels, Point, Render,
+    SharedString, Task, Window, div, hsla, img, point, px, relative, svg,
 };
 use i18n::t;
 use music::{AccountChoices, SignIn, SignInPrompt};
+
+use crate::shared::row_button::RowButton as _;
+use crate::shared::sign_in::SignInChoice as _;
 use state::{ProviderInfo, Session, SessionState, Sonora, Usage};
 use ui::ActiveTheme as _;
+use ui::Label;
 use ui::{
-    Button, Checkbox, Input, LEADING, Lattice, Modal, Scrollbar, Scroller, Separator, Text, mix,
+    Button, Checkbox, Hint, Input, LEADING, Lattice, Modal, Scrollbar, Scroller, Separator, Text,
+    mix,
 };
 
 /// How wide the sign-in card stands.
@@ -202,10 +208,10 @@ impl LoginView {
         else {
             return;
         };
-        let methods = offered_methods(info.options);
+        let methods = SignIn::offered(&info.options, false);
         let buttons: usize = methods
             .iter()
-            .map(|method| method_count(method, info.web_sign_in))
+            .map(|method| method.buttons(info.web_sign_in))
             .sum();
         match methods.as_slice() {
             [SignIn::Credentials { .. }] => self.open_credentials(slug, cx),
@@ -289,16 +295,7 @@ impl LoginView {
             .items_center()
             .gap_2()
             .child(img(APP_ICON).size(ICON).mb_2())
-            .child(
-                div()
-                    .id("login-title")
-                    .role(Role::Heading)
-                    .aria_level(1)
-                    .aria_label(title.clone())
-                    .text_size(theme.text(Text::Title))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
+            .child(Label::new(title).title().heading("login-title", 1))
             .child(
                 div()
                     .id("login-status")
@@ -313,8 +310,9 @@ impl LoginView {
     }
 
     /// The providers as plain ghost buttons the width of the card: the mark, muted until the
-    /// pointer brings out its brand, the name, and what a click does. The list scrolls inside
-    /// the card when the window is too short for it and fades at whichever end has more.
+    /// pointer brings out its brand, the name with a hint when it says little alone, and what a
+    /// click does. The list scrolls inside the card when the window is too short for it and fades
+    /// at whichever end has more.
     fn rows(
         &self,
         providers: &[ProviderInfo],
@@ -328,28 +326,27 @@ impl LoginView {
             let slug = info.slug;
             let busy = waiting && info.pending;
             let group = SharedString::from(format!("login-row-{slug}"));
-            let brand = crate::shared::provider_brand(slug, cx);
+            let brand = ProviderMark::of(slug).brand(cx);
             let mark = svg()
-                .path(icons::path(crate::shared::provider_logo(slug)))
+                .path(icons::path(ProviderMark::of(slug).logo()))
                 .size(MARK)
                 .flex_none()
                 .text_color(theme.muted_foreground)
                 .group_hover(group.clone(), move |style| style.text_color(brand));
             let detail = match busy {
                 true => t!("common-cancel"),
-                false => sign_in_offer(&info.options),
+                false => SignIn::offer(&info.options),
             };
+            let hint = ProviderMark::of(slug)
+                .hint()
+                .map(|words| Hint::new(SharedString::from(format!("login-hint-{slug}")), words));
             Button::new(SharedString::from(format!("login-{slug}")))
-                .ghost()
                 .group(group)
                 .leading(mark)
                 .label(info.name)
+                .when_some(hint, |this, hint| this.beside(hint))
                 .detail(detail)
-                .trailing("icons/chevron-right.svg")
-                .h(theme.metrics.list_row)
-                .mx_neg_3()
-                .px_3()
-                .gap_3()
+                .drill(cx)
                 .disabled(pending && !busy)
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(count)
@@ -449,7 +446,7 @@ impl LoginView {
             .providers()
             .find(|info| info.slug == slug);
         let web_sign_in = info.as_ref().is_some_and(|info| info.web_sign_in);
-        let buttons = offered_methods(info.map(|info| info.options).unwrap_or_default())
+        let buttons = SignIn::offered(&info.map(|info| info.options).unwrap_or_default(), false)
             .into_iter()
             .flat_map(|method| {
                 self.method_buttons(slug, provider, method, web_sign_in, pending, cx)
@@ -600,7 +597,16 @@ impl Render for LoginView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.session.read(cx).state().clone();
         let pending = self.session.read(cx).is_pending();
-        let providers: Vec<ProviderInfo> = self.session.read(cx).providers().collect();
+        // the sign-in screen offers each provider once, through the account that is signing in or
+        // failed to, else the first one listed
+        let mut providers: Vec<ProviderInfo> = Vec::new();
+        for info in self.session.read(cx).providers() {
+            match providers.iter().position(|shown| shown.kind == info.kind) {
+                Some(at) if info.pending || info.error.is_some() => providers[at] = info,
+                Some(_) => {}
+                None => providers.push(info),
+            }
+        }
         let manual_secret = self.manual_secret.filter(|_| {
             matches!(
                 &state,
@@ -658,7 +664,7 @@ impl Render for LoginView {
         let theme = *cx.theme();
         let asking = self.usage.read(cx).asking();
         let lamp = match self.hovered {
-            Some(slug) => crate::shared::provider_brand(slug, cx),
+            Some(slug) => ProviderMark::of(slug).brand(cx),
             None => self.lamp,
         };
         let animates = ui::motion::animates(cx);
@@ -759,32 +765,5 @@ impl Render for LoginView {
             .when_some(choosing, |this, (slug, provider)| {
                 this.child(self.choice_prompt(slug, provider, cx).into_any_element())
             })
-    }
-}
-
-/// The sign-in methods a provider offers on this screen, with guest mode last so it stands
-/// under the ways to sign in to an account. A local path is not a way to sign in.
-fn offered_methods(options: Vec<SignIn>) -> Vec<SignIn> {
-    let mut methods: Vec<SignIn> = options
-        .into_iter()
-        .filter(|method| !matches!(method, SignIn::Path(_)))
-        .collect();
-    methods.sort_by_key(|method| matches!(method, SignIn::Anonymous));
-    methods
-}
-
-/// How many buttons one sign-in method draws: the method itself, and the manual paste beside
-/// a cookie one. A provider that draws exactly one never opens the choice dialog.
-fn method_count(method: &SignIn, web_sign_in: bool) -> usize {
-    let manual = matches!(method, SignIn::Secret);
-    usize::from(!manual || web_sign_in) + usize::from(manual)
-}
-
-/// The word on a provider's row that has no account: one that offers guest mode says so too, so
-/// the way in without an account shows before the row is opened.
-pub(crate) fn sign_in_offer(options: &[SignIn]) -> SharedString {
-    match options.contains(&SignIn::Anonymous) {
-        true => t!("settings-provider-guest-sign-in"),
-        false => t!("settings-provider-sign-in"),
     }
 }

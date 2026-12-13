@@ -23,6 +23,8 @@ equalizer-filters = Filtreler
 equalizer-no-filters = Henüz filtre yok. Bir tane ekle, yukarıdan bir hazır ayar seç ya da bir profil içe aktar.
 equalizer-add-filter = Filtre ekle
 equalizer-remove-filter = Filtreyi kaldır
+equalizer-filter = Filtre { $number }
+equalizer-filter-kind = Filtre { $number } türü
 equalizer-kind-peak = Tepe
 equalizer-kind-low-shelf = Alçak raf
 equalizer-kind-high-shelf = Yüksek raf
@@ -72,6 +74,19 @@ equalizer-rule-other = Diğer tüm cihazlar
 equalizer-rule-playing = Şimdi çalıyor
 equalizer-rule-replaces = Kendi kuralının yerini alır
 equalizer-rule-choose-device = Bir cihaz seç
+equalizer-mode = Mod
+equalizer-preamp-level = Ön kazanç düzeyi
+equalizer-no-gain-spoken = Kazanç yok
+equalizer-filter-frequency = Filtre { $number } frekansı
+equalizer-filter-gain = Filtre { $number } kazancı
+equalizer-filter-width = Filtre { $number } genişliği
+equalizer-graph = Frekans tepkisi
+equalizer-graph-detail = { $count ->
+    [0] Filtre yok
+    [one] 1 filtre
+   *[other] { $count } filtre
+    }, ön kazanç { $db } dB
+equalizer-rule-device = Cihaz
 equalizer-rule-choose-sound = Bir ses seç
 equalizer-rule-add = Kural ekle
 equalizer-rule-remove = Kuralı kaldır
@@ -94,6 +109,7 @@ equalizer-status-separator = {", "}
 equalizer-status-equalized = EQ
 equalizer-status-volume = Ses düzeyi
 equalizer-status-normalized = Eşitlendi
+equalizer-status-direct = Sonora devreye girmeden Soloist tarafından çalınıyor
 equalizer-status-rate = { $from } → { $to } kHz
 equalizer-status-bits = { $from } → { $to } bit
 equalizer-status-float = Float → { $to } bit
@@ -113,19 +129,3 @@ response-graph-readout = { $frequency } · { $direction ->
         [down] -{ $gain }
        *[flat] { $gain }
     } dB
-equalizer-filter = Filtre { $number }
-equalizer-filter-kind = Filtre { $number } türü
-equalizer-mode = Mod
-equalizer-preamp-level = Ön kazanç düzeyi
-equalizer-no-gain-spoken = Kazanç yok
-equalizer-filter-frequency = Filtre { $number } frekansı
-equalizer-filter-gain = Filtre { $number } kazancı
-equalizer-filter-width = Filtre { $number } genişliği
-equalizer-graph = Frekans tepkisi
-equalizer-graph-detail = { $count ->
-    [0] Filtre yok
-    [one] 1 filtre
-   *[other] { $count } filtre
-    }, ön kazanç { $db } dB
-equalizer-rule-device = Cihaz
-equalizer-status-direct = Sonora devreye girmeden Soloist tarafından çalınıyor

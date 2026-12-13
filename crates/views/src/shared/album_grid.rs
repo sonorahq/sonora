@@ -6,8 +6,10 @@ use gpui::{
     Window, div, px,
 };
 use music::Album;
+use music::ItemId;
 use state::Playback;
 
+use crate::chrome::Chrome;
 use crate::shared::cards;
 
 pub(crate) const CARD_MIN: Pixels = px(130.);
@@ -16,9 +18,10 @@ pub(crate) const CARD_MAX: Pixels = px(190.);
 /// of cards leaves.
 const CARD_GAP: Pixels = px(16.);
 
-/// How a row of cards fills its width. Every length is a whole number of device pixels, since
-/// gpui rounds authored lengths to them before layout and a row cut finer would round past its
-/// width.
+/// How a row of cards fills its width. At rest every length is a whole number of device pixels,
+/// since gpui rounds authored lengths to them before layout and a row cut finer would round past
+/// its width. While a sidebar slides the lengths keep their fractions, which gpui leaves off the
+/// grid for as long as they move.
 #[derive(Clone, Copy)]
 pub(crate) struct CardLayout {
     pub(crate) columns: usize,
@@ -59,6 +62,24 @@ impl CardLayout {
         }
     }
 
+    /// This packing, made for `landing`, stretched across `available` while the page slides
+    /// towards `landing`. The columns stay and cards and gaps scale with the page, keeping their
+    /// fractions, which gpui glides until the slide lands on the packing itself.
+    fn stretched(self, available: Pixels, landing: Pixels) -> Self {
+        let room = available.max(CARD_MIN);
+        let card = self.card * (room / landing.max(CARD_MIN));
+        let gap = match self.columns > 1 {
+            true => (room - card * self.columns as f32) / (self.columns - 1) as f32,
+            false => Pixels::ZERO,
+        };
+        Self {
+            card,
+            gap,
+            wide: 0,
+            ..self
+        }
+    }
+
     /// The room left of the card in `column`, which is nothing for the first one.
     pub(crate) fn lead(&self, column: usize) -> Pixels {
         match column {
@@ -83,9 +104,16 @@ impl CardGrid {
         }
     }
 
-    /// How cards fill `available` on the window's device pixels.
-    pub(crate) fn layout(available: Pixels, window: &Window) -> CardLayout {
-        CardLayout::new(available, window.scale_factor())
+    /// How cards fill `available` on the window's device pixels. While a sidebar slides, the
+    /// grid packs the width it lands on and stretches that across the page, so its columns
+    /// change once as the slide starts rather than at every step the page crosses.
+    pub(crate) fn layout(available: Pixels, window: &Window, cx: &App) -> CardLayout {
+        let landing = available + Chrome::landing(window, cx);
+        let landed = CardLayout::new(landing, window.scale_factor());
+        match landing == available {
+            true => landed,
+            false => landed.stretched(available, landing),
+        }
     }
 
     pub(crate) fn children(mut self, cards: impl IntoIterator<Item = AnyElement>) -> Self {
@@ -121,8 +149,9 @@ pub(crate) struct TileLook {
 }
 
 /// An album card drawn as a view of its own through `cached`, so its hover fade, its press and
-/// its cover landing redraw it alone while the cards around it replay. It renders from the
-/// look its grid gave it and reads no other entity, `Playback` least of all.
+/// its cover landing redraw it alone while the cards around it replay, and a scroll moves the
+/// cards it drew before instead of drawing them again. It renders from the look its grid gave
+/// it and reads no other entity, `Playback` least of all.
 pub(crate) struct AlbumTile {
     /// What the card's element id starts with, the album id following it.
     prefix: &'static str,
@@ -162,7 +191,7 @@ impl Render for AlbumTile {
 /// the grid left out since the last `sweep` is dropped by the next one.
 pub(crate) struct AlbumTiles {
     prefix: &'static str,
-    tiles: HashMap<String, Kept>,
+    tiles: HashMap<ItemId, Kept>,
     /// Counts the sweeps, so a tile knows whether the grid drew it since the last one.
     turn: u64,
 }
@@ -246,7 +275,8 @@ impl AlbumTiles {
     }
 }
 
-/// One row of album tiles, each drawn through its view's cache unless it just changed.
+/// One row of album tiles, each drawn through its view's cache unless it just changed. A tile
+/// that only moved, as a scroll moves them, replays moved.
 #[derive(IntoElement)]
 pub(crate) struct AlbumGrid {
     layout: CardLayout,
@@ -284,6 +314,7 @@ impl RenderOnce for AlbumGrid {
                             .w(layout.card)
                             .h(height),
                     )
+                    .movable()
                     .into_any_element(),
             });
 
@@ -371,5 +402,22 @@ mod tests {
     fn a_single_column_has_no_gap() {
         let layout = CardLayout::new(CARD_MIN, 1.);
         assert_eq!(layout.gap, Pixels::ZERO);
+    }
+
+    #[test]
+    fn a_stretched_row_keeps_its_columns_and_spans_the_page() {
+        for (landing, scale, landed) in layouts() {
+            for available in [landing * 0.7, landing * 1.3] {
+                let stretched = landed.stretched(available, landing);
+                let columns = stretched.columns as f32;
+                let row = stretched.card * columns + stretched.gap * (columns - 1.);
+                assert_eq!(stretched.columns, landed.columns);
+                assert!(stretched.gap >= Pixels::ZERO, "{landing:?} at {scale}");
+                assert!(
+                    (row - available.max(CARD_MIN)).abs() < px(0.01) || landed.columns == 1,
+                    "{landing:?} at {scale} stretched to {available:?} spans {row:?}"
+                );
+            }
+        }
     }
 }

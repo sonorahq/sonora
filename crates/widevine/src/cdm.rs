@@ -12,6 +12,15 @@
 //! memory with it. A host that takes too long over one call is killed, so a wedged module costs
 //! one failed track rather than a hung player.
 
+/// One sample of a run handed to [`Cdm::decrypt`]: its IV, its `(clear, cipher)` subsample
+/// runs, empty when all of it is encrypted, and how many bytes of the run's buffer it covers.
+#[derive(Clone, Copy, Debug)]
+pub struct Part<'a> {
+    pub iv: &'a [u8; 16],
+    pub subs: &'a [(u32, u32)],
+    pub len: usize,
+}
+
 #[cfg(feature = "cdm")]
 mod host {
     use std::io::{self, BufReader, BufWriter, Read as _, Write as _};
@@ -23,6 +32,7 @@ mod host {
 
     use anyhow::{Context as _, Result, anyhow, bail};
 
+    use super::Part;
     use crate::wire;
 
     /// How long the host outlives its last lease. A track change or a preload lands well
@@ -167,33 +177,30 @@ mod host {
                 .context("the widevine cdm refused the license")
         }
 
-        /// Decrypts one CENC sample in place. `subs` is empty when the whole sample is
-        /// encrypted. On failure the sample is left as it was or partly overwritten, and either
-        /// way must not be served.
-        pub fn decrypt(
-            &self,
-            sample: &mut [u8],
-            key_id: &[u8],
-            iv: &[u8; 16],
-            subs: &[(u32, u32)],
-        ) -> Result<()> {
-            let len = wire::decrypt_len(key_id, subs, sample);
+        /// Decrypts a run of CENC samples under one key, in place, in one round trip to the
+        /// host. `data` holds the samples back to back, each as long as its part says. On
+        /// failure every sample is left as it was or partly overwritten, and none may be served.
+        pub fn decrypt(&self, key_id: &[u8], parts: &[Part<'_>], data: &mut [u8]) -> Result<()> {
+            if parts.iter().map(|part| part.len).sum::<usize>() != data.len() {
+                bail!("the samples do not add up to the buffer they came in");
+            }
+            let len = wire::decrypt_len(key_id, parts);
             let fitted = self
                 .link
                 .send(wire::DECRYPT, len, |to| {
-                    wire::put_decrypt(to, iv, key_id, subs, sample)
+                    wire::put_decrypt(to, key_id, parts, data)
                 })
                 .and_then(|mut pipe| {
                     self.link
-                        .receive(&mut pipe, |pipe, len| match len == sample.len() {
-                            true => pipe.from.read_exact(sample).map(|()| true),
+                        .receive(&mut pipe, |pipe, len| match len == data.len() {
+                            true => pipe.from.read_exact(data).map(|()| true),
                             false => drain(pipe, len).map(|()| false),
                         })
                 })
-                .context("cannot decrypt a sample")?;
+                .context("cannot decrypt the samples")?;
             match fitted {
                 true => Ok(()),
-                false => bail!("the widevine cdm returned a sample of the wrong length"),
+                false => bail!("the widevine cdm returned samples of the wrong length"),
             }
         }
     }
@@ -598,10 +605,9 @@ mod host {
 
         pub fn decrypt(
             &self,
-            _sample: &mut [u8],
             _key_id: &[u8],
-            _iv: &[u8; 16],
-            _subs: &[(u32, u32)],
+            _parts: &[super::Part<'_>],
+            _data: &mut [u8],
         ) -> Result<()> {
             bail!("this build carries no widevine host")
         }

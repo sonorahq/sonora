@@ -74,6 +74,9 @@ pub struct ColumnSpec<F: 'static> {
     pub field: F,
     pub key: &'static str,
     pub header: &'static str,
+    /// An icon the head draws in place of the header text, which screen readers and the sort menu
+    /// still read.
+    pub icon: Option<&'static str>,
     pub align: TextAlign,
     pub width: Width,
     pub anchored: bool,
@@ -84,8 +87,21 @@ pub struct ColumnSpec<F: 'static> {
     /// Whether the column stays out of the table until the listener turns it on.
     pub optional: bool,
     /// Whether the column draws under the highest ranked filling column while the listener keeps it
-    /// off, or once the table runs short of room for it and the filling columns beside it.
+    /// off, or once the table runs short of room for it and the filling columns beside it. Rows
+    /// with no room for a second line keep it as an ordinary column, shown until the listener hides
+    /// it.
     pub folds: bool,
+    /// Whether the column keeps its width when the table widens or narrows, as the length does.
+    /// A drag on its own edge still resizes it.
+    pub rigid: bool,
+}
+
+impl<F: 'static> ColumnSpec<F> {
+    /// Whether the column stays out until the listener turns it on, given whether the rows
+    /// `stacks` a second line. A folding column is optional only while it has that line to go to.
+    pub fn off_by_default(&self, stacks: bool) -> bool {
+        self.optional && (stacks || !self.folds)
+    }
 }
 
 impl<F: Copy + 'static> ColumnSpec<F> {
@@ -98,6 +114,7 @@ impl<F: Copy + 'static> ColumnSpec<F> {
             field,
             key: "",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fill(1.),
             anchored: false,
@@ -106,6 +123,7 @@ impl<F: Copy + 'static> ColumnSpec<F> {
             rank: rank::ESSENTIAL,
             optional: false,
             folds: false,
+            rigid: false,
         }
     }
 
@@ -116,7 +134,6 @@ impl<F: Copy + 'static> ColumnSpec<F> {
             align: TextAlign::Center,
             width: Width::Fixed(width),
             anchored: true,
-            sortable: false,
             ..Self::filling(field)
         }
     }
@@ -143,7 +160,7 @@ impl<F: 'static> ColumnSpec<F> {
     fn natural(&self, metrics: Metrics) -> Pixels {
         match self.width {
             Width::Fixed(width) => width,
-            Width::Thumb => metrics.thumb + metrics.pad * 2.,
+            Width::Thumb => metrics.table_thumb + metrics.pad * 2.,
             Width::Fill(_) => Pixels::ZERO,
         }
     }
@@ -191,11 +208,12 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Whether the listener's choices keep `spec` out of the table. An optional column is out
-    /// until `shown` names it, and any other is in until `hidden` does.
-    pub fn hides<F>(&self, spec: &ColumnSpec<F>) -> bool {
+    /// Whether the listener's choices keep `spec` out of the table, given whether the rows
+    /// `stacks` a second line. An optional column is out until `shown` names it, and any other is
+    /// in until `hidden` does.
+    pub fn hides<F>(&self, spec: &ColumnSpec<F>, stacks: bool) -> bool {
         let named = |keys: &[String]| keys.iter().any(|key| key == spec.key);
-        match spec.optional {
+        match spec.off_by_default(stacks) {
             true => !named(&self.shown),
             false => named(&self.hidden),
         }
@@ -216,8 +234,9 @@ impl Layout {
             .map(px)
     }
 
-    pub fn toggle<F>(&mut self, spec: &ColumnSpec<F>) {
-        let keys = match spec.optional {
+    /// Shows a hidden column or hides a shown one, under the same `stacks` that `hides` reads.
+    pub fn toggle<F>(&mut self, spec: &ColumnSpec<F>, stacks: bool) {
+        let keys = match spec.off_by_default(stacks) {
             true => &mut self.shown,
             false => &mut self.hidden,
         };
@@ -250,6 +269,11 @@ impl<F: 'static> Track<F> {
         !self.spec.anchored && !matches!(self.spec.width, Width::Thumb)
     }
 
+    /// Whether the column takes a share when the table widens or narrows.
+    fn flexes(&self) -> bool {
+        self.elastic() && !self.spec.rigid
+    }
+
     fn slack(&self) -> Pixels {
         match self.elastic() {
             true => (self.width - self.floor).max(Pixels::ZERO),
@@ -270,7 +294,9 @@ pub fn resolve<F: 'static>(
     let head = |ix: usize| heads.get(ix).copied().unwrap_or_default();
     let mut visible = ordered(specs, layout)
         .into_iter()
-        .filter(|(ix, spec)| !layout.hides(spec) && !blank.get(*ix).copied().unwrap_or(false))
+        .filter(|(ix, spec)| {
+            !layout.hides(spec, metrics.stacks) && !blank.get(*ix).copied().unwrap_or(false)
+        })
         .collect::<Vec<_>>();
     if visible.is_empty() {
         visible.extend(specs.iter().enumerate().take(1));
@@ -279,7 +305,10 @@ pub fn resolve<F: 'static>(
         .iter()
         .enumerate()
         .find(|(ix, spec)| {
-            spec.folds && layout.hides(spec) && !blank.get(*ix).copied().unwrap_or(false)
+            spec.folds
+                && metrics.stacks
+                && layout.hides(spec, metrics.stacks)
+                && !blank.get(*ix).copied().unwrap_or(false)
         })
         .map(|(_, spec)| spec);
     let folded = crowd(&mut visible, available, metrics, &head, turned_off);
@@ -315,7 +344,8 @@ fn ordered<F: 'static>(specs: &'static [ColumnSpec<F>], layout: &Layout) -> Vec<
 /// Drops the lowest ranked columns until the rest fit, starting from the column already `folded`
 /// out, if any. When the next one to go is a filling column, a folding column still in the table
 /// leaves first and is returned, so its value can move under the title. Once something folded,
-/// the other filling columns also leave until the title has twice its usual room.
+/// the other filling columns also leave until the title has twice its usual room. Rows with no
+/// room for a second line fold nothing.
 fn crowd<F: 'static>(
     visible: &mut Vec<Seat<F>>,
     available: Pixels,
@@ -365,7 +395,10 @@ fn crowd<F: 'static>(
         let Some(evicted) = evicted else {
             break;
         };
-        let folding = visible.iter().position(|(_, spec)| spec.folds);
+        let folding = visible
+            .iter()
+            .position(|(_, spec)| spec.folds)
+            .filter(|_| metrics.stacks);
         let evicted = match (folding, visible[evicted].1.width.fills()) {
             (Some(at), true) => {
                 folded = Some(visible[at].1);
@@ -399,7 +432,7 @@ fn seed<F: 'static>(
     layout: &Layout,
     head: &impl Fn(usize) -> Pixels,
 ) -> Vec<Track<F>> {
-    let rigid = visible
+    let settled = visible
         .iter()
         .filter(|(_, spec)| !spec.width.fills() || layout.width(spec.key).is_some())
         .map(|(_, spec)| match layout.width(spec.key) {
@@ -413,7 +446,7 @@ fn seed<F: 'static>(
         .filter(|(_, spec)| spec.width.fills() && layout.width(spec.key).is_none())
         .map(|(_, spec)| spec.width.share())
         .sum();
-    let spare = (available - rigid).max(Pixels::ZERO);
+    let spare = (available - settled).max(Pixels::ZERO);
     let loose = visible
         .iter()
         .filter(|(_, spec)| spec.width.fills() && layout.width(spec.key).is_none())
@@ -461,7 +494,7 @@ fn fit<F: 'static>(tracks: &mut [Track<F>], available: Pixels) {
 
 fn shrink<F: 'static>(tracks: &mut [Track<F>], excess: Pixels) {
     let mut excess = excess;
-    for stage in [Stage::Fluid, Stage::Any] {
+    for stage in [Stage::Flexible, Stage::Any] {
         if excess <= Pixels::ZERO {
             return;
         }
@@ -503,14 +536,14 @@ fn grow<F: 'static>(tracks: &mut [Track<F>], leftover: Pixels) {
         return;
     }
 
-    let fluid = tracks
+    let flexible = tracks
         .iter()
-        .filter(|track| track.spec.width.fills())
+        .filter(|track| track.flexes())
         .map(|track| track.width)
         .fold(Pixels::ZERO, |total, width| total + width);
-    if fluid > Pixels::ZERO {
-        for track in tracks.iter_mut().filter(|track| track.spec.width.fills()) {
-            let share = track.width / fluid;
+    if flexible > Pixels::ZERO {
+        for track in tracks.iter_mut().filter(|track| track.flexes()) {
+            let share = track.width / flexible;
             track.width += leftover * share;
         }
         return;
@@ -531,9 +564,11 @@ fn spread_leftover<F: 'static>(tracks: &mut [Track<F>], available: Pixels) {
         return;
     }
 
+    let takes = |track: &Track<F>| track.elastic() && track.width + residual >= track.floor;
     let last = tracks
         .iter()
-        .rposition(|track| track.elastic() && track.width + residual >= track.floor);
+        .rposition(|track| takes(track) && track.flexes())
+        .or_else(|| tracks.iter().rposition(takes));
     if let Some(last) = last {
         tracks[last].width += residual;
     }
@@ -541,19 +576,21 @@ fn spread_leftover<F: 'static>(tracks: &mut [Track<F>], available: Pixels) {
 
 #[derive(Clone, Copy)]
 enum Stage {
-    Fluid,
+    Flexible,
     Any,
 }
 
 impl Stage {
     fn takes<F: 'static>(self, track: &Track<F>) -> bool {
         match self {
-            Self::Fluid => track.elastic() && track.spec.width.fills(),
+            Self::Flexible => track.flexes(),
             Self::Any => track.elastic(),
         }
     }
 }
 
+/// Moves the edge after the column at `at` by `delta` and returns the widths to save. Only the two
+/// columns beside the edge change, so a drag never resizes a column further along.
 pub fn stretch<F: 'static>(
     columns: &[Resolved<F>],
     at: usize,
@@ -564,6 +601,7 @@ pub fn stretch<F: 'static>(
     let right: Vec<usize> = (at + 1..columns.len())
         .filter(|ix| !columns[*ix].spec.anchored)
         .filter(|ix| !matches!(columns[*ix].spec.width, Width::Thumb))
+        .take(1)
         .collect();
     if right.is_empty() || at >= columns.len() || columns[at].spec.anchored {
         return None;
@@ -679,6 +717,7 @@ mod tests {
             field: Field::Index,
             key: "index",
             header: "",
+            icon: None,
             align: TextAlign::Center,
             width: Width::Fixed(px(44.)),
             anchored: true,
@@ -687,11 +726,13 @@ mod tests {
             rank: rank::ESSENTIAL,
             optional: false,
             folds: false,
+            rigid: false,
         },
         ColumnSpec {
             field: Field::Cover,
             key: "cover",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Thumb,
             anchored: true,
@@ -700,11 +741,13 @@ mod tests {
             rank: rank::ESSENTIAL,
             optional: false,
             folds: false,
+            rigid: false,
         },
         ColumnSpec {
             field: Field::Title,
             key: "title",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fill(0.5),
             anchored: false,
@@ -713,11 +756,13 @@ mod tests {
             rank: rank::ESSENTIAL,
             optional: false,
             folds: false,
+            rigid: false,
         },
         ColumnSpec {
             field: Field::Artist,
             key: "artist",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fill(0.5),
             anchored: false,
@@ -726,11 +771,13 @@ mod tests {
             rank: rank::SPARE,
             optional: false,
             folds: false,
+            rigid: false,
         },
         ColumnSpec {
             field: Field::Genre,
             key: "genre",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fixed(px(132.)),
             anchored: false,
@@ -739,11 +786,13 @@ mod tests {
             rank: rank::SPARE,
             optional: true,
             folds: false,
+            rigid: false,
         },
         ColumnSpec {
             field: Field::Added,
             key: "added",
             header: "",
+            icon: None,
             align: TextAlign::Left,
             width: Width::Fixed(px(112.)),
             anchored: false,
@@ -752,11 +801,13 @@ mod tests {
             rank: rank::NICE,
             optional: false,
             folds: false,
+            rigid: false,
         },
         ColumnSpec {
             field: Field::Length,
             key: "length",
             header: "",
+            icon: None,
             align: TextAlign::Right,
             width: Width::Fixed(px(72.)),
             anchored: false,
@@ -765,6 +816,7 @@ mod tests {
             rank: rank::USEFUL,
             optional: false,
             folds: false,
+            rigid: false,
         },
     ];
 
@@ -905,28 +957,28 @@ mod tests {
     fn toggling_an_optional_column_shows_then_hides_it() {
         let mut layout = Layout::default();
 
-        layout.toggle(spec("genre"));
+        layout.toggle(spec("genre"), true);
         assert_eq!(layout.shown, ["genre"]);
         assert!(layout.hidden.is_empty());
-        assert!(!layout.hides(spec("genre")));
+        assert!(!layout.hides(spec("genre"), true));
 
-        layout.toggle(spec("genre"));
+        layout.toggle(spec("genre"), true);
         assert!(layout.shown.is_empty());
-        assert!(layout.hides(spec("genre")));
+        assert!(layout.hides(spec("genre"), true));
     }
 
     #[test]
     fn toggling_a_regular_column_hides_then_shows_it() {
         let mut layout = Layout::default();
 
-        layout.toggle(spec("artist"));
+        layout.toggle(spec("artist"), true);
         assert_eq!(layout.hidden, ["artist"]);
         assert!(layout.shown.is_empty());
-        assert!(layout.hides(spec("artist")));
+        assert!(layout.hides(spec("artist"), true));
 
-        layout.toggle(spec("artist"));
+        layout.toggle(spec("artist"), true);
         assert!(layout.hidden.is_empty());
-        assert!(!layout.hides(spec("artist")));
+        assert!(!layout.hides(spec("artist"), true));
     }
 
     #[test]

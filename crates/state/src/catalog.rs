@@ -1,23 +1,46 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
+use futures::StreamExt as _;
 use moka::{future::Cache, sync::Cache as SyncCache};
+use music::Features;
+use music::features::SongPages;
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, GenreDetail,
-    MusicApi, PlaylistDetail, PlaylistPreview, Track,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
+    GenreDetail, ItemId, MediaKind, MusicApi, Playlist, PlaylistDetail, PlaylistPreview, Track,
 };
 use tokio::sync::mpsc;
+
+use crate::playlist_pages::{self, PlaylistPages, Stamp};
 
 const ARTISTS: usize = 32;
 const ARTIST_PROFILES: usize = 64;
 const ALBUMS: usize = 48;
 const ALBUM_CATALOGUES: usize = 48;
 const SONGS: usize = 64;
+/// The most portraits a song page asks for beyond the lead artist's.
+const PORTRAITS: usize = 16;
+/// How long a song page waits for the provider's full credits before it shows the track's own.
+const CREDITS_DEADLINE: Duration = Duration::from_secs(10);
+/// How many playlists [`CatalogSource::warm_playlists`] reads at once. The library's own reads of
+/// playlist contents run beside it, and Apple's library answers worse the more it is asked at once.
+const WARM_AT_ONCE: usize = 2;
+/// How many playlists read ahead of a press are held for the page that opens next.
+const AHEAD: u64 = 8;
+/// How long a playlist read ahead of a press stands in for the read its page makes on opening.
+const AHEAD_FRESH: Duration = Duration::from_secs(60);
 
 #[async_trait]
 trait CatalogBackend: Send + Sync {
+    /// Whether a page of `kind` may be read before anyone asks for it, see
+    /// [`MusicApi::reads_ahead`].
+    fn reads_ahead(&self, _kind: MediaKind) -> bool {
+        true
+    }
+
     async fn artist(&self, id: &str) -> Result<Artist>;
 
     async fn artist_catalogue(&self, _id: &str, _known: &[Track]) -> Result<ArtistCatalogue> {
@@ -36,6 +59,14 @@ trait CatalogBackend: Send + Sync {
     async fn artist_profile(&self, id: &str) -> Result<ArtistProfile>;
     async fn artist_images(&self, ids: Vec<String>) -> Result<HashMap<String, String>>;
     async fn track(&self, id: &str) -> Result<Track>;
+    /// The track `id` as the song page shows it, which is the plain track unless the provider
+    /// learns more on a song's own page.
+    async fn song_track(&self, id: &str) -> Result<Track> {
+        self.track(id).await
+    }
+    async fn credits(&self, _id: &str) -> Result<Vec<Credit>> {
+        Ok(Vec::new())
+    }
     async fn album(&self, id: &str) -> Result<AlbumDetail>;
     async fn song_album(&self, _id: &str) -> Result<Option<Album>> {
         Ok(None)
@@ -68,10 +99,17 @@ trait CatalogBackend: Send + Sync {
     ) -> Result<GenreDetail>;
 }
 
-struct ApiBackend(Arc<dyn MusicApi>);
+/// The signed-in provider, with what it reads for a song's page where it reads more there. An
+/// album or playlist it hands over is kept in the cache and copied into every queue it plays
+/// from, so its tracks share their repeated text on the way in.
+struct ApiBackend(Arc<dyn MusicApi>, Option<Arc<dyn SongPages>>);
 
 #[async_trait]
 impl CatalogBackend for ApiBackend {
+    fn reads_ahead(&self, kind: MediaKind) -> bool {
+        self.0.reads_ahead(kind)
+    }
+
     async fn artist(&self, id: &str) -> Result<Artist> {
         self.0.artist(id).await
     }
@@ -97,8 +135,19 @@ impl CatalogBackend for ApiBackend {
     async fn track(&self, id: &str) -> Result<Track> {
         self.0.track(id).await
     }
+    async fn song_track(&self, id: &str) -> Result<Track> {
+        match &self.1 {
+            Some(pages) => pages.song_track(id).await,
+            None => self.0.track(id).await,
+        }
+    }
+    async fn credits(&self, id: &str) -> Result<Vec<Credit>> {
+        self.0.credits(id).await
+    }
     async fn album(&self, id: &str) -> Result<AlbumDetail> {
-        self.0.album(id).await
+        let mut album = self.0.album(id).await?;
+        music::share_text(&mut album.tracks);
+        Ok(album)
     }
     async fn song_album(&self, id: &str) -> Result<Option<Album>> {
         self.0.song_album(id).await
@@ -111,14 +160,18 @@ impl CatalogBackend for ApiBackend {
         self.0.album_catalogue(album_id, artist_id).await
     }
     async fn playlist(&self, id: &str) -> Result<PlaylistDetail> {
-        self.0.playlist(id).await
+        let mut playlist = self.0.playlist(id).await?;
+        music::share_text(&mut playlist.tracks);
+        Ok(playlist)
     }
     async fn playlist_with_preview(
         &self,
         id: &str,
         preview: mpsc::Sender<PlaylistPreview>,
     ) -> Result<PlaylistDetail> {
-        self.0.playlist_with_preview(id, preview).await
+        let mut playlist = self.0.playlist_with_preview(id, preview).await?;
+        music::share_text(&mut playlist.tracks);
+        Ok(playlist)
     }
     async fn playlist_continuation(
         &self,
@@ -180,6 +233,8 @@ impl<T: Send + Sync + 'static> CatalogCache<T> {
 
 pub(crate) struct SongPage {
     pub(crate) track: Track,
+    /// Everyone the provider credits on the track, as [`MusicApi::credits`] answered.
+    pub(crate) credits: Vec<Credit>,
     pub(crate) album: Option<Arc<AlbumDetail>>,
     pub(crate) artist: Option<Arc<ArtistProfile>>,
     pub(crate) portraits: HashMap<String, String>,
@@ -194,11 +249,51 @@ pub(crate) struct CatalogSource {
     albums: CatalogCache<AlbumDetail>,
     album_catalogues: CatalogCache<AlbumCatalogue>,
     songs: CatalogCache<SongPage>,
+    /// Where every whole playlist read is kept, for a provider whose playlists are worth it.
+    pages: Option<PlaylistPages>,
+    /// Whole playlists read while the pointer rested on a link to them, each handed to the one
+    /// page that opens next in place of the read it would make.
+    ahead: Cache<String, Arc<PlaylistDetail>>,
+    /// The playlists whose read ahead is still on its way, so an opening page waits for it
+    /// rather than reading the same playlist beside it.
+    pending: Arc<Mutex<HashSet<String>>>,
+}
+
+/// Marks a playlist read ahead as on its way for as long as it lives, so a read that is aborted
+/// or fails takes the mark with it.
+struct Pending {
+    set: Arc<Mutex<HashSet<String>>>,
+    key: String,
+}
+
+impl Pending {
+    fn new(set: &Arc<Mutex<HashSet<String>>>, key: &str) -> Self {
+        if let Ok(mut pending) = set.lock() {
+            pending.insert(key.to_owned());
+        }
+        Self {
+            set: set.clone(),
+            key: key.to_owned(),
+        }
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.set.lock() {
+            pending.remove(&self.key);
+        }
+    }
 }
 
 impl CatalogSource {
-    pub(crate) fn new(client: Arc<dyn MusicApi>) -> Self {
-        Self::from_backend(Arc::new(ApiBackend(client)))
+    /// The catalog of `client`, which reads song pages through the [`SongPages`] of `features`
+    /// where it offers them.
+    pub(crate) fn new(client: Arc<dyn MusicApi>, features: &Features) -> Self {
+        Self::from_backend(Arc::new(ApiBackend(
+            client,
+            features.get::<dyn SongPages>(),
+        )))
     }
 
     fn from_backend(backend: Arc<dyn CatalogBackend>) -> Self {
@@ -210,12 +305,30 @@ impl CatalogSource {
             albums: CatalogCache::new(ALBUMS),
             album_catalogues: CatalogCache::new(ALBUM_CATALOGUES),
             songs: CatalogCache::new(SONGS),
+            pages: None,
+            ahead: Cache::builder()
+                .max_capacity(AHEAD)
+                .time_to_live(AHEAD_FRESH)
+                .build(),
+            pending: Arc::default(),
         }
+    }
+
+    /// Keeps every whole playlist this catalog reads under the provider's `slug`, so its page
+    /// opens with its rows at once the next time.
+    pub(crate) fn keeping_playlists(mut self, slug: &'static str) -> Self {
+        self.pages = Some(PlaylistPages::new(storage::Cache::standard(), slug));
+        self
     }
 
     #[cfg(test)]
     fn test(backend: Arc<dyn CatalogBackend>) -> Self {
         Self::from_backend(backend)
+    }
+
+    /// Whether a page of `kind` is cheap enough on this provider to read ahead of a press.
+    pub(crate) fn reads_ahead(&self, kind: MediaKind) -> bool {
+        self.backend.reads_ahead(kind)
     }
 
     pub(crate) fn peek_artist(&self, id: &str) -> Option<Arc<Artist>> {
@@ -261,10 +374,18 @@ impl CatalogSource {
     }
 
     pub(crate) fn peek_album(&self, id: &str) -> Option<Arc<AlbumDetail>> {
-        self.albums.peek(id)
+        self.albums
+            .peek(id)
+            .filter(|album| !album_release_ended(album.release_at))
     }
 
+    /// Loads the album again when the cache still holds its prerelease track list.
     pub(crate) async fn album(&self, id: &str) -> Result<Arc<AlbumDetail>> {
+        let album = self.albums.load(id, self.backend.album(id)).await?;
+        if !album_release_ended(album.release_at) {
+            return Ok(album);
+        }
+        self.invalidate_album(id).await;
         self.albums.load(id, self.backend.album(id)).await
     }
 
@@ -277,6 +398,7 @@ impl CatalogSource {
             Some(album) => Ok(Arc::new(AlbumDetail {
                 album,
                 tracks: Vec::new(),
+                release_at: None,
             })),
             None => self.album(id).await,
         }
@@ -334,6 +456,152 @@ impl CatalogSource {
         self.backend.playlist_continuation(continuation).await
     }
 
+    /// The page `id` was kept as after its last whole read, or `None` when none is kept.
+    pub(crate) async fn kept_playlist(&self, id: &ItemId) -> Option<PlaylistDetail> {
+        let (pages, id) = (self.pages.clone()?, id.clone());
+        tokio::task::spawn_blocking(move || pages.read(&id))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Keeps rows a page made whole itself, by listing the playlist to the end or editing it.
+    pub(crate) async fn keep_playlist(&self, playlist: Playlist, tracks: Vec<Track>) {
+        let stamp = Stamp::of(&playlist);
+        self.keep(stamp, playlist, tracks, playlist_pages::now())
+            .await;
+    }
+
+    /// Every row of a playlist, its continuations followed to the end, kept for the next time
+    /// it opens.
+    pub(crate) async fn whole_playlist(&self, id: &ItemId) -> Result<PlaylistDetail> {
+        self.read_whole(id, None).await
+    }
+
+    /// Reads a whole playlist before its page opens and holds it for [`AHEAD_FRESH`], so
+    /// [`Self::renew_playlist`] takes it instead of reading again. It is kept on disk as well, so
+    /// the page shows its rows at once.
+    pub(crate) async fn read_playlist_ahead(&self, id: &ItemId) -> Result<()> {
+        let _pending = Pending::new(&self.pending, id.as_str());
+        self.ahead
+            .try_get_with(id.as_str().to_owned(), async {
+                self.read_whole(id, None).await.map(Arc::new)
+            })
+            .await
+            .map_err(|error| anyhow!("{error:#}"))?;
+        Ok(())
+    }
+
+    /// The whole playlist an opening page reads behind its kept rows. A read made ahead of the
+    /// press, or one still on its way, is taken and let go, so the next opening reads afresh.
+    pub(crate) async fn renew_playlist(&self, id: &ItemId) -> Result<PlaylistDetail> {
+        let key = id.as_str().to_owned();
+        let read = self
+            .ahead
+            .try_get_with(key.clone(), async {
+                self.read_whole(id, None).await.map(Arc::new)
+            })
+            .await
+            .map_err(|error| anyhow!("{error:#}"));
+        self.ahead.invalidate(&key).await;
+        read.map(Arc::unwrap_or_clone)
+    }
+
+    /// Whether a read ahead of `id` is held or still on its way, which an opening page with no
+    /// kept rows waits for rather than reading the playlist a second time.
+    pub(crate) fn reading_ahead(&self, id: &ItemId) -> bool {
+        self.ahead.contains_key(id.as_str())
+            || self
+                .pending
+                .lock()
+                .is_ok_and(|pending| pending.contains(id.as_str()))
+    }
+
+    /// Drops a playlist read ahead of a press, once the listener changed the playlist since.
+    pub(crate) async fn forget_ahead(&self, id: &ItemId) {
+        self.ahead.invalidate(id.as_str()).await;
+    }
+
+    /// Whether the page kept for `row` still matches it, so opening it shows every row at once
+    /// and reading it ahead would only move the read its page makes anyway.
+    pub(crate) async fn kept_matches(&self, row: &Playlist) -> bool {
+        let Some(pages) = self.pages.clone() else {
+            return false;
+        };
+        let (id, stamp) = (row.id.clone(), Stamp::of(row));
+        tokio::task::spawn_blocking(move || pages.stamps(std::slice::from_ref(&id)))
+            .await
+            .ok()
+            .and_then(|stamps| stamps.into_iter().next().flatten())
+            == Some(stamp)
+    }
+
+    /// Reads each of `rows` whose kept page no longer matches it, [`WARM_AT_ONCE`] at a time, so
+    /// any of them opens with its rows at once. A playlist that fails is left for its page.
+    pub(crate) async fn warm_playlists(&self, rows: Vec<Playlist>) {
+        let Some(pages) = self.pages.clone() else {
+            return;
+        };
+        let ids: Vec<ItemId> = rows.iter().map(|row| row.id.clone()).collect();
+        let count = ids.len();
+        let kept = tokio::task::spawn_blocking(move || pages.stamps(&ids))
+            .await
+            .unwrap_or_else(|_| vec![None; count]);
+        let due = rows
+            .into_iter()
+            .zip(kept)
+            .filter(|(row, kept)| *kept != Some(Stamp::of(row)));
+        futures::stream::iter(due)
+            .for_each_concurrent(WARM_AT_ONCE, |(row, _)| async move {
+                if let Err(error) = self.read_whole(&row.id, Some(Stamp::of(&row))).await {
+                    log::debug!("catalog: cannot read {} ahead of time: {error:#}", row.id);
+                }
+            })
+            .await;
+    }
+
+    /// Reads a whole playlist and keeps it under `stamp`, or under its own when the read was
+    /// not asked for by a library row. No rows of a playlist that says it has some is an error,
+    /// since Apple sometimes answers a full playlist as an empty one.
+    async fn read_whole(&self, id: &ItemId, stamp: Option<Stamp>) -> Result<PlaylistDetail> {
+        let started = playlist_pages::now();
+        let mut detail = self.backend.playlist(id.as_str()).await?;
+        let mut next = detail.continuation.take();
+        while let Some(link) = next {
+            let (tracks, after) = self.backend.playlist_continuation(&link).await?;
+            detail.tracks.extend(tracks);
+            next = after;
+        }
+        anyhow::ensure!(
+            !detail.tracks.is_empty() || detail.playlist.track_count == 0,
+            "the provider listed no rows of a playlist that has some"
+        );
+        music::share_text(&mut detail.tracks);
+        let stamp = stamp.unwrap_or_else(|| Stamp::of(&detail.playlist));
+        self.keep(
+            stamp,
+            detail.playlist.clone(),
+            detail.tracks.clone(),
+            started,
+        )
+        .await;
+        Ok(detail)
+    }
+
+    /// Keeps a page in the store. A page with no rows of a playlist that says it has some is
+    /// left out, since Apple sometimes answers a full playlist as an empty one.
+    async fn keep(&self, stamp: Stamp, playlist: Playlist, tracks: Vec<Track>, at: i64) {
+        let Some(pages) = self.pages.clone() else {
+            return;
+        };
+        if tracks.is_empty() && playlist.track_count > 0 {
+            return;
+        }
+        tokio::task::spawn_blocking(move || pages.keep(stamp, &playlist, &tracks, at))
+            .await
+            .ok();
+    }
+
     pub(crate) async fn genre_with_preview(
         &self,
         id: &str,
@@ -351,14 +619,14 @@ impl CatalogSource {
     /// read asks the provider for all three.
     pub(crate) async fn invalidate_song(&self, id: &str) {
         if let Some(page) = self.songs.peek(id) {
-            if let Some(album) = page.track.album_id.as_deref() {
+            if let Some(album) = page.track.album_id.as_ref().map(ItemId::as_str) {
                 self.albums.invalidate(album).await;
             }
             if let Some(artist) = page
                 .track
                 .artist_refs
                 .first()
-                .and_then(|first| first.id.as_deref())
+                .and_then(|first| first.id.as_ref().map(ItemId::as_str))
             {
                 self.artist_profiles.invalidate(artist).await;
             }
@@ -369,38 +637,49 @@ impl CatalogSource {
     pub(crate) async fn song(&self, id: &str) -> Result<Arc<SongPage>> {
         self.songs
             .load(id, async {
-                let mut track = self.backend.track(id).await?;
+                // The credits are extra, so a provider that never answers for them only costs
+                // the page its credits, and the page then credits the track's artists alone.
+                let credits = async {
+                    tokio::time::timeout(CREDITS_DEADLINE, self.backend.credits(id))
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow!("timed out")))
+                        .unwrap_or_else(|error| {
+                            log::warn!("catalog: cannot load the credits of {id}: {error:#}");
+                            Vec::new()
+                        })
+                };
+                let (mut track, credits) =
+                    tokio::try_join!(self.backend.song_track(id), async { Ok(credits.await) })?;
                 let album_id = track.album_id.clone();
                 let artist_id = track
                     .artist_refs
                     .first()
                     .and_then(|artist| artist.id.clone());
-                let mut credit_ids = track
-                    .credits
+                // The track's artists first, then the performers, so a sheet of dozens of
+                // engineers never asks the provider for dozens of portraits.
+                let mut seen = HashSet::new();
+                let mut credited = credits.iter().collect::<Vec<_>>();
+                credited.sort_by_key(|credit| credit.section());
+                let credit_ids = track
+                    .artist_refs
                     .iter()
-                    .filter_map(|credit| credit.id.clone())
-                    .chain(
-                        track
-                            .artist_refs
-                            .iter()
-                            .filter_map(|artist| artist.id.clone()),
-                    )
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                if let Some(artist_id) = artist_id.as_deref() {
-                    credit_ids.retain(|id| id != artist_id);
-                }
+                    .filter_map(|artist| artist.id.clone())
+                    .chain(credited.into_iter().filter_map(|credit| credit.id.clone()))
+                    .filter(|id| artist_id.as_ref() != Some(id))
+                    .filter(|id| seen.insert(id.clone()))
+                    .take(PORTRAITS)
+                    .map(|id| ItemId::to_string(&id))
+                    .collect::<Vec<String>>();
                 let primary_artist = artist_id.clone();
                 let album = async {
                     match album_id {
-                        Some(album_id) => self.song_album(&album_id).await.ok(),
+                        Some(album_id) => self.song_album(album_id.as_str()).await.ok(),
                         None => None,
                     }
                 };
                 let artist = async {
                     match artist_id {
-                        Some(artist_id) => self.artist_profile(&artist_id).await.ok(),
+                        Some(artist_id) => self.artist_profile(artist_id.as_str()).await.ok(),
                         None => None,
                     }
                 };
@@ -421,39 +700,54 @@ impl CatalogSource {
                         .as_ref()
                         .and_then(|artist| artist.cover_large.clone()),
                 ) {
-                    portraits.insert(id, cover);
+                    portraits.insert(id.to_string(), cover);
                 }
-                let album_track = album.as_ref().and_then(|album| {
+                let found = album.as_ref().and_then(|album| {
                     album
                         .tracks
                         .iter()
-                        .find(|album_track| album_track.id == track.id)
+                        .enumerate()
+                        .find(|(_, album_track)| album_track.id == track.id)
                 });
+                let album_track = found.map(|(_, album_track)| album_track);
+                // a track that came without its number takes the album's, else its place there
+                if track.track_number == 0
+                    && let Some((place, album_track)) = found
+                {
+                    track.track_number = match album_track.track_number {
+                        0 => place as u32 + 1,
+                        number => number,
+                    };
+                    track.disc_number = track.disc_number.max(album_track.disc_number);
+                }
                 let playcount = album_track
-                    .and_then(|track| track.playcount)
-                    .or(track.playcount);
+                    .and_then(|track| track.meta.playcount)
+                    .or(track.meta.playcount);
                 if let Some(album_track) = album_track {
                     if track.genres.is_empty() {
                         track.genres.clone_from(&album_track.genres);
                     }
-                    if track.tags.is_empty() {
-                        track.tags.clone_from(&album_track.tags);
-                    }
-                    if track.moods.is_empty() {
-                        track.moods.clone_from(&album_track.moods);
-                    }
+                    track.meta.edit(|meta| {
+                        if meta.tags.is_empty() {
+                            meta.tags.clone_from(&album_track.meta.tags);
+                        }
+                        if meta.moods.is_empty() {
+                            meta.moods.clone_from(&album_track.meta.moods);
+                        }
+                        meta.bpm = meta.bpm.or(album_track.meta.bpm);
+                    });
                     if track.album_artist.is_empty() {
                         track.album_artist.clone_from(&album_track.album_artist);
                     }
-                    track.bpm = track.bpm.or(album_track.bpm);
                 }
                 if track.album_artist.is_empty()
                     && let Some(album) = &album
                 {
-                    track.album_artist.clone_from(&album.album.artists);
+                    track.album_artist = album.album.artists.as_str().into();
                 }
                 Ok(SongPage {
                     track,
+                    credits,
                     album,
                     artist,
                     portraits,
@@ -462,6 +756,17 @@ impl CatalogSource {
             })
             .await
     }
+}
+
+/// A prerelease snapshot becomes stale at the provider's announced instant.
+pub(crate) fn album_release_ended(release_at: Option<i64>) -> bool {
+    release_at.is_some_and(|release_at| {
+        u64::try_from(release_at).is_ok_and(|deadline| {
+            UNIX_EPOCH
+                .elapsed()
+                .is_ok_and(|now| now.as_secs() >= deadline)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -475,8 +780,8 @@ mod tests {
     use anyhow::anyhow;
     use async_trait::async_trait;
     use music::{
-        Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, GenreDetail, Playlist,
-        PlaylistDetail, Track,
+        Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, GenreDetail, ItemId, Playlist,
+        PlaylistDetail, Track, TrackId,
     };
 
     use super::{CatalogBackend, CatalogCache, CatalogSource};
@@ -523,17 +828,17 @@ mod tests {
 
         fn track_value(&self, id: &str) -> Track {
             Track {
-                id: Some(id.to_owned()),
+                id: Some(TrackId::from(id)),
                 name: format!("{}:{id}", self.label),
                 playable: true,
-                artists: "Artist".to_owned(),
-                artist_refs: vec![ArtistRef {
+                artists: "Artist".into(),
+                artist_refs: Arc::from([ArtistRef {
                     name: "Artist".to_owned(),
-                    id: Some("artist".to_owned()),
+                    id: Some(ItemId::provider("artist")),
                     channel: false,
-                }],
-                album: "Album".to_owned(),
-                album_id: Some("album".to_owned()),
+                }]),
+                album: "Album".into(),
+                album_id: Some(ItemId::provider("album")),
                 track_number: 1,
                 disc_number: 1,
                 ..Default::default()
@@ -543,18 +848,19 @@ mod tests {
         fn album_value(&self, id: &str) -> AlbumDetail {
             AlbumDetail {
                 album: Album {
-                    id: id.to_owned(),
+                    id: ItemId::provider(id),
                     name: format!("{}:{id}", self.label),
                     ..Default::default()
                 },
                 tracks: Vec::new(),
+                release_at: None,
             }
         }
 
         fn playlist_value(&self, id: &str) -> PlaylistDetail {
             PlaylistDetail {
                 playlist: Playlist {
-                    id: id.to_owned(),
+                    id: ItemId::provider(id),
                     name: format!("{}:{id}", self.label),
                     ..Default::default()
                 },
@@ -626,6 +932,7 @@ mod tests {
             self.count("genre", id);
             Ok(GenreDetail {
                 name: format!("{}:{id}", self.label),
+                featured: Vec::new(),
                 sections: Vec::new(),
             })
         }
@@ -662,6 +969,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_playlist_read_ahead_stands_in_for_one_opening() {
+        let api = Arc::new(FakeBackend::new("remote"));
+        let catalog = CatalogSource::test(api.clone());
+        let id = ItemId::provider("list");
+        catalog.read_playlist_ahead(&id).await.unwrap();
+        assert!(catalog.reading_ahead(&id));
+
+        catalog.renew_playlist(&id).await.unwrap();
+        assert_eq!(api.called("playlist", id.as_str()), 1);
+        assert!(!catalog.reading_ahead(&id));
+
+        catalog.renew_playlist(&id).await.unwrap();
+        assert_eq!(api.called("playlist", id.as_str()), 2);
+    }
+
+    #[tokio::test]
     async fn artist_navigation_reuses_the_first_artist() {
         let api = Arc::new(FakeBackend::new("remote"));
         let catalog = CatalogSource::test(api.clone());
@@ -683,11 +1006,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_expired_album_reloads_while_an_upcoming_album_stays_cached() {
+        let api = Arc::new(FakeBackend::new("remote"));
+        let catalog = CatalogSource::test(api.clone());
+        for (id, release_at) in [("released", 0), ("upcoming", i64::MAX)] {
+            let snapshot = catalog
+                .albums
+                .load(id, async {
+                    Ok(AlbumDetail {
+                        release_at: Some(release_at),
+                        ..api.album_value(id)
+                    })
+                })
+                .await
+                .unwrap();
+            let peek = catalog.peek_album(id);
+            let opened = catalog.album(id).await.unwrap();
+            if id == "released" {
+                assert!(peek.is_none());
+                assert_eq!(opened.release_at, None);
+                assert_eq!(api.called("album", id), 1);
+            } else {
+                assert!(Arc::ptr_eq(&peek.unwrap(), &snapshot));
+                assert!(Arc::ptr_eq(&opened, &snapshot));
+                assert_eq!(api.called("album", id), 0);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn song_keeps_its_required_track_when_enrichment_fails() {
         let api = Arc::new(FakeBackend::failing_optional("remote"));
         let catalog = CatalogSource::test(api);
         let song = catalog.song("song").await.unwrap();
-        assert_eq!(song.track.id.as_deref(), Some("song"));
+        assert!(song.track.has_id("song"));
         assert!(song.album.is_none());
         assert!(song.artist.is_none());
         assert!(song.portraits.is_empty());

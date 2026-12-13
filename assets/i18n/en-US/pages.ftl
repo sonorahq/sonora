@@ -1,6 +1,7 @@
 members-title = Members
 members-empty = Start or join a Session to see who is listening with you
 members-picked = Queued the song playing now
+members-listens-on = { $name }, listening on { $service }
 
 # login
 login-restoring = Checking your saved session…
@@ -9,6 +10,7 @@ login-browser-confirmed = Sign-in complete. You can return to Sonora.
 login-signed-in = Signed in as { $name }
 login-failed-title = Sign-in failed
 login-window-title = Sign in to { $provider }
+challenge-window-title = Show { $provider } you are not a robot
 login-problem-region = Spotify will not open a session from the country you are in. Sign in from your home country, or change the country on your Spotify account.
 login-problem-credentials = Your saved session for this service is no longer valid. Sign in again to continue.
 login-problem-password = The server did not accept that username and password. Check them and try again.
@@ -45,6 +47,7 @@ login-usage-consent = Help us estimate how many people use Sonora.
 login-device-code = Enter this code at { $url }
 login-server-title = Connect to your Subsonic server
 login-server-detail = Navidrome, Gonic or any OpenSubsonic server.
+login-subsonic-hint = For Navidrome, Gonic and any other OpenSubsonic server.
 login-server-hint = https://music.example.com
 login-jellyfin-title = Connect to Jellyfin
 login-jellyfin-detail = Sign in with your Jellyfin account.
@@ -71,6 +74,10 @@ login-offline-use = Continue offline
 
 # album and playlist pages
 
+# playlist folder page
+folder-empty = This folder is empty
+folder-missing = This folder is no longer in your library
+
 # artist page
 artist-eyebrow = Artist
 artist-monthly-listeners = { $count ->
@@ -89,13 +96,49 @@ artist-favorite-songs-count = { $count ->
    *[other] { $count } songs in your Favorites
 }
 artist-releases = Releases
+release-countdown-heading = Release countdown
+release-countdown-left =
+    Out in { $days ->
+        [one] { $days } day
+       *[other] { $days } days
+    }, { $hours ->
+        [one] { $hours } hour
+       *[other] { $hours } hours
+    }, { $minutes ->
+        [one] { $minutes } minute
+       *[other] { $minutes } minutes
+    } and { $seconds ->
+        [one] { $seconds } second
+       *[other] { $seconds } seconds
+    }
+release-countdown-days = { $count ->
+        [one] Day
+       *[other] Days
+    }
+release-countdown-hours = { $count ->
+        [one] Hour
+       *[other] Hours
+    }
+release-countdown-minutes = { $count ->
+        [one] Minute
+       *[other] Minutes
+    }
+release-countdown-seconds = { $count ->
+        [one] Second
+       *[other] Seconds
+    }
 artist-filter-all = All
 artist-filter-singles = Singles
 artist-filter-eps = EPs
+artist-playlists = Playlists
 artist-appears-on = Appears on
 album-also-like = You might also like
-album-tab-artists = Artists
+album-more-by = More by { $artist }
+album-similar-artists = Similar artists
 album-label = ℗ { $label }
+album-disc = Disc { $number }
+album-disc-work = Disc { $number } · { $work }
+album-other-tracks = Other tracks
 
 # user profile page
 user-eyebrow = Profile
@@ -123,6 +166,7 @@ home-collection-albums = Albums from your collection
 # powerbar (quick search)
 powerbar-title = Quick search
 powerbar-open = Open
+powerbar-queue = Queue
 powerbar-song = Go to song
 
 # search page
@@ -133,11 +177,13 @@ search-open-link = Open link in Sonora
 search-recent = Recent searches
 search-forget = Remove from history
 genre-empty = Nothing to show here yet
+genre-featured = Featured
 search-best-match = Best match
 search-no-matches = No matches
 search-results = Results
 search-artists = Artists
 search-albums-playlists = Albums & playlists
+search-songs-stations = Songs & radio stations
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -148,28 +194,65 @@ search-saved =
 # song page
 song-eyebrow = Song
 song-view-album = View album
-song-about = About this song
-song-album = Album
+song-on-album = On { $album }
+song-similar = More like this
+song-waveform = Waveform
+song-yours = Yours
+song-yours-plays = { $count ->
+    [one] Played once
+   *[other] Played { $count } times
+}
+song-yours-liked = Liked on { $date }
+song-yours-playlists = { $count ->
+    [one] In your playlist
+   *[other] In your playlists
+}
+song-show-in-folder = Show in folder
 song-album-artist = Album artist
-song-released = Released
-song-streams = Streams
+song-streams-count = { $count ->
+    [one] { $shown } stream
+   *[other] { $shown } streams
+}
+song-description = Description
 song-position = Position
 song-label = Label
-song-popularity = Popularity
-song-disc-track = Disc { $disc }, track { $track }
-song-track = Track { $track }
 song-credits = Credits
 song-performed-by = Performed by
-song-details = Genres & details
-song-genres = Genres
+song-credits-performance = Performers
+song-credits-writing = Composition & lyrics
+song-credits-production = Production & engineering
+song-credits-sources = Sources
+song-role-main-artist = Main artist
+song-role-featured-artist = Featured artist
+song-role-performer = Performer
+song-role-remixer = Remixer
+song-role-actor = Actor
+song-role-conductor = Conductor
+song-role-orchestra = Orchestra
+song-role-composer = Composer
+song-role-lyricist = Lyricist
+song-role-writer = Writer
+song-role-arranger = Arranger
+song-role-producer = Producer
+song-role-co-producer = Co-producer
+song-role-mixing-engineer = Mixing engineer
+song-role-mastering-engineer = Mastering engineer
+song-role-recording-engineer = Recording engineer
+song-role-engineer = Engineer
+song-role-publisher = Publisher
+song-role-assistant-engineer = Assistant engineer
+song-role-executive-producer = Executive producer
+song-role-vocalist = Vocals
+song-role-background-vocalist = Background vocals
+song-role-programmer = Programming
+song-role-soloist = Soloist
+song-role-choir = Choir
+song-role-chorus-master = Chorus master
+song-role-concertmaster = Concertmaster
 song-tempo = Tempo
-song-moods = Moods
-song-tags = Tags
 song-language = Language
-song-content = Content
 song-explicit = Explicit
 song-local = Local file
-song-clean = Clean
 artist-about = About the artist
 artist-about-fallback = Explore the artist's popular songs and releases.
 artist-about-open = Go to artist
@@ -192,9 +275,59 @@ tags-disc = Disc number
 tags-disc-total = Discs in release
 tags-album = Album
 tags-album-artist = Album artist
+tags-album-artists = Album artists
 tags-year = Year
 tags-genre = Genre
 tags-composer = Composer
 tags-publisher = Publisher
 tags-isrc = ISRC
 tags-comment = Comment
+tags-keep-dates = Keep file date
+
+# New releases
+releases-eyebrow = From artists you follow
+releases-checking = Checking { $done } of { $total } artists
+releases-filters = Release types
+releases-filter-albums = Albums
+releases-filter-singles = Singles and EPs
+releases-filter-compilations = Compilations
+releases-filter-appears-on = Appears on
+releases-empty = No releases from the artists you follow in this period.
+releases-no-artists = Follow artists to see their new releases here.
+releases-filtered = No releases of these types.
+releases-not-loaded = New releases could not be loaded.
+releases-load-more = Load more
+releases-this-week = This week
+releases-last-week = Last week
+releases-month = { $month ->
+    [1] January
+    [2] February
+    [3] March
+    [4] April
+    [5] May
+    [6] June
+    [7] July
+    [8] August
+    [9] September
+    [10] October
+    [11] November
+   *[12] December
+}
+releases-month-year = { releases-month } { $year }
+releases-unsupported = This service doesn't support New Releases yet.
+releases-guest = New Releases is unavailable in guest mode. Without a signed-in account, Sonora can't see which artists you follow.
+releases-offline = Reconnect to finish loading new releases.
+releases-incomplete = Some artists' releases could not be loaded.
+song-fans = Fans
+song-fans-boards = Fans board
+song-fans-top = Top
+song-fans-first = First
+song-fans-top-caption = Played it the most
+song-fans-first-caption = Played it the most in its first { $days ->
+    [one] day
+   *[other] { $days } days
+}
+song-fan-plays = { $count ->
+    [one] { $shown } play
+   *[other] { $shown } plays
+}

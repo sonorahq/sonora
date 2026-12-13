@@ -72,8 +72,7 @@ impl LyricsProvider for YouTubeLyrics {
             .search_songs_with(&format!("{} {}", query.title, query.artist), false)
             .await?
             .into_iter()
-            .enumerate()
-            .map(|(index, track)| super::wire::track(track, index as u32))
+            .map(super::wire::track)
             .collect();
         let mut hits = Vec::new();
         for (id, mut hit) in catalog::candidates(SOURCE, query, tracks) {

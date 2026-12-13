@@ -4,8 +4,8 @@ use std::rc::{Rc, Weak};
 
 use gpui::{App, Context, Entity};
 use logic::queue::{Order, Removed};
-use music::Track;
 use music::connect::QueuedTrack;
+use music::{Track, TrackId};
 
 use crate::{AppSettings, Origin, Outcome, Session, SessionEvent, Toast, Toasts};
 
@@ -150,8 +150,22 @@ impl Queue {
         self.edit(cx, Order::clear_similar);
     }
 
+    /// Swaps in the copy `fresh` gives for each track it knows, keeping every entry's place.
+    pub(crate) fn refresh<'a>(
+        &mut self,
+        fresh: impl Fn(&TrackId) -> Option<&'a Track>,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit(cx, |order| order.refresh(fresh));
+    }
+
+    /// Drops what is still to come of `ids`, keeping the current track and what already played.
+    pub(crate) fn remove_upcoming(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
+        self.edit(cx, |order| order.remove_upcoming(ids));
+    }
+
     /// Drops every occurrence of `ids` and says whether the current track was one of them.
-    pub fn remove_tracks(&mut self, ids: &[String], cx: &mut Context<Self>) -> bool {
+    pub fn remove_tracks(&mut self, ids: &[TrackId], cx: &mut Context<Self>) -> bool {
         self.edit(cx, |order| order.remove_tracks(ids))
     }
 
@@ -238,7 +252,18 @@ impl Queue {
         self.edit(cx, |order| order.move_upcoming_to_gap(from, gap));
     }
 
-    /// Removes an upcoming song or suggestion, retaining its position for Undo.
+    /// Moves the songs at `rows` together to `gap`, keeping their order, for a drag that
+    /// picked several rows.
+    pub fn move_upcoming_to_gap_many(
+        &mut self,
+        rows: &[usize],
+        gap: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit(cx, |order| order.move_upcoming_to_gap_many(rows, gap));
+    }
+
+    /// Removes a played or upcoming song or suggestion, retaining its position for Undo.
     pub fn remove(&mut self, position: QueuePosition, cx: &mut Context<Self>) {
         let Some(taken) = self.edit(cx, |order| order.remove(position)) else {
             return;

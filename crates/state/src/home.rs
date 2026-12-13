@@ -1,12 +1,20 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Context, Entity, Task};
-use music::{GenreItem, GenreSection, HomeFeed, MusicApi, Track};
+use music::features::EditorsPicks;
+use music::{
+    Album, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MusicApi, SectionLink, Track,
+    TrackId,
+};
+use serde::{Deserialize, Serialize};
 
-use crate::{Io, Library, LibraryPart, LibraryState, Network, Session, SessionEvent, Shelf, join};
+use crate::releases::account;
+use crate::{
+    Io, Library, LibraryPart, LibraryState, Network, Releases, Session, SessionEvent, Shelf, join,
+};
 
 const GROUP_SIZE: usize = 10;
 const LIMIT: usize = GROUP_SIZE * 3;
@@ -26,6 +34,19 @@ const PICKS_LIMIT: usize = 30;
 /// lists.
 const RECENT_LIMIT: usize = 10;
 
+/// How many cards a shelf holds that Sonora adds to the provider's feed.
+const ADDED_LIMIT: usize = 20;
+
+/// Where an added shelf goes when the feed has no shelf to follow: after the provider's first.
+const ADDED_PLACE: usize = 1;
+
+/// How long the stored editors' picks stand in for the provider's own at the start of a run.
+const KEEP_EDITORS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The Fluent keys the added shelves are titled with, the names of the pages they open.
+const RELEASES_TITLE: &str = "nav-releases";
+const EDITORS_TITLE: &str = "nav-new";
+
 pub struct Home {
     library: Entity<Library>,
     session: Entity<Session>,
@@ -39,7 +60,20 @@ pub struct Home {
     /// picks.
     quick_picks: Rc<Vec<GenreItem>>,
     picks_seed: u64,
+    /// The provider's shelves, as its feed listed them.
     sections: Rc<Vec<GenreSection>>,
+    /// `sections` with the shelves Sonora adds among them, which is what the page draws.
+    page: Rc<Vec<GenreSection>>,
+    releases: Entity<Releases>,
+    /// The newest releases last put on the page, to tell when the feed of them lists others.
+    released: Rc<Vec<Album>>,
+    /// The shelf of editors' picks: the stored one until the provider's page of them answers.
+    editors: Option<GenreSection>,
+    cache: storage::Cache,
+    /// Reads the editors' picks.
+    picking: Option<Task<()>>,
+    /// Whether the last read of the editors' picks failed, so the next load reads them again.
+    unpicked: bool,
     feeding: bool,
     /// Why the last fetch brought nothing, kept until a lot lands.
     error: Option<String>,
@@ -55,10 +89,18 @@ pub struct Home {
     naming: Option<Task<()>>,
 }
 
+/// The shelf of editors' picks as `cache.sqlite` keeps it.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    saved: u64,
+    shelf: GenreSection,
+}
+
 impl Home {
     pub fn new(
         library: Entity<Library>,
         session: Entity<Session>,
+        releases: Entity<Releases>,
         io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -80,6 +122,16 @@ impl Home {
         .detach();
 
         cx.observe(&library, |this, _, cx| this.mix(cx)).detach();
+        cx.observe(&releases, |this, releases, cx| {
+            let latest = releases.read(cx).latest();
+            if Rc::ptr_eq(&latest, &this.released) {
+                return;
+            }
+            this.released = latest;
+            this.compose();
+            cx.notify();
+        })
+        .detach();
         // A restore that ends offline sends no event of its own, and Quick picks wait for it.
         cx.observe(&session, |this, _, cx| {
             this.mix(cx);
@@ -96,6 +148,13 @@ impl Home {
             quick_picks: Rc::new(Vec::new()),
             picks_seed,
             sections: Rc::new(Vec::new()),
+            page: Rc::new(Vec::new()),
+            releases,
+            released: Rc::new(Vec::new()),
+            editors: None,
+            cache: storage::Cache::standard(),
+            picking: None,
+            unpicked: false,
             feeding: false,
             error: None,
             failures: 0,
@@ -108,8 +167,10 @@ impl Home {
         home
     }
 
+    /// The shelves the page draws: the provider's, and among them the new releases and the
+    /// editors' picks where the provider has those pages but no shelf of its own for them.
     pub fn sections(&self) -> Rc<Vec<GenreSection>> {
-        self.sections.clone()
+        self.page.clone()
     }
 
     pub fn is_feeding(&self) -> bool {
@@ -148,10 +209,14 @@ impl Home {
     fn clear(&mut self) {
         self.task = None;
         self.naming = None;
+        self.picking = None;
+        self.unpicked = false;
         self.recent = Rc::new(Vec::new());
         self.picks = Rc::new(Vec::new());
         self.quick_picks = Rc::new(Vec::new());
         self.sections = Rc::new(Vec::new());
+        self.page = Rc::new(Vec::new());
+        self.editors = None;
         self.feeding = false;
         self.error = None;
         self.failures = 0;
@@ -186,6 +251,11 @@ impl Home {
 
         self.feeding = true;
         self.error = None;
+        self.pick(cx);
+        self.released = self.releases.update(cx, |releases, cx| {
+            releases.peek(cx);
+            releases.latest()
+        });
         let io = self.io.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let opened = join(io.spawn(async move { client.home_paged().await })).await;
@@ -279,18 +349,145 @@ impl Home {
         }
         self.merge();
         self.sections = Rc::new(pruned(&feed.sections));
+        self.compose();
         self.name_playlists(feed.sections, cx);
+    }
+
+    /// Reads the editors' picks for a shelf of them, where the provider has such a page: the
+    /// ones stored by an earlier run at once, then the provider's, which take their place and
+    /// are stored for the next run.
+    fn pick(&mut self, cx: &mut Context<Self>) {
+        if self.picking.is_some() && !self.unpicked {
+            return;
+        }
+        let session = self.session.read(cx);
+        if session.local_only() {
+            return;
+        }
+        let picks = session
+            .features_of(Shelf::Streaming)
+            .get::<dyn EditorsPicks>();
+        let (Some(picks), Some(slug), Some(account)) =
+            (picks, session.provider_slug(), account(session))
+        else {
+            return;
+        };
+        let key = editors_key(slug, &account);
+        self.unpicked = false;
+
+        let io = self.io.clone();
+        let cache = self.cache.clone();
+        self.picking = Some(cx.spawn(async move |this, cx| {
+            let stored = {
+                let cache = cache.clone();
+                let key = key.clone();
+                io.spawn_blocking(move || remembered(&cache, &key)).await
+            };
+            if let Ok(Some(shelf)) = stored {
+                let kept = this.update(cx, |this, cx| {
+                    this.editors = Some(shelf);
+                    this.compose();
+                    cx.notify();
+                });
+                if kept.is_err() {
+                    return;
+                }
+            }
+
+            let read = join(io.spawn(async move { picks.editors_picks().await })).await;
+            let shelf = match read {
+                Ok(detail) => editors_shelf(detail),
+                Err(error) => {
+                    log::warn!("home: cannot load the editors' picks: {error:#}");
+                    this.update(cx, |this, _| this.unpicked = true).ok();
+                    return;
+                }
+            };
+            if let Some(shelf) = shelf.clone() {
+                io.spawn_blocking(move || remember(&cache, &key, shelf))
+                    .await
+                    .ok();
+            }
+            this.update(cx, |this, cx| {
+                this.editors = shelf;
+                this.compose();
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Rebuilds what the page draws: the provider's shelves, with the new releases and the
+    /// editors' picks among them unless the provider has a shelf of its own that opens their
+    /// page. With the page in view a shelf already drawn stays where it is with the cards it
+    /// has, and one that only arrives now goes to the end, so nothing moves under the
+    /// listener's eyes, and one whose cards are gone stays as it was drawn. Out of sight each
+    /// goes to its place near the top. While the feed is still on its way and has brought no
+    /// shelf yet, the added ones wait for it rather than be pushed aside when it lands.
+    fn compose(&mut self) {
+        let mut page = self.sections.as_ref().clone();
+        if page.is_empty() && (self.feeding || self.recent.is_empty()) {
+            self.page = Rc::new(page);
+            return;
+        }
+        let held = self.visible && !self.page.is_empty();
+        let releases = (!self.released.is_empty()).then(|| GenreSection {
+            title: RELEASES_TITLE.to_owned(),
+            items: self
+                .released
+                .iter()
+                .take(ADDED_LIMIT)
+                .cloned()
+                .map(GenreItem::Album)
+                .collect(),
+            more: Some(SectionLink::Releases),
+        });
+
+        let drawn = |link: &SectionLink| {
+            self.page
+                .iter()
+                .position(|section| section.more.as_ref() == Some(link))
+                .filter(|_| held)
+        };
+        // The drawn ones go back first and from the top down, so each lands where it was.
+        let mut added = [
+            (SectionLink::Releases, releases),
+            (SectionLink::Picks, self.editors.clone()),
+        ]
+        .map(|(link, added)| (drawn(&link), link, added));
+        added.sort_by_key(|(drawn, ..)| drawn.unwrap_or(usize::MAX));
+        for (drawn, link, added) in added {
+            let link = Some(link);
+            if page.iter().any(|section| section.more == link) {
+                continue;
+            }
+            match (drawn, added) {
+                (Some(at), _) => page.insert(at.min(page.len()), self.page[at].clone()),
+                (None, None) => {}
+                (None, Some(added)) if held => page.push(added),
+                (None, Some(added)) => {
+                    // The editors' picks follow the new releases, whichever of the two put
+                    // that shelf on the page.
+                    let at = page
+                        .iter()
+                        .position(|section| section.more == Some(SectionLink::Releases))
+                        .map_or(ADDED_PLACE, |at| at + 1);
+                    page.insert(at.min(page.len()), added);
+                }
+            }
+        }
+        self.page = Rc::new(page);
     }
 
     /// Rebuilds what the page draws as Quick picks: the recent items, then the picks that are
     /// not among them already, up to `PICKS_LIMIT`.
     fn merge(&mut self) {
         let mut quick_picks = self.recent.as_ref().clone();
-        let played: HashSet<&str> = self
+        let played: HashSet<&TrackId> = self
             .recent
             .iter()
             .filter_map(|item| match item {
-                GenreItem::Track(track) => track.id.as_deref(),
+                GenreItem::Track(track) => track.id.as_ref(),
                 _ => None,
             })
             .collect();
@@ -298,7 +495,7 @@ impl Home {
         let picks: Vec<GenreItem> = self
             .picks
             .iter()
-            .filter(|track| track.id.as_deref().is_none_or(|id| !played.contains(id)))
+            .filter(|track| track.id.as_ref().is_none_or(|id| !played.contains(id)))
             .take(room)
             .cloned()
             .map(GenreItem::Track)
@@ -315,16 +512,18 @@ impl Home {
         if visible {
             return;
         }
-        if let Some(pending) = self.pending.take() {
-            self.take(pending, cx);
-            cx.notify();
+        match self.pending.take() {
+            Some(pending) => self.take(pending, cx),
+            None => self.compose(),
         }
+        cx.notify();
     }
 
     /// The end of a fetch. One that brought nothing is tried again after a `RETRIES` pause,
     /// since a provider's home is the kind of call that fails for a moment and then works.
     fn fed(&mut self, cx: &mut Context<Self>) {
         self.feeding = false;
+        self.compose();
         self.mix(cx);
         if self.sections.is_empty() && self.recent.is_empty() {
             if let Some(&after) = RETRIES.get(self.failures) {
@@ -336,6 +535,18 @@ impl Home {
             }
         } else {
             self.failures = 0;
+        }
+        // A feed with no shelf of new releases of its own gets one from the followed artists'
+        // feed, which is then read again once it is half a day old.
+        let arrived = !self.sections.is_empty() || !self.recent.is_empty();
+        let lacking = arrived
+            && !self
+                .sections
+                .iter()
+                .any(|section| section.more == Some(SectionLink::Releases));
+        if lacking {
+            self.releases
+                .update(cx, |releases, cx| releases.freshen(cx));
         }
         cx.notify();
     }
@@ -362,6 +573,7 @@ impl Home {
 
             this.update(cx, |this, cx| {
                 this.sections = Rc::new(named);
+                this.compose();
                 cx.notify();
             })
             .ok();
@@ -424,9 +636,75 @@ fn pruned(sections: &[GenreSection]) -> Vec<GenreSection> {
             (!items.is_empty()).then(|| GenreSection {
                 title: section.title.clone(),
                 items,
+                more: section.more.clone(),
             })
         })
         .collect()
+}
+
+/// The shelf of editors' picks a provider's page of them makes: what the page leads with, or
+/// its first shelf when it leads with nothing. `None` for a page with neither.
+fn editors_shelf(detail: GenreDetail) -> Option<GenreSection> {
+    let mut items: Vec<GenreItem> = detail
+        .featured
+        .into_iter()
+        .map(|featured| featured.item)
+        .collect();
+    if items.is_empty() {
+        items = detail
+            .sections
+            .into_iter()
+            .find(|section| !section.items.is_empty())?
+            .items;
+    }
+    items.truncate(ADDED_LIMIT);
+
+    Some(GenreSection {
+        title: EDITORS_TITLE.to_owned(),
+        items,
+        more: Some(SectionLink::Picks),
+    })
+}
+
+/// The shelf of editors' picks stored under `key` within `KEEP_EDITORS`. This blocks on
+/// sqlite.
+fn remembered(cache: &storage::Cache, key: &str) -> Option<GenreSection> {
+    let stored = cache.read(key, |text| serde_json::from_str::<Stored>(text).ok());
+    match stored {
+        Ok(stored) => stored
+            .flatten()
+            .filter(|stored| now().saturating_sub(stored.saved) < KEEP_EDITORS.as_secs())
+            .map(|stored| stored.shelf),
+        Err(error) => {
+            log::warn!("home: {error:#}");
+            None
+        }
+    }
+}
+
+/// Stores the shelf of editors' picks under `key`, replacing the one kept before. This blocks
+/// on sqlite.
+fn remember(cache: &storage::Cache, key: &str, shelf: GenreSection) {
+    let saved = now();
+    let written = serde_json::to_string(&Stored { saved, shelf })
+        .map_err(anyhow::Error::from)
+        .and_then(|value| cache.write(key, &value, saved as i64));
+    if let Err(error) = written {
+        log::warn!("home: cannot store the editors' picks: {error:#}");
+    }
+}
+
+/// Where the editors' picks of one account are kept. A provider picks them by the account's
+/// country, so another account on the same provider never reads them.
+fn editors_key(slug: &str, account: &str) -> String {
+    format!("home-editors-v2/{slug}/{account}")
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 fn picks(library: &Entity<Library>, shelf: Shelf, seed: u64, cx: &App) -> Rc<Vec<Track>> {
@@ -483,7 +761,13 @@ fn artist_key(track: &Track) -> &str {
     track
         .artist_refs
         .first()
-        .map(|artist| artist.id.as_deref().unwrap_or(&artist.name))
+        .map(|artist| {
+            artist
+                .id
+                .as_ref()
+                .map(ItemId::as_str)
+                .unwrap_or(&artist.name)
+        })
         .unwrap_or(&track.artists)
 }
 
@@ -492,21 +776,21 @@ mod tests {
     use std::collections::HashSet;
     use std::time::Duration;
 
-    use music::{ArtistRef, Track};
+    use music::{ArtistRef, ItemId, Track, TrackId};
 
     use super::{GROUP_SIZE, LIMIT, mixed_tracks};
 
     fn track(index: usize, artist: usize, playable: bool) -> Track {
         Track {
-            id: Some(format!("track-{index}")),
+            id: Some(TrackId::from(format!("track-{index}"))),
             name: format!("Track {index}"),
             playable,
-            artists: format!("Artist {artist}"),
-            artist_refs: vec![ArtistRef {
+            artists: format!("Artist {artist}").into(),
+            artist_refs: std::sync::Arc::from([ArtistRef {
                 name: format!("Artist {artist}"),
-                id: Some(format!("artist-{artist}")),
+                id: Some(ItemId::provider(format!("artist-{artist}"))),
                 channel: false,
-            }],
+            }]),
             duration: Duration::from_secs(180),
             ..Default::default()
         }
@@ -530,11 +814,7 @@ mod tests {
         assert_eq!(ids.len(), LIMIT);
         for index in 0..GROUP_SIZE {
             let expected = format!("track-{index}");
-            assert!(
-                first
-                    .iter()
-                    .any(|track| track.id.as_deref() == Some(expected.as_str()))
-            );
+            assert!(first.iter().any(|track| track.has_id(&expected)));
         }
     }
 

@@ -68,16 +68,26 @@ fn answer(shim: &Shim, op: u8, payload: &[u8], subs: &mut Vec<u32>) -> Result<Ve
         wire::CHALLENGE => shim.challenge(payload),
         wire::UPDATE => shim.update(payload).map(|()| Vec::new()),
         wire::DECRYPT => {
-            let Some(request) = wire::split_decrypt(payload, subs) else {
+            let Some(mut request) = wire::split_decrypt(payload) else {
                 bail!("the decrypt request is malformed");
             };
-            let clear = shim.decrypt(request.sample, request.key_id, request.iv, subs)?;
-            if clear.len() != request.sample.len() {
-                bail!(
-                    "the cdm returned {} bytes for a {} byte sample",
-                    clear.len(),
-                    request.sample.len()
-                );
+            let mut clear = Vec::with_capacity(request.rest.len());
+            for _ in 0..request.count {
+                let Some(sealed) = wire::take_sample(&mut request.rest, subs) else {
+                    bail!("the decrypt request is malformed");
+                };
+                let opened = shim.decrypt(sealed.sample, request.key_id, sealed.iv, subs)?;
+                if opened.len() != sealed.sample.len() {
+                    bail!(
+                        "the cdm returned {} bytes for a {} byte sample",
+                        opened.len(),
+                        sealed.sample.len()
+                    );
+                }
+                clear.extend_from_slice(&opened);
+            }
+            if !request.rest.is_empty() {
+                bail!("the decrypt request is malformed");
             }
             Ok(clear)
         }

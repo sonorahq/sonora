@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 
-pub use cdm::Cdm;
+pub use cdm::{Cdm, Part};
 pub use fetch::{Offer, Release, fetch, latest, offer};
 pub use source::{Found, LIBRARY, Origin, configured, find, installed, store, stored, uninstall};
 

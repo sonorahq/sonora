@@ -1,8 +1,12 @@
 # track menu
 menu-new-playlist = Yeni çalma listesi
+menu-new-folder = Yeni klasör
 menu-import-playlist = Çalma listesini içe aktar…
+menu-playlist-from-folder = Klasörden çalma listesi…
 menu-no-playlists = Çalma listesi yok
 menu-search-playlists = Çalma listesi ara
+menu-search-folders = Klasör ara
+menu-save-library = Kitaplık
 menu-add-to-library = Favorilere ekle
 menu-remove-from-library = Favorilerden çıkar
 menu-remove-tracks-from-playlist = { $count } parçayı çalma listesinden çıkar
@@ -10,8 +14,14 @@ menu-remove-tracks-from-history = { $count } parçayı geçmişten kaldır
 menu-download = İndir
 menu-remove-download = İndirmeyi kaldır
 menu-downloading = İndiriliyor. Durdurmak için tıkla
+menu-start-radio = Radyo başlat
+menu-repost = Yeniden paylaş
+menu-unrepost = Yeniden paylaşımı kaldır
 menu-go-to-album = Albüme git
 menu-go-to-artist = Sanatçıya git
+menu-go-to-folder = Klasöre git
+menu-move-to-folder = Klasöre taşı
+menu-folder-top = Klasör yok
 menu-view-details = Ayrıntıları gör
 menu-copy-link = Bağlantıyı kopyala
 menu-select-all = Tümünü seç
@@ -22,12 +32,12 @@ menu-remove-playlist-from-library = Kitaplıktan çıkar
 menu-make-playlist-public = Herkese açık yap
 menu-make-playlist-private = Gizli yap
 menu-play-artist = Sanatçıyı çal
+menu-play-album = Albümü çal
+menu-play-playlist = Çalma listesini çal
 
 # playlist editor
 menu-copy-link-none = Bunun paylaşılacak bir bağlantısı yok
 menu-copy-link-local = Yerel sanatçıların ve çalma listelerinin bağlantısı yok
-menu-save-library = Kitaplık
-menu-go-to-playlist = Çalma listesine git
 menu-play-next = { $count ->
     [1] Sıradaki olarak çal
    *[other] { $count } parçayı sıradaki olarak çal
@@ -66,6 +76,9 @@ smart-rules-remove-group = Bu grubu kaldır
 smart-rules-remove-condition = Bu kuralı kaldır
 smart-rules-empty-group = Henüz kural yok
 smart-rules-field = Alan
+smart-rules-custom-field = Özel alan
+smart-rules-custom-field-pick = Özel alan…
+smart-rules-custom-field-placeholder = Etiket adı
 smart-rules-operator = İşleç
 smart-rules-value-placeholder = Değer
 smart-rules-range-and = ve
@@ -95,33 +108,75 @@ smart-rules-problem-bad-order = Sıralama yönü asc veya desc olmalı
 # playlist editor
 playlist-name-placeholder = Çalma listesi adı
 playlist-create-title = Çalma listesi oluştur
+playlist-create-shelf = Kaydedilecek yer
 playlist-edit-title = Çalma listesini düzenle
 playlist-cover-choose = Resim seç
 playlist-cover-remove = Kapağı kaldır
 playlist-cover-unopenable = Sonora bu dosyayı açamıyor
 playlist-cover-too-large = Bu resim 40 MB’tan büyük
 playlist-cover-not-a-picture = Bu dosya JPEG, PNG veya WebP resmi değil
+
+# cover viewer
 playlist-delete-title = Çalma listesini sil
+folder-name-placeholder = Klasör adı
+folder-create-title = Klasör oluştur
+folder-rename-title = Klasörü yeniden adlandır
+folder-delete-title = Klasörü sil
+folder-delete-confirm = “{ $name }” silinsin mi? İçindeki çalma listeleri kitaplığında kalır.
 playlist-again-title = Yeniden eklensin mi?
 playlist-again-confirm = Bu parça zaten “{ $name }” içinde. Bir kopya daha eklensin mi?
 playlist-again-add = Yeniden ekle
 
+# station editor
+station-create = Yeni istasyon
+station-create-title = Yeni radyo istasyonu
+station-edit-title = Radyo istasyonunu düzenle
+station-delete-title = Radyo istasyonunu kaldır
+station-name = Ad
+station-name-placeholder = İstasyon adı
+station-name-missing = İstasyona bir ad ver
+station-address = Yayın adresi
+station-address-placeholder = https://example.com/stream.mp3
+station-address-wrong = http:// ya da https:// ile başlayan bir adres gir
+station-homepage = Web sitesi
+station-homepage-placeholder = İsteğe bağlı
+station-cover = Logo
+station-cover-placeholder = Görsel adresi, isteğe bağlı
+station-cover-choose = Görsel seç
+station-play = Çal
+station-website = Web sitesini aç
+station-copy-address = Yayın adresini kopyala
+station-edit = Düzenle
+station-remove = Kaldır
+stations-import = İstasyonları içe aktar
+stations-export = İstasyonları dışa aktar
+menu-import-stations = İstasyonları içe aktar…
+menu-export-stations = İstasyonları dışa aktar…
+
 # confirm
-playlist-create-shelf = Kaydedilecek yer
 
 # cover viewer
 cover-view = Kapağı görüntüle
 cover-zoom-in = Yakınlaştır
 cover-zoom-out = Uzaklaştır
 cover-zoom-fit = Pencereye sığdır
+cover-copy-address = Görsel adresini kopyala
 
 # confirm
 confirm-delete-track-files-title = Parça dosyaları silinsin mi?
-confirm-delete-track-files = Dosyalar diskten kalıcı olarak silinir. Bu işlem geri alınamaz.
+confirm-delete-track-files = { $count ->
+    [one] Dosya diskten kalıcı olarak silinir. Bu işlem geri alınamaz.
+   *[other] { $count } dosya diskten kalıcı olarak silinir. Bu işlem geri alınamaz.
+    }
 confirm-uninstall-widevine-title = Widevine modülü kaldırılsın mı?
 confirm-uninstall-widevine = Sonora, Google'dan indirdiği kopyayı siler. Apple Music parçaları, modül yeniden indirilene kadar çalmaz.
-confirm-remove-downloads-title = Tüm indirmeler kaldırılsın mı?
-confirm-remove-downloads = İndirdiğin her şarkı, her servisten, bu bilgisayardan silinir. Yeniden indirene kadar internetten çalınırlar.
 confirm-remove-soloist-title = Soloist kaldırılsın mı?
 confirm-remove-soloist = Sonora, Soloist uygulamasını, API anahtarını ve Soloist oturumunu siler. Spotify yeniden yerleşik oynatıcıyı kullanır.
+confirm-remove-downloads-title = Tüm indirmeler kaldırılsın mı?
+confirm-remove-downloads = İndirdiğin her şarkı, her servisten, bu bilgisayardan silinir. Yeniden indirene kadar internetten çalınırlar.
 confirm-delete-named = “{ $name }” silinsin mi? Bu işlem geri alınamaz.
+confirm-delete-comment-title = Bu yorum silinsin mi?
+confirm-delete-comment = Yorum herkes için şarkıdan kaldırılır ve bu işlem geri alınamaz.
+confirm-open-website-title = Web sitesi açılsın mı?
+confirm-open-website = { $url } tarayıcınızda açılacak.
+confirm-continue = Devam

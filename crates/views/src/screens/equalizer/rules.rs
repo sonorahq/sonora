@@ -131,7 +131,12 @@ impl EqualizerView {
                     .min_w_0()
                     .items_center()
                     .gap_2()
-                    .child(div().min_w_0().truncate().child(label))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(ui::ClippedText::new("label", label)),
+                    )
                     .when_some(marker, |line, marker| {
                         line.child(
                             div()
@@ -153,7 +158,12 @@ impl EqualizerView {
                     .gap_2()
                     .w(theme.metrics.cover * SOUND_COLUMN)
                     .children(shape)
-                    .child(div().min_w_0().truncate().child(sound)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(ui::ClippedText::new("sound", sound)),
+                    ),
             )
             .child(remove)
             .into_any_element()
@@ -226,7 +236,7 @@ impl EqualizerView {
         let listed_items = self.device_menu.items(
             rows,
             devices,
-            |device| chosen_id.is_some_and(|id| belongs(id, &device.id)),
+            |device| chosen_id.is_some_and(|id| belongs(id, device)),
             |index, label| {
                 let device = &devices[index];
                 device_outputs(device, &label)
@@ -425,7 +435,8 @@ fn device_outputs(device: &DeviceOption, label: &str) -> Vec<(OutputId, SharedSt
 }
 
 /// Whether the output keyed `key` is the device `device` or one of its ports.
-fn belongs(key: &str, device: &str) -> bool {
-    key.strip_prefix(device)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
+fn belongs(key: &str, device: &DeviceOption) -> bool {
+    device_outputs(device, &device.name)
+        .iter()
+        .any(|(output, ..)| output.id == key)
 }

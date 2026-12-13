@@ -111,7 +111,7 @@ impl RenderOnce for AccountPicker {
                                         div()
                                             .truncate()
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(SharedString::from(account.name)),
+                                            .child(ui::ClippedText::new("name", account.name)),
                                     )
                                     .when_some(account.detail, |this, detail| {
                                         this.child(
@@ -119,7 +119,7 @@ impl RenderOnce for AccountPicker {
                                                 .truncate()
                                                 .text_size(theme.text(Text::Small))
                                                 .text_color(theme.muted_foreground)
-                                                .child(SharedString::from(detail)),
+                                                .child(ui::ClippedText::new("detail", detail)),
                                         )
                                     }),
                             )

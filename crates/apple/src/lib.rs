@@ -11,11 +11,12 @@
 //! from the same endpoints the web player calls, described in [`client`]. One thing is missing
 //! rather than unfinished: lyrics, which the token read off the page has no permission for.
 
+mod ai;
 mod auth;
 mod client;
+mod credits;
 mod links;
 mod playback;
-mod progressive;
 mod recommend;
 mod stream;
 mod wire;
@@ -24,14 +25,18 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
+use music::features::{
+    AiMarks, ArtistBios, Downloads, EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, Keeps,
+    NewReleases, Pins, PlaylistArrival, PlaylistFolders, PlaylistOrder, PublicService, Qualities,
+    Radio, ServiceIds, ShelfPages, SongArrival,
+};
 use music::{
-    Arrival, Capabilities, Catalog, InputSource, MusicApi as _, MusicProvider, PromptSink,
+    Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
     ProviderSession, Shape, SignIn, SignInFailure, SignInProblem, SignInPrompt, WebSignIn,
 };
 
-use crate::playback::Factory;
 pub use client::AppleClient;
-pub use progressive::Media;
+pub use music::cenc::Media;
 
 /// The account token a run without a window uses: whatever `SONORA_APPLE_MEDIA_USER_TOKEN`
 /// names, or the one the sign-in window stored.
@@ -53,6 +58,12 @@ pub struct AppleProvider;
 impl AppleProvider {
     pub fn new() -> Self {
         Self
+    }
+
+    /// A smaller copy of an Apple Music cover that still covers `edge` physical pixels, for the
+    /// artwork cache. `None` for a url Apple's image server did not hand out.
+    pub fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
+        wire::thumbnail_at(cover, edge)
     }
 
     async fn connect(secret: &str) -> Result<ProviderSession> {
@@ -112,10 +123,11 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
         // Metadata still works, so the account is worth keeping; only playback will refuse.
         log::warn!("apple: no widevine module is here yet, so tracks cannot be decrypted");
     }
+    let api = Arc::new(client.clone());
+    let marks = Arc::new(ai::Marks::new(client.http().clone()));
     ProviderSession {
         profile,
-        api: Arc::new(client.clone()),
-        playback: Arc::new(Factory::new(client)),
+        playback: playback::factory(client),
         // The library is what the listener added, and favorites are a separate set on top of
         // it. Songs and albums go into it apart from the star, and a favorited song still
         // lands in it through the account's Add Favorite Songs to Library setting, which is on
@@ -123,22 +135,34 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
         shape: Shape::Catalog(Catalog::Editable),
         authenticated: true,
         // Apple keeps no play counts. Stations it does have, through the same endpoint the web
-        // player's autoplay uses. An artist can be favorited like anything else, and pins live
-        // behind `me/library/pins`. A download only saves the fetch, since every play still
-        // needs a license. A library song or one in your own playlist carries no date, but both
-        // are listed in the order they were added. The library comes newest first because its
-        // listing asks Apple to sort that way, and your own playlists come oldest first.
-        capabilities: Capabilities {
-            radio: true,
-            follow_artists: true,
-            pins: true,
-            keeps: true,
-            downloads: true,
-            qualities: stream::QUALITIES,
-            song_arrival: Some(Arrival::NewestFirst),
-            playlist_arrival: Some(Arrival::OldestFirst),
-            ..Capabilities::NONE
-        },
+        // player's autoplay uses. Pins live behind `me/library/pins`. A download only saves the
+        // fetch, since every play still needs a license. A library song or one in your own
+        // playlist carries no date, but both are listed in the order they were added. The
+        // library comes newest first because its listing asks Apple to sort that way, and your
+        // own playlists come oldest first.
+        features: Features::default()
+            .fact(ArtistBios)
+            .with::<dyn Radio>(api.clone())
+            .with::<dyn NewReleases>(api.clone())
+            .with::<dyn EditorsPicks>(api.clone())
+            .with::<dyn ShelfPages>(api.clone())
+            .with::<dyn Pins>(api.clone())
+            .with::<dyn EditableLibrary>(api.clone())
+            .with::<dyn PlaylistFolders>(api.clone())
+            .with::<dyn PlaylistOrder>(api.clone())
+            .with::<dyn FolderEdits>(api.clone())
+            .with::<dyn IsrcLookup>(api.clone())
+            .with::<dyn AiMarks>(marks)
+            .fact(Keeps)
+            .fact(Downloads)
+            .fact(Qualities(stream::QUALITIES))
+            .fact(SongArrival(Arrival::NewestFirst))
+            .fact(PlaylistArrival(Arrival::OldestFirst))
+            .fact(PublicService {
+                domain: "music.apple.com",
+                ids: ServiceIds::Page,
+            }),
+        api,
     }
 }
 
@@ -219,6 +243,7 @@ impl MusicProvider for AppleProvider {
             proof: auth::PROOF,
             // Apple's sign-in page is happy with whatever the backend's own engine says.
             agent: None,
+            style: None,
         })
     }
 }

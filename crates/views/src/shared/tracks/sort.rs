@@ -1,52 +1,67 @@
-use std::cmp::Ordering;
+use std::cmp::Reverse;
 
 use gpui::SharedString;
 use music::{Arrival, Track};
+use ui::Sort;
 
 use super::TrackField;
 use crate::shared::blend::Joined;
-use crate::shared::text::{folded, holds};
+use crate::shared::text::{fold, holds};
 
-/// Orders two rows by one field. Date liked lives in the library rather than on the track, so the
-/// source orders it and this keeps the rows as they are.
-pub(super) fn compare(
+/// Puts `rows` in `direction` order by one field. Date added on a list that dates its rows
+/// differently and date liked live outside the track, so the source orders those itself.
+pub(super) fn by_field(
     tracks: Joined<'_, Track>,
     field: TrackField,
-    a: usize,
-    b: usize,
-) -> Ordering {
+    direction: Sort,
+    rows: &mut [usize],
+) {
     let text =
-        |index: usize, pick: fn(&Track) -> &str| tracks.get(index).map(pick).unwrap_or_default();
-    let folded = |pick: fn(&Track) -> &str| folded(text(a, pick), text(b, pick));
+        |row: usize, pick: fn(&Track) -> &str| fold(tracks.get(row).map(pick).unwrap_or_default());
 
     match field {
-        TrackField::Title => folded(|track| &track.name),
-        TrackField::Artists => folded(|track| &track.artists),
-        TrackField::Album => folded(|track| &track.album),
-        TrackField::Genre => genres(genres_of(tracks, a), genres_of(tracks, b)),
-        TrackField::AddedAt | TrackField::PlayedAt => tracks
-            .get(a)
-            .and_then(|track| track.added_at)
-            .cmp(&tracks.get(b).and_then(|track| track.added_at)),
-        TrackField::AddedBy => folded(contributor),
-        TrackField::Plays => tracks
-            .get(a)
-            .and_then(|track| track.playcount)
-            .cmp(&tracks.get(b).and_then(|track| track.playcount)),
-        TrackField::Duration => tracks
-            .get(a)
-            .map(|track| track.duration)
-            .cmp(&tracks.get(b).map(|track| track.duration)),
-        TrackField::Index | TrackField::Cover | TrackField::LikedAt => a.cmp(&b),
+        TrackField::Title => ranked(rows, direction, |row| text(row, |track| &track.name)),
+        TrackField::Artists => ranked(rows, direction, |row| text(row, |track| &track.artists)),
+        TrackField::Album => ranked(rows, direction, |row| text(row, |track| &track.album)),
+        TrackField::Genre => ranked(rows, direction, |row| {
+            genres_of(tracks, row)
+                .iter()
+                .map(|genre| fold(genre))
+                .collect::<Vec<_>>()
+        }),
+        TrackField::AddedAt | TrackField::PlayedAt => ranked(rows, direction, |row| {
+            tracks.get(row).and_then(|track| track.added_at)
+        }),
+        TrackField::AddedBy => ranked(rows, direction, |row| text(row, contributor)),
+        TrackField::Plays => ranked(rows, direction, |row| {
+            tracks.get(row).and_then(|track| track.meta.playcount)
+        }),
+        TrackField::Duration => ranked(rows, direction, |row| {
+            tracks.get(row).map(|track| track.duration)
+        }),
+        TrackField::Index | TrackField::Cover | TrackField::LikedAt | TrackField::Random => {
+            ranked(rows, direction, |row| row)
+        }
     }
 }
 
-/// Orders two rows of a list that comes in the order it was added, oldest first, so a
+/// Sorts `rows` by the key each one maps to, reading every key once. Rows whose keys tie keep
+/// the order they came in, in either direction.
+pub(super) fn ranked<K: Ord>(rows: &mut [usize], direction: Sort, key: impl Fn(usize) -> K) {
+    match direction {
+        Sort::Ascending => rows.sort_by_cached_key(|&row| key(row)),
+        Sort::Descending => rows.sort_by_cached_key(|&row| Reverse(key(row))),
+    }
+}
+
+/// Orders the rows of a list that comes in the order it was added, oldest first, so a
 /// descending sort puts the latest addition on top whichever end the provider lists it at.
-pub(super) fn by_arrival(arrival: Arrival, a: usize, b: usize) -> Ordering {
-    match arrival {
-        Arrival::OldestFirst => a.cmp(&b),
-        Arrival::NewestFirst => b.cmp(&a),
+pub(super) fn by_arrival(arrival: Arrival, direction: Sort, rows: &mut [usize]) {
+    rows.sort_unstable();
+    let newest_first = matches!(arrival, Arrival::NewestFirst);
+    let descending = matches!(direction, Sort::Descending);
+    if newest_first != descending {
+        rows.reverse();
     }
 }
 
@@ -77,18 +92,9 @@ fn genres_of<'a>(tracks: Joined<'a, Track>, index: usize) -> &'a [String] {
         .unwrap_or_default()
 }
 
-/// Orders two genre lists by their first genre that differs, ignoring case. A list that runs out
-/// first sorts ahead, so a track with no genre comes before every tagged one.
-fn genres(left: &[String], right: &[String]) -> Ordering {
-    left.iter()
-        .zip(right)
-        .map(|(left, right)| folded(left, right))
-        .find(|order| order.is_ne())
-        .unwrap_or_else(|| left.len().cmp(&right.len()))
-}
-
 fn contributor(track: &Track) -> &str {
     track
+        .meta
         .added_by
         .as_ref()
         .map(|added| added.name.as_str())
@@ -108,9 +114,8 @@ pub(super) fn hits(track: &Track, query: &str) -> bool {
         return true;
     }
 
-    [&track.name, &track.artists, &track.album]
+    [&*track.name, &*track.artists, &*track.album]
         .into_iter()
-        .map(String::as_str)
         .chain(std::iter::once(contributor(track)))
         .any(|field| holds(field, query))
 }

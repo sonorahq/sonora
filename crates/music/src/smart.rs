@@ -573,6 +573,76 @@ impl Operator {
     }
 }
 
+/// What a provider's smart playlists can test, so an editor offers only the rules that
+/// provider takes and never builds one it would refuse.
+#[derive(Clone, Copy, Debug)]
+pub struct RuleVocabulary {
+    /// The fields a rule picks from, in the order an editor lists them.
+    pub fields: &'static [&'static str],
+    /// The operators a rule on a field may use, first the one a fresh rule starts from. A
+    /// field outside `fields` answers an empty list.
+    pub operators: fn(&str) -> &'static [Operator],
+    /// Rules can be added to an ordinary playlist, which turns it into a smart one. Without
+    /// it only a playlist the provider already fills from rules opens in an editor.
+    pub converts: bool,
+    /// A rule may name a field outside `fields`, typed by hand, because the provider takes
+    /// any tag its library carries.
+    pub custom_fields: bool,
+}
+
+impl RuleVocabulary {
+    /// Navidrome's criteria: its own fields and the tags of its default mappings, every
+    /// operator on each, any other tag by name, and an ordinary playlist that takes rules.
+    pub const NAVIDROME: Self = Self {
+        fields: NAVIDROME_FIELDS,
+        operators: every_operator,
+        converts: true,
+        custom_fields: true,
+    };
+
+    /// Whether a rule may test `field` with `operator`.
+    pub fn allows(&self, field: &str, operator: Operator) -> bool {
+        (self.operators)(field).contains(&operator)
+    }
+}
+
+/// The Navidrome fields an editor lists: its own columns and the common tags of its default
+/// mappings. A rule can still name any other tag a scan has seen, since the server takes it.
+const NAVIDROME_FIELDS: &[&str] = &[
+    "title",
+    "album",
+    "artist",
+    "albumartist",
+    "composer",
+    "genre",
+    "mood",
+    "grouping",
+    "releasetype",
+    "recordlabel",
+    "year",
+    "playcount",
+    "rating",
+    "loved",
+    "comment",
+    "path",
+    "dateadded",
+    "dateloved",
+    "lastplayed",
+    "bpm",
+    "compilation",
+    "duration",
+    "tracknumber",
+    "discnumber",
+    "bitrate",
+    "size",
+    "missing",
+    "hascoverart",
+];
+
+fn every_operator(_field: &str) -> &'static [Operator] {
+    Operator::ALL
+}
+
 /// A condition's value, typed the way the server reads it: a boolean is a boolean and a
 /// number a number, never a string spelled like one.
 #[derive(Clone, Debug, PartialEq)]

@@ -26,7 +26,7 @@ async fn youtube_lists_a_playlist_it_made_as_owned_and_adds_to_it() -> Result<()
             .search(QUERY)
             .await?
             .into_iter()
-            .find_map(|track| track.id)
+            .find_map(|track| track.provider_id().map(str::to_owned))
             .context("the search found no track to add")?;
         api.add_track_to_playlist(&playlist_id, &track).await?;
         wait_until_holds(api, &playlist_id, &track).await
@@ -61,7 +61,7 @@ async fn youtube_marks_only_the_accounts_own_library_playlists_as_owned() -> Res
     let mut wrong = Vec::new();
     for playlist in &listed {
         let page = api
-            .playlist(&playlist.id)
+            .playlist(playlist.id.as_str())
             .await
             .with_context(|| format!("cannot read playlist {}", playlist.id))?
             .playlist;
@@ -104,7 +104,7 @@ async fn wait_until_listed(api: &dyn MusicApi, playlist_id: &str) -> Result<Play
             .playlists()
             .await?
             .into_iter()
-            .find(|playlist| playlist.id == playlist_id);
+            .find(|playlist| playlist.id.as_str() == playlist_id);
         if let Some(playlist) = found {
             return Ok(playlist);
         }
@@ -119,7 +119,7 @@ async fn wait_until_holds(api: &dyn MusicApi, playlist_id: &str, track_id: &str)
         let tracks = api.playlist_tracks(playlist_id).await?;
         if tracks
             .iter()
-            .any(|track| track.id.as_deref() == Some(track_id))
+            .any(|track| track.provider_id() == Some(track_id))
         {
             return Ok(());
         }

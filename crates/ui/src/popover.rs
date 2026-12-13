@@ -8,10 +8,11 @@ use gpui::{
 };
 
 use crate::button::Button;
+use crate::long_press::{self, LongPress};
 use crate::menu::{Menu, Trigger};
 
-/// Runs when a click on the trigger opens the popover.
-pub(crate) type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+/// Runs when a click or a long press on the trigger opens the popover.
+pub(crate) type Open = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 /// Opens or closes the popover from a click on its trigger, shared by either kind of trigger.
 type Toggle = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -54,6 +55,8 @@ impl Popovers {
     }
 }
 
+/// A trigger and the menu it opens. A click toggles the menu, and a long press opens it for a
+/// drag onto an item that picks it on release.
 #[derive(IntoElement)]
 pub struct Popover {
     base: Div,
@@ -65,7 +68,10 @@ pub struct Popover {
     /// What a screen reader calls the `face` trigger, which draws no text the reader can reach.
     name: Option<SharedString>,
     menu: Option<Menu>,
+    /// What a long press shows in place of `menu`.
+    hold_menu: Option<Menu>,
     selected: bool,
+    disabled: bool,
     commands: bool,
     on_open: Option<Open>,
 }
@@ -80,7 +86,9 @@ impl Popover {
             face: None,
             name: None,
             menu: None,
+            hold_menu: None,
             selected: false,
+            disabled: false,
             commands: false,
             on_open: None,
         }
@@ -109,8 +117,20 @@ impl Popover {
         self
     }
 
+    /// Shows `menu` instead of the regular one while a long press holds the popover open.
+    pub(crate) fn hold_menu(mut self, menu: Menu) -> Self {
+        self.hold_menu = Some(menu);
+        self
+    }
+
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Keeps a long press from opening the menu. A disabled button trigger already ignores clicks.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -119,13 +139,10 @@ impl Popover {
         self
     }
 
-    /// Runs `handler` when a click on the trigger opens the popover, not when it closes it, as
-    /// for reading afresh what the menu lists.
-    pub fn on_open(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_open = Some(Box::new(handler));
+    /// Runs `handler` when a click or a long press opens the popover, not when a click closes
+    /// it, as for reading afresh what the menu lists.
+    pub fn on_open(mut self, handler: impl Fn(&(), &mut Window, &mut App) + 'static) -> Self {
+        self.on_open = Some(Rc::new(handler));
         self
     }
 }
@@ -137,7 +154,7 @@ impl Styled for Popover {
 }
 
 impl RenderOnce for Popover {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             mut base,
             key,
@@ -146,7 +163,9 @@ impl RenderOnce for Popover {
             face,
             name,
             menu,
+            hold_menu,
             selected,
+            disabled,
             commands,
             on_open,
         } = self;
@@ -154,19 +173,35 @@ impl RenderOnce for Popover {
 
         let open = group.shows(key);
         let trigger = group.trigger(key);
+        let press =
+            (menu.is_some() && !disabled).then(|| LongPress::keyed(key, &group, window, cx));
+        let menu = match &press {
+            Some(press) => LongPress::menu(press, menu, hold_menu, cx),
+            None => menu,
+        };
         let toggle: Toggle = {
             let group = group.clone();
+            let press = press.clone();
+            let on_open = on_open.clone();
             Rc::new(move |event, window, cx| {
+                if press
+                    .as_ref()
+                    .is_some_and(|press| press.read(cx).swallows(event))
+                {
+                    return;
+                }
                 group.toggle(key);
                 if let Some(on_open) = on_open.as_ref().filter(|_| group.shows(key)) {
-                    on_open(event, window, cx);
+                    on_open(&(), window, cx);
                 }
                 cx.refresh_windows();
             })
         };
+        let head = head(trigger.clone())
+            .when_some(press, |head, press| long_press::track(head, press, on_open));
         let head = match (face, button) {
             (Some(face), _) => Some(
-                head(trigger.clone()).max_w_full().child(
+                head.max_w_full().child(
                     div()
                         .id(key)
                         .role(gpui::accesskit::Role::Button)
@@ -180,7 +215,7 @@ impl RenderOnce for Popover {
                 ),
             ),
             (None, Some(button)) => Some(
-                head(trigger.clone()).child(
+                head.child(
                     button
                         .selected(selected || open)
                         .expanded(open)

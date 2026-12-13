@@ -23,6 +23,8 @@ equalizer-filters = 滤波器
 equalizer-no-filters = 还没有滤波器。添加一个、选择上方的预设，或导入配置文件。
 equalizer-add-filter = 添加滤波器
 equalizer-remove-filter = 移除滤波器
+equalizer-filter = 滤波器 { $number }
+equalizer-filter-kind = 滤波器 { $number } 类型
 equalizer-kind-peak = 峰值
 equalizer-kind-low-shelf = 低架
 equalizer-kind-high-shelf = 高架
@@ -72,6 +74,18 @@ equalizer-rule-other = 其他任意设备
 equalizer-rule-playing = 正在播放
 equalizer-rule-replaces = 替换其规则
 equalizer-rule-choose-device = 选择设备
+equalizer-mode = 模式
+equalizer-preamp-level = 前级放大电平
+equalizer-no-gain-spoken = 无增益
+equalizer-filter-frequency = 滤波器 { $number } 频率
+equalizer-filter-gain = 滤波器 { $number } 增益
+equalizer-filter-width = 滤波器 { $number } 带宽
+equalizer-graph = 频率响应
+equalizer-graph-detail = { $count ->
+    [0] 无滤波器
+   *[other] { $count } 个滤波器
+    }，前级放大 { $db } dB
+equalizer-rule-device = 设备
 equalizer-rule-choose-sound = 选择音效
 equalizer-rule-add = 添加规则
 equalizer-rule-remove = 移除规则
@@ -94,6 +108,7 @@ equalizer-status-separator = {", "}
 equalizer-status-equalized = EQ
 equalizer-status-volume = 音量
 equalizer-status-normalized = 响度标准化
+equalizer-status-direct = 由 Soloist 播放，不经过 Sonora
 equalizer-status-rate = { $from } → { $to } kHz
 equalizer-status-bits = { $from } → { $to } 位
 equalizer-status-float = 浮点 → { $to } 位

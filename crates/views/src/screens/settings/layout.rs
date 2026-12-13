@@ -3,11 +3,10 @@
 //! under it. The header measures itself and every page starts below what it measured, so the
 //! header, the pages and the equalizer all work the places out here from the same numbers.
 
-use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, Global, Pixels, SharedString, Window, div, px};
 use router::{Destination, SettingsPage};
-use ui::{ActiveTheme as _, Button, Room, Scrollbar, Scroller, effects, heading};
+use ui::{ActiveTheme as _, Button, Label, Room, Scrollbar, Scroller, effects};
 
 use crate::chrome::Chrome;
 
@@ -24,19 +23,13 @@ pub(crate) struct Layout {
     pub(crate) margin: Pixels,
     /// How wide the content column is.
     pub(crate) width: Pixels,
+    /// How far right of the area's centre the header and the column stand, so on a wide window
+    /// they line up with a player bar centred on the window rather than on the page.
+    pub(crate) shift: Pixels,
     /// How tall the header measured last, which is where a page's title starts.
     pub(crate) top: Pixels,
     /// Whether the header has measured itself yet. Until it has, `top` is a guess.
     pub(crate) measured: bool,
-}
-
-/// What a page's title says and what stands at its end, both optional.
-#[derive(Default)]
-pub(crate) struct Heading {
-    /// The title in place of the page's own name, as while a search shows its results.
-    pub(crate) named: Option<SharedString>,
-    /// What stands at the title's end, as the switch that turns the page's feature on.
-    pub(crate) trailing: Option<AnyElement>,
 }
 
 /// The header's height as it last measured itself.
@@ -47,7 +40,8 @@ impl Global for HeaderHeight {}
 
 impl Layout {
     /// The places for the content area as the workspace last published it. The column is as
-    /// wide as the area leaves after the margins, up to `COLUMN`.
+    /// wide as the area leaves after the margins, up to `COLUMN`, and shifts as `Chrome::shift`
+    /// moves it within the margins.
     pub(crate) fn of(window: &Window, cx: &App) -> Self {
         let metrics = cx.theme().metrics;
         let margin = match Chrome::room(window, cx) {
@@ -55,11 +49,14 @@ impl Layout {
             Room::Roomy | Room::Wide | Room::Vast | Room::Grand => metrics.inset,
         };
         let content = Chrome::content(window, cx);
+        let width = (content - margin * 2.).clamp(Pixels::ZERO, COLUMN);
         let header = cx.try_global::<HeaderHeight>().and_then(|height| height.0);
+        let shift = Chrome::shift((content - width) / 2. - margin, window, cx);
 
         Self {
             margin,
-            width: (content - margin * 2.).clamp(Pixels::ZERO, COLUMN),
+            width,
+            shift,
             top: header.unwrap_or(Pixels::ZERO),
             measured: header.is_some(),
         }
@@ -154,60 +151,98 @@ fn headline(label: SharedString, trailing: Option<AnyElement>, cx: &App) -> Div 
         .gap_4()
         .h(cx.theme().metrics.field)
         .child(
-            heading(label.clone(), cx)
-                .id(SharedString::from(format!("settings-title-{label}")))
-                .role(Role::Heading)
-                .aria_level(1)
-                .aria_label(label),
+            Label::new(label.clone())
+                .title()
+                .heading(SharedString::from(format!("settings-title-{label}")), 1),
         )
         .children(trailing)
 }
 
-/// Lays a settings page out in its column, centred in the content area: the title, then `body`,
-/// scrolling together from just under the floating header, into which they dissolve.
-/// `destination` names the page for its title unless `heading` names it, and the heading's
-/// trailing element stands at the title's end. The page sits out the frames before the header has
-/// measured itself, so it never jumps.
-pub(crate) fn frame(
-    destination: &Destination,
-    heading: Heading,
+/// A settings page laid out in its column, centred in the content area: the title, then the
+/// children, scrolling together from just under the floating header, into which they dissolve.
+/// The title is the page's own name unless `named` gives another. The page sits out the frames
+/// before the header has measured itself, so it never jumps.
+#[derive(IntoElement)]
+pub(crate) struct SettingsFrame {
     id: &'static str,
-    scrollbar: &Entity<Scrollbar>,
-    body: impl IntoElement,
-    window: &Window,
-    cx: &mut App,
-) -> Div {
-    let layout = Layout::of(window, cx);
-    let theme = *cx.theme();
-    scrollbar.update(cx, |bar, cx| {
-        bar.set_track_top(layout.top, cx);
-    });
-    div()
-        .relative()
-        .size_full()
-        .when(!layout.measured, |page| page.invisible())
-        .child(
-            layout
-                .fade(
-                    Scroller::new(id, scrollbar)
-                        .bottom_inset(crate::chrome::Chrome::track_bottom(cx)),
-                )
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .w(layout.width)
-                        .pt(layout.top)
-                        .pb(theme.metrics.inset * 2.)
-                        .child(
-                            title(destination, heading.named, heading.trailing, cx)
-                                .mb(theme.metrics.inset),
-                        )
-                        .child(body),
-                ),
-        )
+    scrollbar: Entity<Scrollbar>,
+    destination: Destination,
+    named: Option<SharedString>,
+    trailing: Option<AnyElement>,
+    children: Vec<AnyElement>,
+}
+
+impl SettingsFrame {
+    pub(crate) fn new(
+        id: &'static str,
+        scrollbar: &Entity<Scrollbar>,
+        destination: Destination,
+    ) -> Self {
+        Self {
+            id,
+            scrollbar: scrollbar.clone(),
+            destination,
+            named: None,
+            trailing: None,
+            children: Vec::new(),
+        }
+    }
+
+    /// Titles the page `named` in place of its own name, as while a search shows its results.
+    pub(crate) fn named(mut self, named: SharedString) -> Self {
+        self.named = Some(named);
+        self
+    }
+
+    /// Stands `trailing` at the title's end, as the switch that turns the page's feature on.
+    pub(crate) fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
+        self
+    }
+}
+
+impl ParentElement for SettingsFrame {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for SettingsFrame {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let layout = Layout::of(window, cx);
+        let theme = *cx.theme();
+        self.scrollbar.update(cx, |bar, cx| {
+            bar.set_track_top(layout.top, cx);
+        });
+        div()
+            .relative()
+            .size_full()
+            .when(!layout.measured, |page| page.invisible())
+            .child(
+                layout
+                    .fade(
+                        Scroller::new(self.id, &self.scrollbar)
+                            .bottom_inset(crate::chrome::Chrome::track_bottom(cx)),
+                    )
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .relative()
+                            .left(layout.shift)
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .w(layout.width)
+                            .pt(layout.top)
+                            .pb(theme.metrics.inset * 2.)
+                            .child(
+                                title(&self.destination, self.named, self.trailing, cx)
+                                    .mb(theme.metrics.inset),
+                            )
+                            .children(self.children),
+                    ),
+            )
+    }
 }

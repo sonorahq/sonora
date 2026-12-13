@@ -52,6 +52,9 @@ const HERTZ: f32 = 180.;
 const STALL: Duration = Duration::from_millis(64);
 const REST: Pixels = px(0.5);
 const SPRING_REST: Pixels = px(0.05);
+/// How long a requested frame may take before the glide asks for another, in case the window
+/// never delivered the first and the glide would otherwise wait on it forever.
+const LOST: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 struct Drift {
@@ -60,7 +63,10 @@ struct Drift {
     velocity: Point<f32>,
     gliding: bool,
     springing: bool,
-    armed: bool,
+    /// When the frame the glide waits on was requested, while one is outstanding.
+    armed: Option<Instant>,
+    /// Counts the frames the glide requested, so a late one that was asked for again runs once.
+    ticket: u64,
     eased: Option<f32>,
     beat: Option<Instant>,
     /// The offset the glide last wrote or started from. A step or aim that finds the scroll
@@ -110,6 +116,14 @@ impl Glide {
         if !drift.gliding {
             drift.shown = scroll.offset();
             drift.velocity = Point::default();
+        }
+    }
+
+    /// Asks again for a frame a glide under way has waited on for longer than `LOST`. A render
+    /// calls it, so a glide whose frame went missing carries on without new input.
+    pub fn revive(&self, scroll: &impl ScrollPosition, window: &mut Window) {
+        if self.drift.borrow().gliding {
+            self.schedule_frame(scroll, window);
         }
     }
 
@@ -171,9 +185,11 @@ impl Glide {
         scroll.set_offset(landed);
     }
 
-    pub fn stop_spring(&self, scroll: &impl ScrollPosition) -> bool {
+    /// Stops a glide under way where the scroll stands now, for input that places the view
+    /// itself. Returns whether there was one to stop.
+    pub fn stop(&self, scroll: &impl ScrollPosition) -> bool {
         let mut drift = self.drift.borrow_mut();
-        if !drift.springing {
+        if !drift.gliding {
             return false;
         }
         drift.shown = scroll.offset();
@@ -211,23 +227,32 @@ impl Glide {
     }
 
     fn schedule_frame(&self, scroll: &impl ScrollPosition, window: &mut Window) {
-        {
+        let ticket = {
             let mut drift = self.drift.borrow_mut();
-            if drift.armed {
+            let now = Instant::now();
+            if drift
+                .armed
+                .is_some_and(|asked| now.duration_since(asked) < LOST)
+            {
                 return;
             }
-            drift.armed = true;
-        }
+            drift.armed = Some(now);
+            drift.ticket = drift.ticket.wrapping_add(1);
+            drift.ticket
+        };
 
         let glide = self.clone();
         let scroll = scroll.clone();
-        window.on_next_frame(move |window, cx| glide.step(&scroll, window, cx));
+        window.on_next_frame(move |window, cx| glide.step(ticket, &scroll, window, cx));
     }
 
-    fn step<S: ScrollPosition>(&self, scroll: &S, window: &mut Window, cx: &mut App) {
+    fn step<S: ScrollPosition>(&self, ticket: u64, scroll: &S, window: &mut Window, cx: &mut App) {
         let landed = {
             let mut drift = self.drift.borrow_mut();
-            drift.armed = false;
+            if drift.ticket != ticket {
+                return;
+            }
+            drift.armed = None;
             if !drift.gliding {
                 return;
             }
@@ -239,8 +264,11 @@ impl Glide {
                 .replace(now)
                 .map(|beat| now.duration_since(beat).min(STALL))
                 .unwrap_or_else(|| Duration::from_secs_f32(1. / HERTZ));
-            let target = held(drift.target, scroll);
             let springing = drift.springing;
+            let target = match springing {
+                true => landing(drift.target, scroll, window),
+                false => held(drift.target, scroll),
+            };
             let settled = if springing {
                 let spring = self.spring.expect("a springing glide has a spring");
                 let x = spring.step(
@@ -297,7 +325,10 @@ impl Glide {
             }
             None => window.refresh(),
         }
-        self.schedule_frame(scroll, window);
+        // A glide that has landed asks for no frame, since the next would find nothing to do.
+        if self.drift.borrow().gliding {
+            self.schedule_frame(scroll, window);
+        }
     }
 }
 
@@ -347,6 +378,29 @@ fn grid(at: Point<Pixels>, window: &Window) -> Point<Pixels> {
     point(snapped(at.x, window), snapped(at.y, window))
 }
 
+/// Where a spring heading for `at` comes to rest: the nearest whole device pixel the scroll can
+/// reach. The offset a spring leaves behind is drawn rounded, so a rest between pixels would jump
+/// to one on the frame the spring lets go.
+fn landing(at: Point<Pixels>, scroll: &impl ScrollPosition, window: &Window) -> Point<Pixels> {
+    let (at, reach, scale) = (held(at, scroll), scroll.max_offset(), window.scale_factor());
+    point(
+        pixel_within(at.x, reach.x, scale),
+        pixel_within(at.y, reach.y, scale),
+    )
+}
+
+/// The whole device pixel nearest an offset that already lies between `-reach` and zero, rounded
+/// inward when the nearest one lies past `-reach`.
+fn pixel_within(offset: Pixels, reach: Pixels, scale: f32) -> Pixels {
+    let device = offset.as_f32() * scale;
+    let nearest = device.round();
+    let pixel = match nearest < -reach.max(Pixels::ZERO).as_f32() * scale {
+        true => device.ceil(),
+        false => nearest,
+    };
+    px(pixel / scale)
+}
+
 fn held(at: Point<Pixels>, scroll: &impl ScrollPosition) -> Point<Pixels> {
     let reach = scroll.max_offset();
 
@@ -354,4 +408,18 @@ fn held(at: Point<Pixels>, scroll: &impl ScrollPosition) -> Point<Pixels> {
         at.x.clamp(-reach.x.max(Pixels::ZERO), Pixels::ZERO),
         at.y.clamp(-reach.y.max(Pixels::ZERO), Pixels::ZERO),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_spring_rests_on_the_nearest_device_pixel_it_can_reach() {
+        // -70.8 lies on -88.5 device pixels at a scale of 1.25
+        assert_eq!(pixel_within(px(-70.8), px(500.), 1.25), px(-71.2));
+        assert_eq!(pixel_within(px(-70.4), px(500.), 1.25), px(-70.4));
+        assert_eq!(pixel_within(px(-10.6), px(10.6), 1.), px(-10.));
+        assert_eq!(pixel_within(px(0.), px(0.), 2.), px(0.));
+    }
 }

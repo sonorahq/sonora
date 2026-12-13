@@ -1,6 +1,7 @@
 //! Scrobbling to Last.fm, Libre.fm, ListenBrainz, Maloja and teal.fm: linking an account and
 //! sending what played, under the rules every one of them shares.
 
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -13,13 +14,22 @@ use serde::{Deserialize, Serialize};
 mod audioscrobbler;
 mod listenbrainz;
 mod maloja;
+mod musicbrainz;
 mod tealfm;
 
-/// A track shorter than this never counts, and a play this long always does. Last.fm wrote both
-/// rules and ListenBrainz, Maloja and teal.fm repeat them, so they belong to the play rather than
-/// to any one service.
+/// A track shorter than this never counts, and with [`Threshold::full_play`] on a play this long
+/// always does. Last.fm wrote both rules and ListenBrainz, Maloja and teal.fm repeat them, so they
+/// belong to the play rather than to any one service.
 const MIN_LENGTH: Duration = Duration::from_secs(30);
 const FULL_PLAY: Duration = Duration::from_secs(240);
+/// How far short of the end a play may stop and still count as played to the end, since the last
+/// position report lands a moment before the track does.
+const END_SLACK: Duration = Duration::from_secs(3);
+/// The shares of a track a listener may ask to hear before a play counts. Nothing below Last.fm's
+/// half, so a setting can only make the rule stricter.
+pub const PERCENT_RANGE: RangeInclusive<u8> = 50..=100;
+/// How long one request to a scrobbling service may take.
+const REQUEST_WAIT: Duration = Duration::from_secs(30);
 
 /// Every scrobbling service the app offers, in the order the settings screen lists them.
 pub fn services() -> Vec<Arc<dyn Service>> {
@@ -60,22 +70,108 @@ impl std::fmt::Display for KeyRefused {
 
 impl std::error::Error for KeyRefused {}
 
-/// One listen: what played and when it started.
-#[derive(Clone, Debug)]
+/// The service refused the listens themselves, so sending them again cannot help and they are
+/// dropped. Any other failure leaves them waiting for the next attempt.
+#[derive(Debug)]
+pub struct Rejected(pub String);
+
+impl Rejected {
+    /// Whether `error`, or the error it wraps under its context, refused the listens for good.
+    pub fn in_error(error: &anyhow::Error) -> bool {
+        error.downcast_ref::<Self>().is_some()
+    }
+}
+
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the scrobbling service rejected the listens: {}", self.0)
+    }
+}
+
+impl std::error::Error for Rejected {}
+
+/// One listen: what played and when it started. It is stored while it waits to be sent, so its
+/// fields are part of the saved backlog.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Play {
     pub artist: String,
     pub title: String,
     pub album: Option<String>,
     pub duration: Duration,
     pub at: SystemTime,
+    /// The recording's ISRC, when the provider knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isrc: Option<String>,
+    /// Every credited artist by name, `artist` first. Empty when the provider credits nobody
+    /// apart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<String>,
+    /// The track's place on its album, when the provider says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc_number: Option<u32>,
+    /// The public streaming service the track played from. `None` for a file or a server of
+    /// the listener's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+}
+
+/// Where on a public streaming service a listen was played.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Source {
+    /// The service's canonical domain, such as `spotify.com`.
+    pub domain: String,
+    /// The service's own name, such as `Spotify`.
+    pub name: String,
+    /// The track's public page.
+    pub url: String,
+    #[serde(default)]
+    pub ids: SourceIds,
+}
+
+/// The service's own ids of a played track that ListenBrainz keeps beside its page.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub enum SourceIds {
+    #[default]
+    None,
+    /// Links to the track's album and artists on Spotify. The track's own link is the page.
+    Spotify {
+        album: Option<String>,
+        artists: Vec<String>,
+    },
+    /// The YouTube video id.
+    YouTube(String),
+}
+
+/// How much of a track has to play before the play counts. The default is Last.fm's rule, half
+/// the track or four minutes, whichever comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Threshold {
+    /// The percent of the track's length that has to play, within [`PERCENT_RANGE`].
+    pub percent: u8,
+    /// Whether four minutes of listening count however long the track is.
+    pub full_play: bool,
+}
+
+impl Default for Threshold {
+    fn default() -> Self {
+        Self {
+            percent: 50,
+            full_play: true,
+        }
+    }
 }
 
 impl Play {
     /// Whether `played`, the time actually listened with seeks left out, has earned the listen a
-    /// submission. A track under thirty seconds never earns one, however long it ran.
-    pub fn earned(&self, played: Duration) -> bool {
-        self.duration >= MIN_LENGTH
-            && (played >= FULL_PLAY || played.as_secs_f64() * 2. >= self.duration.as_secs_f64())
+    /// submission under `threshold`. A track under thirty seconds never earns one, however long
+    /// it ran, and a share close to the whole track is met [`END_SLACK`] before the end.
+    pub fn earned(&self, played: Duration, threshold: Threshold) -> bool {
+        let share = (self.duration.as_nanos() * u128::from(threshold.percent)).div_ceil(100);
+        let share = share.min(self.duration.saturating_sub(END_SLACK).as_nanos());
+        let share = played.as_nanos() >= share;
+        self.duration >= MIN_LENGTH && (share || threshold.full_play && played >= FULL_PLAY)
     }
 
     /// The start of the play in seconds since the epoch, which is how every service spells it.
@@ -141,7 +237,7 @@ pub enum Secret {
 
 /// A linked scrobbling account, both as `Service::connect` returns it and as [`store`] keeps it.
 /// `session` is whatever authenticates a later submission, so an empty one means the account is
-/// not linked. Whether listens go to it is a preference that `settings.json` keeps.
+/// not linked. Whether listens go to it is a preference that `settings.toml` keeps.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Account {
@@ -173,7 +269,7 @@ impl Account {
 /// A scrobbling service: how it is linked, and how a linked account submits listens.
 #[async_trait]
 pub trait Service: Send + Sync {
-    /// The slug that keys the account in `settings.json` and names the i18n keys of its row.
+    /// The slug that keys the account in `settings.toml` and names the i18n keys of its row.
     fn id(&self) -> &'static str;
 
     /// What the settings row has to collect before `connect` can run.
@@ -191,8 +287,8 @@ pub trait Service: Send + Sync {
 
     /// Whether `played` has earned the listen a submission to this service. Most services follow
     /// [`Play::earned`], and one with a stricter rule of its own narrows it.
-    fn earned(&self, play: &Play, played: Duration) -> bool {
-        play.earned(played)
+    fn earned(&self, play: &Play, played: Duration, threshold: Threshold) -> bool {
+        play.earned(played, threshold)
     }
 
     /// Tells the service what is playing right now and where playback stands in it. It runs on
@@ -210,9 +306,15 @@ pub trait Service: Send + Sync {
         Ok(())
     }
 
-    /// Submits finished listens. Every service takes a batch, so one listen is a slice of one.
-    /// The account is one `connect` returned, since a row only submits while its account is
-    /// linked and switched on.
+    /// The most listens one `scrobble` call sends in a single request, so a call that fails
+    /// has sent none of them. The backlog is drained in slices of this size.
+    fn batch(&self) -> usize {
+        1
+    }
+
+    /// Submits finished listens, oldest first. The account is one `connect` returned, since a
+    /// row only submits while its account is linked and switched on. A refusal of the listens
+    /// themselves comes back as [`Rejected`], and any other error keeps them for a retry.
     async fn scrobble(&self, account: &Account, plays: &[Play]) -> Result<()>;
 }
 
@@ -253,10 +355,16 @@ fn file(service: &str) -> PathBuf {
 }
 
 /// The one http client every service shares, so they pool connections and reuse TLS sessions
-/// between them rather than each holding its own.
+/// between them rather than each holding its own. A request that stalls fails after
+/// [`REQUEST_WAIT`], so a dead server cannot hold up the listens waiting behind it.
 fn http() -> &'static reqwest::Client {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
-    HTTP.get_or_init(reqwest::Client::new)
+    HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(REQUEST_WAIT)
+            .build()
+            .unwrap_or_default()
+    })
 }
 
 /// The server url without its trailing slash, with `https://` added when the user left the

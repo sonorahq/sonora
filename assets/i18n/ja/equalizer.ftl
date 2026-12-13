@@ -23,6 +23,8 @@ equalizer-filters = フィルター
 equalizer-no-filters = フィルターはまだありません。追加するか、上のプリセットを選ぶか、プロファイルをインポートしてください。
 equalizer-add-filter = フィルターを追加
 equalizer-remove-filter = フィルターを削除
+equalizer-filter = フィルター { $number }
+equalizer-filter-kind = フィルター { $number } のタイプ
 equalizer-kind-peak = ピーク
 equalizer-kind-low-shelf = ローシェルフ
 equalizer-kind-high-shelf = ハイシェルフ
@@ -69,6 +71,18 @@ equalizer-rule-other = その他のデバイス
 equalizer-rule-playing = 再生中
 equalizer-rule-replaces = 既存のルールを置き換えます
 equalizer-rule-choose-device = デバイスを選択
+equalizer-mode = モード
+equalizer-preamp-level = プリアンプのレベル
+equalizer-no-gain-spoken = ゲインなし
+equalizer-filter-frequency = フィルター { $number } の周波数
+equalizer-filter-gain = フィルター { $number } のゲイン
+equalizer-filter-width = フィルター { $number } の帯域幅
+equalizer-graph = 周波数特性
+equalizer-graph-detail = { $count ->
+    [0] フィルターなし
+   *[other] フィルター{ $count }個
+    }、プリアンプ { $db } dB
+equalizer-rule-device = デバイス
 equalizer-rule-choose-sound = サウンドを選択
 equalizer-rule-add = ルールを追加
 equalizer-rule-remove = ルールを削除
@@ -91,6 +105,7 @@ equalizer-status-separator = {", "}
 equalizer-status-equalized = EQ
 equalizer-status-volume = 音量
 equalizer-status-normalized = 平準化
+equalizer-status-direct = Soloist が再生し、Sonora を経由しません
 equalizer-status-rate = { $from } → { $to } kHz
 equalizer-status-bits = { $from } → { $to }ビット
 equalizer-status-float = 浮動小数点 → { $to }ビット

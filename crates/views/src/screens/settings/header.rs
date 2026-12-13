@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Render, Window, div, px};
 use router::{Destination, SettingsPage, SettingsTab, navigate};
-use ui::{ActiveTheme as _, Button, Room, TabBar, VeilEdge, effects, veil};
+use ui::{ActiveTheme as _, Button, Room, TabBar, VeilEdge, VeilRamp, effects, veil};
 
 use super::{Layout, SettingsView};
 use crate::chrome::Chrome;
@@ -120,6 +120,7 @@ impl Render for SettingsHeader {
             .when(effects() || !theme.transparent, |header| {
                 header.child(veil(
                     VeilEdge::Top,
+                    VeilRamp::Steep,
                     layout.top,
                     BLUR,
                     theme.background,
@@ -129,14 +130,33 @@ impl Render for SettingsHeader {
             })
             .child(
                 div()
+                    .relative()
+                    .left(layout.shift)
                     .flex()
                     .flex_col()
                     .items_center()
                     .w_full()
                     .gap_2()
                     .py(theme.metrics.inset)
-                    .child(div().w(layout.width).child(search))
-                    .child(div().flex().justify_center().w(layout.width).child(tabs)),
+                    // The field and the pill keep the pointer from the rows passing under them,
+                    // which still take the wheel. The block sits on wrappers, since a blocking
+                    // hitbox also hides the listeners of the element's own ancestors.
+                    .child(
+                        div()
+                            .w(layout.width)
+                            .block_mouse_except_scroll()
+                            .child(search),
+                    )
+                    .child(
+                        div().flex().justify_center().w(layout.width).child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .max_w_full()
+                                .block_mouse_except_scroll()
+                                .child(tabs),
+                        ),
+                    ),
             )
     }
 }

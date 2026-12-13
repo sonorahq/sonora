@@ -36,6 +36,9 @@ pub struct Play<'a> {
     pub repeat_context: Option<bool>,
     pub repeat_track: Option<bool>,
     pub origin: (&'a str, &'a str),
+    /// The songs the context plays, in order, given in place of letting Spotify read the
+    /// context, as a queue the app shuffled itself does. Empty leaves the context to Spotify.
+    pub tracks: &'a [String],
 }
 
 impl Session {
@@ -65,11 +68,11 @@ impl ConnectDevice<'_> {
     }
 
     pub async fn next(&self) -> Result<()> {
-        self.send(json!({ "endpoint": "skip_next" })).await
+        self.skip(true, None).await
     }
 
     pub async fn previous(&self) -> Result<()> {
-        self.send(json!({ "endpoint": "skip_prev" })).await
+        self.skip(false, None).await
     }
 
     pub async fn seek(&self, position: Duration) -> Result<()> {
@@ -109,11 +112,51 @@ impl ConnectDevice<'_> {
             .await
     }
 
-    /// Skips directly to an upcoming queue occurrence.
-    pub async fn skip_to(&self, target: &ProvidedTrack) -> Result<()> {
+    /// Skips directly to an occurrence on the requested side of the queue.
+    pub async fn skip_to(&self, target: &ProvidedTrack, forward: bool) -> Result<()> {
+        self.skip(forward, Some(target)).await
+    }
+
+    async fn skip(&self, forward: bool, target: Option<&ProvidedTrack>) -> Result<()> {
+        let mut command = json!({ "endpoint": if forward { "skip_next" } else { "skip_prev" } });
+        if let Some(track) = target {
+            command["track"] =
+                json!({ "uri": track.uri, "uid": track.uid, "metadata": track.metadata });
+        }
+        self.send(command).await
+    }
+
+    /// Replaces what the device played before and plays next, in chronological order.
+    pub async fn set_queue(
+        &self,
+        previous: &[ProvidedTrack],
+        next: &[ProvidedTrack],
+    ) -> Result<()> {
+        let tracks = |tracks: &[ProvidedTrack]| -> Vec<Value> {
+            tracks
+                .iter()
+                .map(|track| {
+                    let mut entry = json!({ "uri": track.uri, "provider": track.provider, "metadata": track.metadata });
+                    if !track.uid.is_empty() {
+                        entry["uid"] = track.uid.as_str().into();
+                    }
+                    entry
+                })
+                .collect()
+        };
+        // without the delimiter the device fills the list up again from the context, after the
+        // last song in it whose place in the context it knows
+        let mut next = tracks(next);
+        next.push(json!({
+            "uri": "spotify:delimiter",
+            "uid": "delimiter0",
+            "provider": "context",
+            "metadata": { "hidden": "true", "iteration": "0" },
+        }));
         self.send(json!({
-            "endpoint": "skip_next",
-            "track": { "uri": target.uri, "uid": target.uid, "metadata": target.metadata },
+            "endpoint": "set_queue",
+            "next_tracks": next,
+            "prev_tracks": tracks(previous),
         }))
         .await
     }
@@ -140,9 +183,19 @@ impl ConnectDevice<'_> {
             }
             options["skip_to"] = skip_to;
         }
+        let mut context =
+            json!({ "uri": play.context_uri, "url": play.context_url, "metadata": {} });
+        if !play.tracks.is_empty() {
+            let tracks: Vec<_> = play
+                .tracks
+                .iter()
+                .map(|uri| json!({ "uri": uri }))
+                .collect();
+            context["pages"] = json!([{ "tracks": tracks }]);
+        }
         self.send(json!({
             "endpoint": "play",
-            "context": { "uri": play.context_uri, "url": play.context_url, "metadata": {} },
+            "context": context,
             "play_origin": { "feature_identifier": play.origin.0, "feature_version": play.origin.1 },
             "options": options,
         })).await

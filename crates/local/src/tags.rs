@@ -1,11 +1,12 @@
-use std::fs::File;
+use std::fs::{File, FileTimes};
 use std::io::Read as _;
-use std::path::Path;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use engine::Loudness;
-use lofty::config::{ParseOptions, WriteOptions};
+use lofty::config::{ParseOptions, ParsingMode, WriteOptions};
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::{Frame, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
 use lofty::mpeg::MpegFile;
@@ -20,9 +21,12 @@ use super::wire;
 
 const BREAKS: [char; 2] = ['\n', '\r'];
 
+/// The tags the editor and the lyrics read. Pictures are left in the file, since a cover of
+/// several megabytes is none of theirs.
 pub fn read(path: &Path) -> Result<TrackTags> {
     let tagged = Probe::open(path)
         .with_context(|| format!("cannot open {}", path.display()))?
+        .options(ParseOptions::new().read_cover_art(false))
         .read()
         .with_context(|| format!("cannot read the tags in {}", path.display()))?;
     let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
@@ -33,15 +37,15 @@ pub fn read(path: &Path) -> Result<TrackTags> {
         title: text(tag.title()),
         artists: wire::artists(tag),
         album: text(tag.album()),
-        album_artist: held(tag, ItemKey::AlbumArtist),
+        album_artists: wire::album_artists(tag),
         track_number: number(tag.track()),
         track_total: number(tag.track_total()),
         disc_number: number(tag.disk()),
         disc_total: number(tag.disk_total()),
-        year: tag
+        date: tag
             .date()
             .filter(|date| date.year > 0)
-            .map(|date| date.year.to_string())
+            .map(|date| date.to_string())
             .unwrap_or_default(),
         genre: text(tag.genre()),
         composer: held(tag, ItemKey::Composer),
@@ -164,7 +168,7 @@ fn synchronized(path: &Path) -> Option<Vec<LyricsLine>> {
         return None;
     }
     let mut file = File::open(path).ok()?;
-    let mpeg = MpegFile::read_from(&mut file, ParseOptions::new()).ok()?;
+    let mpeg = MpegFile::read_from(&mut file, ParseOptions::new().read_cover_art(false)).ok()?;
     let frame = mpeg
         .id3v2()?
         .into_iter()
@@ -175,7 +179,7 @@ fn synchronized(path: &Path) -> Option<Vec<LyricsLine>> {
             if frame.id().as_str() != "SYLT" {
                 return None;
             }
-            SynchronizedTextFrame::parse(&binary.data, frame.flags()).ok()
+            SynchronizedTextFrame::parse(&binary.data, ParsingMode::BestAttempt, frame.flags()).ok()
         })
         .filter(|synced| synced.timestamp_format == TimestampFormat::MS)
         // Many taggers never set the type, so untyped frames stay; chords and events do not.
@@ -255,15 +259,15 @@ fn millis(value: u32) -> Duration {
     Duration::from_millis(u64::from(value))
 }
 
+/// Writes the editor's tags. The date is written only when it differs from the one the editor was
+/// shown, so a more precise date in a secondary tag survives an edit of another field.
 pub fn write(path: &Path, tags: &TrackTags) -> Result<()> {
+    let date_changed = read(path)?.date != tags.date;
     update(path, |tag| {
         set(tag, ItemKey::TrackTitle, &tags.title);
         set_artists(tag, &tags.artists);
         set(tag, ItemKey::AlbumTitle, &tags.album);
-        if held(tag, ItemKey::AlbumArtist) != tags.album_artist.trim() {
-            tag.remove_key(ItemKey::AlbumArtists);
-            set(tag, ItemKey::AlbumArtist, &tags.album_artist);
-        }
+        set_album_artists(tag, &tags.album_artists);
         set(tag, ItemKey::Genre, &tags.genre);
         set(tag, ItemKey::Composer, &tags.composer);
         set(tag, ItemKey::Publisher, &tags.publisher);
@@ -275,18 +279,67 @@ pub fn write(path: &Path, tags: &TrackTags) -> Result<()> {
         counted(tag, ItemKey::TrackTotal, &tags.track_total);
         counted(tag, ItemKey::DiscNumber, &tags.disc_number);
         counted(tag, ItemKey::DiscTotal, &tags.disc_total);
-        set_year(tag, &tags.year);
+        if date_changed {
+            set_date(tag, &tags.date);
+        }
     })
 }
 
-pub fn write_year(path: &Path, value: &str) -> Result<()> {
-    update(path, |tag| set_year(tag, value))
+pub fn write_date(path: &Path, value: &str) -> Result<()> {
+    update(path, |tag| set_date(tag, value))
+}
+
+/// Runs `write` on the file at `path`. With `keep_dates` the file gets back the access and
+/// modification times it had before, so its date added in the library stays where it was.
+pub fn rewrite(
+    path: &Path,
+    keep_dates: bool,
+    write: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    if !keep_dates {
+        return write(path);
+    }
+    let before = std::fs::metadata(path)
+        .with_context(|| format!("cannot read the dates of {}", path.display()))?;
+    write(path)?;
+    let mut times = FileTimes::new();
+    if let Ok(modified) = before.modified() {
+        times = times.set_modified(modified);
+    }
+    if let Ok(accessed) = before.accessed() {
+        times = times.set_accessed(accessed);
+    }
+    File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_times(times))
+        .with_context(|| format!("cannot restore the dates of {}", path.display()))
+}
+
+/// Applies `change` to a copy of the file and moves the copy over it, so a decoder playing the file
+/// keeps reading the audio it opened rather than bytes the new tag has shifted. A file whose folder
+/// takes no copy, or whose copy cannot replace it, is rewritten in place.
+fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
+    let Some(draft) = Draft::beside(path) else {
+        return edit_in_place(path, change);
+    };
+    edit_in_place(&draft.path, &change)?;
+    match draft.replace() {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            log::debug!(
+                "tags: cannot replace {}, rewriting it in place: {error}",
+                path.display()
+            );
+            edit_in_place(path, change)
+        }
+    }
 }
 
 /// Applies `change` to every tag the file holds, adding its primary tag when it has none, so a
 /// player that reads a secondary tag such as ID3v1 sees the edit too. A leading ID3v2.3 tag is
 /// saved as ID3v2.3 again, since players that cannot read ID3v2.4 fall back to the stale ID3v1.
-fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
+fn edit_in_place(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
     let mut tagged = Probe::open(path)
         .with_context(|| format!("cannot open {}", path.display()))?
         .read()
@@ -314,6 +367,56 @@ fn update(path: &Path, change: impl Fn(&mut Tag)) -> Result<()> {
         drop_stacked_id3v2(path)?;
     }
     Ok(())
+}
+
+/// A copy of a file in its own folder, which takes the edit and then replaces the file. The copy
+/// keeps the file's name after a hidden prefix, since lofty tells the format by the extension, and
+/// a copy that never replaced the file is removed when dropped.
+struct Draft {
+    path: PathBuf,
+    target: PathBuf,
+}
+
+impl Draft {
+    /// Copies `path` beside the file it names, following a symbolic link so the link survives the
+    /// move. `None` when the copy cannot be made, or when a file of the copy's name is already
+    /// there, which is left alone.
+    fn beside(path: &Path) -> Option<Self> {
+        let target = std::fs::canonicalize(path).ok()?;
+        let name = target.file_name()?.to_string_lossy();
+        let draft = target.with_file_name(format!(".sonora-{name}"));
+        let mut copy = File::options()
+            .write(true)
+            .create_new(true)
+            .open(&draft)
+            .inspect_err(|error| log::debug!("tags: cannot copy {}: {error}", path.display()))
+            .ok()?;
+        let draft = Self {
+            path: draft,
+            target,
+        };
+        let copied = File::open(&draft.target).and_then(|mut original| {
+            std::io::copy(&mut original, &mut copy)?;
+            copy.set_permissions(original.metadata()?.permissions())
+        });
+        if let Err(error) = copied {
+            log::debug!("tags: cannot copy {}: {error}", path.display());
+            return None;
+        }
+        Some(draft)
+    }
+
+    /// Moves the edited copy over the file. A decoder holding the file open goes on reading the
+    /// replaced one until it closes it.
+    fn replace(self) -> std::io::Result<()> {
+        std::fs::rename(&self.path, &self.target)
+    }
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.path).ok();
+    }
 }
 
 fn leads_with_id3v23(path: &Path) -> bool {
@@ -345,22 +448,21 @@ fn drop_stacked_id3v2(path: &Path) -> Result<()> {
         .with_context(|| format!("cannot drop the stacked tags in {}", path.display()))
 }
 
-/// Writes the year, leaving the date alone while its year reads the same, so a month and day
-/// survive, and so does a date the editor showed no year for.
-fn set_year(tag: &mut Tag, value: &str) {
-    let wanted = year(value);
-    if wanted == tag.date().map(|date| date.year) {
+/// Writes the date, leaving the file's own spelling alone while it reads as the same date. An empty
+/// value removes the date and a value that is not a date leaves it alone, so a typo never clears it.
+fn set_date(tag: &mut Tag, value: &str) {
+    let wanted = match value.trim().is_empty() {
+        true => None,
+        false => match date(value) {
+            Some(date) => Some(date),
+            None => return,
+        },
+    };
+    if wanted == tag.date().filter(|date| date.year > 0) {
         return;
     }
     match wanted {
-        Some(year) => tag.set_date(Timestamp {
-            year,
-            month: None,
-            day: None,
-            hour: None,
-            minute: None,
-            second: None,
-        }),
+        Some(date) => tag.set_date(date),
         None => tag.remove_date(),
     }
 }
@@ -408,8 +510,23 @@ fn id3v2_len(bytes: &[u8]) -> Option<usize> {
     Some(10 + size + footer).filter(|len| *len <= bytes.len())
 }
 
-fn year(value: &str) -> Option<u16> {
-    value.trim().parse().ok().filter(|year| *year > 0)
+/// A bare year or a full ISO date such as `2004-05-12`, spelled the way the editor shows a date.
+/// Anything else is `None`, since lofty would read a typo as a shorter date and drop an
+/// out-of-range one when it saves.
+fn date(value: &str) -> Option<Timestamp> {
+    let value = value.trim();
+    let date = value.parse::<Timestamp>().ok()?;
+    let fits = |field: Option<u8>, range: RangeInclusive<u8>| {
+        field.is_none_or(|field| range.contains(&field))
+    };
+    (date.year > 0
+        && date.to_string() == value
+        && fits(date.month, 1..=12)
+        && fits(date.day, 1..=31)
+        && fits(date.hour, 0..=23)
+        && fits(date.minute, 0..=59)
+        && fits(date.second, 0..=59))
+    .then_some(date)
 }
 
 /// Writes one field, leaving it alone when it already reads as `value`, so a key the file holds
@@ -429,26 +546,41 @@ fn set(tag: &mut Tag, key: ItemKey, value: &str) {
     }
 }
 
-/// Writes one value per artist under both artist keys. An unchanged list leaves the original
-/// credit untouched when editing another field.
+/// Writes one value per artist under both track artist keys. An unchanged list leaves the
+/// original credit untouched when editing another field.
 fn set_artists(tag: &mut Tag, artists: &[String]) {
-    let artists: Vec<String> = artists
+    if wire::artists(tag) != names(artists) {
+        set_names(tag, [ItemKey::TrackArtist, ItemKey::TrackArtists], artists);
+    }
+}
+
+/// Writes one value per artist under both album artist keys. An unchanged list leaves the
+/// original credit untouched when editing another field.
+fn set_album_artists(tag: &mut Tag, artists: &[String]) {
+    if wire::album_artists(tag) != names(artists) {
+        set_names(tag, [ItemKey::AlbumArtist, ItemKey::AlbumArtists], artists);
+    }
+}
+
+/// Replaces every value under `keys` with one value per nonempty name, in order.
+fn set_names(tag: &mut Tag, keys: [ItemKey; 2], artists: &[String]) {
+    for key in keys {
+        tag.remove_key(key);
+    }
+    for name in names(artists) {
+        for key in keys {
+            tag.push(TagItem::new(key, ItemValue::Text(name.clone())));
+        }
+    }
+}
+
+/// The trimmed names, without the empty ones.
+fn names(artists: &[String]) -> Vec<String> {
+    artists
         .iter()
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
-        .collect();
-    if wire::artists(tag) == artists {
-        return;
-    }
-    tag.remove_key(ItemKey::TrackArtists);
-    tag.remove_key(ItemKey::TrackArtist);
-    for name in artists {
-        tag.push(TagItem::new(
-            ItemKey::TrackArtist,
-            ItemValue::Text(name.clone()),
-        ));
-        tag.push(TagItem::new(ItemKey::TrackArtists, ItemValue::Text(name)));
-    }
+        .collect()
 }
 
 fn counted(tag: &mut Tag, key: ItemKey, value: &str) {
@@ -589,12 +721,70 @@ pub(super) mod tests {
         flac(&path, &["TITLE=Song", "DATE=2004-05-12"]);
 
         let mut tags = read(&path).unwrap();
-        tags.year = "2010".to_owned();
+        tags.date = "2010".to_owned();
         write(&path, &tags).unwrap();
 
         assert_eq!(
             stored(&path).get_string(ItemKey::RecordingDate),
             Some("2010")
         );
+    }
+
+    /// Regression for #2203: a save that rewrote the file in place shifted the audio under the
+    /// decoder playing it, which then skipped or blipped.
+    #[test]
+    fn saving_leaves_an_open_file_reading_the_old_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        flac(&path, &["TITLE=Song"]);
+        let before = std::fs::read(&path).unwrap();
+        let mut playing = File::open(&path).unwrap();
+
+        let mut tags = read(&path).unwrap();
+        tags.title = "A much longer title than the one the file had".to_owned();
+        write(&path, &tags).unwrap();
+
+        let mut seen = Vec::new();
+        playing.read_to_end(&mut seen).unwrap();
+        assert_eq!(seen, before);
+        assert_eq!(stored(&path).title().as_deref(), Some(tags.title.as_str()));
+        let left: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["song.flac"]);
+    }
+
+    #[test]
+    fn saving_leaves_a_file_named_like_the_copy_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        let other = root.path().join(".sonora-song.flac");
+        flac(&path, &["TITLE=Song"]);
+        std::fs::write(&other, b"not ours").unwrap();
+
+        let mut tags = read(&path).unwrap();
+        tags.title = "Renamed".to_owned();
+        write(&path, &tags).unwrap();
+
+        assert_eq!(std::fs::read(&other).unwrap(), b"not ours");
+        assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_link_keeps_the_link() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("song.flac");
+        let link = root.path().join("link.flac");
+        flac(&path, &["TITLE=Song"]);
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+
+        let mut tags = read(&link).unwrap();
+        tags.title = "Renamed".to_owned();
+        write(&link, &tags).unwrap();
+
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));
     }
 }

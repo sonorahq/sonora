@@ -1,4 +1,5 @@
 use anyhow::{Context as _, Result};
+use music::ItemId;
 use music::SavedArtist;
 use serde_json::{Value, json};
 use ytmusic::nav::Nav as _;
@@ -80,7 +81,7 @@ fn saved_artist(renderer: &Value) -> Option<SavedArtist> {
         })?
         .to_string();
     id.starts_with("UC").then_some(SavedArtist {
-        id,
+        id: ItemId::provider(id),
         name: renderer.run_text(&["title"]).or_else(|| {
             renderer.run_text(&[
                 "flexColumns",

@@ -21,6 +21,7 @@ rustls = { workspace = true, features = ["tls12"] }
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
+sha2.workspace = true
 sound.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true

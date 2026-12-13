@@ -22,6 +22,8 @@ common-copy = Copiar
 common-paste = Pegar
 common-show-all = Ver todo
 common-show-less = Ver menos
+common-open-named = Abrir { $name }
+shelf-earlier = Antes
 common-local-files = Archivos locales
 common-server-address = Dirección del servidor
 common-api-key = Clave de API
@@ -29,6 +31,13 @@ common-not-now = Ahora no
 common-not-connected = No conectado
 common-sonora = Sonora
 common-more-count = +{ $count }
+option-variants = Variantes de { $name }
+table-sorted-ascending = Orden ascendente
+table-sorted-descending = Orden descendente
+range-from = Desde
+range-to = Hasta
+rail-back = Desplazar hacia atrás
+rail-forward = Desplazar hacia delante
 number-group = { "\u00A0" }
 
 # units
@@ -36,33 +45,56 @@ unit-percent = { $value } %
 unit-db = { $value } dB
 unit-hz = { $value } Hz
 unit-khz = { $value } kHz
+unit-bpm = { $value } BPM
 unit-kbps = { $value } kbps
 unit-gb = { $value } GB
 unit-mb = { $value } MB
-unit-fps = { $value } FPS
 unit-px = { $value } px
 runtime-seconds = { $seconds } s
 runtime-minutes = { $minutes } min { $seconds } s
 runtime-hours = { $hours } h { $minutes } min
 
 # navigation
-nav-history = Historial
+nav-history = Recientes
+nav-releases = Nuevos lanzamientos
 nav-home = Inicio
+nav-new = Selección editorial
 nav-search = Buscar
 nav-library = Tu biblioteca
+sidebar-library = Biblioteca
 nav-settings = Ajustes
+account-view = Ver cuenta
+account-manage = Gestionar cuentas
+account-label-numbered = { $label } ({ $number })
 nav-songs = Canciones
 nav-albums = Álbumes
-nav-playlists = Listas de reproducción
+nav-playlists = Playlists
 nav-artists = Artistas
+nav-radio = Radio
 nav-local = Música local
 nav-back = Atrás
 nav-forward = Adelante
+nav-trail = Historial de navegación
 nav-sidebar = Mostrar u ocultar la barra lateral
 nav-sidebar-right = Mostrar u ocultar la letra y la cola
 nav-pinned = Fijados
 nav-unpin = Dejar de fijar
 nav-pin-hint = Suelta aquí para fijar
+panels-customize = Personalizar paneles
+panels-title = Personalizar paneles
+panels-offers = Elementos para añadir
+panels-remove = Quitar { $name }
+panels-restore = Restablecer
+panels-done = Listo
+panels-separator = Separador
+toolbar-menu = Barra de herramientas
+toolbar-sidebar = Barra lateral
+toolbar-sidebar-right = Letra y cola
+panels-slot-title-start = Barra de título, inicio
+panels-slot-title-end = Barra de título, final
+panels-slot-sidebar = Barra lateral
+panels-slot-library = Biblioteca de la barra lateral
+panels-slot-player = Barra del reproductor
 library-liked-songs = Favoritos
 library-no-songs = Todavía no tienes favoritos
 library-no-albums = Todavía no tienes álbumes guardados
@@ -84,6 +116,18 @@ library-local-unconfigured = Configura tu biblioteca local
 
 # app menu
 app-refresh = Actualizar
+app-dev-badge = dev
+app-dev-build = Compilación de desarrollo
+app-dev-build-branch = Compilación de desarrollo de { $branch }
+downloads-active = Descargando
+downloads-left = { $count ->
+    [one] Queda { $count } canción
+   *[other] Quedan { $count } canciones
+}
+downloads-eta = Quedan unos { $minutes } min
+downloads-paused = En pausa por el servicio, se reanuda en { $seconds } s
+downloads-cancel = Cancelar la descarga
+downloads-cancel-all = Cancelar todas las descargas
 app-sign-out = Cerrar sesión
 app-quit = Salir
 app-settings = Ajustes…
@@ -96,6 +140,8 @@ app-window = Ventana
 app-close-window = Cerrar ventana
 app-minimize = Minimizar
 app-zoom = Zoom
+window-maximize = Maximizar
+window-restore = Restaurar
 
 # tray menu
 tray-show = Mostrar Sonora
@@ -110,6 +156,8 @@ column-artist = Artista
 column-album = Álbum
 column-genre = Género
 column-date-added = Fecha de adición
+column-date-liked = Fecha en Favoritos
+column-random = Aleatorio
 column-added-by = Añadido por
 column-modified = Modificado
 column-length = Duración
@@ -123,6 +171,9 @@ column-tracks = Pistas
 filter-history = Filtrar el historial de reproducción
 history-empty = Las pistas que reproduzcas aparecerán aquí.
 history-not-loaded = No se pudo cargar el historial de reproducción.
+filter-stations = Filtrar estaciones de radio
+stations-empty = Añade una estación con su dirección de transmisión o importa una lista de estaciones.
+stations-not-loaded = No se pudieron cargar las estaciones de radio.
 history-clear = Vaciar el historial
 history-clear-title = Vaciar el historial de reproducción
 history-clear-confirm = Se quitarán todas las reproducciones de este dispositivo. Esta acción no se puede deshacer.
@@ -131,10 +182,13 @@ filter-album = Filtrar las pistas del álbum
 filter-reset = Restablecer los filtros
 filter-duration = Duración
 filter-year = Año
+filter-tracks = Pistas
 filter-hide-explicit = Ocultar explícitas
 filter-favorites = Solo favoritos
 filter-downloaded = Descargadas
 filter-owned = Tuyas
+filter-local-only = Solo locales
+filter-streaming-only = Solo streaming
 
 # view
 view-list = Lista
@@ -143,6 +197,7 @@ view-cards = Cuadrícula
 # toolbar
 tool-sort = Ordenar
 tool-filters = Filtros
+tool-account = Cuenta
 
 # release kinds
 release-album = Álbum
@@ -155,6 +210,8 @@ kind-song = Canción
 kind-artist = Artista
 kind-album = Álbum
 kind-playlist = Lista de reproducción
+kind-folder = Carpeta
+kind-station = Estación de radio
 
 # song languages
 language-ar = Árabe
@@ -179,10 +236,30 @@ count-songs =
         [one] { $count } canción
        *[other] { $count } canciones
     }
+count-releases =
+    { $count ->
+        [one] { $count } lanzamiento
+       *[other] { $count } lanzamientos
+    }
 count-tracks =
     { $count ->
         [one] { $count } pista
        *[other] { $count } pistas
+    }
+count-stations =
+    { $count ->
+        [one] { $count } estación
+       *[other] { $count } estaciones
+    }
+count-playlists =
+    { $count ->
+        [one] { $count } lista
+       *[other] { $count } listas
+    }
+count-folders =
+    { $count ->
+        [one] { $count } carpeta
+       *[other] { $count } carpetas
     }
 
 # dates
@@ -192,6 +269,7 @@ date-minutes-ago = Hace { $count } minutos
 date-today = Hoy a las { $time }
 date-yesterday = Ayer a las { $time }
 date-time = { $date }, { $time }
+date-month-year = { $month } { $year }
 date-full = { $day } { $month } { $year }
 month-1 = ene.
 month-2 = feb.
@@ -215,3 +293,4 @@ nav-return-top = Volver arriba
 
 # power
 wake-reason = Se está reproduciendo música
+autostart-reason = Abrir Sonora al iniciar sesión
