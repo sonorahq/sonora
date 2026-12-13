@@ -49,6 +49,7 @@ actions!(
         ToggleFullscreen,
         ToggleQueue,
         ToggleLyrics,
+        ToggleSidebar,
         TogglePowerbar,
         PowerbarDetails,
         PowerbarQueue,

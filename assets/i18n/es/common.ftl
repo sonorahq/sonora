@@ -22,6 +22,8 @@ common-copy = Copiar
 common-paste = Pegar
 common-show-all = Ver todo
 common-show-less = Ver menos
+common-open-named = Abrir { $name }
+shelf-earlier = Antes
 common-local-files = Archivos locales
 common-server-address = Dirección del servidor
 common-api-key = Clave de API
@@ -56,16 +58,19 @@ runtime-hours = { $hours } h { $minutes } min
 nav-history = Recientes
 nav-releases = Nuevos lanzamientos
 nav-home = Inicio
+nav-new = Selección editorial
 nav-search = Buscar
 nav-library = Tu biblioteca
 sidebar-library = Biblioteca
 nav-settings = Ajustes
+account-view = Ver cuenta
 account-manage = Gestionar cuentas
 account-label-numbered = { $label } ({ $number })
 nav-songs = Canciones
 nav-albums = Álbumes
 nav-playlists = Playlists
 nav-artists = Artistas
+nav-radio = Radio
 nav-local = Música local
 nav-back = Atrás
 nav-forward = Adelante
@@ -75,6 +80,21 @@ nav-sidebar-right = Mostrar u ocultar la letra y la cola
 nav-pinned = Fijados
 nav-unpin = Dejar de fijar
 nav-pin-hint = Suelta aquí para fijar
+panels-customize = Personalizar paneles
+panels-title = Personalizar paneles
+panels-offers = Elementos para añadir
+panels-remove = Quitar { $name }
+panels-restore = Restablecer
+panels-done = Listo
+panels-separator = Separador
+toolbar-menu = Barra de herramientas
+toolbar-sidebar = Barra lateral
+toolbar-sidebar-right = Letra y cola
+panels-slot-title-start = Barra de título, inicio
+panels-slot-title-end = Barra de título, final
+panels-slot-sidebar = Barra lateral
+panels-slot-library = Biblioteca de la barra lateral
+panels-slot-player = Barra del reproductor
 library-liked-songs = Favoritos
 library-no-songs = Todavía no tienes favoritos
 library-no-albums = Todavía no tienes álbumes guardados
@@ -151,6 +171,9 @@ column-tracks = Pistas
 filter-history = Filtrar el historial de reproducción
 history-empty = Las pistas que reproduzcas aparecerán aquí.
 history-not-loaded = No se pudo cargar el historial de reproducción.
+filter-stations = Filtrar estaciones de radio
+stations-empty = Añade una estación con su dirección de transmisión o importa una lista de estaciones.
+stations-not-loaded = No se pudieron cargar las estaciones de radio.
 history-clear = Vaciar el historial
 history-clear-title = Vaciar el historial de reproducción
 history-clear-confirm = Se quitarán todas las reproducciones de este dispositivo. Esta acción no se puede deshacer.
@@ -187,6 +210,8 @@ kind-song = Canción
 kind-artist = Artista
 kind-album = Álbum
 kind-playlist = Lista de reproducción
+kind-folder = Carpeta
+kind-station = Estación de radio
 
 # song languages
 language-ar = Árabe
@@ -221,6 +246,21 @@ count-tracks =
         [one] { $count } pista
        *[other] { $count } pistas
     }
+count-stations =
+    { $count ->
+        [one] { $count } estación
+       *[other] { $count } estaciones
+    }
+count-playlists =
+    { $count ->
+        [one] { $count } lista
+       *[other] { $count } listas
+    }
+count-folders =
+    { $count ->
+        [one] { $count } carpeta
+       *[other] { $count } carpetas
+    }
 
 # dates
 date-just-now = Ahora mismo
@@ -253,3 +293,4 @@ nav-return-top = Volver arriba
 
 # power
 wake-reason = Se está reproduciendo música
+autostart-reason = Abrir Sonora al iniciar sesión
