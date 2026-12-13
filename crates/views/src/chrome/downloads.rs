@@ -90,19 +90,21 @@ impl DownloadsButton {
             .w_full()
             .h(height)
             .child(
-                Scroller::listing("downloads-rows", &self.scrollbar).child(
-                    uniform_list(
-                        "downloads-rows",
-                        self.rows.len(),
-                        cx.processor(move |this, range: Range<usize>, _, cx| {
-                            range
-                                .map(|at| this.row(&this.rows[at], row, cx))
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .track_scroll(&self.scroll)
-                    .size_full(),
-                ),
+                Scroller::listing("downloads-rows", &self.scrollbar)
+                    .uniform_rows(Pixels::ZERO, row, self.rows.len())
+                    .child(
+                        uniform_list(
+                            "downloads-rows",
+                            self.rows.len(),
+                            cx.processor(move |this, range: Range<usize>, _, cx| {
+                                range
+                                    .map(|at| this.row(&this.rows[at], row, cx))
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.scroll)
+                        .size_full(),
+                    ),
             )
             .into_any_element()
     }

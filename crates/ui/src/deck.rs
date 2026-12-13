@@ -277,6 +277,13 @@ impl Element for Deck {
                 ((), prefetched)
             });
         }
+        if !across {
+            crate::hold::snap_column(
+                tops.len(),
+                |i| lead + tops.get(i).copied().unwrap_or(bounds.size.height),
+                cx,
+            );
+        }
         built
     }
 

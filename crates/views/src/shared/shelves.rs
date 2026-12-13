@@ -637,6 +637,7 @@ impl RenderOnce for CardRail {
         // so a full row ends on the content's right edge and an arrow press moves one row.
         let gap = row_gap(width, card, columns);
         let row = (card + gap) * columns as f32;
+        scroll.card_spacing(card + gap, count);
         let step = |forward: bool| -> PagingClick {
             let scroll = scroll.clone();
             Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {

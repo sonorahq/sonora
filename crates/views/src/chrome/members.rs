@@ -11,7 +11,7 @@ use i18n::t;
 use music::Contributor;
 use music::connect::JamMember;
 use state::{Devices, Listening, Sonora};
-use ui::{ActiveTheme as _, Button, Glowing as _, Label, Text, snapped};
+use ui::{ActiveTheme as _, Button, Glowing as _, Label, Scrollbar, Scroller, Text, snapped};
 
 use crate::chrome::{jam, session};
 
@@ -39,6 +39,7 @@ enum Gathering {
 pub(crate) struct Members {
     listening: Entity<Listening>,
     devices: Entity<Devices>,
+    scrollbar: Entity<Scrollbar>,
 }
 
 impl Members {
@@ -50,7 +51,11 @@ impl Members {
         // the face of whoever queued the song playing now is ringed, so a new song redraws
         let playback = Sonora::global(cx).playback.clone();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
-        Self { listening, devices }
+        Self {
+            listening,
+            devices,
+            scrollbar: cx.new(|_| Scrollbar::inset()),
+        }
     }
 
     /// The gathering the listener is in and the people in it, the host first.
@@ -215,6 +220,7 @@ impl Render for Members {
                 .flex()
                 .items_center()
                 .gap_2()
+                .flex_none()
                 .h(theme.metrics.row)
                 .px_2()
                 .rounded(theme.radius)
@@ -337,9 +343,14 @@ impl Render for Members {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .p_2()
-                .children(rows),
+                .child(
+                    Scroller::new("members-scroll", &self.scrollbar)
+                        .magnetic()
+                        .flex()
+                        .flex_col()
+                        .p_2()
+                        .children(rows),
+                ),
         )
     }
 }

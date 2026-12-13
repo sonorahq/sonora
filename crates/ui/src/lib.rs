@@ -95,7 +95,7 @@ pub use form::{FORM_CONTEXT, Field, Form, NextField, PreviousField, Submit, step
 pub use glass::{BAR_FILL, GLASS_BLUR, GLASS_FILL, Glass, blurring, popover_fill};
 pub use glide::{Glide, ScrollPosition, scrolling};
 pub use hint::Hint;
-pub use hold::{Held, Hold, held};
+pub use hold::{Held, Hold, held, snap_rows};
 pub use info_card::{Fact, InfoCard};
 pub use inline_links::{InlineLink, InlineLinks};
 pub use input::{

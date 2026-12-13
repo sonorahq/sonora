@@ -320,6 +320,9 @@ fn column_shell(column: usize, border: gpui::Hsla) -> gpui::Div {
         .min_w_0()
         .flex_col()
         .gap_1()
+        .when(column == 0, |this| {
+            this.on_children_prepainted(ui::snap_rows)
+        })
         .when(column > 0, |this| {
             this.border_l_1().border_color(border).pl_2()
         })

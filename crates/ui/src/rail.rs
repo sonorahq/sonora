@@ -62,8 +62,15 @@ impl RailScroll {
             }
         });
         let rail = state.read(cx).clone();
+        rail.glide
+            .measure(&rail.scroll, Some(gpui::Axis::Horizontal));
         rail.glide.sync(&rail.scroll);
         rail
+    }
+
+    /// The distance between consecutive cards in a virtualized rail.
+    pub fn card_spacing(&self, step: Pixels, count: usize) {
+        self.glide.rows(count, |i| step * i as f32);
     }
 
     pub fn handle(&self) -> &ScrollHandle {
@@ -99,10 +106,7 @@ impl RailScroll {
                 if event.delta.pixel_delta(LINE).x == Pixels::ZERO {
                     return;
                 }
-                match event.delta.precise() {
-                    true => glide.jump(&scroll, scroll.offset()),
-                    false => glide.nudge(&scroll, window),
-                }
+                glide.input(&scroll, event.delta.precise(), window);
             })
     }
 }

@@ -1,14 +1,15 @@
 use std::cell::RefCell;
 use std::mem;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, EntityId, Global, ListState, Pixels, Point, ScrollHandle, SpringConfig, SpringState,
-    Window, point, px,
+    Along as _, App, Axis, EntityId, Global, ListState, Pixels, Point, ScrollHandle, SpringConfig,
+    SpringState, Window, point, px,
 };
 
-use crate::snapped;
+use crate::{ActiveTheme as _, snapped};
 
 /// A scroll position that can be animated by the shared glide controller.
 pub trait ScrollPosition: Clone + 'static {
@@ -47,6 +48,9 @@ impl ScrollPosition for ListState {
     }
 }
 
+/// Let precision input, including inertial events, finish before correcting its endpoint.
+const QUIET: Duration = Duration::from_millis(75);
+
 const EASE: f32 = 0.12;
 const HERTZ: f32 = 180.;
 const STALL: Duration = Duration::from_millis(64);
@@ -58,6 +62,13 @@ const LOST: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 struct Drift {
+    axis: Option<Axis>,
+    /// The smallest measured row containing this frame's projected endpoint.
+    row: Option<Range<Pixels>>,
+    /// The wheel accumulates an unsnapped destination until input falls quiet.
+    last_input: Option<Instant>,
+    /// Last nonzero input in scroll-offset coordinates, including the end of a gesture.
+    last_step: Point<Pixels>,
     shown: Point<Pixels>,
     target: Point<Pixels>,
     velocity: Point<f32>,
@@ -127,25 +138,94 @@ impl Glide {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn landing_goal(&self, scroll: &impl ScrollPosition, cx: &App) -> Point<Pixels> {
+        self.drift.borrow().destination(scroll, 1., cx)
+    }
+
+    /// Start a fresh measurement. Nested rows can refine the direct child's bounds
+    /// during prepaint, without retaining a copy of the layout between frames.
+    pub(crate) fn measure(&self, scroll: &ScrollHandle, axis: Option<Axis>) {
+        let mut drift = self.drift.borrow_mut();
+        drift.axis = axis;
+        drift.row = None;
+        let (Some(axis), Some(_)) = (axis, drift.last_input) else {
+            return;
+        };
+        let Some(first) = scroll.bounds_for_item(0) else {
+            return;
+        };
+        let origin = match axis {
+            Axis::Horizontal => first.left(),
+            Axis::Vertical => scroll.bounds().top(),
+        };
+        let count = scroll.children_count();
+        drop(drift);
+        self.rows(count, |i| {
+            let item = scroll.bounds_for_item(i.min(count - 1)).unwrap();
+            match i == count {
+                true => item.bottom_right().along(axis) - origin,
+                false => item.origin.along(axis) - origin,
+            }
+        });
+    }
+
+    /// `edge(count)` is the trailing edge of the final row.
+    pub(crate) fn rows(&self, count: usize, edge: impl Fn(usize) -> Pixels) {
+        let mut drift = self.drift.borrow_mut();
+        let (Some(axis), Some(_)) = (drift.axis, drift.last_input) else {
+            return;
+        };
+        let at = -drift.target.along(axis);
+        if let Some(row) = row_at(at, count, edge)
+            && drift
+                .row
+                .as_ref()
+                .is_none_or(|old| row.end - row.start <= old.end - old.start)
+        {
+            drift.row = Some(row);
+        }
+    }
+
+    pub(crate) fn dragged(&self, step: Pixels) {
+        if step != Pixels::ZERO {
+            self.drift.borrow_mut().last_step.y = step;
+        }
+    }
+
     pub fn nudge(&self, scroll: &impl ScrollPosition, window: &mut Window) {
+        self.input(scroll, false, window);
+    }
+
+    /// A wheel adds distance to the unfinished glide. Precise input has already
+    /// placed the content, so only the correction at the end needs animating.
+    pub(crate) fn input(&self, scroll: &impl ScrollPosition, precise: bool, window: &mut Window) {
         {
             let mut drift = self.drift.borrow_mut();
             let landed = scroll.offset();
             let step = landed - drift.shown;
-            let from = match drift.gliding {
-                true => drift.target,
-                false => drift.shown,
-            };
-
-            drift.target = held(from + step, scroll);
-            drift.gliding = true;
+            if precise {
+                drift.shown = landed;
+                drift.target = landed;
+            } else {
+                let from = match drift.gliding {
+                    true => drift.target,
+                    false => drift.shown,
+                };
+                drift.target = held(from + step, scroll);
+                scroll.set_offset(drift.shown);
+            }
+            drift.last_input = drift.axis.map(|_| Instant::now());
+            if step != Point::default() {
+                drift.last_step = step;
+            }
+            drift.gliding = !precise || drift.axis.is_some();
             drift.springing = false;
             drift.velocity = Point::default();
             drift.eased = None;
             drift.placed = Some(drift.shown);
-            scroll.set_offset(drift.shown);
         }
-        self.schedule_frame(scroll, window);
+        self.revive(scroll, window);
     }
 
     pub fn aim<S: ScrollPosition>(&self, scroll: &S, to: Point<Pixels>, window: &mut Window) {
@@ -158,6 +238,7 @@ impl Glide {
                     drift.placed = Some(drift.shown);
                 }
             }
+            drift.last_input = None;
             drift.target = held(to, scroll);
             drift.gliding = true;
             let springing = self.spring.is_some();
@@ -173,6 +254,7 @@ impl Glide {
     pub fn jump(&self, scroll: &impl ScrollPosition, to: Point<Pixels>) {
         let landed = {
             let mut drift = self.drift.borrow_mut();
+            drift.last_input = None;
             drift.target = held(to, scroll);
             drift.shown = drift.target;
             drift.gliding = false;
@@ -189,6 +271,7 @@ impl Glide {
     /// itself. Returns whether there was one to stop.
     pub fn stop(&self, scroll: &impl ScrollPosition) -> bool {
         let mut drift = self.drift.borrow_mut();
+        drift.last_input = None;
         if !drift.gliding {
             return false;
         }
@@ -256,6 +339,13 @@ impl Glide {
             if !drift.gliding {
                 return;
             }
+            if drift.shown == drift.target
+                && drift.last_input.is_some_and(|last| last.elapsed() < QUIET)
+            {
+                drop(drift);
+                self.schedule_frame(scroll, window);
+                return;
+            }
             drift.carry(scroll);
 
             let now = Instant::now();
@@ -265,9 +355,12 @@ impl Glide {
                 .map(|beat| now.duration_since(beat).min(STALL))
                 .unwrap_or_else(|| Duration::from_secs_f32(1. / HERTZ));
             let springing = drift.springing;
+            let pull = drift
+                .last_input
+                .map_or(0., |last| attraction(now.duration_since(last)));
             let target = match springing {
                 true => landing(drift.target, scroll, window),
-                false => held(drift.target, scroll),
+                false => drift.destination(scroll, pull, cx),
             };
             let settled = if springing {
                 let spring = self.spring.expect("a springing glide has a spring");
@@ -296,10 +389,13 @@ impl Glide {
                 let ease = 1. - (1. - pace).powf(elapsed.as_secs_f32() * HERTZ);
                 let step = target - drift.shown;
                 drift.shown += point(step.x * ease, step.y * ease);
-                step.x.abs() < REST && step.y.abs() < REST
+                (drift.last_input.is_none() || pull == 1.)
+                    && step.x.abs() < REST
+                    && step.y.abs() < REST
             };
             match settled {
                 true => {
+                    drift.last_input = None;
                     drift.shown = target;
                     drift.gliding = false;
                     drift.springing = false;
@@ -333,6 +429,21 @@ impl Glide {
 }
 
 impl Drift {
+    /// Pull only the animated endpoint toward a row. Further wheel deltas still accumulate
+    /// against the original distance, even if they arrive while the glide is settling.
+    fn destination(&self, scroll: &impl ScrollPosition, pull: f32, cx: &App) -> Point<Pixels> {
+        let goal = held(self.target, scroll);
+        let (Some(axis), Some(row)) = (self.axis, &self.row) else {
+            return goal;
+        };
+        let limit = scroll.max_offset().along(axis);
+        let direction = -self.last_step.along(axis);
+        goal.apply_along(axis, |offset| {
+            let edge = snap_edge(-offset, row, limit, cx.theme().metrics.list_row, direction);
+            offset - (edge + offset) * pull
+        })
+    }
+
     /// Carries the glide along by as far as something else moved the scroll since the glide last
     /// wrote it, and takes the scroll where it is now as the glide's own.
     fn carry<S: ScrollPosition>(&mut self, scroll: &S) {
@@ -344,8 +455,11 @@ impl Drift {
         };
         let now = scroll.offset();
         let moved = now - placed;
-        self.shown += moved;
-        self.target += moved;
+        // Preserve fractional progress while tables quantize intermediate frames.
+        if self.last_input.is_none() || moved.x.abs() > REST || moved.y.abs() > REST {
+            self.shown += moved;
+            self.target += moved;
+        }
         self.placed = Some(now);
     }
 }
@@ -401,6 +515,55 @@ fn pixel_within(offset: Pixels, reach: Pixels, scale: f32) -> Pixels {
     px(pixel / scale)
 }
 
+/// Leave the initial glide alone, then ease in the correction over the tail.
+fn attraction(quiet: Duration) -> f32 {
+    let t = (quiet.as_secs_f32() / QUIET.as_secs_f32() - 0.5).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+/// Find the row under a projected landing without materializing its siblings.
+fn row_at(at: Pixels, count: usize, edge: impl Fn(usize) -> Pixels) -> Option<Range<Pixels>> {
+    if count == 0 || at < edge(0) || at >= edge(count) {
+        return None;
+    }
+    let (mut lo, mut hi) = (0, count);
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if edge(mid) <= at {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(edge(lo)..edge(hi))
+}
+
+/// Leave the first quarter of a typical row free and never pull against the gesture.
+fn snap_edge(
+    at: Pixels,
+    bounds: &Range<Pixels>,
+    limit: Pixels,
+    row: Pixels,
+    direction: Pixels,
+) -> Pixels {
+    if at <= bounds.start || at >= bounds.end || direction == Pixels::ZERO {
+        return at;
+    }
+    let width = bounds.end - bounds.start;
+    let radius = match width <= row * 1.5 {
+        true => (width * 0.75).min(row),
+        false => row * 0.75,
+    };
+    let edge = match direction > Pixels::ZERO {
+        true => bounds.end.min(limit),
+        false => bounds.start.max(Pixels::ZERO),
+    };
+    match at > Pixels::ZERO && at < limit && (edge - at).abs() <= radius {
+        true => edge,
+        false => at,
+    }
+}
+
 fn held(at: Point<Pixels>, scroll: &impl ScrollPosition) -> Point<Pixels> {
     let reach = scroll.max_offset();
 
@@ -413,6 +576,56 @@ fn held(at: Point<Pixels>, scroll: &impl ScrollPosition) -> Point<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_lookup_respects_gaps_and_ignores_the_header_and_footer() {
+        let edges = [20., 70., 150., 180.].map(px);
+        let row = |at| row_at(px(at), 3, |i| edges[i]);
+        assert_eq!(row(19.), None);
+        assert_eq!(row(145.), Some(px(70.)..px(150.)));
+        assert_eq!(row(150.), Some(px(150.)..px(180.)));
+        assert_eq!(row(180.), None);
+    }
+
+    #[test]
+    fn attraction_only_changes_the_tail_of_a_glide() {
+        assert_eq!(attraction(Duration::ZERO), 0.);
+        assert_eq!(attraction(QUIET / 2), 0.);
+        assert!((attraction(QUIET) - 0.5).abs() < 0.001);
+        assert_eq!(attraction(QUIET * 2), 1.);
+    }
+
+    #[test]
+    fn passing_an_edge_releases_it_in_both_directions() {
+        let snap = |at, step| snap_edge(px(at), &(px(100.)..px(200.)), px(600.), px(52.), px(step));
+        assert_eq!(snap(105., 1.), px(105.));
+        assert_eq!(snap(105., -1.), px(100.));
+        assert_eq!(snap(195., -1.), px(195.));
+        assert_eq!(snap(195., 1.), px(200.));
+        assert_eq!(snap(165., 1.), px(200.));
+        assert_eq!(snap(135., -1.), px(100.));
+        assert_eq!(snap(155., 1.), px(155.));
+    }
+
+    #[test]
+    fn a_typical_row_captures_beyond_the_midpoint_without_skipping_the_start() {
+        let snap = |at| snap_edge(px(at), &(px(0.)..px(52.)), px(500.), px(52.), px(1.));
+        assert_eq!(snap(12.), px(12.));
+        assert_eq!(snap(13.), px(52.));
+        assert_eq!(snap(32.), px(52.));
+    }
+
+    #[test]
+    fn tall_sections_allow_free_scrolling_and_the_last_partial_row_is_reachable() {
+        assert_eq!(
+            snap_edge(px(400.), &(px(0.)..px(900.)), px(1000.), px(52.), px(1.)),
+            px(400.)
+        );
+        assert_eq!(
+            snap_edge(px(82.), &(px(50.)..px(100.)), px(85.), px(52.), px(1.)),
+            px(85.)
+        );
+    }
 
     #[test]
     fn a_spring_rests_on_the_nearest_device_pixel_it_can_reach() {

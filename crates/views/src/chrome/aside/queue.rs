@@ -1106,6 +1106,11 @@ impl Render for QueuePanel {
                         this.child(
                             div().flex_1().min_h_0().child(
                                 Scroller::listing("queue-rows", &self.scrollbar)
+                                    .uniform_rows(
+                                        cx.theme().metrics.pad,
+                                        snapped(cx.theme().metrics.list_row, window),
+                                        sections.len(),
+                                    )
                                     .bottom_inset(self.panel.bottom(cx))
                                     .bar_bottom(self.panel.bar_clearance)
                                     .when(effects(), |this| {

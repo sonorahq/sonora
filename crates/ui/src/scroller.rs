@@ -25,6 +25,8 @@ pub struct Scroller {
     children: Vec<AnyElement>,
     present_surface: bool,
     owns_scroll: bool,
+    magnetic: bool,
+    uniform: Option<(Pixels, Pixels, usize)>,
     bottom_inset: Pixels,
     /// How far below the region's top its scrollbar starts, when the caller sets it.
     top_inset: Option<Pixels>,
@@ -61,6 +63,8 @@ impl Scroller {
             children: Vec::new(),
             present_surface: true,
             owns_scroll: true,
+            magnetic: false,
+            uniform: None,
             bottom_inset: Pixels::ZERO,
             top_inset: None,
             bar_bottom: Pixels::ZERO,
@@ -74,6 +78,18 @@ impl Scroller {
             keep: None,
             keys: None,
         }
+    }
+
+    /// Settle manual scrolling at measured rows, cards and sections.
+    pub fn magnetic(mut self) -> Self {
+        self.magnetic = true;
+        self
+    }
+
+    /// Align a virtualized list using its top padding, row height and content count.
+    pub fn uniform_rows(mut self, start: Pixels, row: Pixels, count: usize) -> Self {
+        self.uniform = Some((start, row, count));
+        self.magnetic()
     }
 
     /// Keeps what is at the top of the region in place when the region changes width and its
@@ -219,6 +235,8 @@ impl RenderOnce for Scroller {
             children,
             present_surface,
             owns_scroll,
+            magnetic,
+            uniform,
             bottom_inset,
             top_inset,
             bar_bottom,
@@ -276,6 +294,11 @@ impl RenderOnce for Scroller {
                 .max(fade_bottom),
         );
         let overrides = std::mem::take(base.style());
+        let glide = bar.read(cx).glide().clone();
+        glide.measure(&scroll, magnetic.then_some(Axis::Vertical));
+        if let Some((start, row, count)) = uniform {
+            glide.rows(count, |i| start + row * i as f32);
+        }
         bar.read(cx).sync();
         bar.read(cx).revive(window);
         let presentation = bar.read(cx).presentation();
@@ -293,10 +316,7 @@ impl RenderOnce for Scroller {
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 mark_scrolling(cx);
-                match event.delta.precise() {
-                    true => gliding.update(cx, |bar, _| bar.stirred()),
-                    false => gliding.update(cx, |bar, _| bar.nudge(window)),
-                }
+                gliding.update(cx, |bar, _| bar.input(event.delta.precise(), window));
             })
             .children(children);
 
@@ -322,13 +342,14 @@ impl RenderOnce for Scroller {
         if present_surface {
             surface = surface.layer_translate(presentation);
         }
-        let surface = match hold {
-            Some(active) => Hold::new(held_id, Axis::Vertical, &scroll, surface)
-                .active(active)
+        let surface = match owns_scroll && (magnetic || hold.is_some()) {
+            true => Hold::new(held_id, Axis::Vertical, &scroll, surface)
+                .glide(magnetic.then_some(glide))
+                .active(hold.unwrap_or(false))
                 .reflowed(reflowed)
                 .keep(keep.map(child_key))
                 .into_any_element(),
-            None => surface.into_any_element(),
+            false => surface.into_any_element(),
         };
 
         div()
