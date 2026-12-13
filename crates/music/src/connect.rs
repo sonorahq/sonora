@@ -7,6 +7,11 @@ use std::time::{Duration, SystemTime};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+/// Spotify Connect's conventional history window. Local history can be longer.
+pub const RECENT_QUEUE_LIMIT: usize = 10;
+/// Number of upcoming songs in Spotify's Connect queue window.
+pub const UPCOMING_QUEUE_LIMIT: usize = 80;
+
 /// The collection a track plays from, as far as the remote end needs to know it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Collection {
@@ -70,6 +75,14 @@ impl QueuedTrack {
             recommended: false,
         }
     }
+}
+
+/// Sonora's queue around the current occurrence, with history in chronological order.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct QueueWindow {
+    pub previous: Vec<QueuedTrack>,
+    pub current_uid: Option<String>,
+    pub upcoming: Vec<QueuedTrack>,
 }
 
 /// What the app is playing, including the recent and upcoming queue windows. Track IDs belong

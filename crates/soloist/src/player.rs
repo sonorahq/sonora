@@ -3,14 +3,12 @@
 //! connection and the Connect starts going.
 
 use std::ffi::OsStr;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, ensure};
+use futures::future::BoxFuture;
 use futures::{SinkExt as _, StreamExt as _};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -18,9 +16,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::daemon::{Daemon, RUNNING, launch};
-use super::desk::{Bridge, Desk, Launch, Order, Requeue};
+use super::desk::{Bridge, Desk, Order, Write, Written};
 use super::{binary, data, key, prefs, recheck};
-use music::connect::{Collection, QueuedTrack, Repeat};
+use music::connect::{Collection, QueueWindow, Repeat};
 use music::{PlaybackConfig, PlaybackEvent, PlaybackEvents, Player, TrackId};
 
 /// How often the port file is looked for while the daemon starts.
@@ -29,7 +27,7 @@ const CONNECT_POLL: Duration = Duration::from_millis(250);
 const PORT_FILE: &str = "ws.port";
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
-type Opening = Pin<Box<dyn Future<Output = Socket> + Send>>;
+type Writing = BoxFuture<'static, (u64, Written)>;
 
 /// Starts Soloist and stops it when the player is dropped. `bridge` starts songs inside their
 /// album or playlist through the provider's Connect session.
@@ -112,8 +110,6 @@ pub fn start(
     }
     let player = Remote {
         orders,
-        within: Mutex::default(),
-        lineup: Mutex::default(),
         _stop: stop,
     };
     (Box::new(player), Box::new(Events(heard)))
@@ -143,14 +139,14 @@ async fn drive(
     let supervision = supervise(supervised, &launched, stalled);
     tokio::pin!(supervision);
     let mut socket: Option<Socket> = None;
-    let mut opening: Option<Opening> = None;
-    let (answers, mut answered) = mpsc::unbounded_channel();
-    let (reorders, mut reordered) = mpsc::unbounded_channel();
-    let started = Arc::new(AtomicU64::new(0));
-    let writes = write(bridge, started.clone(), answers, reorders);
+    let mut opening: Option<BoxFuture<'static, Socket>> = None;
+    let mut writing: Option<Writing> = None;
     let mut ticks = tokio::time::interval(interval);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
+        if writing.is_none() {
+            writing = desk.write.take().map(|write| send(bridge.clone(), write));
+        }
         tokio::select! {
             biased;
             _ = &mut stopped => return false,
@@ -160,7 +156,7 @@ async fn drive(
                 desk.lost();
                 opening = Some(Box::pin(open(data.clone())));
             }
-            opened = opened(&mut opening) => {
+            opened = ready(&mut opening) => {
                 opening = None;
                 socket = Some(opened);
             }
@@ -174,16 +170,11 @@ async fn drive(
                 }
             },
             Some(order) = orders.recv() => desk.order(order),
-            Some((serial, result)) = answered.recv() => desk.launched(serial, result),
-            Some((serial, result)) = reordered.recv() => desk.requeued(serial, result),
+            result = ready(&mut writing) => {
+                writing = None;
+                desk.written(result);
+            }
             _ = ticks.tick() => desk.tick(),
-        }
-        for launch in std::mem::take(&mut desk.launches) {
-            started.store(launch.serial, Ordering::Relaxed);
-            writes.send(Write::Start(launch)).ok();
-        }
-        for requeue in std::mem::take(&mut desk.requeues) {
-            writes.send(Write::Requeue(requeue)).ok();
         }
         if std::mem::take(&mut desk.stalled) {
             stalls.send(()).ok();
@@ -204,56 +195,22 @@ async fn drive(
     }
 }
 
-/// A Connect request to the paired device.
-enum Write {
-    Start(Launch),
-    Requeue(Requeue),
+/// Sends one Connect command while the event loop keeps reading the socket.
+fn send(bridge: Arc<dyn Bridge>, (serial, write): (u64, Write)) -> Writing {
+    Box::pin(async move {
+        let reply = match write {
+            Write::Start(_) | Write::Jump { .. } => Written::Play as fn(Result<()>) -> Written,
+            Write::Queue { .. } => Written::Queue,
+        };
+        let result = match super::device_id() {
+            Some(device) => bridge.write(device, write).await,
+            None => Err(anyhow!("soloist has no device id yet")),
+        };
+        (serial, reply(result))
+    })
 }
 
-/// Sends Connect requests one at a time, so a reorder never lands after a start that came later,
-/// and drops a reorder made before the latest start, which would undo that start's queue.
-/// Answers go back numbered as the desk numbered them.
-fn write(
-    bridge: Arc<dyn Bridge>,
-    started: Arc<AtomicU64>,
-    answers: mpsc::UnboundedSender<(u64, Result<()>)>,
-    reorders: mpsc::UnboundedSender<(u64, Result<()>)>,
-) -> mpsc::UnboundedSender<Write> {
-    let (writes, mut writing) = mpsc::unbounded_channel();
-    tokio::spawn(async move {
-        while let Some(write) = writing.recv().await {
-            let device = super::device_id().ok_or_else(|| anyhow!("soloist has no device id yet"));
-            match write {
-                Write::Start(Launch { serial, start }) => {
-                    let result = match device {
-                        Ok(device) => bridge.start(device, start).await,
-                        Err(error) => Err(error),
-                    };
-                    answers.send((serial, result)).ok();
-                }
-                Write::Requeue(requeue) if requeue.after < started.load(Ordering::Relaxed) => {}
-                Write::Requeue(Requeue {
-                    serial,
-                    previous,
-                    next,
-                    ..
-                }) => {
-                    let result = match device {
-                        Ok(device) => bridge.requeue(device, previous, next).await,
-                        Err(error) => Err(error),
-                    };
-                    reorders.send((serial, result)).ok();
-                }
-            }
-        }
-    });
-    writes
-}
-
-/// Retries recoverable failures. Only consecutive login refusals end supervision. Every daemon it
-/// starts moves `launched` on, so the connection is opened afresh. A daemon that stopped a song
-/// as soon as Spotify started it, which `stalls` says, gives way to the build kept from before
-/// the last update when there is one.
+/// Restarts failed daemons, signalling each new launch, and rolls back after a playback stall.
 async fn supervise(
     supervised: Supervised<'_>,
     launched: &watch::Sender<u64>,
@@ -283,9 +240,8 @@ async fn supervise(
                     tokio::select! {
                         exit = daemon.wait(|_| {}) => break Ended::Exit(exit.map_err(anyhow::Error::from)),
                         Some(()) = stalls.recv() => {
-                            let earlier = tokio::task::spawn_blocking(binary::earlier).await;
-                            if let Ok(Some(earlier)) = earlier {
-                                break Ended::Stalled(earlier);
+                            if let Ok(Some(_)) = tokio::task::spawn_blocking(binary::earlier).await {
+                                break Ended::Stalled;
                             }
                         }
                     }
@@ -295,22 +251,21 @@ async fn supervise(
         };
         let exit = match exit {
             Ended::Exit(exit) => exit,
-            Ended::Stalled(earlier) => {
+            Ended::Stalled => {
                 if let Some(daemon) = child.as_mut() {
                     daemon.stop().await;
                 }
                 *child = None;
-                match tokio::task::spawn_blocking(binary::roll_back).await {
-                    Ok(Ok(_)) => log::warn!(
+                let rollback = tokio::task::spawn_blocking(binary::roll_back)
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .flatten();
+                match rollback {
+                    Ok(build) => log::warn!(
                         "soloist: going back to {} since this build stops songs",
-                        earlier.version
+                        build.version
                     ),
-                    Ok(Err(error)) => {
-                        log::warn!("soloist: cannot go back to {}: {error:#}", earlier.version)
-                    }
-                    Err(error) => {
-                        log::warn!("soloist: cannot go back to {}: {error}", earlier.version)
-                    }
+                    Err(error) => log::warn!("soloist: cannot roll back after a stall: {error:#}"),
                 }
                 continue;
             }
@@ -355,9 +310,8 @@ async fn supervise(
 enum Ended {
     /// It exited, or a sign-in refusal ended it with no status.
     Exit(Result<Option<std::process::ExitStatus>>),
-    /// It stopped a song as soon as Spotify started it, and the earlier build named here is
-    /// there to take over.
-    Stalled(binary::Build),
+    /// Playback stalled and an earlier build is available.
+    Stalled,
 }
 
 /// Connects to the daemon's WebSocket once it has written its port, retrying until it answers.
@@ -387,10 +341,10 @@ fn port(data: &Path) -> Option<u16> {
         .ok()
 }
 
-/// Waits for the connection under way, or forever when none is.
-async fn opened(opening: &mut Option<Opening>) -> Socket {
-    match opening {
-        Some(opening) => opening.await,
+/// Waits for an operation under way, or forever when none is.
+async fn ready<T>(operation: &mut Option<BoxFuture<'static, T>>) -> T {
+    match operation {
+        Some(operation) => operation.await,
         None => std::future::pending().await,
     }
 }
@@ -418,10 +372,6 @@ fn level(gain: f32) -> u8 {
 /// stops the daemon.
 struct Remote {
     orders: mpsc::UnboundedSender<Order>,
-    /// The collection the next load plays inside, as [`Player::within`] last named it.
-    within: Mutex<Option<Collection>>,
-    /// What the queue plays after the current track, as [`Player::lineup`] last named it.
-    lineup: Mutex<Vec<QueuedTrack>>,
     _stop: oneshot::Sender<()>,
 }
 
@@ -436,16 +386,12 @@ impl Remote {
             id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()),
             "invalid Spotify track ID"
         );
-        let within = self.within.lock().unwrap().take();
-        let lineup = self.lineup.lock().unwrap().clone();
         // a load no thread takes would stay loading for good, so it fails instead
         self.orders
             .send(Order::Load {
                 id: track_id.clone(),
                 at,
                 playing,
-                within,
-                lineup,
             })
             .map_err(|_| anyhow!("soloist has stopped"))
     }
@@ -475,12 +421,11 @@ impl Player for Remote {
     }
 
     fn within(&self, collection: Option<&Collection>) {
-        *self.within.lock().unwrap() = collection.cloned();
+        self.send(Order::Context(collection.cloned()));
     }
 
-    fn lineup(&self, upcoming: Vec<QueuedTrack>) {
-        *self.lineup.lock().unwrap() = upcoming.clone();
-        self.send(Order::Lineup(upcoming));
+    fn lineup(&self, queue: QueueWindow) {
+        self.send(Order::Lineup(queue));
     }
 
     fn repeat(&self, mode: Repeat) {

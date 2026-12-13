@@ -49,6 +49,19 @@ pub enum SoloistState {
     Ready(Build),
 }
 
+/// Result of the version check in settings, or progress installing the checked release.
+#[derive(Default)]
+pub enum SoloistUpdate {
+    #[default]
+    Idle,
+    Checking,
+    Current,
+    Available(Build),
+    Installing,
+    Installed(Build),
+    Failed,
+}
+
 /// Why the last step of the setup did not go through, for the dialog to say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SoloistProblem {
@@ -73,6 +86,8 @@ pub struct Soloist {
     problem: Option<SoloistProblem>,
     /// The build of the installed program, when one is installed, set up or not.
     build: Option<Build>,
+    update: SoloistUpdate,
+    version_task: Option<Task<()>>,
     /// Whether the engine was last told to play through Soloist.
     in_use: bool,
     session: Entity<Session>,
@@ -118,7 +133,10 @@ impl Soloist {
                     .is_some_and(soloist::ready_for);
                 this.look(cx);
             }
-            SessionEvent::SignedOut => this.close(cx),
+            SessionEvent::SignedOut => {
+                this.clear_update();
+                this.close(cx);
+            }
             _ => {}
         })
         .detach();
@@ -127,6 +145,8 @@ impl Soloist {
             state: SoloistState::Off,
             problem: None,
             build: None,
+            update: SoloistUpdate::Idle,
+            version_task: None,
             in_use: false,
             session,
             io,
@@ -143,6 +163,71 @@ impl Soloist {
 
     pub fn state(&self) -> &SoloistState {
         &self.state
+    }
+
+    pub fn version_update(&self) -> &SoloistUpdate {
+        &self.update
+    }
+
+    /// Uses the version button to check for a release or install a checked download.
+    pub fn update_version(&mut self, cx: &mut Context<Self>) {
+        self.run_update(false, cx);
+    }
+
+    /// Shares installation and status handling with the automatic refresh near expiry.
+    fn run_update(&mut self, automatic: bool, cx: &mut Context<Self>) {
+        let SoloistState::Ready(build) = &self.state else {
+            return;
+        };
+        if self.version_task.is_some() {
+            return;
+        }
+        let build = build.clone();
+        let update = std::mem::take(&mut self.update);
+        self.update = if automatic || matches!(update, SoloistUpdate::Available(_)) {
+            SoloistUpdate::Installing
+        } else {
+            SoloistUpdate::Checking
+        };
+        let work = self.io.spawn(async move {
+            match update {
+                _ if automatic => soloist::refresh().await.map(SoloistUpdate::Installed),
+                SoloistUpdate::Available(_) => soloist::fetch().await.map(SoloistUpdate::Installed),
+                _ => Ok(soloist::check_update(build)
+                    .await?
+                    .map_or(SoloistUpdate::Current, SoloistUpdate::Available)),
+            }
+        });
+        self.version_task = Some(cx.spawn(async move |this, cx| {
+            let result = work.await.map_err(anyhow::Error::from).flatten();
+            this.update(cx, |this, cx| {
+                this.version_task = None;
+                this.update = result.unwrap_or_else(|error| {
+                    log::warn!("soloist: cannot check or install the update: {error:#}");
+                    if automatic {
+                        SoloistUpdate::Idle
+                    } else {
+                        SoloistUpdate::Failed
+                    }
+                });
+                if let SoloistUpdate::Installed(build) = &this.update {
+                    let changed = this.build.as_ref() != Some(build);
+                    this.build = Some(build.clone());
+                    this.update = SoloistUpdate::Current;
+                    if !this.settle(cx) && this.in_use && changed {
+                        cx.emit(SoloistSwitched);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn clear_update(&mut self) {
+        self.version_task = None;
+        self.update = SoloistUpdate::Idle;
     }
 
     /// What went wrong in the step before the one on show.
@@ -196,6 +281,7 @@ impl Soloist {
         if matches!(self.state, SoloistState::Setup(_)) {
             return;
         }
+        self.clear_update();
         self.state = SoloistState::Looking;
         cx.notify();
 
@@ -211,7 +297,7 @@ impl Soloist {
                 this.build = build;
                 this.settle(cx);
                 if stale && this.in_use {
-                    this.refresh(cx);
+                    this.run_update(true, cx);
                 }
                 if wanted || this.denied {
                     this.offer(cx);
@@ -432,6 +518,7 @@ impl Soloist {
     /// switched off and its program stopped first, since a running program holds its own files.
     /// A removal that fails leaves whatever is still on disk, with Remove still on offer.
     pub fn remove(&mut self, cx: &mut Context<Self>) {
+        self.clear_update();
         self.stop_pairing();
         self.download = None;
         cx.notify();
@@ -495,28 +582,6 @@ impl Soloist {
                 }
                 this.build = build;
                 this.settle(cx);
-            })
-            .ok();
-        }));
-    }
-
-    /// Fetches the current build over one close to its end, without asking, unless it is the
-    /// version Soloist went back from. The engine in use keeps the build it started and the next
-    /// one starts the new.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        let io = self.io.clone();
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let fetched = io.spawn(soloist::refresh()).await;
-            this.update(cx, |this, cx| {
-                this.task = None;
-                match fetched {
-                    Ok(Ok(build)) => {
-                        this.build = Some(build);
-                        this.settle(cx);
-                    }
-                    Ok(Err(error)) => log::warn!("soloist: cannot refresh the program: {error:#}"),
-                    Err(error) => log::warn!("soloist: cannot refresh the program: {error}"),
-                }
             })
             .ok();
         }));

@@ -59,6 +59,17 @@ pub struct Build {
     built: Option<SystemTime>,
 }
 
+/// Checks the version inside Spotify's archive without replacing the installed program.
+pub async fn check_update(current: Build) -> Result<Option<Build>> {
+    let latest = get(Download::Check).await?;
+    match (latest.built, current.built) {
+        (Some(latest_date), Some(current_date)) => {
+            Ok((latest_date > current_date).then_some(latest))
+        }
+        _ => bail!("cannot compare soloist build dates"),
+    }
+}
+
 impl Build {
     /// Whole days until expiration, when the build date is known.
     pub fn days_left(&self) -> Option<u64> {
@@ -149,7 +160,7 @@ pub fn installed() -> Option<Build> {
 
 /// Downloads the build Spotify publishes now and installs it once it runs, whatever its version.
 pub async fn fetch() -> Result<Build> {
-    get(false).await
+    get(Download::Install).await
 }
 
 /// Replaces a build close to its end with the one Spotify publishes now, unless that is the
@@ -164,7 +175,7 @@ pub async fn refresh() -> Result<Build> {
         waited,
         "spotify still published the refused build less than a day ago"
     );
-    get(true).await
+    get(Download::Refresh).await
 }
 
 /// Puts the build kept from before the last update back in place of the installed one, and
@@ -201,18 +212,21 @@ pub(crate) fn earlier() -> Option<Build> {
         .then_some(earlier)
 }
 
-/// Downloads and installs the current build. `choosy` leaves out a version Sonora went back from.
-async fn get(choosy: bool) -> Result<Build> {
+/// Whether to check the release, install it explicitly, or refresh automatically.
+#[derive(PartialEq, Eq)]
+enum Download {
+    Check,
+    Install,
+    Refresh,
+}
+
+async fn get(mode: Download) -> Result<Build> {
     let name = archive().context("spotify builds no soloist for this computer")?;
     let url = format!("{CDN}/{name}");
     log::info!("soloist: fetching {name} from spotify");
     let removals = REMOVALS.load(Ordering::Relaxed);
     let bytes = download(&url).await?;
-    let build = tokio::task::spawn_blocking(move || install(&bytes, name, removals, choosy))
-        .await
-        .context("the soloist install stopped")??;
-    log::info!("soloist: {} is installed", build.version);
-    Ok(build)
+    tokio::task::spawn_blocking(move || install(&bytes, name, removals, mode)).await?
 }
 
 async fn download(url: &str) -> Result<Vec<u8>> {
@@ -263,15 +277,14 @@ pub(super) fn uninstall() -> Result<()> {
     super::clear(&store())
 }
 
-/// Tests the unpacked binary before installing it, unless removal came first. The installed
-/// build is kept as the earlier one. `choosy` turns down a version Sonora went back from.
-fn install(bytes: &[u8], name: &str, removals: u64, choosy: bool) -> Result<Build> {
+/// Probes Spotify's archive, and keeps the previous executable when installing.
+fn install(bytes: &[u8], name: &str, removals: u64, mode: Download) -> Result<Build> {
+    let program = archive::extract(bytes, name, &program())?;
     let _held = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     ensure!(
         REMOVALS.load(Ordering::Relaxed) == removals,
         "soloist was removed while it downloaded"
     );
-    let program = archive::extract(bytes, name, &program())?;
     let folder = store();
     std::fs::create_dir_all(&folder)
         .with_context(|| format!("cannot create {}", folder.display()))?;
@@ -280,8 +293,11 @@ fn install(bytes: &[u8], name: &str, removals: u64, choosy: bool) -> Result<Buil
     std::fs::write(&part, program).with_context(|| format!("cannot write {}", part.display()))?;
     runnable(&part)?;
     let build = probe(&part)?;
+    if mode == Download::Check {
+        return Ok(build);
+    }
     if refused().as_deref() == Some(&build.version) {
-        if choosy {
+        if mode == Download::Refresh {
             // the next refresh waits a day from now before it downloads again
             std::fs::write(refused_path(), &build.version).ok();
             bail!(
@@ -293,6 +309,7 @@ fn install(bytes: &[u8], name: &str, removals: u64, choosy: bool) -> Result<Buil
     }
     keep(&build);
     settle(&part, &path())?;
+    log::info!("soloist: {} is installed", build.version);
     Ok(build)
 }
 
