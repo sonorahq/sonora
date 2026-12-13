@@ -17,7 +17,7 @@ use gpui::{
 use i18n::t;
 
 use crate::artwork::{PREFETCH_REACH, Prefetch, artwork_epoch};
-use crate::drag::{Edge, drop_gap, drop_marker};
+use crate::drag::{Edge, drop_gap, drop_marker, picked_gap_sits};
 use crate::filters::FilterChange;
 use crate::glass::{Glass as _, blurring};
 use crate::input::SelectAll;
@@ -108,7 +108,8 @@ pub enum RowMoves {
     /// The order is the listener's but cannot be changed here, so a drop on another row
     /// emits [`TableEvent::MoveRefused`] for the view to explain why.
     Refused,
-    /// A row dropped between two others emits [`TableEvent::Moved`].
+    /// A row dropped between two others emits [`TableEvent::Moved`], and a picked selection
+    /// dropped between them emits [`TableEvent::MovedMany`].
     On,
 }
 
@@ -1053,6 +1054,13 @@ pub enum TableEvent {
         from: usize,
         to: usize,
     },
+    /// The picked source rows were dropped together into `gap`, the place before source row
+    /// `gap` counted before the move, with the row count as the end. They keep their order
+    /// among themselves.
+    MovedMany {
+        rows: Vec<usize>,
+        gap: usize,
+    },
     /// A row was dropped on another while [`RowMoves::Refused`].
     MoveRefused,
 }
@@ -1188,6 +1196,9 @@ pub struct TableState<S: TableSource> {
     /// A row of a wider selection pressed down, which picks it alone only once the press ends
     /// in a click, so a drag from it carries the whole selection.
     held_pick: Option<usize>,
+    /// The source rows a drag carries, captured when it starts so a selection a key changes
+    /// while the drag runs cannot make the drop move rows the drag does not hold.
+    drag_rows: Option<Vec<usize>>,
     /// The row views drawn lately, by source row, with the turn each was last drawn on. Rows
     /// off screen stay until more than [`KEPT_ROWS`] of them gather.
     drawn_rows: HashMap<usize, (Entity<TableRow<S>>, u64)>,
@@ -1347,6 +1358,7 @@ impl<S: TableSource> TableState<S> {
             column_menu: None,
             drop_gap: None,
             held_pick: None,
+            drag_rows: None,
             drawn_rows: HashMap::new(),
             turn: 0,
             generation: 0,
@@ -1372,17 +1384,18 @@ impl<S: TableSource> TableState<S> {
     }
 
     /// Hands a drag from source row `row` the selection it carries: every picked row with a pin
-    /// when the press left a wider selection alone, and only the row otherwise.
+    /// when the press left a wider selection alone, and only the row otherwise. The rows are
+    /// kept too, so the drop moves what the drag holds even if the selection changes meanwhile.
     fn begin_drag(&mut self, row: usize, dragged: &DraggedPin, cx: &App) {
-        let pins = match self.held_pick.take() == Some(row) {
-            true => self
-                .delegate
-                .picked()
-                .into_iter()
-                .filter_map(|row| self.delegate.source.pin(row, cx))
-                .collect(),
-            false => Vec::new(),
+        let rows = match self.held_pick.take() == Some(row) {
+            true => self.delegate.picked(),
+            false => vec![row],
         };
+        let pins = rows
+            .iter()
+            .filter_map(|&row| self.delegate.source.pin(row, cx))
+            .collect();
+        self.drag_rows = Some(rows);
         dragged.carry(pins);
     }
 
@@ -1407,7 +1420,7 @@ impl<S: TableSource> TableState<S> {
     }
 
     /// Marks the gap a row dragged over displayed row `target` would land in, leaving out the
-    /// two gaps beside the dragged row, where it would not move.
+    /// two gaps beside the dragged row, or one a picked run already sits in.
     fn hover_gap(
         &mut self,
         event: &DragMoveEvent<DraggedPin>,
@@ -1418,11 +1431,21 @@ impl<S: TableSource> TableState<S> {
         if !event.bounds.contains(&event.event.position) {
             return;
         }
-        let Some(held) = event.drag(cx).spot(ROWS) else {
+        let dragged = event.drag(cx);
+        let Some(held) = dragged.spot(ROWS) else {
             return;
         };
-        let gap = drop_gap(event.bounds, event.event.position, target)
-            .filter(|gap| *gap != held.index && *gap != held.index + 1);
+        let picked: &[usize] = match dragged.is_group() {
+            true => self.drag_rows.as_deref().unwrap_or_default(),
+            false => &[],
+        };
+        let gap = drop_gap(event.bounds, event.event.position, target).filter(|gap| {
+            match picked.is_empty() {
+                // a picked run that sits apart still moves at the gaps between its rows
+                true => *gap != held.index && *gap != held.index + 1,
+                false => !picked_gap_sits(picked, *gap),
+            }
+        });
         if self.drop_gap != gap {
             self.drop_gap = gap;
             cx.notify();
@@ -1430,9 +1453,11 @@ impl<S: TableSource> TableState<S> {
     }
 
     /// Answers a pin dropped on displayed row `target`. Only a row of this table counts, known
-    /// by the pin it carries still being the one its row gives.
+    /// by the pin it carries still being the one its row gives, and a group only moves the rows
+    /// the drag captured when it started.
     fn land(&mut self, dragged: &DraggedPin, target: usize, cx: &mut Context<Self>) {
         let gap = self.drop_gap.take();
+        let rows = self.drag_rows.take().unwrap_or_default();
         cx.notify();
         let Some(held) = dragged.spot(ROWS) else {
             return;
@@ -1446,6 +1471,22 @@ impl<S: TableSource> TableState<S> {
             return;
         }
         match (self.row_moves(cx), gap) {
+            (RowMoves::On, Some(gap)) if dragged.is_group() => {
+                // the selection or the rows may have moved under the drag, so a snapshot whose
+                // rows no longer give the pins it carries moves nothing
+                let carries = dragged.pins();
+                let sound = rows.len() > 1
+                    && rows.len() == carries.len()
+                    && rows.iter().zip(carries.iter()).all(|(&row, pin)| {
+                        self.delegate
+                            .source
+                            .pin(row, cx)
+                            .is_some_and(|held| held.same(pin))
+                    });
+                if sound {
+                    cx.emit(TableEvent::MovedMany { rows, gap });
+                }
+            }
             (RowMoves::On, Some(gap)) => {
                 let from = held.index;
                 let to = match gap > from {
@@ -3759,7 +3800,7 @@ mod tests {
                 .iter()
                 .map(|pin| pin.id.clone())
                 .collect::<Vec<_>>();
-            (ids, dropped.spot(ROWS).is_some())
+            (ids, dropped.spot(ROWS).map(|spot| spot.index))
         };
         view.update(cx, |table, cx| {
             table.delegate.pick(0, false, false);
@@ -3767,14 +3808,181 @@ mod tests {
             cx.notify();
         });
 
-        assert_eq!(drag(first, cx), (vec!["0".into(), "2".into()], false));
+        assert_eq!(
+            drag(first, cx),
+            (vec!["0".into(), "2".into()], Some(0)),
+            "a selection drags from the row it was pressed on"
+        );
         assert_eq!(picked(cx), [0, 2], "a drag leaves the selection alone");
 
         cx.simulate_click(first, plain);
         assert_eq!(picked(cx), [0], "a click narrows the selection to its row");
 
-        assert_eq!(drag(second, cx), (vec!["1".into()], true));
+        assert_eq!(drag(second, cx), (vec!["1".into()], Some(1)));
         assert_eq!(picked(cx), [1]);
+    }
+
+    /// Dropping a picked selection between rows asks the view to move all of it.
+    #[gpui::test]
+    async fn a_selection_dropped_between_rows_asks_to_move_all_of_it(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut table = TableState::new(TableDelegate::new(Rows, px(800.), cx), cx);
+            table.set_viewport(seen_from(px(0.)));
+            table
+        });
+        let moved = Rc::new(RefCell::new(Vec::new()));
+        let kept = moved.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &TableEvent, _| {
+                if let TableEvent::MovedMany { rows, gap } = event {
+                    kept.borrow_mut().push((rows.clone(), *gap));
+                }
+            })
+        });
+        let (row, head) = view.update_in(cx, |table, window, cx| {
+            let metrics = cx.theme().metrics;
+            (
+                snapped(table.delegate.row_height(metrics), window),
+                snapped(metrics.header, window),
+            )
+        });
+        let first = point(px(20.), head + row / 2.);
+        // the top quarter of the fifth row is the gap before it
+        let target = point(px(20.), head + row * 4. + row / 4.);
+        let (plain, left) = (Modifiers::default(), MouseButton::Left);
+        view.update(cx, |table, cx| {
+            table.delegate.pick(0, false, false);
+            table.delegate.pick(2, false, true);
+            cx.notify();
+        });
+
+        cx.simulate_mouse_move(first, None, plain);
+        cx.simulate_mouse_down(first, left, plain);
+        cx.simulate_mouse_move(target, left, plain);
+        cx.simulate_mouse_move(target, left, plain);
+        assert_eq!(
+            view.read_with(cx, |table, _| table.drop_gap),
+            Some(4),
+            "the gap before the fifth row is marked"
+        );
+        cx.simulate_mouse_up(target, left, plain);
+
+        assert_eq!(*moved.borrow(), vec![(vec![0, 2], 4)]);
+    }
+
+    /// Picked rows that sit apart still move at a gap between them, where dropping the run pulls
+    /// those rows out of each other's company.
+    #[gpui::test]
+    async fn a_selection_apart_moves_at_a_gap_between_its_rows(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut table = TableState::new(TableDelegate::new(Rows, px(800.), cx), cx);
+            table.set_viewport(seen_from(px(0.)));
+            table
+        });
+        let moved = Rc::new(RefCell::new(Vec::new()));
+        let kept = moved.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &TableEvent, _| {
+                if let TableEvent::MovedMany { rows, gap } = event {
+                    kept.borrow_mut().push((rows.clone(), *gap));
+                }
+            })
+        });
+        let (row, head) = view.update_in(cx, |table, window, cx| {
+            let metrics = cx.theme().metrics;
+            (
+                snapped(table.delegate.row_height(metrics), window),
+                snapped(metrics.header, window),
+            )
+        });
+        let first = point(px(20.), head + row / 2.);
+        // the top quarter of the second row is the gap between the two picked rows
+        let between = point(px(20.), head + row + row / 4.);
+        let (plain, left) = (Modifiers::default(), MouseButton::Left);
+        view.update(cx, |table, cx| {
+            table.delegate.pick(0, false, false);
+            table.delegate.pick(2, false, true);
+            cx.notify();
+        });
+
+        cx.simulate_mouse_move(first, None, plain);
+        cx.simulate_mouse_down(first, left, plain);
+        cx.simulate_mouse_move(between, left, plain);
+        cx.simulate_mouse_move(between, left, plain);
+        assert_eq!(
+            view.read_with(cx, |table, _| table.drop_gap),
+            Some(1),
+            "the gap between the two picked rows is marked"
+        );
+        cx.simulate_mouse_up(between, left, plain);
+
+        assert_eq!(*moved.borrow(), vec![(vec![0, 2], 1)]);
+    }
+
+    /// A selection a key changes while the drag runs still moves the rows the drag captured, not
+    /// the rows picked by then.
+    #[gpui::test]
+    async fn a_selection_changed_mid_drag_moves_the_rows_the_drag_captured(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut table = TableState::new(TableDelegate::new(Rows, px(800.), cx), cx);
+            table.set_viewport(seen_from(px(0.)));
+            table
+        });
+        let moved = Rc::new(RefCell::new(Vec::new()));
+        let kept = moved.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &TableEvent, _| {
+                if let TableEvent::MovedMany { rows, gap } = event {
+                    kept.borrow_mut().push((rows.clone(), *gap));
+                }
+            })
+        });
+        let (row, head) = view.update_in(cx, |table, window, cx| {
+            let metrics = cx.theme().metrics;
+            (
+                snapped(table.delegate.row_height(metrics), window),
+                snapped(metrics.header, window),
+            )
+        });
+        let first = point(px(20.), head + row / 2.);
+        let gap_two = point(px(20.), head + row * 2. + row / 4.);
+        let target = point(px(20.), head + row * 4. + row / 4.);
+        let (plain, left) = (Modifiers::default(), MouseButton::Left);
+        view.update(cx, |table, cx| {
+            table.delegate.pick(0, false, false);
+            table.delegate.pick(2, false, true);
+            cx.notify();
+        });
+
+        cx.simulate_mouse_move(first, None, plain);
+        cx.simulate_mouse_down(first, left, plain);
+        // the first move starts the drag, which captures the picked rows
+        cx.simulate_mouse_move(gap_two, left, plain);
+        cx.simulate_mouse_move(gap_two, left, plain);
+        // a keyboard pick while the pointer is down picks other rows
+        view.update(cx, |table, cx| {
+            table.delegate.pick(3, false, false);
+            cx.notify();
+        });
+        cx.simulate_mouse_move(target, left, plain);
+        cx.simulate_mouse_move(target, left, plain);
+        assert_eq!(
+            view.read_with(cx, |table, _| table.drop_gap),
+            Some(4),
+            "the drop keeps marking a gap the captured run can reach"
+        );
+        cx.simulate_mouse_up(target, left, plain);
+
+        assert_eq!(
+            *moved.borrow(),
+            vec![(vec![0, 2], 4)],
+            "the rows the drag captured move, not the rows picked since"
+        );
     }
 
     fn seen_from(top: Pixels) -> Viewport {

@@ -218,11 +218,11 @@ impl DraggedPin {
             .unwrap_or_else(|| Rc::from([self.pin.clone()]))
     }
 
-    /// Where the pin sits in `list`, when it was dragged from there alone. A selection never
-    /// moves within its list.
+    /// Where the pin sits in `list`, when it was dragged from there. A selection answers with
+    /// the spot of the row it was pressed on, so a list that moves rows can move the whole
+    /// selection from it.
     pub fn spot(&self, list: &str) -> Option<Spot> {
-        self.from
-            .filter(|spot| spot.list == list && !self.is_group())
+        self.from.filter(|spot| spot.list == list)
     }
 
     /// Marks whether dropping here would discard the row, unless a place that takes the pin
@@ -279,6 +279,9 @@ impl Render for DraggedPin {
 pub trait Pinnable: Sized {
     fn pin(self, pin: Pin) -> Self;
     fn pin_from(self, pin: Pin, spot: Spot) -> Self;
+    /// Like `pin_from`, but the drag carries `group`, the selection the pressed row belongs to,
+    /// so a list that takes the drop moves all of it.
+    fn pin_from_selection(self, pin: Pin, spot: Spot, group: Vec<Pin>) -> Self;
 }
 
 impl<T: StatefulInteractiveElement> Pinnable for T {
@@ -288,6 +291,12 @@ impl<T: StatefulInteractiveElement> Pinnable for T {
 
     fn pin_from(self, pin: Pin, spot: Spot) -> Self {
         haul(self, DraggedPin::new(pin, Some(spot)))
+    }
+
+    fn pin_from_selection(self, pin: Pin, spot: Spot, group: Vec<Pin>) -> Self {
+        let dragged = DraggedPin::new(pin, Some(spot));
+        dragged.carry(group);
+        haul(self, dragged)
     }
 }
 

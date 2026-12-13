@@ -1,14 +1,15 @@
 //! The queue tab of the panel: its rows, what dropping onto it does and the pin that keeps the
 //! playing song in view.
 
-use std::{ops::Range, path::PathBuf};
+use std::{collections::HashSet, ops::Range, path::PathBuf};
 
 use gpui::prelude::*;
 
 use gpui::accesskit::{Role, Toggled};
 use gpui::{
-    App, Bounds, Context, Div, DragMoveEvent, Entity, ExternalPaths, FontWeight, MouseDownEvent,
-    Pixels, Point, Render, SharedString, UniformListScrollHandle, Window, div, px, uniform_list,
+    App, Bounds, ClickEvent, Context, Div, DragMoveEvent, Entity, ExternalPaths, FontWeight,
+    Modifiers, MouseDownEvent, Pixels, Point, Render, SharedString, UniformListScrollHandle,
+    Window, div, px, uniform_list,
 };
 use i18n::t;
 use music::features::Radio;
@@ -20,8 +21,8 @@ use state::{
 };
 use ui::{
     ActiveTheme as _, Avatar, Button, Card, ClippedText, DraggedPin, Edge, Glowing as _, Initials,
-    Label, PREFETCH_REACH, Perch, Pinnable as _, Popup, Scrollbar, Scroller, Spot, Tails as _,
-    Text, drop_gap, drop_marker, prefetch, snapped,
+    Label, PREFETCH_REACH, Perch, Pin, Pinnable as _, Popup, Scrollbar, Scroller, Spot, Tails as _,
+    Text, drop_gap, drop_marker, picked_gap_sits, prefetch, snapped,
 };
 
 use crate::chrome::{Chrome, PlayerBar, section_label};
@@ -75,6 +76,64 @@ struct RowLook {
     remote: bool,
     /// Whether the provider mixed the song in as a recommendation.
     recommended: bool,
+    /// Whether the row is part of the picked selection, which a drag moves together.
+    picked: bool,
+}
+
+/// The queue rows picked in the panel, by the occurrence identity of each song, so a pick stays
+/// with its song while the queue moves under it.
+#[derive(Clone, Default)]
+struct Picked {
+    uids: HashSet<String>,
+    /// The row a shift click walks from.
+    anchor: Option<String>,
+}
+
+impl Picked {
+    fn clear(&mut self) {
+        self.uids.clear();
+        self.anchor = None;
+    }
+
+    fn holds(&self, uid: &str) -> bool {
+        self.uids.contains(uid)
+    }
+
+    /// Picks `uid` as a click does: alone, toggled into the set with the secondary modifier, or
+    /// as a walk from the anchor to it with shift, over the rows `order` lists.
+    fn pick(&mut self, uid: &str, order: &[String], extend: bool, toggle: bool) {
+        if toggle {
+            if !self.uids.remove(uid) {
+                self.uids.insert(uid.to_owned());
+            }
+            self.anchor = Some(uid.to_owned());
+            return;
+        }
+        if extend && let Some(anchor) = self.anchor.as_ref() {
+            let from = order.iter().position(|held| held == anchor);
+            let to = order.iter().position(|held| held == uid);
+            if let (Some(from), Some(to)) = (from, to) {
+                let (low, high) = (from.min(to), from.max(to));
+                self.uids = order[low..=high].iter().cloned().collect();
+                return;
+            }
+        }
+        self.uids.clear();
+        self.uids.insert(uid.to_owned());
+        self.anchor = Some(uid.to_owned());
+    }
+
+    /// Drops picks `listed` no longer answers for, and the anchor with its row.
+    fn retain(&mut self, listed: impl Fn(&str) -> bool) {
+        self.uids.retain(|uid| listed(uid));
+        if self
+            .anchor
+            .as_deref()
+            .is_some_and(|anchor| !self.uids.contains(anchor))
+        {
+            self.anchor = None;
+        }
+    }
 }
 
 /// The queue tab of the side panel: what plays before and after the song now playing, which a
@@ -85,6 +144,8 @@ pub(crate) struct QueuePanel {
     context_menu: Option<ContextMenuState>,
     track_menu: ItemMenu,
     drop_gap: Option<usize>,
+    /// The queue rows picked in the panel, which a drag moves together.
+    picked: Picked,
     /// The queue row being dragged, kept so a release outside the panel can remove it.
     dragged_queue: Option<(Spot, DraggedPin)>,
     scroll: UniformListScrollHandle,
@@ -147,6 +208,7 @@ impl QueuePanel {
             context_menu: None,
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             drop_gap: None,
+            picked: Picked::default(),
             dragged_queue: None,
             scroll,
             scrollbar,
@@ -240,19 +302,81 @@ impl QueuePanel {
             )
     }
 
+    /// The upcoming occurrence ids in the order the queue lists them.
+    fn upcoming_uids(&self, cx: &App) -> Vec<String> {
+        self.queue
+            .read(cx)
+            .upcoming_uids()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The picked rows as upcoming indices, in play order. An occurrence can sit in the history
+    /// and in the queue at once (a replay), so the queue's own order answers which upcoming row
+    /// a picked song is, never the first place the whole queue holds it. The queue is walked
+    /// once, so a wide selection costs no more than the queue is long.
+    fn picked_rows(&self, cx: &App) -> Vec<usize> {
+        self.queue
+            .read(cx)
+            .upcoming_uids()
+            .enumerate()
+            .filter(|(_, uid)| self.picked.holds(uid))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// The pins of the picked rows in queue order, for a drag that carries them all.
+    fn picked_pins(&self, listing: &QueueView, cx: &App) -> Vec<Pin> {
+        self.picked_rows(cx)
+            .into_iter()
+            .filter_map(|index| listing.track(QueuePosition::Upcoming(index), cx)?.pin())
+            .collect()
+    }
+
+    /// Picks the queue row `uid` as a click with `modifiers` does, over the rows the queue lists.
+    fn pick(&mut self, uid: &str, extend: bool, toggle: bool, cx: &mut Context<Self>) {
+        let order = self.upcoming_uids(cx);
+        self.picked.pick(uid, &order, extend, toggle);
+        cx.notify();
+    }
+
+    /// Drops picks for songs the queue no longer lists, or every pick over another device's
+    /// queue, which this app does not edit. A song that plays again can sit in the history and
+    /// the queue at once, so only the upcoming entries keep a pick, and the upcoming ids are
+    /// gathered once rather than searched for each pick.
+    fn settle_picked(&mut self, editable: bool, cx: &App) {
+        if !editable {
+            self.picked.clear();
+            return;
+        }
+        let queue = self.queue.read(cx);
+        let listed: HashSet<&str> = queue.upcoming_uids().collect();
+        self.picked.retain(|uid| listed.contains(uid));
+    }
+
     fn set_gap(
         &mut self,
         bounds: Bounds<Pixels>,
         position: Point<Pixels>,
         row: usize,
-        from: Option<Spot>,
+        dragged: Option<&DraggedPin>,
         cx: &mut Context<Self>,
     ) {
         let Some(gap) = drop_gap(bounds, position, row) else {
             return;
         };
-        let gap = match from {
-            Some(held) => (gap != held.index && gap != held.index + 1).then_some(gap),
+        let gap = match dragged.and_then(|dragged| dragged.spot(QUEUE).map(|held| (held, dragged)))
+        {
+            Some((held, dragged)) => {
+                // The gaps a drag's rows already sit in are where the drop would change
+                // nothing, so they are not offered.
+                let rows = self.picked_rows(cx);
+                let sits = match dragged.is_group() && !rows.is_empty() {
+                    true => picked_gap_sits(&rows, gap),
+                    false => gap == held.index || gap == held.index + 1,
+                };
+                (!sits).then_some(gap)
+            }
             None => Some(gap),
         };
         if self.drop_gap != gap {
@@ -269,11 +393,21 @@ impl QueuePanel {
         let gap = self.drop_gap.take();
         match dropped {
             Dragged::Pin(dragged) => match (dragged.spot(QUEUE), gap) {
-                (Some(held), Some(gap)) => self.queue.update(cx, |queue, cx| {
-                    if queue.revision() == held.revision {
-                        queue.move_upcoming_to_gap(held.index, gap, cx);
-                    }
-                }),
+                (Some(held), Some(gap)) => {
+                    let rows = match dragged.is_group() {
+                        true => self.picked_rows(cx),
+                        false => Vec::new(),
+                    };
+                    self.queue.update(cx, |queue, cx| {
+                        if queue.revision() != held.revision {
+                            return;
+                        }
+                        match rows.is_empty() {
+                            true => queue.move_upcoming_to_gap(held.index, gap, cx),
+                            false => queue.move_upcoming_to_gap_many(&rows, gap, cx),
+                        }
+                    });
+                }
                 (Some(_), None) => {}
                 (None, gap) => self.playback.update(cx, |playback, cx| {
                     playback.enqueue_pins(&dragged.pins(), gap, cx)
@@ -314,7 +448,7 @@ impl QueuePanel {
         index: usize,
         position: QueuePosition,
         queue_revision: u64,
-        (look, listing): (RowLook, &state::QueueView),
+        (look, listing, group): (RowLook, &state::QueueView, &[Pin]),
         (place, total): (usize, usize),
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -389,6 +523,7 @@ impl QueuePanel {
             )
         })
         .tint(title)
+        .chosen(look.picked)
         .when(track.explicit, Card::explicit)
         .when(look.recommended, Card::recommended)
         .when(station, |card| card.fallback("icons/radio.svg").stops())
@@ -420,7 +555,27 @@ impl QueuePanel {
             cx.notify();
         }))
         .when(!current && (!remote || press_pick.is_some()), |card| {
-            card.press(cx.listener(move |this, _, _, cx| {
+            card.press(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                let (modifiers, clicks) = match event {
+                    ClickEvent::Mouse(click) => (click.down.modifiers, click.down.click_count),
+                    // A keyboard or screen reader activation plays at once, as a double
+                    // click would.
+                    _ => (Modifiers::default(), 2),
+                };
+                // One click on a row this app can move picks it, and only a second click, or
+                // the play button, plays it.
+                if !remote
+                    && clicks < 2
+                    && let Some(uid) = queue_index.and(press_uid.as_deref())
+                {
+                    this.pick(
+                        uid,
+                        modifiers.shift,
+                        modifiers.secondary(cx) && !modifiers.shift,
+                        cx,
+                    );
+                    return;
+                }
                 if let Some(pick) = &press_pick {
                     this.playback
                         .update(cx, |playback, cx| playback.jump_remote_queue(pick, cx));
@@ -454,11 +609,12 @@ impl QueuePanel {
         .when_some(queue_index, |this, target| {
             this.on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<DraggedPin>, _, cx| {
+                    let dragged = event.drag(cx).clone();
                     this.set_gap(
                         event.bounds,
                         event.event.position,
                         target,
-                        event.drag(cx).spot(QUEUE),
+                        Some(&dragged),
                         cx,
                     );
                 }),
@@ -470,7 +626,17 @@ impl QueuePanel {
             ))
         })
         .when_some(pin, |this, pin| match queue_index {
-            Some(index) => this.pin_from(pin, Spot::new(QUEUE, index).revision(queue_revision)),
+            Some(index) => {
+                let group = match look.picked {
+                    true => group.to_vec(),
+                    false => Vec::new(),
+                };
+                this.pin_from_selection(
+                    pin,
+                    Spot::new(QUEUE, index).revision(queue_revision),
+                    group,
+                )
+            }
             None => this.pin(pin),
         });
 
@@ -637,6 +803,9 @@ impl QueuePanel {
         let drop_gap = self.drop_gap;
         let upcoming = sections.upcoming;
         let audible = listing.playing;
+        // The picked rows the rows draw as picked, and the pins a drag of them carries.
+        let selection = self.picked.clone();
+        let group = self.picked_pins(&listing, cx);
         // A uniform list only draws rows inside its padding, so the space under a see-through
         // player bar is made of blank rows, which keeps the songs scrolling under it drawn.
         let under = (self.panel.bottom(cx) / cx.theme().metrics.list_row).ceil() as usize;
@@ -691,6 +860,10 @@ impl QueuePanel {
                             queued: sections.kind(position) == Some(state::QueueKind::Queued),
                             remote,
                             recommended: listing.recommended(position, cx),
+                            picked: matches!(position, QueuePosition::Upcoming(_))
+                                && listing
+                                    .uid(position, cx)
+                                    .is_some_and(|uid| selection.holds(&uid)),
                         };
                         let place = track_place(&sections, position);
                         Self::row(
@@ -698,7 +871,7 @@ impl QueuePanel {
                             index,
                             position,
                             revision,
-                            (look, &listing),
+                            (look, &listing, &group),
                             place,
                             cx,
                         )
@@ -723,6 +896,7 @@ impl Render for QueuePanel {
         let sections = listing.sections.clone();
         let remote = !listing.editable();
         let empty = sections.is_empty();
+        self.settle_picked(!remote, cx);
         if !cx.has_active_drag() {
             self.drop_gap = None;
             self.dragged_queue = None;
@@ -757,9 +931,11 @@ impl Render for QueuePanel {
                         cx.notify();
                     }
                     let dragged = event.drag(cx);
-                    let spot = dragged
-                        .spot(QUEUE)
-                        .filter(|spot| !remote && this.queue.read(cx).revision() == spot.revision);
+                    let spot = dragged.spot(QUEUE).filter(|spot| {
+                        !remote
+                            && !dragged.is_group()
+                            && this.queue.read(cx).revision() == spot.revision
+                    });
                     this.dragged_queue = spot.map(|spot| (spot, dragged.clone()));
                     dragged.mark_discard(
                         spot.is_some() && !event.bounds.contains(&event.event.position),
@@ -903,4 +1079,74 @@ fn source_link(name: SharedString, to: Destination, cx: &App) -> impl IntoElemen
         .link(to)
         .child(ClippedText::new("name", name).perch(Perch::Above))
         .glowed_text(theme.muted_foreground, theme.foreground)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Picked;
+
+    fn listing(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    fn marks<'a>(picked: &Picked, order: &'a [String]) -> Vec<&'a str> {
+        order
+            .iter()
+            .map(String::as_str)
+            .filter(|uid| picked.holds(uid))
+            .collect()
+    }
+
+    #[test]
+    fn a_shift_click_walks_from_the_anchor_both_ways() {
+        let order = listing(&["a", "b", "c", "d"]);
+        let mut picked = Picked::default();
+
+        picked.pick("b", &order, false, false);
+        picked.pick("d", &order, true, false);
+        assert_eq!(marks(&picked, &order), ["b", "c", "d"]);
+
+        picked.pick("a", &order, true, false);
+        assert_eq!(marks(&picked, &order), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_secondary_click_toggles_one_row() {
+        let order = listing(&["a", "b", "c"]);
+        let mut picked = Picked::default();
+
+        picked.pick("a", &order, false, false);
+        picked.pick("c", &order, false, true);
+        assert_eq!(marks(&picked, &order), ["a", "c"]);
+
+        picked.pick("a", &order, false, true);
+        assert_eq!(marks(&picked, &order), ["c"]);
+    }
+
+    #[test]
+    fn a_plain_click_narrows_to_its_row() {
+        let order = listing(&["a", "b", "c"]);
+        let mut picked = Picked::default();
+
+        picked.pick("a", &order, false, false);
+        picked.pick("c", &order, false, true);
+        picked.pick("b", &order, false, false);
+        assert_eq!(marks(&picked, &order), ["b"]);
+    }
+
+    #[test]
+    fn pruning_drops_what_the_queue_no_longer_lists() {
+        let order = listing(&["a", "b", "c"]);
+        let mut picked = Picked::default();
+        picked.pick("b", &order, false, false);
+        picked.pick("c", &order, false, true);
+
+        picked.retain(|uid| ["a", "b"].contains(&uid));
+        assert_eq!(marks(&picked, &order), ["b"]);
+
+        // the anchor goes too, so a shift click after it starts a new walk
+        picked.retain(|uid| uid == "a");
+        assert!(!picked.holds("b"));
+        assert!(picked.anchor.is_none());
+    }
 }

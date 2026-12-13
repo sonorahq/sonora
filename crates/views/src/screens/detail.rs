@@ -299,6 +299,7 @@ impl DetailView {
             }
             TableEvent::Removed => this.table.drop_picked(cx),
             TableEvent::Moved { from, to } => this.move_track(*from, *to, cx),
+            TableEvent::MovedMany { rows, gap } => this.move_tracks(rows.clone(), *gap, cx),
             TableEvent::MoveRefused => {
                 let key = match this.detail.read(cx).reorder(cx) {
                     Reorder::Ruled => "toast-playlist-reorder-ruled",
@@ -398,6 +399,28 @@ impl DetailView {
         self.moved = id.map(|id| (to, id));
         self.table.update(cx, |table, cx| {
             table.delegate_mut().select(to);
+            cx.notify();
+        });
+    }
+
+    /// Moves a playlist selection, and picks the first moved row at its new place once the
+    /// move has started.
+    fn move_tracks(&mut self, rows: Vec<usize>, gap: usize, cx: &mut Context<Self>) {
+        let landed = self
+            .detail
+            .update(cx, |detail, cx| detail.move_tracks(&rows, gap, cx));
+        let Some(at) = landed else {
+            return;
+        };
+        let id = self
+            .detail
+            .read(cx)
+            .tracks()
+            .get(at)
+            .and_then(|track| track.id.clone());
+        self.moved = id.map(|id| (at, id));
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().select(at);
             cx.notify();
         });
     }

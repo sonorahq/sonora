@@ -771,6 +771,11 @@ impl<O: Clone + PartialEq> Order<O> {
         self.upcoming.iter().map(|entry| entry.track.as_ref())
     }
 
+    /// The occurrence identities of the upcoming play order, in the same order as `upcoming`.
+    pub fn upcoming_uids(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.upcoming.iter().map(|entry| entry.uid.as_str())
+    }
+
     /// How many playable songs are left before the recommendations. Songs that cannot play are
     /// skipped on the way, so a queue whose rest is all unavailable has nothing ahead.
     pub fn ahead(&self) -> usize {
@@ -1317,6 +1322,76 @@ impl<O: Clone + PartialEq> Order<O> {
         self.changed();
     }
 
+    /// Moves the songs at `rows` together to `gap`, keeping their order, under the same rules
+    /// as one move: a run landing in or right after the hand-queued stretch joins it, and one
+    /// dragged out of it back into the collection leaves it. A run holding a song that is not
+    /// a suggestion stops at the queue's end, so it never lands among the recommendations.
+    pub fn move_upcoming_to_gap_many(&mut self, rows: &[usize], gap: usize) {
+        let mut rows = rows.to_vec();
+        rows.retain(|&row| row < self.upcoming.len());
+        rows.sort_unstable();
+        rows.dedup();
+        if rows.is_empty() {
+            return;
+        }
+        let suggestions = rows.iter().all(|&row| {
+            self.upcoming
+                .get(row)
+                .is_some_and(|entry| entry.kind == QueueKind::Suggested)
+        });
+        let gap = match suggestions {
+            true => gap,
+            false => gap.min(self.context_end()),
+        };
+        let gap = gap.min(self.upcoming.len());
+        let at = gap - rows.iter().filter(|&&row| row < gap).count();
+        if rows.iter().copied().eq(at..at + rows.len()) {
+            return;
+        }
+        let moved: Vec<Entry<O>> = rows
+            .iter()
+            .rev()
+            .map(|&row| self.upcoming.remove(row).expect("rows were checked"))
+            .collect();
+        for (offset, entry) in moved.into_iter().rev().enumerate() {
+            self.upcoming.insert(at + offset, entry);
+        }
+        let run = at..at + rows.len();
+        // The run lands in one gap, so the entries around that gap decide its kind for all of
+        // it, exactly as they do for a single move: the run itself is not part of the stretch
+        // it joins.
+        let joins = joins_manual(
+            self.upcoming
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !run.contains(index))
+                .map(|(_, entry)| entry),
+            at,
+        );
+        let mut unqueued = HashSet::new();
+        for position in run {
+            let in_body = self
+                .upcoming
+                .iter()
+                .skip(position + 1)
+                .any(|entry| entry.kind != QueueKind::Suggested);
+            let Some(entry) = self.upcoming.get_mut(position) else {
+                continue;
+            };
+            entry.kind = match (joins, entry.kind) {
+                (true, _) => QueueKind::Queued,
+                (false, QueueKind::Queued) => QueueKind::Context,
+                (false, QueueKind::Suggested) if in_body => QueueKind::Context,
+                (false, kind) => kind,
+            };
+            if entry.kind == QueueKind::Queued {
+                unqueued.insert(entry.uid.clone());
+            }
+        }
+        self.source.retain(|kept| !unqueued.contains(&kept.uid));
+        self.changed();
+    }
+
     /// Removes a played or upcoming song or suggestion and answers it with its position, for
     /// Undo. The current song cannot be removed this way.
     pub fn remove(&mut self, position: QueuePosition) -> Option<Removed<O>> {
@@ -1668,6 +1743,86 @@ mod tests {
         assert!(!move_item(&mut items, 3, 0));
         assert!(!move_item(&mut items, 0, 3));
         assert_eq!(items, [1, 2, 3]);
+    }
+
+    #[test]
+    fn moving_a_run_keeps_its_order_and_lands_at_the_gap() {
+        let mut order = Order::<()>::new(false);
+        order.start(
+            (0..6).map(|index| track(&index.to_string())).collect(),
+            0,
+            None,
+        );
+
+        // upcoming is 1, 2, 3, 4, 5: taking 1 and 3 lands them before 5
+        order.move_upcoming_to_gap_many(&[0, 2], 4);
+
+        let names: Vec<_> = order.upcoming().map(|track| track.name.clone()).collect();
+        assert_eq!(names, ["2", "4", "1", "3", "5"]);
+    }
+
+    #[test]
+    fn moving_a_run_into_its_own_place_changes_nothing() {
+        let mut order = Order::<()>::new(false);
+        order.start(
+            (0..4).map(|index| track(&index.to_string())).collect(),
+            0,
+            None,
+        );
+        let before = order.revision();
+
+        order.move_upcoming_to_gap_many(&[0, 1], 2);
+
+        let names: Vec<_> = order.upcoming().map(|track| track.name.clone()).collect();
+        assert_eq!(names, ["1", "2", "3"]);
+        assert_eq!(order.revision(), before);
+    }
+
+    #[test]
+    fn a_run_dropped_on_the_hand_queued_stretch_joins_it() {
+        let mut order = Order::<()>::new(false);
+        order.start(
+            (0..4).map(|index| track(&index.to_string())).collect(),
+            0,
+            None,
+        );
+        order.insert([track("hand")], None, super::QueuePlacement::Next);
+        // upcoming is hand, 1, 2, 3
+
+        // the collection song 2 lands right after the hand-queued one
+        order.move_upcoming_to_gap_many(&[2], 1);
+
+        let names: Vec<_> = order.upcoming().map(|track| track.name.clone()).collect();
+        assert_eq!(names, ["hand", "2", "1", "3"]);
+        assert_eq!(
+            order.kind(QueuePosition::Upcoming(1)),
+            Some(super::QueueKind::Queued)
+        );
+    }
+
+    #[test]
+    fn every_song_of_a_run_dropped_on_the_hand_queued_stretch_joins_it() {
+        let mut order = Order::<()>::new(false);
+        order.start(
+            (0..4).map(|index| track(&index.to_string())).collect(),
+            0,
+            None,
+        );
+        order.insert([track("hand")], None, super::QueuePlacement::Next);
+        // upcoming is hand, 1, 2, 3
+
+        // the collection songs 2 and 3 land right after the hand-queued one
+        order.move_upcoming_to_gap_many(&[2, 3], 1);
+
+        let names: Vec<_> = order.upcoming().map(|track| track.name.clone()).collect();
+        assert_eq!(names, ["hand", "2", "3", "1"]);
+        for at in 1..3 {
+            assert_eq!(
+                order.kind(QueuePosition::Upcoming(at)),
+                Some(super::QueueKind::Queued),
+                "the whole run joins the stretch it landed on, not just its first song"
+            );
+        }
     }
 
     #[test]
