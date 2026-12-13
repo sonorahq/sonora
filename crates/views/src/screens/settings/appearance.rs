@@ -442,6 +442,7 @@ impl SettingsView {
                         .tint(theme.muted_foreground)
                         .tooltip("settings-background-image-remove")
                         .on_click(cx.listener(|this, _, _, cx| {
+                            this.background_task = None;
                             this.set_background_image(None, cx);
                         })),
                 )
