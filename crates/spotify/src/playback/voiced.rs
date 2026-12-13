@@ -10,7 +10,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use futures::future::{BoxFuture, Either, select};
 
-use music::connect::{Collection, QueuedTrack, Repeat};
+use music::connect::{Collection, Command, QueuedTrack, Repeat};
 use music::{Fraction, PlaybackEvent, PlaybackEvents, Player, Spectrum, TrackId, Tuning};
 
 use crate::{dj, session::Session};
@@ -22,6 +22,9 @@ pub(super) struct Voiced {
     session: Session,
     /// Whether the current track is a spoken link, which `voice` holds.
     speaking: Arc<AtomicBool>,
+    /// Whether the DJ plays, whose queue Soloist only half knows, since it never hears of the
+    /// spoken links.
+    dj: Arc<AtomicBool>,
 }
 
 /// The events of the player that holds the current track. The other one's are dropped, such
@@ -31,6 +34,9 @@ pub(super) struct VoicedEvents {
     /// The voice engine's events, until its stream closes, which leaves the songs going on.
     voice: Option<Box<dyn PlaybackEvents>>,
     speaking: Arc<AtomicBool>,
+    /// Whether the DJ plays, whose queue Soloist only half knows, since it never hears of the
+    /// spoken links.
+    dj: Arc<AtomicBool>,
 }
 
 impl Voiced {
@@ -40,16 +46,19 @@ impl Voiced {
         session: Session,
     ) -> (Box<dyn Player>, Box<dyn PlaybackEvents>) {
         let speaking = Arc::new(AtomicBool::new(false));
+        let dj = Arc::new(AtomicBool::new(false));
         let events = VoicedEvents {
             songs: song_events,
             voice: Some(voice_events),
             speaking: speaking.clone(),
+            dj: dj.clone(),
         };
         let player = Self {
             songs,
             voice,
             session,
             speaking,
+            dj,
         };
         (Box::new(player), Box::new(events))
     }
@@ -104,6 +113,7 @@ impl Player for Voiced {
     /// holds, so its songs reach Spotify through `lineup` instead.
     fn within(&self, collection: Option<&Collection>) {
         let dj = matches!(collection, Some(Collection::Playlist(id)) if id == dj::PLAYLIST);
+        self.dj.store(dj, Ordering::Relaxed);
         self.songs.within(collection.filter(|_| !dj));
     }
 
@@ -195,6 +205,13 @@ impl PlaybackEvents for VoicedEvents {
                     continue;
                 }
             };
+            // Soloist hands back the queue it was lined up with, songs alone, which would wipe
+            // the spoken links and the DJ itself from the app's queue
+            let dj = self.dj.load(Ordering::Relaxed) || self.speaking.load(Ordering::Relaxed);
+            if !spoken && dj && matches!(event, PlaybackEvent::Commanded(Command::SetQueue { .. }))
+            {
+                continue;
+            }
             // A lost output and a command from another app concern the whole player, whichever
             // of the two engines plays
             let shared = matches!(

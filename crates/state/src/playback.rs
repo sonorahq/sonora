@@ -2389,6 +2389,10 @@ impl Playback {
             // A collection fetch has no current track until it finds one to start.
             self.track = None;
             self.state = PlaybackState::Loading;
+        } else if self.steering(cx).is_none() && self.dj_of(&origin, cx).is_some() {
+            // the DJ takes a moment to put its set together, so what plays stops at once rather
+            // than going on as if the press went unheard
+            self.halt(cx);
         }
         self.starts += 1;
         self.fetch = Some(match running {
