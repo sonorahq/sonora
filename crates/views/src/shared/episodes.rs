@@ -64,12 +64,25 @@ impl RenderOnce for EpisodeList {
         let count = self.table.read(cx).delegate().row_count();
         let row = Self::row(cx);
         let table = self.table;
-        // the row a menu was opened on, and where
-        let menu =
-            window.use_keyed_state("episodes-menu", cx, |_, _| None::<(Point<Pixels>, usize)>);
-        let popup = menu.read(cx).and_then(|(at, row)| {
+        // where a menu was opened and the episodes it acts on, kept by their ids so a reload
+        // that moves the rows leaves the menu on the same episodes
+        let menu = window.use_keyed_state("episodes-menu", cx, |_, _| {
+            None::<(Point<Pixels>, Vec<music::TrackId>)>
+        });
+        let popup = menu.read(cx).clone().and_then(|(at, ids)| {
             let source = table.read(cx).delegate().source();
-            let open = source.context_menu(&[row], &[], cx)?;
+            let rows: Vec<usize> = (0..count)
+                .filter(|row| {
+                    source
+                        .peek(*row, cx)
+                        .and_then(|track| track.id.as_ref())
+                        .is_some_and(|id| ids.contains(id))
+                })
+                .collect();
+            if rows.is_empty() {
+                return None;
+            }
+            let open = source.context_menu(&rows, &[], cx)?;
             let closed = menu.clone();
             Some(Popup::new(at, open).on_close(move |_, _, cx| {
                 closed.update(cx, |menu, cx| {
@@ -87,13 +100,26 @@ impl RenderOnce for EpisodeList {
                 Deck::new("episodes-deck")
                     .rows(std::iter::repeat_n(row, count))
                     .draw(move |display, _, cx| {
-                        let (track, playing, at, selected) = {
+                        let (track, playing, at, picked, caret) = {
                             let state = table.read(cx);
                             let delegate = state.delegate();
                             let source = delegate.source();
                             let at = delegate.row(display);
-                            let selected = delegate.selected() == Some(at);
-                            (source.at(at, cx), source.now_playing(at, cx), at, selected)
+                            // every picked episode shows picked, as the table's own rows do,
+                            // and the caret alone is what a screen reader follows
+                            let picked = delegate.picked();
+                            let caret = delegate.selected() == Some(at);
+                            let picked = match picked.contains(&at) {
+                                true => picked,
+                                false => Vec::new(),
+                            };
+                            (
+                                source.at(at, cx),
+                                source.now_playing(at, cx),
+                                at,
+                                picked,
+                                caret,
+                            )
                         };
                         let Some(track) = track else {
                             return div().into_any_element();
@@ -104,19 +130,29 @@ impl RenderOnce for EpisodeList {
                         let pressed = table.clone();
                         let opened = table.clone();
                         let menu = menu.clone();
+                        let selected = !picked.is_empty();
+                        // a menu on a picked episode acts on the whole pick, as in a table
+                        let rows = match selected {
+                            true => picked,
+                            false => vec![at],
+                        };
                         EpisodeRow::new(track, display, count)
                             .playing(playing)
                             .selected(selected)
+                            .caret(caret)
                             .progress(progress)
                             .on_play(move |cx| pressed.play_or_toggle(display, cx))
                             .on_menu(move |position, _, cx| {
-                                opened
-                                    .read(cx)
-                                    .delegate()
-                                    .source()
-                                    .context_menu_will_open(&[at], cx);
+                                let ids = {
+                                    let state = opened.read(cx);
+                                    let source = state.delegate().source();
+                                    source.context_menu_will_open(&rows, cx);
+                                    rows.iter()
+                                        .filter_map(|row| source.peek(*row, cx)?.id.clone())
+                                        .collect()
+                                };
                                 menu.update(cx, |menu, cx| {
-                                    *menu = Some((position, at));
+                                    *menu = Some((position, ids));
                                     cx.notify();
                                 });
                             })
@@ -135,8 +171,11 @@ pub(crate) struct EpisodeRow {
     size: usize,
     /// `Some(true)` while the episode plays, `Some(false)` while it is the paused one.
     playing: Option<bool>,
-    /// Whether the keyboard caret of the page stands on the episode.
+    /// Whether the episode is among those the page has picked.
     selected: bool,
+    /// Whether the keyboard caret of the page stands on the episode, which is the one a screen
+    /// reader follows.
+    caret: bool,
     progress: Option<EpisodeProgress>,
     on_play: Option<Press>,
     on_menu: Option<MenuPress>,
@@ -150,6 +189,7 @@ impl EpisodeRow {
             size,
             playing: None,
             selected: false,
+            caret: false,
             progress: None,
             on_play: None,
             on_menu: None,
@@ -174,6 +214,11 @@ impl EpisodeRow {
 
     pub(crate) fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub(crate) fn caret(mut self, caret: bool) -> Self {
+        self.caret = caret;
         self
     }
 
@@ -257,9 +302,8 @@ impl RenderOnce for EpisodeRow {
             .rounded(theme.radius)
             .cursor_pointer()
             .glow(theme.secondary, window, cx)
-            .when(self.selected, |this| {
-                this.bg(theme.secondary).aria_active_descendant()
-            })
+            .when(self.selected, |this| this.bg(theme.secondary))
+            .when(self.caret, |this| this.aria_active_descendant())
             .when_some(pressed, |this, press| {
                 this.on_click(move |_, _, cx| press(cx))
             })

@@ -7,6 +7,10 @@ use crate::{Io, Playback, Session, SessionEvent, Shelf, join};
 
 /// How far the skip buttons of an episode jump.
 pub const EPISODE_JUMP: std::time::Duration = std::time::Duration::from_secs(15);
+/// How many times a lookup of the chapters that failed is asked again for the same track.
+const RETRIES: usize = 3;
+/// How long a failed lookup waits before it is asked again.
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Follows the playing track and holds the chapters its provider marks in it, so the chapters
 /// panel can list them and jump between them.
@@ -19,6 +23,10 @@ pub struct Chapters {
     /// The publisher's description of the playing episode.
     description: Option<String>,
     lookup: Option<Task<()>>,
+    /// The track whose chapters failed to load, and how many times in a row they have.
+    failures: Option<(String, usize)>,
+    /// The wait before a failed lookup is asked again.
+    retry: Option<Task<()>>,
 }
 
 impl Chapters {
@@ -53,6 +61,8 @@ impl Chapters {
             chapters: Vec::new(),
             description: None,
             lookup: None,
+            failures: None,
+            retry: None,
         }
     }
 
@@ -112,6 +122,30 @@ impl Chapters {
         self.lookup = None;
     }
 
+    /// Asks again for the chapters of `id` after a while, a few times at most, as a failure
+    /// may only be the network. A lookup that answered, even with none, is never asked again.
+    fn retry_later(&mut self, id: String, cx: &mut Context<Self>) {
+        let tries = match &self.failures {
+            Some((failed, tries)) if *failed == id => tries + 1,
+            _ => 1,
+        };
+        self.failures = Some((id.clone(), tries));
+        if tries >= RETRIES {
+            return;
+        }
+        self.retry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RETRY_AFTER).await;
+            this.update(cx, |this, cx| {
+                if this.track.as_deref() == Some(id.as_str()) {
+                    // forgetting the track makes the next look at playback start a lookup
+                    this.track = None;
+                    this.follow(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
     /// Starts a lookup when the playing track changes to one whose provider marks chapters, or to
     /// an episode whose provider describes it. Either lookup stands without the other.
     fn follow(&mut self, cx: &mut Context<Self>) {
@@ -156,11 +190,8 @@ impl Chapters {
                 };
                 // the description stands on its own when the chapters cannot be read
                 let chapters = match source {
-                    Some(source) => source.chapters(&requested).await.unwrap_or_else(|error| {
-                        log::warn!("chapters: {error:#}");
-                        Vec::new()
-                    }),
-                    None => Vec::new(),
+                    Some(source) => source.chapters(&requested).await,
+                    None => Ok(Vec::new()),
                 };
                 anyhow::Ok((chapters, description))
             }))
@@ -171,8 +202,17 @@ impl Chapters {
                 }
                 match found {
                     Ok((chapters, description)) => {
-                        this.chapters = chapters;
                         this.description = description;
+                        match chapters {
+                            Ok(chapters) => {
+                                this.chapters = chapters;
+                                this.failures = None;
+                            }
+                            Err(error) => {
+                                log::warn!("chapters: {error:#}");
+                                this.retry_later(id, cx);
+                            }
+                        }
                     }
                     Err(error) => log::warn!("chapters: {error:#}"),
                 }

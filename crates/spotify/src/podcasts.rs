@@ -325,12 +325,13 @@ pub(super) async fn resume_points(
     session: &Session,
 ) -> Result<std::collections::HashMap<String, music::EpisodeProgress>> {
     use spotifyapis::proto::herodotus::{ListCurrentStatesRequest, Progress};
-    /// Pages read at most, so an account with years of listening stops somewhere.
-    const PAGES: usize = 50;
     let api = session.api();
     let mut found = std::collections::HashMap::new();
     let mut token = String::new();
-    for _ in 0..PAGES {
+    // every page is read, since an episode left unread would lose its place, and a token that
+    // comes back is the one guard against a listing that never ends
+    let mut seen = std::collections::HashSet::new();
+    loop {
         let page = api
             .resume_points(&ListCurrentStatesRequest {
                 user_id: api.username().to_owned(),
@@ -360,7 +361,7 @@ pub(super) async fn resume_points(
             };
             found.insert(state.uri, progress);
         }
-        if page.next_page_token.is_empty() {
+        if page.next_page_token.is_empty() || !seen.insert(page.next_page_token.clone()) {
             break;
         }
         token = page.next_page_token;

@@ -143,6 +143,8 @@ impl Resumes {
         let total = track.duration;
         let playing = *playback.state() == PlaybackState::Playing;
         let seeks = playback.seeks();
+        // a position handed over from another device is the listener's, like a seek
+        let placed = playback.started_where_placed(cx);
         if self.seen.as_ref().is_none_or(|(seen, _)| *seen != id) {
             self.seen = Some((id.clone(), seeks));
         }
@@ -177,10 +179,12 @@ impl Resumes {
                 .as_ref()
                 .is_some_and(|(top, at)| *top == id && *at == seeks);
             // a seek the listener made since this episode started from the top is their choice
-            let sought = self
-                .top
-                .as_ref()
-                .is_some_and(|(top, at)| *top == id && *at != seeks);
+            let sought = placed
+                || self
+                    .top
+                    .as_ref()
+                    .is_some_and(|(top, at)| *top == id && *at != seeks);
+            let top = top && !placed;
             match kept {
                 // the player already went back there itself
                 Some(kept) if at.abs_diff(kept) <= LEAD => self.resumed = Some(id.clone()),

@@ -809,6 +809,9 @@ pub struct Playback {
     /// How many seeks the listener asked for, which a Sonora Session watches to share them. Seeks
     /// made for the session itself, through `locally`, are not counted.
     seeks: u64,
+    /// The queue entry another device handed over at a position of its own, which is where the
+    /// listener chose to be rather than the top of the track.
+    placed: Option<String>,
     /// How many tracks played out to their end, which a Sonora Session tells apart from the
     /// listener moving on.
     ends: u64,
@@ -986,6 +989,7 @@ impl Playback {
             devices: None,
             local: false,
             seeks: 0,
+            placed: None,
             starts: 0,
             ends: 0,
             fails: 0,
@@ -1496,8 +1500,17 @@ impl Playback {
         else {
             return;
         };
+        self.placed = (!at.is_zero())
+            .then(|| self.queue.read(cx).current_uid().map(str::to_owned))
+            .flatten();
         self.leave_station();
         self.load_from(&track, at, Start::Pick, cx);
+    }
+
+    /// Whether the playing entry started where another device handed it over, a place the
+    /// listener chose, rather than from its top.
+    pub fn started_where_placed(&self, cx: &App) -> bool {
+        self.placed.is_some() && self.placed.as_deref() == self.queue.read(cx).current_uid()
     }
 
     /// Replaces the queue with `tracks` and plays the first playable one, or a random one when
