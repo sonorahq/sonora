@@ -102,25 +102,12 @@ impl Shortcut {
         keys
     }
 
-    /// The keys the shortcut answers to now, the user's own when they chose any.
-    pub fn keys(&self, overrides: &BTreeMap<String, Vec<String>>) -> Vec<String> {
-        match overrides.get(self.id) {
-            Some(keys) => keys.clone(),
-            None => self.defaults().into_iter().map(str::to_owned).collect(),
-        }
-    }
-
-    /// Whether the user changed the shortcut's keys from its defaults.
-    pub fn changed(&self, overrides: &BTreeMap<String, Vec<String>>) -> bool {
-        overrides.contains_key(self.id)
-    }
-
-    /// The keys the shortcut is bound to now: the user's own when they chose any, otherwise its
+    /// The keys the shortcut answers to now: the user's own when they chose any, otherwise its
     /// defaults less any the user gave to another shortcut, so a shortcut added later never
     /// takes their key. Settings shows these, so it never lists a key that does something else.
-    fn bound(&self, overrides: &BTreeMap<String, Vec<String>>) -> Vec<String> {
-        if self.changed(overrides) {
-            return self.keys(overrides);
+    pub fn keys(&self, overrides: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+        if let Some(keys) = overrides.get(self.id) {
+            return keys.clone();
         }
         let claimed = |key: &str| overrides.values().flatten().any(|own| same(own, key));
         self.defaults()
@@ -128,6 +115,11 @@ impl Shortcut {
             .filter(|key| !claimed(key))
             .map(str::to_owned)
             .collect()
+    }
+
+    /// Whether the user changed the shortcut's keys from its defaults.
+    pub fn changed(&self, overrides: &BTreeMap<String, Vec<String>>) -> bool {
+        overrides.contains_key(self.id)
     }
 
     /// The context `keystroke` is bound in. A key with no command modifier only works away from
@@ -442,7 +434,7 @@ pub fn shortcut(id: &str) -> Option<&'static Shortcut> {
 /// shortcut has no key.
 pub fn shown(id: &str, overrides: &BTreeMap<String, Vec<String>>) -> Option<String> {
     let shortcut = shortcut(id)?;
-    let keys = shortcut.bound(overrides);
+    let keys = shortcut.keys(overrides);
     if shortcut.changed(overrides) {
         return keys.into_iter().next();
     }
@@ -459,7 +451,7 @@ pub(crate) fn bindings(overrides: &BTreeMap<String, Vec<String>>, cx: &App) -> V
     shortcuts()
         .flat_map(|shortcut| {
             shortcut
-                .bound(overrides)
+                .keys(overrides)
                 .into_iter()
                 .filter(|key| parse(key).is_some())
                 .filter_map(|key| (shortcut.bind)(&key, shortcut.context(&key).as_deref(), cx))
@@ -502,16 +494,18 @@ pub fn reset(overrides: &mut BTreeMap<String, Vec<String>>, id: &str) -> Vec<&'s
 }
 
 /// Takes every one of `keystrokes` from each shortcut but `id` that answers to it, and returns
-/// those shortcuts.
+/// those shortcuts. Each shortcut's keys are read as they were before the call, so a key taken
+/// from one shortcut never shows up among the defaults of a later one.
 fn take(
     overrides: &mut BTreeMap<String, Vec<String>>,
     id: &str,
     keystrokes: &[&str],
 ) -> Vec<&'static Shortcut> {
     let wanted = |key: &String| keystrokes.iter().any(|keystroke| same(key, keystroke));
+    let before = overrides.clone();
     let mut taken = Vec::new();
     for other in shortcuts().filter(|other| other.id != id) {
-        let keys = other.keys(overrides);
+        let keys = other.keys(&before);
         if keys.iter().any(wanted) {
             let left = keys.into_iter().filter(|key| !wanted(key)).collect();
             overrides.insert(other.id.to_owned(), left);
@@ -692,6 +686,16 @@ mod tests {
         )]);
         assert_eq!(crate::shown("toggle-sidebar", &overrides), None);
         assert!(crate::shown("toggle-sidebar", &BTreeMap::new()).is_some());
+    }
+
+    #[test]
+    fn taking_a_default_never_hands_over_a_key_the_user_gave_another_shortcut() {
+        let mut overrides =
+            BTreeMap::from([("toggle-powerbar".to_owned(), vec!["ctrl-b".to_owned()])]);
+        crate::assign(&mut overrides, "refresh", "cmd-b");
+        let sidebar = overrides.get("toggle-sidebar").cloned().unwrap_or_default();
+        assert!(!sidebar.iter().any(|key| key == "ctrl-b"));
+        assert_eq!(crate::shown("toggle-sidebar", &overrides), None);
     }
 
     #[gpui::test]
