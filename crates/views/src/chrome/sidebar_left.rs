@@ -853,7 +853,7 @@ impl Render for SidebarLeft {
 
         let overlaid = self.overlays();
         let rail = self.folded();
-        let bottom = super::Chrome::sidebar_bottom(cx);
+        let bottom = super::Chrome::bottom(cx);
         let perch = ui::return_top("sidebar-return-top", &self.scrollbar, cx);
         // Fade through the layout change using the spring's actual width, so reversing
         // the grip reverses the fade too.
@@ -977,7 +977,7 @@ impl Render for SidebarLeft {
                                     })
                                     // Leave the last row somewhere to go, clear of the
                                     // button that floats over the bottom.
-                                    .when(perch.is_some(), |column| column.pb(ui::perch_room(cx)))
+                                    .pb(ui::perch_room(cx))
                                     .when(opacity < 1., |column| column.opacity(opacity))
                                     .children(rows),
                             ),
