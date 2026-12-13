@@ -295,6 +295,9 @@ pub trait Pinnable: Sized {
     /// Like `pin_from`, but the drag carries `group`, the selection the pressed row belongs to,
     /// so a list that takes the drop moves all of it.
     fn pin_from_selection(self, pin: Pin, spot: Spot, group: Rc<[Pin]>) -> Self;
+    /// Like `pin`, but the drag carries `group`, the selection the pressed row belongs to, from
+    /// a list that copies rather than moves it.
+    fn pin_selection(self, pin: Pin, group: Rc<[Pin]>) -> Self;
 }
 
 impl<T: StatefulInteractiveElement> Pinnable for T {
@@ -308,6 +311,12 @@ impl<T: StatefulInteractiveElement> Pinnable for T {
 
     fn pin_from_selection(self, pin: Pin, spot: Spot, group: Rc<[Pin]>) -> Self {
         let dragged = DraggedPin::new(pin, Some(spot));
+        dragged.carry(group);
+        haul(self, dragged)
+    }
+
+    fn pin_selection(self, pin: Pin, group: Rc<[Pin]>) -> Self {
+        let dragged = DraggedPin::new(pin, None);
         dragged.carry(group);
         haul(self, dragged)
     }

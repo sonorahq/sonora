@@ -712,6 +712,11 @@ impl<O: Clone + PartialEq> Order<O> {
         self.past.iter().map(|entry| entry.track.as_ref())
     }
 
+    /// The occurrence identities of the played songs, in the same order as `past`.
+    pub fn past_uids(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.past.iter().map(|entry| entry.uid.as_str())
+    }
+
     pub fn current(&self) -> Option<&Track> {
         self.current.as_ref().map(|entry| entry.track.as_ref())
     }

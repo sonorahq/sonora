@@ -88,26 +88,16 @@ struct Picked {
     uids: HashSet<String>,
     /// The row a shift click walks from.
     anchor: Option<String>,
-    /// A history row picked on its own. History rows never move, so it only shows the pick and
-    /// keeps a single click from playing the row.
-    past: Option<String>,
 }
 
 impl Picked {
     fn clear(&mut self) {
         self.uids.clear();
         self.anchor = None;
-        self.past = None;
     }
 
     fn is_empty(&self) -> bool {
-        self.uids.is_empty() && self.past.is_none()
-    }
-
-    /// Picks the history row `uid` alone, dropping every upcoming pick.
-    fn pick_past(&mut self, uid: &str) {
-        self.clear();
-        self.past = Some(uid.to_owned());
+        self.uids.is_empty()
     }
 
     fn holds(&self, uid: &str) -> bool {
@@ -118,7 +108,6 @@ impl Picked {
     /// as a walk from the anchor to it with shift, over the rows `order` lists. Unpicking the
     /// anchor hands it to the nearest picked row after it, or before it, as the table does.
     fn pick(&mut self, uid: &str, order: &[String], extend: bool, toggle: bool) {
-        self.past = None;
         if toggle {
             if self.uids.insert(uid.to_owned()) {
                 self.anchor = Some(uid.to_owned());
@@ -178,6 +167,9 @@ pub(crate) struct QueuePanel {
     drop_gap: Option<usize>,
     /// The queue rows picked in the panel, which a drag moves together.
     picked: Picked,
+    /// The history rows picked in the panel, which a drag copies into the queue together. Only
+    /// one of the two sections holds picks at a time.
+    past_picked: Picked,
     /// Whether the press now bubbling up started on a row, so the panel keeps the picks.
     row_pressed: bool,
     /// Holds the focus once a row is picked, so Escape reaches the panel.
@@ -245,6 +237,7 @@ impl QueuePanel {
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             drop_gap: None,
             picked: Picked::default(),
+            past_picked: Picked::default(),
             row_pressed: false,
             focus: cx.focus_handle(),
             dragged_queue: None,
@@ -367,17 +360,14 @@ impl QueuePanel {
     /// the queue. Stations and songs without an id stay behind, though a move within the queue
     /// takes every picked row.
     fn picked_pins(&self, cx: &App) -> Rc<[Pin]> {
-        if self.picked.uids.len() < 2 {
-            return Rc::from([]);
-        }
         let queue = self.queue.read(cx);
-        queue
-            .upcoming()
-            .zip(queue.upcoming_uids())
-            .filter(|(_, uid)| self.picked.holds(uid))
-            .filter_map(|(track, _)| track.pin())
-            .filter(|pin| pin.kind == PinKind::Song)
-            .collect()
+        song_pins(&self.picked, queue.upcoming().zip(queue.upcoming_uids()))
+    }
+
+    /// The pins of the picked history songs in play order, which a drag copies into the queue.
+    fn past_picked_pins(&self, cx: &App) -> Rc<[Pin]> {
+        let queue = self.queue.read(cx);
+        song_pins(&self.past_picked, queue.past().zip(queue.past_uids()))
     }
 
     /// The picked rows a drag pressed on upcoming row `held` moves together, when that row is
@@ -390,8 +380,26 @@ impl QueuePanel {
     /// Picks the queue row `uid` as a click with `modifiers` does, over the rows the queue lists.
     fn pick(&mut self, uid: &str, extend: bool, toggle: bool, cx: &mut Context<Self>) {
         let order = self.upcoming_uids(cx);
+        self.past_picked.clear();
         self.picked.pick(uid, &order, extend, toggle);
         cx.notify();
+    }
+
+    /// Picks the history row `uid` as a click does, over the rows the history lists.
+    fn pick_past(&mut self, uid: &str, extend: bool, toggle: bool, cx: &mut Context<Self>) {
+        let order: Vec<String> = self.queue.read(cx).past_uids().map(str::to_owned).collect();
+        self.picked.clear();
+        self.past_picked.pick(uid, &order, extend, toggle);
+        cx.notify();
+    }
+
+    fn has_picks(&self) -> bool {
+        !self.picked.is_empty() || !self.past_picked.is_empty()
+    }
+
+    fn clear_picks(&mut self) {
+        self.picked.clear();
+        self.past_picked.clear();
     }
 
     /// Drops picks for songs the queue no longer lists, or every pick over another device's
@@ -400,39 +408,33 @@ impl QueuePanel {
     /// gathered once rather than searched for each pick.
     fn settle_picked(&mut self, editable: bool, cx: &App) {
         if !editable {
-            self.picked.clear();
+            self.clear_picks();
             return;
         }
         let queue = self.queue.read(cx);
         let listed: HashSet<&str> = queue.upcoming_uids().collect();
         self.picked.retain(|uid| listed.contains(uid));
-        if self
-            .picked
-            .past
-            .as_deref()
-            .is_some_and(|uid| !matches!(queue.position(uid), Some(QueuePosition::Past(_))))
-        {
-            self.picked.past = None;
-        }
+        let played: HashSet<&str> = queue.past_uids().collect();
+        self.past_picked.retain(|uid| played.contains(uid));
     }
 
     /// Clears every pick on Escape, which the workspace sends as `Deselect` or `Dismiss`, or lets
     /// the key go on when nothing is picked.
     fn deselect(&mut self, cx: &mut Context<Self>) {
-        if self.picked.is_empty() {
+        if !self.has_picks() {
             cx.propagate();
             return;
         }
-        self.picked.clear();
+        self.clear_picks();
         cx.notify();
     }
 
     /// Clears every pick after a press that landed on no row.
     fn drop_picks(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.row_pressed) || self.picked.is_empty() {
+        if std::mem::take(&mut self.row_pressed) || !self.has_picks() {
             return;
         }
-        self.picked.clear();
+        self.clear_picks();
         cx.notify();
     }
 
@@ -646,17 +648,11 @@ impl QueuePanel {
                     && let Some(uid) = press_uid.as_deref()
                 {
                     window.focus(&this.focus, cx);
+                    let (extend, toggle) =
+                        (modifiers.shift, modifiers.secondary(cx) && !modifiers.shift);
                     match queue_index {
-                        Some(_) => this.pick(
-                            uid,
-                            modifiers.shift,
-                            modifiers.secondary(cx) && !modifiers.shift,
-                            cx,
-                        ),
-                        None => {
-                            this.picked.pick_past(uid);
-                            cx.notify();
-                        }
+                        Some(_) => this.pick(uid, extend, toggle, cx),
+                        None => this.pick_past(uid, extend, toggle, cx),
                     }
                     return;
                 }
@@ -725,6 +721,7 @@ impl QueuePanel {
                     group,
                 )
             }
+            None if look.picked => this.pin_selection(pin, group.clone()),
             None => this.pin(pin),
         });
 
@@ -893,7 +890,9 @@ impl QueuePanel {
         let audible = listing.playing;
         // The picked rows the rows draw as picked, and the pins a drag of them carries.
         let selection = self.picked.clone();
+        let past_selection = self.past_picked.clone();
         let group = self.picked_pins(cx);
+        let past_group = self.past_picked_pins(cx);
         // A uniform list only draws rows inside its padding, so the space under a see-through
         // player bar is made of blank rows, which keeps the songs scrolling under it drawn.
         let under = (self.panel.bottom(cx) / cx.theme().metrics.list_row).ceil() as usize;
@@ -950,7 +949,7 @@ impl QueuePanel {
                             recommended: listing.recommended(position, cx),
                             picked: listing.uid(position, cx).is_some_and(|uid| match position {
                                 QueuePosition::Upcoming(_) => selection.holds(&uid),
-                                QueuePosition::Past(_) => selection.past.as_ref() == Some(&uid),
+                                QueuePosition::Past(_) => past_selection.holds(&uid),
                                 QueuePosition::Current => false,
                             }),
                         };
@@ -960,7 +959,14 @@ impl QueuePanel {
                             index,
                             position,
                             revision,
-                            (look, &listing, &group),
+                            (
+                                look,
+                                &listing,
+                                match position {
+                                    QueuePosition::Past(_) => &past_group,
+                                    _ => &group,
+                                },
+                            ),
                             place,
                             cx,
                         )
@@ -1159,6 +1165,19 @@ fn track_place(sections: &Sections, position: QueuePosition) -> (usize, usize) {
         QueuePosition::Upcoming(at) => sections.past + current + at,
     };
     (before + 1, sections.past + current + sections.upcoming)
+}
+
+/// The song pins of the `tracks` whose occurrence ids `picked` holds, in their order. Fewer
+/// than two picks carry nothing, since a single row drags its own pin.
+fn song_pins<'a>(picked: &Picked, tracks: impl Iterator<Item = (&'a Track, &'a str)>) -> Rc<[Pin]> {
+    if picked.uids.len() < 2 {
+        return Rc::from([]);
+    }
+    tracks
+        .filter(|(_, uid)| picked.holds(uid))
+        .filter_map(|(track, _)| track.pin())
+        .filter(|pin| pin.kind == PinKind::Song)
+        .collect()
 }
 
 fn source_link(name: SharedString, to: Destination, cx: &App) -> impl IntoElement {
