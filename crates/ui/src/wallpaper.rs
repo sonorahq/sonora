@@ -11,7 +11,7 @@ use crate::artwork::bgra;
 
 /// The transparency a window takes when an image is first laid behind it. Any more and the
 /// muted text is lost over a bright picture.
-pub const WALLPAPER_TRANSPARENCY: f32 = 0.35;
+pub const WALLPAPER_TRANSPARENCY: f32 = 0.30;
 /// The longest side a window background is held at, which a 4K screen fits inside and every
 /// GPU takes as one texture.
 const MAX_EDGE: u32 = 4096;
@@ -89,6 +89,7 @@ fn still(mut decoder: impl ImageDecoder, room: (u32, u32)) -> Result<Frame, Imag
     image.apply_orientation(orientation);
     let size = covering((image.width(), image.height()), room);
     let mut image = scaled(image, size);
+    premultiply(&mut image);
     bgra(&mut image);
     Ok(Frame::new(image))
 }
@@ -138,9 +139,25 @@ fn animation<'a>(
         ));
     }
     for frame in &mut frames {
+        premultiply(frame.buffer_mut());
         bgra(frame.buffer_mut());
     }
     Ok(frames)
+}
+
+/// Scales each pixel's colour by its own alpha, which is how the renderer expects a translucent
+/// image. Left as decoded, a pixel that is only a little transparent draws brighter than the
+/// ones around it and shows as a speck.
+fn premultiply(image: &mut RgbaImage) {
+    for pixel in image.as_chunks_mut::<4>().0 {
+        let alpha = u16::from(pixel[3]);
+        if alpha == 255 {
+            continue;
+        }
+        for channel in &mut pixel[..3] {
+            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
 }
 
 /// The size an image of `size` is held at to cover `room`: scaled down, keeping its aspect,
