@@ -419,11 +419,14 @@ impl QueuePanel {
     }
 
     /// Clears every pick on Escape, which the workspace sends as `Deselect` or `Dismiss`, or lets
-    /// the key go on when nothing is picked or a drag is running.
+    /// the key go on when nothing is picked. While a drag of the picks runs, the key does nothing.
     fn deselect(&mut self, cx: &mut Context<Self>) {
-        // A drag carries the picks it started with, so they stay until it ends.
-        if !self.has_picks() || cx.has_active_drag() {
+        if !self.has_picks() {
             cx.propagate();
+            return;
+        }
+        // A drag carries the picks it started with, so they stay until it ends.
+        if cx.has_active_drag() {
             return;
         }
         self.clear_picks();
