@@ -39,6 +39,28 @@ pub fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
     true
 }
 
+/// Moves the items at `rows` into `gap`, the gap before the item at that index counted before
+/// the move, with the length of the list as the last gap. The rows keep their order among
+/// themselves. Answers the index the first moved item lands at, or `None`, leaving the list
+/// alone, when no row is in range or the rows already sit in that gap.
+pub fn move_items<T>(items: &mut Vec<T>, rows: &[usize], gap: usize) -> Option<usize> {
+    let mut rows = rows.to_vec();
+    rows.retain(|&row| row < items.len());
+    rows.sort_unstable();
+    rows.dedup();
+    if rows.is_empty() {
+        return None;
+    }
+    let gap = gap.min(items.len());
+    let at = gap - rows.iter().filter(|row| **row < gap).count();
+    if rows.iter().copied().eq(at..at + rows.len()) {
+        return None;
+    }
+    let moved: Vec<T> = rows.iter().rev().map(|&row| items.remove(row)).collect();
+    items.splice(at..at, moved.into_iter().rev());
+    Some(at)
+}
+
 /// Maps a move of the listed row `from` to `to` onto the full order. `listed` holds, for each
 /// listed row in order, its index in the full order. The moved entry goes in front of the
 /// listed row that follows it after the move, or straight after the last listed row when
@@ -191,6 +213,33 @@ mod tests {
         assert!(!move_item(&mut items, 2, 0));
         assert!(!move_item(&mut items, 0, 2));
         assert_eq!(items, ["a", "b"]);
+    }
+
+    #[test]
+    fn moves_a_run_of_items_together() {
+        let mut items = vec!["a", "b", "c", "d", "e"];
+        assert_eq!(move_items(&mut items, &[1, 3], 5), Some(3));
+        assert_eq!(items, ["a", "c", "e", "b", "d"]);
+
+        assert_eq!(move_items(&mut items, &[3, 4], 0), Some(0));
+        assert_eq!(items, ["b", "d", "a", "c", "e"]);
+    }
+
+    #[test]
+    fn leaves_a_run_that_already_sits_in_its_gap() {
+        let mut items = vec!["a", "b", "c", "d"];
+        // the gap before d is right after the run, and the gap between b and c is inside it
+        assert_eq!(move_items(&mut items, &[1, 2], 3), None);
+        assert_eq!(move_items(&mut items, &[1, 2], 2), None);
+        assert_eq!(items, ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn ignores_rows_the_list_does_not_hold() {
+        let mut items = vec!["a", "b"];
+        assert_eq!(move_items(&mut items, &[1, 7], 0), Some(0));
+        assert_eq!(items, ["b", "a"]);
+        assert_eq!(move_items(&mut items, &[4], 0), None);
     }
 
     #[test]
