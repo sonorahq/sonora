@@ -275,14 +275,35 @@ pub trait EditableLibrary: Send + Sync {
     async fn set_in_library(&self, kind: MediaKind, id: &str, present: bool) -> Result<()>;
 }
 
+/// What a tag edit does to the picture embedded in a file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CoverChange {
+    /// Leaves the picture as it is.
+    #[default]
+    Keep,
+    /// Replaces it with the provided picture.
+    Replace(Vec<u8>),
+    /// Takes the picture out.
+    Remove,
+}
+
 /// The provider's tracks are files whose tags the listener can read and rewrite.
 #[async_trait]
 pub trait TagEditing: Send + Sync {
     async fn track_tags(&self, track_id: &str) -> Result<TrackTags>;
-    /// Writes `tags` into the track's file. With `keep_dates` every file the edit rewrites keeps
-    /// the modification time it had, so a library sorted by date added holds its order.
-    async fn set_track_tags(&self, track_id: &str, tags: TrackTags, keep_dates: bool)
-    -> Result<()>;
+    /// Writes `tags` and `cover` into the track's file. With `keep_dates` every file the edit
+    /// rewrites keeps the modification time it had, so a library sorted by date added holds its
+    /// order.
+    async fn set_track_tags(
+        &self,
+        track_id: &str,
+        tags: TrackTags,
+        cover: CoverChange,
+        keep_dates: bool,
+    ) -> Result<()>;
+    /// The picture embedded in the track's file, as a URL to draw it by, or `None` when the file
+    /// has no picture of its own.
+    async fn track_cover(&self, track_id: &str) -> Result<Option<String>>;
 }
 
 /// The provider's tracks are files the listener can delete from disk.

@@ -90,6 +90,7 @@ impl LocalProvider {
             scanned,
             self.database.clone(),
             self.index.clone(),
+            self.cache_dir.clone(),
         ));
         let playback: Arc<dyn PlaybackFactory> = playback::factory();
 

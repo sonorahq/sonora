@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, SharedString, Task};
-use music::features::TagEditing;
+use music::features::{CoverChange, TagEditing};
 use music::{ScanDepth, Track, TrackId, TrackTags};
 
-use crate::{AppSettings, Io, Library, Outcome, Session, Shelf, Target, Toasts, join};
+use crate::{AppSettings, CoverEdit, Io, Library, Outcome, Session, Shelf, Target, Toasts, join};
 
 pub enum TagState {
     Loading,
@@ -20,6 +20,7 @@ pub struct Tags {
     io: Io,
     track: Option<Track>,
     state: TagState,
+    cover: Option<String>,
     saving: bool,
     task: Option<Task<()>>,
 }
@@ -39,6 +40,7 @@ impl Tags {
             io,
             track: None,
             state: TagState::Loading,
+            cover: None,
             saving: false,
             task: None,
         }
@@ -56,9 +58,15 @@ impl Tags {
         self.saving
     }
 
+    /// The picture embedded in the open track's file, or `None` when it has none of its own.
+    pub fn cover(&self) -> Option<&str> {
+        self.cover.as_deref()
+    }
+
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.task = None;
         self.track = None;
+        self.cover = None;
         self.saving = false;
         cx.notify();
     }
@@ -73,17 +81,30 @@ impl Tags {
 
         self.track = Some(track);
         self.state = TagState::Loading;
+        self.cover = None;
         self.saving = false;
         cx.notify();
 
         let io = self.io.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let read =
-                join(io.spawn(async move { editor?.track_tags(&id.to_string()).await })).await;
+            let read = join(io.spawn(async move {
+                let editor = editor?;
+                let id = id.to_string();
+                let tags = editor.track_tags(&id).await?;
+                let cover = editor.track_cover(&id).await.unwrap_or_else(|error| {
+                    log::warn!("tags: cannot read the cover: {error:#}");
+                    None
+                });
+                Ok((tags, cover))
+            }))
+            .await;
 
             this.update(cx, |this, cx| {
                 this.state = match read {
-                    Ok(tags) => TagState::Ready(Box::new(tags)),
+                    Ok((tags, cover)) => {
+                        this.cover = cover;
+                        TagState::Ready(Box::new(tags))
+                    }
                     Err(error) => {
                         log::warn!("tags: cannot read the tags: {error:#}");
                         TagState::Failed(format!("{error:#}"))
@@ -95,7 +116,7 @@ impl Tags {
         }));
     }
 
-    pub fn save(&mut self, tags: TrackTags, cx: &mut Context<Self>) {
+    pub fn save(&mut self, tags: TrackTags, cover: CoverEdit, cx: &mut Context<Self>) {
         let Some(id) = self.track.as_ref().and_then(|track| track.id.clone()) else {
             return;
         };
@@ -117,8 +138,19 @@ impl Tags {
         let library = self.library.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let written = join(io.spawn(async move {
-                editor?
-                    .set_track_tags(&id.to_string(), tags, keep_dates)
+                let editor = editor?;
+                let cover = match cover {
+                    CoverEdit::Keep => CoverChange::Keep,
+                    CoverEdit::Replace(path) => {
+                        let image = tokio::fs::read(&path)
+                            .await
+                            .with_context(|| format!("cannot read {}", path.display()))?;
+                        CoverChange::Replace(image)
+                    }
+                    CoverEdit::Remove => CoverChange::Remove,
+                };
+                editor
+                    .set_track_tags(&id.to_string(), tags, cover, keep_dates)
                     .await
             }))
             .await;

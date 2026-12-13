@@ -1,11 +1,15 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, Global, Render, SharedString, Window, div};
+use gpui::{
+    App, Context, Entity, FontWeight, Global, PathPromptOptions, Render, SharedString, Task,
+    Window, div,
+};
 use i18n::t;
 use music::{Track, TrackTags};
-use state::{AppSettings, Io, Sonora, TagState, Tags};
+use state::{AppSettings, CoverEdit, Io, Outcome, Sonora, TagState, Tags, Toasts, cover_problem};
 use ui::{
-    ActiveTheme as _, Button, Checkbox, Form, Input, Modal, ModalFocus, NextField, TabBar, Text,
+    ActiveTheme as _, Artwork, Button, Checkbox, Form, Input, Label, Modal, ModalFocus, NextField,
+    TabBar, Text,
 };
 
 use crate::shared::overlay::Overlay;
@@ -40,6 +44,7 @@ impl Sheet {
                 Row::Fields(&[Field::Album]),
                 Row::Names(Credit::Album),
                 Row::Fields(&[Field::Date, Field::Genre]),
+                Row::Cover,
             ],
             Sheet::Details => &[
                 Row::Fields(&[Field::Composer]),
@@ -51,11 +56,13 @@ impl Sheet {
     }
 }
 
-/// One line of a sheet: single-value fields side by side, or a list of artist names.
+/// One line of a sheet: single-value fields side by side, a list of artist names, or the cover
+/// editor.
 #[derive(Clone, Copy)]
 enum Row {
     Fields(&'static [Field]),
     Names(Credit),
+    Cover,
 }
 
 /// Whose artists a list of names holds: the track's own or the album's.
@@ -223,6 +230,8 @@ pub(crate) struct TagEditor {
     names: [Vec<Entity<Input>>; 2],
     sheet: Sheet,
     filled: bool,
+    cover: CoverEdit,
+    picking_cover: Option<Task<()>>,
     focus: ModalFocus,
 }
 
@@ -253,6 +262,8 @@ impl TagEditor {
                     names: Credit::ALL.map(|credit| vec![name_input(credit, cx)]),
                     sheet: Sheet::Song,
                     filled: false,
+                    cover: CoverEdit::Keep,
+                    picking_cover: None,
                     focus: ModalFocus::new(cx),
                 }
             });
@@ -269,6 +280,8 @@ impl TagEditor {
     fn show(&mut self, track: Track, window: &mut Window, cx: &mut Context<Self>) {
         self.sheet = Sheet::Song;
         self.filled = false;
+        self.cover = CoverEdit::Keep;
+        self.picking_cover = None;
         self.focus.take_own(window, cx);
         self.tags.update(cx, |tags, cx| tags.open(track, cx));
         // A track the tags cannot open leaves the editor closed and out of the tree, so it gives
@@ -280,6 +293,7 @@ impl TagEditor {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picking_cover = None;
         self.tags.update(cx, |tags, cx| tags.close(cx));
         self.focus.release(window, cx);
         cx.notify();
@@ -324,7 +338,9 @@ impl TagEditor {
                 .collect();
             credit.write(&mut edited, names);
         }
-        self.tags.update(cx, |tags, cx| tags.save(edited, cx));
+        let cover = self.cover.clone();
+        self.tags
+            .update(cx, |tags, cx| tags.save(edited, cover, cx));
         cx.notify();
     }
 
@@ -345,8 +361,121 @@ impl TagEditor {
         }
     }
 
+    /// Asks for a picture and shows it in the preview once it passes a quick check. A file that
+    /// fails says why in a toast and leaves the cover as it was.
+    fn choose_cover(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        self.picking_cover = Some(cx.spawn(async move |this, cx| {
+            let path = match receiver.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let Some(path) = path else {
+                this.update(cx, |this, cx| {
+                    this.picking_cover = None;
+                    cx.notify();
+                })
+                .ok();
+                return;
+            };
+            let checked = cx
+                .background_spawn({
+                    let path = path.clone();
+                    async move { music::cover::check_file(&path) }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match checked {
+                    Ok(()) => this.cover = CoverEdit::Replace(path),
+                    Err(unusable) => Toasts::show(Outcome::Failed, cover_problem(unusable), cx),
+                }
+                this.picking_cover = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn remove_cover(&mut self, cx: &mut Context<Self>) {
+        self.cover = CoverEdit::Remove;
+        cx.notify();
+    }
+
     fn sheets(&self, cx: &Context<Self>) -> impl IntoElement {
         div().flex().child(self.bar(cx))
+    }
+
+    /// The cover preview with the buttons that pick a new picture or take it off. The remove
+    /// button shows only while the file has a picture to take off.
+    fn cover_editor(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = *cx.theme();
+        let embedded = self.tags.read(cx).cover().map(SharedString::from);
+        let preview = match &self.cover {
+            CoverEdit::Keep => embedded,
+            CoverEdit::Replace(path) => Some(format!("file://{}", path.display()).into()),
+            CoverEdit::Remove => None,
+        };
+        let removable = match &self.cover {
+            CoverEdit::Keep => preview.is_some(),
+            CoverEdit::Replace(_) => true,
+            CoverEdit::Remove => false,
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(
+                Label::new(t!("tags-cover"))
+                    .text_size(theme.text(Text::Body))
+                    .line_height(theme.text(Text::Body))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.foreground),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.pad)
+                    .child(
+                        Artwork::new(preview)
+                            .size(theme.metrics.cover)
+                            .corner_radius(theme.radius)
+                            .flex_none(),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_start()
+                            .gap_2()
+                            .child(
+                                Button::new("choose-tag-cover")
+                                    .outline()
+                                    .small()
+                                    .icon("icons/image.svg")
+                                    .label(t!("tags-cover-choose"))
+                                    .disabled(self.picking_cover.is_some())
+                                    .on_click(cx.listener(|this, _, _, cx| this.choose_cover(cx))),
+                            )
+                            .when(removable, |row| {
+                                row.child(
+                                    Button::new("remove-tag-cover")
+                                        .ghost()
+                                        .small()
+                                        .icon("icons/image-off.svg")
+                                        .label(t!("tags-cover-remove"))
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.remove_cover(cx)),
+                                        ),
+                                )
+                            }),
+                    ),
+            )
     }
 
     fn bar(&self, cx: &Context<Self>) -> TabBar {
@@ -375,6 +504,7 @@ impl TagEditor {
                         .label(i18n::lookup(field.key(), None))
                 })),
                 Row::Names(credit) => form.fields(self.name_fields(*credit, cx)),
+                Row::Cover => form.child(self.cover_editor(cx)),
             })
     }
 
@@ -419,11 +549,11 @@ impl TagEditor {
     /// Puts the caret in the first field of the sheet on show, for a Tab pressed while the dialog
     /// itself holds the focus.
     fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = match self.sheet.rows().first() {
-            Some(Row::Fields(fields)) => fields.first().map(|field| &self.inputs[field.slot()]),
-            Some(Row::Names(credit)) => self.names[credit.slot()].first(),
-            None => None,
-        };
+        let first = self.sheet.rows().iter().find_map(|row| match row {
+            Row::Fields(fields) => fields.first().map(|field| &self.inputs[field.slot()]),
+            Row::Names(credit) => self.names[credit.slot()].first(),
+            Row::Cover => None,
+        });
         if let Some(first) = first {
             first.update(cx, |input, cx| input.focus(window, cx));
         }
@@ -473,7 +603,7 @@ impl Render for TagEditor {
                 Modal::new("tag-editor", t!("tags-edit-title"))
                     .focus(self.focus.handle())
                     .w(theme.metrics.cover * 3.2)
-                    .h(theme.metrics.cover * 3.6)
+                    .h(theme.metrics.cover * 4.3)
                     .detail(SharedString::from(track.name))
                     .when(ready, |modal| {
                         modal.child(self.sheets(cx)).child(self.form(cx))
