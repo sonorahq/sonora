@@ -19,7 +19,7 @@ mod title_bar;
 mod toasts;
 mod toolbar;
 pub(crate) mod tools;
-mod wallpaper;
+pub(crate) mod wallpaper;
 
 pub(crate) use aside::{Aside, PerchMoved, VerseLook, verse, verse_gap, verse_sizes};
 pub(crate) use comments::Comments;

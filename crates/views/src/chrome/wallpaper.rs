@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Hsla, ImageCacheError, ImageSource, ObjectFit, Pixels, RenderImage,
-    Task, Window, div, img,
+    AnyElement, App, Context, Global, Hsla, ImageCacheError, ImageSource, ObjectFit, Pixels,
+    RenderImage, Task, Window, div, img,
 };
 use state::{Outcome, Sonora, Toasts};
 use ui::ActiveTheme as _;
@@ -25,12 +25,50 @@ pub(crate) struct Wallpaper {
     load: Option<Task<()>>,
 }
 
+/// An image the listener just picked in Settings, decoded there before the pick was saved, for
+/// the root to take over in place of the one it holds. Handing it over spares a second decode
+/// and replaces the held image even when the file has the same path.
+struct Picked(Option<(PathBuf, Arc<RenderImage>)>);
+
+impl Global for Picked {}
+
+/// Decodes the file the listener picked for a window on `room`, before the pick is saved. The
+/// caller saves it only once this succeeds and then hands the image over with `hand_over`.
+pub(crate) fn decode_pick(
+    path: PathBuf,
+    room: (u32, u32),
+    cx: &App,
+) -> Task<Result<RenderImage, ImageCacheError>> {
+    cx.background_spawn(async move { read(&path, room) })
+}
+
+/// Leaves a decoded pick for the root, which takes it on its next frame.
+pub(crate) fn hand_over(path: PathBuf, image: RenderImage, cx: &mut App) {
+    cx.set_global(Picked(Some((path, Arc::new(image)))));
+}
+
 impl Wallpaper {
-    /// Starts reading the image the settings name when it is not the one held, and lets go of
-    /// the held one when they name another or none. Returns whether the settings name an image,
-    /// which is what makes the window opaque to the desktop, whether or not the file decodes.
+    /// Takes over an image just picked in Settings, or starts reading the image the settings
+    /// name when it is not the one held, and lets go of the held one when they name another or
+    /// none. Returns whether the settings name an image, which is what makes the window opaque
+    /// to the desktop, whether or not the file decodes.
     pub(crate) fn follow(&mut self, window: &mut Window, cx: &mut Context<Root>) -> bool {
+        let picked = cx
+            .try_global::<Picked>()
+            .is_some_and(|picked| picked.0.is_some())
+            .then(|| cx.global_mut::<Picked>().0.take())
+            .flatten();
         let wanted = Sonora::global(cx).settings.read(cx).background_image();
+        if let Some((path, image)) = picked
+            && wanted == Some(path.as_path())
+        {
+            self.load = None;
+            if let Some(old) = self.image.replace(image) {
+                cx.drop_image(old, Some(window));
+            }
+            self.path = Some(path);
+            return true;
+        }
         if wanted == self.path.as_deref() {
             return self.path.is_some();
         }
@@ -103,7 +141,7 @@ impl Wallpaper {
 
 /// The size in device pixels of the screen the window is on, which is the most a background is
 /// ever drawn at. A window that cannot name its screen answers with its own size.
-fn room(window: &Window, cx: &App) -> (u32, u32) {
+pub(crate) fn room(window: &Window, cx: &App) -> (u32, u32) {
     let size = window
         .display(cx)
         .map_or_else(|| window.viewport_size(), |display| display.bounds().size);
