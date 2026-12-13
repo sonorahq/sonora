@@ -1,9 +1,11 @@
 # track menu
 menu-new-playlist = لیست پخش جدید
+menu-new-folder = پوشهٔ جدید
 menu-import-playlist = وارد کردن لیست پخش یا پوشه…
 menu-playlist-from-folder = لیست پخش از پوشه…
 menu-no-playlists = لیست پخشی وجود ندارد
 menu-search-playlists = جست‌وجوی لیست پخش
+menu-search-folders = جست‌وجوی پوشه
 menu-save-library = کتابخانه
 menu-add-to-library = افزودن به علاقه‌مندی‌ها
 menu-remove-from-library = حذف از علاقه‌مندی‌ها
@@ -19,8 +21,13 @@ menu-download = دانلود
 menu-remove-download = حذف دانلود
 menu-downloading = در حال دانلود. برای توقف کلیک کنید
 menu-start-radio = شروع رادیو
+menu-repost = بازنشر
+menu-unrepost = حذف بازنشر
 menu-go-to-album = رفتن به آلبوم
 menu-go-to-artist = رفتن به هنرمند
+menu-go-to-folder = رفتن به پوشه
+menu-move-to-folder = انتقال به پوشه
+menu-folder-top = بدون پوشه
 menu-view-details = مشاهده جزئیات
 menu-copy-link = کپی کردن پیوند
 menu-select-all = انتخاب همه
@@ -31,6 +38,8 @@ menu-remove-playlist-from-library = حذف از کتابخانه
 menu-make-playlist-public = عمومی کردن
 menu-make-playlist-private = خصوصی کردن
 menu-play-artist = پخش هنرمند
+menu-play-album = پخش آلبوم
+menu-play-playlist = پخش لیست پخش
 
 # playlist editor
 menu-copy-link-none = این مورد پیوندی برای اشتراک‌گذاری ندارد
@@ -77,6 +86,9 @@ smart-rules-remove-group = حذف این گروه
 smart-rules-remove-condition = حذف این شرط
 smart-rules-empty-group = هنوز قانونی اینجا نیست
 smart-rules-field = فیلد
+smart-rules-custom-field = فیلد سفارشی
+smart-rules-custom-field-pick = فیلد سفارشی…
+smart-rules-custom-field-placeholder = نام برچسب
 smart-rules-operator = عملگر
 smart-rules-value-placeholder = مقدار
 smart-rules-range-and = و
@@ -116,6 +128,11 @@ playlist-cover-not-a-picture = این فایل تصویر JPEG، PNG یا WebP �
 
 # cover viewer
 playlist-delete-title = حذف لیست پخش
+folder-name-placeholder = نام پوشه
+folder-create-title = پوشهٔ جدید
+folder-rename-title = تغییر نام پوشه
+folder-delete-title = حذف پوشه
+folder-delete-confirm = پوشهٔ “{ $name }” حذف شود؟ لیست‌های پخش داخل آن در کتابخانهٔ شما می‌مانند.
 playlist-again-title = دوباره اضافه شود؟
 playlist-again-confirm = این آهنگ از قبل در «{ $name }» وجود دارد. یک نسخه دیگر اضافه شود؟
 playlist-again-add = افزودن دوباره
@@ -153,6 +170,7 @@ cover-view = نمایش کاور
 cover-zoom-in = بزرگ‌نمایی
 cover-zoom-out = کوچک‌نمایی
 cover-zoom-fit = اندازهٔ پنجره
+cover-copy-address = کپی کردن نشانی تصویر
 
 # confirm
 confirm-delete-track-files-title = فایل‌های آهنگ حذف شوند؟
@@ -167,6 +185,8 @@ confirm-remove-soloist = Sonora برنامهٔ Soloist، کلید API و ورو�
 confirm-remove-downloads-title = همه دانلودها حذف شوند؟
 confirm-remove-downloads = همه آهنگ‌هایی که دانلود کرده‌اید از این رایانه حذف می‌شوند، از همه سرویس‌ها. تا زمانی که دوباره دانلودشان کنید، فقط به‌صورت آنلاین پخش می‌شوند.
 confirm-delete-named = «{ $name }» حذف شود؟ این کار قابل بازگشت نیست.
+confirm-delete-comment-title = این نظر حذف شود؟
+confirm-delete-comment = برای همه از روی آهنگ برداشته می‌شود و این کار قابل بازگشت نیست.
 confirm-open-website-title = یک وب‌سایت باز شود؟
 confirm-open-website = این { $url } را در مرورگر شما باز می‌کند.
 confirm-continue = ادامه
