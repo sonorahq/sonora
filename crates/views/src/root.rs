@@ -1568,8 +1568,11 @@ impl Render for Root {
         let viewport = window.viewport_size();
         let reach = f32::from(viewport.width.max(viewport.height));
         // Below `Room::Wide` the player keeps its controls where the player bar has them, so it
-        // only fades in, since a zoom would slide them off the bar's under the fade.
-        let grows = ui::Room::of(viewport.width).fits(ui::Room::Wide);
+        // only fades in, since a zoom would slide them off the bar's under the fade. A see-through
+        // window only fades it in too. The zoom is a layer, and a backdrop blurred into a layer
+        // already holds the window's alpha, which the layer then lays over the window once more,
+        // so the visualizer's band would stand darker until the zoom let go and then jump.
+        let grows = ui::Room::of(viewport.width).fits(ui::Room::Wide) && !dissolving;
         // How many pixels the zoom still takes off the window's longer side. It lets go once
         // that is under one, half a pixel at each edge.
         let spread = zooming * SHELL_ZOOM * reach;
