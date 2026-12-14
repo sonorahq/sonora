@@ -78,6 +78,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The window has rounded corners on GNOME, which draws no frame of its own.
 - Letters like "fi" and "fl" no longer overlap on the sung lyrics line.
 - A name written with reversed text no longer flips the line it is in.
+- Hindi and other joined-script lyrics no longer show seams where their glyphs overlap.
 - Search suggestions no longer offer artists whose page opens nothing.
 - Local playlist counts stay in sync when adding tracks again.
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.

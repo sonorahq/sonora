@@ -23,10 +23,14 @@ use crate::shared::{effects, quiet};
 use super::sheet::{
     AHEAD, BLUR, INSTRUMENTAL_BREAK, PAST, PIN, Sung, VERSE_PADDING, VERSE_SIDE_PADDING, VerseLook,
 };
-use super::words::{LetterLook, Lettering, Words};
+use super::words::{LetterLook, Lettering, WordStyle, Words};
 
 const HAZE: f32 = 0.45;
 const VEIL: f32 = 0.3;
+/// How many steps the veil of a row takes from clear to opaque: one per level of a colour
+/// channel, finer than any colour can show. A row that glides keeps its colours from one frame to
+/// the next until its veil has moved a whole step, so the renderer can reuse its blurred layer.
+const VEIL_STEPS: f32 = 255.;
 /// Below this a blur is not worth a layer of its own. The smallest near-focus step falls under it
 /// at zero softness, and deeper blurs step coarser so neighbouring rows share one blurred layer.
 const HAZE_LEAST: Pixels = px(0.3);
@@ -130,12 +134,27 @@ pub(super) trait Haze: Styled + Sized {
     /// Veils the element `softness` of `VEIL` and blurs it by `blur` once that is worth a layer.
     fn haze(self, softness: f32, blur: Pixels) -> Self {
         let veiled = match softness > 0. {
-            true => self.opacity(haze_veil(softness, blur)),
+            true => self.opacity(((1. - VEIL * softness) * VEIL_STEPS).round() / VEIL_STEPS),
             false => self,
         };
         match blur > HAZE_LEAST {
             true => veiled.blur(blur),
             false => veiled,
+        }
+    }
+
+    /// Veils and blurs a connected-script row inside one composited `layer_opacity` layer so its
+    /// glyphs render opaque internally without double-blending at shirorekha/join overlaps.
+    fn haze_layered(self, softness: f32, blur: Pixels, tint_alpha: f32) -> Self {
+        let veil = haze_veil(softness, blur);
+        let opacity = (tint_alpha * veil).clamp(0., 1.);
+        let this = match blur > HAZE_LEAST {
+            true => self.blur(blur),
+            false => self,
+        };
+        match opacity < 1. {
+            true => this.layer_opacity(opacity),
+            false => this,
         }
     }
 }
@@ -185,7 +204,9 @@ pub(crate) fn verse(
         karaoke,
         lane: look.lane,
         scripts: look.scripts,
-        theme: *theme,
+        foreground: theme.foreground,
+        quiet: quiet(theme),
+        base: tint,
         karaoke_tint: karaoke_tint(line, look.active, position, theme),
         rise: px(0.),
         swell: false,
@@ -221,6 +242,20 @@ pub(crate) fn verse(
         true => look.haze,
         false => 0.,
     };
+    let connected = connects_glyphs(&line.text);
+    let blur = look.size * BLUR * haze;
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .when(hugs_end(line.voice, mirrored), |this| {
+            this.items_end().text_right()
+        })
+        .child(primary)
+        .when_some(
+            selected_romanization(&line.romanized, look.scripts),
+            |this, text| this.child(romanized_lyrics_lane(text, look.lane, quiet(theme))),
+        );
 
     div()
         .w_full()
@@ -231,23 +266,17 @@ pub(crate) fn verse(
             false => look.size,
         })
         .line_height(active_size * ui::LEADING)
-        .text_color(tint)
+        .text_color(match connected && !worded {
+            true => opaque(tint),
+            false => tint,
+        })
         .font_weight(FontWeight::SEMIBOLD)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .when(hugs_end(line.voice, mirrored), |this| {
-                    this.items_end().text_right()
-                })
-                .child(primary)
-                .when_some(
-                    selected_romanization(&line.romanized, look.scripts),
-                    |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
-                ),
-        )
-        .haze(haze, look.size * BLUR * haze)
+        .child(body)
+        .map(|this| match connected {
+            true if !worded => this.haze_layered(haze, blur, tint.a),
+            true => this.haze_layered(haze, blur, 1.),
+            false => this.haze(haze, blur),
+        })
 }
 
 /// Unsynced lyrics as one paragraph, each line over its romanization when it has one, wrapped
@@ -277,6 +306,7 @@ pub(super) fn plain_lyrics(
             })
             .collect::<Vec<_>>()
     });
+    let connected = connects_glyphs(text);
     div()
         .id("plain-lyrics")
         .role(Role::Paragraph)
@@ -287,7 +317,13 @@ pub(super) fn plain_lyrics(
         .gap_1()
         .text_size(size)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(sung.theme.foreground)
+        .text_color(match connected {
+            true => opaque(sung.foreground),
+            false => sung.foreground,
+        })
+        .when(connected && sung.foreground.a < 1., |this| {
+            this.layer_opacity(sung.foreground.a)
+        })
         .when(sung.mirrored, |this| this.text_right())
         .map(|this| match (&rows, romanized.is_some()) {
             (None, false) => this.child(SharedString::from(text.to_owned())),
@@ -303,7 +339,7 @@ pub(super) fn plain_lyrics(
                     .child(spoken)
                     .when_some(romanized, |this, line| {
                         this.child(
-                            romanized_lyrics_lane((*line).to_owned(), sung.lane, &sung.theme)
+                            romanized_lyrics_lane((*line).to_owned(), sung.lane, sung.quiet)
                                 .font_weight(FontWeight::NORMAL),
                         )
                     })
@@ -389,7 +425,9 @@ pub(super) fn karaoke_lane(
     // a right-to-left line is read from its right edge, so its fill grows from there, and the
     // text inside it hangs from that edge to line up with the text beneath
     let rtl = plan.rtl;
+    let connected = rtl || fragments.iter().any(|fragment| joined_letters(fragment));
     let overlay = |text: SharedString, reveal: Reveal, tint: gpui::Hsla| {
+        let layered = connected && tint.a < 1.;
         div()
             .absolute()
             .map(|this| match rtl {
@@ -403,11 +441,15 @@ pub(super) fn karaoke_lane(
                 None => this.w(relative(reveal.share)),
             })
             .overflow_hidden()
-            .text_color(tint)
+            .text_color(match layered {
+                true => opaque(tint),
+                false => tint,
+            })
             .when(reveal.soft > px(0.), |this| match rtl {
                 true => this.fade_sides(reveal.soft, px(0.)),
                 false => this.fade_sides(px(0.), reveal.soft),
             })
+            .when(layered, |this| this.layer_opacity(tint.a))
             .child(
                 div()
                     .whitespace_nowrap()
@@ -415,12 +457,19 @@ pub(super) fn karaoke_lane(
                     .child(text),
             )
     };
-    let lit = |text: SharedString, reveal: Reveal| {
+    let lit = |text: SharedString, reveal: Reveal, layered_base: bool| {
         div()
             .relative()
             .flex_none()
             .whitespace_nowrap()
-            .child(text.clone())
+            .child(match layered_base && connected && sung.base.a < 1. {
+                true => div()
+                    .text_color(opaque(sung.base))
+                    .layer_opacity(sung.base.a)
+                    .child(text.clone())
+                    .into_any_element(),
+                false => text.clone().into_any_element(),
+            })
             .when(reveal.shown, |this| {
                 this.child(overlay(text, reveal, sung.karaoke_tint))
             })
@@ -440,7 +489,7 @@ pub(super) fn karaoke_lane(
                         shown: reveal.shown && filled,
                         ..reveal
                     };
-                    lit(plan.text[row].clone(), reveal)
+                    lit(plan.text[row].clone(), reveal, filled)
                 };
                 div()
                     .flex()
@@ -485,7 +534,7 @@ pub(super) fn karaoke_lane(
                 let unit = unit_of(index);
                 let share = rise_of(unit, unit);
                 raised(
-                    lit(fragments[index].clone(), reveal),
+                    lit(fragments[index].clone(), reveal, true),
                     sung.rise * share,
                     sung.off_grid,
                 )
@@ -547,6 +596,11 @@ fn risen_row(
     views: Option<(&mut Words<'_>, Duration)>,
 ) -> Div {
     let verse = sung.verse;
+    let connected = plan.rtl
+        || plan
+            .fragments
+            .iter()
+            .any(|fragment| joined_letters(fragment));
     // the cells were measured at the active size, and a verse drawn smaller scales them down
     let cells = plan.cells.get(row).map(Vec::as_slice).unwrap_or_default();
     let texts = plan.letters.get(row).map(Vec::as_slice).unwrap_or_default();
@@ -658,12 +712,12 @@ fn risen_row(
         false => front,
     };
     let blur = (verse * GLOW_BLUR).max(GLOW_BLUR_LEAST);
-    // a right-to-left word is drawn whole, since its letters join across its syllables and
-    // shaping them one by one would break them apart
+    // A connected-script word (RTL or Indic/Thai) is drawn whole, since its letters join across
+    // its syllables and shaping them one by one would break them apart.
     let mut pieces: Vec<(Mark, SharedString)> = Vec::with_capacity(marks.len());
     for (mark, text) in marks.iter().zip(texts) {
         match pieces.last_mut() {
-            Some((last, joined)) if rtl && last.word == mark.word => {
+            Some((last, joined)) if connected && last.word == mark.word => {
                 last.end = mark.end;
                 // a joined word swells only as far as all of its letters do
                 last.grown = last.grown.min(mark.grown);
@@ -725,12 +779,19 @@ fn risen_row(
         .flex_none()
         .pixel_snap(false)
         .child(paint(false).invisible());
+    let word_base = (connected && sung.base.a < 1.).then_some(sung.base);
+    let style = WordStyle {
+        bleed,
+        rtl,
+        base: word_base,
+        joined: connected,
+    };
     match views {
-        None => row_div.child(Lettering::new(
-            looks.map(|(_, look)| look).collect(),
-            bleed,
-            rtl,
-        )),
+        None => row_div.child(
+            Lettering::new(looks.map(|(_, look)| look).collect(), bleed, rtl)
+                .base(word_base)
+                .joined(connected),
+        ),
         Some((views, line)) => {
             let looks: Vec<(usize, LetterLook)> = looks.collect();
             let words: Vec<AnyElement> = looks
@@ -740,8 +801,7 @@ fn risen_row(
                     views.views.place(
                         (views.verse, line, row, word[0].0),
                         letters,
-                        bleed,
-                        rtl,
+                        style,
                         views.cx,
                     )
                 })
@@ -754,7 +814,7 @@ fn risen_row(
                 .collect();
             let sweep = views
                 .views
-                .sweep((views.verse, line, row), swept, bleed, rtl, views.cx);
+                .sweep((views.verse, line, row), swept, style, views.cx);
             row_div.children(words).child(sweep)
         }
     }
@@ -1016,17 +1076,16 @@ pub(super) fn secondary_lyrics_lane(
     voice: Voice,
     sung: &Sung,
 ) -> gpui::AnyElement {
-    let theme = &sung.theme;
     let passed = line_passed || lane.sung_end().is_some_and(|end| position >= end);
     let active = position >= lane.start && lane.sung_end().is_none_or(|end| position < end);
     // a lane only shows under the line being sung, and a sung lane keeps the colour its fill
     // runs over from then on, so it does not jump when its own singing starts
     let karaoke = sung.karaoke && lane.worded();
     let tint = match (active, passed, karaoke) {
-        (_, _, true) => quiet(theme),
-        (true, _, false) => theme.foreground,
-        (false, true, false) => quiet(theme).opacity(PAST),
-        (false, false, false) => quiet(theme).opacity(AHEAD),
+        (_, _, true) => sung.quiet,
+        (true, _, false) => sung.foreground,
+        (false, true, false) => sung.quiet.opacity(PAST),
+        (false, false, false) => sung.quiet.opacity(AHEAD),
     };
     let size = sung.lane;
     // a lane holds still while the line above it grows and rises
@@ -1038,8 +1097,10 @@ pub(super) fn secondary_lyrics_lane(
         rise: px(0.),
         swell: false,
         off_grid: false,
+        base: tint,
         ..*sung
     };
+    let connected = connects_glyphs(&lane.text);
     let lyrics = div()
         .text_size(size)
         .map(|this| match (karaoke, lane.words.as_deref(), plan) {
@@ -1059,6 +1120,10 @@ pub(super) fn secondary_lyrics_lane(
                 move |this, t| this.text_color(mix(tint, tint, t))
             })
             .into_any_element(),
+        None if !karaoke && connected && tint.a < 1. => lyrics
+            .text_color(opaque(tint))
+            .layer_opacity(tint.a)
+            .into_any_element(),
         None => lyrics.text_color(tint).into_any_element(),
     };
     div()
@@ -1070,7 +1135,7 @@ pub(super) fn secondary_lyrics_lane(
         .child(lyrics)
         .when_some(
             selected_romanization(&lane.romanized, sung.scripts),
-            |this, text| this.child(romanized_lyrics_lane(text, size, theme)),
+            |this, text| this.child(romanized_lyrics_lane(text, size, sung.quiet)),
         )
         .into_any_element()
 }
@@ -1092,10 +1157,10 @@ pub(super) fn font_key(font: &str) -> u64 {
     hasher.finish()
 }
 
-pub(super) fn romanized_lyrics_lane(text: String, size: Pixels, theme: &ui::Theme) -> Div {
+pub(super) fn romanized_lyrics_lane(text: String, size: Pixels, color: gpui::Hsla) -> Div {
     div()
         .text_size(size)
-        .text_color(quiet(theme))
+        .text_color(color)
         .child(SharedString::from(text))
 }
 
@@ -1322,11 +1387,12 @@ pub(super) struct Wrapped {
     /// Whether the line reads right to left, which sets the side its karaoke fill starts from.
     pub(super) rtl: bool,
     /// Where each row may be cut for its letters to rise on their own, as the offset of every
-    /// letter from the row's reading start and the fragment it belongs to. A right-to-left row
-    /// is cut only between fragments, since its letters are not measured one by one.
+    /// letter from the row's reading start and the fragment it belongs to. A right-to-left row, or
+    /// one whose script shapes its letters together, is cut only between fragments, since its
+    /// letters are not measured one by one.
     pub(super) cells: Vec<Vec<(Pixels, usize)>>,
-    /// The text of every cell in `cells`, a letter with its combining marks or, in a
-    /// right-to-left row, a whole fragment.
+    /// The text of every cell in `cells`, a letter with its combining marks or, in a row cut only
+    /// between fragments, a whole fragment.
     pub(super) letters: Vec<Vec<SharedString>>,
 }
 
@@ -1368,9 +1434,11 @@ pub(super) fn lyrics_wrap_rows(
             .collect::<String>(),
     );
     let plan = Wrapped::unmeasured(parts, right_to_left(&whole));
-    let (widths, marks) = match has_right_to_left(&whole) {
+    let (widths, marks) = match has_right_to_left(&whole) || joined_letters(&whole) {
         // right-to-left text sits left of what follows it, so positions along the shaped line no
-        // longer measure a fragment: each is shaped on its own instead, and cut only at its ends
+        // longer measure a fragment: each is shaped on its own instead, and cut only at its ends.
+        // A script that shapes its letters together is measured the same way, since a letter cut
+        // out of such a line and drawn on its own loses the marks and joins of its neighbours.
         true => parts
             .iter()
             .map(|(text, _)| {
@@ -2002,6 +2070,17 @@ pub(super) fn has_right_to_left(text: &str) -> bool {
     })
 }
 
+/// Whether `text` connects neighbouring glyphs across boundaries, so translucent painting needs
+/// a composited `layer_opacity` pass to prevent overlap seams.
+pub(super) fn connects_glyphs(text: &str) -> bool {
+    joined_letters(text) || has_right_to_left(text)
+}
+
+/// Returns `color` with full alpha (`1.0`) for opaque rendering inside a `layer_opacity` pass.
+pub(super) fn opaque(color: gpui::Hsla) -> gpui::Hsla {
+    gpui::Hsla { a: 1., ..color }
+}
+
 /// Computes the veil dimming factor for `softness`, quantized coarsely alongside blurred steps
 /// so neighbouring rows with matching blur share the same `(blur, opacity)` layer filter.
 fn haze_veil(softness: f32, blur: Pixels) -> f32 {
@@ -2014,6 +2093,28 @@ fn haze_veil(softness: f32, blur: Pixels) -> f32 {
     }
 }
 
+/// Whether any letter of `text` belongs to a script that shapes its letters together, as the Indic
+/// scripts, Thai and Khmer do. A karaoke row is drawn a letter at a time, which falls apart on such
+/// a script: a vowel sign cut from its consonant loses it, and the pair draws as a dotted circle.
+/// A line that holds one is measured and drawn by its words instead.
+fn joined_letters(text: &str) -> bool {
+    text.chars().any(|letter| {
+        matches!(
+            letter,
+            // Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam,
+            // Sinhala, Thai, Lao, Tibetan, Myanmar and the scripts around them
+            '\u{0900}'..='\u{109F}'
+                | '\u{1700}'..='\u{17FF}'
+                | '\u{1900}'..='\u{1CFF}'
+                // Hangul jamo, which only shape into a syllable together
+                | '\u{1100}'..='\u{11FF}'
+                // Devanagari extended, and the Javanese and Sundanese blocks beside it
+                | '\u{A8E0}'..='\u{A8FF}'
+                | '\u{A980}'..='\u{A9DF}'
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -2023,10 +2124,10 @@ mod tests {
     use ui::{Motion, Springs};
 
     use super::{
-        active_lyrics_row, anchored_lyrics_offset, background_line_singing, glyph_start, haze_veil,
-        karaoke_parts, karaoke_tail, karaoke_window, lag_spring, line_has_passed, line_row,
-        lyric_row_count, plain_lyrics_fragments, primary_karaoke_fade, primary_karaoke_visible,
-        stepped, wrap_fragment_widths,
+        active_lyrics_row, anchored_lyrics_offset, background_line_singing, connects_glyphs,
+        glyph_start, haze_veil, joined_letters, karaoke_parts, karaoke_tail, karaoke_window,
+        lag_spring, line_has_passed, line_row, lyric_row_count, opaque, plain_lyrics_fragments,
+        primary_karaoke_fade, primary_karaoke_visible, stepped, wrap_fragment_widths,
     };
 
     fn secs(at: u64) -> Duration {
@@ -2136,6 +2237,19 @@ mod tests {
 
         assert_eq!(glyph_start(&glyphs, 1, 5, px(30.)), px(10.));
         assert_eq!(glyph_start(&glyphs, 2, 5, px(30.)), px(10.));
+    }
+
+    #[test]
+    fn a_script_that_shapes_its_letters_together_is_drawn_by_its_words() {
+        // a karaoke row draws a letter at a time, which shows a vowel sign cut from its consonant
+        // as a dotted circle, so a line of such a script is cut only between its words
+        assert!(joined_letters("लम्हों"));
+        assert!(joined_letters("सांसें"));
+        assert!(joined_letters("สวัสดี"));
+        assert!(joined_letters("ជំរាបសួរ"));
+        assert!(!joined_letters("drowning in the night"));
+        assert!(!joined_letters("東京の夜"));
+        assert!(!joined_letters("Привет"));
     }
 
     #[test]
@@ -2256,6 +2370,14 @@ mod tests {
         assert_eq!(stepped(px(1.3)), px(1.5));
         assert_eq!(stepped(px(3.2)), px(3.));
         assert_eq!(stepped(px(4.1)), px(4.5));
+    }
+
+    #[test]
+    fn connected_scripts_isolate_opacity_without_dropping_rgb() {
+        assert!(connects_glyphs("जाँ भी माँगे यारों"));
+        assert!(connects_glyphs("مرحبا"));
+        assert!(!connects_glyphs("hello world"));
+        assert_eq!(opaque(gpui::rgba(0xffffff88).into()).a, 1.);
         assert_eq!(haze_veil(0., px(2.)), 1.);
         assert_eq!(haze_veil(0.55, px(3.)), haze_veil(0.60, px(3.)));
     }
