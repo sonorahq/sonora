@@ -63,8 +63,9 @@ const MARK: f32 = 0.55;
 const MARK_REACH: f32 = 0.15;
 const MARK_RING: Pixels = px(1.5);
 const MARK_LOGO: f32 = 0.55;
-/// The logo on a brand disc, white like the badge on the Discord status. A disc as light as
-/// Tidal's foreground takes the surface's colour instead, opaque even on a see-through window.
+/// The logo on a brand disc, white like the badge on the Discord status. The light disc of a
+/// provider without a colour of its own takes the surface's colour, opaque even on a see-through
+/// window.
 const MARK_GLYPH: u32 = 0xffffff;
 const MARK_LIGHT: f32 = 0.7;
 
@@ -417,7 +418,7 @@ pub(crate) fn mark(slug: &str, face: Pixels, ring: Hsla, window: &Window, cx: &A
     let ring_width = ui::snapped(MARK_RING, window);
     let disc = outer - ring_width * 2.;
     let reach = -ui::snapped(outer * MARK_REACH, window);
-    let brand = mark.brand(cx);
+    let brand = mark.disc(cx);
     let glyph = match brand.l > MARK_LIGHT {
         true => Hsla { a: 1., ..ring },
         false => rgb(MARK_GLYPH).into(),
