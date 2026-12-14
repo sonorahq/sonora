@@ -23,6 +23,7 @@ pub(in crate::screens::settings) struct LyricCardPreview {
     subject: Option<Subject>,
     cover: Option<picture::Cover>,
     excerpt: Option<SharedString>,
+    loading_cover: Option<Task<()>>,
     reading: Option<Task<()>>,
     drawing: Option<Task<()>>,
     requested: Option<Look>,
@@ -78,6 +79,7 @@ impl LyricCardPreview {
             subject: None,
             cover: None,
             excerpt: None,
+            loading_cover: None,
             reading: None,
             drawing: None,
             requested: None,
@@ -90,6 +92,7 @@ impl LyricCardPreview {
         self.subject = None;
         self.cover = None;
         self.excerpt = None;
+        self.loading_cover = None;
         self.reading = None;
         self.drawing = None;
         self.requested = None;
@@ -102,53 +105,42 @@ impl LyricCardPreview {
             return;
         }
         self.clear();
-        let cover = subject.url.as_ref().map(|url| {
+        self.loading_cover = subject.url.as_ref().map(|url| {
             let load = Artwork::export_frame(
                 SharedString::from(url.clone()),
                 picture::cover_edge(LyricCardFormat::Cover),
                 cx,
             );
-            Io::global(cx).spawn(load)
-        });
-        let lookup = subject
-            .sample
-            .id
-            .as_ref()
-            .filter(|id| subject.lyrics_enabled && !id.is_station())
-            .and_then(|id| {
-                let sonora = Sonora::global(cx);
-                let track = sonora
-                    .history
-                    .read(cx)
-                    .tracks()
-                    .iter()
-                    .find(|track| track.id.as_ref() == Some(id))?;
-                Some(sonora.lyrics.read(cx).for_song(id, track, cx))
-            });
-        self.subject = Some(subject);
-        self.reading = Some(cx.spawn(async move |this, cx| {
-            if let Some(cover) = cover
-                && let Ok(Ok(cover)) = cover.await
-            {
+            let cover = Io::global(cx).spawn(load);
+            cx.spawn(async move |this, cx| {
+                let Ok(Ok(cover)) = cover.await else { return };
                 this.update(cx, |this, cx| {
                     this.cover = Some(cover);
                     this.requested = None;
                     cx.notify();
                 })
                 .ok();
-            }
-            if let Some(lookup) = lookup
-                && let Ok(lyrics) = lookup.await
-                && let Some(excerpt) = preview_excerpt(&lyrics)
-            {
+            })
+        });
+        self.reading = self.stage.track(cx).and_then(|track| {
+            let id = track
+                .id
+                .as_ref()
+                .filter(|id| subject.lyrics_enabled && !id.is_station())?;
+            let lookup = Sonora::global(cx).lyrics.read(cx).for_song(id, track, cx);
+            Some(cx.spawn(async move |this, cx| {
+                let Some(excerpt) = lookup.await.ok().as_ref().and_then(preview_excerpt) else {
+                    return;
+                };
                 this.update(cx, |this, cx| {
                     this.excerpt = Some(excerpt);
                     this.requested = None;
                     cx.notify();
                 })
                 .ok();
-            }
-        }));
+            }))
+        });
+        self.subject = Some(subject);
     }
 
     /// Keeps the last complete frame visible while an updated layout is rasterized.

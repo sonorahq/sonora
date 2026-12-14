@@ -123,12 +123,20 @@ impl Stage {
     /// The track playing, or while nothing is loaded the last one played, or a placeholder
     /// while history is empty.
     pub(super) fn sample(&self, cx: &App) -> Sample {
-        let sonora = Sonora::global(cx);
-        let track = sonora.playback.read(cx).track();
-        match track.or_else(|| sonora.history.read(cx).tracks().first()) {
+        match self.track(cx) {
             Some(track) => Sample::of(track),
             None => Sample::placeholder(),
         }
+    }
+
+    /// Use the same song for the preview and its lyric lookup, even before it enters history.
+    fn track<'a>(&self, cx: &'a App) -> Option<&'a music::Track> {
+        let sonora = Sonora::global(cx);
+        sonora
+            .playback
+            .read(cx)
+            .track()
+            .or_else(|| sonora.history.read(cx).tracks().first())
     }
 
     /// The ambient field following `cover`, for a preview to place.
