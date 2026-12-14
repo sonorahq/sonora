@@ -533,6 +533,9 @@ struct Mark {
     /// Whether its word swells, which keeps its row drawn letter by letter the whole time its
     /// verse is sung, so the row never changes how it is drawn in the middle of a syllable.
     big: bool,
+    /// Whether its word must be shaped and drawn whole — true for right-to-left words (including
+    /// inside an LTR line) and for cursive or top-bar scripts whose clusters join across a word.
+    whole: bool,
 }
 
 /// One measured row of a karaoke verse whose words rise, glow and swell as the sweep reaches
@@ -558,6 +561,7 @@ fn risen_row(
         .map(|index| plan.widths.get(index).copied().unwrap_or(px(0.)))
         .fold(px(0.), |sum, width| sum + width)
         * sung.fit;
+    let rtl = plan.rtl;
     let moving = sung.rise > px(0.);
     // each spoken syllable of the row with its first cell and how many cells it has
     let mut syllables: Vec<(usize, usize, usize)> = Vec::new();
@@ -613,6 +617,10 @@ fn risen_row(
         };
         let big = sung.swell && (letters.swells)(first_word, last_word);
         let glow = (letters.glow)(first_word, last_word);
+        let whole = rtl
+            || texts
+                .get(first_cell..cells_end)
+                .is_some_and(|word| word.iter().any(|text| joins_across_clusters(text)));
         // a word that ends its row grows into the free room after it, and any other one only as
         // far as leaves the spaces around it open
         let room = match cells_end >= cells.len() {
@@ -636,6 +644,7 @@ fn risen_row(
                     false => 0.,
                 },
                 big,
+                whole,
             });
         }
         at += group.len();
@@ -650,7 +659,6 @@ fn risen_row(
         return raised(paint(true), sung.rise * share, sung.off_grid);
     }
 
-    let rtl = plan.rtl;
     let bleed = verse * SLICE_BLEED;
     let tint = sung.karaoke_tint;
     let front = reveal.width.unwrap_or(row_width * reveal.share);
@@ -661,20 +669,7 @@ fn risen_row(
         false => front,
     };
     let blur = (verse * GLOW_BLUR).max(GLOW_BLUR_LEAST);
-    // a right-to-left word is drawn whole, since its letters join across its syllables and
-    // shaping them one by one would break them apart
-    let mut pieces: Vec<(Mark, SharedString)> = Vec::with_capacity(marks.len());
-    for (mark, text) in marks.iter().zip(texts) {
-        match pieces.last_mut() {
-            Some((last, joined)) if rtl && last.word == mark.word => {
-                last.end = mark.end;
-                // a joined word swells only as far as all of its letters do
-                last.grown = last.grown.min(mark.grown);
-                *joined = SharedString::from(format!("{joined}{text}"));
-            }
-            _ => pieces.push((*mark, text.clone())),
-        }
-    }
+    let pieces = word_pieces(&marks, texts);
     let looks = pieces.iter().map(|(mark, text)| {
         // a swollen letter is drawn at the size it has grown to rather than scaled as a layer,
         // which would soften it, and its box is the letter's own box at that size
@@ -1536,7 +1531,7 @@ fn group_graphemes(text: &str, glyphs: &mut Vec<(usize, Pixels)>, width: Pixels)
         let mut first = starts[starts.partition_point(|&start| start <= index) - 1];
         let (mut last, mut left_x) = (first, x);
         while let Some((left, right, px)) = groups.pop_if(|&mut (_, right, _)| right >= first) {
-            (first, last, left_x) = (first.min(left), last.max(right), px);
+            (first, last, left_x) = (first.min(left), last.max(right), left_x.min(px));
         }
         groups.push((first, last, left_x));
     }
@@ -2067,6 +2062,58 @@ pub(super) fn has_right_to_left(text: &str) -> bool {
     })
 }
 
+/// Joins consecutive cells of any word marked `whole` into one shaped piece so right-to-left,
+/// cursive and top-bar scripts keep their letter joins intact across syllables and swell.
+fn word_pieces(marks: &[Mark], texts: &[SharedString]) -> Vec<(Mark, SharedString)> {
+    let mut pieces: Vec<(Mark, SharedString)> = Vec::with_capacity(marks.len());
+    for (mark, text) in marks.iter().zip(texts) {
+        match pieces.last_mut() {
+            Some((last, joined)) if last.whole && last.word == mark.word => {
+                last.start = last.start.min(mark.start);
+                last.end = last.end.max(mark.end);
+                // a joined word swells only as far as all of its letters do
+                last.grown = last.grown.min(mark.grown);
+                *joined = SharedString::from(format!("{joined}{text}"));
+            }
+            _ => pieces.push((*mark, text.clone())),
+        }
+    }
+    pieces
+}
+
+/// Whether `text` contains a script whose characters join or reorder across grapheme clusters in
+/// a word — right-to-left scripts (even inside an LTR line), cursive LTR scripts (Mongolian,
+/// Phags-pa) and headline-connected scripts (Devanagari, Bengali, Gurmukhi, Tibetan) whose top
+/// bar breaks if clusters are shaped or swollen separately.
+fn joins_across_clusters(text: &str) -> bool {
+    has_right_to_left(text)
+        || text.chars().any(|letter| {
+            matches!(
+                letter,
+                // Arabic, Syriac, Thaana, N'Ko, Mandaic and their supplements/extensions
+                '\u{0600}'..='\u{08FF}'
+                // Devanagari, Bengali, Gurmukhi (shirorekha / top-bar scripts)
+                | '\u{0900}'..='\u{0A7F}'
+                // Tibetan
+                | '\u{0F00}'..='\u{0FFF}'
+                // Mongolian
+                | '\u{1800}'..='\u{18AF}'
+                // Vedic Extensions
+                | '\u{1CD0}'..='\u{1CFF}'
+                // Phags-pa, Devanagari Extended
+                | '\u{A840}'..='\u{A87F}'
+                | '\u{A8E0}'..='\u{A8FF}'
+                // Arabic Presentation Forms
+                | '\u{FB50}'..='\u{FDFF}'
+                | '\u{FE70}'..='\u{FEFE}'
+                // Hanifi Rohingya, Devanagari Extended-A, Adlam
+                | '\u{10D00}'..='\u{10D3F}'
+                | '\u{11B00}'..='\u{11B5F}'
+                | '\u{1E900}'..='\u{1E95F}'
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -2075,7 +2122,10 @@ mod tests {
     use music::{LyricsLine, LyricsWord};
     use ui::{Motion, Springs};
 
-    use super::{Wrapped, group_graphemes, lyrics_parts, risen_row, spoken_units, wrap_rows};
+    use super::{
+        Mark, Wrapped, group_graphemes, joins_across_clusters, lyrics_parts, risen_row,
+        spoken_units, word_pieces, wrap_rows,
+    };
     use super::{
         active_lyrics_row, anchored_lyrics_offset, background_line_singing, glyph_start,
         karaoke_parts, karaoke_tail, karaoke_window, lag_spring, line_has_passed, line_row,
@@ -2260,6 +2310,61 @@ mod tests {
             let got: Vec<_> = (0..idx.len()).map(at).collect();
             assert_eq!(got, expected, "{text}");
         }
+    }
+
+    #[test]
+    fn group_graphemes_keeps_leftmost_x_within_a_cluster() {
+        // Combining mark emitted after its base glyph with a smaller x must not be clipped.
+        let mut glyphs = vec![(0, px(0.)), (1, px(14.)), (2, px(9.)), (4, px(24.))];
+        group_graphemes("ae\u{0301}b", &mut glyphs, px(34.));
+        assert_eq!(glyphs, [(0, px(0.)), (1, px(9.)), (4, px(24.))]);
+    }
+
+    #[test]
+    fn cursive_and_top_bar_scripts_join_whole_in_risen_rows() {
+        for joined in ["तुमसे", "বাংলা", "ਪੰਜਾਬੀ", "བོད་", "ᠮᠣᠩᠭᠣᠯ", "حبيبي", "שלום"]
+        {
+            assert!(joins_across_clusters(joined), "{joined}");
+        }
+        for separate in ["hello", "Привет", "日本語", "한국어", "தமிழ்", "ಕನ್ನಡ"]
+        {
+            assert!(!joins_across_clusters(separate), "{separate}");
+        }
+
+        // Mixed LTR + Arabic word ("Oh " + "حبي" + "بي") and Hindi word ("तु" + "म" + "से") stay
+        // whole across syllables and swell uniformly, while Latin stays per letter.
+        let mark = |word, start, end, grown, whole| Mark {
+            word,
+            start: px(start),
+            end: px(end),
+            anchor: px(0.),
+            share: 1.,
+            glow: 0.,
+            grown,
+            big: true,
+            whole,
+        };
+        let marks = [
+            mark(0, 0., 10., 0.1, false),
+            mark(0, 10., 20., 0.2, false),
+            mark(1, 25., 45., 0.2, true),
+            mark(1, 45., 65., 0.1, true),
+            mark(2, 70., 85., 0.15, true),
+            mark(2, 85., 100., 0.25, true),
+            mark(2, 100., 120., 0.05, true),
+        ];
+        let texts = ["O", "h ", "حبي", "بي", "तु", "म", "से"].map(gpui::SharedString::from);
+        let pieces = word_pieces(&marks, &texts);
+
+        assert_eq!(pieces.len(), 4);
+        assert_eq!(pieces[0].1, "O");
+        assert_eq!(pieces[1].1, "h ");
+        assert_eq!(pieces[2].1, "حبيبي");
+        assert_eq!((pieces[2].0.start, pieces[2].0.end), (px(25.), px(65.)));
+        assert_eq!(pieces[2].0.grown, 0.1);
+        assert_eq!(pieces[3].1, "तुमसे");
+        assert_eq!((pieces[3].0.start, pieces[3].0.end), (px(70.), px(120.)));
+        assert_eq!(pieces[3].0.grown, 0.05);
     }
 
     #[test]
