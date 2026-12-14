@@ -11,6 +11,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod element;
 
+pub use element::FieldMarks;
+
 actions!(
     input,
     [
