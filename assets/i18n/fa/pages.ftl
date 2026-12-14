@@ -324,11 +324,11 @@ song-fans = طرفداران
 song-fans-boards = تابلوی طرفداران
 song-fans-top = برترین
 song-fans-first = اولین
-song-fans-top-caption = آن را بیشتر از همه پخش کرده است
+song-fans-top-caption = آن را بیشتر از همه پخش کرده‌اند
 song-fans-first-caption = در { $days ->
     [one] روز اولش
    *[other] { $days } روز اولش
-} آن را بیشتر از همه پخش کرده است
+} آن را بیشتر از همه پخش کرده‌اند
 song-fan-plays = { $count ->
     [one] { $shown } پخش
    *[other] { $shown } پخش

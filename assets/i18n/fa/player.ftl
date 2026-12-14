@@ -100,7 +100,7 @@ signal-path-codec-other = کدک دیگر
 # comments
 comments-title = نظرها
 comments-nothing = چیزی پخش کنید تا نظر شنوندگان دربارهٔ آن را بخوانید
-comments-unsupported = سرویس این آهنگ نظری ندارد
+comments-unsupported = سرویس این آهنگ از نظرها پشتیبانی نمی‌کند
 comments-failed = نظرها بارگذاری نشد
 comments-empty = هنوز کسی برای این آهنگ نظر نداده است
 comments-closed = نظرها برای این آهنگ بسته است
