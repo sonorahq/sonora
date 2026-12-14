@@ -121,6 +121,9 @@ enum Slot {
     BlurLyrics,
     ScrollPlainLyrics,
     Romanized,
+    LyricTranslator,
+    LyricTranslationTarget,
+    DeepLKey,
     PanelLyricsSize,
     FullscreenLyricsSize,
     LyricsSources,
@@ -290,6 +293,8 @@ pub struct SettingsView {
     /// Where a lyrics source dragged over the priority list would land, as a gap between the
     /// enabled sources. `None` while the drop would leave the order as it is.
     lyrics_drop_gap: Option<usize>,
+    /// The masked draft key, held only until the listener saves or removes it.
+    deepl_key: Entity<Input>,
     scrollbar: Entity<Scrollbar>,
     /// The page that opened a drill-in and where its tab was scrolled, so the way back to that
     /// page or to the drill-in's parent lands there again.
@@ -513,6 +518,16 @@ impl SettingsView {
         // half-typed address
         cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
 
+        let deepl_key = cx.new(|cx| {
+            Input::new("common-api-key", cx)
+                .name("settings-deepl-key")
+                .masked()
+                .compact()
+        });
+        cx.observe(&deepl_key, |_, _, cx| cx.notify()).detach();
+        cx.observe(&Sonora::global(cx).lyrics.clone(), |_, _, cx| cx.notify())
+            .detach();
+
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
         let previews = preview::Previews::new(cx);
@@ -543,6 +558,7 @@ impl SettingsView {
             marked: None,
             keep_search: false,
             lyrics_drop_gap: None,
+            deepl_key,
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             drilled_from: None,
             layout_revision: 0,
@@ -1283,6 +1299,15 @@ impl SettingsView {
                 t!("settings-romanized-lyrics"),
                 t!("settings-romanized-lyrics-detail"),
             ),
+            Slot::LyricTranslator => (
+                t!("settings-lyrics-translator"),
+                t!("settings-lyrics-translator-detail"),
+            ),
+            Slot::LyricTranslationTarget => (
+                t!("settings-lyrics-translation-target"),
+                t!("settings-lyrics-translation-target-detail"),
+            ),
+            Slot::DeepLKey => (t!("settings-deepl-key"), t!("settings-deepl-key-detail")),
             Slot::LyricsForLocal => (
                 t!("settings-lyrics-for-local-files"),
                 t!("settings-lyrics-for-local-files-detail"),
@@ -1456,6 +1481,9 @@ impl SettingsView {
             Slot::Lyrics => self.lyrics_row(cx),
             Slot::Karaoke => self.karaoke_lyrics_row(cx),
             Slot::Romanized => self.romanized_lyrics_row(cx),
+            Slot::LyricTranslator => self.lyric_translator_row(cx),
+            Slot::LyricTranslationTarget => self.lyric_translation_target_row(cx),
+            Slot::DeepLKey => self.deepl_key_row(cx),
             Slot::LyricsForLocal => self.lyrics_for_local_files_row(cx),
             Slot::SpotifyConnect => self.spotify_connect_row(cx),
             Slot::SpotifyConnectName => self.spotify_connect_name_row(cx),

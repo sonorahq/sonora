@@ -122,9 +122,9 @@ pub use search::{AlbumHit, ArtistHit, Hit, Kind, PlaylistHit, Search};
 pub use session::{Failure, ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
     AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
-    LYRICS_SOURCES, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, RomanizationScripts,
-    SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
-    equalizer_profile_label, remember_window, window_placement,
+    LYRICS_SOURCES, LyricTranslator, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded,
+    RomanizationScripts, SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant,
+    VisualizerScreens, equalizer_profile_label, remember_window, window_placement,
 };
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
@@ -464,6 +464,10 @@ pub fn init(
         )
     });
     let lyrics = cx.new(|cx| {
+        cx.subscribe(&network, |lyrics: &mut Lyrics, _, _: &Reconnected, cx| {
+            lyrics.resume_translation(cx);
+        })
+        .detach();
         Lyrics::new(
             playback.clone(),
             queue.clone(),

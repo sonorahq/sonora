@@ -245,7 +245,7 @@ pub(crate) fn verse(
                 .child(primary)
                 .when_some(
                     selected_romanization(&line.romanized, look.scripts),
-                    |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
+                    |this, text| this.child(lyrics_annotation(text, look.lane, theme)),
                 ),
         )
         .haze(haze, look.size * BLUR * haze)
@@ -256,6 +256,8 @@ pub(crate) fn verse(
 pub(super) fn plain_lyrics(
     text: &str,
     romanized: Option<String>,
+    translations: &[String],
+    hold: bool,
     width: Pixels,
     sung: &Sung,
     window: &mut Window,
@@ -278,36 +280,49 @@ pub(super) fn plain_lyrics(
             })
             .collect::<Vec<_>>()
     });
+    let spaced = rows.is_some() || romanized.is_some();
     div()
         .id("plain-lyrics")
         .role(Role::Paragraph)
         .aria_label(SharedString::from(text.to_owned()))
+        .when(!translations.is_empty(), |this| {
+            this.aria_description(SharedString::from(translations.join("\n")))
+        })
         .w_full()
         .flex()
         .flex_col()
-        .gap_1()
+        .when(spaced, |this| this.gap_1())
         .text_size(size)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(sung.theme.foreground)
         .when(sung.mirrored, |this| this.text_right())
-        .map(|this| match (&rows, romanized.is_some()) {
-            (None, false) => this.child(SharedString::from(text.to_owned())),
-            _ => this.children(text.lines().enumerate().map(|(index, line)| {
+        .map(|this| match spaced || hold || !translations.is_empty() {
+            false => this.child(SharedString::from(text.to_owned())),
+            true => this.children(text.lines().enumerate().map(|(index, line)| {
                 let spoken = match &rows {
                     Some(rows) => fixed_lyrics_lane(&rows[index], Voice::Lead, sung),
+                    None if line.is_empty() => div().child(" "),
                     None => div().child(SharedString::from(line.to_owned())),
                 };
                 let romanized = romanized_lines.get(index).filter(|line| !line.is_empty());
-                div()
+                let translated = translations.get(index).filter(|line| !line.is_empty());
+                // Hold the original line even before the translation arrives. Its height
+                // stays the same when a new lane appears under it or a later line.
+                let group = div()
                     .flex()
                     .flex_col()
-                    .child(spoken)
+                    .child(ui::held(("plain-source", index), spoken))
                     .when_some(romanized, |this, line| {
                         this.child(
-                            romanized_lyrics_lane((*line).to_owned(), sung.lane, &sung.theme)
+                            lyrics_annotation((*line).to_owned(), sung.lane, &sung.theme)
                                 .font_weight(FontWeight::NORMAL),
                         )
                     })
+                    .when_some(translated, |this, line| {
+                        this.when(!spaced, |this| this.pb_1())
+                            .child(lyrics_translation(line.clone(), width, sung, window))
+                    });
+                ui::held(("plain-line", index), group)
             })),
         })
 }
@@ -1071,7 +1086,7 @@ pub(super) fn secondary_lyrics_lane(
         .child(lyrics)
         .when_some(
             selected_romanization(&lane.romanized, sung.scripts),
-            |this, text| this.child(romanized_lyrics_lane(text, size, theme)),
+            |this, text| this.child(lyrics_annotation(text, size, theme)),
         )
         .into_any_element()
 }
@@ -1093,11 +1108,43 @@ pub(super) fn font_key(font: &str) -> u64 {
     hasher.finish()
 }
 
-pub(super) fn romanized_lyrics_lane(text: String, size: Pixels, theme: &ui::Theme) -> Div {
+pub(super) fn lyrics_annotation(text: String, size: Pixels, theme: &ui::Theme) -> Div {
     div()
         .text_size(size)
         .text_color(quiet(theme))
         .child(SharedString::from(text))
+}
+
+/// A translation can run in the opposite direction from the verse above it. Break those
+/// rows at the annotation's own font size and weight before handing them to gpui.
+pub(super) fn lyrics_translation(
+    text: String,
+    width: Pixels,
+    sung: &Sung,
+    window: &mut Window,
+) -> Div {
+    if has_right_to_left(&text)
+        && let Some(plan) = wrap_rows(
+            &lyrics_parts(&text, None),
+            sung.lane,
+            FontWeight::NORMAL,
+            width,
+            window,
+        )
+        && !plan.text.is_empty()
+    {
+        let annotation = Sung {
+            mirrored: right_to_left(&text),
+            rise: Pixels::ZERO,
+            off_grid: false,
+            ..*sung
+        };
+        return fixed_lyrics_lane(&plan.text, Voice::Lead, &annotation)
+            .text_size(sung.lane)
+            .font_weight(FontWeight::NORMAL)
+            .text_color(quiet(&sung.theme));
+    }
+    lyrics_annotation(text, sung.lane, &sung.theme).font_weight(FontWeight::NORMAL)
 }
 
 fn karaoke_window(line_start: Duration, words: &[LyricsWord], index: usize) -> Span {
@@ -1353,12 +1400,22 @@ pub(super) fn lyrics_wrap_rows(
     width: Pixels,
     window: &mut Window,
 ) -> Option<Wrapped> {
+    wrap_rows(parts, font_size, FontWeight::SEMIBOLD, width, window)
+}
+
+fn wrap_rows(
+    parts: &[(String, usize)],
+    font_size: Pixels,
+    weight: FontWeight,
+    width: Pixels,
+    window: &mut Window,
+) -> Option<Wrapped> {
     if width <= px(0.) {
         return None;
     }
 
     let mut style = window.text_style();
-    style.font_weight = FontWeight::SEMIBOLD;
+    style.font_weight = weight;
     // one shaped line per verse rather than one per fragment: a line of wide
     // characters is a shaping call each otherwise, and the widths that come back
     // this way also carry the kerning across a boundary
