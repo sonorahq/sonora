@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Axis, Div, ElementId, Entity, Interactivity, MouseButton, MouseMoveEvent,
-    Pixels, ScrollEvent, StyleRefinement, Window, div, px,
+    Pixels, ScrollEvent, StyleRefinement, Window, div, point, px,
 };
 
 use crate::button::Button;
@@ -292,6 +292,19 @@ impl RenderOnce for Scroller {
                     .track_scroll(&scroll)
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
+                if owns_scroll && MiddleScroll::is_active(cx) {
+                    if !event.delta.precise() {
+                        let delta = event.delta.pixel_delta(window.line_height());
+                        gliding.update(cx, |bar, _| {
+                            let scroll = bar.scroll().clone();
+                            let offset = scroll.offset();
+                            scroll.set_offset(point(offset.x, offset.y - delta.y));
+                            bar.stirred();
+                        });
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 mark_scrolling(cx);
                 match event.delta.precise() {
                     true => gliding.update(cx, |bar, _| bar.stirred()),
@@ -365,11 +378,11 @@ pub trait MiddleScrolling: Sized {
 impl MiddleScrolling for Div {
     fn middle_scroll(self, bar: &Entity<Scrollbar>) -> Self {
         self.capture_any_mouse_down(|event, window, cx| {
-            if event.button == MouseButton::Middle {
-                window.prevent_default();
-            } else if MiddleScroll::cancel(cx) {
+            if MiddleScroll::cancel(cx) {
                 window.refresh();
                 cx.stop_propagation();
+            } else if event.button == MouseButton::Middle {
+                window.prevent_default();
             }
         })
         .on_mouse_down(MouseButton::Middle, {

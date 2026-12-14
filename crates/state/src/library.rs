@@ -509,13 +509,14 @@ struct PendingOrder {
     wanted: Vec<TrackId>,
 }
 
-/// What the edit dialog does to a playlist's cover.
+/// What an edit dialog does to a track's or a playlist's cover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoverEdit {
+    /// Leaves the cover as it is.
     Keep,
     /// Makes the picture at this path the cover.
     Replace(PathBuf),
-    /// Puts the provider's own cover back.
+    /// Removes the cover from the track's tags. For playlists, puts the provider's own cover back.
     Remove,
 }
 

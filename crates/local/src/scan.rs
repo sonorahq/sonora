@@ -1258,7 +1258,7 @@ mod tests {
         let mut edited = super::super::tags::read(&track).unwrap();
         edited.title = "New".to_owned();
         super::super::tags::rewrite(&track, true, |path| {
-            super::super::tags::write(path, &edited)
+            super::super::tags::write(path, &edited, &music::features::CoverChange::Keep)
         })
         .unwrap();
         index.forget(std::slice::from_ref(&track));

@@ -7,7 +7,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use music::cover::{self, CoverLimits};
-use music::features::{FileDeletion, PlaylistCovers, PlaylistFiles, PlaylistOrder, TagEditing};
+use music::features::{
+    CoverChange, FileDeletion, PlaylistCovers, PlaylistFiles, PlaylistOrder, TagEditing,
+};
 use music::order;
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverOrigin, Genre,
@@ -133,6 +135,7 @@ pub struct LocalClient {
     lookup: Lookup,
     store: Store,
     index: Index,
+    cache_dir: PathBuf,
     pending_tracks: PendingSaves,
     pending_albums: PendingSaves,
     pending_artists: PendingSaves,
@@ -187,12 +190,13 @@ impl Lookup {
 }
 
 impl LocalClient {
-    pub fn new(scanned: Scanned, database: Database, index: Index) -> Self {
+    pub fn new(scanned: Scanned, database: Database, index: Index, cache_dir: PathBuf) -> Self {
         Self {
             lookup: Lookup::new(&scanned),
             scanned,
             store: Store::new(database),
             index,
+            cache_dir,
             pending_tracks: PendingSaves::default(),
             pending_albums: PendingSaves::default(),
             pending_artists: PendingSaves::default(),
@@ -1118,6 +1122,7 @@ impl TagEditing for LocalClient {
         &self,
         track_id: &str,
         updated: TrackTags,
+        cover: CoverChange,
         keep_dates: bool,
     ) -> Result<()> {
         let track_id = self.current_id(track_id);
@@ -1126,7 +1131,7 @@ impl TagEditing for LocalClient {
         let date_changed = tags::read(path)?.date != updated.date;
         let album_tracks = date_changed.then(|| self.album_track_paths(&track_id));
 
-        tags::rewrite(path, keep_dates, |path| tags::write(path, &updated))?;
+        tags::rewrite(path, keep_dates, |path| tags::write(path, &updated, &cover))?;
         let mut written = vec![path.to_path_buf()];
         if let Some(album_tracks) = album_tracks {
             for sibling in album_tracks.into_iter().filter(|sibling| sibling != path) {
@@ -1141,6 +1146,20 @@ impl TagEditing for LocalClient {
         // makes it read them again.
         self.index.forget(&written);
         Ok(())
+    }
+
+    async fn track_cover(&self, track_id: &str) -> Result<Option<String>> {
+        let track_id = self.current_id(track_id);
+        let Some(path) = wire::path_from_track_id(&track_id).map(Path::to_path_buf) else {
+            return Ok(None);
+        };
+        let cache_dir = self.cache_dir.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            wire::track_from_file(&path, None, None, &cache_dir)
+                .and_then(|tagged| tagged.track.cover)
+                .map(|cover| cover.to_string())
+        })
+        .await?)
     }
 }
 
@@ -1356,7 +1375,7 @@ mod tests {
             report: ScanReport::default(),
         };
 
-        let client = LocalClient::new(scanned, db.clone(), index);
+        let client = LocalClient::new(scanned, db.clone(), index, dir.to_path_buf());
 
         // Star track 0 and 1
         client.set_track_saved("local:0", true).await.unwrap();
@@ -1408,6 +1427,7 @@ mod tests {
             },
             db,
             index,
+            root.path().to_path_buf(),
         );
         let add = async |id: &str, ids: &[&str]| {
             let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
@@ -1465,7 +1485,7 @@ mod tests {
             artists: vec![],
             report: Default::default(),
         };
-        let client = LocalClient::new(scanned, db.clone(), index);
+        let client = LocalClient::new(scanned, db.clone(), index, dir.to_path_buf());
         let id = client.create_playlist("Mix").await.unwrap();
         // local:gone names a file the library no longer holds, so the listing leaves it out
         let stored: Vec<String> = ["local:0", "local:gone", "local:1", "local:2", "local:3"]
@@ -1543,7 +1563,7 @@ mod tests {
             artists: vec![],
             report: Default::default(),
         };
-        let reopened = LocalClient::new(scanned, db, index);
+        let reopened = LocalClient::new(scanned, db, index, dir.to_path_buf());
         assert_eq!(
             listed(&reopened).await,
             ["local:3", "local:1", "local:2", "local:0"]
@@ -1592,7 +1612,7 @@ mod tests {
             }],
             report: Default::default(),
         };
-        let client = LocalClient::new(scanned, db, index);
+        let client = LocalClient::new(scanned, db, index, dir.to_path_buf());
         let names = |albums: &[Album]| -> Vec<String> {
             albums.iter().map(|album| album.name.clone()).collect()
         };

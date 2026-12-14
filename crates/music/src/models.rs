@@ -1174,6 +1174,21 @@ impl Lyrics {
             .map(|line| line.end.unwrap_or(line.start))
             .max()
     }
+
+    /// The whole sheet as text, backing vocals included.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Plain { text, .. } => text.clone(),
+            Self::Synced { lines } => lines
+                .iter()
+                .flat_map(|line| {
+                    std::iter::once(line.text.as_str())
+                        .chain(line.secondary.iter().map(|lane| lane.text.as_str()))
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

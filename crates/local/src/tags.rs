@@ -10,11 +10,13 @@ use lofty::config::{ParseOptions, ParsingMode, WriteOptions};
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::{Frame, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
 use lofty::mpeg::MpegFile;
+use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::{Accessor, ItemKey};
 use lofty::probe::Probe;
 use lofty::tag::items::Timestamp;
-use lofty::tag::{ItemValue, Tag, TagItem};
+use lofty::tag::{ItemValue, Tag, TagItem, TagType};
 use lyrics::{lrc, ttml};
+use music::features::CoverChange;
 use music::{Encoding, Lyrics, LyricsLine, LyricsWord, TrackTags, Voice};
 
 use super::wire;
@@ -259,9 +261,10 @@ fn millis(value: u32) -> Duration {
     Duration::from_millis(u64::from(value))
 }
 
-/// Writes the editor's tags. The date is written only when it differs from the one the editor was
-/// shown, so a more precise date in a secondary tag survives an edit of another field.
-pub fn write(path: &Path, tags: &TrackTags) -> Result<()> {
+/// Writes the editor's tags and cover changes. The date is written only when it differs from
+/// the one the editor was shown, so a more precise date in a secondary tag survives an edit
+/// of another field.
+pub fn write(path: &Path, tags: &TrackTags, cover: &CoverChange) -> Result<()> {
     let date_changed = read(path)?.date != tags.date;
     update(path, |tag| {
         set(tag, ItemKey::TrackTitle, &tags.title);
@@ -281,6 +284,12 @@ pub fn write(path: &Path, tags: &TrackTags) -> Result<()> {
         counted(tag, ItemKey::DiscTotal, &tags.disc_total);
         if date_changed {
             set_date(tag, &tags.date);
+        }
+
+        match cover {
+            CoverChange::Keep => {}
+            CoverChange::Replace(image) => set_cover(tag, Some(image)),
+            CoverChange::Remove => set_cover(tag, None),
         }
     })
 }
@@ -464,6 +473,29 @@ fn set_date(tag: &mut Tag, value: &str) {
     match wanted {
         Some(date) => tag.set_date(date),
         None => tag.remove_date(),
+    }
+}
+
+fn set_cover(tag: &mut Tag, image: Option<&[u8]>) {
+    tag.remove_picture_type(if tag.tag_type() != TagType::Mp4Ilst {
+        PictureType::CoverFront
+    } else {
+        PictureType::Other
+    });
+    if let Some(data) = image {
+        let mut picture =
+            Picture::from_reader(&mut std::io::Cursor::new(data)).unwrap_or_else(|_| {
+                let mut picture = Picture::unchecked(data.to_vec());
+                // The picker only lets through pictures Sonora reads, and WebP is the one
+                // lofty doesn't know. MP4 has no data type for WebP, so it is kept untyped
+                // rather than refused.
+                if tag.tag_type() != TagType::Mp4Ilst {
+                    picture = picture.mime_type(MimeType::from_str("image/webp"));
+                }
+                picture.build()
+            });
+        picture.set_pic_type(PictureType::CoverFront);
+        tag.push_picture(picture);
     }
 }
 
@@ -686,7 +718,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         let tag = stored(&path);
         assert_eq!(tag.title().as_deref(), Some("Renamed"));
@@ -705,7 +737,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         assert_eq!(
             stored(&path).get_string(ItemKey::RecordingDate),
@@ -722,7 +754,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.date = "2010".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         assert_eq!(
             stored(&path).get_string(ItemKey::RecordingDate),
@@ -742,7 +774,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "A much longer title than the one the file had".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         let mut seen = Vec::new();
         playing.read_to_end(&mut seen).unwrap();
@@ -765,7 +797,7 @@ pub(super) mod tests {
 
         let mut tags = read(&path).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&path, &tags).unwrap();
+        write(&path, &tags, &CoverChange::Keep).unwrap();
 
         assert_eq!(std::fs::read(&other).unwrap(), b"not ours");
         assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));
@@ -782,7 +814,7 @@ pub(super) mod tests {
 
         let mut tags = read(&link).unwrap();
         tags.title = "Renamed".to_owned();
-        write(&link, &tags).unwrap();
+        write(&link, &tags, &CoverChange::Keep).unwrap();
 
         assert!(link.symlink_metadata().unwrap().is_symlink());
         assert_eq!(stored(&path).title().as_deref(), Some("Renamed"));
