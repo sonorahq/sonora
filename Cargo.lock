@@ -8830,6 +8830,7 @@ dependencies = [
  "state",
  "ui",
  "unicode-bidi",
+ "unicode-segmentation",
 ]
 
 [[package]]
