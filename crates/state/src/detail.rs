@@ -529,30 +529,48 @@ impl Detail {
     /// provider refuses it. A page with a row that has no id cannot name what it shows, so it
     /// moves nothing.
     pub fn move_track(&mut self, from: usize, to: usize, cx: &mut Context<Self>) -> bool {
-        let len = self.tracks.len();
-        if self.reorder(cx) != Reorder::On || from >= len || to >= len || from == to {
+        if to >= self.tracks.len() {
             return false;
         }
-        let Some(playlist_id) = self.id.clone() else {
-            return false;
+        let gap = match to > from {
+            true => to + 1,
+            false => to,
         };
-        let Some(seen) = self
+        self.move_tracks(&[from], gap, cx).is_some()
+    }
+
+    /// Moves the playlist's rows `rows` together into `gap`, the place before row `gap` counted
+    /// before the move, and answers where the first of them landed. The rows keep their order
+    /// among themselves, and the library writes the new order as one change, as a single move
+    /// does.
+    pub fn move_tracks(
+        &mut self,
+        rows: &[usize],
+        gap: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        if self.reorder(cx) != Reorder::On {
+            return None;
+        }
+        if rows.iter().any(|&row| row >= self.tracks.len()) {
+            return None;
+        }
+        let playlist_id = self.id.clone()?;
+        let seen = self
             .tracks
             .iter()
             .map(|track| track.id.clone())
-            .collect::<Option<Vec<TrackId>>>()
-        else {
-            return false;
-        };
+            .collect::<Option<Vec<TrackId>>>()?;
         let mut wanted = seen.clone();
-        music::order::move_item(&mut wanted, from, to);
+        let at = music::order::move_items(&mut wanted, rows, gap)?;
         self.library.update(cx, |library, cx| {
             library.reorder_playlist(playlist_id, seen, wanted, cx);
         });
-        music::order::move_item(&mut self.tracks, from, to);
+        let landed = music::order::move_items(&mut self.tracks, rows, gap);
+        debug_assert_eq!(landed, Some(at));
         self.keep_page(cx);
         cx.notify();
-        true
+        Some(at)
     }
 
     pub fn remove_from_playlist(&mut self, track_id: TrackId, cx: &mut Context<Self>) {

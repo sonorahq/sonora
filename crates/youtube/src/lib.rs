@@ -32,7 +32,7 @@ use async_trait::async_trait;
 use music::features::{
     AiMarks, ArtistBios, Chapters, CollectionRadio, Comments, Downloads, Keeps, PlaylistArrival,
     PlaylistCovers, PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
-    ShowPages, SkipSegments, SongArrival,
+    ShowPages, SkipSegments, SongArrival, SongPages,
 };
 use music::{
     AccountChoices, AccountKind, Arrival, Features, InputSource, MusicProvider, PlaybackFactory,
@@ -352,6 +352,7 @@ fn features(client: &Arc<YouTubeClient>) -> Features {
         .with::<dyn Comments>(client.clone())
         .with::<dyn ShowPages>(client.clone())
         .with::<dyn Chapters>(client.clone())
+        .with::<dyn SongPages>(client.clone())
         .fact(Keeps)
         .fact(Downloads)
         .fact(Qualities(playback::QUALITIES))

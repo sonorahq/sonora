@@ -201,7 +201,7 @@ fn rich(biography: &str) -> (SharedString, Vec<Range<usize>>) {
         plain.push_str(&rest[..at]);
         let after = &rest[at..];
         let Some(end) = after.find('>') else {
-            plain.push_str(after);
+            rest = after;
             break;
         };
         match &after[..=end] {

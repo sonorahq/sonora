@@ -120,6 +120,8 @@ impl Chapters {
         self.chapters.clear();
         self.description = None;
         self.lookup = None;
+        self.failures = None;
+        self.retry = None;
     }
 
     /// Asks again for the chapters of `id` after a while, a few times at most, as a failure
@@ -137,9 +139,7 @@ impl Chapters {
             cx.background_executor().timer(RETRY_AFTER).await;
             this.update(cx, |this, cx| {
                 if this.track.as_deref() == Some(id.as_str()) {
-                    // forgetting the track makes the next look at playback start a lookup
-                    this.track = None;
-                    this.follow(cx);
+                    this.lookup_current(true, cx);
                 }
             })
             .ok();
@@ -149,6 +149,11 @@ impl Chapters {
     /// Starts a lookup when the playing track changes to one whose provider marks chapters, or to
     /// an episode whose provider describes it. Either lookup stands without the other.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        self.lookup_current(false, cx);
+    }
+
+    /// Retry only the failed chapter read while the same episode stays selected.
+    fn lookup_current(&mut self, retry: bool, cx: &mut Context<Self>) {
         let shown = self.playback.read(cx).shown_track(cx);
         let wanted = shown.as_ref().and_then(|track| {
             let id = track.id.as_ref()?;
@@ -163,15 +168,17 @@ impl Chapters {
             Some((track.provider_id()?.to_owned(), (source, pages)))
         });
         let id = wanted.as_ref().map(|(id, _)| id.clone());
-        if id == self.track {
+        if id != self.track {
+            self.clear();
+            self.track = id;
+            cx.notify();
+        } else if !retry {
             return;
         }
-        self.clear();
-        self.track = id;
-        cx.notify();
         let Some((id, (source, pages))) = wanted else {
             return;
         };
+        let pages = pages.filter(|_| self.description.is_none());
         let io = Io::global(cx);
         self.lookup = Some(cx.spawn(async move |this, cx| {
             let requested = id.clone();
@@ -202,7 +209,9 @@ impl Chapters {
                 }
                 match found {
                     Ok((chapters, description)) => {
-                        this.description = description;
+                        if description.is_some() {
+                            this.description = description;
+                        }
                         match chapters {
                             Ok(chapters) => {
                                 this.chapters = chapters;

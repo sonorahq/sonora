@@ -413,10 +413,12 @@ impl Render for RadioView {
         let page = Page::new("radio-page", &self.scrollbar)
             .pt(inset)
             .pb(inset)
+            // The list meets the hero the way every other track table does, and only cards keep
+            // a gap below it
             .child(
                 Stage::new(self.header(cx), &self.scrollbar)
                     .accent()
-                    .pb(inset),
+                    .when(mode == Mode::Grid, |stage| stage.pb(inset)),
             )
             .map(|page| match mode {
                 Mode::Grid => page.child(self.cards(&shown, &dial, moving, window, cx)),

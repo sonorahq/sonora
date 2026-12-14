@@ -213,6 +213,18 @@ pub async fn charts(client: &AppleClient) -> Result<Vec<PodcastChart>> {
         .collect())
 }
 
+/// Reads the numeric show and optional episode from an Apple Podcasts link.
+pub(super) fn linked(show: &str, episode: Option<String>) -> Option<music::link::Linked> {
+    use music::link::Linked;
+    let valid = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+    let show = show.strip_prefix("id").filter(|id| valid(id))?;
+    match episode {
+        Some(id) if valid(&id) => Some(Linked::Track(format!("{EPISODE}{id}"))),
+        Some(_) => None,
+        None => Some(Linked::Album(format!("{SHOW}{show}"))),
+    }
+}
+
 /// The share link of the show `id`. An episode's link names its show as well, which its id
 /// alone does not, so an episode has none.
 pub fn share_url(storefront: &str, id: &str) -> Option<String> {

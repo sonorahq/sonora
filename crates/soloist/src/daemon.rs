@@ -43,16 +43,17 @@ static REAPING: Mutex<()> = Mutex::const_new(());
 /// Starts Soloist with a stored key and pipes its logs for redaction. Callers hold
 /// [`RUNNING`] while launching, and any stale process is reaped off the runtime thread.
 pub(super) async fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<Daemon> {
-    let path = binary::path();
+    let path = binary::daemon_path();
     let reaping = REAPING.lock().await;
     let (stale, program) = (data.to_owned(), path.clone());
     let reaped = tokio::task::spawn_blocking(move || {
+        let _held = reaping;
         reap(&stale, &program);
-        drop(reaping);
+        binary::prepare_daemon()
     });
-    if let Err(error) = reaped.await {
-        log::warn!("soloist: cannot look for a program an earlier run left behind: {error}");
-    }
+    reaped
+        .await
+        .context("cannot prepare the soloist daemon")??;
     let mut command = Command::from(binary::command(&path));
     command.arg("--device-name").arg(DEVICE);
     if let Err(error) = entrust(&path, key, data).await {
@@ -100,11 +101,12 @@ pub(super) async fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<D
 /// `--audio-device`, which only builds from 1.4 on take. With no device chosen, one that is gone
 /// or one Soloist cannot share, it plays on the system's default.
 async fn route(command: &mut Command, program: &Path) {
-    let routed = tokio::task::spawn_blocking(|| {
+    let executable = program.to_owned();
+    let routed = tokio::task::spawn_blocking(move || {
         let route = music::output::chosen_route()?;
         let build = match route {
             Route::Sink(_) => None,
-            Route::Device(_) => binary::installed(),
+            Route::Device(_) => binary::probe(&executable).ok(),
         };
         Some((route, build))
     });
@@ -159,14 +161,22 @@ fn reap(data: &Path, program: &Path) {
     let pid = std::fs::read_to_string(data.join(PID))
         .ok()
         .and_then(|pid| pid.trim().parse::<u32>().ok());
-    if let Some(pid) = pid
-        && ended(pid, program, data)
-    {
-        log::info!("soloist: ended a program an earlier run left behind (pid {pid})");
-        // Wait for the signalled process to release the data folder.
-        let deadline = Instant::now() + RELEASE;
-        while alive(pid, program) && Instant::now() < deadline {
-            std::thread::sleep(RELEASE_POLL);
+    if let Some(pid) = pid {
+        let legacy = binary::path();
+        let stopped = if ended(pid, program, data) {
+            Some(program)
+        } else if cfg!(windows) && ended(pid, &legacy, data) {
+            Some(legacy.as_path())
+        } else {
+            None
+        };
+        if let Some(program) = stopped {
+            log::info!("soloist: ended a program an earlier run left behind (pid {pid})");
+            // Wait for the signalled process to release the data folder.
+            let deadline = Instant::now() + RELEASE;
+            while alive(pid, program) && Instant::now() < deadline {
+                std::thread::sleep(RELEASE_POLL);
+            }
         }
     }
     std::fs::remove_file(data.join(PID)).ok();

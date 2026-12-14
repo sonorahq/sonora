@@ -68,7 +68,7 @@ use crate::on_air::OnAir;
 use crate::queue::{Queue, QueuePlacement};
 use serde::{Deserialize, Serialize};
 
-use crate::devices::{collection_of, lined_up};
+use crate::devices::{collection_of, lined_up, recent_queue};
 use crate::{
     AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, QueueKind, QueuePosition,
     Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
@@ -1394,6 +1394,9 @@ impl Playback {
     /// Loading from here until the engine reports audio; a refusal or an unplayable track fails
     /// without reaching the engine.
     fn load_from(&mut self, track: &Track, at: Duration, start: Start, cx: &mut Context<Self>) {
+        if at.is_zero() || self.placed.as_deref() != self.queue.read(cx).current_uid() {
+            self.placed = None;
+        }
         let Some(id) = track.id.clone() else {
             return self.failed(format!("{} has no track id", track.name), cx);
         };
@@ -1483,8 +1486,19 @@ impl Playback {
         self.begin(tracks, index, origin, cx);
     }
 
+    /// Plays `track` on its own from `at`, as a page plays a song from one of its moments. A
+    /// seek after `start` would be lost while the track loads. Another device that has
+    /// playback starts the song from its beginning.
+    pub fn start_from(&mut self, track: Track, at: Duration, cx: &mut Context<Self>) {
+        if !track.playable {
+            return;
+        }
+        self.fetch = None;
+        self.begin_at(vec![track], 0, None, at, cx);
+    }
+
     /// Replaces the queue with `tracks` and plays the one at `index` here from `at`, as another
-    /// device handed it over. A seek after `start` would be lost while the track loads.
+    /// device handed it over.
     pub(crate) fn start_at(
         &mut self,
         tracks: Vec<Track>,
@@ -2274,6 +2288,18 @@ impl Playback {
         origin: Option<Origin>,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.begin_at(tracks, index, origin, Duration::ZERO, cx)
+    }
+
+    /// `begin`, with the track at `index` playing from `at` where the local queue takes it.
+    fn begin_at(
+        &mut self,
+        tracks: Vec<Track>,
+        index: usize,
+        origin: Option<Origin>,
+        at: Duration,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.starts += 1;
         if self.hand_over(&tracks, index, origin.as_ref(), cx) {
             return false;
@@ -2307,7 +2333,7 @@ impl Playback {
             return false;
         };
         self.leave_station();
-        self.play(&track, cx);
+        self.load_from(&track, at, Start::Pick, cx);
         true
     }
 
@@ -2694,8 +2720,11 @@ impl Playback {
         let queue = self.queue.read(cx);
         // the line ends at a song the provider cannot play, such as a local file, which another
         // engine plays in between
-        let upcoming = queue.connect_upcoming().take(lined_up(queue)).collect();
-        engine.lineup(upcoming);
+        engine.lineup(connect::QueueWindow {
+            previous: recent_queue(queue),
+            current_uid: queue.current_uid().map(str::to_owned),
+            upcoming: queue.connect_upcoming().take(lined_up(queue)).collect(),
+        });
     }
 
     /// Takes back the track lined up behind the current one, for a change that alters what

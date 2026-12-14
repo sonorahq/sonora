@@ -854,6 +854,7 @@ fn track_tiles(
     // tracks are headed and are only disabled until it lands, the way the track rows do.
     let named: Vec<&TrackId> = tracks
         .iter()
+        .filter(|track| !track.is_episode())
         .filter_map(|track| track.id.as_ref())
         .collect();
     let every = |test: fn(&Library, &TrackId) -> bool| {

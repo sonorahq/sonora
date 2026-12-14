@@ -71,7 +71,7 @@ impl RenderOnce for EpisodeList {
         });
         let popup = menu.read(cx).clone().and_then(|(at, ids)| {
             let source = table.read(cx).delegate().source();
-            let rows: Vec<usize> = (0..count)
+            let rows: Vec<usize> = (0..source.rows(cx))
                 .filter(|row| {
                     source
                         .peek(*row, cx)

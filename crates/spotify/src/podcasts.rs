@@ -332,7 +332,7 @@ pub(super) async fn resume_points(
     // comes back is the one guard against a listing that never ends
     let mut seen = std::collections::HashSet::new();
     loop {
-        let page = api
+        let page = match api
             .resume_points(&ListCurrentStatesRequest {
                 user_id: api.username().to_owned(),
                 page_size: 100,
@@ -340,7 +340,15 @@ pub(super) async fn resume_points(
                 filter: String::new(),
             })
             .await
-            .context("cannot read the resume points")?;
+            .context("cannot read the resume points")
+        {
+            Ok(page) => page,
+            Err(error) if !seen.is_empty() => {
+                log::warn!("spotify: partial resume points: {error:#}");
+                break;
+            }
+            Err(error) => return Err(error),
+        };
         for state in page.current_states {
             let progress = state
                 .resume_point_revisions
