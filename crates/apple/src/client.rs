@@ -21,12 +21,12 @@ use async_trait::async_trait;
 use engine::Loudness;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use music::features::{
-    EditableLibrary, EditorsPicks, FolderEdits, NewReleases, Pins, PlaylistFolders, PlaylistOrder,
-    PlaylistVisibility, Radio, ShelfPages,
+    EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins, PlaylistFolders,
+    PlaylistOrder, PlaylistVisibility, Radio, ShelfPages,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Filed, Found,
-    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi,
+    Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, Isrc, ItemId, MediaKind, MusicApi,
     OutlineEntry, Page, Pages, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
     PlaylistFolder, SavedArtist, SearchPart, SectionLink, Track, UserProfile, escape,
 };
@@ -112,6 +112,15 @@ const SONGS_QUERY: &[(&str, &str)] = &[
 ];
 const CATALOG_QUERY: &[(&str, &str)] = &[("include", "catalog")];
 const ALBUMS_QUERY: &[(&str, &str)] = &[("include", "catalog,artists"), ALBUM_ARTISTS];
+
+/// One library album read on its own with its tracks, which lead to its catalog album when the
+/// listing gave only its name. Apple includes `tracks` only on a single album fetch.
+const HOLLOW_QUERY: &[(&str, &str)] = &[
+    ("include", "catalog,artists,tracks"),
+    ("include[library-songs]", "catalog"),
+    ("include[songs]", "albums"),
+    ALBUM_ARTISTS,
+];
 
 /// How long opening a connection may take, shared out across every address the host resolves
 /// to. Without it an unreachable Apple edge holds a request for the OS connect timeout, 21 s
@@ -885,6 +894,15 @@ impl AppleClient {
                 }
             }
         }
+        if path == ALBUMS {
+            for body in self.fill_hollow(&bodies).await {
+                if let Some((sink, read)) = sink {
+                    let items = wire::outline(&body).read(read);
+                    sink.send(Ok(Page { total, items })).await.ok();
+                }
+                bodies.pages.push(body);
+            }
+        }
         log::debug!(
             "apple: walked {path}: {} rows over {} page(s) in {} ms",
             bodies.rows,
@@ -901,21 +919,50 @@ impl AppleClient {
             .map(String::into_boxed_str)
     }
 
+    /// Every hollow album of a library album listing read again on its own, one album per
+    /// extra page body.
+    ///
+    /// Apple lists some library albums with only a name and no songs although the album holds
+    /// all of them, so the listing alone cannot tell them from an album emptied of every song.
+    /// The single read says which it is and links the album to its catalog release through its
+    /// tracks. The hollow rows themselves read as nothing, so each album shows once. An album
+    /// that fails to read is logged and left out.
+    async fn fill_hollow(&self, bodies: &Bodies) -> Vec<Box<str>> {
+        let hollow: Vec<String> = bodies.read(&|row: &Resource<'_>| {
+            wire::hollow_album(row)
+                .then(|| row.id.as_str().map(str::to_owned))
+                .flatten()
+        });
+        stream::iter(hollow)
+            .map(|id| async move {
+                let path = format!("{ALBUMS}/{}", escape::component(&id));
+                match self.body(&path, HOLLOW_QUERY).await {
+                    Ok(body) => Some(body),
+                    Err(error) => {
+                        log::warn!("apple: cannot read hollow library album {id}: {error:#}");
+                        None
+                    }
+                }
+            })
+            .buffered(FAN)
+            .filter_map(std::future::ready)
+            .collect()
+            .await
+    }
+
     /// Keeps the library resources of one kind the listener has favorited, out of `items`
     /// paired with their library ids.
     ///
-    /// Ask for favorite status over the listing's ids, `batch` at a time. Apple can report
-    /// `inFavorites` for artists and reports a personal rating of 1 on older responses. At
-    /// most [`FAN`] batches are in flight at once. The answers are kept like a listing, so
+    /// Ask for favorite status over the listing's ids, `batch` at a time. Apple reports
+    /// `inFavorites`, and a personal rating of 1 on older responses. Some favorite albums carry
+    /// the flag without the rating, so asking for the rating alone misses them. At most
+    /// [`FAN`] batches are in flight at once. The answers are kept like a listing, so
     /// loads that overlap or follow within [`LISTING_TTL`] ask about the same ids once between
     /// them, and the next write drops them.
     async fn rated<T>(&self, kind: &str, batch: usize, items: Vec<(String, T)>) -> Result<Vec<T>> {
         let key = format!("ids[library-{kind}]");
         let field = format!("fields[library-{kind}]");
-        let fields = match kind {
-            "artists" => "inFavorites,personalRating",
-            _ => "personalRating",
-        };
+        let fields = "inFavorites,personalRating";
         let batches: Vec<String> = items
             .chunks(batch)
             .map(|batch| {
@@ -2661,6 +2708,29 @@ impl NewReleases for AppleClient {
 impl EditorsPicks for AppleClient {
     async fn editors_picks(&self) -> Result<GenreDetail> {
         self.editors_page().await
+    }
+}
+
+/// Looks the code up in the account's own storefront, so every song found can play there.
+#[async_trait]
+impl IsrcLookup for AppleClient {
+    async fn by_isrc(&self, isrc: &Isrc) -> Result<Vec<Track>> {
+        let body = self
+            .get(
+                &self.catalog("/songs"),
+                &[
+                    ("filter[isrc]", isrc.as_str()),
+                    ("include", "artists,albums"),
+                ],
+            )
+            .await
+            .context("cannot look an isrc up on apple music")?;
+        let answered: wire::Answer = wire::answer(&body);
+        Ok(answered
+            .data
+            .iter()
+            .filter_map(|row| wire::song(row, &self.root_genre))
+            .collect())
     }
 }
 

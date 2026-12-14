@@ -18,13 +18,14 @@ pub(crate) fn lapsed(took: Duration) -> String {
 }
 
 /// A count as lists of comments, likes and plays put it: in full under a thousand, else
-/// shortened, as in 2.7K.
+/// shortened, as in 2.7K, with the fraction written the way the active language writes it.
 pub(crate) fn short(count: u64) -> SharedString {
+    let separator = i18n::language().decimal_separator();
     let tenths = |unit: u64| {
         let scaled = count * 10 / unit;
         match scaled.is_multiple_of(10) || scaled >= 100 {
             true => (scaled / 10).to_string(),
-            false => format!("{}.{}", scaled / 10, scaled % 10),
+            false => format!("{}{separator}{}", scaled / 10, scaled % 10),
         }
     };
     match count {

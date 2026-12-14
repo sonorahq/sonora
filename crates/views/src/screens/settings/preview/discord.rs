@@ -1,8 +1,9 @@
 //! A replica of the activity card Discord shows in a profile for the status Sonora sets, in
 //! Discord's own dark theme, sizes and type. It follows every setting on the page and draws the
-//! status the way `state::discord` would send it for a track from listening history. It is also
-//! where those settings change: the status name opens a menu of names, the badge opens a menu of
-//! pictures and shows a pencil while hovered, and the buttons turn on and off where they stand.
+//! status the way `state::discord` would send it for the track playing, or the last one played
+//! while nothing is loaded. It is also where those settings change: the status name opens a menu
+//! of names, the badge opens a menu of pictures and shows a pencil while hovered, and the buttons
+//! turn on and off where they stand.
 //! A badge or button that is off is drawn as a dashed outline with a plus, and a button that is
 //! on carries a cross while it can be changed. Screen readers hear it as a named group of its
 //! text lines, the pickers of the name and the badge and, while the card can be changed, a toggle
@@ -154,11 +155,11 @@ impl DiscordPreview {
     }
 }
 
-/// The Discord page's card, the one Discord shows for the status Sonora sets. It shows a
-/// track picked from listening history, playing while Sonora plays or has nothing loaded and
-/// paused while Sonora is paused. While the status is on its name, badge and buttons change
-/// where they stand, and a line under the card says so. While it is off the card dims and
-/// shows only what the status would.
+/// The Discord page's card, the one Discord shows for the status Sonora sets. It shows the
+/// track playing at its own position, paused while Sonora is paused, or the last one played
+/// counting on from part way through while nothing is loaded. While the status is on its name,
+/// badge and buttons change where they stand, and a line under the card says so. While it is
+/// off the card dims and shows only what the status would.
 pub(in crate::screens::settings) fn preview(
     state: &DiscordPreview,
     view: &SettingsView,
@@ -166,7 +167,7 @@ pub(in crate::screens::settings) fn preview(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let theme = *cx.theme();
-    let sample = view.previews.picked(cx);
+    let sample = view.previews.sample(cx);
     let choice = view.settings.read(cx).discord_badge();
     let hidden = view.settings.read(cx).discord_without_details();
     let show_album = view.settings.read(cx).discord_show_album();
@@ -192,6 +193,7 @@ pub(in crate::screens::settings) fn preview(
     let settings = view.settings.read(cx);
     let playback = view.playback.read(cx);
     let paused = playback.track().is_some() && !playback.wants_playing();
+    let position = playback.track().map(|_| playback.live_position());
     let on = settings.discord_presence();
     let name = settings.discord_name();
     let sonora_button = settings.discord_sonora_button();
@@ -233,21 +235,26 @@ pub(in crate::screens::settings) fn preview(
         DiscordName::ArtistTitle => format!("{} - {}", sample.artist, sample.title).into(),
     };
     let elapsed = state.since.get().elapsed();
+    let total = sample.duration.max(Duration::from_secs(1));
+    // the track playing shows where it is, and the last one played counts on from part way in
+    let at = position
+        .map(|position| position.min(total))
+        .unwrap_or_else(|| {
+            let start = total.mul_f32(START_SHARE);
+            Duration::from_secs((start + elapsed).as_secs() % total.as_secs().max(1))
+        });
     let timing = match (paused, hidden) {
         (true, _) => Timing::Still,
         (false, true) => Timing::Elapsed(elapsed),
-        (false, false) => {
-            let total = sample.duration.max(Duration::from_secs(1));
-            let start = total.mul_f32(START_SHARE);
-            let at = (start + elapsed).as_secs() % total.as_secs().max(1);
-            Timing::Bar {
-                elapsed: Duration::from_secs(at),
-                total,
-            }
-        }
+        (false, false) => Timing::Bar { elapsed: at, total },
+    };
+    // the second-hand keeps step with the clock the card shows
+    let counted = match (hidden, position) {
+        (false, Some(position)) => position,
+        _ => elapsed,
     };
     if on && !matches!(timing, Timing::Still) {
-        let next = Duration::from_secs(1) - Duration::from_nanos(u64::from(elapsed.subsec_nanos()));
+        let next = Duration::from_secs(1) - Duration::from_nanos(u64::from(counted.subsec_nanos()));
         state.tick.after(next, window, cx);
     }
     let art = match hidden || local && !local_art {
@@ -289,7 +296,7 @@ pub(in crate::screens::settings) fn preview(
         }),
     };
     // the provider's button never goes out with hidden details or a local file, so the card
-    // leaves it out for them, except that a local track picked for the card still offers it
+    // leaves it out for them, except that a local track shown on the card still offers it
     // while the card can be changed, as the card is the one place it is turned on and off
     let mut buttons = Vec::new();
     if !hidden

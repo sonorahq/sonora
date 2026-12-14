@@ -83,7 +83,7 @@ impl RenderOnce for Stage {
             return stage.child(self.hero);
         };
         let span = Chrome::content(window, cx);
-        let rise = snapped(Banner::rise(span, inset, metrics.cover, true), window);
+        let rise = snapped(Banner::rise(metrics.cover), window);
         let (height, hero) = (inset + rise + metrics.cover, inset + rise);
         let sides = Chrome::sides(Pixels::ZERO, window, cx);
         let scrolled = self.bar.read(cx).offset();

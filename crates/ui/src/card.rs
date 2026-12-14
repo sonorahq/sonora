@@ -20,6 +20,7 @@ use crate::motion::{
 use crate::skeleton::Skeleton;
 use crate::table::STACKED_LEADING;
 use crate::theme::ActiveTheme as _;
+use crate::time::tabular;
 use crate::tooltip::{ClippedText, Perch, Tipped as _};
 use crate::{Badge, Sparkle};
 
@@ -33,6 +34,8 @@ const PLAY_INSET: Pixels = px(8.);
 const PLAY_FILL: f32 = 0.55;
 const SCRIM_RATIO: f32 = 0.45;
 const SCRIM_MIN: Pixels = px(14.);
+/// The mark a glance card lays over its cover while what it names is playing.
+const PLAYING_GLYPH: &str = "icons/audio-lines.svg";
 /// The room between a card's title and its caption in rems, the `gap_1p5` of a track row.
 const TEXT_GAP: f32 = 0.375;
 
@@ -61,6 +64,8 @@ pub struct Card {
     fallback: Option<SharedString>,
     /// A glyph laid over the cover under the overlay veil, see [`Card::glyph`].
     glyph: Option<SharedString>,
+    /// What stands where the cover would, see [`Card::number`].
+    number: Option<SharedString>,
     accent: bool,
     art: Option<Pixels>,
     art_radius: Option<Pixels>,
@@ -114,6 +119,7 @@ impl Card {
             cover: None,
             fallback: None,
             glyph: None,
+            number: None,
             accent: false,
             art: None,
             art_radius: None,
@@ -264,6 +270,14 @@ impl Card {
         self
     }
 
+    /// Stands `number` where the cover would, for a row of a list whose rows share one cover, as
+    /// the songs of an album do. The play control takes the number's place under the pointer
+    /// and while the row plays.
+    pub fn number(mut self, number: impl Into<SharedString>) -> Self {
+        self.number = Some(number.into());
+        self
+    }
+
     pub fn accent(mut self) -> Self {
         self.accent = true;
         self
@@ -377,7 +391,8 @@ impl Card {
         self
     }
 
-    /// Draws only the cover, with the title in a tooltip beside it.
+    /// Draws only the cover, with the title in a tooltip beside it. The cover takes no play
+    /// press, so a click anywhere on the card runs its press, and a playing card marks its cover.
     pub fn glance(mut self) -> Self {
         self.glance = true;
         self
@@ -432,6 +447,7 @@ impl RenderOnce for Card {
             cover,
             fallback,
             glyph,
+            number,
             accent,
             art,
             art_radius,
@@ -520,7 +536,53 @@ impl RenderOnce for Card {
             None => leading,
             Some(glyph) => crate::artwork::marked(leading, art, corner, glyph, cx),
         };
-        let leading = match play {
+        let leading = match glance && playing {
+            false => leading,
+            true => div()
+                .relative()
+                .flex_none()
+                .size(art)
+                .child(leading)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(corner)
+                        .bg(theme.overlay)
+                        .child(
+                            svg()
+                                .path(icons::path(PLAYING_GLYPH))
+                                .size(px((art / px(1.) * SCRIM_RATIO).round()).max(SCRIM_MIN))
+                                .flex_none()
+                                .text_color(theme.overlay_foreground),
+                        ),
+                )
+                .into_any_element(),
+        };
+        let numbered = number.is_some() && !loading;
+        let leading = match number.filter(|_| !loading) {
+            None => leading,
+            Some(number) => div()
+                .flex()
+                .flex_none()
+                .size(art)
+                .items_center()
+                .justify_center()
+                .text_size(theme.text(Text::Small))
+                .text_color(theme.muted_foreground)
+                .font_features(tabular())
+                // the play control stands here instead while it shows
+                .when(play.is_some(), |this| match playing {
+                    true => this.invisible(),
+                    false => this.group_hover(CARD_GROUP, |style| style.invisible()),
+                })
+                .child(number)
+                .into_any_element(),
+        };
+        let leading = match play.filter(|_| !glance) {
             None => leading,
             Some(play) => {
                 let (glyph, hint) = match (playing, stops) {
@@ -590,21 +652,20 @@ impl RenderOnce for Card {
                                     .justify_center()
                                     .rounded(corner)
                                     .cursor_pointer()
-                                    .bg(theme.overlay)
+                                    // a number has no picture for a veil to dim
+                                    .when(!numbered, |this| this.bg(theme.overlay))
                                     .role(gpui::accesskit::Role::Button)
                                     .aria_label(i18n::lookup(hint, None))
-                                    // A glance card is little more than its cover, so the
-                                    // scrim over it shows the title the card would.
-                                    .map(|this| match glance {
-                                        true => this.tip_label(title.clone(), Perch::Trailing),
-                                        false => this.tip(hint, Perch::Below),
-                                    })
+                                    .tip(hint, Perch::Below)
                                     .child(
                                         svg()
                                             .path(icons::path(glyph))
                                             .size(size)
                                             .flex_none()
-                                            .text_color(theme.overlay_foreground),
+                                            .text_color(match numbered {
+                                                true => tint.unwrap_or(theme.foreground),
+                                                false => theme.overlay_foreground,
+                                            }),
                                     )
                                     .on_click(move |event, window, cx| {
                                         play(event, window, cx);

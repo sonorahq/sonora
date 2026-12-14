@@ -186,8 +186,8 @@ impl ReleasesView {
     }
 
     /// Placeholder cards for a feed that has nothing to show yet.
-    fn pending(&self, window: &Window) -> AnyElement {
-        let grid = CardGrid::layout(self.width.get(), window);
+    fn pending(&self, window: &Window, cx: &App) -> AnyElement {
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         div()
             .flex()
             .flex_col()
@@ -212,7 +212,7 @@ impl ReleasesView {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         let columns = grid.columns.max(1);
         let card = grid.card;
         let tile = Card::tile_height(card, window, cx);
@@ -291,7 +291,7 @@ impl Render for ReleasesView {
         let shown = groups.len();
         let count = groups.iter().map(|group| group.releases.len()).sum();
         let body = match (shown, loading) {
-            (0, true) => Some(self.pending(window)),
+            (0, true) => Some(self.pending(window, cx)),
             (0, false) => None,
             _ => Some(self.feed(releases, groups, window, cx)),
         };

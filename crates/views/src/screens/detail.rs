@@ -123,8 +123,9 @@ pub(crate) struct DetailView {
     settings: Entity<AppSettings>,
     section: &'static str,
     sorted: Option<String>,
-    /// The row the listener last moved and the track on it, kept picked across rebuilds.
-    moved: Option<(usize, music::TrackId)>,
+    /// The first row of the run the listener last moved and the tracks on it, kept picked
+    /// across rebuilds.
+    moved: Option<(usize, Vec<music::TrackId>)>,
     shown: Option<ItemId>,
     context_menu: Option<Point<Pixels>>,
     cover_viewer: Entity<CoverViewer>,
@@ -215,8 +216,14 @@ impl DetailView {
 
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, move |this, _, cx| {
+            // A favorites filter has to read the rows again to drop a song just unfavorited.
             if show_liked {
-                this.table.update(cx, |table, cx| table.refresh(cx));
+                this.table.update(cx, |table, cx| {
+                    match table.delegate().source().favorites_only() {
+                        true => table.rebuild(cx),
+                        false => table.refresh(cx),
+                    }
+                });
             }
             cx.notify();
         })
@@ -293,6 +300,7 @@ impl DetailView {
             }
             TableEvent::Removed => this.table.drop_picked(cx),
             TableEvent::Moved { from, to } => this.move_track(*from, *to, cx),
+            TableEvent::MovedMany { rows, gap } => this.move_tracks(rows.clone(), *gap, cx),
             TableEvent::MoveRefused => {
                 let key = match this.detail.read(cx).reorder(cx) {
                     Reorder::Ruled => "toast-playlist-reorder-ruled",
@@ -355,20 +363,23 @@ impl DetailView {
         });
     }
 
-    /// Rebuilds the rows with nothing picked, except a row the listener just moved, which
-    /// stays picked while the pick and the track are still on it, so the next Alt+arrow moves
-    /// it on.
+    /// Rebuilds the rows with nothing picked, except the rows the listener just moved, which
+    /// stay picked while the pick and the tracks are still on them, so the next Alt+arrow or
+    /// drag moves them on.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let tracks = self.detail.read(cx).tracks();
-        let picked = self.table.read(cx).delegate().selected();
-        let moved = self.moved.take().filter(|(row, id)| {
-            picked == Some(*row) && tracks.get(*row).and_then(|track| track.id.as_ref()) == Some(id)
+        let picked = self.table.read(cx).delegate().picked();
+        let moved = self.moved.take().filter(|(at, ids)| {
+            picked.iter().copied().eq(*at..at + ids.len())
+                && ids.iter().enumerate().all(|(offset, id)| {
+                    tracks.get(at + offset).and_then(|track| track.id.as_ref()) == Some(id)
+                })
         });
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             delegate.clear_selection();
-            if let Some((row, _)) = &moved {
-                delegate.select(*row);
+            if let Some((at, ids)) = &moved {
+                delegate.select_span(*at, at + ids.len() - 1);
             }
             table.rebuild(cx);
         });
@@ -383,15 +394,40 @@ impl DetailView {
         if !started {
             return;
         }
-        let id = self
+        self.keep_moved(to, 1, cx);
+    }
+
+    /// Moves a playlist selection, and picks the moved rows at their new place once the move
+    /// has started.
+    fn move_tracks(&mut self, rows: Vec<usize>, gap: usize, cx: &mut Context<Self>) {
+        let landed = self
+            .detail
+            .update(cx, |detail, cx| detail.move_tracks(&rows, gap, cx));
+        if let Some(at) = landed {
+            self.keep_moved(at, rows.len(), cx);
+        }
+    }
+
+    /// Picks the `count` rows that landed at `at` and remembers their tracks, so a rebuild
+    /// keeps them picked.
+    fn keep_moved(&mut self, at: usize, count: usize, cx: &mut Context<Self>) {
+        if count == 0 {
+            return;
+        }
+        let last = at + count - 1;
+        let ids = self
             .detail
             .read(cx)
             .tracks()
-            .get(to)
-            .and_then(|track| track.id.clone());
-        self.moved = id.map(|id| (to, id));
+            .iter()
+            .skip(at)
+            .take(count)
+            .map(|track| track.id.clone())
+            .collect::<Option<Vec<_>>>()
+            .filter(|ids| ids.len() == count);
+        self.moved = ids.map(|ids| (at, ids));
         self.table.update(cx, |table, cx| {
-            table.delegate_mut().select(to);
+            table.delegate_mut().select_span(at, last);
             cx.notify();
         });
     }

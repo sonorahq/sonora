@@ -544,7 +544,7 @@ impl RenderOnce for PageHero {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .h(art)
+            .min_h(art)
             .justify_end()
             .gap_2()
             .line_height(relative(LEADING))

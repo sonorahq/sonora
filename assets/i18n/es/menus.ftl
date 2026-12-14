@@ -1,9 +1,11 @@
 # track menu
 menu-new-playlist = Nueva lista de reproducción
+menu-new-folder = Nueva carpeta
 menu-import-playlist = Importar lista…
 menu-playlist-from-folder = Crear lista desde una carpeta…
 menu-no-playlists = Sin listas de reproducción
 menu-search-playlists = Buscar una lista
+menu-search-folders = Buscar una carpeta
 menu-save-library = Biblioteca
 menu-add-to-library = Añadir a Favoritos
 menu-remove-from-library = Quitar de Favoritos
@@ -19,9 +21,13 @@ menu-download = Descargar
 menu-remove-download = Quitar la descarga
 menu-downloading = Descargando. Haz clic para detener
 menu-start-radio = Iniciar radio
+menu-repost = Republicar
+menu-unrepost = Quitar republicación
 menu-go-to-album = Ir al álbum
 menu-go-to-artist = Ir al artista
-menu-go-to-playlist = Ir a la lista
+menu-go-to-folder = Ir a la carpeta
+menu-move-to-folder = Mover a una carpeta
+menu-folder-top = Sin carpeta
 menu-view-details = Ver detalles
 menu-copy-link = Copiar enlace
 menu-select-all = Seleccionar todo
@@ -32,6 +38,8 @@ menu-remove-playlist-from-library = Quitar de la biblioteca
 menu-make-playlist-public = Hacer pública
 menu-make-playlist-private = Hacer privada
 menu-play-artist = Reproducir artista
+menu-play-album = Reproducir álbum
+menu-play-playlist = Reproducir lista
 
 # playlist editor
 menu-copy-link-none = No tiene ningún enlace para compartir
@@ -77,6 +85,9 @@ smart-rules-remove-group = Quitar este grupo
 smart-rules-remove-condition = Quitar esta regla
 smart-rules-empty-group = Todavía no hay reglas aquí
 smart-rules-field = Campo
+smart-rules-custom-field = Campo personalizado
+smart-rules-custom-field-pick = Campo personalizado…
+smart-rules-custom-field-placeholder = Nombre de la etiqueta
 smart-rules-operator = Operador
 smart-rules-value-placeholder = Valor
 smart-rules-range-and = y
@@ -116,9 +127,38 @@ playlist-cover-not-a-picture = Este archivo no es una imagen JPEG, PNG ni WebP
 
 # cover viewer
 playlist-delete-title = Eliminar lista de reproducción
+folder-name-placeholder = Nombre de la carpeta
+folder-create-title = Crear carpeta
+folder-rename-title = Cambiar nombre de la carpeta
+folder-delete-title = Eliminar carpeta
+folder-delete-confirm = ¿Eliminar “{ $name }”? Las listas que contiene se quedan en tu biblioteca.
 playlist-again-title = ¿Añadirla otra vez?
 playlist-again-confirm = Esta pista ya está en “{ $name }”. ¿Quieres añadir otra copia?
 playlist-again-add = Añadir otra vez
+station-create = Nueva estación
+station-create-title = Nueva estación de radio
+station-edit-title = Editar estación de radio
+station-delete-title = Quitar estación de radio
+station-name = Nombre
+station-name-placeholder = Nombre de la estación
+station-name-missing = Ponle un nombre a la estación
+station-address = Dirección de transmisión
+station-address-placeholder = https://example.com/stream.mp3
+station-address-wrong = Escribe una dirección que empiece con http:// o https://
+station-homepage = Sitio web
+station-homepage-placeholder = Opcional
+station-cover = Logotipo
+station-cover-placeholder = Dirección de la imagen, opcional
+station-cover-choose = Elegir imagen
+station-play = Reproducir
+station-website = Abrir sitio web
+station-copy-address = Copiar dirección de transmisión
+station-edit = Editar
+station-remove = Quitar
+stations-import = Importar estaciones
+stations-export = Exportar estaciones
+menu-import-stations = Importar estaciones…
+menu-export-stations = Exportar estaciones…
 
 # confirm
 
@@ -127,6 +167,7 @@ cover-view = Ver portada
 cover-zoom-in = Acercar
 cover-zoom-out = Alejar
 cover-zoom-fit = Ajustar a la ventana
+cover-copy-address = Copiar dirección de la imagen
 
 # confirm
 confirm-delete-track-files-title = ¿Eliminar los archivos de las pistas?
@@ -141,6 +182,8 @@ confirm-remove-soloist = Sonora eliminará el programa Soloist, tu clave de API 
 confirm-remove-downloads-title = ¿Eliminar todas las descargas?
 confirm-remove-downloads = Todas las canciones que descargaste se eliminarán de este equipo, de todos los servicios. Volverán a reproducirse en streaming hasta que las descargues de nuevo.
 confirm-delete-named = ¿Eliminar “{ $name }”? Esta acción no se puede deshacer.
+confirm-delete-comment-title = ¿Eliminar este comentario?
+confirm-delete-comment = Desaparecerá de la canción para todos y no se puede deshacer.
 confirm-open-website-title = ¿Abrir un sitio web?
 confirm-open-website = Se abrirá { $url } en tu navegador.
 confirm-continue = Continuar

@@ -17,10 +17,10 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, ItemId, MediaKind,
-    MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind, RadioSeed,
-    RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate, SmartRules,
-    StationDraft, Track, TrackId, TrackTags,
+    Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, Isrc, ItemId,
+    MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind,
+    RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
+    SmartRules, StationDraft, Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -320,6 +320,16 @@ pub trait AiMarks: Send + Sync {
     async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
 }
 
+/// The provider finds its songs by ISRC, which matches a song shared from another service
+/// more surely than a search by its name.
+#[async_trait]
+pub trait IsrcLookup: Send + Sync {
+    /// Every song of this provider that carries `isrc`. Several releases often share one, such as
+    /// the single, the album and a compilation, so the caller picks among them. A code the
+    /// provider does not know answers with none rather than an error.
+    async fn by_isrc(&self, isrc: &Isrc) -> Result<Vec<Track>>;
+}
+
 /// Listeners leave comments on tracks, some at a moment of the track.
 #[async_trait]
 pub trait Comments: Send + Sync {
@@ -373,6 +383,24 @@ pub trait Reposts: Send + Sync {
 
     /// Reposts a track, or takes the repost back.
     async fn set_reposted(&self, track_id: &str, reposted: bool) -> Result<()>;
+}
+
+/// The provider draws how loud a track is along its length, as SoundCloud does under its
+/// player.
+#[async_trait]
+pub trait Waveforms: Send + Sync {
+    /// How loud the track is at evenly spaced moments from its start to its end, each from 0
+    /// to 1. `None` for a track the provider drew no waveform for.
+    async fn waveform(&self, track_id: &str) -> Result<Option<Vec<f32>>>;
+}
+
+/// A song's own page learns more about it than [`MusicApi::track`] does, as YouTube Music
+/// names each artist and the album only in the song's watch panel.
+#[async_trait]
+pub trait SongPages: Send + Sync {
+    /// The track `track_id` as its page shows it. It costs more than [`MusicApi::track`], so
+    /// only the song page asks.
+    async fn song_track(&self, track_id: &str) -> Result<Track>;
 }
 
 /// Tracks carry a play count worth a column of its own.
@@ -460,6 +488,10 @@ impl BannerShape {
     }
 }
 
+/// Artists can carry a biography, so artist and song pages show an About the artist card. A
+/// provider without it, such as a folder of local files, has nothing to put on that card.
+pub struct ArtistBios;
+
 /// A track's title opens the track's own page rather than its album's, since the provider's
 /// tracks mostly stand on their own and the album a track names is at best one it was later
 /// put on, as with uploads to SoundCloud.
@@ -485,10 +517,13 @@ impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn AiMarks {}
+impl Feature for dyn IsrcLookup {}
 impl Feature for dyn Comments {}
 impl Feature for dyn CommentLikes {}
 impl Feature for dyn CommentWriting {}
 impl Feature for dyn Reposts {}
+impl Feature for dyn Waveforms {}
+impl Feature for dyn SongPages {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}
@@ -503,3 +538,4 @@ impl Feature for FixedCovers {}
 impl Feature for AccountPages {}
 impl Feature for BannerShape {}
 impl Feature for TrackOpensDetails {}
+impl Feature for ArtistBios {}

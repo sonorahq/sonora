@@ -83,13 +83,15 @@ impl LyricsSearchSource for LrcRed {
 
 impl From<SearchHit> for LyricMatch {
     fn from(hit: SearchHit) -> Self {
-        let isrc = Isrc::from(hit.isrc);
+        let isrc = Isrc::read(&hit.isrc);
         Self {
             key: MatchKey {
                 source: SOURCE,
-                id: isrc.as_str().to_owned(),
+                id: isrc
+                    .as_ref()
+                    .map_or(hit.isrc, |code| code.as_str().to_owned()),
             },
-            isrc: (!isrc.as_str().is_empty()).then_some(isrc),
+            isrc,
             title: hit.title,
             artist: hit.artist,
             album: hit.album.filter(|album| !album.is_empty()),
@@ -155,7 +157,7 @@ mod tests {
         )
         .unwrap();
         let hit = LyricMatch::from(page.hits.into_iter().next().unwrap());
-        assert!(hit.isrc.is_some_and(|isrc| isrc.matches("GBUM71100986")));
+        assert!(hit.isrc.is_some_and(|isrc| isrc.as_str() == "GBUM71100986"));
         assert_eq!(hit.duration, None);
         assert_eq!(hit.album, None);
         assert_eq!(hit.cover, None);

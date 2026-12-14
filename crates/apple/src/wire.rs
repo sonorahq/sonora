@@ -197,6 +197,7 @@ pub struct Attributes<'a> {
     pub date_added: Leaf<'a>,
     pub last_modified_date: Leaf<'a>,
     pub duration_in_millis: Leaf<'a>,
+    pub isrc: Leaf<'a>,
     pub track_number: Leaf<'a>,
     pub disc_number: Leaf<'a>,
     pub track_count: Leaf<'a>,
@@ -217,7 +218,6 @@ pub struct Attributes<'a> {
     pub has_see_all: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
     pub genre_names: Vec<Leaf<'a>>,
-    pub isrc: Leaf<'a>,
     /// Present whenever Apple sent play parameters, which is what makes a song streamable. Apple
     /// sends null for a song that does not stream, and that reads as absent.
     #[serde(deserialize_with = "nullable")]
@@ -802,9 +802,9 @@ pub fn catalog<'r, 'a>(value: &'r Resource<'a>) -> Option<&'r Resource<'a>> {
 /// first of its tracks that Apple still matches to the catalog.
 ///
 /// The tracks only count for an album with no date added. That is one whose own entry Apple
-/// removed while its songs stayed, which drops its catalog link and hides it from the library
-/// listing, so the catalog id is the only one anything else knows it by. An album the listing
-/// still shows keeps its library id, as the listing does. The tracks are only there when the
+/// removed while its songs stayed, which drops its catalog link and leaves only its name in the
+/// library listing, so the catalog id is the only one anything else knows it by. An album with
+/// a date added keeps its library id, as the listing does. The tracks are only there when the
 /// album was read with `tracks`, their `catalog` and the catalog songs' `albums`.
 pub fn catalog_album<'r, 'a>(value: &'r Resource<'a>) -> Option<&'r Resource<'a>> {
     if let Some(linked) = catalog(value) {
@@ -1072,19 +1072,25 @@ fn upcoming(value: &Resource) -> Option<UpcomingRelease> {
     })
 }
 
-/// One library album, which opens through the catalog release it came from, found through its
-/// tracks when Apple dropped the album's own link, or its library id when not in the catalog.
-/// An album Apple says holds no songs and that has no catalog release is skipped. It is what
-/// stays behind after every song of it was removed, with a name and nothing else.
-pub fn library_album(value: &Resource) -> Option<Album> {
+/// Whether a library album row is a name and nothing else: no songs and no catalog release.
+/// An album emptied of every song looks like this, and so does one Apple lists bare although
+/// it still holds its songs. Only reading the album on its own tells the two apart.
+pub fn hollow_album(value: &Resource) -> bool {
     let emptied = value
         .attributes
         .as_ref()
         .is_some_and(|attributes| attributes.track_count.as_u64() == Some(0));
-    let linked = catalog_album(value);
-    if emptied && linked.is_none() {
+    emptied && catalog_album(value).is_none()
+}
+
+/// One library album, which opens through the catalog release it came from, found through its
+/// tracks when Apple dropped the album's own link, or its library id when not in the catalog.
+/// A [hollow](hollow_album) row is skipped, since it has no artist or cover to show.
+pub fn library_album(value: &Resource) -> Option<Album> {
+    if hollow_album(value) {
         return None;
     }
+    let linked = catalog_album(value);
     let mut album = match linked {
         Some(found) => {
             let id = found.id.as_str()?;
@@ -1135,6 +1141,7 @@ pub fn playlist(value: &Resource) -> Option<Playlist> {
         blend: false,
         public: true,
         cover: artwork(attributes, ART),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: match number(&attributes.track_count) {
             0 => value.relationships.tracks.rows().len() as u32,
             count => count,
@@ -1159,6 +1166,7 @@ pub fn library_playlist(value: &Resource, owner: &str) -> Option<Playlist> {
         blend: false,
         public: attributes.is_public.as_bool().unwrap_or(false),
         cover: artwork(attributes, ART),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: number(&attributes.track_count),
         modified_at: moment(attributes.last_modified_date.as_str())
             .or_else(|| moment(attributes.date_added.as_str())),
@@ -1655,6 +1663,43 @@ mod tests {
         assert_eq!(album.year, 1987);
         assert_eq!(album.track_count, 24);
         assert_eq!(album.added_at, Some(1_760_400_000));
+    }
+
+    #[test]
+    fn a_bare_listed_album_reads_through_its_tracks_on_its_own() {
+        let listed = serde_json::json!({
+            "id": "l.CFkshWw",
+            "type": "library-albums",
+            "attributes": { "name": "Spiritbox", "trackCount": 0 },
+            "relationships": { "catalog": { "data": [] } }
+        });
+        assert!(hollow_album(&read(&listed)));
+        assert!(library_album(&read(&listed)).is_none());
+        let single = serde_json::json!({
+            "id": "l.CFkshWw",
+            "type": "library-albums",
+            "attributes": { "name": "Spiritbox", "trackCount": 7 },
+            "relationships": {
+                "catalog": { "data": [] },
+                "tracks": { "data": [{
+                    "id": "i.ZOM0lBgfv8grOla",
+                    "type": "library-songs",
+                    "relationships": { "catalog": { "data": [{
+                        "id": "1547706768",
+                        "type": "songs",
+                        "relationships": { "albums": { "data": [{
+                            "id": "1547706767",
+                            "type": "albums",
+                            "attributes": { "name": "Spiritbox", "artistName": "Spiritbox", "trackCount": 7, "releaseDate": "2017-10-27" }
+                        }] } }
+                    }] } }
+                }] }
+            }
+        });
+        assert!(!hollow_album(&read(&single)));
+        let album = library_album(&read(&single)).unwrap();
+        assert_eq!(album.id.as_str(), "1547706767");
+        assert_eq!(album.artists, "Spiritbox");
     }
 
     #[test]

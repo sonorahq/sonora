@@ -621,3 +621,31 @@ settings-discord-cover-official = Gunakan server sampul resmi
 settings-discord-cover-server-hint = https://covers.example.com
 settings-provider-plan-refused = Sedang digunakan · Memerlukan paket berbayar
 settings-ai = Pelajari cara kami menggunakan AI dalam pengembangan
+
+keybind-open-home = Buka Beranda
+
+keybind-open-history = Buka Baru Diputar
+
+keybind-open-songs = Buka Lagu
+
+keybind-open-albums = Buka Album
+
+keybind-open-artists = Buka Artis
+
+keybind-open-playlists = Buka Daftar Putar
+
+keybind-open-radio = Buka Radio
+
+keybind-toggle-sidebar = Tampilkan atau sembunyikan bilah sisi
+
+settings-background-image = Gambar latar
+
+settings-background-image-detail = Tampilkan gambar atau GIF di balik seluruh aplikasi. Opasitas mengatur seberapa jelas tampilannya
+
+settings-background-image-choose = Pilih gambar
+
+settings-background-image-change = Ubah
+
+settings-background-image-remove = Hapus gambar latar
+
+settings-lyrics-provider-unison = Unison

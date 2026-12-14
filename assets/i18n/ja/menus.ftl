@@ -14,7 +14,6 @@ menu-downloading = ダウンロード中。クリックで停止
 menu-start-radio = ラジオを開始
 menu-go-to-album = アルバムを表示
 menu-go-to-artist = アーティストを表示
-menu-go-to-playlist = プレイリストを表示
 menu-view-details = 詳細を表示
 menu-copy-link = リンクをコピー
 menu-select-all = すべて選択

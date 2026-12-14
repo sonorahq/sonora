@@ -278,7 +278,7 @@ fn main() {
                     cx.new(Page::new)
                 },
             )
-            .expect("cannot open the window");
+            .detach_and_log_err(cx);
 
             cx.activate(true);
         });

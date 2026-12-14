@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ItemId, ReleaseDate, TrackId};
+use crate::{Isrc, ItemId, ReleaseDate, TrackId};
 
 /// A size of the same cover that a provider can name without fetching anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -548,6 +548,8 @@ pub struct Playlist {
     pub blend: bool,
     pub public: bool,
     pub cover: Option<String>,
+    /// Whether `cover` is a picture the listener put on the playlist or the provider's own.
+    pub cover_origin: CoverOrigin,
     /// How many tracks the playlist holds. Zero also stands for a count the provider does not
     /// report, as for a Tidal mix, so a screen leaves it out rather than showing it.
     pub track_count: u32,
@@ -564,6 +566,46 @@ impl Playlist {
     /// Whether the listener can add, remove or move this playlist's tracks.
     pub fn takes_tracks(&self) -> bool {
         (self.owned || self.collaborative) && !self.read_only
+    }
+}
+
+/// Whose picture a playlist's cover is, as far as its provider can tell from what it already
+/// reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoverOrigin {
+    /// The provider cannot tell, so the listener may always try to take the cover off.
+    #[default]
+    Unknown,
+    /// The provider chose the cover, so there is no picture of the listener's to take off.
+    Provider,
+    /// A picture the listener put on the playlist. `fallback` is the cover the playlist shows
+    /// once it comes off, or `None` when that is no cover or the provider only knows after the
+    /// change.
+    Own { fallback: Option<String> },
+}
+
+impl CoverOrigin {
+    /// Whether the playlist may show a picture of the listener's that taking the cover off
+    /// would remove.
+    pub fn removable(&self) -> bool {
+        !matches!(self, Self::Provider)
+    }
+
+    /// The origin once the listener puts a picture of their own on a playlist that showed
+    /// `shown`.
+    pub fn replaced(self, shown: Option<String>) -> Self {
+        match self {
+            Self::Provider => Self::Own { fallback: shown },
+            kept => kept,
+        }
+    }
+
+    /// The origin once the listener takes their own picture off.
+    pub fn removed(self) -> Self {
+        match self {
+            Self::Unknown => Self::Unknown,
+            _ => Self::Provider,
+        }
     }
 }
 
@@ -1315,28 +1357,25 @@ pub struct LyricsHit {
     pub album: Option<String>,
     pub duration: Option<Duration>,
     pub writers: Vec<String>,
+    /// The page and submitter a community source asks to be credited with for this one sheet,
+    /// on top of its own name.
+    pub attribution: Option<LyricsAttribution>,
 }
 
-/// A recording code shared across catalogues, stored in its uppercase form.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Isrc(String);
-
-impl Isrc {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Compares the recording code as another catalogue supplied it.
-    pub fn matches(&self, other: &str) -> bool {
-        self.0.eq_ignore_ascii_case(other)
-    }
+/// Where a sheet from a community source lives and who submitted it, both of which the source
+/// asks every app that shows the sheet to link.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsAttribution {
+    /// The sheet's own page at the source, where a listener can vote on it or fix it.
+    pub page: String,
+    pub submitter: Option<LyricsSubmitter>,
 }
 
-impl From<String> for Isrc {
-    fn from(mut value: String) -> Self {
-        value.make_ascii_uppercase();
-        Self(value)
-    }
+/// The person who submitted a sheet, with their profile at the source.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsSubmitter {
+    pub name: String,
+    pub page: String,
 }
 
 /// Names a lyric search result by the source that found it and that source's own id, so a

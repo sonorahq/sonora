@@ -139,16 +139,8 @@ pub fn track_by_isrc<'a>(
     isrc: &Isrc,
     tracks: impl IntoIterator<Item = &'a Track>,
 ) -> Option<&'a Track> {
-    if isrc.as_str().is_empty() {
-        return None;
-    }
     tracks.into_iter().find(|track| {
-        playable(track)
-            && track
-                .meta
-                .isrc
-                .as_deref()
-                .is_some_and(|code| isrc.matches(code))
+        playable(track) && track.meta.isrc.as_deref().and_then(Isrc::read).as_ref() == Some(isrc)
     })
 }
 
@@ -281,7 +273,7 @@ mod tests {
                 source: "test",
                 id: "1".into(),
             },
-            isrc: Some("GBUM71100986".to_owned().into()),
+            isrc: Isrc::read("GBUM71100986"),
             title: "Quiet Waters".into(),
             artist: "The Orchards".into(),
             album: None,
@@ -361,7 +353,7 @@ mod tests {
                 source,
                 id: id.into(),
             },
-            isrc: isrc.map(|code| code.to_owned().into()),
+            isrc: isrc.and_then(Isrc::read),
             title: title.into(),
             excerpt: excerpt.into(),
             ..hit()
@@ -373,9 +365,27 @@ mod tests {
         let query = "no serviría de nada";
         let answers = vec![
             vec![
-                found("lrc", "A", "Other Song", Some("AAA"), "something else"),
-                found("lrc", "B", "Quiet Waters", Some("BBB"), "another verse"),
-                found("lrc", "C", "Quiet Waters", Some("CCC"), "a live take"),
+                found(
+                    "lrc",
+                    "A",
+                    "Other Song",
+                    Some("GBAAA1100986"),
+                    "something else",
+                ),
+                found(
+                    "lrc",
+                    "B",
+                    "Quiet Waters",
+                    Some("GBBBB1100986"),
+                    "another verse",
+                ),
+                found(
+                    "lrc",
+                    "C",
+                    "Quiet Waters",
+                    Some("GBCCC1100986"),
+                    "a live take",
+                ),
             ],
             vec![found(
                 "net",
@@ -391,7 +401,7 @@ mod tests {
         // with their own ISRCs stay apart
         assert_eq!(ids, ["B", "A", "C"]);
         let (first, highlight) = &rows[0];
-        assert_eq!(first.isrc.as_ref().map(Isrc::as_str), Some("BBB"));
+        assert_eq!(first.isrc.as_ref().map(Isrc::as_str), Some("GBBBB1100986"));
         assert_eq!(&first.excerpt[highlight.clone().unwrap()], query);
     }
 

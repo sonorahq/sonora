@@ -346,7 +346,7 @@ impl RadioView {
     ) -> AnyElement {
         let inset = cx.theme().metrics.inset;
         let room = Page::framed_width(window, cx);
-        let layout = CardGrid::layout(room, window);
+        let layout = CardGrid::layout(room, window, cx);
         let rows = shown
             .chunks(layout.columns)
             .enumerate()
@@ -413,10 +413,12 @@ impl Render for RadioView {
         let page = Page::new("radio-page", &self.scrollbar)
             .pt(inset)
             .pb(inset)
+            // The list meets the hero the way every other track table does, and only cards keep
+            // a gap below it
             .child(
                 Stage::new(self.header(cx), &self.scrollbar)
                     .accent()
-                    .pb(inset),
+                    .when(mode == Mode::Grid, |stage| stage.pb(inset)),
             )
             .map(|page| match mode {
                 Mode::Grid => page.child(self.cards(&shown, &dial, moving, window, cx)),

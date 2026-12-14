@@ -9,7 +9,7 @@ use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::features::{
     CollectionRadio, Comments, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
-    SkipSegments,
+    SkipSegments, SongPages,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Feed,
@@ -38,6 +38,9 @@ const EPISODES: &str = "SE";
 /// with an earlier edit, and how long it waits between reads.
 const LISTING_READS: usize = 6;
 const LISTING_RETRY: Duration = Duration::from_secs(1);
+/// How long a song's page waits on the song's watch panel, which only adds to what the player
+/// says of it, before it opens without.
+const PANEL_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct YouTubeClient {
     api: Arc<YtMusic>,
@@ -595,6 +598,37 @@ impl Comments for YouTubeClient {
             track_id.to_owned(),
             thread.to_owned(),
         ))
+    }
+}
+
+#[async_trait]
+impl SongPages for YouTubeClient {
+    async fn song_track(&self, track_id: &str) -> Result<Track> {
+        let (track, listed) = tokio::join!(
+            self.track(track_id),
+            tokio::time::timeout(PANEL_TIMEOUT, radio::listed(&self.api, track_id)),
+        );
+        let mut track = track?;
+        // the watch panel knows what the player leaves out: each artist on their own, and the
+        // album
+        match listed {
+            Ok(Ok(Some(listed))) => {
+                // an entry that names nobody leaves the player's author standing
+                if !listed.artist_refs.is_empty() {
+                    track.artists = listed.artists;
+                    track.artist_refs = listed.artist_refs;
+                }
+                track.album = listed.album;
+                track.album_id = listed.album_id;
+                track.explicit = listed.explicit;
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => {
+                log::debug!("youtube: cannot read the watch panel of a song: {error:#}")
+            }
+            Err(_) => log::debug!("youtube: the watch panel of a song took too long"),
+        }
+        Ok(track)
     }
 }
 

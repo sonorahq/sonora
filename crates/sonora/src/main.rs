@@ -173,6 +173,7 @@ fn main() -> ExitCode {
             Arc::new(spotify.lyrics()),
             Arc::new(youtube::YouTubeLyrics::new()),
             lrc_red.clone(),
+            Arc::new(lyric_sources::unison::Unison::new(lyrics_http.clone())),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http)),
             netease.clone(),
@@ -449,9 +450,11 @@ fn open_window(cx: &mut App) {
     #[cfg(not(target_os = "macos"))]
     let traffic_lights = gpui::point(px(9.), px(9.));
     let look = settings.look();
-    let background = ui::backdrop(look.blur_window, look.transparent);
+    // A background image covers the window, so it opens opaque to the desktop.
+    let backed = settings.background_image().is_some();
+    let background = ui::backdrop(look.blur_window, look.transparent && !backed);
 
-    cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(placement),
             display_id,
@@ -495,8 +498,10 @@ fn open_window(cx: &mut App) {
             state::remember_window(window, cx);
             cx.new(|cx| Root::new(session, library, playback, queue, window, cx))
         },
-    )
-    .expect("failed to open window");
+    );
+    // gpui opens the window on the app's next turn, and Sonora cannot run without it.
+    cx.spawn(async move |_| opening.await.expect("failed to open window"))
+        .detach();
 }
 
 // DWM only offers two rounded presets (no arbitrary radius), so the four `Rounding` choices

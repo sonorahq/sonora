@@ -44,7 +44,7 @@ const SITE_HOST: &str = "soundcloud.com";
 const RENEW_AHEAD: Duration = Duration::from_secs(5 * 60);
 
 /// How long a call may take before it counts as failed.
-const PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 
 /// How long a 429 is waited out at most before the call gives up with [`Throttled`].
 const SLOW_DOWN_CEILING: Duration = Duration::from_secs(10);
@@ -65,6 +65,8 @@ const BRIDGE: &str = r#"(() => {
 
 /// How many tracks a session keeps for playlists opened again.
 const KNOWN: usize = 10_000;
+/// How many waveform addresses a session keeps for song pages about to draw them.
+const WAVEFORMS: usize = 64;
 
 /// How many times a read is tried when SoundCloud answers with a server error.
 const TRIES: u32 = 3;
@@ -118,6 +120,9 @@ struct Inner {
     /// The tracks this session read in full, by id, so a playlist opened again fills its rows
     /// from here instead of asking for them in batches once more.
     known: std::sync::Mutex<HashMap<String, Track>>,
+    /// Where the waveforms of the tracks lately read one by one are kept, by track id, so the
+    /// song page that read a track draws its waveform without reading the track again.
+    waveforms: std::sync::Mutex<HashMap<String, String>>,
 }
 
 impl SoundCloudClient {
@@ -138,6 +143,7 @@ impl SoundCloudClient {
                 renewing: Mutex::new(()),
                 challenging: Mutex::new(()),
                 known: std::sync::Mutex::new(HashMap::new()),
+                waveforms: std::sync::Mutex::new(HashMap::new()),
             }),
         };
         let me = client.get("me", &[]).await?;
@@ -189,6 +195,24 @@ impl SoundCloudClient {
             known.clear();
         }
         known.extend(tracks.iter().map(|(id, track)| (id.clone(), track.clone())));
+    }
+
+    /// Keeps `address`, where the waveform of `track` is, for [`waveform_of`](Self::waveform_of).
+    /// The store starts over once it holds [`WAVEFORMS`] of them.
+    pub(crate) fn note_waveform(&self, track: &str, address: &str) {
+        let Ok(mut waveforms) = self.inner.waveforms.lock() else {
+            return;
+        };
+        if waveforms.len() >= WAVEFORMS {
+            waveforms.clear();
+        }
+        waveforms.insert(track.to_owned(), address.to_owned());
+    }
+
+    /// Where the waveform of `track` is, when a read of the track noted it, which it hands over
+    /// only once.
+    pub(crate) fn waveform_of(&self, track: &str) -> Option<String> {
+        self.inner.waveforms.lock().ok()?.remove(track)
     }
 
     /// The web player's `client_id` in use, which stream urls carry too.

@@ -65,6 +65,9 @@ impl LyricsSearchSource for NetEase {
             .map_err(reqwest::Error::without_url)
             .context("cannot reach netease lyrics search")?;
         let status = response.status();
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(music::Throttled.into());
+        }
         if !status.is_success() {
             bail!("netease lyrics search answered with status {status}");
         }
@@ -73,6 +76,9 @@ impl LyricsSearchSource for NetEase {
             .await
             .map_err(|_| anyhow::anyhow!("cannot read the netease lyrics search response"))?;
         // NetEase reports its own failures inside a successful response
+        if answer.code == 429 {
+            return Err(music::Throttled.into());
+        }
         if answer.code != 200 {
             bail!("netease lyrics search answered with code {}", answer.code);
         }
