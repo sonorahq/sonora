@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use deunicode::deunicode_char;
 use pinyin::ToPinyin as _;
+use unicode_normalization::char::is_combining_mark;
 
 use music::{Lyrics, LyricsHit, LyricsLine, RomanizedText, WritingSystem};
 
@@ -288,11 +289,11 @@ fn non_latin_letter(letter: char) -> bool {
     letter.is_alphabetic() && !latin(letter)
 }
 
-/// Whether `letter` is a non-alphabetic mark of a non-Latin script — such as an Indic virama
-/// or nukta, Arabic harakat, Hebrew niqqud or Thai tone mark — so `deunicode` transliterates or
-/// drops it rather than leaking a detached mark into Latin romanization.
+/// Whether `letter` is a combining mark of a non-Latin script, such as an Indic virama or nukta,
+/// Arabic harakat, Hebrew niqqud or a Thai tone mark. Romanization sends these to `deunicode`
+/// so no detached mark is left in the Latin text, while symbols like `฿` stay as written.
 fn non_latin_mark(letter: char) -> bool {
-    !letter.is_alphanumeric()
+    is_combining_mark(letter)
         && matches!(
             letter as u32,
             // Hebrew marks (cantillation, niqqud)
@@ -453,5 +454,13 @@ mod tests {
                 romanized.text
             );
         }
+    }
+
+    #[test]
+    fn symbols_of_non_latin_scripts_stay_as_written() {
+        let romanized = Romanizer::new(Scripts::ALL)
+            .plain("ราคา ฿100")
+            .expect("Thai is romanized");
+        assert!(romanized.text.ends_with(" ฿100"), "{:?}", romanized.text);
     }
 }

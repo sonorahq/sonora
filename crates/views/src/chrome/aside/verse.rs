@@ -533,8 +533,8 @@ struct Mark {
     /// Whether its word swells, which keeps its row drawn letter by letter the whole time its
     /// verse is sung, so the row never changes how it is drawn in the middle of a syllable.
     big: bool,
-    /// Whether its word must be shaped and drawn whole — true for right-to-left words (including
-    /// inside an LTR line) and for cursive or top-bar scripts whose clusters join across a word.
+    /// Whether its word is shaped and drawn as one piece, as right-to-left words are in any line,
+    /// and so are words in cursive or top-bar scripts whose letters join across the word.
     whole: bool,
 }
 
@@ -2081,10 +2081,9 @@ fn word_pieces(marks: &[Mark], texts: &[SharedString]) -> Vec<(Mark, SharedStrin
     pieces
 }
 
-/// Whether `text` contains a script whose characters join or reorder across grapheme clusters in
-/// a word — right-to-left scripts (even inside an LTR line), cursive LTR scripts (Mongolian,
-/// Phags-pa) and headline-connected scripts (Devanagari, Bengali, Gurmukhi, Tibetan) whose top
-/// bar breaks if clusters are shaped or swollen separately.
+/// Whether `text` has letters that join across grapheme clusters within a word. That covers
+/// right-to-left scripts, cursive ones like Mongolian, and top-bar ones like Devanagari, Bengali,
+/// Gurmukhi and Tibetan, whose bar breaks when its clusters are shaped or swollen apart.
 fn joins_across_clusters(text: &str) -> bool {
     has_right_to_left(text)
         || text.chars().any(|letter| {
