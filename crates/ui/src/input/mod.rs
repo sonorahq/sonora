@@ -234,12 +234,20 @@ fn content_at(content: &str, display: usize) -> usize {
     at.min(content.len())
 }
 
+/// One wrapped row: the bytes it holds and the left edge of its glyphs on the line, which is
+/// where painting starts the row whether it reads left to right or right to left.
+struct Row {
+    start: usize,
+    end: usize,
+    left: Pixels,
+}
+
 /// One paragraph, wrapped at the field's width.
 struct TextLine {
     shaped: WrappedLine,
     start: usize,
     top: Pixels,
-    rows: Vec<Range<usize>>,
+    rows: Vec<Row>,
 }
 
 /// Last frame's layout: paragraphs, their places, total height.
@@ -303,8 +311,7 @@ impl TextLayout {
             })
             .unwrap_or(line.rows.len() - 1);
         let shaped = &line.shaped;
-        let x = shaped.unwrapped_layout.x_for_index(local)
-            - shaped.unwrapped_layout.x_for_index(line.rows[row].start);
+        let x = shaped.unwrapped_layout.x_for_index(local) - line.rows[row].left;
         Some((index, row, x))
     }
 
@@ -325,11 +332,13 @@ impl TextLayout {
         let bottom = self.line_height * line.rows.len() as f32;
         let local = (y - line.top).clamp(Pixels::ZERO, (bottom - px(1.)).max(Pixels::ZERO));
         let row = ((local / self.line_height) as usize).min(line.rows.len() - 1);
+        let indices = &line.rows[row];
         let at = line
             .shaped
-            .closest_index_for_position(point(position.x, local), self.line_height)
-            .unwrap_or_else(|index| index);
-        (at + line.start, at != line.rows[row].end)
+            .unwrapped_layout
+            .closest_index_for_x(position.x + indices.left)
+            .clamp(indices.start, indices.end);
+        (at + line.start, at != indices.end)
     }
 }
 
@@ -346,17 +355,36 @@ fn line_end(text: &str, cursor: usize) -> usize {
         .map_or(text.len(), |index| cursor + index)
 }
 
-fn rows_of(line: &WrappedLine) -> Vec<Range<usize>> {
+fn rows_of(line: &WrappedLine) -> Vec<Row> {
     let mut starts = vec![0];
     for boundary in line.wrap_boundaries() {
         let run = &line.runs()[boundary.run_ix];
         starts.push(run.glyphs[boundary.glyph_ix].index);
     }
+    let mut lefts = vec![None; starts.len()];
+    for glyph in line.runs().iter().flat_map(|run| run.glyphs.iter()) {
+        let row = starts
+            .partition_point(|&start| start <= glyph.index)
+            .saturating_sub(1);
+        let x = glyph.position.x;
+        lefts[row] = Some(lefts[row].map_or(x, |held: Pixels| held.min(x)));
+    }
+    let origin = lefts
+        .iter()
+        .flatten()
+        .copied()
+        .min()
+        .unwrap_or(Pixels::ZERO);
     starts
         .iter()
         .copied()
         .zip(starts.iter().copied().skip(1).chain([line.len()]))
-        .map(|(start, end)| start..end)
+        .zip(lefts)
+        .map(|((start, end), left)| Row {
+            start,
+            end,
+            left: left.unwrap_or(origin) - origin,
+        })
         .collect()
 }
 
@@ -939,11 +967,10 @@ impl Input {
         for line in &layout.lines {
             if remaining < line.rows.len() {
                 let row = &line.rows[remaining];
-                let y = layout.line_height * remaining as f32 + layout.line_height / 2.;
                 let index = line
                     .shaped
-                    .closest_index_for_position(point(goal_x, y), layout.line_height)
-                    .unwrap_or_else(|index| index)
+                    .unwrapped_layout
+                    .closest_index_for_x(goal_x + row.left)
                     .clamp(row.start, row.end);
                 caret_downstream = index < row.end || remaining == line.rows.len() - 1;
                 offset = line.start + index;

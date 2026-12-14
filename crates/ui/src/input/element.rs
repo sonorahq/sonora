@@ -61,12 +61,11 @@ fn selection_boxes(layout: &TextLayout, range: Range<usize>) -> Vec<Bounds<Pixel
             if from >= to {
                 continue;
             }
-            let base = line.shaped.unwrapped_layout.x_for_index(indices.start);
             let x = |offset: usize| {
                 line.shaped
                     .unwrapped_layout
                     .x_for_index(offset.saturating_sub(line.start))
-                    - base
+                    - indices.left
             };
             let (from, to) = (x(from), x(to));
             boxes.push(Bounds::new(
