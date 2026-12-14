@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use std::f32::consts::FRAC_PI_2;
+use std::rc::Rc;
 
 use gpui::{
     App, Background, Bounds, Div, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce,
@@ -28,11 +29,10 @@ const BEDDED: f32 = 0.55;
 const RIDE: f32 = 0.4;
 const FILL: f32 = 0.22;
 const FILL_BASE: f32 = 0.05;
-const LINE_BLUR: f32 = 0.7;
 /// How many times smaller across each side the glow is drawn before it is stretched back over the
-/// box. Nothing in it is sharper than its blur, so the stretch does not show, and the blur runs on
-/// a quarter of the pixels.
-const GLOW_SHRINK: f32 = 2.;
+/// box. Nothing in it is sharper than its blur, so the stretch does not show, the blur radius stays
+/// inside the single-pass Gaussian budget, and the glow runs on a sixteenth of the pixels.
+const GLOW_SHRINK: f32 = 4.;
 /// How many straight edges stand in for a quarter circle when a shape is cut to a rounded corner.
 const ARC_STEPS: usize = 12;
 /// How many straight edges stand in for each span of the wave when it is flattened for cutting.
@@ -205,15 +205,18 @@ impl RenderOnce for Visualizer {
             _ => color.opacity(OPACITY),
         };
 
+        let levels = Rc::new(levels);
         let mut visualizer = base
             .h(max)
             .relative()
             .when(style.bars(), |this| {
-                this.child(bars(levels.clone(), max, bar_color, ride, corner))
+                this.child(bars(Rc::clone(&levels), max, bar_color, ride, corner))
             })
             .when(style.wave(), |this| {
-                this.child(glow(levels.clone(), color, corner))
-                    .child(line(levels, color, corner))
+                this.when(crate::effects(), |this| {
+                    this.child(glow(Rc::clone(&levels), color, corner))
+                })
+                .child(line(levels, color, corner))
             });
 
         visualizer.style().refine(&overrides);
@@ -224,7 +227,7 @@ impl RenderOnce for Visualizer {
 /// Paints the bars straight from their levels rather than laying out an element each, so the
 /// ones that reach a rounded corner can be cut to it.
 fn bars(
-    levels: Levels,
+    levels: Rc<Levels>,
     max: Pixels,
     color: Hsla,
     ride: f32,
@@ -233,17 +236,23 @@ fn bars(
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let levels = levels.mixed();
-            let count = levels.len() as f32;
+            let len = levels.left.len().max(levels.right.len());
+            let count = len as f32;
             let gap = px(GAP);
             let width = (bounds.size.width - gap * (count - 1.)) / count;
-            if levels.is_empty() || width <= Pixels::ZERO {
+            if len == 0 || width <= Pixels::ZERO {
                 return;
             }
             let outline = corner.map(|radius| outline(bounds, radius));
             let floor = bounds.origin.y + bounds.size.height;
 
-            for (index, level) in levels.into_iter().enumerate() {
+            for index in 0..len {
+                let level = levels
+                    .left
+                    .get(index)
+                    .copied()
+                    .unwrap_or(0.)
+                    .max(levels.right.get(index).copied().unwrap_or(0.));
                 let start = bounds.origin.x + (width + gap) * index as f32;
                 let left = snapped(start, window);
                 let right = snapped(start + width, window);
@@ -277,7 +286,7 @@ fn bars(
 
 /// The blurred half of the wave, painted in a box `GLOW_SHRINK` times smaller across each side and
 /// stretched back over the visualizer, so the blur filters a fraction of the pixels.
-fn glow(levels: Levels, color: Hsla, corner: Option<Pixels>) -> Div {
+fn glow(levels: Rc<Levels>, color: Hsla, corner: Option<Pixels>) -> Div {
     div().absolute().inset_0().child(
         div()
             .absolute()
@@ -298,14 +307,13 @@ fn glow(levels: Levels, color: Hsla, corner: Option<Pixels>) -> Div {
     )
 }
 
-fn line(levels: Levels, color: Hsla, corner: Option<Pixels>) -> impl IntoElement {
+fn line(levels: Rc<Levels>, color: Hsla, corner: Option<Pixels>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| wave(bounds, &levels, color, corner, window),
     )
     .absolute()
     .inset_0()
-    .blur(px(LINE_BLUR))
 }
 
 /// Paints the wave's line and the body under it into `bounds`.
@@ -324,9 +332,10 @@ fn wave(
     let inset = px(width / 2.);
     let floor = bounds.origin.y + bounds.size.height;
     let outline = corner.map(|radius| outline(bounds, radius));
+    let mut points = Vec::new();
 
     for (bands, weight) in channels.into_iter().zip(CHANNELS) {
-        let points = crests(bounds, bands, inset);
+        crests_into(bounds, bands, inset, &mut points);
         fill(&points, floor, color, weight, outline.as_deref(), window);
         stroke(
             &points,
@@ -356,12 +365,14 @@ fn glow_line(
     let inset = px(width / 2.);
     let outline =
         corner.map(|radius| outline(bounds, (radius + px(GLOW * GLOW_REACH)) / GLOW_SHRINK));
+    let mut points = Vec::new();
+    let mut edges = Vec::new();
     for (bands, weight) in channels.into_iter().zip(CHANNELS) {
-        let points = crests(bounds, bands, inset);
+        crests_into(bounds, bands, inset, &mut points);
         let color = color.opacity(OPACITY * 2. * (weight * GLOW_OPACITY));
         match &outline {
             Some(outline) => stroke(&points, px(width), color, Some(outline), window),
-            None => columns(&points, inset, color, window),
+            None => columns(&points, inset, color, &mut edges, window),
         }
     }
 }
@@ -369,20 +380,23 @@ fn glow_line(
 /// Strokes the spline through `points` on the GPU, `half` to either side. Each span of the wave
 /// is a column of its own, cut where its points fall to the nearest device pixel, so the columns
 /// tile the wave and none blends over another.
-fn columns(points: &[Point<Pixels>], half: Pixels, color: Hsla, window: &mut Window) {
+fn columns(
+    points: &[Point<Pixels>],
+    half: Pixels,
+    color: Hsla,
+    edges: &mut Vec<Pixels>,
+    window: &mut Window,
+) {
     let reach = half + px(GLOW_COLUMN_REACH);
     let last = points.len() - 1;
     // The ends of the wave are cut square across the line, which leans past them where the line
     // does not run level, so the outer columns reach past them.
-    let edges: Vec<Pixels> = points
-        .iter()
-        .enumerate()
-        .map(|(index, at)| match index {
-            0 => snapped(at.x - reach, window),
-            index if index == last => snapped(at.x + reach, window),
-            _ => snapped(at.x, window),
-        })
-        .collect();
+    edges.clear();
+    edges.extend(points.iter().enumerate().map(|(index, at)| match index {
+        0 => snapped(at.x - reach, window),
+        index if index == last => snapped(at.x + reach, window),
+        _ => snapped(at.x, window),
+    }));
     for index in 0..last {
         let (left, right) = (edges[index], edges[index + 1]);
         if right <= left {
@@ -418,17 +432,23 @@ fn columns(points: &[Point<Pixels>], half: Pixels, color: Hsla, window: &mut Win
     }
 }
 
-/// The points the wave runs through in `bounds`, one per band at the middle of its column and one
-/// at each side of the box level with the band beside it. A band of 1 reaches `inset` below the
-/// top of the box and a band of 0 `inset` above its floor.
-fn crests(bounds: Bounds<Pixels>, bands: &[f32], inset: Pixels) -> Vec<Point<Pixels>> {
+/// Fills `points` with the wave's crests in `bounds`, one per band at the middle of its column and
+/// one at each side of the box level with the band beside it. A band of 1 reaches `inset` below
+/// the top of the box and a band of 0 `inset` above its floor.
+fn crests_into(
+    bounds: Bounds<Pixels>,
+    bands: &[f32],
+    inset: Pixels,
+    points: &mut Vec<Point<Pixels>>,
+) {
     let floor = bounds.origin.y + bounds.size.height;
     let span = (bounds.size.height - inset * 2.).max(px(0.));
     // A band owns a column, not a fence post: its point goes at the middle of the bar the same
     // band draws.
     let step = bounds.size.width / bands.len() as f32;
     let crest = |band: f32| floor - inset - span * band.clamp(0., 1.);
-    let mut points = Vec::with_capacity(bands.len() + 2);
+    points.clear();
+    points.reserve(bands.len() + 2);
     points.push(point(bounds.origin.x, crest(bands[0])));
     points.extend(
         bands.iter().enumerate().map(|(index, band)| {
@@ -439,7 +459,6 @@ fn crests(bounds: Bounds<Pixels>, bands: &[f32], inset: Pixels) -> Vec<Point<Pix
         bounds.origin.x + bounds.size.width,
         crest(bands[bands.len() - 1]),
     ));
-    points
 }
 
 /// The spans of a Catmull-Rom spline through `points`, as the start, the two control points
