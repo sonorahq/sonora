@@ -314,21 +314,16 @@ impl RenderOnce for Page {
         // A see-through window also shows it past the curve of the sheet's top corners, whose
         // cut paints the chrome's see-through colour over it, so with blurs the content still
         // stops short of the band the corners round across, which the header covers anyway.
-        let mask = fold.filter(|_| cx.theme().transparent).map(|(fold, _)| {
+        let cut = fold.filter(|_| cx.theme().transparent).map(|(fold, _)| {
             let corners = Chrome::sheet_corners(cx);
             let band = corners.top_left.max(corners.top_right);
             let edge = match blurring(cx) {
                 true => band,
                 false => fold.covered.max(band),
             };
-            let bar = self.bar.read(cx);
-            let mut bounds = bar.scroll().bounds();
             // The glide moves the content's drawing, its mask included, by its presentation,
-            // so the mask is set that much the other way to stand at `edge` on screen.
-            let inset = (edge - bar.presentation().y).clamp(Pixels::ZERO, bounds.size.height);
-            bounds.origin.y += inset;
-            bounds.size.height -= inset;
-            ContentMask { bounds }
+            // so the cut is set that much the other way to stand at `edge` on screen.
+            edge - self.bar.read(cx).presentation().y
         });
         let pinned = sticky.is_some();
         let parts = self.parts.into_iter().map(|part| {
@@ -337,8 +332,8 @@ impl RenderOnce for Page {
                 Part::Element(element) => element,
                 Part::Table(draw) => draw(framed, pinned, cx),
             };
-            match mask {
-                Some(mask) => BelowHeader { child, mask }.into_any_element(),
+            match cut {
+                Some(cut) => BelowHeader { child, cut }.into_any_element(),
                 None => child,
             }
         });
@@ -388,7 +383,20 @@ fn bleed<S: TableSource>(
 /// let it show through.
 struct BelowHeader {
     child: AnyElement,
-    mask: ContentMask<Pixels>,
+    /// How far below the top of the scroller's own clip the content starts to show.
+    cut: Pixels,
+}
+
+impl BelowHeader {
+    /// The scroller's clip with `cut` taken off its top. It is read from the frame being drawn,
+    /// since the scroll handle only learns the scroller's bounds as it is laid out.
+    fn mask(&self, window: &Window) -> ContentMask<Pixels> {
+        let mut bounds = window.content_mask().bounds;
+        let cut = self.cut.clamp(Pixels::ZERO, bounds.size.height);
+        bounds.origin.y += cut;
+        bounds.size.height -= cut;
+        ContentMask { bounds }
+    }
 }
 
 impl Element for BelowHeader {
@@ -422,7 +430,8 @@ impl Element for BelowHeader {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_content_mask(Some(self.mask), |window| self.child.prepaint(window, cx));
+        let mask = self.mask(window);
+        window.with_content_mask(Some(mask), |window| self.child.prepaint(window, cx));
     }
 
     fn paint(
@@ -435,7 +444,8 @@ impl Element for BelowHeader {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_content_mask(Some(self.mask), |window| self.child.paint(window, cx));
+        let mask = self.mask(window);
+        window.with_content_mask(Some(mask), |window| self.child.paint(window, cx));
     }
 }
 
