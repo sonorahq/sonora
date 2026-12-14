@@ -8,9 +8,9 @@ use gpui::{
     MouseDownEvent, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div,
 };
 use i18n::t;
-use input::{SEARCH_CONTEXT, SearchQueue};
+use input::{OpenSearch, SEARCH_CONTEXT, SearchQueue};
 use music::{Album, Playlist, SavedArtist, Track};
-use router::{Destination, navigate};
+use router::Destination;
 use state::{
     AlbumHit, AppSettings, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit,
     Search, Slot, Sonora,
@@ -23,7 +23,6 @@ use ui::{
     SelectRight, Separator, Submit, Text, Unfold, VAST, scrolled, snapped,
 };
 
-use crate::chrome::panels;
 use crate::chrome::{Chrome, Sides};
 use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
@@ -427,7 +426,10 @@ impl SearchView {
                     return;
                 }
                 self.run(&query, cx);
-                navigate(Destination::Search, cx);
+                // Opening the page through the shortcut's action keeps the keyboard in the field.
+                if !on_search_page(cx) {
+                    window.dispatch_action(Box::new(OpenSearch), cx);
+                }
             }
         }
     }
@@ -1546,7 +1548,7 @@ impl Render for SearchView {
         let asked = !self.search.read(cx).query().trim().is_empty();
         let gutter = Chrome::sides(pad + inset, window, cx);
         let settings = Sonora::global(cx).settings.read(cx);
-        let in_title_bar = !panels::tiled(cx) && centered_search(settings);
+        let in_title_bar = centered_search(settings);
         let results = match self.failure(asked, gutter, cx) {
             Some(failure) => failure,
             None => match (asked, stacked) {
