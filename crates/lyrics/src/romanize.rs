@@ -311,9 +311,6 @@ fn non_latin_mark(letter: char) -> bool {
             | 0xa8e0..=0xa8ff
             | 0xa980..=0xaaff
             | 0xabc0..=0xabff
-            // Arabic Presentation Forms
-            | 0xfb50..=0xfdff
-            | 0xfe70..=0xfefe
         )
 }
 

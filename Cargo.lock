@@ -4357,6 +4357,7 @@ dependencies = [
  "music",
  "pinyin",
  "roxmltree",
+ "unicode-normalization",
 ]
 
 [[package]]

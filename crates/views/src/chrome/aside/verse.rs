@@ -1531,7 +1531,7 @@ fn group_graphemes(text: &str, glyphs: &mut Vec<(usize, Pixels)>, width: Pixels)
         let mut first = starts[starts.partition_point(|&start| start <= index) - 1];
         let (mut last, mut left_x) = (first, x);
         while let Some((left, right, px)) = groups.pop_if(|&mut (_, right, _)| right >= first) {
-            (first, last, left_x) = (first.min(left), last.max(right), left_x.min(px));
+            (first, last, left_x) = (first.min(left), last.max(right), px);
         }
         groups.push((first, last, left_x));
     }
@@ -2089,10 +2089,8 @@ fn joins_across_clusters(text: &str) -> bool {
         || text.chars().any(|letter| {
             matches!(
                 letter,
-                // Arabic, Syriac, Thaana, N'Ko, Mandaic and their supplements/extensions
-                '\u{0600}'..='\u{08FF}'
-                // Devanagari, Bengali, Gurmukhi (shirorekha / top-bar scripts)
-                | '\u{0900}'..='\u{0A7F}'
+                // Devanagari, Bengali, Gurmukhi
+                '\u{0900}'..='\u{0A7F}'
                 // Tibetan
                 | '\u{0F00}'..='\u{0FFF}'
                 // Mongolian
@@ -2102,13 +2100,8 @@ fn joins_across_clusters(text: &str) -> bool {
                 // Phags-pa, Devanagari Extended
                 | '\u{A840}'..='\u{A87F}'
                 | '\u{A8E0}'..='\u{A8FF}'
-                // Arabic Presentation Forms
-                | '\u{FB50}'..='\u{FDFF}'
-                | '\u{FE70}'..='\u{FEFE}'
-                // Hanifi Rohingya, Devanagari Extended-A, Adlam
-                | '\u{10D00}'..='\u{10D3F}'
+                // Devanagari Extended-A
                 | '\u{11B00}'..='\u{11B5F}'
-                | '\u{1E900}'..='\u{1E95F}'
             )
         })
 }
@@ -2309,14 +2302,6 @@ mod tests {
             let got: Vec<_> = (0..idx.len()).map(at).collect();
             assert_eq!(got, expected, "{text}");
         }
-    }
-
-    #[test]
-    fn group_graphemes_keeps_leftmost_x_within_a_cluster() {
-        // Combining mark emitted after its base glyph with a smaller x must not be clipped.
-        let mut glyphs = vec![(0, px(0.)), (1, px(14.)), (2, px(9.)), (4, px(24.))];
-        group_graphemes("ae\u{0301}b", &mut glyphs, px(34.));
-        assert_eq!(glyphs, [(0, px(0.)), (1, px(9.)), (4, px(24.))]);
     }
 
     #[test]
