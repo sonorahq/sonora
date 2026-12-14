@@ -7,6 +7,11 @@ use std::time::{Duration, SystemTime};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+/// Spotify Connect's conventional history window. Local history can be longer.
+pub const RECENT_QUEUE_LIMIT: usize = 10;
+/// Number of upcoming songs in Spotify's Connect queue window.
+pub const UPCOMING_QUEUE_LIMIT: usize = 80;
+
 /// The collection a track plays from, as far as the remote end needs to know it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Collection {
@@ -46,6 +51,8 @@ pub enum Naming {
 /// A particular occurrence of a provider track in the queue, stable as it moves through playback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueuedTrack {
+    /// The provider's own id. The queue report leaves files and stations out, so no other id
+    /// reaches a provider here.
     pub id: String,
     pub uid: String,
     pub queued: bool,
@@ -68,6 +75,14 @@ impl QueuedTrack {
             recommended: false,
         }
     }
+}
+
+/// Sonora's queue around the current occurrence, with history in chronological order.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct QueueWindow {
+    pub previous: Vec<QueuedTrack>,
+    pub current_uid: Option<String>,
+    pub upcoming: Vec<QueuedTrack>,
 }
 
 /// What the app is playing, including the recent and upcoming queue windows. Track IDs belong
@@ -167,7 +182,8 @@ pub enum Command {
     Shuffle(bool),
     Repeat(Repeat),
     /// Adds a track to the end of the hand-made queue, with the id of whoever queued it when
-    /// the provider says who that is. Sent to another device, `added_by` is left out.
+    /// the provider says who that is. Sent to another device, `added_by` is left out. The id is
+    /// the provider's own, since a file or a station never goes to another device.
     Enqueue {
         id: String,
         added_by: Option<String>,
@@ -243,6 +259,9 @@ pub struct JamMember {
     pub host: bool,
     /// Whether they are the listener.
     pub you: bool,
+    /// The slug of the provider they listen on, when the gathering spans several. `None` in a
+    /// provider's own Jam, where everyone listens on it.
+    pub provider: Option<String>,
 }
 
 /// A group listening session the listener has joined, in which the host's playback plays here

@@ -1,14 +1,16 @@
 use std::time::Duration;
 
 use music::{
-    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, Playlist, PlaylistDetail, ReleaseType,
-    Track, TrackId, UserProfile,
+    Album, AlbumDetail, Artist, ArtistProfile, ArtistRef, ItemId, Playlist, PlaylistDetail,
+    ReleaseType, Track, TrackId, UserProfile,
 };
 
 /// The longer edge of a large cover, wide enough for the fullscreen player on a 2x display.
 const COVER_LARGE: u32 = 1200;
 
-pub fn track(source: ytmusic::Track, index: u32) -> Track {
+/// A song as YouTube Music lists it. Only an album listing knows the song's place, so the track
+/// and disc numbers stay unknown here and [`album_detail`] sets them.
+pub fn track(source: ytmusic::Track) -> Track {
     let artists = source
         .artists
         .iter()
@@ -20,7 +22,7 @@ pub fn track(source: ytmusic::Track, index: u32) -> Track {
         .into_iter()
         .map(|artist| ArtistRef {
             name: artist.name,
-            id: artist.id,
+            id: artist.id.map(ItemId::provider),
             channel: artist.channel,
         })
         .collect();
@@ -38,14 +40,15 @@ pub fn track(source: ytmusic::Track, index: u32) -> Track {
             .into(),
         // YouTube Music names a song's own artists only
         album_artist: Default::default(),
-        album_id: source.album.and_then(|album| album.id).map(Into::into),
+        album_id: source
+            .album
+            .and_then(|album| album.id)
+            .map(ItemId::provider),
         cover: cover(&source.thumbnails).map(Into::into),
         duration: source.duration.unwrap_or(Duration::ZERO),
         added_at: None,
         popularity: 0,
         explicit: source.explicit,
-        track_number: index + 1,
-        disc_number: 1,
         ..Track::default()
     }
 }
@@ -58,7 +61,7 @@ pub fn album(source: ytmusic::Album) -> Album {
         .collect::<Vec<_>>()
         .join(", ");
     Album {
-        id: source.browse_id,
+        id: ItemId::provider(source.browse_id),
         name: source.title,
         artists,
         artist_refs: source
@@ -66,7 +69,7 @@ pub fn album(source: ytmusic::Album) -> Album {
             .into_iter()
             .map(|artist| ArtistRef {
                 name: artist.name,
-                id: artist.id,
+                id: artist.id.map(ItemId::provider),
                 channel: artist.channel,
             })
             .collect(),
@@ -91,7 +94,9 @@ pub fn album_detail(source: ytmusic::AlbumDetail) -> AlbumDetail {
         .enumerate()
         .map(|(index, item)| Track {
             release_date,
-            ..track(item, index as u32)
+            track_number: index as u32 + 1,
+            disc_number: 1,
+            ..track(item)
         })
         .collect();
     AlbumDetail {
@@ -104,7 +109,7 @@ pub fn album_detail(source: ytmusic::AlbumDetail) -> AlbumDetail {
 pub fn playlist(source: ytmusic::Playlist, owned: bool, public: bool) -> Playlist {
     Playlist {
         revision: None,
-        id: source.id,
+        id: ItemId::provider(source.id),
         name: source.title,
         owner: source.author.unwrap_or_default(),
         owner_id: String::new(),
@@ -113,6 +118,7 @@ pub fn playlist(source: ytmusic::Playlist, owned: bool, public: bool) -> Playlis
         blend: false,
         public: source.public.unwrap_or(public),
         cover: cover(&source.thumbnails),
+        cover_origin: music::CoverOrigin::Unknown,
         track_count: source.track_count.unwrap_or(0),
         modified_at: None,
         read_only: false,
@@ -122,12 +128,7 @@ pub fn playlist(source: ytmusic::Playlist, owned: bool, public: bool) -> Playlis
 pub fn playlist_detail(source: ytmusic::PlaylistDetail) -> PlaylistDetail {
     let owned = source.playlist.owned;
     let public = source.public;
-    let tracks = source
-        .tracks
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| track(item, index as u32))
-        .collect();
+    let tracks = source.tracks.into_iter().map(track).collect();
     PlaylistDetail {
         playlist: playlist(source.playlist, owned, public),
         tracks,
@@ -136,22 +137,12 @@ pub fn playlist_detail(source: ytmusic::PlaylistDetail) -> PlaylistDetail {
 }
 
 pub fn playlist_page(source: ytmusic::PlaylistPage) -> (Vec<Track>, Option<String>) {
-    let tracks = source
-        .tracks
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| track(item, index as u32))
-        .collect();
+    let tracks = source.tracks.into_iter().map(track).collect();
     (tracks, source.continuation)
 }
 
 pub fn artist(source: ytmusic::Artist) -> Artist {
-    let top_tracks = source
-        .top_tracks
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| track(item, index as u32))
-        .collect();
+    let top_tracks = source.top_tracks.into_iter().map(track).collect();
     let albums = source
         .albums
         .into_iter()

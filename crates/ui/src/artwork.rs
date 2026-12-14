@@ -29,6 +29,9 @@ use std::time::{Duration, Instant};
 const FILE_PREFIX: &str = "file://";
 
 const FALLBACK_ICON: &str = "icons/music.svg";
+/// How much of a veiled cover its glyph spans, and the least it may be.
+const VEIL_GLYPH_RATIO: f32 = 0.34;
+const VEIL_GLYPH_MIN: Pixels = px(12.);
 pub(crate) const ROUNDED: Pixels = px(4.);
 /// What the cache trims back to at the least. The budget grows to one screenful of the
 /// largest window a cover was drawn in, plus the `PREFETCH_REACH` laid out past both of its
@@ -97,7 +100,7 @@ thread_local! {
 }
 
 type Job = Box<dyn FnOnce() + Send>;
-type Settled = Box<dyn FnOnce(bool)>;
+type Settled = Box<dyn FnOnce(&[bool])>;
 
 #[derive(Clone, Hash)]
 struct ArtworkSource {
@@ -402,7 +405,8 @@ fn scaled(
     }
 }
 
-fn bgra(image: &mut RgbaImage) {
+/// Swaps a decoded image from RGBA to the BGRA the renderer draws from.
+pub(crate) fn bgra(image: &mut RgbaImage) {
     for pixel in image.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -1215,9 +1219,9 @@ impl Prefetch {
         }
     }
 
-    /// Tells `settled` once the rows are laid out whether every cover they asked for was
-    /// ready, as [`prefetch`] answers it.
-    pub fn on_settled(mut self, settled: impl FnOnce(bool) + 'static) -> Self {
+    /// Tells `settled` once the rows are laid out whether every cover each of them asked for
+    /// was ready, as [`prefetch`] answers it, in the order the rows were given.
+    pub fn on_settled(mut self, settled: impl FnOnce(&[bool]) + 'static) -> Self {
         self.settled = Some(Box::new(settled));
         self
     }
@@ -1242,12 +1246,13 @@ impl Element for Prefetch {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut ready = true;
-        for row in self.rows.drain(..) {
-            ready &= prefetch(row, window, cx);
-        }
+        let ready: Vec<bool> = self
+            .rows
+            .drain(..)
+            .map(|row| prefetch(row, window, cx))
+            .collect();
         if let Some(settled) = self.settled.take() {
-            settled(ready);
+            settled(&ready);
         }
         let style = Style {
             position: Position::Absolute,
@@ -1468,7 +1473,7 @@ impl RenderOnce for Artwork {
         let theme = *cx.theme();
         let muted = theme.muted_foreground;
         let glyph = match accent {
-            true => legible(theme.tint.unwrap_or(theme.primary), theme.background),
+            true => legible(theme.primary, theme.background),
             false => muted.opacity(0.5),
         };
         let size = snapped(size, window);
@@ -1578,7 +1583,7 @@ impl RenderOnce for Artwork {
 fn refined<T: Styled + InteractiveElement>(mut element: T, mut caller: Interactivity) -> T {
     let mut style = std::mem::take(element.style());
     style.refine(&caller.base_style);
-    *caller.base_style = style;
+    caller.base_style = style;
     *element.interactivity() = caller;
     element
 }
@@ -1605,6 +1610,44 @@ fn blank(
                 .size(size.min(tall) * 0.46)
                 .text_color(glyph),
         )
+}
+
+/// Lays `icon` over `cover`, a square `size` wide, under the theme's overlay veil rounded to
+/// `corner`. It marks a cover that alone would pass for something else, as a folder wearing
+/// the cover of a playlist inside it does.
+pub fn marked(
+    cover: impl IntoElement,
+    size: Pixels,
+    corner: Pixels,
+    icon: impl Into<SharedString>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let glyph = px((size / px(1.) * VEIL_GLYPH_RATIO).round()).max(VEIL_GLYPH_MIN);
+
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(cover)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(corner)
+                .bg(theme.overlay)
+                .child(
+                    svg()
+                        .path(icons::path(icon.into()))
+                        .size(glyph)
+                        .flex_none()
+                        .text_color(theme.overlay_foreground),
+                ),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

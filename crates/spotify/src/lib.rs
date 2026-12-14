@@ -1,11 +1,14 @@
 pub mod auth;
 
+mod ai;
 mod albums;
 mod artists;
 mod client;
 mod collection;
 mod connect;
+mod credits;
 mod feeds;
+mod folders;
 mod links;
 mod lyrics;
 mod playback;
@@ -23,8 +26,9 @@ use async_trait::async_trait;
 
 use crate::playback::Factory;
 use music::features::{
-    CollectionRadio, DownloadGap, Downloads, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers,
-    PlaylistOrder, PlaylistVisibility, Qualities, Radio,
+    AccountPages, AiMarks, ArtistBios, CollectionRadio, DownloadGap, Downloads, EditorsPicks,
+    FolderEdits, IsrcLookup, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers, PlaylistFolders,
+    PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
 };
 use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
@@ -70,20 +74,32 @@ impl SpotifyProvider {
     async fn session(&self, session: session::Session) -> Result<ProviderSession> {
         let client = Arc::new(SpotifyClient::new(session.clone()));
         let profile = client.profile().await?;
+        let marks = Arc::new(ai::Marks::new(session.clone()));
         let playback = Arc::new(Factory::new(session));
         let features = Features::default()
+            .fact(ArtistBios)
             .with::<dyn Radio>(client.clone())
             .with::<dyn CollectionRadio>(client.clone())
             .with::<dyn NewReleases>(client.clone())
+            .with::<dyn EditorsPicks>(client.clone())
             .with::<dyn Pins>(client.clone())
             .with::<dyn PlaylistCovers>(client.clone())
             .with::<dyn PlaylistOrder>(client.clone())
             .with::<dyn PlaylistVisibility>(client.clone())
+            .with::<dyn PlaylistFolders>(client.clone())
+            .with::<dyn FolderEdits>(client.clone())
+            .with::<dyn IsrcLookup>(client.clone())
+            .with::<dyn AiMarks>(marks)
+            .fact(AccountPages::Profiles)
             .fact(Playcounts)
             .fact(Keeps)
             .fact(Downloads)
             .fact(DownloadGap(playback::DOWNLOAD_GAP))
-            .fact(Qualities(playback::QUALITIES));
+            .fact(Qualities(playback::QUALITIES))
+            .fact(PublicService {
+                domain: "spotify.com",
+                ids: ServiceIds::Spotify,
+            });
         Ok(ProviderSession {
             profile,
             api: client,

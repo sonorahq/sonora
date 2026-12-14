@@ -1,21 +1,19 @@
 use std::rc::Rc;
 
-use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, MouseDownEvent, Pixels, SharedString, Window, div};
 use music::{GenreItem, Track};
 use state::Playback;
-use ui::{ActiveTheme as _, Button, Card, heading, snapped, vacant};
+use ui::{ActiveTheme as _, Card, Label, snapped};
 
 use crate::shared::cards;
-use crate::shared::shelves::heading_line;
+use crate::shared::shelves::{PagedHead, PagingClick};
 use crate::shared::track_card::{ContextHandler, StartHandler, TrackCard};
 
+/// How many rows a column of the deck holds unless the screen asks for another depth.
 const ROWS: usize = 5;
 const MAX_COLUMNS: usize = 3;
 const MIN_COLUMN_WIDTH: Pixels = gpui::px(280.);
-
-type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 pub(crate) fn column_count(width: Pixels) -> usize {
     ((width / MIN_COLUMN_WIDTH).floor().max(1.) as usize).min(MAX_COLUMNS)
@@ -25,20 +23,29 @@ pub(crate) fn column_count(width: Pixels) -> usize {
 pub(crate) struct Shape {
     pub(crate) columns: usize,
     pub(crate) pages: usize,
+    /// How many rows each column holds.
+    rows: usize,
 }
 
 impl Shape {
     pub(crate) fn new(width: Pixels, count: usize) -> Self {
+        Self::deep(width, count, ROWS)
+    }
+
+    /// The shape of a deck whose columns hold `rows` rows each, as [`Picks::rows`] sets it.
+    pub(crate) fn deep(width: Pixels, count: usize, rows: usize) -> Self {
         let columns = column_count(width);
+        let rows = rows.max(1);
 
         Self {
             columns,
-            pages: count.div_ceil(columns * ROWS).max(1),
+            pages: count.div_ceil(columns * rows).max(1),
+            rows,
         }
     }
 
     fn slots(self) -> usize {
-        self.columns * ROWS
+        self.columns * self.rows
     }
 }
 
@@ -69,10 +76,12 @@ pub(crate) struct Picks {
     playback: Entity<Playback>,
     width: Pixels,
     page: usize,
+    depth: usize,
     detailed: bool,
+    credited: bool,
     loading: bool,
-    on_previous: Option<ClickHandler>,
-    on_next: Option<ClickHandler>,
+    on_previous: Option<PagingClick>,
+    on_next: Option<PagingClick>,
     on_context_menu: Option<ContextHandler>,
     on_start: Option<StartHandler>,
 }
@@ -93,7 +102,9 @@ impl Picks {
             playback,
             width,
             page,
+            depth: ROWS,
             detailed: false,
+            credited: false,
             loading: false,
             on_previous: None,
             on_next: None,
@@ -119,7 +130,9 @@ impl Picks {
             playback,
             width,
             page,
+            depth: ROWS,
             detailed: false,
+            credited: false,
             loading: false,
             on_previous: None,
             on_next: None,
@@ -138,8 +151,21 @@ impl Picks {
         self
     }
 
+    /// Holds `rows` rows in each column rather than five, for a deck that should stand lower.
+    /// Whoever pages it counts the pages with [`Shape::deep`].
+    pub(crate) fn rows(mut self, rows: usize) -> Self {
+        self.depth = rows.max(1);
+        self
+    }
+
     pub(crate) fn detailed(mut self) -> Self {
         self.detailed = true;
+        self
+    }
+
+    /// Names the artists on every detailed row, for a deck of songs by different artists.
+    pub(crate) fn credited(mut self) -> Self {
+        self.credited = true;
         self
     }
 
@@ -152,7 +178,7 @@ impl Picks {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_previous = Some(Rc::new(handler));
+        self.on_previous = Some(Box::new(handler));
         self
     }
 
@@ -160,7 +186,7 @@ impl Picks {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_next = Some(Rc::new(handler));
+        self.on_next = Some(Box::new(handler));
         self
     }
 
@@ -181,7 +207,8 @@ impl Picks {
 impl RenderOnce for Picks {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
-        let shape = Shape::new(self.width, self.rows.len());
+        let shape = Shape::deep(self.width, self.rows.len(), self.depth);
+        let depth = shape.rows;
         let page = self.page.min(shape.pages.saturating_sub(1));
         let start = page * shape.slots();
         let row = snapped(theme.metrics.list_row, window);
@@ -199,63 +226,19 @@ impl RenderOnce for Picks {
             .flex()
             .flex_col()
             .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .justify_between()
-                    .gap_4()
+                PagedHead::new(id, i18n::lookup(self.title, None))
                     .pb_3()
-                    .child({
-                        let title = i18n::lookup(self.title, None);
-                        heading(title.clone(), cx)
-                            .id(SharedString::from(format!("{id}-heading")))
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(title)
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            // As tall as the title's line and at the bottom of the header with
-                            // it, so the arrows centre on the title.
-                            .h(heading_line(window, cx))
-                            .child(
-                                Button::new(SharedString::from(format!("{id}-previous")))
-                                    .small()
-                                    .outline()
-                                    .icon("icons/chevron-left.svg")
-                                    .tooltip("common-previous")
-                                    .disabled(empty || page == 0)
-                                    .when_some(on_previous, |button, handler| {
-                                        button.on_click(move |event, window, cx| {
-                                            handler(event, window, cx)
-                                        })
-                                    }),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("{id}-next")))
-                                    .small()
-                                    .outline()
-                                    .icon("icons/chevron-right.svg")
-                                    .tooltip("common-next")
-                                    .disabled(empty || page + 1 >= shape.pages)
-                                    .when_some(on_next, |button, handler| {
-                                        button.on_click(move |event, window, cx| {
-                                            handler(event, window, cx)
-                                        })
-                                    }),
-                            ),
+                    .arrows(
+                        (empty || page == 0, on_previous),
+                        (empty || page + 1 >= shape.pages, on_next),
                     ),
             )
             .when(barren, |this| {
                 let vacancy = i18n::lookup(self.vacancy, None);
                 this.child(
-                    vacant(vacancy.clone(), cx)
-                        .id(SharedString::from(format!("{id}-vacancy")))
-                        .role(Role::Label)
-                        .aria_value(vacancy),
+                    Label::new(vacancy)
+                        .vacant()
+                        .spoken(SharedString::from(format!("{id}-vacancy"))),
                 )
             })
             .when(!barren, |this| {
@@ -272,15 +255,15 @@ impl RenderOnce for Picks {
                             |this| {
                                 this.children((0..shape.columns).map(|column| {
                                     column_shell(column, theme.border).children(
-                                        (0..ROWS).map(|slot| skeleton(id, column * ROWS + slot)),
+                                        (0..depth).map(|slot| skeleton(id, column * depth + slot)),
                                     )
                                 }))
                             },
                             |this| {
                                 this.children((0..shape.columns).map(|column| {
-                                    column_shell(column, theme.border).children((0..ROWS).map(
+                                    column_shell(column, theme.border).children((0..depth).map(
                                         |slot| {
-                                            let place = start + column * ROWS + slot;
+                                            let place = start + column * depth + slot;
 
                                             match &rows {
                                                 Rows::Tracks(tracks) if place < tracks.len() => {
@@ -291,6 +274,7 @@ impl RenderOnce for Picks {
                                                         self.playback.clone(),
                                                     )
                                                     .detailed(self.detailed)
+                                                    .credited(self.credited)
                                                     .context(on_context_menu.clone())
                                                     .start(on_start.clone())
                                                     .render(cx)
@@ -378,5 +362,12 @@ mod tests {
                 assert!((shape.pages - 1) * shape.slots() < count.max(1));
             }
         }
+    }
+
+    #[test]
+    fn a_lower_deck_pages_more_often() {
+        assert_eq!(Shape::deep(px(560.), 30, 3).pages, 5);
+        assert_eq!(Shape::deep(px(840.), 30, 3).slots(), 9);
+        assert_eq!(Shape::deep(px(840.), 0, 3).pages, 1);
     }
 }

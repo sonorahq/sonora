@@ -10,21 +10,22 @@ use std::time::Instant;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, DispatchPhase, FocusHandle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent, SharedString, Size, WeakEntity, Window,
-    anchored, canvas, deferred, div, point, px, rems, size,
+    App, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent,
+    SharedString, Size, WeakEntity, Window, anchored, canvas, deferred, div, point, px, rems, size,
 };
 use input::{COVER_VIEWER_CONTEXT, ToggleFullscreen, ZoomIn, ZoomOut, ZoomReset};
+use ui::FocusAfterFrame as _;
 use ui::{
     ActiveTheme as _, Artwork, Button, Dismiss, Flight, Motion, Shield, Springs, Sprung, Zoom,
     css_ease_out, snapped,
 };
 
-use music::is_local_id;
-use state::{SessionEvent, Sonora};
+use state::{Outcome, SessionEvent, Shelf, Sonora, Toasts};
 
-use crate::chrome::Timeline;
+use crate::chrome::{Footing, Timeline};
 use crate::shared::hero::{COVER_FLIGHT, PageHero};
+use crate::shared::shelved::Shelved;
 
 /// How dark the window goes behind the artwork.
 const BACKDROP: f32 = 0.85;
@@ -51,6 +52,9 @@ const PAN_REST: f32 = 0.05;
 /// The padding and the border of the pill that holds the controls.
 const CONTROLS_PAD: Rems = rems(0.25);
 const CONTROLS_BORDER: Pixels = px(1.);
+/// The deferred layer the viewer draws on, above the sidebars' resize grips on layer 0 so they
+/// cannot be grabbed through the backdrop.
+const LAYER: usize = 1;
 
 /// A drag in progress: where the pointer grabbed the artwork and where the artwork was.
 #[derive(Clone, Copy)]
@@ -60,9 +64,8 @@ struct Drag {
 }
 
 struct Open {
-    /// The id of the page item the cover belongs to, which the viewer closes once the page shows
-    /// another.
-    owner: Option<String>,
+    /// The page item the cover belongs to, which the viewer closes once the page shows another.
+    owner: Option<Shelved>,
     title: SharedString,
     large: SharedString,
     /// Whether the page draws the cover as a circle, as an artist's portrait, so the flight
@@ -193,15 +196,23 @@ impl CoverViewer {
             // within one frame, so the page's stale check can miss it. A local item's art does
             // not depend on the account.
             if matches!(event, SessionEvent::SignedOut | SessionEvent::SignedIn)
-                && this
-                    .open
-                    .as_ref()
-                    .is_some_and(|open| !open.owner.as_deref().is_some_and(is_local_id))
+                && this.open.as_ref().is_some_and(|open| {
+                    !open.owner.as_ref().is_some_and(|owner| owner.shelf.local())
+                })
             {
                 this.force_close(None, cx);
             }
         })
         .detach();
+        // A page left with the viewer open keeps it, unseen, so the toasts go back to the shell
+        // until the viewer renders open again.
+        cx.subscribe(
+            &router::trail(cx),
+            |_, _, _: &router::NavigationEvent, cx| Footing::lower(cx.entity_id(), cx),
+        )
+        .detach();
+        let me = cx.entity_id();
+        cx.on_release(move |_, cx| Footing::lower(me, cx)).detach();
         Self {
             open: None,
             shown: Sprung::at(0.),
@@ -218,17 +229,14 @@ impl CoverViewer {
     /// in from the page hero's, which is a circle when `round`.
     pub(crate) fn open(
         &mut self,
-        owner: Option<String>,
+        owner: Option<Shelved>,
         title: SharedString,
         large: String,
         round: bool,
         cx: &mut Context<Self>,
     ) {
-        let session = Sonora::global(cx).session.read(cx);
-        let client = match owner.as_deref() {
-            Some(id) if is_local_id(id) => session.local_client(),
-            _ => session.client(),
-        };
+        let shelf = owner.as_ref().map_or(Shelf::Streaming, |owner| owner.shelf);
+        let client = Sonora::global(cx).session.read(cx).client_of(shelf);
         let full = client
             .and_then(|client| client.cover_original(&large))
             .filter(|full| full != &large)
@@ -260,6 +268,12 @@ impl CoverViewer {
         cx.notify();
     }
 
+    /// Hands the toasts back to the shell for a frame the page draws without `viewer`, such as
+    /// one that shows a failure in its place. The viewer raises them again once it draws open.
+    pub(crate) fn unseen(viewer: &Entity<Self>, cx: &mut App) {
+        Footing::lower(viewer.entity_id(), cx);
+    }
+
     /// Whether the viewer shows a cover, including while it flies back onto the page.
     pub(crate) fn is_open(&self) -> bool {
         self.open.is_some()
@@ -269,14 +283,15 @@ impl CoverViewer {
     /// cover `cover`, after navigation or a provider switch that signs the cover url anew.
     pub(crate) fn close_if_stale(
         &mut self,
-        owner: Option<&str>,
+        owner: Option<&Shelved>,
         cover: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let stale = self.open.as_ref().is_some_and(|open| {
-            open.owner.as_deref() != owner || Some(open.large.as_ref()) != cover
-        });
+        let stale = self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.owner.as_ref() != owner || Some(open.large.as_ref()) != cover);
         if stale {
             self.force_close(Some(window), cx);
         }
@@ -290,8 +305,10 @@ impl CoverViewer {
         }
         self.open = None;
         self.grab = false;
+        // The page under the viewer may not draw it again, as when it shows a failure instead.
+        Footing::lower(cx.entity_id(), cx);
         if let (Some(window), Some(focus)) = (window, self.restore.take()) {
-            ui::focus_after_frame(&focus, window, cx);
+            focus.focus_after_frame(window, cx);
         }
         self.restore = None;
         cx.notify();
@@ -433,10 +450,11 @@ impl Render for CoverViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.grab {
             self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
+            self.focus.focus_after_frame(window, cx);
             self.grab = false;
         }
         let Some(closing) = self.open.as_ref().map(|open| open.closing) else {
+            Footing::lower(cx.entity_id(), cx);
             return div().into_any_element();
         };
         let target = match closing {
@@ -451,6 +469,13 @@ impl Render for CoverViewer {
         };
         let shown = self.shown.follow(target, spring, FADE_REST, window, cx);
         let stage = Stage::measure(window, cx);
+        // The toasts stand over the controls while the viewer is open, and go back to the
+        // player bar as it closes.
+        match closing {
+            false => Footing::open(window.viewport_size().height - stage.top - stage.controls)
+                .raise(cx.entity_id(), cx),
+            true => Footing::lower(cx.entity_id(), cx),
+        }
         if let Some(open) = self.open.as_mut().filter(|open| open.fresh) {
             // The flight reports its scale only once it has drawn, so the first frame starts
             // the corners from the hero cover's size, where the cover takes off.
@@ -521,6 +546,9 @@ impl Render for CoverViewer {
         // fade in over it as each one is decoded for the viewer's size.
         let large = open.large.clone();
         let full = open.full.clone();
+        // The best copy's web address, for the copy button. A local cover has none to share.
+        let address = Some(full.as_ref().unwrap_or(&large).to_string())
+            .filter(|url| url.starts_with("http://") || url.starts_with("https://"));
         let large_in = fade_in(
             &mut open.large_at,
             Artwork::decoded(&large, sample, window, cx),
@@ -636,6 +664,17 @@ impl Render for CoverViewer {
                                 this.zoom_to(1., None, window, cx)
                             })),
                     )
+                    .when_some(address, |this, address| {
+                        this.child(
+                            button("cover-copy-address", "icons/copy.svg", "cover-copy-address")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        address.clone(),
+                                    ));
+                                    Toasts::show(Outcome::Done, "toast-link-copied", cx);
+                                }),
+                        )
+                    })
                     .child(
                         button("cover-close", "icons/x.svg", "common-dismiss")
                             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
@@ -706,7 +745,9 @@ impl Render for CoverViewer {
             }))
             // The fullscreen player would open under the viewer, so its key does nothing here.
             .on_action(|_: &ToggleFullscreen, _, cx| cx.stop_propagation())
-            .child(deferred(anchored().position(Point::default()).child(frame)))
+            .child(
+                deferred(anchored().position(Point::default()).child(frame)).with_priority(LAYER),
+            )
             .into_any_element()
     }
 }

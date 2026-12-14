@@ -132,6 +132,7 @@ async fn measure(track: &Track, providers: &[Arc<dyn LyricsProvider>]) -> Row {
         duration: track.duration,
         track: Some(TrackKey {
             provider: "spotify",
+            kind: "spotify",
             id: id.clone(),
         }),
     };

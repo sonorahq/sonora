@@ -1,9 +1,6 @@
 use music::{Album, Playlist, SavedArtist, Track};
 use state::{Hit, Leaving, Origin, Whence};
-use ui::{Pin, PinKind};
-
-/// The origin tag of a song dragged from the favorites. A playlist's tag is its id.
-const LIKED: &str = "liked";
+use ui::{DragOrigin, Pin, PinKind};
 
 pub(crate) trait Pinned {
     fn pin(&self) -> Option<Pin>;
@@ -28,14 +25,14 @@ impl Pinned for Album {
     fn pin(&self) -> Option<Pin> {
         let cover = self.cover_large.clone().or_else(|| self.cover.clone());
 
-        Some(Pin::new(PinKind::Album, self.id.clone(), self.name.clone()).cover(cover))
+        Some(Pin::new(PinKind::Album, self.id.to_string(), self.name.clone()).cover(cover))
     }
 }
 
 impl Pinned for Playlist {
     fn pin(&self) -> Option<Pin> {
         Some(
-            Pin::new(PinKind::Playlist, self.id.clone(), self.name.clone())
+            Pin::new(PinKind::Playlist, self.id.to_string(), self.name.clone())
                 .cover(self.cover.clone()),
         )
     }
@@ -44,7 +41,8 @@ impl Pinned for Playlist {
 impl Pinned for SavedArtist {
     fn pin(&self) -> Option<Pin> {
         Some(
-            Pin::new(PinKind::Artist, self.id.clone(), self.name.clone()).cover(self.cover.clone()),
+            Pin::new(PinKind::Artist, self.id.to_string(), self.name.clone())
+                .cover(self.cover.clone()),
         )
     }
 }
@@ -74,23 +72,22 @@ impl Pinned for Hit {
             ),
         };
 
-        Some(Pin::new(kind, id, name).cover(cover))
+        Some(Pin::new(kind, id.to_string(), name).cover(cover))
     }
 }
 
-/// The drag tag for a song picked up from `origin`: the favorites or a playlist id, else `None`.
-pub(crate) fn origin_tag(origin: &Origin) -> Option<String> {
-    match origin.whence {
-        Whence::Saved => Some(LIKED.to_owned()),
-        Whence::Playlist => Some(origin.id.clone()),
-        _ => None,
-    }
+/// The drag tag for a song picked up from `origin`: what a move takes it out of, the favorites
+/// or a playlist, else `None`.
+pub(crate) fn origin_tag(origin: &Origin) -> Option<DragOrigin> {
+    let leaving = match origin.whence {
+        Whence::Saved => Leaving::Liked,
+        Whence::Playlist => Leaving::Playlist(origin.id.clone()),
+        _ => return None,
+    };
+    Some(DragOrigin::new(leaving))
 }
 
-/// Reads back a tag written by `origin_tag`.
-pub(crate) fn leaving(tag: &str) -> Leaving {
-    match tag {
-        LIKED => Leaving::Liked,
-        id => Leaving::Playlist(id.to_owned()),
-    }
+/// What a song dragged with `tag` leaves when it moves, as `origin_tag` put it.
+pub(crate) fn leaving(tag: &DragOrigin) -> Option<Leaving> {
+    tag.get::<Leaving>().cloned()
 }

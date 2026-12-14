@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, Div, ElementId, SharedString, StyleRefinement, TextAlign, Window, div, svg,
 };
 
-use crate::label::vacant;
+use crate::label::Label;
 use crate::metrics::Text;
 use crate::theme::ActiveTheme as _;
 
@@ -114,20 +114,23 @@ impl RenderOnce for Vacancy {
                         .text_color(theme.muted_foreground.opacity(GLYPH)),
                 )
             })
-            .child({
-                let text = match detail.clone() {
-                    Some(detail) => caption(label.clone(), detail, cx),
-                    None => vacant(label.clone(), cx),
-                };
-                match spoken {
-                    Some(id) => text
-                        .id(id)
-                        .role(Role::Label)
-                        .aria_value(label)
-                        .when_some(detail, |this, detail| this.aria_description(detail))
-                        .into_any_element(),
-                    None => text.into_any_element(),
+            .child(match detail {
+                Some(detail) => {
+                    let text = caption(label.clone(), detail.clone(), cx);
+                    match spoken {
+                        Some(id) => text
+                            .id(id)
+                            .role(Role::Label)
+                            .aria_value(label)
+                            .aria_description(detail)
+                            .into_any_element(),
+                        None => text.into_any_element(),
+                    }
                 }
+                None => match spoken {
+                    Some(id) => Label::new(label).vacant().spoken(id).into_any_element(),
+                    None => Label::new(label).vacant().into_any_element(),
+                },
             })
             .when_some(action, |this, action| this.child(action));
 

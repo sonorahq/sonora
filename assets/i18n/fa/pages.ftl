@@ -185,28 +185,15 @@ search-saved =
 # song page
 song-eyebrow = آهنگ
 song-view-album = مشاهده آلبوم
-song-about = درباره این آهنگ
-song-album = آلبوم
 song-album-artist = هنرمند آلبوم
-song-released = تاریخ انتشار
-song-streams = تعداد پخش
 song-position = جایگاه
 song-label = ناشر
-song-popularity = محبوبیت
-song-disc-track = دیسک { $disc }، قطعه { $track }
-song-track = قطعه { $track }
 song-credits = عوامل
 song-performed-by = اجرا توسط
-song-details = ژانرها و جزئیات
-song-genres = ژانرها
 song-tempo = تمپو
-song-moods = حال‌وهوا
-song-tags = برچسب‌ها
 song-language = زبان
-song-content = محتوا
 song-explicit = صریح
 song-local = فایل محلی
-song-clean = پاک
 artist-about = درباره هنرمند
 artist-about-fallback = آهنگ‌های محبوب و آثار این هنرمند را بشناسید.
 artist-about-open = رفتن به هنرمند
@@ -236,6 +223,7 @@ tags-composer = آهنگساز
 tags-publisher = ناشر
 tags-isrc = ISRC
 tags-comment = نظر
+tags-keep-dates = حفظ تاریخ فایل
 
 # New releases
 releases-eyebrow = از هنرمندانی که دنبال می‌کنید

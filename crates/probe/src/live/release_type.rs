@@ -83,7 +83,7 @@ async fn ep_is_labelled(provider: &str, api: &dyn MusicApi) -> Result<()> {
         );
     };
     let detail = api
-        .album(&hit.id)
+        .album(hit.id.as_str())
         .await
         .with_context(|| format!("{provider} could not load album {}", hit.id))?;
 

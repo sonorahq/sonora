@@ -1,6 +1,9 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, Div, ElementId, FontWeight, Rems, SharedString, Stateful, div, rems};
+use gpui::{
+    App, Div, ElementId, FontWeight, Rems, SharedString, StyleRefinement, TextAlign, Window, div,
+    rems, svg,
+};
 
 use crate::metrics::Text;
 use crate::tabular;
@@ -22,132 +25,214 @@ pub trait Tails: Styled + Sized {
 
 impl<T: Styled> Tails for T {}
 
-/// A line of static text that screen readers can reach. AccessKit names a `Role::Label` node by
-/// its value and ignores its aria label, so the text goes in as the value.
-pub fn spoken(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    let text = text.into();
-    div()
-        .id(id)
-        .role(Role::Label)
-        .aria_value(text.clone())
-        .child(text)
+/// Small, faint and semibold text, the look of a group's or a column's name.
+pub trait Faint: Styled + Sized {
+    fn faint(self, cx: &App) -> Self {
+        let theme = cx.theme();
+        self.flex_none()
+            .text_size(theme.text(Text::Small))
+            .text_color(theme.muted_foreground)
+            .font_weight(FontWeight::SEMIBOLD)
+    }
 }
 
-/// A `spoken` value that keeps the width of the widest of `widths`, centred in tabular digits, so
-/// the buttons either side of a stepper stay put as the value changes. `widths` should hold every
-/// value the line can show, or at least the longest ones. Only `text` reaches screen readers.
-pub fn spoken_steady(
-    id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
-    widths: impl IntoIterator<Item = SharedString>,
-) -> Stateful<Div> {
-    spoken(id, text)
-        .flex()
-        .flex_col()
-        .items_center()
-        .font_features(tabular())
-        .children(
-            widths
-                .into_iter()
-                .map(|width| div().h_0().overflow_hidden().invisible().child(width)),
-        )
+impl<T: Styled> Faint for T {}
+
+/// A line of text in one of the app's looks. Caller styles go over the look's own. Screen
+/// readers reach it once `spoken`, `heading` or `status` gives it an id.
+#[derive(IntoElement)]
+pub struct Label {
+    text: SharedString,
+    look: Look,
+    icon: Option<&'static str>,
+    /// The texts whose widest width the label keeps, empty for a label that takes its own.
+    widths: Vec<SharedString>,
+    style: StyleRefinement,
 }
 
-pub fn eyebrow(label: impl Into<SharedString>, cx: &App) -> Div {
-    faint(cx).child(label.into())
+/// A [`Label`] that screen readers reach under its id.
+#[derive(IntoElement)]
+pub struct SpokenLabel {
+    label: Label,
+    id: ElementId,
+    voice: Voice,
+    /// What screen readers read in place of the text.
+    said: Option<SharedString>,
 }
 
-/// An eyebrow with `icon` before it, the heading of a settings group.
-pub fn eyebrow_with(icon: Option<&'static str>, label: impl Into<SharedString>, cx: &App) -> Div {
-    let theme = cx.theme();
-
-    faint(cx)
-        .flex()
-        .items_center()
-        .gap_2()
-        .children(icon.map(|icon| {
-            gpui::svg()
-                .path(icons::path(icon))
-                .size(theme.text(Text::Small))
-                .flex_none()
-                .text_color(theme.muted_foreground)
-        }))
-        .child(label.into())
+/// The text size, weight and spacing a label draws with.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Look {
+    #[default]
+    Plain,
+    Eyebrow,
+    Title,
+    Vacant,
 }
 
-pub fn faint(cx: &App) -> Div {
-    let theme = cx.theme();
-
-    div()
-        .flex_none()
-        .text_size(theme.text(Text::Small))
-        .text_color(theme.muted_foreground)
-        .font_weight(FontWeight::SEMIBOLD)
+/// What a screen reader hears a label as.
+enum Voice {
+    /// Static text. AccessKit names a `Role::Label` node by its value and ignores its aria
+    /// label, so the text goes in as the value.
+    Label,
+    /// A heading at this level, one for a page title and two for a section.
+    Heading(usize),
+    /// A status, which screen readers announce as it appears and changes.
+    Status,
 }
 
-pub fn vacant(label: impl Into<SharedString>, cx: &App) -> Div {
-    let theme = cx.theme();
+impl Label {
+    pub fn new(text: impl Into<SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            look: Look::Plain,
+            icon: None,
+            widths: Vec::new(),
+            style: StyleRefinement::default(),
+        }
+    }
 
-    div()
-        .flex()
-        .w_full()
-        .items_center()
-        .justify_center()
-        .p(theme.metrics.pad * 2.)
-        .text_align(gpui::TextAlign::Center)
-        .text_size(theme.text(Text::Label))
-        .text_color(theme.muted_foreground)
-        .child(div().min_w_0().child(label.into()))
+    /// Small, faint and semibold, the look of a group's or a column's name.
+    pub fn eyebrow(mut self) -> Self {
+        self.look = Look::Eyebrow;
+        self
+    }
+
+    /// The size and weight of a section's title.
+    pub fn title(mut self) -> Self {
+        self.look = Look::Title;
+        self
+    }
+
+    /// Centred and faint with room around it, the line an empty list or page shows.
+    pub fn vacant(mut self) -> Self {
+        self.look = Look::Vacant;
+        self
+    }
+
+    /// Draws `icon` before the text, in the text's size.
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Reserves the widest text, centred with tabular digits, to keep stepper buttons still.
+    /// Supply every possible value or the longest ones, which remain hidden from screen readers.
+    pub fn steady(mut self, widths: impl IntoIterator<Item = SharedString>) -> Self {
+        self.widths = widths.into_iter().collect();
+        self
+    }
+
+    /// Lets screen readers reach the text under `id`.
+    pub fn spoken(self, id: impl Into<ElementId>) -> SpokenLabel {
+        self.voiced(id, Voice::Label)
+    }
+
+    /// Announces the text as a heading at `level`, one for a page and two for a section.
+    pub fn heading(self, id: impl Into<ElementId>, level: usize) -> SpokenLabel {
+        self.voiced(id, Voice::Heading(level))
+    }
+
+    /// Announces the text as a status when it appears or changes.
+    pub fn status(self, id: impl Into<ElementId>) -> SpokenLabel {
+        self.voiced(id, Voice::Status)
+    }
+
+    fn voiced(self, id: impl Into<ElementId>, voice: Voice) -> SpokenLabel {
+        SpokenLabel {
+            label: self,
+            id: id.into(),
+            voice,
+            said: None,
+        }
+    }
+
+    fn drawn(self, cx: &App) -> Div {
+        let theme = cx.theme();
+        let text = self.text;
+        let steady = !self.widths.is_empty();
+        let mut label = div()
+            .map(|this| match self.look {
+                Look::Plain => this,
+                Look::Eyebrow => this.faint(cx),
+                Look::Title => this
+                    .flex_none()
+                    .text_size(theme.text(Text::Title))
+                    .font_weight(FontWeight::SEMIBOLD),
+                Look::Vacant => this
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .p(theme.metrics.pad * 2.)
+                    .text_align(TextAlign::Center)
+                    .text_size(theme.text(Text::Label))
+                    .text_color(theme.muted_foreground),
+            })
+            .when_some(self.icon, |this, icon| {
+                this.flex().items_center().gap_2().child(
+                    svg()
+                        .path(icons::path(icon))
+                        .size(theme.text(Text::Small))
+                        .flex_none()
+                        .text_color(theme.muted_foreground),
+                )
+            })
+            .when(steady, |this| {
+                this.flex()
+                    .flex_col()
+                    .items_center()
+                    .font_features(tabular())
+            })
+            .map(|this| match self.look {
+                Look::Vacant => this.child(div().min_w_0().child(text)),
+                _ => this.child(text),
+            })
+            .children(
+                self.widths
+                    .into_iter()
+                    .map(|width| div().h_0().overflow_hidden().invisible().child(width)),
+            );
+        label.style().refine(&self.style);
+        label
+    }
 }
 
-pub fn heading(label: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .flex_none()
-        .text_size(cx.theme().text(Text::Title))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label.into())
+impl SpokenLabel {
+    /// Has screen readers read `said` in place of the text, for text they would read badly,
+    /// such as a clock.
+    pub fn said(mut self, said: impl Into<SharedString>) -> Self {
+        self.said = Some(said.into());
+        self
+    }
 }
 
-/// A `heading` that screen readers reach under `id` and list among the page's headings at
-/// `level`, one for a page title and two for a section.
-pub fn spoken_heading(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    level: usize,
-    cx: &App,
-) -> Stateful<Div> {
-    let label = label.into();
-    heading(label.clone(), cx)
-        .id(id)
-        .role(Role::Heading)
-        .aria_level(level)
-        .aria_label(label)
+impl Styled for Label {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
 }
 
-/// An `eyebrow` that screen readers reach under `id`. It reads the label as written rather than
-/// in the capitals it is drawn in, which some readers would spell out letter by letter.
-pub fn spoken_eyebrow(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    cx: &App,
-) -> Stateful<Div> {
-    let label = label.into();
-    eyebrow(label.clone(), cx)
-        .id(id)
-        .role(Role::Label)
-        .aria_value(label)
+impl Styled for SpokenLabel {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.label.style
+    }
 }
 
-/// A `vacant` line that screen readers reach under `id`, for an empty list or page that would
-/// otherwise say nothing at all.
-pub fn spoken_vacant(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    cx: &App,
-) -> Stateful<Div> {
-    let label = label.into();
-    vacant(label.clone(), cx)
-        .id(id)
-        .role(Role::Label)
-        .aria_value(label)
+impl RenderOnce for Label {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.drawn(cx)
+    }
+}
+
+impl RenderOnce for SpokenLabel {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let said = self.said.unwrap_or_else(|| self.label.text.clone());
+        let label = self.label.drawn(cx).id(self.id);
+        match self.voice {
+            Voice::Label => label.role(Role::Label).aria_value(said),
+            Voice::Heading(level) => label.role(Role::Heading).aria_level(level).aria_label(said),
+            Voice::Status => label.role(Role::Status).aria_label(said),
+        }
+    }
 }

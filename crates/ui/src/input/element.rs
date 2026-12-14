@@ -1,14 +1,15 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, BoxShadow, ContentMask, Context, CursorStyle, Element, ElementInputHandler,
-    Entity, GlobalElementId, InspectorElementId, LayoutId, MouseButton, PaintQuad, Pixels, Point,
-    ShapedLine, Style, TextRun, UnderlineStyle, Window, div, fill, point, px, relative, size, svg,
+    App, Bounds, BoxShadow, ContentMask, Context, CursorStyle, DispatchPhase, Element,
+    ElementInputHandler, Entity, GlobalElementId, InspectorElementId, LayoutId, MouseButton,
+    MouseMoveEvent, PaintQuad, Pixels, Point, ShapedLine, Style, TextRun, UnderlineStyle, Window,
+    div, fill, point, px, relative, size, svg,
 };
 
 use i18n::t;
 
 use crate::button::Button;
-use crate::glass::{blurring, glass};
+use crate::glass::{Glass as _, blurring};
 use crate::input::{
     CARET, CARET_LINES, Copy, Cut, INPUT_CONTEXT, Input, Paste, SelectAll, clamp_offset,
     clamp_range, masked_text, primary_paste, span,
@@ -258,6 +259,16 @@ impl Element for Text {
             }
         });
 
+        // A drag that began in the field follows the pointer anywhere in the window until the
+        // button comes up, as native text fields do, so overflowing text can be selected past
+        // the field's edges.
+        let input = self.input.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+            if phase == DispatchPhase::Capture && event.dragging() {
+                input.update(cx, |input, cx| input.drag_to(event.position, cx));
+            }
+        });
+
         self.input.update(cx, |input, _| {
             input.last_layout = (!input.content.is_empty()).then_some(line);
             input.last_bounds = Some(Bounds::from_corners(origin, bounds.bottom_right()));
@@ -398,7 +409,7 @@ impl Render for Input {
             .map(
                 |this| match (self.bare, self.blurred, self.tucked, blurring(cx)) {
                     (true, ..) => this,
-                    (false, true, _, true) => glass(this, cx),
+                    (false, true, _, true) => this.glass(cx),
                     (false, false, true, true) => this.bg(theme.secondary_hover),
                     _ => this.bg(theme.foreground.opacity(FILL)),
                 },
@@ -447,7 +458,6 @@ impl Render for Input {
                 this.on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
             })
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .when_some(self.icon.clone(), |this, path| {
@@ -470,6 +480,16 @@ impl Render for Input {
                         .text_size(theme.text(crate::Text::Label))
                         .text_color(theme.muted_foreground)
                         .child(i18n::lookup(&key, None)),
+                )
+            })
+            .when_some(self.trailing.clone(), |this, text| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .text_size(theme.text(crate::Text::Label))
+                        .text_color(theme.muted_foreground)
+                        .font_features(crate::tabular())
+                        .child(text),
                 )
             })
             .when(self.clearable && !self.content.is_empty(), |this| {

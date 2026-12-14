@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ReleaseDate, TrackId};
+use crate::{ItemId, ReleaseDate, TrackId};
 
 /// A size of the same cover that a provider can name without fetching anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,23 +54,191 @@ impl Contributor {
     }
 }
 
+/// How listeners took to a track: how many liked it, reposted it and commented on it. A count
+/// the provider keeps no tally of stays empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Engagement {
+    pub likes: Option<u64>,
+    pub reposts: Option<u64>,
+    pub comments: Option<u64>,
+    /// Whoever uploaded the track turned its comments off, so nobody can leave one.
+    pub closed: bool,
+}
+
+/// What a track's own page tells beyond the track: how listeners took to it, what its uploader
+/// wrote about it and the label that put it out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrackNotes {
+    pub engagement: Engagement,
+    /// The uploader's description, or `None` where they left none or the provider keeps none.
+    pub description: Option<String>,
+    /// The record label the track itself names, for a provider that keeps one apart from the
+    /// album's, as for a single that came out on none.
+    pub label: Option<String>,
+}
+
+/// The listeners who played a track the most, as a provider that ranks them shows them on the
+/// track's page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fans {
+    /// Who played it the most of all, the most first.
+    pub top: Vec<Fan>,
+    /// Who played it the most in its first `first_days` days out, the most first.
+    pub first: Vec<Fan>,
+    pub first_days: u32,
+}
+
+/// One of a track's fans and how many times they played it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fan {
+    /// Their id names the page `Destination::User` opens.
+    pub who: Contributor,
+    pub plays: u64,
+    /// The provider vouches that the account is who it says.
+    pub verified: bool,
+}
+
+/// A listener's comment on a track, as the track's own page lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Comment {
+    pub id: String,
+    /// Who wrote it. Their id names the page `Destination::User` opens.
+    pub author: Contributor,
+    pub body: String,
+    /// The moment of the track it was left at, for a comment pinned to one.
+    pub at: Option<Duration>,
+    /// When it was written, in seconds since the Unix epoch.
+    pub posted: Option<i64>,
+    /// How many listeners liked it, on a provider that counts likes on comments.
+    pub likes: Option<u64>,
+    /// Whether the listener liked it.
+    pub liked: bool,
+    /// The track's own artist, when they liked it.
+    pub artist_liked: Option<Contributor>,
+    /// Whether the track's own artist wrote it.
+    pub by_artist: bool,
+    /// The comment it answers, for a reply listed among the comments.
+    pub parent: Option<String>,
+    /// How many replies it has, on a provider that reads them apart through
+    /// `MusicApi::comment_replies` with `thread`. One that lists replies among the comments
+    /// leaves it at zero, and their `parent` counts them.
+    pub reply_count: usize,
+    /// What the provider needs to read its replies apart.
+    pub thread: Option<String>,
+    /// How a reply to it starts, naming whoever wrote it, such as `@permalink`, on a provider
+    /// whose replies do.
+    pub mention: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArtistRef {
     pub name: String,
-    pub id: Option<String>,
-    /// True when the credit is a plain video channel and not an artist page, as for fan uploads
-    /// on YouTube. Search does not offer such a channel as an artist.
+    pub id: Option<ItemId>,
+    /// True when the credit links to the account that uploaded the song rather than to the
+    /// credited artist's own page, as for a fan upload on YouTube or a re-upload on SoundCloud.
+    /// Search does not offer such an account as an artist.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub channel: bool,
 }
 
+/// Someone credited on a track. A provider lists one credit per role, so a person who both
+/// wrote and produced a song appears twice, and the song page joins them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Credit {
     pub name: String,
+    /// What they did, in English. The song page translates the roles of [`CreditSection::of`]
+    /// and shows any other as the provider wrote it. Empty for a [`CreditSection::Source`].
     pub role: String,
-    pub id: Option<String>,
+    pub id: Option<ItemId>,
+    /// The group the provider filed the credit under. `None` lets [`Credit::section`] tell it
+    /// from the role.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<CreditSection>,
+}
+
+impl Credit {
+    /// Where the song page lists the credit.
+    pub fn section(&self) -> CreditSection {
+        self.section
+            .unwrap_or_else(|| CreditSection::of(&self.role))
+    }
+
+    /// A role as a provider spells it, trimmed and with its first letter raised, so
+    /// `music publisher` reads `Music publisher` the way every provider names a role.
+    pub fn role_name(raw: &str) -> String {
+        let mut chars = raw.trim().chars();
+        chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The groups of a song's credits, in the order the song page shows them.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum CreditSection {
+    /// Who sings and plays on the recording.
+    #[default]
+    Performance,
+    /// Who wrote the music and the lyrics.
+    Writing,
+    /// Who produced, recorded, mixed and mastered it.
+    Production,
+    /// The labels and distributors that delivered the credits.
+    Source,
+}
+
+impl CreditSection {
+    /// The group of a role named in English, any case, as DDEX and the services name roles. A
+    /// role it does not know is a performance, as instruments and voices are.
+    pub fn of(role: &str) -> Self {
+        let role = role.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| role.contains(word));
+        if has(&[
+            "publisher",
+            "label",
+            "distribut",
+            "copyright",
+            "manufacturer",
+        ]) {
+            Self::Source
+        } else if has(&[
+            "composer",
+            "lyricist",
+            "writer",
+            "author",
+            "arranger",
+            "librettist",
+            "orchestrat",
+            "adapter",
+            "translator",
+        ]) {
+            Self::Writing
+        } else if has(&[
+            "produc",
+            "engineer",
+            "mixer",
+            "mixing",
+            "mastering",
+            "recording",
+            "programm",
+            "editor",
+            "editing",
+            "sound design",
+            "tonmeister",
+            "tape operator",
+            "recordist",
+            "studio personnel",
+        ]) {
+            Self::Production
+        } else {
+            Self::Performance
+        }
+    }
 }
 
 /// How much a local scan may take from what the previous one recorded. The variants run from
@@ -126,7 +294,7 @@ pub struct Track {
     /// Who the album is credited to, as the provider names it. Empty when the provider does not
     /// say, rather than the track's own artists.
     pub album_artist: Arc<str>,
-    pub album_id: Option<Arc<str>>,
+    pub album_id: Option<ItemId>,
     pub cover: Option<Arc<str>>,
     pub duration: Duration,
     pub added_at: Option<i64>,
@@ -156,7 +324,14 @@ pub struct TrackMeta {
     pub moods: Vec<String>,
     pub bpm: Option<f32>,
     pub languages: Vec<String>,
-    pub credits: Vec<Credit>,
+    /// The classical work the track is a movement of, such as a symphony, so an album can head
+    /// each work's tracks with its name. Left out of a stored row when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+    /// Whether the service marks the track as made by AI. Only Tidal says so with every listing,
+    /// and the other services answer through [`crate::features::AiMarks`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ai: bool,
 }
 
 /// What a track with no [`TrackMeta`] reads as.
@@ -168,7 +343,8 @@ static NO_META: TrackMeta = TrackMeta {
     moods: Vec::new(),
     bpm: None,
     languages: Vec::new(),
-    credits: Vec::new(),
+    work: None,
+    ai: false,
 };
 
 impl TrackMeta {
@@ -292,9 +468,11 @@ pub fn share_text<'a>(tracks: impl IntoIterator<Item = &'a mut Track>) {
             &mut track.album,
             &mut track.album_artist,
         ];
-        let optional = [&mut track.album_id, &mut track.cover];
-        for field in fields.into_iter().chain(optional.into_iter().flatten()) {
+        for field in fields.into_iter().chain(track.cover.as_mut()) {
             share(&mut text, field);
+        }
+        if let Some(album) = track.album_id.as_mut() {
+            album.share_text(|id| share(&mut text, id));
         }
         share(&mut artists, &mut track.artist_refs);
     }
@@ -361,7 +539,7 @@ pub struct StationDraft {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playlist {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub owner: String,
     pub owner_id: String,
@@ -370,6 +548,8 @@ pub struct Playlist {
     pub blend: bool,
     pub public: bool,
     pub cover: Option<String>,
+    /// Whether `cover` is a picture the listener put on the playlist or the provider's own.
+    pub cover_origin: CoverOrigin,
     /// How many tracks the playlist holds. Zero also stands for a count the provider does not
     /// report, as for a Tidal mix, so a screen leaves it out rather than showing it.
     pub track_count: u32,
@@ -386,6 +566,78 @@ impl Playlist {
     /// Whether the listener can add, remove or move this playlist's tracks.
     pub fn takes_tracks(&self) -> bool {
         (self.owned || self.collaborative) && !self.read_only
+    }
+}
+
+/// Whose picture a playlist's cover is, as far as its provider can tell from what it already
+/// reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoverOrigin {
+    /// The provider cannot tell, so the listener may always try to take the cover off.
+    #[default]
+    Unknown,
+    /// The provider chose the cover, so there is no picture of the listener's to take off.
+    Provider,
+    /// A picture the listener put on the playlist. `fallback` is the cover the playlist shows
+    /// once it comes off, or `None` when that is no cover or the provider only knows after the
+    /// change.
+    Own { fallback: Option<String> },
+}
+
+impl CoverOrigin {
+    /// Whether the playlist may show a picture of the listener's that taking the cover off
+    /// would remove.
+    pub fn removable(&self) -> bool {
+        !matches!(self, Self::Provider)
+    }
+
+    /// The origin once the listener puts a picture of their own on a playlist that showed
+    /// `shown`.
+    pub fn replaced(self, shown: Option<String>) -> Self {
+        match self {
+            Self::Provider => Self::Own { fallback: shown },
+            kept => kept,
+        }
+    }
+
+    /// The origin once the listener takes their own picture off.
+    pub fn removed(self) -> Self {
+        match self {
+            Self::Unknown => Self::Unknown,
+            _ => Self::Provider,
+        }
+    }
+}
+
+/// One row of a library's playlist outline: a playlist by id, or a folder with the rows inside it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OutlineEntry {
+    Playlist(ItemId),
+    Folder(PlaylistFolder),
+}
+
+/// A folder the listener files playlists into. It has no page on the provider and nothing plays
+/// it on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistFolder {
+    pub id: ItemId,
+    pub name: String,
+    /// What sits directly inside, in the provider's order.
+    pub entries: Vec<OutlineEntry>,
+}
+
+/// Something that sits in a playlist folder or at the top level beside the folders, by id.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Filed {
+    Playlist(ItemId),
+    Folder(ItemId),
+}
+
+impl Filed {
+    pub fn id(&self) -> &ItemId {
+        match self {
+            Self::Playlist(id) | Self::Folder(id) => id,
+        }
     }
 }
 
@@ -439,7 +691,7 @@ impl ReleaseType {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Album {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub artists: String,
     pub artist_refs: Vec<ArtistRef>,
@@ -557,16 +809,16 @@ impl AlbumCatalogue {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Genre {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub cover: Option<String>,
 }
 
 /// One card of a browse shelf. A provider's home and genre pages mix whatever the shelf holds,
 /// so a track or an artist sits beside albums and playlists in the same row.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum GenreItem {
     Playlist(Playlist),
     Album(Album),
@@ -575,10 +827,26 @@ pub enum GenreItem {
     Artist(SavedArtist),
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A page a shelf is the first row of, which the shelf's heading opens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SectionLink {
+    /// The new releases of the artists the listener follows.
+    Releases,
+    /// The page of what the provider's editors picked as new, which
+    /// [`crate::features::EditorsPicks`] serves.
+    Picks,
+    /// The shelf itself in full, which [`crate::features::ShelfPages`] serves under the
+    /// provider's own id of the shelf.
+    Shelf(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GenreSection {
     pub title: String,
     pub items: Vec<GenreItem>,
+    /// The page that shows more of this shelf, when there is one. A provider sets it on the
+    /// shelf of its home feed that stands for that page.
+    pub more: Option<SectionLink>,
 }
 
 /// One completed category from a provider search.
@@ -597,6 +865,31 @@ pub struct Found {
     pub albums: anyhow::Result<Vec<Album>>,
     pub playlists: anyhow::Result<Vec<Playlist>>,
     pub artists: anyhow::Result<Vec<SavedArtist>>,
+    /// Where each row stood in the provider's one ranking across every kind, for a search that
+    /// mixes them. `None` where each kind was ranked on its own.
+    pub mixed: Option<Mixed>,
+}
+
+/// One page of the account's listening history, newest first, and where the page after it
+/// starts: a cursor to hand back to `recently_played_page`, or `None` after the oldest play.
+#[derive(Clone, Debug, Default)]
+pub struct Plays {
+    pub tracks: Vec<Track>,
+    pub next: Option<String>,
+    /// Whether each track's `added_at` is when it was played, so the history can keep the plays
+    /// a provider forgets after a while.
+    pub dated: bool,
+}
+
+/// The places the rows of a mixed search held in the provider's one ranking, counted from the
+/// top. Each list follows the rows of its kind in `Found`, so `tracks[2]` is where the third
+/// song stood.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mixed {
+    pub tracks: Vec<usize>,
+    pub albums: Vec<usize>,
+    pub playlists: Vec<usize>,
+    pub artists: Vec<usize>,
 }
 
 impl Found {
@@ -608,6 +901,7 @@ impl Found {
             playlists: Err(again()),
             artists: Err(again()),
             tracks: Err(error),
+            mixed: None,
         }
     }
 
@@ -617,6 +911,30 @@ impl Found {
             && self.albums.is_err()
             && self.playlists.is_err()
             && self.artists.is_err()
+    }
+
+    /// Runs the four searches at once and hands each kind to `preview` as it lands, so a quick
+    /// kind shows while a slow one is still on its way.
+    pub async fn streamed(
+        tracks: impl Future<Output = anyhow::Result<Vec<Track>>>,
+        albums: impl Future<Output = anyhow::Result<Vec<Album>>>,
+        playlists: impl Future<Output = anyhow::Result<Vec<Playlist>>>,
+        artists: impl Future<Output = anyhow::Result<Vec<SavedArtist>>>,
+        preview: &tokio::sync::mpsc::Sender<SearchPart>,
+    ) -> Self {
+        let (tracks, albums, playlists, artists) = futures::join!(
+            handed(tracks, preview, SearchPart::Tracks),
+            handed(albums, preview, SearchPart::Albums),
+            handed(playlists, preview, SearchPart::Playlists),
+            handed(artists, preview, SearchPart::Artists),
+        );
+        Self {
+            tracks,
+            albums,
+            playlists,
+            artists,
+            mixed: None,
+        }
     }
 }
 
@@ -629,9 +947,20 @@ pub struct HomeFeed {
     pub sections: Vec<GenreSection>,
 }
 
+/// One pick a provider's editors put at the top of a page, with the few words they file it
+/// under, such as "New album" or "Updated playlist", in the provider's own language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Featured {
+    pub badge: String,
+    pub item: GenreItem,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GenreDetail {
     pub name: String,
+    /// What the editors lead the page with, drawn larger above its shelves. Empty on a page
+    /// that leads with nothing.
+    pub featured: Vec<Featured>,
     pub sections: Vec<GenreSection>,
 }
 
@@ -695,7 +1024,9 @@ pub struct TrackTags {
     pub track_total: String,
     pub disc_number: String,
     pub disc_total: String,
-    pub year: String,
+    /// The release date as the file holds it, a bare year such as `2004` or a full date such as
+    /// `2004-05-12`.
+    pub date: String,
     pub genre: String,
     pub composer: String,
     pub publisher: String,
@@ -740,7 +1071,7 @@ pub struct ArtistProfile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedArtist {
-    pub id: String,
+    pub id: ItemId,
     pub name: String,
     pub cover: Option<String>,
     pub added_at: Option<i64>,
@@ -779,11 +1110,16 @@ pub struct ArtistCatalogue {
     pub top_tracks: Vec<Track>,
     /// What the artist guests on, from the provider's appears-on listing.
     pub appears_on: Vec<Album>,
+    /// The playlists the artist put together, apart from their releases.
+    pub playlists: Vec<Playlist>,
 }
 
 impl ArtistCatalogue {
     pub fn is_empty(&self) -> bool {
-        self.albums.is_empty() && self.top_tracks.is_empty() && self.appears_on.is_empty()
+        self.albums.is_empty()
+            && self.top_tracks.is_empty()
+            && self.appears_on.is_empty()
+            && self.playlists.is_empty()
     }
 }
 
@@ -958,8 +1294,11 @@ pub struct LyricsWord {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A track as the lyrics sources ask a provider about it: the slug of the account it belongs to,
+/// the provider that account is one of, and the track's id there.
 pub struct TrackKey {
     pub provider: &'static str,
+    pub kind: &'static str,
     pub id: String,
 }
 
@@ -981,9 +1320,29 @@ impl LyricsQuery {
     /// The track and the slug of the account it belongs to, when that account is one of
     /// `provider`'s.
     pub fn key_for(&self, provider: &str) -> Option<&TrackKey> {
-        self.track
-            .as_ref()
-            .filter(|track| crate::credentials::kind(track.provider) == provider)
+        self.track.as_ref().filter(|track| track.kind == provider)
+    }
+
+    /// Whether `other` asks about the same song. Lengths a couple of seconds apart count as one,
+    /// since a player learns the exact length from the decoder only after a song starts, and the
+    /// lyrics found for the listed length still fit it.
+    pub fn asks_same(&self, other: &LyricsQuery) -> bool {
+        self.title == other.title
+            && self.artist == other.artist
+            && self.album == other.album
+            && self.track == other.track
+            && self.fits_length(other.duration)
+    }
+
+    /// Whether a song of `duration` is as long as the one asked about, give or take the rounding
+    /// of a listed length. A length learned where none was known is a new question.
+    pub fn fits_length(&self, duration: Duration) -> bool {
+        const TOLERANCE: Duration = Duration::from_secs(2);
+        match (self.duration.is_zero(), duration.is_zero()) {
+            (true, true) => true,
+            (false, false) => self.duration.abs_diff(duration) <= TOLERANCE,
+            _ => false,
+        }
     }
 }
 
@@ -998,13 +1357,33 @@ pub struct LyricsHit {
     pub album: Option<String>,
     pub duration: Option<Duration>,
     pub writers: Vec<String>,
+    /// The page and submitter a community source asks to be credited with for this one sheet,
+    /// on top of its own name.
+    pub attribution: Option<LyricsAttribution>,
 }
 
-/// Something the provider keeps sidebar pins for, with whether it is pinned now. The uri is
-/// the provider's own and is what `MusicApi::set_pinned` takes.
+/// Where a sheet from a community source lives and who submitted it, both of which the source
+/// asks every app that shows the sheet to link.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsAttribution {
+    /// The sheet's own page at the source, where a listener can vote on it or fix it.
+    pub page: String,
+    pub submitter: Option<LyricsSubmitter>,
+}
+
+/// The person who submitted a sheet, with their profile at the source.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsSubmitter {
+    pub name: String,
+    pub page: String,
+}
+
+/// Something the provider keeps sidebar pins for, with whether it is pinned now. Its kind and id
+/// are what `Pins::set_pinned` takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinTarget {
-    pub uri: String,
+    /// The playlist, album or artist pinned. The liked songs have no id and keep an empty one.
+    pub id: ItemId,
     pub name: String,
     pub subtitle: String,
     pub cover: Option<String>,
@@ -1012,7 +1391,7 @@ pub struct PinTarget {
     pub pinned: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PinTargetKind {
     Playlist,
     Album,
@@ -1033,6 +1412,20 @@ pub enum PinOutcome {
     Accepted,
     LimitReached,
     Outside,
+}
+
+/// Awaits one kind of a search and hands a copy of what it found to `preview`, unless nobody
+/// listens any more.
+async fn handed<T: Clone>(
+    work: impl Future<Output = anyhow::Result<Vec<T>>>,
+    preview: &tokio::sync::mpsc::Sender<SearchPart>,
+    wrap: impl FnOnce(Vec<T>) -> SearchPart,
+) -> anyhow::Result<Vec<T>> {
+    let rows = work.await?;
+    if !preview.is_closed() {
+        preview.send(wrap(rows.clone())).await.ok();
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -1118,7 +1511,7 @@ mod tests {
             artist_refs: Arc::from([
                 ArtistRef {
                     name: "New Order".to_owned(),
-                    id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                    id: Some(ItemId::provider("0yNLKJebCb8Aueb54LYya3")),
                     channel: false,
                 },
                 ArtistRef {
@@ -1129,7 +1522,7 @@ mod tests {
             ]),
             album: "Power, Corruption & Lies".into(),
             album_artist: "New Order".into(),
-            album_id: Some("2Gq5U3rDvaJfvKpUnHfJ5d".into()),
+            album_id: Some(ItemId::provider("2Gq5U3rDvaJfvKpUnHfJ5d")),
             cover: Some("https://i.scdn.co/image/ab67616d00001e02cover".into()),
             duration: Duration::from_millis(447_500),
             added_at: Some(1_700_000_000),
@@ -1151,18 +1544,8 @@ mod tests {
                 moods: vec!["Energetic".to_owned()],
                 bpm: Some(130.5),
                 languages: vec!["en".to_owned()],
-                credits: vec![
-                    Credit {
-                        name: "New Order".to_owned(),
-                        role: "Main artist".to_owned(),
-                        id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
-                    },
-                    Credit {
-                        name: "Stephen Morris".to_owned(),
-                        role: "Composer".to_owned(),
-                        id: None,
-                    },
-                ],
+                work: None,
+                ai: false,
             }
             .into(),
         }
@@ -1173,10 +1556,10 @@ mod tests {
         let [default, full, station] = V0_52_0.map(|stored| {
             let track: Track = serde_json::from_str(stored).unwrap();
             let written = serde_json::to_value(&track).unwrap();
-            assert_eq!(
-                written,
-                serde_json::from_str::<serde_json::Value>(stored).unwrap()
-            );
+            let mut expected = serde_json::from_str::<serde_json::Value>(stored).unwrap();
+            // credits moved to `MusicApi::credits`, so a row that still holds them reads as before
+            expected.as_object_mut().unwrap().remove("credits");
+            assert_eq!(written, expected);
             track
         });
         assert_eq!(default, Track::default());
@@ -1242,7 +1625,7 @@ mod tests {
             artists: "New Order".into(),
             artist_refs: Arc::from([ArtistRef {
                 name: "New Order".to_owned(),
-                id: Some("0yNLKJebCb8Aueb54LYya3".to_owned()),
+                id: Some(ItemId::provider("0yNLKJebCb8Aueb54LYya3")),
                 channel: false,
             }]),
             album: album.into(),
@@ -1269,5 +1652,31 @@ mod tests {
             &first.album_artist,
             &Track::default().album_artist
         ));
+    }
+
+    #[test]
+    fn a_decoded_length_asks_the_same_lyrics_question() {
+        let listed = LyricsQuery {
+            title: "Heavener".to_owned(),
+            artist: "Invent Animate".to_owned(),
+            duration: Duration::from_millis(229_000),
+            ..LyricsQuery::default()
+        };
+        let decoded = LyricsQuery {
+            duration: Duration::from_millis(229_640),
+            ..listed.clone()
+        };
+        assert!(listed.asks_same(&decoded));
+        let other_cut = LyricsQuery {
+            duration: Duration::from_secs(260),
+            ..listed.clone()
+        };
+        assert!(!listed.asks_same(&other_cut));
+        // a length learned where none was listed is worth asking about again
+        let unlisted = LyricsQuery {
+            duration: Duration::ZERO,
+            ..listed.clone()
+        };
+        assert!(!unlisted.asks_same(&listed));
     }
 }

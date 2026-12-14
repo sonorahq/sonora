@@ -6,8 +6,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, MouseButton,
-    MouseDownEvent, Pixels, Render, ScrollHandle, SharedString, Stateful, Subscription, Task,
-    Window, canvas, div, point, px,
+    MouseDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription, Task, Window, canvas,
+    div, point, px,
 };
 use i18n::{Language, t};
 use input::{CHECKLIST_CONTEXT, SEARCH_CONTEXT};
@@ -17,10 +17,11 @@ use state::{
     AppSettings, Contributors, Drm, Equalizer, Io, Outputs, Playback, Scan, Scrobbling, Session,
     SessionState, Sleep, Soloist, Sonora, Updates,
 };
+use ui::FocusAfterFrame as _;
 use ui::{
-    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Lazy, Popovers,
-    Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold, Vacancy,
-    ease_out_quad, paced, snapped,
+    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
+    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold,
+    Vacancy, ease_out_quad, paced, snapped,
 };
 
 use crate::chrome::{Chrome, OutputPicker};
@@ -53,7 +54,7 @@ mod themes;
 pub(crate) use accounts::add_server;
 pub use header::SettingsHeader;
 use layout::section_title;
-pub(crate) use layout::{Heading, Layout, frame};
+pub(crate) use layout::{Layout, SettingsFrame};
 pub(crate) use rows::Row;
 
 /// The space between two groups of a page.
@@ -97,6 +98,9 @@ enum Slot {
     Corners,
     /// The typeface and the text size, chosen in one row.
     Font,
+    /// The image laid behind the whole window: its file's name, and the buttons that pick
+    /// another and take it away.
+    BackgroundImage,
     Opacity,
     /// The blur of the window over the desktop and of the menus over the app, as chips.
     Blur,
@@ -126,6 +130,7 @@ enum Slot {
     Normalisation,
     Gapless,
     SponsorBlock,
+    SkipAiMusic,
     KeepTracks,
     CacheSize,
     CacheUsage,
@@ -167,7 +172,7 @@ enum Slot {
     Startup,
     LaunchAtLogin,
     Provider,
-    Entries,
+    Panels,
     RowSize,
     Language,
     Tray,
@@ -182,7 +187,6 @@ enum Slot {
     Side,
     Motion,
     Pace,
-    Saver,
     AdaptiveMenu,
     Version,
     Updates,
@@ -359,6 +363,8 @@ pub struct SettingsView {
     installed: Option<Vec<SharedString>>,
     loading_fonts: bool,
     font_task: Option<Task<()>>,
+    /// The file dialog a background image is being picked in.
+    background_task: Option<Task<()>>,
     /// What the pages' previews keep between frames.
     previews: preview::Previews,
     /// Each page's groups as a view of its own, made the first time the page shows, so a preview
@@ -577,6 +583,7 @@ impl SettingsView {
             installed: None,
             loading_fonts: false,
             font_task: None,
+            background_task: None,
             previews,
             parts: Vec::new(),
             recording: None,
@@ -942,19 +949,14 @@ impl SettingsView {
     }
 
     /// What a page shows under its groups, each part set apart by a line as a group is.
-    fn footer(
-        &self,
-        page: SettingsPage,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn footer(&self, page: SettingsPage, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match page {
             SettingsPage::About => vec![
-                self.lazy((page.id(), 2_usize), cx, |this, window, cx| {
-                    this.team(window, cx).into_any_element()
+                self.lazy((page.id(), 2_usize), cx, |this, _, cx| {
+                    this.team(cx).into_any_element()
                 })
                 .into_any_element(),
-                beside(None, true, false, self.notice(cx), window, cx),
+                Beside::new(self.notice(cx)).indent(true).into_any_element(),
             ],
             _ => Vec::new(),
         }
@@ -1038,7 +1040,7 @@ impl SettingsView {
                 t!("settings-launch-at-login-detail"),
             ),
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
-            Slot::Entries => (t!("settings-entries"), t!("settings-entries-detail")),
+            Slot::Panels => (t!("panels-customize"), t!("settings-panels-detail")),
             Slot::RowSize => (t!("settings-row-size"), t!("settings-row-size-detail")),
             Slot::Language => (t!("settings-language"), t!("settings-language-detail")),
             Slot::Tray => (
@@ -1118,6 +1120,10 @@ impl SettingsView {
                 t!("settings-visualizer-absolute-detail"),
             ),
             Slot::Icons => (t!("settings-icons"), t!("settings-icons-detail")),
+            Slot::BackgroundImage => (
+                t!("settings-background-image"),
+                t!("settings-background-image-detail"),
+            ),
             Slot::Opacity => (t!("settings-opacity"), t!("settings-opacity-detail")),
             Slot::Blur => (
                 t!("settings-blur-title"),
@@ -1170,7 +1176,6 @@ impl SettingsView {
             ),
             Slot::Motion => (t!("settings-motion"), t!("settings-motion-detail")),
             Slot::Pace => (t!("settings-pace"), t!("settings-pace-detail")),
-            Slot::Saver => (t!("settings-saver"), t!("settings-saver-detail")),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => (
                 t!("settings-server-side-decorations"),
@@ -1198,6 +1203,10 @@ impl SettingsView {
             Slot::SponsorBlock => (
                 t!("settings-sponsorblock"),
                 t!("settings-sponsorblock-detail"),
+            ),
+            Slot::SkipAiMusic => (
+                t!("settings-skip-ai-music"),
+                t!("settings-skip-ai-music-detail"),
             ),
             Slot::KeepTracks => (
                 t!("settings-keep-tracks"),
@@ -1373,7 +1382,7 @@ impl SettingsView {
             Slot::Startup => self.startup_row(cx),
             Slot::LaunchAtLogin => self.launch_at_login_row(cx),
             Slot::Provider => self.provider_row(cx),
-            Slot::Entries => self.entries_row(cx),
+            Slot::Panels => self.panels_row(cx),
             Slot::RowSize => self.row_size_row(cx),
             Slot::Language => self.language_row(cx),
             Slot::Tray => self.tray_row(cx),
@@ -1399,6 +1408,7 @@ impl SettingsView {
             Slot::PlayerBarTimeLeft => self.player_bar_time_left_row(cx),
             Slot::VisualizerScreens => self.visualizer_screens_row(cx),
             Slot::VisualizerAbsolute => self.visualizer_absolute_row(cx),
+            Slot::BackgroundImage => self.background_image_row(cx),
             Slot::Opacity => self.opacity_row(cx),
             Slot::Blur => self.blur_row(cx),
             Slot::FullscreenControlsAutohide => self.fullscreen_controls_autohide_row(cx),
@@ -1410,7 +1420,6 @@ impl SettingsView {
             Slot::Font => self.font_row(cx),
             Slot::Motion => self.motion_row(cx),
             Slot::Pace => self.pace_row(cx),
-            Slot::Saver => self.saver_row(cx),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             Slot::ServerSideDecorations => self.server_side_decorations_row(cx),
             #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
@@ -1421,6 +1430,7 @@ impl SettingsView {
             Slot::Normalisation => self.playback_row(cx),
             Slot::Gapless => self.gapless_row(cx),
             Slot::SponsorBlock => self.sponsorblock_row(cx),
+            Slot::SkipAiMusic => self.skip_ai_music_row(cx),
             Slot::KeepTracks => self.keep_tracks_row(cx),
             Slot::CacheSize => self.cache_size_row(cx),
             Slot::CacheUsage => self.cache_usage_row(cx),
@@ -1498,13 +1508,13 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Group { title, cards, rows } = group;
+        // a name wider than the column wraps onto more lines, since translations often run longer
         let heading = title.map(|key| {
-            group_label(
-                SharedString::from(format!("settings-group-{key}")),
-                i18n::lookup(key, None),
-                cx,
-            )
-            .into_any_element()
+            Label::new(i18n::lookup(key, None))
+                .eyebrow()
+                .flex_1()
+                .min_w_0()
+                .heading(SharedString::from(format!("settings-group-{key}")), 2)
         });
         let carded = cards.is_some();
         let cards = cards.map(|slot| {
@@ -1529,7 +1539,11 @@ impl SettingsView {
         });
 
         let body = div().flex().flex_col().children(cards).children(rows);
-        beside(heading, indent, !carded, body, window, cx)
+        Beside::new(body)
+            .when_some(heading, Beside::label)
+            .indent(indent)
+            .centred(!carded)
+            .into_any_element()
     }
 
     /// Lights `element` while it is the setting a search result just opened, in the fill the
@@ -1723,7 +1737,7 @@ impl SettingsView {
                 }
             })
             .collect::<Vec<_>>();
-        blocks.extend(self.footer(page, window, cx));
+        blocks.extend(self.footer(page, cx));
         let blocks = blocks
             .into_iter()
             .enumerate()
@@ -1750,11 +1764,10 @@ impl SettingsView {
         if hits.is_empty() {
             let empty = t!("search-no-matches");
             return div().child(
-                div()
-                    .id("settings-results-empty")
-                    .role(Role::Label)
-                    .aria_value(empty.clone())
-                    .child(Vacancy::new(empty).icon("icons/search.svg").py_6()),
+                Vacancy::new(empty)
+                    .icon("icons/search.svg")
+                    .py_6()
+                    .spoken("settings-results-empty"),
             );
         }
         let row = snapped(theme.metrics.list_row, window);
@@ -1990,7 +2003,7 @@ impl Render for SettingsView {
             || self.library_picker;
         match (dialog, self.grabbed) {
             (true, false) => {
-                ui::focus_after_frame(&self.focus, window, cx);
+                self.focus.focus_after_frame(window, cx);
                 self.grabbed = true;
             }
             (false, true) => self.grabbed = false,
@@ -2002,72 +2015,65 @@ impl Render for SettingsView {
             false => self.tab(window, cx),
         };
         let destination = Destination::Settings(self.page);
-        let heading = match self.searching() {
-            true => Heading {
-                named: Some(t!("settings-search-results")),
-                trailing: None,
-            },
-            false => Heading {
-                named: None,
-                trailing: match self.page.parent() {
-                    Some(_) => None,
-                    None => self.title_control(self.page.tab().lead(), cx),
-                },
-            },
+        let searching = self.searching();
+        let trailing = match (searching, self.page.parent()) {
+            (false, None) => self.title_control(self.page.tab().lead(), cx),
+            _ => None,
         };
+        let frame = SettingsFrame::new("settings", &self.scrollbar, destination)
+            .when(searching, |frame| {
+                frame.named(t!("settings-search-results"))
+            })
+            .when_some(trailing, SettingsFrame::trailing)
+            .child(body);
 
-        layout::frame(
-            &destination,
-            heading,
-            "settings",
-            &self.scrollbar,
-            body,
-            window,
-            cx,
-        )
-        .track_focus(&self.focus)
-        // the user taking the page in hand lets go of whatever it was holding in view
-        .on_scroll(cx.listener(|this, _, _, _| this.reveal = None))
-        .capture_any_mouse_down(cx.listener(|this, _, _, _| this.reveal = None))
-        // an action stops where it is handled unless told to go on, so an escape with nothing
-        // to close here goes on to the workspace
-        .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
-            if !this.escape(cx) {
-                cx.propagate();
-            }
-        }))
-        // the library picker's keyboard: arrows walk the cursor and enter chooses, or on a
-        // server that reads several libraries space ticks and enter saves; a closed picker
-        // passes every one of these on untouched
-        .when(self.library_picker && self.reads_several(cx), |this| {
-            this.key_context(CHECKLIST_CONTEXT)
-        })
-        .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.library_walk(1, cx)))
-        .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.library_walk(-1, cx)))
-        .on_action(cx.listener(|this, _: &Activate, _, cx| this.library_activate(cx)))
-        .on_action(cx.listener(|this, _: &Submit, _, cx| this.library_save(cx)))
-        .when_some(accounts, |this, accounts| {
-            this.child(self.account_modal(accounts, cx).into_any_element())
-        })
-        .when_some(code, |this, (code, url)| {
-            this.child(self.code_prompt(code, url, cx).into_any_element())
-        })
-        .when_some(manual_secret, |this, (slug, provider)| {
-            this.child(self.secret_prompt(slug, provider, cx).into_any_element())
-        })
-        .when(self.credentials_for.is_some(), |this| {
-            this.child(self.credentials_prompt(cx).into_any_element())
-        })
-        .when_some(self.scrobble_prompt, |this, service| {
-            this.child(self.scrobble_modal(service, cx).into_any_element())
-        })
-        .when_some(sign_in_for, |this, (slug, provider)| {
-            this.child(self.sign_in_prompt(slug, provider, cx).into_any_element())
-        })
-        .when_some(theme_delete, |this, modal| this.child(modal))
-        .when(self.library_picker, |this| {
-            this.child(self.library_modal(cx).into_any_element())
-        })
+        div()
+            .relative()
+            .size_full()
+            .child(frame)
+            .track_focus(&self.focus)
+            // the user taking the page in hand lets go of whatever it was holding in view
+            .on_scroll(cx.listener(|this, _, _, _| this.reveal = None))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.reveal = None))
+            // an action stops where it is handled unless told to go on, so an escape with nothing
+            // to close here goes on to the workspace
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
+                if !this.escape(cx) {
+                    cx.propagate();
+                }
+            }))
+            // the library picker's keyboard: arrows walk the cursor and enter chooses, or on a
+            // server that reads several libraries space ticks and enter saves; a closed picker
+            // passes every one of these on untouched
+            .when(self.library_picker && self.reads_several(cx), |this| {
+                this.key_context(CHECKLIST_CONTEXT)
+            })
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.library_walk(1, cx)))
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.library_walk(-1, cx)))
+            .on_action(cx.listener(|this, _: &Activate, _, cx| this.library_activate(cx)))
+            .on_action(cx.listener(|this, _: &Submit, _, cx| this.library_save(cx)))
+            .when_some(accounts, |this, accounts| {
+                this.child(self.account_modal(accounts, cx).into_any_element())
+            })
+            .when_some(code, |this, (code, url)| {
+                this.child(self.code_prompt(code, url, cx).into_any_element())
+            })
+            .when_some(manual_secret, |this, (slug, provider)| {
+                this.child(self.secret_prompt(slug, provider, cx).into_any_element())
+            })
+            .when(self.credentials_for.is_some(), |this| {
+                this.child(self.credentials_prompt(cx).into_any_element())
+            })
+            .when_some(self.scrobble_prompt, |this, service| {
+                this.child(self.scrobble_modal(service, cx).into_any_element())
+            })
+            .when_some(sign_in_for, |this, (slug, provider)| {
+                this.child(self.sign_in_prompt(slug, provider, cx).into_any_element())
+            })
+            .when_some(theme_delete, |this, modal| this.child(modal))
+            .when(self.library_picker, |this| {
+                this.child(self.library_modal(cx).into_any_element())
+            })
     }
 }
 
@@ -2077,64 +2083,85 @@ fn result_key(page: SettingsPage, slot: Slot) -> String {
     format!("settings-result-{}-{slot:?}", page.id())
 }
 
-/// A group's heading: its icon, when it has one, before its name as an uppercase eyebrow.
-pub(super) fn group_heading(label: SharedString, icon: Option<&'static str>, cx: &App) -> Div {
-    ui::eyebrow_with(icon, label, cx).mb(cx.theme().metrics.pad)
-}
-
-/// A group's name as it stands in the column beside the group, read as a level two heading. A
-/// name wider than the column wraps onto more lines, since translations often run longer.
-pub(super) fn group_label(id: SharedString, label: SharedString, cx: &App) -> Stateful<Div> {
-    ui::eyebrow(label.clone(), cx)
-        .flex_1()
-        .min_w_0()
-        .id(id)
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(label)
-}
-
-/// Lays `body` out beside its `label` where the column has the room, and under it where it does
-/// not. With `centred` the label stands level with the body's first row, otherwise at its top,
-/// for a body that opens with cards. With no label the body takes the whole width, or keeps the
-/// label's column empty while `indent`.
-pub(super) fn beside(
+/// A group's body laid out beside its label where the column has the room, and under it where
+/// it does not. With no label the body takes the whole width, unless `indent` keeps the label's
+/// column empty.
+#[derive(IntoElement)]
+pub(super) struct Beside {
     label: Option<AnyElement>,
     indent: bool,
     centred: bool,
-    body: impl IntoElement,
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let side = Layout::of(window, cx).room().fits(Room::Roomy);
-    if !side {
-        return div()
-            .flex()
-            .flex_col()
-            .children(label.map(|label| div().mb(theme.metrics.pad).child(label)))
-            .child(body)
-            .into_any_element();
-    }
-    if label.is_none() && !indent {
-        return body.into_any_element();
+    body: AnyElement,
+}
+
+impl Beside {
+    pub(super) fn new(body: impl IntoElement) -> Self {
+        Self {
+            label: None,
+            indent: false,
+            centred: false,
+            body: body.into_any_element(),
+        }
     }
 
-    div()
-        .flex()
-        .items_start()
-        .gap(theme.metrics.pad * 2.)
-        .child(
-            div()
-                .flex_none()
-                .w(theme.metrics.list_row * LABEL_COLUMN)
+    pub(super) fn label(mut self, label: impl IntoElement) -> Self {
+        self.label = Some(label.into_any_element());
+        self
+    }
+
+    /// Keeps the label's column empty when there is no label, so the body lines up with the
+    /// groups around it.
+    pub(super) fn indent(mut self, indent: bool) -> Self {
+        self.indent = indent;
+        self
+    }
+
+    /// Stands the label level with the body's first row rather than at its top, for a body
+    /// that opens with rows rather than cards.
+    pub(super) fn centred(mut self, centred: bool) -> Self {
+        self.centred = centred;
+        self
+    }
+}
+
+impl RenderOnce for Beside {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            label,
+            indent,
+            centred,
+            body,
+        } = self;
+        let theme = cx.theme();
+        let side = Layout::of(window, cx).room().fits(Room::Roomy);
+        if !side {
+            return div()
                 .flex()
-                .map(|column| match centred {
-                    true => column.min_h(theme.metrics.list_row).items_center(),
-                    false => column.pt(theme.metrics.pad),
-                })
-                .children(label),
-        )
-        .child(div().flex_1().min_w_0().child(body))
-        .into_any_element()
+                .flex_col()
+                .children(label.map(|label| div().mb(theme.metrics.pad).child(label)))
+                .child(body)
+                .into_any_element();
+        }
+        if label.is_none() && !indent {
+            return body;
+        }
+
+        div()
+            .flex()
+            .items_start()
+            .gap(theme.metrics.pad * 2.)
+            .child(
+                div()
+                    .flex_none()
+                    .w(theme.metrics.list_row * LABEL_COLUMN)
+                    .flex()
+                    .map(|column| match centred {
+                        true => column.min_h(theme.metrics.list_row).items_center(),
+                        false => column.pt(theme.metrics.pad),
+                    })
+                    .children(label),
+            )
+            .child(div().flex_1().min_w_0().child(body))
+            .into_any_element()
+    }
 }

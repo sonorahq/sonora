@@ -63,7 +63,7 @@ impl SwipeCue {
     /// Follows a wheel event over the page: turns the page when a swipe completes, and redraws
     /// the arrow while one is under the fingers.
     pub fn follow(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(direction) = ui::swiped(event, cx) {
+        if let Some(direction) = ui::Swipe::turned(event, cx) {
             match direction {
                 NavigationDirection::Back => router::back(cx),
                 NavigationDirection::Forward => router::forward(cx),
@@ -79,7 +79,7 @@ impl SwipeCue {
 
         let navigation = router::trail(cx);
         let navigation = navigation.read(cx);
-        let pull = ui::swipe_pull(cx).filter(|(direction, _)| match direction {
+        let pull = ui::Swipe::pull(cx).filter(|(direction, _)| match direction {
             NavigationDirection::Back => navigation.can_go_back(),
             NavigationDirection::Forward => navigation.can_go_forward(),
         });

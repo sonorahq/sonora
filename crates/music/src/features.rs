@@ -17,9 +17,10 @@ use async_trait::async_trait;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, ImportedPlaylist, MediaKind, MusicApi, Offer, PinOutcome, PinTarget,
-    PinTargetKind, RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist,
-    SmartPlaylistUpdate, SmartRules, StationDraft, Track, TrackTags,
+    Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, Isrc, ItemId,
+    MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind,
+    RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
+    SmartRules, StationDraft, Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -110,20 +111,38 @@ pub trait NewReleases: Send + Sync {
     ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>>;
 }
 
+/// The provider's editors keep a page of what is new: their picks, then shelves of fresh
+/// releases and updated playlists. It is what Editors' Picks opens.
+#[async_trait]
+pub trait EditorsPicks: Send + Sync {
+    /// The page as it stands now. Its name is left empty, since the app names the page itself.
+    async fn editors_picks(&self) -> Result<GenreDetail>;
+}
+
+/// The provider shows a shelf of its home feed in full on a page of its own. Such a shelf names
+/// that page in [`crate::GenreSection::more`], as a [`crate::SectionLink::Shelf`].
+#[async_trait]
+pub trait ShelfPages: Send + Sync {
+    /// Everything the home shelf with the provider's id `shelf` holds, named the way the shelf
+    /// is. The id is whatever the home feed last gave, and a provider may stop knowing it.
+    async fn shelf_page(&self, shelf: &str) -> Result<GenreDetail>;
+}
+
 /// The provider keeps sidebar pins of its own. Without it a pin lives in Sonora's settings alone.
 #[async_trait]
 pub trait Pins: Send + Sync {
-    /// Changes the provider's own pin for `uri`, one of the uris `pin_targets` lists or
-    /// `pin_uri` builds.
-    async fn set_pinned(&self, uri: &str, pinned: bool) -> Result<PinOutcome>;
+    /// Changes the provider's own pin for the item of `kind` with the provider's `id`, listed by
+    /// `pin_targets` or not. An item the provider cannot pin answers `PinOutcome::Outside`, so
+    /// Sonora keeps the pin itself.
+    async fn set_pinned(&self, kind: PinTargetKind, id: &str, pinned: bool) -> Result<PinOutcome>;
 
     /// What the provider can pin, each saying whether it is pinned now. A provider may list
-    /// only its pinned items and answer `pin_uri` for the rest.
+    /// only its pinned items.
     async fn pin_targets(&self) -> Result<Vec<PinTarget>>;
 
-    /// The uri `set_pinned` takes for an item `pin_targets` does not list. `None` means only a
-    /// listed item can be pinned on the provider's side.
-    fn pin_uri(&self, kind: PinTargetKind, id: &str) -> Option<String>;
+    /// Whether the provider can pin the item of `kind` with the provider's `id`, so Sonora keeps
+    /// any other pin to itself without asking.
+    fn pins(&self, kind: PinTargetKind, id: &str) -> bool;
 }
 
 /// The listener can give an owned playlist a cover of their own and take it off again.
@@ -169,6 +188,40 @@ pub trait PlaylistOrder: Send + Sync {
 #[async_trait]
 pub trait PlaylistVisibility: Send + Sync {
     async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()>;
+}
+
+/// The listener files playlists into folders, which may nest, as on Spotify.
+#[async_trait]
+pub trait PlaylistFolders: Send + Sync {
+    /// The library's folders and playlists as ids, in the provider's order. A playlist the
+    /// library lists but this leaves out sits at the top level.
+    async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>>;
+}
+
+/// The listener makes, renames and deletes playlist folders and moves playlists and folders
+/// between them. Every change is made on the account at once.
+#[async_trait]
+pub trait FolderEdits: Send + Sync {
+    /// Makes an empty folder called `name` inside `parent`, or at the top level, and answers
+    /// its id.
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId>;
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()>;
+
+    /// Deletes `folder`. A provider may delete whatever still sits inside along with it, so the
+    /// caller moves that out first.
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()>;
+
+    /// Moves `entry` to the end of `folder`, or to the top level when `folder` is `None`. A
+    /// folder never moves into itself or a folder inside it, which the caller rules out.
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()>;
+
+    /// Whether `entry` can go into a folder at all. Most can, but a provider may list things
+    /// beside its playlists that it never files, such as a Tidal mix.
+    fn files(&self, entry: &Filed) -> bool {
+        let _ = entry;
+        true
+    }
 }
 
 /// The listener can create a smart playlist and change an owned one's rules.
@@ -226,7 +279,10 @@ pub trait EditableLibrary: Send + Sync {
 #[async_trait]
 pub trait TagEditing: Send + Sync {
     async fn track_tags(&self, track_id: &str) -> Result<TrackTags>;
-    async fn set_track_tags(&self, track_id: &str, tags: TrackTags) -> Result<()>;
+    /// Writes `tags` into the track's file. With `keep_dates` every file the edit rewrites keeps
+    /// the modification time it had, so a library sorted by date added holds its order.
+    async fn set_track_tags(&self, track_id: &str, tags: TrackTags, keep_dates: bool)
+    -> Result<()>;
 }
 
 /// The provider's tracks are files the listener can delete from disk.
@@ -253,6 +309,98 @@ pub trait PlaylistFiles: Send + Sync {
 pub trait SkipSegments: Send + Sync {
     /// The sections to skip in `track_id`, a provider id of this provider's.
     async fn skip_segments(&self, track_id: &str) -> Result<Vec<SkipSegment>>;
+}
+
+/// The service marks songs made by AI, so the queue can leave them out when the listener asks
+/// for that.
+#[async_trait]
+pub trait AiMarks: Send + Sync {
+    /// The ids of those `tracks` the service marks as made by AI. Every track is this
+    /// provider's. A track the service says nothing about counts as made by people.
+    async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
+}
+
+/// The provider finds its songs by ISRC, which matches a song shared from another service
+/// more surely than a search by its name.
+#[async_trait]
+pub trait IsrcLookup: Send + Sync {
+    /// Every song of this provider that carries `isrc`. Several releases often share one, such as
+    /// the single, the album and a compilation, so the caller picks among them. A code the
+    /// provider does not know answers with none rather than an error.
+    async fn by_isrc(&self, isrc: &Isrc) -> Result<Vec<Track>>;
+}
+
+/// Listeners leave comments on tracks, some at a moment of the track.
+#[async_trait]
+pub trait Comments: Send + Sync {
+    /// The comments on `track` a page at a time, in the order the provider ranks them, a reply
+    /// after the comment it answers where replies are listed among them. The track is the one
+    /// the provider listed, so its artists tell whose likes and comments stand out.
+    async fn comments(&self, track: &Track) -> Result<Pages<Comment>>;
+
+    /// The comments the provider's own player pins along `track`, read at once, which the
+    /// panel pops up as playback passes them. `None` where the provider keeps no such listing
+    /// apart, and the timed comments of `comments` stand in as they are read.
+    async fn timed_comments(&self, _track: &Track) -> Result<Option<Vec<Comment>>> {
+        Ok(None)
+    }
+
+    /// The replies to a comment a page at a time, oldest first. `thread` is the comment's own,
+    /// which only a provider that keeps replies apart from the comments hands out.
+    async fn comment_replies(&self, _track_id: &str, _thread: &str) -> Result<Pages<Comment>> {
+        anyhow::bail!("this provider lists replies among the comments")
+    }
+}
+
+/// The listener can like a comment on a track, or take the like back.
+#[async_trait]
+pub trait CommentLikes: Send + Sync {
+    async fn set_comment_liked(&self, track_id: &str, comment_id: &str, liked: bool) -> Result<()>;
+}
+
+/// The listener can leave a comment on a track, reply to one, and delete their own.
+#[async_trait]
+pub trait CommentWriting: Send + Sync {
+    /// Leaves `body` on a track at `at`, or as a reply to `reply_to` at its moment, and answers
+    /// the comment as the track now lists it.
+    async fn post_comment(
+        &self,
+        track_id: &str,
+        body: &str,
+        at: Duration,
+        reply_to: Option<&Comment>,
+    ) -> Result<Comment>;
+
+    /// Deletes a comment the listener wrote on a track.
+    async fn delete_comment(&self, track_id: &str, comment_id: &str) -> Result<()>;
+}
+
+/// The listener can repost a track to their followers.
+#[async_trait]
+pub trait Reposts: Send + Sync {
+    /// The ids of every track the listener reposted.
+    async fn reposted_tracks(&self) -> Result<Vec<String>>;
+
+    /// Reposts a track, or takes the repost back.
+    async fn set_reposted(&self, track_id: &str, reposted: bool) -> Result<()>;
+}
+
+/// The provider draws how loud a track is along its length, as SoundCloud does under its
+/// player.
+#[async_trait]
+pub trait Waveforms: Send + Sync {
+    /// How loud the track is at evenly spaced moments from its start to its end, each from 0
+    /// to 1. `None` for a track the provider drew no waveform for.
+    async fn waveform(&self, track_id: &str) -> Result<Option<Vec<f32>>>;
+}
+
+/// A song's own page learns more about it than [`MusicApi::track`] does, as YouTube Music
+/// names each artist and the album only in the song's watch panel.
+#[async_trait]
+pub trait SongPages: Send + Sync {
+    /// The track `track_id` as its page shows it. It costs more than [`MusicApi::track`], so
+    /// only the song page asks.
+    async fn song_track(&self, track_id: &str) -> Result<Track>;
 }
 
 /// Tracks carry a play count worth a column of its own.
@@ -289,13 +437,77 @@ pub struct SongArrival(pub Arrival);
 /// playlist keeps the order its curator gave it.
 pub struct PlaylistArrival(pub Arrival);
 
+/// The provider is a public streaming service, so a scrobbled listen can name the service and
+/// link to the track's page. A library of the listener's own, on disk or on their own server,
+/// leaves it out, since ListenBrainz asks that such a listen name no service.
+pub struct PublicService {
+    /// The service's canonical domain, the way ListenBrainz names services, such as
+    /// `spotify.com`.
+    pub domain: &'static str,
+    /// Which of the service's own ids a listen carries beside the track's page.
+    pub ids: ServiceIds,
+}
+
+/// The ids of a [`PublicService`] that ListenBrainz keeps apart from the page of a listen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceIds {
+    /// Only the page.
+    Page,
+    /// Spotify's links to the track, its album and its artists.
+    Spotify,
+    /// The YouTube video id, which is the track's own id.
+    YouTube,
+}
+
+/// A playlist's own cover can be replaced but never taken off, so the editor offers no way to
+/// remove it. Only meaningful beside [`PlaylistCovers`].
+pub struct FixedCovers;
+
+/// Where an account's page is, so the listener's own account and a commenter's open like anyone
+/// else's. A provider without it gives accounts no page of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountPages {
+    /// A profile with the account's playlists, read through `MusicApi::user`.
+    Profiles,
+    /// The account's artist page, where anyone can upload and so every account is an artist.
+    Artists,
+}
+
+/// The width and height the provider's artist banners share, whose shape the artist page keeps
+/// when it draws one. A provider without it has banners of [`BannerShape::USUAL`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BannerShape(pub u32, pub u32);
+
+impl BannerShape {
+    /// The shape of Spotify's banners, which the artist page is laid out for.
+    pub const USUAL: Self = Self(2660, 1140);
+
+    /// How many times wider than tall the banners are.
+    pub fn aspect(self) -> f32 {
+        self.0 as f32 / self.1.max(1) as f32
+    }
+}
+
+/// Artists can carry a biography, so artist and song pages show an About the artist card. A
+/// provider without it, such as a folder of local files, has nothing to put on that card.
+pub struct ArtistBios;
+
+/// A track's title opens the track's own page rather than its album's, since the provider's
+/// tracks mostly stand on their own and the album a track names is at best one it was later
+/// put on, as with uploads to SoundCloud.
+pub struct TrackOpensDetails;
+
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
+impl Feature for dyn EditorsPicks {}
+impl Feature for dyn ShelfPages {}
 impl Feature for dyn Pins {}
 impl Feature for dyn PlaylistCovers {}
 impl Feature for dyn PlaylistOrder {}
 impl Feature for dyn PlaylistVisibility {}
+impl Feature for dyn PlaylistFolders {}
+impl Feature for dyn FolderEdits {}
 impl Feature for dyn SmartPlaylists {}
 impl Feature for dyn RadioStations {}
 impl Feature for dyn ServerShares {}
@@ -304,6 +516,14 @@ impl Feature for dyn TagEditing {}
 impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
+impl Feature for dyn AiMarks {}
+impl Feature for dyn IsrcLookup {}
+impl Feature for dyn Comments {}
+impl Feature for dyn CommentLikes {}
+impl Feature for dyn CommentWriting {}
+impl Feature for dyn Reposts {}
+impl Feature for dyn Waveforms {}
+impl Feature for dyn SongPages {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}
@@ -313,3 +533,9 @@ impl Feature for Qualities {}
 impl Feature for DownloadGap {}
 impl Feature for SongArrival {}
 impl Feature for PlaylistArrival {}
+impl Feature for PublicService {}
+impl Feature for FixedCovers {}
+impl Feature for AccountPages {}
+impl Feature for BannerShape {}
+impl Feature for TrackOpensDetails {}
+impl Feature for ArtistBios {}

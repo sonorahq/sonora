@@ -1,8 +1,10 @@
 //! Deezer: sign-in with the browser's `arl` cookie, catalog over the public REST api, and
 //! account data and stream urls over the web gateway the official player uses.
 
+mod ai;
 mod auth;
 mod client;
+mod ddex;
 mod decrypt;
 mod links;
 mod playback;
@@ -12,7 +14,10 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use music::features::{CollectionRadio, Downloads, Keeps, PlaylistCovers, Qualities, Radio};
+use music::features::{
+    AiMarks, CollectionRadio, Downloads, IsrcLookup, Keeps, PlaylistCovers, PlaylistOrder,
+    PublicService, Qualities, Radio, ServiceIds,
+};
 use music::{
     AccountChoice, AccountChoices, AccountKind, Features, InputSource, MusicApi as _,
     MusicProvider, PlaybackFactory, PromptSink, ProviderSession, Shape, SignIn, SignInPrompt,
@@ -97,6 +102,7 @@ impl DeezerProvider {
 
 fn session(client: DeezerClient, profile: music::UserProfile) -> ProviderSession {
     let api = Arc::new(client.clone());
+    let marks = Arc::new(ai::Marks::new(client.clone()));
     ProviderSession {
         profile,
         playback: playback::factory(client),
@@ -106,9 +112,16 @@ fn session(client: DeezerClient, profile: music::UserProfile) -> ProviderSession
             .with::<dyn Radio>(api.clone())
             .with::<dyn CollectionRadio>(api.clone())
             .with::<dyn PlaylistCovers>(api.clone())
+            .with::<dyn PlaylistOrder>(api.clone())
+            .with::<dyn IsrcLookup>(api.clone())
+            .with::<dyn AiMarks>(marks)
             .fact(Keeps)
             .fact(Downloads)
-            .fact(Qualities(client::QUALITIES)),
+            .fact(Qualities(client::QUALITIES))
+            .fact(PublicService {
+                domain: "deezer.com",
+                ids: ServiceIds::Page,
+            }),
         api,
     }
 }
@@ -216,6 +229,7 @@ impl MusicProvider for DeezerProvider {
             // Deezer's anti-bot rejects the default Firefox agent on the WebKit window the
             // Linux backend drives; the Safari string matches the engine it actually runs.
             agent: Some(AGENT),
+            style: None,
         })
     }
 }

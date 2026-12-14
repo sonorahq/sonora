@@ -3,13 +3,18 @@
 //! as kept tracks, covers and links. Each provider is a crate of its own on top of this
 //! one, so `state` and `views` depend on the contract and never on a provider.
 
+pub mod ai_lists;
 pub mod calendar;
+pub mod cenc;
+pub mod challenge;
 pub mod connect;
 pub mod cover;
 pub mod credentials;
 pub mod drm;
 pub mod escape;
 pub mod features;
+pub mod hls;
+mod item_id;
 pub mod link;
 mod models;
 pub mod order;
@@ -17,8 +22,11 @@ pub mod potoken;
 pub mod progress;
 mod redact;
 pub mod smart;
+mod song_ref;
+pub use song_ref::{Isrc, SongRef};
 pub mod stations;
 pub mod tls;
+pub use item_id::ItemId;
 mod track_id;
 pub use track_id::TrackId;
 pub mod trouble;
@@ -38,12 +46,14 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord, Meta,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
-    RomanizedText, SavedArtist, ScanDepth, ScanReport, SkipSegment, StationDraft, Track, TrackKey,
-    TrackMeta, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem,
-    share_text,
+    Comment, Contributor, CoverOrigin, CoverSize, Credit, CreditSection, Engagement, Fan, Fans,
+    Featured, Filed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
+    ImportedPlaylist, Lyrics, LyricsAttribution, LyricsHit, LyricsLane, LyricsLine, LyricsQuery,
+    LyricsSubmitter, LyricsWord, Meta, Mixed, OutlineEntry, PinOutcome, PinTarget, PinTargetKind,
+    Playlist, PlaylistDetail, PlaylistFolder, Plays, RadioStation, ReleaseType, RomanizedText,
+    SavedArtist, ScanDepth, ScanReport, SectionLink, SkipSegment, StationDraft, Track, TrackKey,
+    TrackMeta, TrackNotes, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice,
+    WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{
@@ -72,20 +82,6 @@ pub const SUGGESTIONS: usize = 10;
 
 /// The duration tolerance for recognizing the same recording across releases.
 const SAME_SONG: Duration = Duration::from_secs(5);
-
-/// Whether `id` names something of the music folder: a file, or an album, artist, playlist or
-/// genre built from its tags.
-pub fn is_local_id(id: &str) -> bool {
-    [
-        LOCAL_TRACK_PREFIX,
-        LOCAL_ALBUM_PREFIX,
-        LOCAL_ARTIST_PREFIX,
-        LOCAL_PLAYLIST_PREFIX,
-        LOCAL_GENRE_PREFIX,
-    ]
-    .iter()
-    .any(|prefix| id.starts_with(prefix))
-}
 
 pub fn distinct_covers<'a>(
     tracks: impl IntoIterator<Item = &'a Track>,
@@ -207,13 +203,56 @@ pub trait MusicApi: Send + Sync {
 
     fn share_url(&self, kind: MediaKind, id: &str) -> Option<String>;
 
+    /// Whether a page of `kind` is cheap enough to read while the pointer only rests on a link
+    /// to it. A provider whose page fans out into a request per row, or whose service bans
+    /// a whole network for a burst, turns the kinds it cannot afford down.
+    fn reads_ahead(&self, _kind: MediaKind) -> bool {
+        true
+    }
+
     async fn profile(&self) -> Result<UserProfile>;
 
     async fn user(&self, _user_id: &str) -> Result<UserDetail> {
         anyhow::bail!("user profiles are not supported")
     }
 
+    /// How listeners took to the track `track_id`. A provider that counts nothing answers
+    /// nothing known.
+    async fn engagement(&self, _track_id: &str) -> Result<Engagement> {
+        Ok(Engagement::default())
+    }
+
+    /// What the page of the track `track_id` tells beyond the track: its counts, its uploader's
+    /// description and its label. A provider that keeps no description or label of the track's
+    /// own answers its counts alone.
+    async fn track_notes(&self, track_id: &str) -> Result<TrackNotes> {
+        Ok(TrackNotes {
+            engagement: self.engagement(track_id).await?,
+            ..TrackNotes::default()
+        })
+    }
+
+    /// Who played the track `track_id` the most. `None` from a provider that ranks no fans, and
+    /// for a track whose artist keeps them hidden.
+    async fn fans(&self, _track_id: &str) -> Result<Option<Fans>> {
+        Ok(None)
+    }
+
+    /// The people the listener follows who liked the track `track_id`, in the provider's order.
+    /// A provider that cannot tell answers none.
+    async fn followed_likers(&self, _track_id: &str) -> Result<Vec<Contributor>> {
+        Ok(Vec::new())
+    }
+
     async fn artist(&self, artist_id: &str) -> Result<Artist>;
+
+    /// The singles an artist uploaded on their own a page at a time, after the releases
+    /// `artist_catalogue` answered, where there are too many to read at once. The page asks for
+    /// the next one as the listener nears the end of what it shows. `None` where the catalogue
+    /// holds every release.
+    async fn artist_releases(&self, _artist_id: &str) -> Result<Option<Pages<Album>>> {
+        Ok(None)
+    }
 
     /// The rest of an artist page, fetched once `artist` has put the overview up: the whole
     /// discography and the popular tracks that only the discography can rank. `known` is the
@@ -275,6 +314,12 @@ pub trait MusicApi: Send + Sync {
 
     async fn track(&self, track_id: &str) -> Result<Track>;
 
+    /// Everyone the provider credits on a track: performers, writers, producers and engineers,
+    /// then the labels it names as sources. Only the song page asks. A provider that knows
+    /// nobody beyond the track's artists answers an empty list, and the page credits the artists
+    /// by itself.
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>>;
+
     /// Resolves a group of track IDs, omitting unavailable rows.
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
         use futures::StreamExt as _;
@@ -324,6 +369,19 @@ pub trait MusicApi: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// The account's plays a page at a time, newest first: the newest page when `from` is
+    /// `None`, else the page a cursor of the one before it points at. A provider that reads its
+    /// whole history in one go keeps the default, which is `recently_played` with nothing after.
+    async fn recently_played_page(&self, from: Option<&str>) -> Result<Plays> {
+        match from {
+            None => Ok(Plays {
+                tracks: self.recently_played().await?,
+                ..Plays::default()
+            }),
+            Some(_) => Ok(Plays::default()),
+        }
+    }
+
     async fn playlists(&self) -> Result<Vec<Playlist>>;
 
     /// Refreshes named playlists independently, leaving failed snapshots out of the result.
@@ -349,6 +407,21 @@ pub trait MusicApi: Send + Sync {
         Ok(())
     }
     async fn remove_track_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()>;
+
+    /// Removes tracks from a playlist, every copy of a named track going with it. A provider
+    /// that takes many at once does it in one write. The default removes them one by one and
+    /// stops at the first that fails, leaving the ones before it out.
+    async fn remove_tracks_from_playlist(
+        &self,
+        playlist_id: &str,
+        track_ids: &[String],
+    ) -> Result<()> {
+        for track_id in track_ids {
+            self.remove_track_from_playlist(playlist_id, track_id)
+                .await?;
+        }
+        Ok(())
+    }
 
     async fn saved_albums(&self) -> Result<Vec<Album>>;
 
@@ -489,16 +562,33 @@ pub trait MusicApi: Send + Sync {
             albums,
             playlists,
             artists,
+            mixed: None,
         }
     }
 
-    /// Optionally delivers successful categories while the combined search is in flight.
+    /// What [`search_all`](Self::search_all) finds, with each kind handed to `preview` as it
+    /// lands, so a quick kind shows while a slow one is still on its way. The default runs the
+    /// four searches at once, so a provider that overrides `search_all` overrides this too.
     async fn search_with_preview(
         &self,
         query: &str,
-        _preview: tokio::sync::mpsc::Sender<SearchPart>,
+        preview: tokio::sync::mpsc::Sender<SearchPart>,
     ) -> Found {
-        self.search_all(query).await
+        Found::streamed(
+            self.search(query),
+            self.search_albums(query),
+            self.search_playlists(query),
+            self.search_artists(query),
+            &preview,
+        )
+        .await
+    }
+
+    /// The hits a panel suggests while `query` is typed, handed to `preview` as they land like
+    /// [`search_with_preview`](Self::search_with_preview). The default searches as fully as the
+    /// search page does. A provider with a quicker search across every kind answers from that.
+    async fn suggest(&self, query: &str, preview: tokio::sync::mpsc::Sender<SearchPart>) -> Found {
+        self.search_with_preview(query, preview).await
     }
 
     async fn home(&self) -> Result<HomeFeed> {
@@ -879,10 +969,8 @@ pub trait Player: Send + Sync {
     /// to the account's other devices plays the track there so they see what comes next.
     fn within(&self, _collection: Option<&connect::Collection>) {}
 
-    /// Names the provider's songs the queue plays after the current track, in its own order, for
-    /// an engine whose service shows them to the account's other apps. It comes ahead of every
-    /// load and again whenever the queue changes, often with the same songs.
-    fn lineup(&self, _upcoming: Vec<connect::QueuedTrack>) {}
+    /// Shares the current queue ahead of a load and on later edits.
+    fn lineup(&self, _queue: connect::QueueWindow) {}
 
     /// Tells the engine how the queue repeats, for an engine whose service shows that to the
     /// account's other apps. The queue still decides what plays.
@@ -910,6 +998,12 @@ pub trait Player: Send + Sync {
     /// Whether the player sounds through a program of its own that stays on the device it opened
     /// when the system's default output moves. The caller rebuilds such a player to follow it.
     fn keeps_device(&self) -> bool {
+        false
+    }
+
+    /// Whether the player sounds through a program of its own that takes the chosen output
+    /// device only as it starts. The caller rebuilds such a player when that device comes or goes.
+    fn takes_device_at_start(&self) -> bool {
         false
     }
 
@@ -1248,6 +1342,10 @@ pub struct WebSignIn {
     /// WebKit window); the string must match what the backend's engine would say. Backends
     /// whose default is already engine-consistent may ignore it.
     pub agent: Option<&'static str>,
+    /// A style sheet laid over the provider's own pages, for a sign-in form its site lays out
+    /// for a wider window than this one. It reaches the pages of `domain` alone, never the
+    /// account providers a sign-in passes through.
+    pub style: Option<&'static str>,
 }
 
 /// One of the libraries a self-hosted server keeps apart, which a stored account can be limited
@@ -1275,8 +1373,14 @@ pub struct Libraries {
 pub trait MusicProvider: Send + Sync {
     fn name(&self) -> &'static str;
     /// The slug this account goes by in settings, caches and downloads. A provider's further
-    /// accounts carry a suffix that [`credentials::kind`] strips.
+    /// accounts carry a suffix after the provider's own slug.
     fn slug(&self) -> &'static str;
+
+    /// The provider this account is one of, the same slug for each of its accounts. Only a
+    /// provider that keeps several accounts tells it apart from [`MusicProvider::slug`].
+    fn kind(&self) -> &'static str {
+        self.slug()
+    }
 
     /// Whether the user can keep more than one account of this provider, one per server, and
     /// switch between them.
@@ -1323,6 +1427,16 @@ pub trait MusicProvider: Send + Sync {
     /// Reads an arbitrary file on disk as a track, for a provider whose tracks are files. Used
     /// by file-association opens, which may point outside any scanned folder.
     fn track_from_path(&self, _path: &Path) -> Option<Track> {
+        None
+    }
+
+    /// Music files directly inside the folder, in path order, or `None` when it's not a folder.
+    fn files_from_folder(&self, _path: &Path) -> Option<Vec<PathBuf>> {
+        None
+    }
+
+    /// Files named by the given playlist, in order, or `None` when it's not a playlist.
+    fn files_from_playlist(&self, _path: &Path) -> Option<Vec<PathBuf>> {
         None
     }
     fn sign_in_options(&self) -> Vec<SignIn>;
@@ -1454,7 +1568,7 @@ pub fn artist_songs(tracks: Vec<Track>, artist_id: &str) -> Vec<Track> {
             let named = track
                 .artist_refs
                 .iter()
-                .filter_map(|artist| artist.id.as_deref());
+                .filter_map(|artist| artist.id.as_ref().map(ItemId::as_str));
             named.clone().next().is_none() || named.into_iter().any(|id| id == artist_id)
         })
         .filter(|track| {

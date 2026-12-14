@@ -47,7 +47,6 @@ unit-bpm = { $value } BPM
 unit-kbps = { $value } کیلوبیت در ثانیه
 unit-gb = { $value } گیگابایت
 unit-mb = { $value } مگابایت
-unit-fps = { $value } فریم در ثانیه
 unit-px = { $value } پیکسل
 runtime-seconds = { $seconds }ث
 runtime-minutes = { $minutes }د { $seconds }ث

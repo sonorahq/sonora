@@ -10,10 +10,10 @@ use gpui::{
 };
 use i18n::t;
 use state::{AppSettings, Playback, Sonora};
-use ui::{Scrubber, ScrubberState, clock, tabular};
+use ui::{Label, Scrubber, ScrubberState, clock, tabular};
 
 use crate::chrome::player_bar::LINE_DROP;
-use crate::shared::transport::{clock_ems, end_clock, fraction, moved};
+use crate::shared::seek::{SeekTime, clock_ems, fraction, moved};
 
 /// How thick the slim seek line draws at rest and wide open, as multiples of the usual track.
 const ISLAND_THIN: f32 = 0.6;
@@ -91,6 +91,9 @@ impl Timeline {
             .detach();
         let sponsorblock = Sonora::global(cx).sponsorblock.clone();
         cx.observe(&sponsorblock, |_, _, cx| cx.notify()).detach();
+        // a Session holding playback for a song this service lacks takes the seek bar with it
+        let listening = Sonora::global(cx).listening.clone();
+        cx.observe(&listening, |_, _, cx| cx.notify()).detach();
         Self {
             playback,
             settings,
@@ -226,19 +229,12 @@ impl Render for Timeline {
 
         let playback = self.playback.read(cx);
         let streaming = playback.shown_listen_mode(cx).live();
-        let seekable = playback.has_shown_track(cx) && !streaming;
+        // a Session holding playback for a song this service lacks seeks nowhere either
+        let held = Sonora::global(cx).listening.read(cx).held().is_some();
+        let seekable = playback.has_shown_track(cx) && !streaming && !held;
         let (elapsed, total) = playback.shown_time(cx);
-        // A station has no length for the line to fill, and how long it has played says nothing,
-        // so the line stays empty and the elapsed clock blank while it keeps its width
-        let progress = match streaming {
-            true => 0.,
-            false => self.pending.unwrap_or_else(|| fraction(elapsed, total)),
-        };
-        let elapsed_text = match streaming {
-            true => SharedString::default(),
-            false => clock(elapsed),
-        };
         let time_left = self.settings.read(cx).player_bar_time_left();
+        let time = SeekTime::of(elapsed, total, self.pending, streaming, time_left);
         let clock_width = clock_text * clock_ems(total, time_left);
 
         // A drag outranks the last hover, since hover is suspended during a drag and would leave
@@ -250,7 +246,8 @@ impl Render for Timeline {
             .map(|at| (at, clock(total.mul_f32(at))));
 
         let clock_label = |id: &'static str, text: SharedString, align_end: bool| {
-            ui::spoken(id, text)
+            Label::new(text)
+                .spoken(id)
                 .w(clock_width)
                 .flex_none()
                 .whitespace_nowrap()
@@ -264,20 +261,15 @@ impl Render for Timeline {
         // neither, so it stays blank.
         let closing = |align_end: bool| match time_left {
             _ if streaming => clock_label("player-duration", SharedString::default(), align_end),
-            true => {
-                let end = end_clock(elapsed, total, time_left);
-                clock_label("player-time-left", end.text, align_end)
-                    .when_some(end.spoken, |this, spoken| this.aria_value(spoken))
-            }
+            true => clock_label("player-time-left", time.end.text.clone(), align_end)
+                .when_some(time.end.spoken.clone(), |this, spoken| this.said(spoken)),
             false => clock_label("player-duration", clock(total), align_end),
         };
         // The slim line rests thin and bare, and swells with its clocks as it opens. Its
         // thumb is part of the line rather than a dot of its own: at rest it is as thick as the
         // line and its colour, and it grows and lightens to a full thumb as the line opens. The
-        // line and thumb follow the spring past either end, while colours stay within it. While
-        // the spring moves the line is laid out off the pixel grid and the thumb grows as a
-        // scaled layer, so both swell smoothly rather than a pixel at a time.
-        let (thickness, pin, dot, moving) = match self.spread {
+        // line and thumb follow the spring past either end, while colours stay within it.
+        let (thickness, pin, dot) = match self.spread {
             Some(spread) => {
                 let thickness = ISLAND_THIN + (ISLAND_THICK - ISLAND_THIN) * spread;
                 let flush = thickness * TRACK / THUMB;
@@ -285,10 +277,9 @@ impl Render for Timeline {
                     thickness,
                     ui::mix(theme.progress_bar, theme.foreground, spread.clamp(0., 1.)),
                     flush + (1. - flush) * spread,
-                    spread != 0. && spread != 1.,
                 )
             }
-            None => (1., theme.foreground, 1., false),
+            None => (1., theme.foreground, 1.),
         };
         // In a low row the bubble's bottom meets the thumb's top, as low as it goes without
         // covering it, which keeps it clear of the row's top edge.
@@ -322,23 +313,22 @@ impl Render for Timeline {
                         .flex()
                         .justify_between()
                         .child(
-                            clock_label("player-elapsed", elapsed_text.clone(), false)
+                            clock_label("player-elapsed", time.elapsed.clone(), false)
                                 .opacity(spread),
                         )
                         .child(closing(true).opacity(spread)),
                 )
             })
             .when(self.spread.is_none(), |this| {
-                this.child(clock_label("player-elapsed", elapsed_text.clone(), true))
+                this.child(clock_label("player-elapsed", time.elapsed.clone(), true))
             })
             .child(
                 div().flex_1().min_w_0().child(
-                    Scrubber::new(&self.seek, progress)
+                    Scrubber::new(&self.seek, time.progress)
                         .name(t!("song-position"))
                         .value(clock(elapsed))
                         .thickness(thickness)
                         .thumb_scale(dot)
-                        .off_grid(moving)
                         .colors(theme.progress_bar, empty, pin)
                         .ranges(
                             Sonora::global(cx).sponsorblock.read(cx).ranges(cx),

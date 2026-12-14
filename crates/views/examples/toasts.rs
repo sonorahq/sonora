@@ -9,9 +9,7 @@ use gpui::{
 use i18n::t;
 use router::Destination;
 use state::{Outcome, Toast, Toasts};
-use ui::{
-    ActiveTheme as _, Button, Look, Rounding, RowSize, Text, Theme, ThemeKind, eyebrow, heading,
-};
+use ui::{ActiveTheme as _, Button, Label, Look, Rounding, RowSize, Text, Theme, ThemeKind};
 use views::ToastStack;
 
 const INTER: &[u8] = include_bytes!(concat!(
@@ -76,7 +74,7 @@ impl Page {
             .flex()
             .flex_col()
             .gap_3()
-            .child(eyebrow(title, cx))
+            .child(Label::new(title).eyebrow())
             .child(
                 div()
                     .flex()
@@ -199,7 +197,7 @@ impl Render for Page {
                                     .flex()
                                     .flex_col()
                                     .gap_2()
-                                    .child(heading("Toasts", cx))
+                                    .child(Label::new("Toasts").title())
                                     .child(
                                         div()
                                             .text_size(theme.text(Text::Label))
@@ -224,7 +222,15 @@ impl Render for Page {
                     .flex_none()
                     .border_t_1()
                     .border_color(theme.table_row_border)
-                    .child(self.stack.clone()),
+                    // The stack stands on the window's foot, so it hangs from the bar's top here.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .child(self.stack.clone()),
+                    ),
             )
     }
 }
@@ -272,7 +278,7 @@ fn main() {
                     cx.new(Page::new)
                 },
             )
-            .expect("cannot open the window");
+            .detach_and_log_err(cx);
 
             cx.activate(true);
         });

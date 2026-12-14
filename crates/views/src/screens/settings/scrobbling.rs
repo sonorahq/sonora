@@ -5,6 +5,9 @@ use scrobble::{Link, Secret};
 use state::ScrobbleState;
 use ui::{ActiveTheme as _, Button, Form, Modal, Room, Switch};
 
+use crate::shared::marks::ScrobblerMark;
+
+use super::Row;
 use super::accounts::{Offer, Press, ProviderCard};
 use super::{Group, SettingsView, Slot};
 
@@ -58,16 +61,14 @@ impl SettingsView {
         let on = self.settings.read(cx).scrobbles(slug);
         let label = t!("settings-scrobble-provider", provider = name);
 
-        self.row(
-            label.clone(),
-            Switch::new("scrobble-provider", on)
-                .name(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_scrobbles(slug, !on, cx));
-                }))
-                .into_any_element(),
+        Row::switch(
+            label,
+            Switch::new("scrobble-provider", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_scrobbles(slug, !on, cx));
+            })),
         )
+        .into_any_element()
     }
 
     /// A service's name and where its link stands, which the row shows and a search reads.
@@ -192,8 +193,8 @@ impl SettingsView {
 
         ProviderCard {
             id: SharedString::from(format!("scrobble-{service}")),
-            logo: Some(crate::shared::scrobbler_logo(service)),
-            brand: crate::shared::scrobbler_brand(service, cx),
+            logo: Some(ScrobblerMark::of(service).logo()),
+            brand: ScrobblerMark::of(service).brand(cx),
             active: linked && enabled,
             stored: linked || linking,
             name: title,

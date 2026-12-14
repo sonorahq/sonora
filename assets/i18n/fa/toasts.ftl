@@ -192,7 +192,7 @@ toast-downloads-cancelled =
         [one] دانلود { $count } قطعه لغو شد
        *[other] دانلود { $count } قطعه لغو شد
     }
-toast-settings-broken = برای ذخیره تغییرات، خط { $name } از settings.json را اصلاح کنید
+toast-settings-broken = برای ذخیره تغییرات، خط { $name } از settings.toml را اصلاح کنید
 toast-tray-unavailable = سینی سیستمی برای قرار دادن آیکن وجود ندارد
 toast-link-copied = پیوند کپی شد
 toast-share-failed = سرور نتوانست پیوند اشتراک بسازد
@@ -205,7 +205,7 @@ toast-theme-install-failed = نمی‌توان { $name } را نصب کرد
 toast-theme-delete-failed = نمی‌توان { $name } را حذف کرد
 toast-code-copied = کد کپی شد
 toast-settings-save-failed = تنظیمات ذخیره نشد
-toast-settings-overwritten = settings.json روی دیسک تغییر کرد، پس آخرین تغییر شما ذخیره نشد
+toast-settings-overwritten = settings.toml روی دیسک تغییر کرد، پس آخرین تغییر شما ذخیره نشد
 toast-widevine-download-failed = Widevine دانلود نشد
 toast-widevine-install-failed = Widevine نصب نشد
 toast-widevine-remove-failed = Widevine حذف نشد

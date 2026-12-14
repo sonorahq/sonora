@@ -104,7 +104,7 @@ async fn reported(api: &dyn MusicApi, playlist_id: &str) -> Option<bool> {
         .and_then(|playlists| {
             playlists
                 .into_iter()
-                .find(|playlist| playlist.id == playlist_id)
+                .find(|playlist| playlist.id.as_str() == playlist_id)
         })
         .map(|playlist| playlist.public);
 

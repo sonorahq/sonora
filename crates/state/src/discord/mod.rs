@@ -6,7 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use artwork::{ArtworkQuery, ArtworkSearch};
 use discord_rich_presence::{DiscordIpc, activity};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use music::{MediaKind, MusicProvider, Track, TrackId};
+use music::features::PublicService;
+use music::{ItemId, MediaKind, MusicProvider, Track, TrackId};
 use tokio::sync::watch;
 
 use crate::{
@@ -30,6 +31,8 @@ const SWITCH_DEBOUNCE: Duration = Duration::from_secs(1);
 const MAX_START_DRIFT_SECONDS: u64 = 2;
 const MAX_TEXT_UTF16_UNITS: usize = 128;
 const MAX_IMAGE_UTF16_UNITS: usize = 300;
+/// The longest link Discord takes behind a line or a picture of the status.
+const MAX_LINK_UTF16_UNITS: usize = 256;
 /// What the status says when it names the music rather than a service.
 const MUSIC: &str = "Music";
 /// The key of Sonora's icon among the images uploaded to the Discord application, and its
@@ -84,6 +87,16 @@ struct Presence {
     started_at: Option<i64>,
     ends_at: Option<i64>,
     buttons: Option<Vec<Button>>,
+    links: Links,
+}
+
+/// The pages the lines and the cover of the status open when clicked: the song from its title,
+/// the first artist from the artist line and the album from the cover.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Links {
+    track: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
 }
 
 /// A link under the status. Discord shows at most two, and only to other people, so the user
@@ -147,12 +160,12 @@ struct Discord {
     found: HashMap<ArtworkQuery, Option<String>>,
     /// The query whose search failed last, which counts as a miss until another search starts.
     failed: Option<ArtworkQuery>,
-    /// Covers uploaded from the provider's own art, by server and album, with when they went up.
+    /// Covers uploaded from the provider's own art, by server and source picture, with when they
+    /// went up.
     uploaded: HashMap<String, (String, Instant)>,
     /// When a tick should refresh the uploaded cover in the current presence.
     upload_expires_at: Option<Instant>,
-    /// The album whose upload failed last, which falls back to the search until another upload
-    /// starts.
+    /// The upload that failed last, which falls back to the search until another upload starts.
     upload_failed: Option<String>,
     /// The search or upload the last presence went without, taken by `look_up` once it is
     /// published.
@@ -162,7 +175,7 @@ struct Discord {
     asked: Option<Wanted>,
     /// The artist whose picture the last presence went without, asked of `portraits` once it is
     /// published.
-    portrait: Option<String>,
+    portrait: Option<ItemId>,
     lookup: Option<Task<()>>,
     _worker: Task<()>,
 }
@@ -433,6 +446,7 @@ impl Discord {
                 started_at: playing.then_some(since),
                 ends_at: None,
                 buttons: buttons(settings, session, None),
+                links: Links::default(),
             }));
         }
 
@@ -457,6 +471,7 @@ impl Discord {
                 .filter(|_| duration > 0)
                 .map(|started_at| started_at.saturating_add(duration)),
             buttons: buttons(settings, session, provider.zip(track.provider_id())),
+            links: links(session, track),
         }))
     }
 
@@ -474,7 +489,7 @@ impl Discord {
     ) -> Option<Badge> {
         let provider_badge = || {
             provider.map(|provider| Badge {
-                image: music::credentials::kind(provider.slug()).to_owned(),
+                image: provider.kind().to_owned(),
                 text: provider.name().to_owned(),
             })
         };
@@ -495,7 +510,7 @@ impl Discord {
                 let picture = match self.portraits.read(cx).get(id) {
                     Some(picture) => picture.filter(|url| shareable(url)).map(str::to_owned),
                     None => {
-                        self.portrait = Some(id.to_owned());
+                        self.portrait = Some(id.clone());
                         None
                     }
                 };
@@ -530,7 +545,7 @@ impl Discord {
             .then(|| {
                 track
                     .album_id
-                    .as_deref()
+                    .as_ref()
                     .and_then(|album| self.cover.read(cx).large_for(album))
                     .map(str::to_owned)
                     .or_else(|| track.cover.as_deref().map(str::to_owned))
@@ -562,17 +577,21 @@ impl Discord {
     /// `Some(None)`. A missing source or failed upload returns `None` for artwork lookup.
     fn own_upload(&mut self, track: &Track, cx: &App) -> Option<Option<String>> {
         // a provider url or a local file, neither of which leaves the machine, only the picture
-        let source = track
+        let album_cover = track
             .album_id
-            .as_deref()
+            .as_ref()
             .and_then(|album| self.cover.read(cx).large_for(album))
-            .map(str::to_owned)
-            .or_else(|| track.cover.as_deref().map(str::to_owned))
-            .filter(|source| {
-                ["https://", "http://", "file://"]
-                    .iter()
-                    .any(|scheme| source.starts_with(scheme))
-            })?;
+            .map(str::to_owned);
+        let own_cover = track.cover.as_deref().map(str::to_owned);
+        let source = match track.id.as_ref().is_some_and(TrackId::is_local) {
+            true => own_cover,
+            false => album_cover.or(own_cover),
+        }
+        .filter(|source| {
+            ["https://", "http://", "file://"]
+                .iter()
+                .any(|scheme| source.starts_with(scheme))
+        })?;
         let settings = self.settings.read(cx);
         let server = match settings.discord_cover_official() {
             true => String::new(),
@@ -581,9 +600,9 @@ impl Discord {
                 .filter(|server| !server.is_empty())?
                 .to_owned(),
         };
-        // an upload belongs to the server that took it, so another server uploads afresh
-        let album = track.album_id.as_deref().unwrap_or(&source);
-        let key = format!("{server}\n{album}");
+        // an upload belongs to the server that took it and the picture it came from, since
+        // tracks of one album may each carry their own art
+        let key = format!("{server}\n{source}");
         if let Some((url, at)) = self.uploaded.get(&key)
             && at.elapsed() < UPLOAD_FRESH
         {
@@ -762,8 +781,14 @@ fn activity(shown: &Shown) -> Option<activity::Activity<'_>> {
     if let Some(listening) = presence.listening.as_deref() {
         activity = activity.name(listening);
     }
+    if let Some(url) = presence.links.track.as_deref() {
+        activity = activity.details_url(url);
+    }
     if let Some(state) = presence.state.as_deref() {
         activity = activity.state(state);
+        if let Some(url) = presence.links.artist.as_deref() {
+            activity = activity.state_url(url);
+        }
     }
     if let Some(assets) = assets(presence) {
         activity = activity.assets(assets);
@@ -799,6 +824,9 @@ fn assets(presence: &Presence) -> Option<activity::Assets<'_>> {
     let mut assets = activity::Assets::new();
     if let Some(image) = image {
         assets = assets.large_image(image);
+        if let Some(url) = presence.links.album.as_deref() {
+            assets = assets.large_url(url);
+        }
     }
     if let Some(text) = text {
         assets = assets.large_text(text);
@@ -840,13 +868,44 @@ fn buttons(
     (!buttons.is_empty()).then_some(buttons)
 }
 
+/// The pages behind the status lines, for a song of a public streaming service. A song of the
+/// listener's own server or a file gets none, since its page means nothing to anyone else, and a
+/// link Discord would refuse is left out rather than losing the whole status.
+fn links(session: &Session, track: &Track) -> Links {
+    let Some(id) = track.provider_id() else {
+        return Links::default();
+    };
+    let Some(client) = session
+        .client_of(Shelf::Streaming)
+        .filter(|_| session.features_of(Shelf::Streaming).has::<PublicService>())
+    else {
+        return Links::default();
+    };
+    let page = |kind: MediaKind, id: &str| client.share_url(kind, id).filter(|url| linkable(url));
+    Links {
+        track: page(MediaKind::Track, id),
+        artist: first_artist(track)
+            .and_then(|(artist, _)| page(MediaKind::Artist, artist.as_str())),
+        album: track
+            .album_id
+            .as_ref()
+            .filter(|album| !album.is_empty())
+            .and_then(|album| page(MediaKind::Album, album.as_str())),
+    }
+}
+
+/// Whether Discord takes `url` as the link of a status line or picture.
+fn linkable(url: &str) -> bool {
+    url.starts_with("https://") && url.encode_utf16().count() <= MAX_LINK_UTF16_UNITS
+}
+
 /// The id and name of the track's first credited artist that has an artist page.
-fn first_artist(track: &Track) -> Option<(&str, &str)> {
+fn first_artist(track: &Track) -> Option<(&ItemId, &str)> {
     track
         .artist_refs
         .iter()
         .filter(|artist| !artist.channel)
-        .find_map(|artist| Some((artist.id.as_deref()?, artist.name.as_str())))
+        .find_map(|artist| Some((artist.id.as_ref()?, artist.name.as_str())))
 }
 
 /// Whether Discord can show the image at `url`: it fetches only https, and refuses a url past

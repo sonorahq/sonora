@@ -5,7 +5,7 @@ use gpui::{
     Window, div,
 };
 
-use crate::label::eyebrow;
+use crate::label::Label;
 use crate::theme::ActiveTheme as _;
 
 #[derive(IntoElement)]
@@ -126,7 +126,9 @@ impl RenderOnce for InfoCard {
                         this.border_1().border_color(theme.border)
                     })
             })
-            .when(!untitled, |this| this.child(eyebrow(title.clone(), cx)))
+            .when(!untitled, |this| {
+                this.child(Label::new(title.clone()).eyebrow())
+            })
             .children(children);
 
         card.style().refine(&overrides);

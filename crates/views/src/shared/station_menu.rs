@@ -1,26 +1,19 @@
-use gpui::{App, ClipboardItem, PathPromptOptions};
+use gpui::App;
 use i18n::t;
 use music::Track;
-use state::{Listed, Outcome, Sonora, Toasts, station_pin};
+use state::{Listed, Sonora, station_pin};
 use ui::{Menu, MenuItem};
 
-use crate::shared::menus::pin_shell;
+use crate::shared::copy_text;
+use crate::shared::local::{pick_path, save_path};
+use crate::shared::menus::{pin_shell, sections};
 use crate::shared::station_editor::{StationEdit, StationEditor};
 
 /// The menu of a station: its pin on top, then tune in, open its website, copy its address,
 /// change or remove it.
 pub(crate) fn station_menu(listed: &Listed, cx: &App) -> Menu {
     let pin = station_pin(&listed.station.track());
-    station_groups(listed).into_iter().enumerate().fold(
-        pin_shell("station-menu", pin, cx),
-        |menu, (index, group)| {
-            let menu = match index {
-                0 => menu,
-                _ => menu.item(MenuItem::separator(format!("station-section-{index}"))),
-            };
-            menu.items(group)
-        },
-    )
+    sections(pin_shell("station-menu", pin, cx), station_groups(listed))
 }
 
 /// The station menu's items in its groups, for a menu that adds its own beside them.
@@ -43,10 +36,7 @@ pub(crate) fn station_groups(listed: &Listed) -> Vec<Vec<MenuItem>> {
     heard.push(
         MenuItem::new("station-copy", t!("station-copy-address"))
             .icon("icons/copy.svg")
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
-                Toasts::show(Outcome::Done, "toast-link-copied", cx);
-            }),
+            .on_click(move |_, _, cx| copy_text(address.clone(), "toast-link-copied", cx)),
     );
     let kept = vec![
         MenuItem::new("station-edit", t!("station-edit"))
@@ -78,54 +68,22 @@ pub(crate) fn tune_all(station: &Track, cx: &mut App) {
 
 /// Asks for an `.m3u` or `.pls` file and adds every station it lists.
 pub(crate) fn import(cx: &mut App) {
-    let receiver = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: None,
-    });
     let stations = Sonora::global(cx).radio_stations.clone();
-    cx.spawn(async move |cx| {
-        let path = match receiver.await {
-            Ok(Ok(Some(paths))) => paths.into_iter().next(),
-            Ok(Err(error)) => {
-                log::warn!("radio: cannot open the file dialog: {error:#}");
-                cx.update(|cx| Toasts::show(Outcome::Failed, "toast-file-dialog-failed", cx));
-                None
-            }
-            _ => None,
-        };
-        let Some(path) = path else {
-            return;
-        };
-        stations.update(cx, |stations, cx| stations.import(path, cx));
-    })
-    .detach();
+    pick_path(
+        false,
+        "radio",
+        move |path, cx| stations.update(cx, |stations, cx| stations.import(path, cx)),
+        cx,
+    );
 }
 
 /// Asks where to save the stations and writes them there as an `.m3u` file.
 pub(crate) fn export(cx: &mut App) {
-    let directory = dirs::audio_dir()
-        .or_else(dirs::document_dir)
-        .or_else(dirs::home_dir)
-        .unwrap_or_default();
-    let name = format!("{}.m3u", t!("nav-radio"));
-    let receiver = cx.prompt_for_new_path(&directory, Some(&name));
     let stations = Sonora::global(cx).radio_stations.clone();
-    cx.spawn(async move |cx| {
-        let path = match receiver.await {
-            Ok(Ok(path)) => path,
-            Ok(Err(error)) => {
-                log::warn!("radio: cannot open the file dialog: {error:#}");
-                cx.update(|cx| Toasts::show(Outcome::Failed, "toast-file-dialog-failed", cx));
-                None
-            }
-            Err(_) => None,
-        };
-        let Some(path) = path else {
-            return;
-        };
-        stations.update(cx, |stations, cx| stations.export(path, cx));
-    })
-    .detach();
+    save_path(
+        &format!("{}.m3u", t!("nav-radio")),
+        "radio",
+        move |path, cx| stations.update(cx, |stations, cx| stations.export(path, cx)),
+        cx,
+    );
 }

@@ -91,7 +91,12 @@ fn cut(
 ) {
     let centre = point(corner.x + radius * toward.x, corner.y + radius * toward.y);
     let along = radius - SHEET_EDGE / 2.;
-    let mut outline = vec![point(corner.x, centre.y), corner, point(centre.x, corner.y)];
+    // A moving sidebar can end partway through a device pixel. Cover that entire
+    // column, since rounding inward exposes a sliver of the page behind the cut.
+    let scale = window.scale_factor();
+    let x = (corner.x * toward.x * scale).floor() / scale * toward.x;
+    let outer = point(x, corner.y);
+    let mut outline = vec![point(outer.x, centre.y), outer, point(centre.x, outer.y)];
     outline.extend((0..=SEGMENTS).rev().map(|step| {
         let angle = std::f32::consts::FRAC_PI_2 * step as f32 / SEGMENTS as f32;
         point(

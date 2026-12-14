@@ -61,7 +61,7 @@ async fn youtube_marks_only_the_accounts_own_library_playlists_as_owned() -> Res
     let mut wrong = Vec::new();
     for playlist in &listed {
         let page = api
-            .playlist(&playlist.id)
+            .playlist(playlist.id.as_str())
             .await
             .with_context(|| format!("cannot read playlist {}", playlist.id))?
             .playlist;
@@ -104,7 +104,7 @@ async fn wait_until_listed(api: &dyn MusicApi, playlist_id: &str) -> Result<Play
             .playlists()
             .await?
             .into_iter()
-            .find(|playlist| playlist.id == playlist_id);
+            .find(|playlist| playlist.id.as_str() == playlist_id);
         if let Some(playlist) = found {
             return Ok(playlist);
         }

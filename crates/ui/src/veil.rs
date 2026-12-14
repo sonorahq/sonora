@@ -51,11 +51,9 @@ pub fn effects() -> bool {
 ///
 /// The renderer blurs a run of consecutive backdrops once, by the widest radius among them, and
 /// honours each one's opacity, so the strips cost one blur pass a frame. Interleaving anything
-/// between them splits that into a pass each, which lags. A backdrop inside a layer that carries
-/// a paint filter is dropped, so the band only blurs while nothing above it scales or fades. With
-/// effects off there is no blur to fade and the band is the plain colour instead. The Blur UI
-/// setting never reaches it: a band is there to keep what floats over it readable, not for the
-/// look of it.
+/// between them splits that into a pass each, which lags. With effects off there is no blur to
+/// fade and the band is the plain colour instead. The Blur UI setting never reaches it: a band is
+/// there to keep what floats over it readable, not for the look of it.
 ///
 /// The two of `corners` along `edge` round the band, so one lying under a rounded window or sheet
 /// stops at its curve rather than blurring what a see-through corner lets show.

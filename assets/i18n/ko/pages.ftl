@@ -1,6 +1,7 @@
 members-title = 멤버
 members-empty = 함께 듣는 사람을 보려면 세션을 시작하거나 참여하세요.
 members-picked = 현재 재생 중인 곡을 대기열에 추가함
+members-listens-on = { $name } ({ $service }에서 듣는 중)
 
 # login
 login-restoring = 저장된 세션 확인 중…
@@ -9,6 +10,7 @@ login-browser-confirmed = 로그인이 완료되었습니다. Sonora로 돌아�
 login-signed-in = { $name }(으)로 로그인됨
 login-failed-title = 로그인 실패
 login-window-title = { $provider }에 로그인
+challenge-window-title = { $provider }에 로봇이 아님을 증명
 login-problem-region = 현재 계신 국가에서는 Spotify 세션을 열 수 없습니다. 거주 국가에서 로그인하거나 Spotify 계정의 국가 설정을 변경하세요.
 login-problem-credentials = 이 서비스에 저장된 세션이 더 이상 유효하지 않습니다. 계속하려면 다시 로그인하세요.
 login-problem-password = 서버에서 해당 사용자 이름과 비밀번호를 허용하지 않았습니다. 확인 후 다시 시도하세요.
@@ -45,6 +47,7 @@ login-usage-consent = Sonora 사용자 수를 추정하는 데 도움을 주세�
 login-device-code = { $url }에서 이 코드를 입력하세요.
 login-server-title = Subsonic 서버에 연결
 login-server-detail = Subsonic 또는 OpenSubsonic 서버(Navidrome, Airsonic, Gonic 등)의 주소를 입력한 다음 서버 사용자 이름과 비밀번호로 로그인하세요. 세션은 이 기기에 유지됩니다.
+login-subsonic-hint = Navidrome, Gonic 및 기타 모든 OpenSubsonic 서버용입니다.
 login-server-hint = https://music.example.com
 login-jellyfin-title = Jellyfin에 연결
 login-jellyfin-detail = Jellyfin 계정으로 로그인하세요.
@@ -70,6 +73,10 @@ login-offline-title = 오프라인
 login-offline-use = 오프라인으로 계속하기
 
 # album and playlist pages
+
+# playlist folder page
+folder-empty = 이 폴더는 비어 있습니다.
+folder-missing = 이 폴더는 더 이상 라이브러리에 없습니다.
 
 # artist page
 artist-eyebrow = 아티스트
@@ -110,12 +117,15 @@ release-countdown-seconds = { $count ->
 artist-filter-all = 전체
 artist-filter-singles = 싱글
 artist-filter-eps = EP
+artist-playlists = 플레이리스트
 artist-appears-on = 참여 앨범
 album-also-like = 추천 앨범
 album-more-by = { $artist }의 다른 발매작
 album-similar-artists = 비슷한 아티스트
 album-label = ℗ { $label }
 album-disc = 디스크 { $number }
+album-disc-work = 디스크 { $number } · { $work }
+album-other-tracks = 기타 트랙
 
 # user profile page
 user-eyebrow = 프로필
@@ -154,6 +164,7 @@ search-open-link = Sonora에서 링크 열기
 search-recent = 최근 검색어
 search-forget = 기록에서 제거
 genre-empty = 여기에 표시할 항목이 아직 없습니다.
+genre-featured = 추천
 search-best-match = 상위 결과
 search-no-matches = 일치하는 항목 없음
 search-results = 결과
@@ -170,28 +181,65 @@ search-saved =
 # song page
 song-eyebrow = 곡
 song-view-album = 앨범 보기
-song-about = 곡 정보
-song-album = 앨범
+song-on-album = { $album } 수록곡
+song-similar = 비슷한 곡
+song-waveform = 파형
+song-yours = 내 활동
+song-yours-plays = { $count ->
+    [one] 1회 재생
+   *[other] { $count }회 재생
+}
+song-yours-liked = { $date }에 좋아요 표시
+song-yours-playlists = { $count ->
+    [one] 내 플레이리스트에 포함됨
+   *[other] 내 플레이리스트에 포함됨
+}
+song-show-in-folder = 폴더에서 보기
 song-album-artist = 앨범 아티스트
-song-released = 발매일
-song-streams = 스트리밍 수
+song-streams-count = { $count ->
+    [one] 스트리밍 { $shown }회
+   *[other] 스트리밍 { $shown }회
+}
+song-description = 설명
 song-position = 트랙 위치
 song-label = 레이블
-song-popularity = 인기도
-song-disc-track = 디스크 { $disc }, 트랙 { $track }
-song-track = 트랙 { $track }
 song-credits = 크레딧
 song-performed-by = 아티스트
-song-details = 장르 및 상세 정보
-song-genres = 장르
+song-credits-performance = 연주 및 보컬
+song-credits-writing = 작곡 및 작사
+song-credits-production = 프로듀싱 및 엔지니어링
+song-credits-sources = 출처
+song-role-main-artist = 메인 아티스트
+song-role-featured-artist = 피처링 아티스트
+song-role-performer = 연주자
+song-role-remixer = 리믹서
+song-role-actor = 배우
+song-role-conductor = 지휘자
+song-role-orchestra = 오케스트라
+song-role-composer = 작곡가
+song-role-lyricist = 작사가
+song-role-writer = 작가
+song-role-arranger = 편곡가
+song-role-producer = 프로듀서
+song-role-co-producer = 공동 프로듀서
+song-role-mixing-engineer = 믹싱 엔지니어
+song-role-mastering-engineer = 마스터링 엔지니어
+song-role-recording-engineer = 레코딩 엔지니어
+song-role-engineer = 엔지니어
+song-role-publisher = 퍼블리셔
+song-role-assistant-engineer = 어시스턴트 엔지니어
+song-role-executive-producer = 총괄 프로듀서
+song-role-vocalist = 보컬
+song-role-background-vocalist = 백그라운드 보컬
+song-role-programmer = 프로그래밍
+song-role-soloist = 솔리스트
+song-role-choir = 합창단
+song-role-chorus-master = 합창 지휘자
+song-role-concertmaster = 악장
 song-tempo = 템포
-song-moods = 분위기
-song-tags = 태그
 song-language = 언어
-song-content = 콘텐츠 등급
 song-explicit = 성인용(Explicit)
 song-local = 로컬 파일
-song-clean = 일반(Clean)
 artist-about = 아티스트 소개
 artist-about-fallback = 아티스트의 인기 곡과 발매작을 둘러보세요.
 artist-about-open = 아티스트로 이동
@@ -221,6 +269,7 @@ tags-composer = 작곡가
 tags-publisher = 레이블/배급사
 tags-isrc = ISRC
 tags-comment = 설명
+tags-keep-dates = 파일 날짜 유지
 
 # New releases
 releases-eyebrow = 팔로우하는 아티스트의 신곡
@@ -235,7 +284,37 @@ releases-no-artists = 아티스트를 팔로우하면 최신 발매작을 여기
 releases-filtered = 선택한 유형의 발매작이 없습니다.
 releases-not-loaded = 최신 발매작을 불러올 수 없습니다.
 releases-load-more = 더 불러오기
+releases-this-week = 이번 주
+releases-last-week = 지난주
+releases-month = { $month ->
+    [1] 1월
+    [2] 2월
+    [3] 3월
+    [4] 4월
+    [5] 5월
+    [6] 6월
+    [7] 7월
+    [8] 8월
+    [9] 9월
+    [10] 10월
+    [11] 11월
+   *[12] 12월
+}
+releases-month-year = { $year }년 { releases-month }
 releases-unsupported = 이 서비스는 아직 최신 발매작을 지원하지 않습니다.
 releases-guest = 게스트 모드에서는 최신 발매작을 이용할 수 없습니다. 로그인된 계정이 없으면 팔로우하는 아티스트를 확인할 수 없습니다.
 releases-offline = 최신 발매작을 마저 불러오려면 다시 연결하세요.
 releases-incomplete = 일부 아티스트의 발매작을 불러오지 못했습니다.
+song-fans = 팬
+song-fans-boards = 팬 순위표
+song-fans-top = 최다 재생
+song-fans-first = 초기 최다 재생
+song-fans-top-caption = 가장 많이 재생함
+song-fans-first-caption = 발매 후 첫 { $days ->
+    [one] { $days }일
+   *[other] { $days }일
+} 동안 가장 많이 재생함
+song-fan-plays = { $count ->
+    [one] { $shown }회 재생
+   *[other] { $shown }회 재생
+}

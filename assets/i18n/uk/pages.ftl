@@ -71,6 +71,10 @@ login-offline-use = Продовжити офлайн
 
 # album and playlist pages
 
+# playlist folder page
+folder-empty = Ця папка порожня
+folder-missing = Цієї папки більше немає у вашій медіатеці
+
 # artist page
 artist-eyebrow = Виконавець
 artist-monthly-listeners = { $count ->
@@ -156,28 +160,15 @@ search-saved =
 # song page
 song-eyebrow = Трек
 song-view-album = Відкрити альбом
-song-about = Про трек
-song-album = Альбом
 song-album-artist = Виконавець альбому
-song-released = Дата виходу
-song-streams = Прослуховування
 song-position = Позиція
 song-label = Лейбл
-song-popularity = Популярність
-song-disc-track = Диск { $disc }, трек { $track }
-song-track = Трек { $track }
 song-credits = Автори
 song-performed-by = Виконання
-song-details = Жанри та деталі
-song-genres = Жанри
 song-tempo = Темп
-song-moods = Настрій
-song-tags = Теги
 song-language = Мова
-song-content = Контент
 song-explicit = Ненормативна лексика
 song-local = Локальний файл
-song-clean = Без обмежень
 artist-about = Про виконавця
 artist-about-fallback = Послухайте популярні треки та релізи виконавця.
 artist-about-open = Перейти до виконавця
@@ -206,3 +197,4 @@ tags-composer = Композитор
 tags-publisher = Видавець
 tags-isrc = ISRC
 tags-comment = Коментар
+tags-keep-dates = Зберегти дату файлу

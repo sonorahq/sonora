@@ -11,6 +11,7 @@ use gpui::{Bounds, Context, EntityId, FontWeight, Pixels, Render, Window, canvas
 use state::Sonora;
 use ui::{ActiveTheme as _, Artwork, Levels, Room, Text, Visualizer};
 
+use super::PreviewFrame;
 use super::Stage;
 use crate::screens::settings::Layout;
 use crate::shared::ambient::Landed;
@@ -157,7 +158,7 @@ impl Render for NowPlayingPreview {
                 (width, (width * ASPECT).round())
             }
         };
-        let sample = self.stage.playing_or_picked(cx);
+        let sample = self.stage.sample(cx);
         let cover = sample.large_cover(cx);
         let settings = Sonora::global(cx).settings.read(cx);
         let ambient = settings.ambient();
@@ -194,7 +195,7 @@ impl Render for NowPlayingPreview {
         };
         let owner = cx.entity_id();
 
-        super::framed(
+        PreviewFrame::new(
             div()
                 .relative()
                 .w_full()
@@ -253,7 +254,6 @@ impl Render for NowPlayingPreview {
                                 ),
                         ),
                 ),
-            cx,
         )
     }
 }

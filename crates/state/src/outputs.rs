@@ -165,8 +165,9 @@ impl Outputs {
         Some((&device.id, &device.name, device.sink.as_ref()))
     }
 
-    /// Reads the device Sonora plays on again. When its stream, following the system's default,
-    /// reopened on another device without a pick, playback is told the default moved.
+    /// Reads the device Sonora plays on again. When its stream reopened on another device without
+    /// a pick, playback is told the default moved, or that the chosen device came or went when
+    /// another program plays on it too.
     fn read_device(&mut self, cx: &mut Context<Self>) {
         self.active = output::active_device_info();
         let Some(active) = &self.active else {
@@ -178,9 +179,15 @@ impl Outputs {
             .is_some_and(|known| known.id != active.id);
         self.known.clone_from(&self.active);
         let picking = self.trying.is_some() || self.handover.is_some();
-        if moved && self.selected.is_none() && !picking {
+        if !moved || picking {
+            return;
+        }
+        if self.selected.is_none() {
             self.playback
                 .update(cx, |playback, cx| playback.follow_default_output(cx));
+        } else if self.shared().is_some() {
+            self.playback
+                .update(cx, |playback, cx| playback.follow_chosen_output(cx));
         }
     }
 
@@ -226,6 +233,20 @@ impl Outputs {
     /// switched.
     pub fn direct_chosen(&self) -> bool {
         self.chosen().is_some_and(output::is_direct)
+    }
+
+    /// Whether a program that plays on its own, such as Soloist, plays on the saved device too. It
+    /// does on the system's default and on any device it can share, never on a direct one.
+    pub fn others_follow(&self) -> bool {
+        self.selected.is_none() || self.shared().is_some()
+    }
+
+    /// The saved device when a program that plays on its own can share it, or `None` when it
+    /// plays on the system's default.
+    pub fn shared(&self) -> Option<&str> {
+        self.selected
+            .as_deref()
+            .filter(|id| output::route(id).is_some())
     }
 
     /// Whether the rate follows each track right now: it is turned on, and the stream open is on

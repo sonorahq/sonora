@@ -4,17 +4,17 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Rems, SharedString, Stateful, Window, div, px, relative, rems,
+    MouseDownEvent, Pixels, Rems, SharedString, TextShadow, Window, div, px, relative, rems,
 };
 use i18n::t;
 use music::{Album, Track, TrackId};
 use state::{Origin, Playback};
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, MenuItem, Perch, Pin, Pinnable as _,
-    Skeleton, TableState, Tails as _, Text, Theme, Tipped as _, spoken,
+    ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, Label, MenuItem, Perch, Pin,
+    Pinnable as _, Skeleton, TableState, Tails as _, Text, Theme, Tipped as _,
 };
 
-use crate::shared::tracks::{self, TrackSource};
+use crate::shared::tracks::{TrackSource, TrackTable as _};
 
 /// How wide the skeleton bars of a pending hero reach, for the title, the meta line and the
 /// row of actions.
@@ -23,6 +23,14 @@ const META_SKELETON: Pixels = px(180.);
 const ACTION_SKELETON: Pixels = px(96.);
 /// The space between the cover and the text beside it.
 const COVER_GAP: Rems = rems(1.25);
+/// The blur of each shadow stacked under the hero's text over a banner. A tight one gives the
+/// shadow a core and a wider one softens its edge.
+const TEXT_SHADOW: [f32; 2] = [2., 8.];
+/// How much of the page colour the hero's text shadows carry.
+const TEXT_SHADOW_STRENGTH: f32 = 0.5;
+/// The room the title's clip leaves around its line, so the widest shadow fades out before the
+/// clip cuts it.
+const SHADOW_ROOM: Pixels = px(TEXT_SHADOW[1] * 2.);
 /// The space between the buttons in a row of hero actions.
 pub(crate) const ACTION_GAP: Rems = rems(0.5);
 /// The name a clickable hero cover is seen under, for the cover viewer to fly from and back to.
@@ -121,7 +129,8 @@ impl RenderOnce for HeroMetaStrip {
 
         for (index, item) in self.items.into_iter().enumerate() {
             let item = match item {
-                MetaItem::Text(text) => spoken(("hero-meta", index), text)
+                MetaItem::Text(text) => Label::new(text)
+                    .spoken(("hero-meta", index))
                     .flex_none()
                     .into_any_element(),
                 MetaItem::Element(item) => item,
@@ -152,7 +161,7 @@ impl Listing {
     fn can_start(&self, cx: &App) -> bool {
         match self {
             Self::Owned(tracks) => tracks.iter().any(|track| track.playable),
-            Self::Listed(table) => tracks::first_playable(table, cx).is_some(),
+            Self::Listed(table) => table.first_playable(cx).is_some(),
             Self::Origin(origin) => origin.is_some(),
         }
     }
@@ -160,7 +169,7 @@ impl Listing {
     fn holds(&self, id: &TrackId, cx: &App) -> bool {
         match self {
             Self::Owned(tracks) => tracks.iter().any(|track| track.id.as_ref() == Some(id)),
-            Self::Listed(table) => tracks::holds(table, id, cx),
+            Self::Listed(table) => table.holds(id, cx),
             Self::Origin(_) => false,
         }
     }
@@ -168,7 +177,7 @@ impl Listing {
     fn whence(&self, cx: &App) -> Option<Origin> {
         match self {
             Self::Owned(_) => None,
-            Self::Listed(table) => tracks::whence(table, cx),
+            Self::Listed(table) => table.whence(cx),
             Self::Origin(origin) => origin.clone(),
         }
     }
@@ -186,7 +195,7 @@ impl Listing {
                 return;
             }
             Self::Owned(tracks) => tracks.clone(),
-            Self::Listed(table) => tracks::ordered(table, cx),
+            Self::Listed(table) => table.ordered(cx),
         };
         let from = self.whence(cx);
         match shuffle {
@@ -362,6 +371,8 @@ pub(crate) struct PageHero {
     cover: Option<String>,
     cover_preview: Option<String>,
     fallback: Option<SharedString>,
+    /// A glyph laid over the cover, see [`PageHero::glyph`].
+    glyph: Option<SharedString>,
     accent: bool,
     eyebrow: Option<SharedString>,
     meta: Option<AnyElement>,
@@ -373,6 +384,7 @@ pub(crate) struct PageHero {
     cover_away: bool,
     pin: Option<Pin>,
     pending: bool,
+    shadowed: bool,
 }
 
 impl PageHero {
@@ -383,6 +395,7 @@ impl PageHero {
             cover: None,
             cover_preview: None,
             fallback: None,
+            glyph: None,
             accent: false,
             eyebrow: None,
             meta: None,
@@ -394,6 +407,7 @@ impl PageHero {
             cover_away: false,
             pin: None,
             pending: false,
+            shadowed: false,
         }
     }
 
@@ -447,6 +461,13 @@ impl PageHero {
         theme.radius * 1.5
     }
 
+    /// Marks the cover with `icon` under a veil while it shows a picture, as a folder's does
+    /// over the cover of a playlist inside it.
+    pub(crate) fn glyph(mut self, icon: impl Into<SharedString>) -> Self {
+        self.glyph = Some(icon.into());
+        self
+    }
+
     pub(crate) fn fallback(mut self, icon: impl Into<SharedString>) -> Self {
         self.fallback = Some(icon.into());
         self
@@ -482,6 +503,13 @@ impl PageHero {
         self
     }
 
+    /// Lays a shadow in the page colour under the eyebrow, the title and the meta, so they stay
+    /// legible over a banner behind the hero. Without blurs the text goes without.
+    pub(crate) fn shadowed(mut self) -> Self {
+        self.shadowed = true;
+        self
+    }
+
     /// Draws the cover, title, meta line and actions as skeletons while the page has nothing
     /// to fill them with yet. The eyebrow stays, since it names the kind of page.
     pub(crate) fn pending(mut self, pending: bool) -> Self {
@@ -498,15 +526,36 @@ impl RenderOnce for PageHero {
         let drag_start = self.drag_start.map(Rc::from);
         let starter = drag_start.clone();
         let cover_click: Option<Rc<CoverHandler>> = self.cover_click.map(Rc::from);
+        let shadow = (self.shadowed && ui::effects()).then(|| {
+            TEXT_SHADOW.map(|blur| {
+                TextShadow::new(theme.background.opacity(TEXT_SHADOW_STRENGTH)).blur(px(blur))
+            })
+        });
+
+        let row = div()
+            .id(self.id.clone())
+            .flex()
+            .flex_none()
+            .items_end()
+            .gap(COVER_GAP)
+            .pb_6();
+        let column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h(art)
+            .justify_end()
+            .gap_2()
+            .line_height(relative(LEADING))
+            .children(self.eyebrow.map(|eyebrow| {
+                div()
+                    .when_some(shadow, |this, shadow| this.text_shadow(shadow))
+                    .child(Label::new(eyebrow).eyebrow().spoken("hero-eyebrow"))
+            }));
 
         if self.pending {
-            return div()
-                .id(self.id)
-                .flex()
-                .flex_none()
-                .items_end()
-                .gap(COVER_GAP)
-                .pb_6()
+            return row
                 .child(
                     Skeleton::new()
                         .flex_none()
@@ -515,16 +564,7 @@ impl RenderOnce for PageHero {
                         .when(self.circle, |skeleton| skeleton.rounded_full()),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .h(art)
-                        .justify_end()
-                        .gap_2()
-                        .line_height(relative(LEADING))
-                        .children(self.eyebrow.map(|eyebrow| eyebrow_label(eyebrow, cx)))
+                    column
                         .child(
                             skeleton_line(theme.text(Text::Display)).child(
                                 Skeleton::new()
@@ -544,14 +584,7 @@ impl RenderOnce for PageHero {
                 );
         }
 
-        div()
-            .id(self.id.clone())
-            .when_some(self.pin, |hero, pin| hero.pin(pin))
-            .flex()
-            .flex_none()
-            .items_end()
-            .gap(COVER_GAP)
-            .pb_6()
+        row.when_some(self.pin, |hero, pin| hero.pin(pin))
             .child({
                 let preview = self.cover_preview;
                 let artwork = |url| {
@@ -574,8 +607,26 @@ impl RenderOnce for PageHero {
                                 .child(artwork(self.cover).overlay()),
                         )
                         .into_any_element(),
-                    None => artwork(self.cover).into_any_element(),
+                    None => match (self.glyph, self.cover.is_some()) {
+                        (Some(glyph), true) => ui::marked(
+                            artwork(self.cover),
+                            art,
+                            Self::cover_radius(&theme),
+                            glyph,
+                            cx,
+                        ),
+                        _ => artwork(self.cover).into_any_element(),
+                    },
                 };
+                // A placeholder tile is see-through, so over a banner the page colour under it
+                // keeps the banner from showing through.
+                let artwork = div()
+                    .map(|this| match self.circle {
+                        true => this.rounded_full(),
+                        false => this.rounded(Self::cover_radius(&theme)),
+                    })
+                    .when(self.shadowed, |this| this.bg(theme.background))
+                    .child(artwork);
                 let cover =
                     div()
                         .flex_none()
@@ -608,16 +659,7 @@ impl RenderOnce for PageHero {
                 }
             })
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .h(art)
-                    .justify_end()
-                    .gap_2()
-                    .line_height(relative(LEADING))
-                    .children(self.eyebrow.map(|eyebrow| eyebrow_label(eyebrow, cx)))
+                column
                     .child(
                         div()
                             .flex()
@@ -635,6 +677,15 @@ impl RenderOnce for PageHero {
                                     .min_w_0()
                                     .truncate()
                                     .tails()
+                                    .when_some(shadow, |this, shadow| {
+                                        // The title clips its line, so it takes room for the
+                                        // shadow inside the clip and hands it back as margin.
+                                        this.text_shadow(shadow)
+                                            .pt(SHADOW_ROOM)
+                                            .mt(-SHADOW_ROOM)
+                                            .px(SHADOW_ROOM)
+                                            .mx(-SHADOW_ROOM)
+                                    })
                                     .when_some(drag_start, |this, drag_start: Rc<DragStart>| {
                                         this.on_mouse_down(
                                             MouseButton::Right,
@@ -654,24 +705,14 @@ impl RenderOnce for PageHero {
                                 )
                             }),
                     )
-                    .children(self.meta)
+                    .children(self.meta.map(|meta| {
+                        div()
+                            .when_some(shadow, |this, shadow| this.text_shadow(shadow))
+                            .child(meta)
+                    }))
                     .children(self.actions.map(|actions| div().pt_1().child(actions))),
             )
     }
-}
-
-/// The kind of page above the hero title, which screen readers reach as a label.
-fn eyebrow_label(label: SharedString, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-
-    div()
-        .id("hero-eyebrow")
-        .role(Role::Label)
-        .aria_value(label.clone())
-        .text_size(theme.text(Text::Small))
-        .text_color(theme.muted_foreground)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
 }
 
 /// A row as tall as one line of text at `size`, so the skeleton bar inside it takes the room of

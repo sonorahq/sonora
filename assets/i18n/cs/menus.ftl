@@ -23,7 +23,6 @@ menu-downloading = Stahuje se. Kliknutím zastavíš
 menu-start-radio = Spustit rádio
 menu-go-to-album = Přejít na album
 menu-go-to-artist = Přejít na interpreta
-menu-go-to-playlist = Přejít na playlist
 menu-view-details = Zobrazit podrobnosti
 menu-copy-link = Kopírovat odkaz
 menu-select-all = Vybrat vše

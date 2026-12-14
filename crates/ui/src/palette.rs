@@ -35,13 +35,6 @@ pub(crate) fn of_image(image: &RenderImage) -> CoverPalette {
     image.as_bytes(0).map(sampled).unwrap_or_default()
 }
 
-/// The dominant hue of the artwork at `url`, or none for near-greyscale art.
-pub fn tint(url: impl Into<SharedString>, cx: &mut App) -> Task<Option<Hsla>> {
-    let palette = palette(url, cx);
-
-    cx.spawn(async move |_| palette.await.primary)
-}
-
 /// What one artwork extraction names: the hue that leads and, when the art
 /// carries a real second family, the runner-up. Sampled once per cover and
 /// shared by the theme tint and the ambient background, so the two never disagree.

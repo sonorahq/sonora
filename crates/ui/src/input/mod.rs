@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::actions;
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, Global,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine,
-    SharedString, UTF16Selection, Window, point, px,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString,
+    UTF16Selection, Window, point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -70,7 +70,7 @@ impl Global for Kept {}
 /// Where the keyboard goes when a field or menu lets go of it with nothing earlier to hand it
 /// back to. A window without focus sends shortcuts and the actions buttons dispatch only to its
 /// root element, so an app points this at the view that handles them.
-struct FocusFallback(Option<FocusHandle>);
+pub struct FocusFallback(Option<FocusHandle>);
 
 impl Global for FocusFallback {}
 
@@ -112,35 +112,44 @@ pub(crate) fn keep_focus(window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Makes `fallback` the place `release_focus` hands the keyboard to. `None` leaves the window
-/// without focus instead.
-pub fn set_focus_fallback(fallback: Option<FocusHandle>, cx: &mut App) {
-    if cx.try_global::<FocusFallback>().map(|kept| &kept.0) == Some(&fallback) {
-        return;
+impl FocusFallback {
+    /// Makes `fallback` the place `release` hands the keyboard to. `None` leaves the window
+    /// without focus instead.
+    pub fn set(fallback: Option<FocusHandle>, cx: &mut App) {
+        if cx.try_global::<Self>().map(|kept| &kept.0) == Some(&fallback) {
+            return;
+        }
+        cx.set_global(Self(fallback));
     }
-    cx.set_global(FocusFallback(fallback));
-}
 
-pub fn focus_fallback(cx: &App) -> Option<FocusHandle> {
-    cx.try_global::<FocusFallback>()
-        .and_then(|fallback| fallback.0.clone())
-}
+    pub fn get(cx: &App) -> Option<FocusHandle> {
+        cx.try_global::<Self>()
+            .and_then(|fallback| fallback.0.clone())
+    }
 
-/// Takes the keyboard from whatever holds it and gives it to the focus fallback at once, so an
-/// action dispatched before the next frame still finds its handler.
-pub fn release_focus(window: &mut Window, cx: &mut App) {
-    match focus_fallback(cx) {
-        Some(fallback) => window.focus(&fallback, cx),
-        None => window.blur(cx),
+    /// Takes the keyboard from whatever holds it and gives it to the focus fallback at once, so
+    /// an action dispatched before the next frame still finds its handler.
+    pub fn release(window: &mut Window, cx: &mut App) {
+        match Self::get(cx) {
+            Some(fallback) => window.focus(&fallback, cx),
+            None => window.blur(cx),
+        }
     }
 }
 
-/// Moves focus to `focus` once the frame being drawn has finished. Code that runs while a frame
-/// draws calls this rather than `Window::focus`, because moving focus mid-frame reports two
-/// focused nodes to the accessibility tree and a debug build panics on that.
-pub fn focus_after_frame(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
-    let focus = focus.clone();
-    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+/// Moving focus from code that runs while a frame draws.
+pub trait FocusAfterFrame {
+    /// Moves focus here once the frame being drawn has finished. Code that runs while a frame
+    /// draws calls this rather than `Window::focus`, because moving focus mid-frame reports two
+    /// focused nodes to the accessibility tree and a debug build panics on that.
+    fn focus_after_frame(&self, window: &mut Window, cx: &mut App);
+}
+
+impl FocusAfterFrame for FocusHandle {
+    fn focus_after_frame(&self, window: &mut Window, cx: &mut App) {
+        let focus = self.clone();
+        window.defer(cx, move |window, cx| window.focus(&focus, cx));
+    }
 }
 
 /// Whether a middle click in a field pastes the primary selection right now.
@@ -324,6 +333,8 @@ pub struct Input {
     invalid: bool,
     /// The Fluent key of the muted unit drawn after the text inside the field.
     suffix: Option<SharedString>,
+    /// Text drawn muted at the field's end, after the text, that changes on its own.
+    trailing: Option<SharedString>,
     /// The keystroke that focuses the field, drawn as keys at its end while it is empty.
     shortcut: Option<SharedString>,
     content: SharedString,
@@ -362,6 +373,7 @@ impl Input {
             end: false,
             invalid: false,
             suffix: None,
+            trailing: None,
             shortcut: None,
             content: SharedString::default(),
             selected_range: 0..0,
@@ -443,6 +455,15 @@ impl Input {
     pub fn set_suffix(&mut self, key: Option<SharedString>, cx: &mut Context<Self>) {
         if self.suffix != key {
             self.suffix = key;
+            cx.notify();
+        }
+    }
+
+    /// Draws `text` muted at the field's end, after the text, in even digits: a value that
+    /// changes on its own, such as the moment a comment lands at. It redraws only when it differs.
+    pub fn set_trailing(&mut self, text: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.trailing != text {
+            self.trailing = text;
             cx.notify();
         }
     }
@@ -842,7 +863,7 @@ impl Input {
             if kept || !focus.is_focused(window) {
                 return;
             }
-            release_focus(window, cx);
+            FocusFallback::release(window, cx);
             field
                 .update(cx, |this, cx| {
                     this.selecting = false;
@@ -860,16 +881,19 @@ impl Input {
         let pressed_out = std::mem::take(&mut self.pressed_out);
         if dismissed && pressed_out && self.focus_handle.is_focused(window) {
             self.selecting = false;
-            release_focus(window, cx);
+            FocusFallback::release(window, cx);
         }
         cx.notify();
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Extends a drag selection to the text under `position`, which may lie outside the field.
+    /// Past either edge it reaches into the text scrolled out of sight there, and the caret then
+    /// scrolls that text into view, so every move beyond the edge reveals more of it.
+    fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if !self.selecting {
             return;
         }
-        let offset = self.offset_for(event.position);
+        let offset = self.offset_for(position);
         match self.selected_word.clone() {
             Some(anchor) => self.select_words(anchor, offset, cx),
             None => self.select_to(offset, cx),
@@ -881,13 +905,12 @@ impl Input {
         self.selected_word = None;
     }
 
+    /// The text offset nearest to `position`. A point left of the line takes its visual start,
+    /// which is the logical end of right-to-left text.
     fn offset_for(&self, position: Point<Pixels>) -> usize {
         let Some((bounds, line)) = self.last_bounds.as_ref().zip(self.last_layout.as_ref()) else {
             return 0;
         };
-        if position.x < bounds.left() {
-            return 0;
-        }
         let offset = line.closest_index_for_x(position.x - bounds.left());
         match self.masked && !self.content.is_empty() {
             true => content_at(&self.content, offset),

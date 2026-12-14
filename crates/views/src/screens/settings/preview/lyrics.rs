@@ -11,6 +11,7 @@ use music::{LyricsLine, LyricsWord, RomanizedText, WritingSystem};
 use state::{RomanizationScripts, Sonora};
 use ui::{ActiveTheme as _, Theme};
 
+use super::PreviewFrame;
 use super::Stage;
 use crate::chrome::{VerseLook, verse, verse_gap, verse_sizes};
 use crate::screens::settings::Layout;
@@ -72,7 +73,7 @@ impl Render for LyricsPreview {
         let height = (Layout::of(window, cx).width * ASPECT).round();
         let settings = Sonora::global(cx).settings.clone();
         let field = settings.read(cx).ambient().then(|| {
-            let cover = self.stage.playing_or_picked(cx).large_cover(cx);
+            let cover = self.stage.sample(cx).large_cover(cx);
             self.stage.ambient(cover, cx)
         });
         // over the field the lines wear what fullscreen would, not the theme around them
@@ -100,7 +101,7 @@ impl Render for LyricsPreview {
             .child(lines(look, sizes, height, &theme))
             .when(!on, |sheet| sheet.opacity(super::DIMMED));
 
-        super::framed(sheet, cx)
+        PreviewFrame::new(sheet)
     }
 }
 

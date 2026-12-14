@@ -1,8 +1,9 @@
 //! A replica of the activity card Discord shows in a profile for the status Sonora sets, in
 //! Discord's own dark theme, sizes and type. It follows every setting on the page and draws the
-//! status the way `state::discord` would send it for a track from listening history. It is also
-//! where those settings change: the status name opens a menu of names, the badge opens a menu of
-//! pictures and shows a pencil while hovered, and the buttons turn on and off where they stand.
+//! status the way `state::discord` would send it for the track playing, or the last one played
+//! while nothing is loaded. It is also where those settings change: the status name opens a menu
+//! of names, the badge opens a menu of pictures and shows a pencil while hovered, and the buttons
+//! turn on and off where they stand.
 //! A badge or button that is off is drawn as a dashed outline with a plus, and a button that is
 //! on carries a cross while it can be changed. Screen readers hear it as a named group of its
 //! text lines, the pickers of the name and the badge and, while the card can be changed, a toggle
@@ -21,11 +22,12 @@ use i18n::t;
 use state::{DiscordBadge, DiscordName, Sonora};
 use ui::ActiveTheme as _;
 use ui::Glowing as _;
-use ui::{Artwork, HoverFade, Menu, MenuItem, Picker, Popover, Popovers, Text, tabular};
+use ui::{Artwork, HoverFade, Label, Menu, MenuItem, Picker, Popover, Popovers, Text, tabular};
 
+use super::PreviewFrame;
 use super::Tick;
 use crate::screens::settings::SettingsView;
-use crate::shared::{provider_brand, provider_logo};
+use crate::shared::marks::ProviderMark;
 
 /// The face Discord's cards are set in here.
 const FONT: &str = "Inter";
@@ -153,11 +155,11 @@ impl DiscordPreview {
     }
 }
 
-/// The Discord page's card, the one Discord shows for the status Sonora sets. It shows a
-/// track picked from listening history, playing while Sonora plays or has nothing loaded and
-/// paused while Sonora is paused. While the status is on its name, badge and buttons change
-/// where they stand, and a line under the card says so. While it is off the card dims and
-/// shows only what the status would.
+/// The Discord page's card, the one Discord shows for the status Sonora sets. It shows the
+/// track playing at its own position, paused while Sonora is paused, or the last one played
+/// counting on from part way through while nothing is loaded. While the status is on its name,
+/// badge and buttons change where they stand, and a line under the card says so. While it is
+/// off the card dims and shows only what the status would.
 pub(in crate::screens::settings) fn preview(
     state: &DiscordPreview,
     view: &SettingsView,
@@ -165,7 +167,7 @@ pub(in crate::screens::settings) fn preview(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let theme = *cx.theme();
-    let sample = view.previews.picked(cx);
+    let sample = view.previews.sample(cx);
     let choice = view.settings.read(cx).discord_badge();
     let hidden = view.settings.read(cx).discord_without_details();
     let show_album = view.settings.read(cx).discord_show_album();
@@ -177,7 +179,7 @@ pub(in crate::screens::settings) fn preview(
     // the artist's picture is asked for only while the badge can show it
     let portrait = sample
         .artist_id
-        .as_deref()
+        .as_ref()
         .filter(|_| choice == DiscordBadge::Artist && !hidden && public_art)
         .and_then(|id| {
             Sonora::global(cx)
@@ -191,6 +193,7 @@ pub(in crate::screens::settings) fn preview(
     let settings = view.settings.read(cx);
     let playback = view.playback.read(cx);
     let paused = playback.track().is_some() && !playback.wants_playing();
+    let position = playback.track().map(|_| playback.live_position());
     let on = settings.discord_presence();
     let name = settings.discord_name();
     let sonora_button = settings.discord_sonora_button();
@@ -232,21 +235,26 @@ pub(in crate::screens::settings) fn preview(
         DiscordName::ArtistTitle => format!("{} - {}", sample.artist, sample.title).into(),
     };
     let elapsed = state.since.get().elapsed();
+    let total = sample.duration.max(Duration::from_secs(1));
+    // the track playing shows where it is, and the last one played counts on from part way in
+    let at = position
+        .map(|position| position.min(total))
+        .unwrap_or_else(|| {
+            let start = total.mul_f32(START_SHARE);
+            Duration::from_secs((start + elapsed).as_secs() % total.as_secs().max(1))
+        });
     let timing = match (paused, hidden) {
         (true, _) => Timing::Still,
         (false, true) => Timing::Elapsed(elapsed),
-        (false, false) => {
-            let total = sample.duration.max(Duration::from_secs(1));
-            let start = total.mul_f32(START_SHARE);
-            let at = (start + elapsed).as_secs() % total.as_secs().max(1);
-            Timing::Bar {
-                elapsed: Duration::from_secs(at),
-                total,
-            }
-        }
+        (false, false) => Timing::Bar { elapsed: at, total },
+    };
+    // the second-hand keeps step with the clock the card shows
+    let counted = match (hidden, position) {
+        (false, Some(position)) => position,
+        _ => elapsed,
     };
     if on && !matches!(timing, Timing::Still) {
-        let next = Duration::from_secs(1) - Duration::from_nanos(u64::from(elapsed.subsec_nanos()));
+        let next = Duration::from_secs(1) - Duration::from_nanos(u64::from(counted.subsec_nanos()));
         state.tick.after(next, window, cx);
     }
     let art = match hidden || local && !local_art {
@@ -257,7 +265,7 @@ pub(in crate::screens::settings) fn preview(
     let provider_face = provider.map(|(slug, name, _)| Face::Provider {
         slug,
         name,
-        brand: provider_brand(slug, cx),
+        brand: ProviderMark::of(slug).brand(cx),
     });
     let face = match choice {
         DiscordBadge::Off => None,
@@ -288,7 +296,7 @@ pub(in crate::screens::settings) fn preview(
         }),
     };
     // the provider's button never goes out with hidden details or a local file, so the card
-    // leaves it out for them, except that a local track picked for the card still offers it
+    // leaves it out for them, except that a local track shown on the card still offers it
     // while the card can be changed, as the card is the one place it is turned on and off
     let mut buttons = Vec::new();
     if !hidden
@@ -325,14 +333,12 @@ pub(in crate::screens::settings) fn preview(
 
     // the header names the status the way Discord does, cut short within the card, and opens
     // the menu of names while the card can be changed
-    let header = ui::spoken(
-        "discord-preview-header",
-        t!("settings-discord-preview-listening", name = &listening),
-    )
-    .min_w_0()
-    .text_size(HEADER_SIZE)
-    .text_color(rgb(HEADER))
-    .truncate();
+    let header = Label::new(t!("settings-discord-preview-listening", name = &listening))
+        .spoken("discord-preview-header")
+        .min_w_0()
+        .text_size(HEADER_SIZE)
+        .text_color(rgb(HEADER))
+        .truncate();
     let header = match on {
         true => Popover::new(NAME_MENU, view.popovers.clone())
             .name(t!("settings-discord-name"))
@@ -419,7 +425,7 @@ pub(in crate::screens::settings) fn preview(
             )
         });
 
-    super::framed(
+    PreviewFrame::new(
         div()
             .w_full()
             .flex()
@@ -431,12 +437,12 @@ pub(in crate::screens::settings) fn preview(
             .child(card.when(!on, |card| card.opacity(super::DIMMED)))
             .when(on, |surface| {
                 surface.child(
-                    ui::spoken("discord-preview-hint", t!("settings-discord-preview-hint"))
+                    Label::new(t!("settings-discord-preview-hint"))
+                        .spoken("discord-preview-hint")
                         .text_size(theme.text(Text::Small))
                         .text_color(theme.muted_foreground),
                 )
             }),
-        cx,
     )
     .into_any_element()
 }
@@ -563,7 +569,7 @@ fn image(art: Option<String>, badge: Badge) -> Div {
             .bg(brand)
             .child(
                 svg()
-                    .path(icons::path(provider_logo(slug)))
+                    .path(icons::path(ProviderMark::of(slug).logo()))
                     .size(BADGE_SIZE * BADGE_MARK_SHARE)
                     .text_color(rgb(BADGE_MARK)),
             )
@@ -697,7 +703,8 @@ fn details(
     timing: Timing,
 ) -> Div {
     let time = |id: &'static str, value: Duration| {
-        ui::spoken(id, elapsed_clock(value))
+        Label::new(elapsed_clock(value))
+            .spoken(id)
             .flex_none()
             .text_size(TIME_SIZE)
             .text_color(rgb(MUTED))
@@ -710,20 +717,23 @@ fn details(
         .flex()
         .flex_col()
         .child(
-            ui::spoken("discord-preview-title", title)
+            Label::new(title)
+                .spoken("discord-preview-title")
                 .text_size(TITLE_SIZE)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(TITLE))
                 .truncate(),
         )
         .children(artist.map(|artist| {
-            ui::spoken("discord-preview-artist", artist)
+            Label::new(artist)
+                .spoken("discord-preview-artist")
                 .text_size(TEXT_SIZE)
                 .text_color(rgb(TEXT))
                 .truncate()
         }))
         .children(album.map(|album| {
-            ui::spoken("discord-preview-album", album)
+            Label::new(album)
+                .spoken("discord-preview-album")
                 .text_size(TEXT_SIZE)
                 .text_color(rgb(TEXT))
                 .truncate()
@@ -753,13 +763,11 @@ fn details(
                     .child(time("discord-preview-total", total)),
             ),
             Timing::Elapsed(elapsed) => this.child(
-                ui::spoken(
-                    "discord-preview-elapsed",
-                    t!(
-                        "settings-discord-preview-elapsed",
-                        time = elapsed_clock(elapsed)
-                    ),
-                )
+                Label::new(t!(
+                    "settings-discord-preview-elapsed",
+                    time = elapsed_clock(elapsed)
+                ))
+                .spoken("discord-preview-elapsed")
                 .mt_1()
                 .text_size(TIME_SIZE)
                 .text_color(rgb(MUTED))

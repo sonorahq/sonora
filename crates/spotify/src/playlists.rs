@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use crate::{auth::sign_in_error, collection, profiles, wire};
 use music::cover::{self, CoverLimits};
 use music::order;
-use music::{Contributor, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
+use music::{Contributor, ItemId, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
 
 const TRACK_PREFIX: &str = "spotify:track:";
 const PLAYLIST_PREFIX: &str = "spotify:playlist:";
@@ -602,7 +602,7 @@ async fn edit_snapshot(session: &Session, playlist_id: &str) -> Result<Snapshot>
 }
 
 /// Keeps each list slot aligned with its index in the returned revision.
-async fn projected_snapshot(session: &Session, uri: String) -> Result<Snapshot> {
+pub(super) async fn projected_snapshot(session: &Session, uri: String) -> Result<Snapshot> {
     let (entity, revision) = session
         .api()
         .get_list(
@@ -655,7 +655,7 @@ async fn edit_rootlist_entry(
     .await
 }
 
-async fn rootlist_edit(session: &Session, body: &ListChanges) -> Result<()> {
+pub(super) async fn rootlist_edit(session: &Session, body: &ListChanges) -> Result<()> {
     session
         .api()
         .edit_rootlist(body, &session.connection_id())
@@ -699,9 +699,9 @@ fn position(content: &Snapshot, uri: &str) -> Option<i32> {
 const BATCH: usize = 100;
 
 /// An ordered playlist snapshot with the revision used to submit an edit.
-struct Snapshot {
-    items: Vec<String>,
-    revision: Bytes,
+pub(super) struct Snapshot {
+    pub(super) items: Vec<String>,
+    pub(super) revision: Bytes,
 }
 
 const ITEM_FIELDS: ListProjection<'static> = ListProjection {
@@ -864,7 +864,7 @@ pub(super) fn playlist_card(id: &str, attributes: Attributes) -> Option<Playlist
             _ => None,
         });
     Some(Playlist {
-        id: id.to_owned(),
+        id: ItemId::provider(id),
         name: attributes.name,
         owner: if attributes.owner_username == "spotify" {
             "Spotify".to_owned()

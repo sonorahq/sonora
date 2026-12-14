@@ -239,7 +239,7 @@ impl Ambient {
         let painted = match self.painted {
             Some(painted) if animates => {
                 let delta = 1. - (-step / WASH).exp();
-                std::array::from_fn(|index| blend(painted[index], target[index], delta))
+                std::array::from_fn(|index| ui::mix(painted[index], target[index], delta))
             }
             _ => target,
         };
@@ -484,18 +484,6 @@ fn settled(painted: [Hsla; COLORS], target: [Hsla; COLORS]) -> bool {
 /// Straight-line blend between two colours through RGB, so a wash between two
 /// unrelated hues passes through grey rather than through every hue between
 /// them.
-fn blend(from: Hsla, to: Hsla, delta: f32) -> Hsla {
-    let (from, to) = (Rgba::from(from), Rgba::from(to));
-    let channel = |from: f32, to: f32| from + (to - from) * delta;
-
-    Hsla::from(Rgba {
-        r: channel(from.r, to.r),
-        g: channel(from.g, to.g),
-        b: channel(from.b, to.b),
-        a: channel(from.a, to.a),
-    })
-}
-
 /// The logical length of one side of the shrunken field, a whole number of device pixels that
 /// reaches the window's own `side` once stretched by `FIELD_SHRINK`. A plain logical quarter can
 /// snap below that and leave a line of whatever lies behind the window along its bottom or right.

@@ -1,10 +1,12 @@
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, FocusHandle, Global, Render, SharedString, Window, div};
+use gpui::{App, Context, Entity, Global, Render, SharedString, Window, div};
 use i18n::t;
 use music::TrackId;
 use music::features::FileDeletion;
 use state::{Io, Outcome, Shelf, Sonora, Toasts, equalizer_profile_label};
-use ui::{Button, Dismiss, FORM_CONTEXT, Modal, Submit};
+use ui::{Button, Modal, ModalFocus};
+
+use crate::shared::overlay::Overlay;
 
 /// An action that asks first, either because it cannot be taken back or because it leaves the
 /// app for the browser. A removal that its toast can undo runs straight away and never comes
@@ -20,6 +22,8 @@ pub(crate) enum Kind {
     EqualizerProfile(SharedString),
     /// A web page that opens in the browser, by its address.
     Website(SharedString),
+    /// A comment the listener wrote, which goes for everyone.
+    Comment,
 }
 
 impl Kind {
@@ -31,6 +35,7 @@ impl Kind {
             Self::Downloads => t!("confirm-remove-downloads-title"),
             Self::EqualizerProfile(_) => t!("equalizer-delete"),
             Self::Website(_) => t!("confirm-open-website-title"),
+            Self::Comment => t!("confirm-delete-comment-title"),
         }
     }
 
@@ -45,6 +50,7 @@ impl Kind {
                 t!("confirm-delete-named", name = &name)
             }
             Self::Website(ref url) => t!("confirm-open-website", url = url.as_ref()),
+            Self::Comment => t!("confirm-delete-comment"),
         }
     }
 
@@ -58,7 +64,9 @@ impl Kind {
             Self::Widevine => t!("settings-widevine-uninstall"),
             Self::Soloist => t!("settings-soloist-remove"),
             Self::Downloads => t!("settings-downloads-remove"),
-            Self::DeleteTrackFiles(_) | Self::EqualizerProfile(_) => t!("common-delete"),
+            Self::DeleteTrackFiles(_) | Self::EqualizerProfile(_) | Self::Comment => {
+                t!("common-delete")
+            }
             Self::Website(_) => t!("confirm-continue"),
         }
     }
@@ -75,9 +83,7 @@ struct Pending {
 /// answer.
 pub(crate) struct Confirm {
     pending: Option<Pending>,
-    focus: FocusHandle,
-    restore: Option<FocusHandle>,
-    grab: bool,
+    focus: ModalFocus,
 }
 
 struct Installed(Entity<Confirm>);
@@ -89,9 +95,7 @@ impl Confirm {
         if cx.try_global::<Installed>().is_none() {
             let confirm = cx.new(|cx| Self {
                 pending: None,
-                focus: cx.focus_handle(),
-                restore: None,
-                grab: false,
+                focus: ModalFocus::new(cx),
             });
             cx.set_global(Installed(confirm));
         }
@@ -105,7 +109,6 @@ impl Confirm {
                 kind,
                 apply: Box::new(apply),
             });
-            this.grab = true;
             cx.notify();
         });
     }
@@ -183,10 +186,7 @@ impl Confirm {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pending = None;
-        self.grab = false;
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
+        self.focus.release(window, cx);
         cx.notify();
     }
 
@@ -194,12 +194,15 @@ impl Confirm {
         let Some(pending) = self.pending.take() else {
             return;
         };
-        self.grab = false;
-        if let Some(focus) = self.restore.take() {
-            window.focus(&focus, cx);
-        }
+        self.focus.release(window, cx);
         (pending.apply)(cx);
         cx.notify();
+    }
+}
+
+impl Overlay for Confirm {
+    fn open(&self, _: &Window, _: &App) -> bool {
+        self.pending.is_some()
     }
 }
 
@@ -208,50 +211,33 @@ impl Render for Confirm {
         let Some(pending) = self.pending.as_ref() else {
             return div().into_any_element();
         };
-        if self.grab {
-            self.restore = window.focused(cx);
-            ui::focus_after_frame(&self.focus, window, cx);
-            self.grab = false;
-        }
+        self.focus.enter(window, cx);
 
         let title = pending.kind.title();
         let detail = pending.kind.detail();
         let action = pending.kind.action();
         let destructive = pending.kind.destructive();
 
-        div()
-            .absolute()
-            .inset_0()
-            .key_context(FORM_CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                cx.stop_propagation();
-                this.close(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| {
-                cx.stop_propagation();
-                this.apply(window, cx);
-            }))
-            .child(
-                Modal::new("confirm-remove", title)
-                    .detail(detail)
-                    .action(
-                        Button::new("cancel-confirm")
-                            .ghost()
-                            .label(t!("common-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                    )
-                    .action(
-                        Button::new("apply-confirm")
-                            .map(|button| match destructive {
-                                true => button.destructive(),
-                                false => button.primary(),
-                            })
-                            .label(action)
-                            .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx))),
+        Modal::new("confirm-remove", title)
+            .focus(self.focus.handle())
+            .detail(detail)
+            .action(
+                Button::new("cancel-confirm")
+                    .ghost()
+                    .label(t!("common-cancel"))
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             )
+            .action(
+                Button::new("apply-confirm")
+                    .map(|button| match destructive {
+                        true => button.destructive(),
+                        false => button.primary(),
+                    })
+                    .label(action)
+                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+            )
+            .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .on_submit(cx.listener(|this, _, window, cx| this.apply(window, cx)))
             .into_any_element()
     }
 }

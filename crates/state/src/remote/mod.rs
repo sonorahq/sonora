@@ -319,7 +319,7 @@ impl Remote {
     fn artwork_url<'a>(&self, track: &'a Track, cx: &'a App) -> Option<&'a str> {
         track
             .album_id
-            .as_deref()
+            .as_ref()
             .and_then(|album| self.cover.read(cx).large_for(album))
             .or(track.cover.as_deref())
     }

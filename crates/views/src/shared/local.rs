@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui::prelude::*;
 use gpui::{App, ElementId, PathPromptOptions};
 use i18n::t;
@@ -77,33 +79,75 @@ pub(crate) fn playlist_from_folder(cx: &mut App) {
     import_from(true, cx);
 }
 
-/// Asks for one file, or one folder when `folder` is set, and hands it to the library's import.
+/// Asks for one file, or one folder when `folder` is set, and passes it to `then`.
 /// The two take separate dialogs, since Windows and the XDG portal pick only folders once
 /// folders are allowed at all.
-fn import_from(folder: bool, cx: &mut App) {
+pub(crate) fn pick_path(
+    folder: bool,
+    subsystem: &'static str,
+    then: impl FnOnce(PathBuf, &mut App) + 'static,
+    cx: &mut App,
+) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {
         files: !folder,
         directories: folder,
         multiple: false,
         prompt: None,
     });
-    let library = Sonora::global(cx).library.clone();
     cx.spawn(async move |cx| {
         let path = match receiver.await {
             Ok(Ok(Some(paths))) => paths.into_iter().next(),
             Ok(Err(error)) => {
-                log::warn!("library: cannot open the file dialog: {error:#}");
+                log::warn!("{subsystem}: cannot open the file dialog: {error:#}");
                 cx.update(|cx| Toasts::show(Outcome::Failed, "toast-file-dialog-failed", cx));
                 None
             }
             _ => None,
         };
-        let Some(path) = path else {
-            return;
-        };
-        library.update(cx, |library, cx| library.import_playlist(path, cx));
+        if let Some(path) = path {
+            cx.update(|cx| then(path, cx));
+        }
     })
     .detach();
+}
+
+/// Asks where to save a file named `name` and passes the chosen path to `then`.
+pub(crate) fn save_path(
+    name: &str,
+    subsystem: &'static str,
+    then: impl FnOnce(PathBuf, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let directory = dirs::audio_dir()
+        .or_else(dirs::document_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_default();
+    let receiver = cx.prompt_for_new_path(&directory, Some(name));
+    cx.spawn(async move |cx| {
+        let path = match receiver.await {
+            Ok(Ok(path)) => path,
+            Ok(Err(error)) => {
+                log::warn!("{subsystem}: cannot open the file dialog: {error:#}");
+                cx.update(|cx| Toasts::show(Outcome::Failed, "toast-file-dialog-failed", cx));
+                None
+            }
+            Err(_) => None,
+        };
+        if let Some(path) = path {
+            cx.update(|cx| then(path, cx));
+        }
+    })
+    .detach();
+}
+
+fn import_from(folder: bool, cx: &mut App) {
+    let library = Sonora::global(cx).library.clone();
+    pick_path(
+        folder,
+        "library",
+        move |path, cx| library.update(cx, |library, cx| library.import_playlist(path, cx)),
+        cx,
+    );
 }
 
 /// Asks where to save a local playlist and writes it there as M3U8.
@@ -111,29 +155,15 @@ pub(crate) fn export_playlist(playlist: Playlist, cx: &mut App) {
     let name = playlist
         .name
         .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
-    let directory = dirs::audio_dir()
-        .or_else(dirs::document_dir)
-        .or_else(dirs::home_dir)
-        .unwrap_or_default();
-    let receiver =
-        cx.prompt_for_new_path(&directory, Some(&format!("{name}.{PLAYLIST_EXTENSION}")));
     let library = Sonora::global(cx).library.clone();
-    cx.spawn(async move |cx| {
-        let path = match receiver.await {
-            Ok(Ok(path)) => path,
-            Ok(Err(error)) => {
-                log::warn!("library: cannot open the file dialog: {error:#}");
-                cx.update(|cx| Toasts::show(Outcome::Failed, "toast-file-dialog-failed", cx));
-                None
-            }
-            Err(_) => None,
-        };
-        let Some(path) = path else {
-            return;
-        };
-        library.update(cx, |library, cx| {
-            library.export_playlist(playlist.id, path, cx)
-        });
-    })
-    .detach();
+    save_path(
+        &format!("{name}.{PLAYLIST_EXTENSION}"),
+        "library",
+        move |path, cx| {
+            library.update(cx, |library, cx| {
+                library.export_playlist(playlist.id, path, cx)
+            });
+        },
+        cx,
+    );
 }

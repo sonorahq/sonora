@@ -1,16 +1,18 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
+    App, Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div,
 };
 use i18n::t;
-use router::{Destination, Link};
-use state::{Playback, QueuePosition};
+use music::features::TrackOpensDetails;
+use router::Destination;
+use state::{Playback, QueuePosition, Shelf, Sonora};
 use ui::{ActiveTheme as _, Badge, ClippedText, Perch, Pinnable, Sparkle, Tails as _};
 
-use crate::shared::cells;
+use crate::shared::ahead::LinkAhead as _;
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::pins::Pinned as _;
-use crate::shared::transport::like;
+use crate::shared::transport::LikeButton;
 
 /// Opens the track menu of the view that draws the details at the pointer's window position.
 type OpenMenu<V> = fn(&mut V, Point<Pixels>, &mut Window, &mut Context<V>);
@@ -40,14 +42,15 @@ pub(crate) fn track_details<V: 'static>(
     let title = match track {
         Some(track) => {
             let name = SharedString::from(track.name.clone());
+            let page = title_page(track, cx);
             div()
                 .id("now-playing-track")
                 .when_some(track.pin(), Pinnable::pin)
-                .map(|this| match track.album_id.clone() {
-                    Some(album_id) => this
+                .map(|this| match page {
+                    Some(page) => this
                         .aria_label(name.clone())
                         .hover(|style| style.underline())
-                        .link(Destination::Album(album_id.into())),
+                        .link_ahead(page),
                     None => this.role(Role::Label).aria_value(name.clone()),
                 })
                 .on_mouse_down(
@@ -79,7 +82,7 @@ pub(crate) fn track_details<V: 'static>(
         .when(explicit, |this| {
             this.child(div().flex_none().child(Badge::explicit()))
         })
-        .child(like(track, playback, cx));
+        .child(LikeButton::new(track, playback, cx));
     let headline = match centered {
         true => {
             // Equal clearance on both sides keeps the title itself centered. Actions sit
@@ -128,7 +131,8 @@ pub(crate) fn track_details<V: 'static>(
         .flex_col()
         .line_height(gpui::relative(ui::STACKED_LEADING))
         .gap_1p5()
-        .when(centered, |this| this.items_center())
+        // Both lines stretch to the block's width and centre their own content, since a line
+        // centred by the block takes its whole text's width and runs past the block.
         .justify_center()
         .flex_1()
         .min_w_0()
@@ -138,7 +142,7 @@ pub(crate) fn track_details<V: 'static>(
             track.filter(|track| !track.artists.is_empty()),
             |this, track| {
                 this.child(
-                    cells::artist_links(
+                    ui::InlineLinks::artists(
                         "now-playing-artist",
                         &track.artist_refs,
                         track.artists.clone(),
@@ -150,4 +154,22 @@ pub(crate) fn track_details<V: 'static>(
                 )
             },
         )
+}
+
+/// The page the title of `track` opens: the song's own where its provider's songs stand on their
+/// own or the song came out on no album, and its album otherwise. `None` for a song with neither,
+/// such as a radio station's.
+pub(crate) fn title_page(track: &music::Track, cx: &App) -> Option<Destination> {
+    let id = track.id.as_ref().filter(|id| !id.is_station());
+    let alone = id.is_some_and(|id| {
+        Sonora::global(cx)
+            .session
+            .read(cx)
+            .features_of(Shelf::of_track(id))
+            .has::<TrackOpensDetails>()
+    });
+    match (&track.album_id, id) {
+        (Some(album), _) if !alone => Some(Destination::Album(album.text().into())),
+        (_, id) => id.map(|id| Destination::Song(id.to_string().into())),
+    }
 }

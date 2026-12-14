@@ -585,15 +585,19 @@ pub struct RuleVocabulary {
     /// Rules can be added to an ordinary playlist, which turns it into a smart one. Without
     /// it only a playlist the provider already fills from rules opens in an editor.
     pub converts: bool,
+    /// A rule may name a field outside `fields`, typed by hand, because the provider takes
+    /// any tag its library carries.
+    pub custom_fields: bool,
 }
 
 impl RuleVocabulary {
-    /// Navidrome's criteria: the fields its editor has always offered, every operator on
-    /// each, and an ordinary playlist that takes rules.
+    /// Navidrome's criteria: its own fields and the tags of its default mappings, every
+    /// operator on each, any other tag by name, and an ordinary playlist that takes rules.
     pub const NAVIDROME: Self = Self {
         fields: NAVIDROME_FIELDS,
         operators: every_operator,
         converts: true,
+        custom_fields: true,
     };
 
     /// Whether a rule may test `field` with `operator`.
@@ -602,14 +606,19 @@ impl RuleVocabulary {
     }
 }
 
-/// The Navidrome fields an editor offers. A rule can still name any tag a scan has seen,
-/// since the server takes it, so an existing rule on one keeps it.
+/// The Navidrome fields an editor lists: its own columns and the common tags of its default
+/// mappings. A rule can still name any other tag a scan has seen, since the server takes it.
 const NAVIDROME_FIELDS: &[&str] = &[
     "title",
     "album",
     "artist",
     "albumartist",
+    "composer",
     "genre",
+    "mood",
+    "grouping",
+    "releasetype",
+    "recordlabel",
     "year",
     "playcount",
     "rating",

@@ -422,28 +422,23 @@ impl EqualizerView {
     /// The Simple and Advanced switch, at the end of the sound group's heading. The choice is
     /// remembered across launches.
     fn mode(&self, advanced: bool, cx: &mut Context<Self>) -> AnyElement {
-        let mode = |id: &'static str, label: SharedString, choice: bool| {
-            Button::new(id)
-                .small()
-                .ghost()
-                .label(label)
-                .selected(advanced == choice)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings.update(cx, |settings, cx| {
-                        settings.set_equalizer_advanced(choice, cx)
-                    })
-                }))
-        };
-        let modes = [
-            mode("equalizer-simple", t!("equalizer-simple"), false),
-            mode("equalizer-advanced", t!("equalizer-advanced"), true),
-        ];
-
-        TabBar::new("equalizer-mode")
-            .name(t!("equalizer-mode"))
-            .flex_none()
-            .items(modes)
-            .into_any_element()
+        TabBar::segmented(
+            "equalizer-mode",
+            [
+                (false, t!("equalizer-simple")),
+                (true, t!("equalizer-advanced")),
+            ],
+            advanced,
+            cx.listener(|this, choice: &bool, _, cx| {
+                let choice = *choice;
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_equalizer_advanced(choice, cx)
+                })
+            }),
+        )
+        .name(t!("equalizer-mode"))
+        .flex_none()
+        .into_any_element()
     }
 
     /// The top of the sound group: its heading, then the one picker for every preset and profile
@@ -803,16 +798,18 @@ impl Render for EqualizerView {
                 this.child(Part::shown(&parts.advanced, cx))
             });
 
-        settings::frame(
-            &Destination::Equalizer,
-            settings::Heading::default(),
-            "equalizer-page",
-            &self.scrollbar,
-            body,
-            window,
-            cx,
-        )
-        .children(self.name_dialog(cx))
+        div()
+            .relative()
+            .size_full()
+            .child(
+                settings::SettingsFrame::new(
+                    "equalizer-page",
+                    &self.scrollbar,
+                    Destination::Equalizer,
+                )
+                .child(body),
+            )
+            .children(self.name_dialog(cx))
     }
 }
 
@@ -836,7 +833,7 @@ fn heading(
         .justify_between()
         .gap_4()
         .mb(theme.metrics.pad)
-        .child(settings::group_heading(label, Some(icon), cx).mb_0())
+        .child(ui::Label::new(label).eyebrow().icon(icon))
         .children(action)
 }
 

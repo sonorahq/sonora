@@ -58,17 +58,18 @@ async fn exercise_album_cycle(provider: &str, api: &dyn MusicApi, album_id: &str
         .await
         .with_context(|| format!("{provider} could not load album {album_id}"))?
         .album;
-    let originally_saved = album_is_saved(api, &album.id).await?;
+    let originally_saved = album_is_saved(api, album.id.as_str()).await?;
     let changed = !originally_saved;
 
     let exercise = async {
-        api.set_album_saved(&album.id, changed).await?;
+        api.set_album_saved(album.id.as_str(), changed).await?;
         wait_until_saved(api, &album, changed).await
     }
     .await;
 
     let restore = async {
-        api.set_album_saved(&album.id, originally_saved).await?;
+        api.set_album_saved(album.id.as_str(), originally_saved)
+            .await?;
         wait_until_saved(api, &album, originally_saved).await
     }
     .await;
@@ -85,7 +86,7 @@ async fn exercise_album_cycle(provider: &str, api: &dyn MusicApi, album_id: &str
 
 async fn wait_until_saved(api: &dyn MusicApi, album: &Album, expected: bool) -> Result<()> {
     for _ in 0..VERIFY_ATTEMPTS {
-        if album_is_saved(api, &album.id).await? == expected {
+        if album_is_saved(api, album.id.as_str()).await? == expected {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -104,5 +105,5 @@ async fn album_is_saved(api: &dyn MusicApi, album_id: &str) -> Result<bool> {
         .saved_albums()
         .await?
         .iter()
-        .any(|album| album.id == album_id))
+        .any(|album| album.id.as_str() == album_id))
 }
