@@ -408,7 +408,7 @@ impl Render for Input {
             })
         });
 
-        let focused = self.focus_handle.is_focused(window);
+        let focused = !self.disabled && self.focus_handle.is_focused(window);
         // a bordered field wears a soft ring outside its edge while it has the focus, and a
         // danger tinted one while it holds something turned down
         // The focus ring grows out of the edge as the field takes the focus and sinks back into
@@ -442,56 +442,59 @@ impl Render for Input {
             inset: false,
         });
         let empty = self.selected_range.is_empty();
-        let context_menu = self.context_menu.map(|position| {
-            let paste = cx
-                .read_from_clipboard()
-                .and_then(|item| item.text())
-                .is_some();
-            Popup::new(
-                position,
-                Menu::new("input-context-menu")
-                    .item(
-                        MenuItem::new("cut", t!("common-cut"))
-                            .icon("icons/scissors.svg")
-                            .when(empty, MenuItem::disabled)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.cut(&Cut, window, cx);
-                                this.context_menu = None;
-                                cx.notify();
-                            })),
-                    )
-                    .item(
-                        MenuItem::new("copy", t!("common-copy"))
-                            .icon("icons/copy.svg")
-                            .when(empty, MenuItem::disabled)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.copy(&Copy, window, cx);
-                                this.context_menu = None;
-                                cx.notify();
-                            })),
-                    )
-                    .item(
-                        MenuItem::new("paste", t!("common-paste"))
-                            .icon("icons/clipboard-paste.svg")
-                            .when(!paste, MenuItem::disabled)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.paste(&Paste, window, cx);
-                                this.context_menu = None;
-                                cx.notify();
-                            })),
-                    )
-                    .item(
-                        MenuItem::new("select-all", t!("menu-select-all"))
-                            .icon("icons/text-select.svg")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.select_all(&SelectAll, window, cx);
-                                this.context_menu = None;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .on_close(cx.listener(|this, _, window, cx| this.context_menu_closed(window, cx)))
-        });
+        let context_menu = self
+            .context_menu
+            .filter(|_| !self.disabled)
+            .map(|position| {
+                let paste = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .is_some();
+                Popup::new(
+                    position,
+                    Menu::new("input-context-menu")
+                        .item(
+                            MenuItem::new("cut", t!("common-cut"))
+                                .icon("icons/scissors.svg")
+                                .when(empty, MenuItem::disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cut(&Cut, window, cx);
+                                    this.context_menu = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .item(
+                            MenuItem::new("copy", t!("common-copy"))
+                                .icon("icons/copy.svg")
+                                .when(empty, MenuItem::disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.copy(&Copy, window, cx);
+                                    this.context_menu = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .item(
+                            MenuItem::new("paste", t!("common-paste"))
+                                .icon("icons/clipboard-paste.svg")
+                                .when(!paste, MenuItem::disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.paste(&Paste, window, cx);
+                                    this.context_menu = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .item(
+                            MenuItem::new("select-all", t!("menu-select-all"))
+                                .icon("icons/text-select.svg")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.select_all(&SelectAll, window, cx);
+                                    this.context_menu = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .on_close(cx.listener(|this, _, window, cx| this.context_menu_closed(window, cx)))
+            });
 
         div()
             // The focus handle doubles as the element id, since every field
@@ -527,6 +530,7 @@ impl Render for Input {
             })
             .px_3()
             .rounded(radius)
+            .when(self.disabled, |this| this.opacity(0.4))
             // a field tucked into a frosted menu takes the menu's own translucent row fill, since
             // a flat one would sit on the frost as a solid slab
             .map(
@@ -552,46 +556,49 @@ impl Render for Input {
                 true => MULTILINE_INPUT_CONTEXT,
                 false => INPUT_CONTEXT,
             })
-            .track_focus(&self.focus_handle)
-            .cursor(CursorStyle::IBeam)
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::backspace_word))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::delete_word))
-            .on_action(cx.listener(Self::backspace_to_start))
-            .on_action(cx.listener(Self::delete_to_end))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .on_action(cx.listener(Self::word_left))
-            .on_action(cx.listener(Self::word_right))
-            .on_action(cx.listener(Self::select_left))
-            .on_action(cx.listener(Self::select_right))
-            .on_action(cx.listener(Self::select_word_left))
-            .on_action(cx.listener(Self::select_word_right))
-            .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::home))
-            .on_action(cx.listener(Self::end))
-            .on_action(cx.listener(Self::select_home))
-            .on_action(cx.listener(Self::select_end))
-            .on_action(cx.listener(Self::space))
-            .on_action(cx.listener(Self::newline))
-            .on_action(cx.listener(Self::up))
-            .on_action(cx.listener(Self::down))
-            .on_action(cx.listener(Self::select_up))
-            .on_action(cx.listener(Self::select_down))
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::cut))
-            .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::show_character_palette))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
-            .when(primary_paste(), |this| {
-                this.on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
+            .when(!self.disabled, |this| {
+                this.track_focus(&self.focus_handle)
+                    .cursor(CursorStyle::IBeam)
+                    .on_action(cx.listener(Self::backspace))
+                    .on_action(cx.listener(Self::backspace_word))
+                    .on_action(cx.listener(Self::delete))
+                    .on_action(cx.listener(Self::delete_word))
+                    .on_action(cx.listener(Self::backspace_to_start))
+                    .on_action(cx.listener(Self::delete_to_end))
+                    .on_action(cx.listener(Self::left))
+                    .on_action(cx.listener(Self::right))
+                    .on_action(cx.listener(Self::word_left))
+                    .on_action(cx.listener(Self::word_right))
+                    .on_action(cx.listener(Self::select_left))
+                    .on_action(cx.listener(Self::select_right))
+                    .on_action(cx.listener(Self::select_word_left))
+                    .on_action(cx.listener(Self::select_word_right))
+                    .on_action(cx.listener(Self::select_all))
+                    .on_action(cx.listener(Self::home))
+                    .on_action(cx.listener(Self::end))
+                    .on_action(cx.listener(Self::select_home))
+                    .on_action(cx.listener(Self::select_end))
+                    .on_action(cx.listener(Self::space))
+                    .on_action(cx.listener(Self::newline))
+                    .on_action(cx.listener(Self::up))
+                    .on_action(cx.listener(Self::down))
+                    .on_action(cx.listener(Self::select_up))
+                    .on_action(cx.listener(Self::select_down))
+                    .on_action(cx.listener(Self::copy))
+                    .on_action(cx.listener(Self::cut))
+                    .on_action(cx.listener(Self::paste))
+                    .on_action(cx.listener(Self::show_character_palette))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
+                    .when(primary_paste(), |this| {
+                        this.on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
+                    })
+                    .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_scroll(cx.listener(Self::on_scroll))
             })
-            .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_scroll(cx.listener(Self::on_scroll))
+            .when(self.disabled, |this| this.cursor(CursorStyle::Arrow))
             .when_some(self.icon.clone(), |this, path| {
                 this.child(
                     svg()
@@ -641,18 +648,21 @@ impl Render for Input {
                         .child(text),
                 )
             })
-            .when(self.clearable && !self.content.is_empty(), |this| {
-                this.child(
-                    Button::new("input-clear")
-                        .icon("icons/x.svg")
-                        .tooltip("common-clear")
-                        .aria_label(t!("common-clear"))
-                        .small()
-                        .ghost()
-                        .px_1()
-                        .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
-                )
-            })
+            .when(
+                self.clearable && !self.content.is_empty() && !self.disabled,
+                |this| {
+                    this.child(
+                        Button::new("input-clear")
+                            .icon("icons/x.svg")
+                            .tooltip("common-clear")
+                            .aria_label(t!("common-clear"))
+                            .small()
+                            .ghost()
+                            .px_1()
+                            .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
+                    )
+                },
+            )
             .when_some(
                 self.shortcut.clone().filter(|_| self.content.is_empty()),
                 |this, keystroke| this.child(crate::Kbd::new(keystroke)),

@@ -554,6 +554,7 @@ pub struct Input {
     pressed_out: bool,
     /// When the focus ring last came or went, so the render can fade it between the two.
     ring: crate::motion::Movement,
+    disabled: bool,
 }
 
 impl Input {
@@ -597,6 +598,7 @@ impl Input {
             context_menu: None,
             pressed_out: false,
             ring: crate::motion::Movement::new(false),
+            disabled: false,
         }
     }
 
@@ -748,8 +750,17 @@ impl Input {
         self.move_to(caret, cx);
     }
 
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            cx.notify();
+        }
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.focus_handle, cx);
+        if !self.disabled {
+            window.focus(&self.focus_handle, cx);
+        }
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1380,6 +1391,9 @@ impl EntityInputHandler for Input {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.disabled {
+            return;
+        }
         let range = self.edited_range(range_utf16.as_ref());
         self.splice(&range, text);
 
@@ -1401,6 +1415,9 @@ impl EntityInputHandler for Input {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.disabled {
+            return;
+        }
         let range = self.edited_range(range_utf16.as_ref());
         self.splice(&range, text);
 
