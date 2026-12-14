@@ -184,9 +184,27 @@ pub fn matches(query: &LyricsQuery, title: &str, artist: &str, duration: Option<
     if !alike(title, &query.title) || !artists_alike(artist, &query.artist) {
         return false;
     }
+    duration_matches(query, duration)
+}
+
+fn duration_matches(query: &LyricsQuery, duration: Option<Duration>) -> bool {
     duration.is_none_or(|duration| {
         query.duration.is_zero() || duration.as_secs().abs_diff(query.duration.as_secs()) <= WAY_OFF
     })
+}
+
+/// A recording lookup needs the whole title. A lyric sheet alone can match a partial title.
+pub fn recording_matches(
+    query: &LyricsQuery,
+    title: &str,
+    artist: &str,
+    duration: Option<Duration>,
+) -> bool {
+    let name = undecorated(title);
+    !name.is_empty()
+        && name == undecorated(&query.title)
+        && artists_alike(artist, &query.artist)
+        && duration_matches(query, duration)
 }
 
 pub fn score(query: &LyricsQuery, hit: &LyricsHit) -> i64 {

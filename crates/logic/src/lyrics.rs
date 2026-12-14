@@ -167,7 +167,7 @@ pub fn match_recording<'a>(hit: &LyricMatch, tracks: &'a [Track]) -> Option<&'a 
         .filter(|track| {
             playable(track)
                 && same_version(&hit.title, &track.name)
-                && lyrics::matches(&query, &track.name, &track.artists, duration(track))
+                && lyrics::recording_matches(&query, &track.name, &track.artists, duration(track))
         })
         .min_by_key(|track| match (hit.duration, duration(track)) {
             (Some(wanted), Some(found)) => wanted.abs_diff(found),
@@ -236,7 +236,7 @@ fn same_recording(kept: &LyricMatch, hit: &LyricMatch) -> bool {
         ..LyricsQuery::default()
     };
     same_version(&kept.title, &hit.title)
-        && lyrics::matches(&query, &hit.title, &hit.artist, hit.duration)
+        && lyrics::recording_matches(&query, &hit.title, &hit.artist, hit.duration)
 }
 
 /// Whether two titles name the same kind of recording: an instrumental, live or remixed take
@@ -417,6 +417,18 @@ mod tests {
         let rows = merge_matches("anything", answers);
         let ids: Vec<_> = rows.iter().map(|(row, _)| row.key.id.as_str()).collect();
         assert_eq!(ids, ["A", "2"]);
+    }
+
+    #[test]
+    fn a_partial_title_neither_plays_nor_merges_a_different_song() {
+        let song = found("lrc", "A", "Love", None, "");
+        let other = found("net", "1", "Love You", None, "");
+        let candidate = track("other", &other.title, &song.artist, 180_000, None);
+        assert!(match_recording(&song, &[candidate]).is_none());
+        assert_eq!(
+            merge_matches("anything", vec![vec![song], vec![other]]).len(),
+            2
+        );
     }
 
     #[test]
