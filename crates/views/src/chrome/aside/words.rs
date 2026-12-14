@@ -7,8 +7,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 
 use gpui::{
-    AnyElement, App, Div, Entity, Hsla, Pixels, Point, SharedString, StyleRefinement, TextShadow,
-    Window, div, px,
+    AnyElement, App, Div, Entity, Hsla, Pixels, SharedString, StyleRefinement, Window, div, px,
 };
 
 /// How far apart the fronts of two crossed letters may be and still share one fade. Letters of one
@@ -122,20 +121,16 @@ impl LetterLook {
             .child(self.text.clone())
     }
 
-    /// The glow around a glowing letter, drawn under every letter of its word.
-    fn halo(&self, bleed: Pixels, rtl: bool) -> Option<Div> {
+    /// The tinted glow glyph for a glowing letter, collected into a single shared blur layer
+    /// per word or row rather than using per-letter `TextShadow` (whose transparent foreground
+    /// glyphs break sibling layer merging in GPUI).
+    fn halo_glyph(&self, bleed: Pixels, rtl: bool) -> Option<(Pixels, Div)> {
         let (color, blur) = self.halo?;
-        Some(
-            self.frame(bleed, rtl).child(
-                self.glyph(bleed, rtl)
-                    .text_color(gpui::transparent_black())
-                    .text_shadow([TextShadow {
-                        color,
-                        offset: Point::default(),
-                        blur,
-                    }]),
-            ),
-        )
+        Some((
+            blur,
+            self.frame(bleed, rtl)
+                .child(self.glyph(bleed, rtl).text_color(color)),
+        ))
     }
 
     /// The letter itself, with its sung self laid over it once the sweep has crossed it all. The
@@ -307,12 +302,31 @@ impl RenderOnce for Lettering {
                         .children(group.iter().filter_map(|look| look.swept(bleed, rtl))),
                 )
         });
+        let mut halos: Vec<(Pixels, Vec<&LetterLook>, Vec<Div>)> = Vec::new();
+        if letters {
+            for look in &looks {
+                let Some((blur, glyph)) = look.halo_glyph(bleed, rtl) else {
+                    continue;
+                };
+                match halos.last_mut() {
+                    Some((group_blur, group_looks, group)) if *group_blur == blur => {
+                        group_looks.push(look);
+                        group.push(glyph);
+                    }
+                    _ => halos.push((blur, vec![look], vec![glyph])),
+                }
+            }
+        }
+        let halos = halos.into_iter().map(|(blur, group_looks, group)| {
+            padded_layer(&group_looks, bleed, div().blur(blur), div().children(group))
+        });
+
         div()
             .absolute()
             .inset_0()
+            .children(halos)
             .when(letters, |this| {
-                this.children(looks.iter().filter_map(|look| look.halo(bleed, rtl)))
-                    .children(looks.iter().map(|look| look.body(bleed, rtl, !shared)))
+                this.children(looks.iter().map(|look| look.body(bleed, rtl, !shared)))
             })
             .children(sweeps)
     }
@@ -447,4 +461,30 @@ impl Render for KaraokeWord {
             .size_full()
             .child(Lettering::new(letters.clone(), *bleed, *rtl).letters_only())
     }
+}
+
+fn padded_layer(looks: &[&LetterLook], bleed: Pixels, wrapper: Div, inner: Div) -> Div {
+    let side = looks
+        .iter()
+        .map(|look| (-look.near).max(bleed))
+        .fold(bleed, Pixels::max);
+    let top = bleed
+        + looks
+            .iter()
+            .map(|look| look.lift.max(px(0.)))
+            .fold(px(0.), Pixels::max);
+    wrapper
+        .absolute()
+        .left(-side)
+        .right(-side)
+        .top(-top)
+        .bottom(-bleed)
+        .child(
+            inner
+                .absolute()
+                .left(side)
+                .right(side)
+                .top(top)
+                .bottom(bleed),
+        )
 }

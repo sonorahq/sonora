@@ -8,7 +8,9 @@ use std::rc::Rc;
 use gpui::prelude::*;
 
 use gpui::accesskit::Role;
-use gpui::{AnyElement, App, Context, Div, Entity, Pixels, Render, Window, canvas, div, px};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, Pixels, Render, StyleRefinement, Window, canvas, div, px,
+};
 use i18n::t;
 use state::{Playback, Queue, SideTab};
 use ui::{ActiveTheme as _, Label, snapped};
@@ -329,7 +331,12 @@ impl Render for Aside {
             .min_w_0()
             .map(|this| match self.tab {
                 SideTab::Queue => this.child(self.queue.clone()),
-                SideTab::Lyrics => this.child(self.sheet.clone()),
+                SideTab::Lyrics => this.child(
+                    self.sheet
+                        .clone()
+                        .cached(StyleRefinement::default().size_full())
+                        .island(),
+                ),
                 SideTab::Members => this.when(self.titled, |this| {
                     this.child(PanelHeader::new("members-title"))
                 }),
