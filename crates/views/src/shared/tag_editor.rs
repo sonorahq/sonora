@@ -8,7 +8,9 @@ use gpui::{
 };
 use i18n::t;
 use music::{Track, TrackTags};
-use state::{AppSettings, CoverEdit, Io, Outcome, Sonora, TagState, Tags, Toasts, cover_problem};
+use state::{
+    AppSettings, CoverEdit, Io, LyricsState, Outcome, Sonora, TagState, Tags, Toasts, cover_problem,
+};
 use ui::{
     ActiveTheme as _, Artwork, Button, Checkbox, Form, Input, Label, Modal, ModalFocus, NextField,
     TabBar, Text,
@@ -463,6 +465,25 @@ impl TagEditor {
         }));
     }
 
+    fn find_lyrics(&mut self, cx: &mut Context<Self>) {
+        let input = self.lyrics.clone();
+        self.tags.update(cx, |tags, cx| {
+            tags.fetch_lyrics(
+                move |result, cx| match result {
+                    Ok(sheet) => input.update(cx, |input, cx| input.set_text(sheet.text(), cx)),
+                    Err(LyricsState::Instrumental) => {
+                        Toasts::show(Outcome::Info, "lyrics-instrumental", cx)
+                    }
+                    Err(LyricsState::Failed(_)) => {
+                        Toasts::show(Outcome::Failed, "lyrics-failed", cx)
+                    }
+                    Err(_) => Toasts::show(Outcome::Info, "lyrics-missing", cx),
+                },
+                cx,
+            );
+        });
+    }
+
     fn sheets(&self, cx: &Context<Self>) -> impl IntoElement {
         div().flex().child(self.bar(cx))
     }
@@ -569,6 +590,7 @@ impl TagEditor {
     }
 
     fn lyrics_editor(&self, cx: &Context<Self>) -> impl IntoElement {
+        let loading = self.tags.read(cx).lyrics_loading();
         div()
             .flex()
             .flex_col()
@@ -585,15 +607,31 @@ impl TagEditor {
                     .child(self.lyrics.clone()),
             )
             .child(
-                div().flex().flex_wrap().gap_2().child(
-                    Button::new("lyrics-from-file")
-                        .outline()
-                        .small()
-                        .icon("icons/file-music.svg")
-                        .label(t!("tags-lyrics-from-file"))
-                        .disabled(self.picking_lyrics.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| this.lyrics_from_file(cx))),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        Button::new("lyrics-from-file")
+                            .outline()
+                            .small()
+                            .icon("icons/file-music.svg")
+                            .label(t!("tags-lyrics-from-file"))
+                            .disabled(self.picking_lyrics.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.lyrics_from_file(cx))),
+                    )
+                    .child(
+                        Button::new("find-lyrics")
+                            .outline()
+                            .small()
+                            .icon("icons/search.svg")
+                            .label(match loading {
+                                true => t!("lyrics-loading"),
+                                false => t!("tags-find-lyrics"),
+                            })
+                            .disabled(loading)
+                            .on_click(cx.listener(|this, _, _, cx| this.find_lyrics(cx))),
+                    ),
             )
     }
 

@@ -5,7 +5,10 @@ use gpui::{App, Context, Entity, SharedString, Task};
 use music::features::{CoverChange, TagEditing};
 use music::{ScanDepth, Track, TrackId, TrackTags};
 
-use crate::{AppSettings, CoverEdit, Io, Library, Outcome, Session, Shelf, Target, Toasts, join};
+use crate::{
+    AppSettings, CoverEdit, Io, Library, LyricsState, Outcome, Session, Shelf, Sonora, Target,
+    Toasts, join,
+};
 
 pub enum TagState {
     Loading,
@@ -23,6 +26,7 @@ pub struct Tags {
     cover: Option<String>,
     saving: bool,
     task: Option<Task<()>>,
+    fetching_lyrics: Option<Task<()>>,
 }
 
 impl Tags {
@@ -43,6 +47,7 @@ impl Tags {
             cover: None,
             saving: false,
             task: None,
+            fetching_lyrics: None,
         }
     }
 
@@ -58,6 +63,10 @@ impl Tags {
         self.saving
     }
 
+    pub fn lyrics_loading(&self) -> bool {
+        self.fetching_lyrics.is_some()
+    }
+
     /// The picture embedded in the open track's file, or `None` when it has none of its own.
     pub fn cover(&self) -> Option<&str> {
         self.cover.as_deref()
@@ -65,6 +74,7 @@ impl Tags {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.task = None;
+        self.fetching_lyrics = None;
         self.track = None;
         self.cover = None;
         self.saving = false;
@@ -83,6 +93,7 @@ impl Tags {
         self.state = TagState::Loading;
         self.cover = None;
         self.saving = false;
+        self.fetching_lyrics = None;
         cx.notify();
 
         let io = self.io.clone();
@@ -114,6 +125,34 @@ impl Tags {
             })
             .ok();
         }));
+    }
+
+    /// Looks up the track's lyrics and hands them to `done`.
+    pub fn fetch_lyrics(
+        &mut self,
+        done: impl FnOnce(Result<music::Lyrics, LyricsState>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.fetching_lyrics.is_some() {
+            return;
+        }
+        let Some(track) = self.track.clone() else {
+            return;
+        };
+        let Some(id) = track.id.clone() else {
+            return;
+        };
+        let lookup = Sonora::global(cx).lyrics.read(cx).for_song(&id, &track, cx);
+        self.fetching_lyrics = Some(cx.spawn(async move |this, cx| {
+            let result = lookup.await;
+            this.update(cx, |this, cx| {
+                this.fetching_lyrics = None;
+                done(result, cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     pub fn save(&mut self, tags: TrackTags, cover: CoverEdit, cx: &mut Context<Self>) {

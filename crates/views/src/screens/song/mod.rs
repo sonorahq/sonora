@@ -1091,17 +1091,7 @@ fn local_file(track: &Track) -> Option<PathBuf> {
 
 /// Copies the original text of the whole sheet, including any backing vocals.
 fn copy_lyrics(lyrics: Lyrics, cx: &mut App) {
-    let text = match lyrics {
-        Lyrics::Plain { text, .. } => text,
-        Lyrics::Synced { lines } => lines
-            .iter()
-            .flat_map(|line| {
-                std::iter::once(line.text.as_str())
-                    .chain(line.secondary.iter().map(|lane| lane.text.as_str()))
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-    };
+    let text = lyrics.text();
     if text.trim().is_empty() {
         Toasts::show(Outcome::Info, "lyrics-missing", cx);
         return;

@@ -289,6 +289,7 @@ tags-cover-choose = Choose cover picture
 tags-cover-remove = Remove cover
 tags-lyrics = Lyrics
 tags-lyrics-from-file = Lyrics from file
+tags-find-lyrics = Find lyrics
 
 # New releases
 releases-eyebrow = From artists you follow
