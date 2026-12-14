@@ -158,9 +158,8 @@ pub(crate) struct Arranging {
     /// How strongly each slot's outline shows, by slot: fully while the held item would land in
     /// it, and not at all otherwise.
     aimed: RefCell<[Sprung; Slot::ALL.len()]>,
-    /// How far each slot's ground has the round ends of the field it holds rather than a button's
-    /// corners, by slot.
-    rounds: RefCell<[Sprung; Slot::ALL.len()]>,
+    /// How far each slot keeps a ring around a field it holds, by slot.
+    rings: RefCell<[Sprung; Slot::ALL.len()]>,
     /// The order each slot drew its items and hole in last frame, a hole or landing tile as `None`.
     orders: RefCell<[Vec<Option<Item>>; Slot::ALL.len()]>,
     /// Whether each slot's order changed this frame. Its items fly only then, since a hole
@@ -369,7 +368,7 @@ impl Arranging {
                     lift: RefCell::new(None),
                     outlines: RefCell::new([Sprung::at(1.); Slot::ALL.len()]),
                     aimed: RefCell::new([Sprung::at(0.); Slot::ALL.len()]),
-                    rounds: RefCell::new([Sprung::at(0.); Slot::ALL.len()]),
+                    rings: RefCell::new([Sprung::at(0.); Slot::ALL.len()]),
                     orders: RefCell::default(),
                     reordered: Cell::new([true; Slot::ALL.len()]),
                 }
@@ -640,7 +639,7 @@ impl Shape {
                 let marks = ui::Input::marks(cx);
                 Pose {
                     size,
-                    radius: size.height / 2.,
+                    radius: cx.theme().radius,
                     icon: marks.icon,
                     centre: point(marks.icon_start + marks.icon / 2., middle),
                     beside: 1.,
@@ -1125,14 +1124,32 @@ pub(crate) fn field_width(cx: &App) -> Pixels {
     cx.theme().metrics.field * FIELD_SPAN
 }
 
+/// The room a slot leaves around a field it holds while the bars are arranged: as much as there
+/// is between the field and the slot's edge above and below it.
+fn field_ring(slot: Slot, window: &Window, cx: &App) -> Pixels {
+    ((item_size(slot, window, cx).height - cx.theme().metrics.control_small) / 2.).max(Pixels::ZERO)
+}
+
 /// Notes `room`, the width the title bar's centre slot lays out its items in, so a field drawn
-/// there while the bars are arranged takes no more than the working field does. A change asks for
-/// another frame while they are arranged, since the field already drew with the old width.
+/// there while the bars are arranged takes no more than the working field does, less the ring the
+/// slot keeps around it. A change asks for another frame while they are arranged, since the field
+/// already drew with the old width.
 pub(crate) fn centre_room(room: Pixels, window: &mut Window, cx: &mut App) {
+    let room = room - field_ring(Slot::TitleCenter, window, cx) * 2.;
     let changed = cx.default_global::<CentreRoom>().0.replace(Some(room)) != Some(room);
     if changed && tiled(cx) {
         window.refresh();
     }
+}
+
+/// How far the ground of the title bar's centre slot reaches past it on either side right now,
+/// as the ring it keeps around a field eases in and out. The title bar keeps that much room
+/// beside the slot, so the ring never runs over its neighbours.
+pub(crate) fn centre_inset(window: &Window, cx: &App) -> Pixels {
+    let ringed = Arranging::read(cx).map_or(0., |this| {
+        this.rings.borrow()[Slot::TitleCenter as usize].position()
+    });
+    field_ring(Slot::TitleCenter, window, cx) * ringed * revealed(cx)
 }
 
 /// How wide a field draws in `slot` while the bars are arranged: as wide as a bar draws one, or
@@ -1170,7 +1187,7 @@ fn still(item: Item, slot: Slot, cx: &App) -> Option<AnyElement> {
         return None;
     };
     Some(
-        ui::Input::still(icon(item), i18n::lookup(hint, None), true, cx)
+        ui::Input::still(icon(item), i18n::lookup(hint, None), cx)
             .w(field_width_in(slot, cx))
             .into_any_element(),
     )
@@ -1337,12 +1354,6 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         .iter()
         .filter(|spot| matches!(spot, Spot::Item { .. }))
         .count();
-    let fielded = spots.iter().any(|spot| match *spot {
-        Spot::Item { item, .. } | Spot::Gap(Some(item)) => {
-            matches!(look(item, slot), Look::Field { .. })
-        }
-        Spot::Gap(None) => false,
-    });
 
     // The outline and the room inside it grow in with the customize page, so the bars ease
     // into their arranging look rather than jump.
@@ -1361,31 +1372,45 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         };
         this.aimed.borrow_mut()[slot as usize].follow(target, CARD, MORPH_REST, window, cx)
     });
-    // A slot holding a field takes its round ends, and eases between them and a button's corners
-    // as the field comes and goes. It starts out in them when the page opens.
-    let round = Arranging::read(cx).map_or(0., |this| {
-        let target = match fielded {
-            true => 1.,
-            false => 0.,
-        };
-        let mut rounds = this.rounds.borrow_mut();
-        let spring = &mut rounds[slot as usize];
-        if shown <= 0. {
-            spring.jump(target);
-        }
-        spring.follow(target, CARD, MORPH_REST, window, cx)
-    });
     let safe = theme.metrics.pad * SAFE;
     let bar_inside = theme.metrics.pad * BAR_INSIDE;
     let bar_near = theme.metrics.pad * BAR_NEAR;
     let item = item_size(slot, window, cx);
-    let radius = theme.radius + (item.height / 2. - theme.radius) * round;
+    // A field is shorter than the slot's buttons, so a slot holding one reaches its ground as
+    // far beside it as above and below, and rounds it about the field's own corners. The ring
+    // eases in and out as the field comes and goes. It lies outside the slot rather than
+    // padding it, so the field keeps its place in layout while the ring grows.
+    let fielded = !slot.stacks()
+        && spots.iter().any(|spot| match *spot {
+            Spot::Item { item, .. } | Spot::Gap(Some(item)) => {
+                matches!(look(item, slot), Look::Field { .. })
+            }
+            Spot::Gap(None) => false,
+        });
+    let ringed = Arranging::read(cx).map_or(0., |this| {
+        let target = match fielded {
+            true => 1.,
+            false => 0.,
+        };
+        let mut rings = this.rings.borrow_mut();
+        let spring = &mut rings[slot as usize];
+        if shown <= 0. {
+            spring.jump(target);
+        }
+        spring.follow(target, FIELD_MOTION, MORPH_REST, window, cx)
+    });
+    let ring = field_ring(slot, window, cx) * ringed;
+    let radius = theme.radius + ring;
+    let beside = ring * shown;
     // The ground and its outline lie over the slot rather than around it, so they never move
     // what they hold. The outline is a solid line, since dashes laid out afresh as the slot
     // grows shimmer along it.
     let outline = div()
         .absolute()
-        .inset_0()
+        .top_0()
+        .bottom_0()
+        .left(-beside)
+        .right(-beside)
         .rounded(radius)
         .bg(theme.foreground.opacity(GROUND * shown * outlined));
     // Its edge is dotted while the slot can take the held item and turns solid in the accent

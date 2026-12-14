@@ -414,7 +414,7 @@ impl Render for Input {
                 (!self.masked && !self.content.is_empty()).then(|| self.content.clone()),
                 |this, value| this.aria_value(value),
             )
-            .map(|this| frame(this, height, radius, self.pill))
+            .map(|this| frame(this, height, radius))
             // a field tucked into a frosted menu takes the menu's own translucent row fill, since
             // a flat one would sit on the frost as a solid slab
             .map(
@@ -525,20 +525,15 @@ impl Render for Input {
 
 /// Lays out `this` as a field's frame of `height`: its icon, text and extras in one row, inset
 /// from rounded ends. A still field shares it, so the two never drift apart.
-fn frame<E: Styled>(this: E, height: Pixels, radius: Pixels, pill: bool) -> E {
-    let this = this
-        .flex()
+fn frame<E: Styled>(this: E, height: Pixels, radius: Pixels) -> E {
+    this.flex()
         .flex_1()
         .items_center()
         .gap(gpui::rems(GAP))
         .min_w_0()
         .h(height)
         .px(gpui::rems(INSET))
-        .rounded(radius);
-    match pill {
-        true => this.rounded_full(),
-        false => this,
-    }
+        .rounded(radius)
 }
 
 impl Input {
@@ -562,9 +557,9 @@ impl Input {
     /// empty and unfocused. It takes no input, so a bar being arranged can show its field where
     /// it stands without the field taking the presses that drag it. It keeps the width it is given
     /// unless its row is narrower.
-    pub fn still(icon: &str, hint: SharedString, pill: bool, cx: &App) -> Div {
+    pub fn still(icon: &str, hint: SharedString, cx: &App) -> Div {
         let theme = cx.theme();
-        frame(div(), theme.metrics.control_small, theme.radius, pill)
+        frame(div(), theme.metrics.control_small, theme.radius)
             .flex_initial()
             .bg(Input::fill(cx))
             .border_1()

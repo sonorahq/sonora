@@ -836,6 +836,8 @@ fn offline_item(session: &Entity<Session>, active: bool) -> MenuItem {
 /// at the middle of the window, or as near to it as that room allows. The shift is taken from the
 /// frame's own layout, so the items never lag a frame behind when the side controls change.
 /// It also tells the bars that room, which a field drawn there while they are arranged keeps to.
+/// While the bars are arranged it keeps room on either side for the ring the slot draws around a
+/// field.
 struct Centred {
     child: AnyElement,
 }
@@ -884,9 +886,11 @@ impl Element for Centred {
     ) {
         panels::centre_room(bounds.size.width, window, cx);
         let laid = window.layout_bounds(*child);
+        let inset = panels::centre_inset(window, cx);
         let middle = window.pixel_snap((window.viewport_size().width - laid.size.width) / 2.);
-        let last = (bounds.right() - laid.size.width).max(bounds.left());
-        let shift = middle.clamp(bounds.left(), last) - laid.left();
+        let first = bounds.left() + inset;
+        let last = (bounds.right() - laid.size.width - inset).max(first);
+        let shift = window.pixel_snap(middle.clamp(first, last)) - laid.left();
         window.with_element_offset(point(shift, Pixels::ZERO), |window| {
             self.child.prepaint(window, cx)
         });

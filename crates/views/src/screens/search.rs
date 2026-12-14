@@ -177,7 +177,7 @@ impl SearchView {
                 .icon("icons/search.svg")
                 .clearable();
             match centered {
-                true => input.compact().pill(),
+                true => input.compact(),
                 false => input,
             }
         });
@@ -187,7 +187,6 @@ impl SearchView {
             if placed.replace(centered) != centered {
                 this.input.update(cx, |input, cx| {
                     input.set_compact(centered, cx);
-                    input.set_pill(centered, cx);
                 });
                 cx.notify();
             }
