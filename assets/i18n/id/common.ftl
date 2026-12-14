@@ -289,3 +289,5 @@ count-folders =
        *[other] { $count } folder
     }
 autostart-reason = Buka Sonora saat Anda masuk
+
+account-view = Lihat akun

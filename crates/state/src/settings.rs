@@ -548,6 +548,11 @@ struct Appearance {
 struct WindowStyle {
     transparent: bool,
     transparency: f32,
+    /// The image laid behind the whole window, by its path. None leaves the window plain.
+    background_image: Option<PathBuf>,
+    /// How see-through the window is over `background_image`. It is kept apart from
+    /// `transparency`, so taking the image away leaves the window as it was before.
+    background_image_transparency: f32,
     /// Whether a see-through window asks the platform to blur the desktop behind it.
     blur: bool,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -997,6 +1002,8 @@ impl Default for WindowStyle {
         Self {
             transparent: false,
             transparency: ui::BACKDROP_TRANSPARENCY,
+            background_image: None,
+            background_image_transparency: ui::WALLPAPER_TRANSPARENCY,
             blur: true,
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             server_side_decorations: true,
@@ -1185,7 +1192,11 @@ struct StateValues {
     shuffle: bool,
     repeat: Repeat,
     radio: bool,
-    provider: String,
+    /// The provider the last session signed in to, or `None` while nothing was ever chosen or
+    /// every account was signed out. It is left out of the saved value when `None`, so an older
+    /// build reads its own default instead of failing on a null.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
     tables: HashMap<String, Layout>,
     sorting: HashMap<String, Option<Sorting>>,
     filters: HashMap<String, HashMap<String, FilterValue>>,
@@ -1228,7 +1239,7 @@ impl Default for StateValues {
             shuffle: false,
             repeat: Repeat::Off,
             radio: true,
-            provider: "spotify".to_owned(),
+            provider: None,
             tables: HashMap::new(),
             sorting: HashMap::new(),
             filters: HashMap::new(),
@@ -1953,12 +1964,16 @@ impl AppSettings {
         &self.values.general.font
     }
 
-    pub fn provider(&self) -> &str {
+    /// The provider to open at launch: the one picked for startup, or else the last one signed
+    /// in to. `None` means there is nothing to open and the sign-in page comes up. Older builds
+    /// wrote an empty slug for that, which reads as `None` too.
+    pub fn provider(&self) -> Option<&str> {
         self.values
             .general
             .provider
             .as_deref()
-            .unwrap_or(&self.state.provider)
+            .or(self.state.provider.as_deref())
+            .filter(|slug| !slug.is_empty())
     }
 
     /// The provider explicitly selected for startup, or `None` to restore the last-used provider.
@@ -2221,15 +2236,29 @@ impl AppSettings {
             .clamp(ui::MIN_FONT, ui::MAX_FONT)
     }
 
+    /// Whether the window's fills are thinned to show what is behind them: the background
+    /// image when there is one, the desktop otherwise.
     pub fn transparent(&self) -> bool {
-        self.values.window.transparent
+        match self.background_image() {
+            Some(_) => self.transparency() > 0.,
+            None => self.values.window.transparent,
+        }
     }
 
+    /// How see-through the window is over the background image when there is one, and over
+    /// the desktop otherwise.
     pub fn transparency(&self) -> f32 {
-        self.values
-            .window
-            .transparency
-            .clamp(0., ui::MAX_TRANSPARENCY)
+        let window = &self.values.window;
+        match window.background_image {
+            Some(_) => window.background_image_transparency,
+            None => window.transparency,
+        }
+        .clamp(0., ui::MAX_TRANSPARENCY)
+    }
+
+    /// The image laid behind the whole window, when the listener chose one.
+    pub fn background_image(&self) -> Option<&Path> {
+        self.values.window.background_image.as_deref()
     }
 
     /// The colours and sizes the selected theme file sets, none for a built-in theme.
@@ -3024,8 +3053,10 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_provider(&mut self, provider: impl Into<String>, cx: &mut Context<Self>) {
-        let provider = provider.into();
+    /// Remembers the provider a session signed in to, or forgets it with `None` once nothing is
+    /// left to open.
+    pub fn set_provider(&mut self, provider: Option<&str>, cx: &mut Context<Self>) {
+        let provider = provider.map(str::to_owned);
         if self.state.provider == provider {
             return;
         }
@@ -3248,13 +3279,36 @@ impl AppSettings {
         self.set_font_size(DEFAULT_FONT_SIZE, cx);
     }
 
+    /// Makes the window see-through to the desktop or opaque. A window with a background
+    /// image shows that instead, at its own transparency, so this waits until the image goes.
     pub fn set_transparent(&mut self, transparent: bool, cx: &mut Context<Self>) {
-        self.values.window.transparent = transparent;
+        if self.background_image().is_none() {
+            self.values.window.transparent = transparent;
+        }
         self.schedule_save(cx);
     }
 
+    /// Sets how see-through the window is over what `transparency` reads: the background
+    /// image when there is one, the desktop otherwise.
     pub fn set_transparency(&mut self, transparency: f32, cx: &mut Context<Self>) {
-        self.values.window.transparency = transparency.clamp(0., ui::MAX_TRANSPARENCY);
+        let transparency = transparency.clamp(0., ui::MAX_TRANSPARENCY);
+        let window = &mut self.values.window;
+        match window.background_image {
+            Some(_) => window.background_image_transparency = transparency,
+            None => window.transparency = transparency,
+        }
+        self.schedule_save(cx);
+    }
+
+    /// Lays `image` behind the whole window, or takes the image away with none. A window that
+    /// had no image starts at `ui::WALLPAPER_TRANSPARENCY`, wherever the slider was left the last
+    /// time one was shown. Swapping one image for another keeps the slider where it is.
+    pub fn set_background_image(&mut self, image: Option<PathBuf>, cx: &mut Context<Self>) {
+        let window = &mut self.values.window;
+        if image.is_some() && window.background_image.is_none() {
+            window.background_image_transparency = ui::WALLPAPER_TRANSPARENCY;
+        }
+        window.background_image = image;
         self.schedule_save(cx);
     }
 
@@ -4369,7 +4423,7 @@ mod tests {
         let store = StateStore::new(Database::at(path));
         let state = StateValues {
             volume: 0.2,
-            provider: "youtube".to_owned(),
+            provider: Some("youtube".to_owned()),
             sidebar_right_open: true,
             pinned: vec![held("spotify", "album")],
             ..StateValues::default()
@@ -4379,9 +4433,23 @@ mod tests {
         let loaded = store.load().expect("state loads").expect("state exists");
 
         assert_eq!(loaded.volume, 0.2);
-        assert_eq!(loaded.provider, "youtube");
+        assert_eq!(loaded.provider.as_deref(), Some("youtube"));
         assert!(loaded.sidebar_right_open);
         assert_eq!(loaded.pinned.len(), 1);
+    }
+
+    /// A first launch remembers no provider, and saving that writes no `provider` key, so an
+    /// older build that expects a string falls back to its own default instead of a decode error.
+    #[test]
+    fn runtime_state_without_a_provider_leaves_the_key_out() {
+        let fresh = StateValues::default();
+        assert_eq!(fresh.provider, None);
+
+        let encoded = serde_json::to_value(&fresh).unwrap();
+        assert!(encoded.get("provider").is_none());
+
+        let decoded: StateValues = serde_json::from_str("{}").unwrap();
+        assert_eq!(decoded.provider, None);
     }
 
     fn ids(pinned: &[Held]) -> Vec<&str> {

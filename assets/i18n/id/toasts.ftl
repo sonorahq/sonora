@@ -247,3 +247,29 @@ toast-plan-upgrade = Lihat paket
 toast-cover-server-saved = Server sampul disimpan
 toast-cover-server-empty = Ketik alamat server sampul Anda terlebih dahulu
 toast-autostart-failed = Tidak dapat mengubah pengaturan buka Sonora saat masuk
+
+toast-background-image-failed = Tidak dapat menampilkan gambar tersebut sebagai latar
+
+toast-reposted = Di-repost ke pengikut Anda
+
+toast-repost-removed = Repost dihapus
+
+toast-repost-failed = Tidak dapat mengubah repost
+
+toast-comment-delete-failed = Tidak dapat menghapus komentar
+
+toast-track-unavailable = { $name } tidak tersedia untuk diputar
+
+toast-nothing-available = Tidak ada lagu ini yang tersedia untuk diputar
+
+toast-session-join-needs-provider = Masuk ke layanan streaming untuk bergabung dengan Sesi.
+
+toast-session-not-here = { $name } tidak ada di layanan ini. Pemutaran dijeda di sini hingga Sesi berpindah.
+
+toast-session-lookup-failed = { $name } tidak dapat dicari di layanan ini. Pemutaran dijeda di sini hingga Sesi berpindah.
+
+toast-session-clean-only = Hanya versi bersih dari { $name } yang ada di layanan ini, sehingga versi tersebut yang diputar di sini.
+
+toast-session-track-failed = { $name } tidak dapat diputar di sini. Sesi tetap di lagu ini, dan pemutaran berlanjut ke lagu berikutnya.
+
+toast-session-unsupported = Anggota Sesi ini mendengarkan di layanan yang berbeda. Perbarui Sonora untuk bergabung.

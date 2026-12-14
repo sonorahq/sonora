@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Settings → Appearance has a Background image. Pick a picture or an animated GIF and it shows behind the whole app, and Opacity sets how much of it shows.
 - Show or hide the sidebar with Cmd+B, or Ctrl+B on Linux and Windows.
 - Jump to Home, Recents, your library pages and Radio with keyboard shortcuts.
 - Album and playlist pages show their blurred cover behind the header.
@@ -58,9 +59,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Song pages are redesigned around the song's album, credits and similar songs.
 - Liked songs start at once from their pin once the library has loaded.
 - Local and Deezer artists no longer show an empty About the artist card.
+- Drag either sidebar smoothly all the way closed.
 
 ### Fixed
 
+- A first launch opens the sign-in page again instead of starting YouTube Music as a guest.
+- Apple Music shows every album in your library and favorites, including ones Apple lists with only a name.
+- On Linux, Sonora names its audio stream, so volume mixers list it as Sonora and remember its volume, and Discord screen share can find it.
 - Scrolling on macOS no longer falls a frame behind the trackpad or stalls while the window keeps redrawing.
 - Playing something new through Soloist no longer brings back songs left in your Spotify queue from before.
 - Album grids no longer jitter while a sidebar opens or closes.
@@ -69,6 +74,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Dragging several selected songs onto a playlist or the queue takes all of them.
 - Sidebars open and close at the chosen animation speed.
 - The window has rounded corners on GNOME, which draws no frame of its own.
+- Vowel marks and conjuncts in Hindi and other Indic scripts stay whole on the sung lyrics line.
 - Letters like "fi" and "fl" no longer overlap on the sung lyrics line.
 - A name written with reversed text no longer flips the line it is in.
 - Search suggestions no longer offer artists whose page opens nothing.
@@ -84,6 +90,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lyrics no longer jump a pixel as a new line settles into place.
 - Comment, like and play counts write their fraction the way your language does, as in 2,7K in German.
 - With Soloist, Spotify Connect shows recently played tracks from Sonora, and jumping within the queue keeps the current playlist and queue intact.
+- Queue history removals no longer scroll back to the playing song.
+- The Persian translation is complete again.
 
 ## [0.53.0] - 2026-12-08
 
