@@ -93,6 +93,11 @@ impl Service for ListenBrainz {
         .await
     }
 
+    async fn favorite(&self, account: &Account, play: &Play, saved: bool) -> Result<()> {
+        let identity = musicbrainz::identify(play).await;
+        feedback(account, identity.as_ref(), saved).await
+    }
+
     async fn scrobble(&self, account: &Account, plays: &[Play]) -> Result<()> {
         let deadline = Instant::now() + LOOKUP_BUDGET;
         for batch in plays.chunks(BATCH) {
@@ -136,6 +141,26 @@ fn base(url: &str) -> String {
         Some(rest) => rest.trim_end_matches('/').to_owned(),
         None => url,
     }
+}
+
+/// Feedback needs a MusicBrainz recording id, even when the provider knows its own id.
+async fn feedback(account: &Account, identity: Option<&Identity>, saved: bool) -> Result<()> {
+    let Some(identity) = identity else {
+        return Ok(());
+    };
+    super::http()
+        .post(format!("{}/1/feedback/recording-feedback", api(account)))
+        .header(AUTHORIZATION, format!("Token {}", account.session))
+        .json(&serde_json::json!({
+            "recording_mbid": identity.recording,
+            "score": u8::from(saved),
+        }))
+        .send()
+        .await
+        .context("cannot reach listenbrainz")?
+        .error_for_status()
+        .context("listenbrainz refused the feedback")?;
+    Ok(())
 }
 
 async fn submit(account: &Account, kind: &str, payload: &[Listen<'_>]) -> Result<()> {
@@ -297,25 +322,46 @@ struct Extra<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
-
     use serde_json::{Value, json};
 
     use super::*;
     use crate::Source;
+    use crate::tests::{endpoint, play};
 
-    fn play(source: Option<Source>) -> Play {
-        Play {
-            artist: "Artist".into(),
-            title: "Title".into(),
-            album: None,
-            duration: Duration::from_secs(200),
-            at: SystemTime::UNIX_EPOCH,
+    #[tokio::test]
+    async fn feedback_uses_the_recording_and_preserves_the_server_prefix() {
+        let identity = Identity {
+            recording: "cdd18d7d-5fc1-4eb1-a74e-0b4c7db31ca2".into(),
+            release: None,
+            release_group: None,
+            track: None,
+            artist: None,
             isrc: None,
-            artists: vec!["Artist".into(), "Guest".into()],
-            track_number: Some(3),
-            disc_number: None,
-            source,
+        };
+        for (saved, score) in [(true, 1), (false, 0)] {
+            let (url, request) = endpoint("200 OK").await;
+            let account = Account {
+                server: base(&format!("{url}/custom/listenbrainz/1/")),
+                session: "test-token".into(),
+                ..Account::default()
+            };
+            feedback(&account, None, saved).await.unwrap();
+            feedback(&account, Some(&identity), saved).await.unwrap();
+            let (headers, body) = request.await.unwrap();
+            assert!(headers.starts_with(
+                "POST /custom/listenbrainz/1/feedback/recording-feedback HTTP/1.1\r\n"
+            ));
+            assert!(
+                headers
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case("authorization: Token test-token"))
+            );
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).unwrap(),
+                json!({
+                    "recording_mbid": identity.recording, "score": score,
+                })
+            );
         }
     }
 

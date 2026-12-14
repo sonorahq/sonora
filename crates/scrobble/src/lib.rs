@@ -90,6 +90,38 @@ impl std::fmt::Display for Rejected {
 
 impl std::error::Error for Rejected {}
 
+/// A temporary failure reported in a service's response body.
+#[derive(Debug)]
+pub struct Temporary(pub String);
+
+impl Temporary {
+    /// Whether another attempt may help after a transport or server failure.
+    pub fn in_error(error: &anyhow::Error) -> bool {
+        error.is::<Self>()
+            || error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+                error.is_timeout()
+                    || error.is_connect()
+                    || error.status().is_some_and(temporary_status)
+            })
+    }
+}
+
+impl std::fmt::Display for Temporary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Temporary {}
+
+fn temporary_status(status: reqwest::StatusCode) -> bool {
+    status.is_server_error()
+        || matches!(
+            status,
+            reqwest::StatusCode::REQUEST_TIMEOUT | reqwest::StatusCode::TOO_MANY_REQUESTS
+        )
+}
+
 /// One listen: what played and when it started. It is stored while it waits to be sent, so its
 /// fields are part of the saved backlog.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -299,6 +331,13 @@ pub trait Service: Send + Sync {
         Ok(())
     }
 
+    /// Shares a confirmed like or unlike, even for a track that has never played.
+    /// Services without favorites make no request.
+    async fn favorite(&self, account: &Account, play: &Play, saved: bool) -> Result<()> {
+        let _ = (account, play, saved);
+        Ok(())
+    }
+
     /// Takes back the last `now_playing` after a pause, the end of playback or a quit. A service
     /// whose now-playing report runs out by itself keeps the default and makes no request.
     async fn stopped(&self, account: &Account) -> Result<()> {
@@ -360,10 +399,11 @@ fn file(service: &str) -> PathBuf {
 fn http() -> &'static reqwest::Client {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     HTTP.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(REQUEST_WAIT)
-            .build()
-            .unwrap_or_default()
+        let builder = reqwest::Client::builder().timeout(REQUEST_WAIT);
+        // Loopback tests run without the app installing a crypto provider.
+        #[cfg(test)]
+        let builder = music::tls::preconfigure(builder.no_proxy());
+        builder.build().unwrap_or_default()
     })
 }
 
@@ -386,4 +426,56 @@ fn host(url: &str) -> String {
         .next()
         .unwrap_or(url)
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+    use tokio::net::TcpListener;
+    use tokio::task::JoinHandle;
+
+    pub fn play(source: Option<Source>) -> Play {
+        Play {
+            artist: "Artist".into(),
+            title: "Title".into(),
+            album: None,
+            duration: Duration::from_secs(200),
+            at: SystemTime::UNIX_EPOCH,
+            isrc: None,
+            artists: vec!["Artist".into(), "Guest".into()],
+            track_number: Some(3),
+            disc_number: None,
+            source,
+        }
+    }
+
+    /// Captures one POST and responds with an empty JSON object.
+    pub async fn endpoint(status: &'static str) -> (String, JoinHandle<(String, String)>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let request = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(stream.read_line(&mut headers).await.unwrap(), 0);
+            }
+            let length = headers
+                .lines()
+                .find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap();
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).await.unwrap();
+            let reply =
+                format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+            stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+            (headers, String::from_utf8(body).unwrap())
+        });
+        (url, request)
+    }
 }

@@ -1317,6 +1317,13 @@ impl Savable for Track {
         arrival.admit(&mut ready.tracks, track);
     }
 
+    fn confirmed(&self, saved: bool, cx: &mut Context<Library>) {
+        cx.emit(LibraryEvent::TrackFavoriteChanged(
+            Box::new(self.clone()),
+            saved,
+        ));
+    }
+
     async fn ask(client: Arc<dyn MusicApi>, id: TrackId, saved: bool) -> anyhow::Result<()> {
         client.set_track_saved(&id.to_string(), saved).await
     }
@@ -1464,6 +1471,8 @@ pub enum LibraryEvent {
     TracksHidden(Vec<TrackId>),
     /// The provider agreed to favorite a track the listener liked in Sonora.
     TrackSaved,
+    /// The provider confirmed that a track joined or left the listener's favorites.
+    TrackFavoriteChanged(Box<Track>, bool),
     /// The provider confirmed a change to the listener's followed artists.
     ArtistFollowed(SavedArtist, bool),
     /// A playlist a failed change may have altered in part, or whose cover changed, so a page
