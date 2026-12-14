@@ -176,7 +176,11 @@ pub(super) async fn about(session: &Session, uri: &str) -> Result<ShowAbout> {
     let topics: Option<PodcastTopics> =
         take(ExtensionKind::PodcastTopics).and_then(|data| data.decode().ok());
     Ok(ShowAbout {
-        description: show.and_then(|show| show.description).unwrap_or_default(),
+        description: show
+            .and_then(|show| show.description)
+            .as_deref()
+            .map(music::escape::editorial_text)
+            .unwrap_or_default(),
         rating: rating
             .as_ref()
             .and_then(|rating| rating.average)
@@ -211,6 +215,8 @@ pub(super) async fn description(session: &Session, track_id: &str) -> Result<Opt
     Ok(read
         .remove(track_id)
         .flatten()
+        .as_deref()
+        .map(music::escape::editorial_text)
         .filter(|description| !description.is_empty()))
 }
 
@@ -447,9 +453,8 @@ fn episode_from(uri: &str, episode: &EpisodeMessage, show: Option<&Album>) -> Tr
             description: episode
                 .description
                 .as_deref()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned),
+                .map(music::escape::editorial_text)
+                .filter(|text| !text.is_empty()),
             ..music::TrackMeta::default()
         }
         .into(),

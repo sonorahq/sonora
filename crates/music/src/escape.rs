@@ -71,3 +71,35 @@ fn character(name: &str) -> Option<char> {
         _ => return None,
     })
 }
+
+/// Keep paragraph boundaries and decode entities after tags so escaped text stays literal.
+pub fn editorial_text(mut rest: &str) -> String {
+    let mut plain = String::new();
+    while let Some((before, after)) = rest.split_once('<') {
+        plain.push_str(before);
+        rest = after;
+        let Some((tag, tail)) = after.split_once('>') else {
+            plain.push('<');
+            break;
+        };
+        let name = tag
+            .trim_start_matches('/')
+            .split([' ', '/'])
+            .next()
+            .unwrap_or_default();
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || tag.contains('<') {
+            plain.push('<');
+            continue;
+        }
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "p" | "br" | "li" | "div"
+        ) && !plain.ends_with('\n')
+        {
+            plain.push('\n');
+        }
+        rest = tail;
+    }
+    plain.push_str(rest);
+    unescape(&plain).trim().to_owned()
+}

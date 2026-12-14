@@ -401,40 +401,8 @@ fn description(attributes: &Value) -> Option<String> {
     ["standard", "short"]
         .into_iter()
         .filter_map(|kind| description[kind].as_str())
-        .map(editorial_text)
+        .map(escape::editorial_text)
         .find(|text| !text.is_empty())
-}
-
-/// Keep paragraph boundaries and decode entities after tags so escaped text stays literal.
-fn editorial_text(mut rest: &str) -> String {
-    let mut plain = String::new();
-    while let Some((before, after)) = rest.split_once('<') {
-        plain.push_str(before);
-        rest = after;
-        let Some((tag, tail)) = after.split_once('>') else {
-            plain.push('<');
-            break;
-        };
-        let name = tag
-            .trim_start_matches('/')
-            .split([' ', '/'])
-            .next()
-            .unwrap_or_default();
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || tag.contains('<') {
-            plain.push('<');
-            continue;
-        }
-        if matches!(
-            name.to_ascii_lowercase().as_str(),
-            "p" | "br" | "li" | "div"
-        ) && !plain.ends_with('\n')
-        {
-            plain.push('\n');
-        }
-        rest = tail;
-    }
-    plain.push_str(rest);
-    escape::unescape(&plain).trim().to_owned()
 }
 
 fn strings(value: &Value) -> Vec<String> {
@@ -455,7 +423,7 @@ mod tests {
     fn descriptions_preserve_literal_angles_and_paragraphs() {
         let notes = serde_json::json!({"description": {"standard": "<p>A &amp; <b>B</b></p><p>&lt;i&gt; 2 < 3</p>"}});
         assert_eq!(description(&notes).as_deref(), Some("A & B\n<i> 2 < 3"));
-        assert_eq!(editorial_text("unfinished <tag"), "unfinished <tag");
+        assert_eq!(escape::editorial_text("unfinished <tag"), "unfinished <tag");
     }
 
     #[test]

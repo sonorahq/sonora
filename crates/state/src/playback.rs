@@ -1394,9 +1394,11 @@ impl Playback {
     /// Loading from here until the engine reports audio; a refusal or an unplayable track fails
     /// without reaching the engine.
     fn load_from(&mut self, track: &Track, at: Duration, start: Start, cx: &mut Context<Self>) {
-        if at.is_zero() || self.placed.as_deref() != self.queue.read(cx).current_uid() {
-            self.placed = None;
-        }
+        // A session can start a new queue or pick an upcoming entry at a specific position.
+        self.placed = match !at.is_zero() && start == Start::Pick {
+            true => self.queue.read(cx).current_uid().map(str::to_owned),
+            false => None,
+        };
         let Some(id) = track.id.clone() else {
             return self.failed(format!("{} has no track id", track.name), cx);
         };
@@ -1514,9 +1516,6 @@ impl Playback {
         else {
             return;
         };
-        self.placed = (!at.is_zero())
-            .then(|| self.queue.read(cx).current_uid().map(str::to_owned))
-            .flatten();
         self.leave_station();
         self.load_from(&track, at, Start::Pick, cx);
     }

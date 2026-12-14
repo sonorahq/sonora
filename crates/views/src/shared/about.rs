@@ -254,7 +254,7 @@ impl RenderOnce for AboutShow {
         let theme = *cx.theme();
         let open = window.use_keyed_state((ElementId::from(self.id), "open"), cx, |_, _| false);
         let opened = *open.read(cx);
-        let description = rich(&self.about.description).0;
+        let description = SharedString::from(self.about.description);
         let long = !description.is_empty() && wrapped_lines(&description, window, cx) > LINES;
         // the locale's message writes the decimal mark, so the average goes in as its digits
         let rating = self.about.rating.map(|average| {
