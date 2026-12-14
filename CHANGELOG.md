@@ -78,6 +78,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sidebars open and close at the chosen animation speed.
 - The window has rounded corners on GNOME, which draws no frame of its own.
 - Vowel marks and conjuncts in Hindi and other Indic scripts stay whole on the sung lyrics line.
+- Sung lyrics keep cursive and top-bar scripts (such as Hindi, Bengali, Punjabi and Arabic in mixed lines) shaped whole as words swell.
+- Romanized lyrics no longer show detached virama or diacritic marks.
 - Letters like "fi" and "fl" no longer overlap on the sung lyrics line.
 - A name written with reversed text no longer flips the line it is in.
 - Search suggestions no longer offer artists whose page opens nothing.
