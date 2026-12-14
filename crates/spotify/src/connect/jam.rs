@@ -263,7 +263,6 @@ impl Worker {
     pub(super) fn reset_jam(&mut self) {
         self.jam = None;
         self.jam_read = None;
-        self.forget_jam_adds(None);
     }
 
     /// Records the latest Jam snapshot for actions that need its ID or owner.

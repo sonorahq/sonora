@@ -507,6 +507,7 @@ impl Worker {
         self.cancel_play();
         self.active_since = None;
         self.reset_jam();
+        self.forget_jam_adds(None);
         if !self.dealer_ready() {
             return;
         }
