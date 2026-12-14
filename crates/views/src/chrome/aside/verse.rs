@@ -1325,10 +1325,12 @@ pub(super) struct Wrapped {
     /// Whether the line reads right to left, which sets the side its karaoke fill starts from.
     pub(super) rtl: bool,
     /// Where each row may be cut for its letters to rise on their own, as the offset of every
-    /// letter from the row's reading start and the fragment it belongs to. A right-to-left row
-    /// is cut only between fragments, since its letters are not measured one by one.
+    /// letter from the row's reading start and the first and last fragment it spans. A letter
+    /// spans two fragments when one glyph joins syllables timed apart, and it is timed by the
+    /// last. A right-to-left row is cut only between fragments, since its letters are not
+    /// measured one by one.
     pub(super) cells: Vec<Vec<(Pixels, usize, usize)>>,
-    /// The text of every cell in `cells`, a letter with its combining marks or, in a
+    /// The text of every cell in `cells`, a cluster the shaper draws as one letter or, in a
     /// right-to-left row, a whole fragment.
     pub(super) letters: Vec<Vec<SharedString>>,
 }
