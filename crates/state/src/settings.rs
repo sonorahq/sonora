@@ -253,6 +253,17 @@ pub enum LyricTranslator {
     DeepL,
 }
 
+impl LyricTranslator {
+    /// Stable service name shared by the translation cache and the settings menu.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Google => "google",
+            Self::DeepL => "deepl",
+        }
+    }
+}
+
 /// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
 /// A partial table in `settings.toml` keeps the defaults for the scripts it leaves out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1779,20 +1790,20 @@ impl AppSettings {
     }
 
     /// The explicit target locale, if translation has its own language.
-    pub fn lyric_translation_target_override(&self) -> Option<&str> {
+    pub fn lyric_translation_target_override(&self) -> Option<i18n::Language> {
         self.values
             .lyrics
             .translation_target
             .as_deref()
             .map(str::trim)
-            .filter(|target| !target.is_empty())
+            .and_then(i18n::Language::from_id)
     }
 
     /// The target locale tag, falling back to the interface language.
-    pub fn lyric_translation_target(&self) -> String {
+    pub fn lyric_translation_target(&self) -> &'static str {
         self.lyric_translation_target_override()
-            .unwrap_or_else(|| i18n::resolve(self.language()).id())
-            .to_owned()
+            .unwrap_or_else(|| i18n::resolve(self.language()))
+            .id()
     }
 
     pub fn lyrics_providers(&self) -> &[String] {
@@ -4246,6 +4257,12 @@ mod tests {
         assert_eq!(settings.lyric_translator(), LyricTranslator::DeepL);
         assert_eq!(settings.lyric_translation_target(), "pt-BR");
         assert_eq!(settings.language(), "en-US");
+
+        values.lyrics.translation_target = Some("unknown".to_owned());
+        fs::write(&path, file::write(&values, previous).unwrap()).unwrap();
+        let settings = open();
+        assert_eq!(settings.lyric_translation_target_override(), None);
+        assert_eq!(settings.lyric_translation_target(), "en-US");
     }
 
     #[test]

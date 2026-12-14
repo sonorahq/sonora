@@ -122,7 +122,7 @@ async fn google(client: &Client, target: &str, lines: &[String]) -> Result<Vec<S
             ("dt", "t"),
             ("q", &text),
         ]);
-        let response: Value = response_json(request, "Google").await?;
+        let response: Value = response_json(request, LyricTranslator::Google).await?;
         if let Some(lines) = google_lines(&response, &text, batch.len()) {
             translations.extend(lines);
         } else if batch.len() > 1 {
@@ -209,7 +209,7 @@ async fn deepl(
                 target_lang: &target_lang,
                 text,
             });
-        let response: DeepLResponse = response_json(request, "DeepL").await?;
+        let response: DeepLResponse = response_json(request, LyricTranslator::DeepL).await?;
         ensure!(
             response.translations.len() == text.len()
                 && response
@@ -238,10 +238,9 @@ fn deepl_auth(key: Option<String>) -> Result<(&'static str, HeaderValue)> {
     let mut auth = HeaderValue::from_str(&format!("DeepL-Auth-Key {key}"))
         .map_err(|_| DeepLError::Rejected)?;
     auth.set_sensitive(true);
-    let url = if key.ends_with(":fx") {
-        DEEPL_FREE_URL
-    } else {
-        DEEPL_PRO_URL
+    let url = match key.ends_with(":fx") {
+        true => DEEPL_FREE_URL,
+        false => DEEPL_PRO_URL,
     };
     Ok((url, auth))
 }
@@ -258,7 +257,11 @@ fn deepl_target(target: &str) -> String {
 }
 
 /// Checks status and limits the body without exposing service payloads in errors.
-async fn response_json<T: DeserializeOwned>(request: RequestBuilder, service: &str) -> Result<T> {
+async fn response_json<T: DeserializeOwned>(
+    request: RequestBuilder,
+    provider: LyricTranslator,
+) -> Result<T> {
+    let service = provider.id();
     let mut response = request
         .send()
         .await
@@ -267,10 +270,10 @@ async fn response_json<T: DeserializeOwned>(request: RequestBuilder, service: &s
     let status = response.status();
     match status {
         StatusCode::TOO_MANY_REQUESTS => bail!("{service} lyrics translation is rate limited"),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN if service == "DeepL" => {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN if provider == LyricTranslator::DeepL => {
             return Err(DeepLError::Rejected.into());
         }
-        _ if status.as_u16() == 456 && service == "DeepL" => {
+        _ if status.as_u16() == 456 && provider == LyricTranslator::DeepL => {
             return Err(DeepLError::Quota.into());
         }
         _ if !status.is_success() => bail!("{service} lyrics translation failed (HTTP {status})"),

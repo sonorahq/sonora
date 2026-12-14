@@ -106,7 +106,7 @@ impl Lyrics {
         cx.observe(&queue, |this, _, cx| this.prefetch(cx)).detach();
         cx.subscribe(&session, |this, _, event, cx| {
             if matches!(event, SessionEvent::SignedOut) {
-                this.reset_translation();
+                this.reset_translation(cx);
                 cx.notify();
             }
             if !matches!(event, SessionEvent::LocalChanged) {
@@ -144,7 +144,7 @@ impl Lyrics {
                     this.reromanize(cx);
                 }
                 if translator_changed {
-                    this.reset_translation();
+                    this.reset_translation(cx);
                     cx.notify();
                 }
                 return;
@@ -300,9 +300,9 @@ impl Lyrics {
     }
 
     /// Only a change to the source sheet should restart following the current verse.
-    fn replace_sheet(&mut self) {
+    fn replace_sheet(&mut self, cx: &mut App) {
         self.revision = self.revision.wrapping_add(1);
-        self.reset_translation();
+        self.reset_translation(cx);
     }
 
     pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -311,7 +311,7 @@ impl Lyrics {
         }
         self.chosen = index;
         self.picked = true;
-        self.replace_sheet();
+        self.replace_sheet(cx);
         cx.notify();
     }
 
@@ -359,7 +359,7 @@ impl Lyrics {
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
-        self.replace_sheet();
+        self.replace_sheet(cx);
 
         let query = self.query(&track, &id, cx);
         // A file's own lyrics are never cached, so an edit to its tags shows on the next play.
@@ -458,7 +458,7 @@ impl Lyrics {
     fn put(&mut self, shown: &Shown, cx: &mut Context<Self>) {
         self.task = None;
         self.settled = true;
-        self.pin(shown.hits.clone(), None);
+        self.pin(shown.hits.clone(), None, cx);
         self.state = state_for(&self.hits, shown.instrumental);
         cx.notify();
         self.catch_up(shown.ranking.scripts, cx);
@@ -727,7 +727,7 @@ impl Lyrics {
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
-        self.replace_sheet();
+        self.replace_sheet(cx);
         self.state = LyricsState::Idle;
         cx.notify();
     }
@@ -998,7 +998,7 @@ impl Lyrics {
         displayed: Option<&LyricsHit>,
         cx: &mut Context<Self>,
     ) {
-        self.pin(ranked, displayed);
+        self.pin(ranked, displayed, cx);
         if !self.hits.is_empty() {
             self.state = LyricsState::Ready;
         }
@@ -1072,7 +1072,7 @@ impl Lyrics {
         if !self.settled {
             log::debug!("lyrics: settling on the best answer");
             self.settled = true;
-            self.pin(ranked, displayed);
+            self.pin(ranked, displayed, cx);
             self.state = state_for(&self.hits, instrumental);
             self.catch_up(romanized, cx);
         }
@@ -1080,7 +1080,7 @@ impl Lyrics {
         self.prefetch(cx);
     }
 
-    fn pin(&mut self, ranked: Vec<LyricsHit>, displayed: Option<&LyricsHit>) {
+    fn pin(&mut self, ranked: Vec<LyricsHit>, displayed: Option<&LyricsHit>, cx: &mut App) {
         let anchor = match self.picked {
             true => self.hits.get(self.chosen).cloned(),
             false => displayed.cloned(),
@@ -1092,7 +1092,7 @@ impl Lyrics {
         self.chosen = 0;
         self.picked &= held;
         if before.as_ref() != self.current().map(|hit| &hit.lyrics) {
-            self.replace_sheet();
+            self.replace_sheet(cx);
         }
     }
 

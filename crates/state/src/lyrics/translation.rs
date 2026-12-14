@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Result, ensure};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use gpui::{AppContext as _, Context, Task};
+use gpui::{App, AppContext as _, Context, Task};
 use music::Lyrics as Sheet;
 use sha2::{Digest as _, Sha256};
 use tokio::task::AbortHandle;
@@ -20,20 +20,31 @@ const KEYCHAIN_URL: &str = "sonora://deepl";
 /// Shared between the panel and Now Playing so the same sheet is only sent once.
 pub(super) struct Translation {
     provider: LyricTranslator,
-    target: String,
+    target: &'static str,
     revision: u64,
     state: TranslationState,
 }
 
+/// A disconnected sheet waits for the network. Other failures wait for an explicit retry.
 enum TranslationState {
     Idle,
     Loading { _task: Task<()> },
     WaitingForNetwork,
     Ready(Vec<String>),
-    Failed,
+    Failed { toast: usize },
 }
 
 impl TranslationState {
+    /// Only DeepL needs to wait for an outstanding credential change.
+    fn can_start(&self, provider: LyricTranslator, key_busy: bool) -> bool {
+        matches!(self, Self::Idle)
+            && match provider {
+                LyricTranslator::Off => false,
+                LyricTranslator::DeepL => !key_busy,
+                LyricTranslator::Google => true,
+            }
+    }
+
     /// A successful lookup or a provider error must not trigger another request on reconnect.
     fn reconnected(&mut self) -> bool {
         if matches!(self, Self::WaitingForNetwork) {
@@ -60,9 +71,13 @@ impl Translation {
         }
     }
 
+    /// Returns true when the current sheet needs a new translation.
     pub(super) fn configure(&mut self, settings: &AppSettings) -> bool {
-        let target = settings.lyric_translation_target();
         let provider = settings.lyric_translator();
+        if provider == LyricTranslator::Off && self.provider == provider {
+            return false;
+        }
+        let target = settings.lyric_translation_target();
         let changed = self.target != target || self.provider != provider;
         self.target = target;
         self.provider = provider;
@@ -72,7 +87,11 @@ impl Translation {
 
 impl Lyrics {
     /// Drop any pending request and invalidate the annotations, leaving the source sheet alone.
-    pub(super) fn reset_translation(&mut self) {
+    pub(super) fn reset_translation(&mut self, cx: &mut App) {
+        // A repeated failure would otherwise reuse the old toast and its stale Retry action.
+        if let TranslationState::Failed { toast } = self.translation.state {
+            Toasts::close(toast, cx);
+        }
         self.translation.state = TranslationState::Idle;
         self.translation.revision = self.translation.revision.wrapping_add(1);
     }
@@ -98,9 +117,9 @@ impl Lyrics {
 
     /// Wait for the winning lyric source. Prefetching the next song never submits its lyrics.
     pub fn needs_translation(&self) -> bool {
-        self.translation.provider != LyricTranslator::Off
-            && matches!(self.translation.state, TranslationState::Idle)
-            && !self.deepl_key_busy()
+        self.translation
+            .state
+            .can_start(self.translation.provider, self.deepl_key_busy())
             && (self.settled || self.picked)
             && self.state == LyricsState::Ready
             && self.current().is_some()
@@ -120,23 +139,25 @@ impl Lyrics {
                 .as_ref()
                 .is_some_and(|id| self.online(id, cx));
         let provider = self.translation.provider;
-        let target = self.translation.target.clone();
+        let target = self.translation.target;
         let io = self.io.clone();
         let task = cx.spawn(async move |this, cx| {
             let result = lookup(sheet, provider, target, allowed, io, cx).await;
             this.update(cx, |this, cx| {
                 this.translation.state = match result {
                     Ok(Some(lines)) => {
-                        if lines.iter().any(|line| !line.is_empty()) {
+                        if !lines.is_empty() {
                             this.translation.revision = this.translation.revision.wrapping_add(1);
                         }
                         TranslationState::Ready(lines)
                     }
                     Ok(None) => TranslationState::WaitingForNetwork,
-                    Err(error) => {
-                        this.translation_failed(error, cx);
-                        TranslationState::Failed
+                    Err(error) if Network::lost(cx) && interrupted(&error) => {
+                        TranslationState::WaitingForNetwork
                     }
+                    Err(error) => TranslationState::Failed {
+                        toast: this.translation_failed(error, cx),
+                    },
                 };
                 cx.notify();
             })
@@ -146,7 +167,7 @@ impl Lyrics {
     }
 
     /// A retry only applies to the song and settings that raised this message.
-    fn translation_failed(&self, error: anyhow::Error, cx: &mut Context<Self>) {
+    fn translation_failed(&self, error: anyhow::Error, cx: &mut Context<Self>) -> usize {
         let message = match error.downcast_ref::<translate::DeepLError>() {
             Some(translate::DeepLError::Missing) => "toast-lyrics-deepl-missing",
             Some(translate::DeepLError::Rejected) => "toast-lyrics-deepl-rejected",
@@ -159,26 +180,31 @@ impl Lyrics {
             lyrics
                 .update(cx, |this, cx| {
                     if this.translation.revision == revision {
-                        this.reset_translation();
+                        this.reset_translation(cx);
                         cx.notify();
                     }
                 })
                 .ok();
         });
-        Toasts::post(toast, cx);
+        Toasts::post(toast, cx)
     }
 
     pub fn deepl_key_busy(&self) -> bool {
         self.saving_deepl_key.is_some()
     }
 
-    /// True when the keychain operation was accepted and the editor can clear its draft.
-    pub fn set_deepl_key(&mut self, key: Option<String>, cx: &mut Context<Self>) -> bool {
+    /// Only acknowledge the draft once the keychain has committed the change.
+    pub fn set_deepl_key(
+        &mut self,
+        key: Option<&str>,
+        on_success: impl FnOnce(&mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.deepl_key_busy() {
-            return false;
+            return;
         }
         let (save, success) = match key {
-            Some(key) if key.trim().is_empty() => return false,
+            Some(key) if key.trim().is_empty() => return,
             Some(key) => (
                 cx.write_credentials(KEYCHAIN_URL, "DeepL", key.trim().as_bytes()),
                 "toast-lyrics-key-saved",
@@ -189,22 +215,25 @@ impl Lyrics {
             ),
         };
         if self.translation.provider == LyricTranslator::DeepL {
-            self.reset_translation();
+            self.reset_translation(cx);
         }
         self.saving_deepl_key = Some(cx.spawn(async move |this, cx| {
-            let toast = match save.await {
-                Ok(()) => Toast::new(Outcome::Done, success),
-                Err(_) => Toast::new(Outcome::Failed, "toast-lyrics-key-failed"),
-            };
+            let saved = save.await;
             this.update(cx, |this, cx| {
                 this.saving_deepl_key = None;
+                let toast = match saved {
+                    Ok(()) => {
+                        on_success(cx);
+                        Toast::new(Outcome::Done, success)
+                    }
+                    Err(_) => Toast::new(Outcome::Failed, "toast-lyrics-key-failed"),
+                };
                 Toasts::post(toast, cx);
                 cx.notify();
             })
             .ok();
         }));
         cx.notify();
-        true
     }
 }
 
@@ -235,11 +264,7 @@ impl Lines {
     /// Cache the unique lines by exact content, provider and language. Edited lyrics
     /// invalidate the cache without storing original text, song IDs or API keys in the key.
     fn cache_key(&self, provider: LyricTranslator, target: &str) -> String {
-        let name = match provider {
-            LyricTranslator::Google => "google",
-            LyricTranslator::DeepL => "deepl",
-            LyricTranslator::Off => "off",
-        };
+        let name = provider.id();
         let mut hash = Sha256::new();
         for text in std::iter::once(target).chain(self.unique.iter().map(String::as_str)) {
             hash.update((text.len() as u64).to_le_bytes());
@@ -249,16 +274,21 @@ impl Lines {
         format!("lyrics-translation/v1/{name}/{digest}")
     }
 
+    /// Keep empty slots for unchanged lines only when another line has an annotation.
     fn align(self, answer: &[String]) -> Result<Vec<String>> {
         ensure!(answer.len() == self.unique.len(), "misaligned translation");
-        Ok(self
+        let aligned: Vec<_> = self
             .slots
             .into_iter()
             .map(|slot| match slot {
                 Some(index) if self.unique[index] != answer[index] => answer[index].clone(),
                 _ => String::new(),
             })
-            .collect())
+            .collect();
+        match aligned.iter().all(String::is_empty) {
+            true => Ok(Vec::new()),
+            false => Ok(aligned),
+        }
     }
 }
 
@@ -282,23 +312,30 @@ fn deepl_key(
         .find(|key| !key.trim().is_empty())
 }
 
+/// A connection lost during I/O can be retried. Provider and response errors cannot.
+fn interrupted(error: &anyhow::Error) -> bool {
+    error.is::<tokio::time::error::Elapsed>()
+        || error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+            error.is_connect() || error.is_timeout() || error.is_body() || error.is_request()
+        })
+}
+
 /// A cache hit never needs network access or a keychain prompt. Only a cache miss
 /// blocked by a lost connection returns None, so only that case waits for recovery.
 async fn lookup(
     sheet: Sheet,
     provider: LyricTranslator,
-    target: String,
+    target: &'static str,
     allowed: bool,
     io: Io,
     cx: &mut gpui::AsyncApp,
 ) -> Result<Option<Vec<String>>> {
     let cache = storage::Cache::standard();
     let reader = cache.clone();
-    let locale = target.clone();
     let (lines, key, cached) = cx
         .background_spawn(async move {
             let lines = Lines::new(&sheet);
-            let key = lines.cache_key(provider, &locale);
+            let key = lines.cache_key(provider, target);
             let cached = reader
                 .read(&key, |s| serde_json::from_str::<Vec<String>>(s).ok())
                 .inspect_err(|error| log::warn!("lyrics: cannot read translation: {error:#}"))
@@ -320,16 +357,23 @@ async fn lookup(
         return Ok(None);
     }
     let credential = match provider {
-        LyricTranslator::DeepL => deepl_key(
-            cx.update(|cx| cx.read_credentials(KEYCHAIN_URL)).await,
-            ["DEEPL_AUTH_KEY", "DEEPL_API_KEY"]
-                .into_iter()
-                .filter_map(|name| std::env::var(name).ok()),
-        ),
+        LyricTranslator::DeepL => {
+            let read = cx.update(|cx| cx.read_credentials(KEYCHAIN_URL)).await;
+            // The system prompt can stay open while the network goes away.
+            if cx.update(|cx| Network::lost(cx)) {
+                return Ok(None);
+            }
+            deepl_key(
+                read,
+                ["DEEPL_AUTH_KEY", "DEEPL_API_KEY"]
+                    .into_iter()
+                    .filter_map(|name| std::env::var(name).ok()),
+            )
+        }
         _ => None,
     };
     let request = io.spawn(async move {
-        let answer = translate::translate(provider, &target, &lines.unique, credential).await?;
+        let answer = translate::translate(provider, target, &lines.unique, credential).await?;
         let aligned = lines.align(&answer)?;
         Ok((answer, aligned))
     });
@@ -356,6 +400,28 @@ mod tests {
     use music::LyricsLine;
 
     #[test]
+    fn switching_to_google_during_a_key_write_does_not_delay_the_sheet() {
+        let sheet = TranslationState::Idle;
+        assert!(!sheet.can_start(LyricTranslator::DeepL, true));
+        assert!(sheet.can_start(LyricTranslator::Google, true));
+        assert!(!sheet.can_start(LyricTranslator::Off, true));
+        assert!(sheet.can_start(LyricTranslator::DeepL, false));
+        assert!(!TranslationState::Ready(vec![]).can_start(LyricTranslator::Google, false));
+    }
+
+    #[tokio::test]
+    async fn a_timeout_can_wait_for_reconnection_but_a_provider_rejection_cannot() {
+        let timeout = tokio::time::timeout(std::time::Duration::ZERO, std::future::pending::<()>())
+            .await
+            .unwrap_err();
+        assert!(interrupted(
+            &anyhow::Error::new(timeout).context("translation timed out")
+        ));
+        assert!(!interrupted(&translate::DeepLError::Quota.into()));
+        assert!(!interrupted(&translate::DeepLError::Rejected.into()));
+    }
+
+    #[test]
     fn reconnect_retries_only_the_deferred_sheet_once() {
         let mut deferred = TranslationState::WaitingForNetwork;
         assert!(deferred.reconnected());
@@ -365,7 +431,7 @@ mod tests {
         let mut cached = TranslationState::Ready(vec!["Chove".into()]);
         assert!(!cached.reconnected());
         assert!(matches!(cached, TranslationState::Ready(lines) if lines == ["Chove"]));
-        assert!(!TranslationState::Failed.reconnected());
+        assert!(!TranslationState::Failed { toast: 1 }.reconnected());
     }
 
     #[test]
@@ -400,6 +466,13 @@ mod tests {
         for sheet in [plain, synced] {
             let lines = Lines::new(&sheet);
             assert_eq!(lines.unique, ["Rain falls", "Sun"]);
+            assert!(Lines::new(&sheet).align(&lines.unique).unwrap().is_empty());
+            assert!(
+                Lines::new(&sheet)
+                    .align(&[String::new(), "Sun".into()])
+                    .unwrap()
+                    .is_empty()
+            );
             assert_eq!(
                 lines.align(&["Chove".into(), "Sun".into()]).unwrap(),
                 ["Chove", "", "", "", "Chove"]

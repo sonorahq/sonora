@@ -78,12 +78,11 @@ impl SettingsView {
 
     pub(super) fn lyric_translator_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.settings.read(cx).lyric_translator();
-        let (_, label) = translator_choice(chosen);
+        let label = translator_label(chosen);
         let picker = Picker::new("lyric-translator", &self.popovers, label)
             .width(Picker::REGULAR)
             .items(LYRIC_TRANSLATORS.map(|translator| {
-                let (id, label) = translator_choice(translator);
-                MenuItem::new(id, label)
+                MenuItem::new(translator.id(), translator_label(translator))
                     .selected(chosen == translator)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings.update(cx, |settings, cx| {
@@ -101,17 +100,10 @@ impl SettingsView {
     }
 
     pub(super) fn lyric_translation_target_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chosen = self
-            .settings
-            .read(cx)
-            .lyric_translation_target_override()
-            .map(str::to_owned);
-        let current = match chosen.as_deref() {
+        let chosen = self.settings.read(cx).lyric_translation_target_override();
+        let current = match chosen {
             None => t!("settings-lyrics-translation-app-language"),
-            Some(id) => match Language::from_id(id) {
-                Some(language) => SharedString::from(language.label()),
-                None => SharedString::from(id.to_owned()),
-            },
+            Some(language) => SharedString::from(language.label()),
         };
         let language_options = std::iter::once(None).chain(Language::ALL.into_iter().map(Some));
         let picker = Picker::new("lyric-translation-target", &self.popovers, current)
@@ -122,7 +114,7 @@ impl SettingsView {
                     Some(language) => (language.id(), SharedString::from(language.label())),
                 };
                 MenuItem::new(id, label)
-                    .selected(chosen.as_deref() == language.map(Language::id))
+                    .selected(chosen == language)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings.update(cx, |settings, cx| {
                             settings.set_lyric_translation_target(language, cx);
@@ -155,7 +147,11 @@ impl SettingsView {
             .label(t!("settings-deepl-key-remove"))
             .name(t!("settings-deepl-key-remove-name"))
             .disabled(busy)
-            .on_click(cx.listener(|this, _, _, cx| this.update_deepl_key(None, cx)));
+            .on_click(cx.listener(|_, _, _, cx| {
+                Sonora::global(cx).lyrics.clone().update(cx, |lyrics, cx| {
+                    lyrics.set_deepl_key(None, |_| {}, cx);
+                });
+            }));
         let buttons = div()
             .flex()
             .items_center()
@@ -182,21 +178,21 @@ impl SettingsView {
     }
 
     fn save_deepl_key(&self, cx: &mut Context<Self>) {
-        let key = self.deepl_key.read(cx).text().trim().to_owned();
-        if !key.is_empty() {
-            self.update_deepl_key(Some(key), cx);
-        }
-    }
-
-    fn update_deepl_key(&self, key: Option<String>, cx: &mut Context<Self>) {
-        let accepted = Sonora::global(cx)
-            .lyrics
-            .clone()
-            .update(cx, |lyrics, cx| lyrics.set_deepl_key(key, cx));
-        if accepted {
-            self.deepl_key
-                .update(cx, |input, cx| input.set_text("", cx));
-        }
+        let draft = SharedString::from(self.deepl_key.read(cx).text().to_owned());
+        let submitted = draft.clone();
+        let input = self.deepl_key.downgrade();
+        let clear_submitted = move |cx: &mut App| {
+            input
+                .update(cx, |input, cx| {
+                    if input.text() == submitted.as_ref() {
+                        input.set_text("", cx);
+                    }
+                })
+                .ok();
+        };
+        Sonora::global(cx).lyrics.clone().update(cx, |lyrics, cx| {
+            lyrics.set_deepl_key(Some(&draft), clear_submitted, cx);
+        });
     }
 
     pub(super) fn lyrics_sources_groups(&self) -> Vec<Group> {
@@ -582,11 +578,11 @@ impl SettingsView {
     }
 }
 
-fn translator_choice(translator: LyricTranslator) -> (&'static str, SharedString) {
+fn translator_label(translator: LyricTranslator) -> SharedString {
     match translator {
-        LyricTranslator::Off => ("off", t!("settings-lyrics-translator-off")),
-        LyricTranslator::Google => ("google", t!("settings-lyrics-translator-google")),
-        LyricTranslator::DeepL => ("deepl", t!("settings-lyrics-translator-deepl")),
+        LyricTranslator::Off => t!("settings-lyrics-translator-off"),
+        LyricTranslator::Google => t!("settings-lyrics-translator-google"),
+        LyricTranslator::DeepL => t!("settings-lyrics-translator-deepl"),
     }
 }
 

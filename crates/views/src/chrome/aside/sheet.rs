@@ -37,9 +37,9 @@ use super::verse::{
     fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_gap_before,
     instrumental_row, karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise,
     line_has_passed, lyric_row_count, lyrics_annotation, lyrics_frame_scale, lyrics_parts,
-    lyrics_wrap_rows, own_sung_end, pace_limit, plain_lyrics, primary_karaoke_visible,
-    progress_between, ramp, reads_right_to_left, secondary_lyrics_lane, selected_romanization,
-    stepped, stepped_size, sung_line, verse_gap, verse_sizes, wordless,
+    lyrics_translation, lyrics_wrap_rows, own_sung_end, pace_limit, plain_lyrics,
+    primary_karaoke_visible, progress_between, ramp, reads_right_to_left, secondary_lyrics_lane,
+    selected_romanization, stepped, stepped_size, sung_line, verse_gap, verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
@@ -868,7 +868,8 @@ impl LyricsSheet {
                 self.lyrics.read(cx).current().map(|hit| &hit.lyrics),
                 Some(music::Lyrics::Plain { .. })
             );
-        match plain && self.settings.read(cx).scroll_plain_lyrics() {
+        let scroll_plain = plain && self.settings.read(cx).scroll_plain_lyrics();
+        match scroll_plain {
             true => self.scroll_plain(position, singing, window, cx),
             false if lines.is_none() => {
                 self.anchor_verse();
@@ -876,6 +877,7 @@ impl LyricsSheet {
             }
             false => {}
         }
+        let manual = !self.pinned || (plain && !scroll_plain);
 
         let verse_pad = verse * VERSE_SIDE_PADDING;
         let sheet_padding = theme.metrics.pad * 0.75;
@@ -1235,6 +1237,7 @@ impl LyricsSheet {
                             text,
                             romanized,
                             self.lyrics.read(cx).translations(),
+                            manual,
                             wrap_width,
                             &sung,
                             window,
@@ -1316,7 +1319,7 @@ impl LyricsSheet {
             over,
             under,
             kept,
-            hold: !self.pinned || kept.is_some(),
+            hold: manual || kept.is_some(),
             rewrapped,
             bottom_inset: self.panel.bottom(cx),
             bar_clearance: self.panel.bar_clearance,
@@ -1742,9 +1745,7 @@ impl LyricsSheet {
                 this.child(lyrics_annotation(text, lane_size, &theme))
             })
             .when_some(translated, |this, text| {
-                this.child(
-                    lyrics_annotation(text, lane_size, &theme).font_weight(FontWeight::NORMAL),
-                )
+                this.child(lyrics_translation(text, wrap_width, &sung, window))
             })
             .children(lanes)
             .when(touch.depth > 0., |this| {
