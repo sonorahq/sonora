@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 
-use music::connect::{Collection, Start};
+use music::connect::Collection;
 use music::{Encoding, Offer, PlaybackConfig, PlaybackEvents, PlaybackFactory, Player, Quality};
 
 use super::connect;
@@ -91,12 +91,14 @@ struct Bridge {
     runtime: Option<tokio::runtime::Handle>,
 }
 
-impl Bridge {
-    /// Runs a Connect request on the I/O runtime the session's connections live on.
-    fn spawn(
+impl soloist::Bridge for Bridge {
+    fn write(
         &self,
-        request: impl Future<Output = anyhow::Result<()>> + Send + 'static,
+        device: String,
+        write: soloist::Write,
     ) -> BoxFuture<'static, anyhow::Result<()>> {
+        let session = self.session.clone();
+        let request = async move { connect::write_soloist(&session, &device, write).await };
         match &self.runtime {
             Some(runtime) => {
                 let task = runtime.spawn(request);
@@ -104,30 +106,6 @@ impl Bridge {
             }
             None => Box::pin(request),
         }
-    }
-}
-
-impl soloist::Bridge for Bridge {
-    fn start(&self, device: String, start: Start) -> BoxFuture<'static, anyhow::Result<()>> {
-        let session = self.session.clone();
-        self.spawn(async move { connect::start_on(&session, &device, &start).await })
-    }
-
-    fn requeue(
-        &self,
-        device: String,
-        previous: Vec<soloist::Queued>,
-        next: Vec<soloist::Queued>,
-    ) -> BoxFuture<'static, anyhow::Result<()>> {
-        let session = self.session.clone();
-        let wire = |entries: Vec<soloist::Queued>| -> Vec<_> {
-            entries
-                .into_iter()
-                .map(|entry| (entry.uri, entry.uid, entry.by_hand))
-                .collect()
-        };
-        let (previous, next) = (wire(previous), wire(next));
-        self.spawn(async move { connect::requeue_on(&session, &device, &previous, &next).await })
     }
 
     fn collection(&self, uri: &str) -> Option<Collection> {

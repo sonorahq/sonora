@@ -82,12 +82,47 @@ pub(super) fn host() -> Arc<cpal::Host> {
             }
         }
     }
-    let host = Arc::new(cpal::default_host());
+    let host = Arc::new(named_server().unwrap_or_else(|| {
+        cpal::host_from_id(cpal::HostId::Alsa).expect("cpal always has an ALSA host on Linux")
+    }));
     *shared = is_server(&host).then(|| ServerHost {
         host: host.clone(),
         listing_error: None,
     });
     host
+}
+
+/// A PulseAudio host whose streams carry Sonora's name, icon and a stream name, or `None` when no
+/// server answers. Without them `pipewire-pulse` lists the stream as `cpal-pulseaudio-<pid>` with
+/// no `media.name`, which Discord's screen share was seen to leave out.
+fn named_server() -> Option<cpal::Host> {
+    use cpal::platform::PulseAudioHost;
+
+    if !PulseAudioHost::is_available() {
+        return None;
+    }
+    let application = cpal::ApplicationInfo {
+        name: "Sonora".to_owned(),
+        icon_name: Some(icon_name().to_owned()),
+    };
+    let mut host = PulseAudioHost::with_application(application)
+        .inspect_err(|error| log::debug!("output: cannot reach the sound server: {error}"))
+        .ok()?;
+    let stream = cpal::StreamMetadata {
+        name: Some("Playback".to_owned()),
+        // A role would key the server's remembered volume by role, shared with every other player.
+        role: None,
+    };
+    host.set_stream_metadata(stream).ok()?;
+    Some(host.into())
+}
+
+/// The icon the desktop file names, which Flatpak renames to the app id.
+fn icon_name() -> &'static str {
+    match std::path::Path::new("/.flatpak-info").exists() {
+        true => "io.github.nolight132.sonora",
+        false => "sonora",
+    }
 }
 
 /// Whether `host` is a sound server, which mixes every app's streams and routes them to its

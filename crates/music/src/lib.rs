@@ -969,10 +969,8 @@ pub trait Player: Send + Sync {
     /// to the account's other devices plays the track there so they see what comes next.
     fn within(&self, _collection: Option<&connect::Collection>) {}
 
-    /// Names the provider's songs the queue plays after the current track, in its own order, for
-    /// an engine whose service shows them to the account's other apps. It comes ahead of every
-    /// load and again whenever the queue changes, often with the same songs.
-    fn lineup(&self, _upcoming: Vec<connect::QueuedTrack>) {}
+    /// Shares the current queue ahead of a load and on later edits.
+    fn lineup(&self, _queue: connect::QueueWindow) {}
 
     /// Tells the engine how the queue repeats, for an engine whose service shows that to the
     /// account's other apps. The queue still decides what plays.

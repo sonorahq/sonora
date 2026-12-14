@@ -6,7 +6,8 @@ use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use music::connect::{
     Collection, Command, Connect, Device, Elsewhere, Event, Invite, Jam, Mode, Naming, QueuedTrack,
-    Request, Roster, Snapshot, Start,
+    RECENT_QUEUE_LIMIT as PREVIOUS, Request, Roster, Snapshot, Start,
+    UPCOMING_QUEUE_LIMIT as UPCOMING,
 };
 use music::features::Radio;
 use music::{Contributor, Features, ItemId, MusicApi, Track, TrackId};
@@ -18,10 +19,6 @@ use crate::{
     QueuePosition, QueueSections, Session, SessionEvent, Shelf, Toasts, Whence,
 };
 
-/// How many upcoming tracks Connect reports, few enough not to overload Spotify's web player.
-pub(crate) const UPCOMING: usize = 80;
-/// How many played tracks Connect reports. The local queue keeps a longer history of its own.
-const PREVIOUS: usize = 10;
 /// How far the clock may stray from the last report before a position report is passed on,
 /// the slack `Snapshot::change` allows.
 const REPORT_SLACK: Duration = Duration::from_secs(2);
@@ -1817,11 +1814,9 @@ impl Devices {
         let queue = self.queue.read(cx);
         let track = queue.current()?;
         let context = queue.context_origin().and_then(collection_of);
-        let mut previous: Vec<_> = queue.connect_previous().rev().take(PREVIOUS).collect();
-        previous.reverse();
         Some(Snapshot {
             track: queue.connect_current(),
-            previous,
+            previous: recent_queue(queue),
             upcoming: queue.connect_upcoming().take(UPCOMING).collect(),
             index: context.is_some().then(|| queue.place()).flatten(),
             context,
@@ -1889,6 +1884,13 @@ pub(crate) fn lined_up(queue: &Queue) -> usize {
         .take_while(|track| track.id.as_ref().is_some_and(|id| id.provider().is_some()))
         .count()
         .min(UPCOMING)
+}
+
+/// Returns the tail of the provider's play history in chronological order.
+pub(crate) fn recent_queue(queue: &Queue) -> Vec<QueuedTrack> {
+    let mut previous: Vec<_> = queue.connect_previous().rev().take(PREVIOUS).collect();
+    previous.reverse();
+    previous
 }
 
 /// The collection a track was queued from, as the device network names it. `None` for one it has

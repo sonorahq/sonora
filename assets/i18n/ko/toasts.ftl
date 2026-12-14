@@ -33,6 +33,7 @@ toast-playlist-import-empty = { $name }의 곡 중 라이브러리에 있는 곡
 toast-playlist-folder-unscanned = { $name }은(는) 등록된 음악 폴더가 아닙니다.
 toast-playlist-exported = 플레이리스트를 내보냈습니다.
 toast-file-dialog-failed = 파일 대화 상자를 열 수 없습니다.
+toast-background-image-failed = 해당 이미지를 배경으로 표시하지 못했습니다.
 toast-queued-track = 재생 목록에 { $name } 추가됨
 toast-next-track = 바로 다음에 { $name } 재생
 toast-last-track = 맨 마지막에 { $name } 재생
