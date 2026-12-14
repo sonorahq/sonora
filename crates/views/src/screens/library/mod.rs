@@ -14,8 +14,8 @@ use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, MouseButton, Pixels, Point, Render,
-    ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, FontWeight, MouseButton, Pixels,
+    Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
 };
 use i18n::t;
 use music::features::SongArrival;
@@ -262,6 +262,7 @@ pub struct LibraryView {
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
     sliders: [Sliders; 4],
+    create_focus: FocusHandle,
     me: WeakEntity<Self>,
 }
 
@@ -459,6 +460,7 @@ impl LibraryView {
             toolbar,
             popovers: Popovers::default(),
             sliders: Section::ALL.map(|_| Sliders::default()),
+            create_focus: cx.focus_handle(),
             me: me.downgrade(),
         };
         view.restore(cx);
@@ -684,6 +686,44 @@ impl LibraryView {
         self.section = section;
         self.freshen(cx);
         cx.notify();
+    }
+
+    fn playlists_header(&self, cx: &App) -> AnyElement {
+        let theme = *cx.theme();
+        let library = self.library.read(cx);
+        let ready = library.state(self.lead(cx)).ready().is_some();
+        let count = library.state(Shelf::Streaming).playlists().len()
+            + library.state(Shelf::Local).playlists().len();
+        let view = self.me.clone();
+        let focus = self.create_focus.clone();
+
+        PageHero::new("playlists-hero", t!("nav-playlists"))
+            .fallback(LibraryTab::Playlists.icon())
+            .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
+            .eyebrow(t!("nav-library"))
+            .meta(HeroMetaStrip::new().text(t!("count-playlists", count = count)))
+            .actions(
+                div().flex().flex_wrap().items_center().gap_2().child(
+                    Button::new("playlists-create")
+                        .outline()
+                        .icon("icons/plus.svg")
+                        .label(t!("menu-new-playlist"))
+                        .disabled(!ready)
+                        .when(ready, |button| {
+                            button
+                                .track_focus(&focus)
+                                .tab_index(0)
+                                .focus_visible(|style| style.border_color(theme.primary))
+                        })
+                        .on_click(move |_, window, cx| {
+                            window.focus(&focus, cx);
+                            view.update(cx, |this, cx| this.create_playlist(window, cx))
+                                .ok();
+                        }),
+                ),
+            )
+            .into_any_element()
     }
 
     fn header(&self, cx: &Context<Self>) -> AnyElement {
@@ -943,9 +983,13 @@ impl LibraryView {
             .ceil()
             .max(1.) as usize;
         let circle = self.section == Section::Artists;
+        let has_header = self.section == Section::Playlists;
 
         Page::new("library-cards", &self.card_scrollbar)
             .py(inset)
+            .when(has_header, |page| {
+                page.child(Stage::new(self.playlists_header(cx), &self.card_scrollbar).accent())
+            })
             .child(
                 div()
                     .flex()
@@ -976,8 +1020,16 @@ impl LibraryView {
         let gap = deck_gap(window);
         let tile = Card::tile_height(card, window, cx);
         let heading = head_height(window, cx);
-        let depth =
-            (scrolled(&scroll) - deck_lead(&self.card_rows, inset, window)).max(Pixels::ZERO);
+        let has_header = self.section == Section::Playlists;
+        let (prev_lead, prev_anchor) = deck_offsets(
+            has_header,
+            scroll.bounds_for_item(0).map(|b| b.origin.y),
+            scroll.bounds_for_item(1).map(|b| b.origin.y),
+            &self.card_rows,
+            inset,
+            head_lead(window),
+        );
+        let depth = (scrolled(&scroll) - prev_anchor).max(Pixels::ZERO);
 
         // Any change in a row's height counts, since a slow resize grows every row above the
         // top by less than a pixel per frame and the deck would drift by their sum.
@@ -1013,7 +1065,13 @@ impl LibraryView {
         }
         self.card_tile = tile;
         self.card_heading = heading;
-        let lead = deck_lead(&self.card_rows, inset, window);
+        let (lead, anchor_offset) = match has_header {
+            true => (prev_lead, prev_anchor),
+            false => {
+                let lead = deck_lead(&self.card_rows, inset, window);
+                (lead, lead)
+            }
+        };
 
         let heights = deck_heights(&self.card_rows, tile, heading);
         if let Some((index, share)) =
@@ -1024,7 +1082,7 @@ impl LibraryView {
                 .copied()
                 .unwrap_or(Pixels::ZERO);
             let into = heights.get(index).copied().unwrap_or(Pixels::ZERO) * share;
-            scroll.set_offset(point(Pixels::ZERO, -(top + into + lead)));
+            scroll.set_offset(point(Pixels::ZERO, -(top + into + anchor_offset)));
         }
 
         let rows = self.card_rows.clone();
@@ -1036,6 +1094,9 @@ impl LibraryView {
         Page::new("library-cards", &self.card_scrollbar)
             .pt(lead)
             .pb(inset)
+            .when(has_header, |page| {
+                page.child(Stage::new(self.playlists_header(cx), &self.card_scrollbar).accent())
+            })
             .child(
                 Deck::new("library-deck")
                     .rows(heights)
@@ -1304,14 +1365,19 @@ impl Render for LibraryView {
                 local::unconfigured("configure-local-folder", cx).into_any_element()
             }
             (section, Mode::List) => {
-                // Only the songs have a header, and a table that opens an unframed page meets
-                // its top edge
-                let header = section.listing();
+                // Only songs and playlists have a hero header; other tables meet an unframed top edge.
+                let header = match section {
+                    Section::Songs => Some(self.header(cx)),
+                    Section::Playlists => Some(self.playlists_header(cx)),
+                    Section::Albums | Section::Artists => None,
+                };
                 let page = Page::new("library-page", &self.scrollbar)
-                    .when(header || Page::framed(window, cx), |page| page.pt(inset))
+                    .when(header.is_some() || Page::framed(window, cx), |page| {
+                        page.pt(inset)
+                    })
                     .pb(inset)
-                    .when(header, |page| {
-                        page.child(Stage::new(self.header(cx), &self.scrollbar).accent())
+                    .when_some(header, |page, header| {
+                        page.child(Stage::new(header, &self.scrollbar).accent())
                     });
                 match section {
                     Section::Songs => page.table(&self.songs),
@@ -1323,6 +1389,15 @@ impl Render for LibraryView {
                 .into_any_element()
             }
             (_, Mode::Grid) if note.is_none() && self.waiting(cx) => self.pending_cards(window, cx),
+            (Section::Playlists, Mode::Grid) => match note {
+                Some(note) => Page::new("library-cards", &self.card_scrollbar)
+                    .pt(inset)
+                    .pb(inset)
+                    .child(Stage::new(self.playlists_header(cx), &self.card_scrollbar).accent())
+                    .child(note)
+                    .into_any_element(),
+                None => self.cards(window, cx),
+            },
             (_, Mode::Grid) => match note {
                 Some(note) => crate::chrome::Chrome::sides(Pixels::ZERO, window, cx)
                     .pad(note.size_full())
@@ -1543,14 +1618,43 @@ fn head_lead(window: &Window) -> Pixels {
     snapped(window.rem_size() * 0.5, window)
 }
 
+fn deck_lead_for(rows: &[DeckRow], inset: Pixels, head_lead: Pixels) -> Pixels {
+    match rows.first() {
+        Some(DeckRow::Heading(_)) => (inset - head_lead).max(Pixels::ZERO),
+        _ => inset,
+    }
+}
+
 /// The room above the first row of a deck. A letter heading brings room of its own above its
 /// title, so a deck that opens on one starts that much higher and the title lines up with the
 /// cards' side inset. Pass the rows the deck draws this frame, or it stays shifted until the
 /// next redraw.
 fn deck_lead(rows: &[DeckRow], inset: Pixels, window: &Window) -> Pixels {
-    match rows.first() {
-        Some(DeckRow::Heading(_)) => (inset - head_lead(window)).max(Pixels::ZERO),
-        _ => inset,
+    deck_lead_for(rows, inset, head_lead(window))
+}
+
+/// Computes `(page_lead, deck_anchor_offset)` for grid cards, accounting for the playlists hero
+/// header above the deck when present.
+fn deck_offsets(
+    has_header: bool,
+    first_top: Option<Pixels>,
+    deck_top: Option<Pixels>,
+    rows: &[DeckRow],
+    inset: Pixels,
+    head_lead: Pixels,
+) -> (Pixels, Pixels) {
+    match has_header {
+        true => {
+            let anchor_offset = match (first_top, deck_top) {
+                (Some(first), Some(deck)) => (deck - first + inset).max(inset),
+                _ => inset,
+            };
+            (inset, anchor_offset)
+        }
+        false => {
+            let lead = deck_lead_for(rows, inset, head_lead);
+            (lead, lead)
+        }
     }
 }
 
@@ -1618,5 +1722,31 @@ mod tests {
 
         assert_eq!(anchor, DeckKey::Heading(0));
         assert_eq!(deck_row(&rows, anchor), Some(0));
+    }
+
+    #[test]
+    fn deck_offsets_account_for_playlists_header_and_fallback() {
+        let rows = vec![DeckRow::Heading(0), DeckRow::Cards(vec![(0, 10)])];
+        let inset = px(16.);
+        let lead_room = px(8.);
+
+        // Without header, first heading reduces top inset so the heading lines up with cards.
+        assert_eq!(
+            deck_offsets(false, None, None, &rows, inset, lead_room),
+            (px(8.), px(8.))
+        );
+
+        // With header and measured bounds (header 152px tall above deck), anchor offset includes
+        // the header height plus page inset while page lead stays at inset.
+        assert_eq!(
+            deck_offsets(true, Some(px(16.)), Some(px(168.)), &rows, inset, lead_room),
+            (px(16.), px(168.))
+        );
+
+        // First frame / missing bounds still falls back safely to inset.
+        assert_eq!(
+            deck_offsets(true, Some(px(16.)), None, &rows, inset, lead_room),
+            (px(16.), px(16.))
+        );
     }
 }

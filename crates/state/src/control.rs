@@ -470,8 +470,15 @@ impl Control {
                 }
                 change => {
                     self.library.update(cx, |library, cx| match change {
-                        (PlaylistCommand::Create { name, tracks, .. }, _) => library
-                            .create_playlist(name, Addition::Tracks(typed(tracks)), shelf, cx),
+                        (PlaylistCommand::Create { name, tracks, .. }, _) => {
+                            library.create_playlist(
+                                name,
+                                Addition::Tracks(typed(tracks)),
+                                None,
+                                shelf,
+                                cx,
+                            );
+                        }
                         (PlaylistCommand::Rename { name, .. }, Some(id)) => {
                             library.rename_playlist(id, name, cx)
                         }

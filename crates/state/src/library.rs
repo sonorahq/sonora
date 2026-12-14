@@ -509,12 +509,75 @@ struct PendingOrder {
     wanted: Vec<TrackId>,
 }
 
+/// A picked cover image whose bounded bytes have already been read and validated, alongside
+/// an optional unique temporary file used to render the preview from the same bytes.
+#[derive(Clone, Debug)]
+pub struct PickedCover {
+    pub path: PathBuf,
+    pub bytes: Arc<[u8]>,
+    preview: Option<Arc<tempfile::NamedTempFile>>,
+}
+
+impl PickedCover {
+    /// Creates a picked cover from already-read bytes and an optional owned preview temp file.
+    pub fn new(
+        path: PathBuf,
+        bytes: Arc<[u8]>,
+        preview: Option<Arc<tempfile::NamedTempFile>>,
+    ) -> Self {
+        Self {
+            path,
+            bytes,
+            preview,
+        }
+    }
+
+    /// The `file://` URL used to preview the picked cover, preferring the owned temp snapshot.
+    pub fn preview_url(&self) -> String {
+        let path = self
+            .preview
+            .as_deref()
+            .map(tempfile::NamedTempFile::path)
+            .unwrap_or(self.path.as_path());
+        format!("file://{}", path.display())
+    }
+}
+
+impl PartialEq for PickedCover {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.bytes == other.bytes
+    }
+}
+
+impl Eq for PickedCover {}
+
+/// Reads and validates a cover file's bounded bytes, then writes a unique temporary snapshot
+/// so the preview renders from the exact bytes that Save will submit.
+pub fn prepare_picked_cover(path: PathBuf) -> Result<PickedCover, music::cover::Unusable> {
+    use std::io::Write as _;
+
+    let bytes = music::cover::read_file(&path)?;
+    let preview = tempfile::Builder::new()
+        .prefix("sonora-cover-")
+        .tempfile()
+        .and_then(|mut file| {
+            file.write_all(&bytes)?;
+            file.flush()?;
+            Ok(Arc::new(file))
+        })
+        .map_err(|error| {
+            log::warn!("library: cannot stage cover preview: {error}");
+        })
+        .ok();
+    Ok(PickedCover::new(path, bytes.into(), preview))
+}
+
 /// What the edit dialog does to a playlist's cover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoverEdit {
     Keep,
-    /// Makes the picture at this path the cover.
-    Replace(PathBuf),
+    /// Makes the already-read picture the cover.
+    Replace(PickedCover),
     /// Puts the provider's own cover back.
     Remove,
 }
@@ -2985,18 +3048,23 @@ impl Library {
         }
     }
 
-    /// Creates a playlist called `name` and fills it with `addition`, which may be empty.
+    /// Creates a playlist called `name`, fills it with `addition`, which may be empty, and gives
+    /// it the picture at `cover` when the shelf's provider takes covers.
     pub fn create_playlist(
         &mut self,
         name: String,
         addition: Addition,
+        cover: Option<PickedCover>,
         shelf: Shelf,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        let covers = cover
+            .as_ref()
+            .and_then(|_| self.feature::<dyn PlaylistCovers>(shelf, cx));
         self.mutate_playlist(
             PlaylistMutation {
                 action: "create playlist",
-                done: Some("toast-playlist-created"),
+                done: None,
                 name: None,
                 target: None,
                 invalidated: Vec::new(),
@@ -3005,13 +3073,45 @@ impl Library {
             move |client| async move {
                 let tracks = addition.resolve(&client).await?;
                 let id = client.create_playlist(&name).await?;
-                client.add_tracks_to_playlist(&id, &texts(&tracks)).await?;
-                let (playlist, contents) = match client.playlist(&id).await {
+                let mut tracks_failed = false;
+                if !tracks.is_empty()
+                    && let Err(error) = client.add_tracks_to_playlist(&id, &texts(&tracks)).await
+                {
+                    log::warn!("library: cannot add songs to the new playlist: {error:#}");
+                    tracks_failed = true;
+                }
+                let (applied_cover, cover_failed) = match (covers, cover) {
+                    (Some(covers), Some(cover)) => {
+                        match covers
+                            .edit_playlist_appearance(&id, None, Some(&cover.bytes))
+                            .await
+                        {
+                            Ok(reported) => (
+                                Some(reported.unwrap_or_else(|| {
+                                    stage_fallback_cover_sync(&id, &cover.bytes).unwrap_or_else(
+                                        || format!("file://{}", cover.path.display()),
+                                    )
+                                })),
+                                false,
+                            ),
+                            Err(error) => {
+                                log::warn!(
+                                    "library: cannot set the new playlist's cover: {error:#}"
+                                );
+                                (None, true)
+                            }
+                        }
+                    }
+                    _ => (None, false),
+                };
+                let mut summary_fallback = false;
+                let (mut playlist, contents) = match client.playlist(&id).await {
                     Ok(detail) => {
                         let contents = if tracks.is_empty() {
                             Some(HashSet::new())
                         } else if detail.continuation.is_none()
                             && detail.tracks.len() >= tracks.len()
+                            && !tracks_failed
                         {
                             Some(
                                 detail
@@ -3022,7 +3122,7 @@ impl Library {
                             )
                         } else {
                             client.playlist_tracks(&id).await.ok().and_then(|listed| {
-                                (listed.len() >= tracks.len()).then(|| {
+                                (!tracks_failed && listed.len() >= tracks.len()).then(|| {
                                     listed.into_iter().filter_map(|track| track.id).collect()
                                 })
                             })
@@ -3031,20 +3131,27 @@ impl Library {
                     }
                     Err(error) => {
                         log::warn!("library: a new playlist is not readable yet: {error:#}");
+                        summary_fallback = tracks_failed;
                         let playlist = Playlist {
                             id: shelf.id(id),
                             name,
                             owned: true,
-                            track_count: tracks.len() as u32,
+                            track_count: if tracks_failed {
+                                0
+                            } else {
+                                tracks.len() as u32
+                            },
                             ..Default::default()
                         };
-                        let contents = tracks.is_empty().then(HashSet::new);
+                        let contents = (tracks.is_empty() && !tracks_failed).then(HashSet::new);
                         (playlist, contents)
                     }
                 };
-                Ok((playlist, contents))
+                apply_created_cover(&mut playlist, applied_cover);
+                let issue = created_playlist_issue(tracks_failed, cover_failed);
+                Ok((playlist, contents, issue, summary_fallback))
             },
-            move |this, (playlist, contents), cx| {
+            move |this, (playlist, contents, issue, summary_fallback), cx| {
                 let unread = contents.is_none();
                 if let Some(tracks) = contents {
                     this.contents.insert(
@@ -3055,13 +3162,25 @@ impl Library {
                         },
                     );
                 }
+                let id = playlist.id.clone();
+                let needs_refresh = unread || this.playlists_mut(&id).is_none();
                 this.insert_playlist(playlist, cx);
-                if unread {
+                if summary_fallback {
+                    match shelf {
+                        Shelf::Streaming => this.relist(HashMap::from([(id, None)]), cx),
+                        Shelf::Local => this.refresh(Shelf::Local, cx),
+                    }
+                }
+                if needs_refresh {
                     this.read_playlists(shelf, cx);
+                }
+                match issue {
+                    Some(key) => Toasts::show(Outcome::Failed, key, cx),
+                    None => Toasts::show(Outcome::Done, "toast-playlist-created", cx),
                 }
             },
             cx,
-        );
+        )
     }
 
     /// Opens a playlist in the rules editor: the provider's smart view lands in
@@ -3400,7 +3519,7 @@ impl Library {
                 }
                 return;
             }
-            CoverEdit::Replace(path) => Some(path),
+            CoverEdit::Replace(picked) => Some(picked),
             CoverEdit::Remove => None,
         };
         let before = self
@@ -3426,21 +3545,19 @@ impl Library {
                 invalidated: vec![id.clone()],
             },
             move |_| async move {
-                let image = match &picture {
-                    Some(path) => Some(tokio::fs::read(path).await.map_err(|error| {
-                        anyhow::Error::new(music::cover::Unusable::Unopenable)
-                            .context(format!("cannot read {}: {error}", path.display()))
-                    })?),
-                    None => None,
-                };
+                let image = picture.as_ref().map(|picked| picked.bytes.as_ref());
                 let reported = covers
                     .context("this provider cannot change a playlist's cover")?
-                    .edit_playlist_appearance(id.as_str(), name.as_deref(), image.as_deref())
+                    .edit_playlist_appearance(id.as_str(), name.as_deref(), image)
                     .await?;
                 Ok(match picture {
-                    Some(path) if reported.is_none() || reported == before => {
-                        (Some(format!("file://{}", path.display())), true)
-                    }
+                    Some(picked) if reported.is_none() || reported == before => (
+                        Some(
+                            stage_fallback_cover_sync(id.as_str(), &picked.bytes)
+                                .unwrap_or_else(|| format!("file://{}", picked.path.display())),
+                        ),
+                        true,
+                    ),
                     Some(_) => (reported, false),
                     None => (reported, true),
                 })
@@ -5644,6 +5761,79 @@ where
     Ok(done)
 }
 
+/// Applies the cover returned after creating a playlist when the provider's read has not shown it
+/// yet, and marks its origin as owned by the listener.
+fn apply_created_cover(playlist: &mut Playlist, cover: Option<String>) {
+    let Some(cover) = cover else {
+        return;
+    };
+    if playlist.cover.is_none() {
+        playlist.cover = Some(cover);
+    }
+    if !matches!(playlist.cover_origin, music::CoverOrigin::Own { .. }) {
+        playlist.cover_origin = music::CoverOrigin::Own { fallback: None };
+    }
+}
+
+/// Picks the partial-failure toast key after creating a playlist, reporting both failures when
+/// adding tracks and setting the cover both fail.
+fn created_playlist_issue(tracks_failed: bool, cover_failed: bool) -> Option<&'static str> {
+    match (tracks_failed, cover_failed) {
+        (true, true) => Some("toast-playlist-created-partial-failed"),
+        (true, false) => Some("toast-playlist-created-tracks-failed"),
+        (false, true) => Some("toast-playlist-created-cover-failed"),
+        (false, false) => None,
+    }
+}
+
+/// Writes a durable copy of the submitted cover bytes into the cache folder so fallback cover
+/// URLs read the exact uploaded snapshot rather than a source path that may have changed.
+fn stage_fallback_cover_sync(playlist_id: &str, bytes: &[u8]) -> Option<String> {
+    let dir = dirs::cache_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("sonora")
+        .join("covers");
+    stage_fallback_cover_in(&dir, playlist_id, bytes)
+}
+
+fn stage_fallback_cover_in(
+    dir: &std::path::Path,
+    playlist_id: &str,
+    bytes: &[u8],
+) -> Option<String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_COVER: AtomicU64 = AtomicU64::new(1);
+
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        log::warn!("library: cannot create cover cache folder: {error}");
+        return None;
+    }
+    let prefix: String = playlist_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let seq = NEXT_COVER.fetch_add(1, Ordering::Relaxed);
+    let file_name = format!("{prefix}-{seq}.cover");
+    let dest = dir.join(&file_name);
+    if let Err(error) = std::fs::write(&dest, bytes) {
+        log::warn!("library: cannot write fallback cover snapshot: {error}");
+        return None;
+    }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let match_prefix = format!("{prefix}-");
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if name != file_name && name.starts_with(&match_prefix) && name.ends_with(".cover") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Some(format!("file://{}", dest.display()))
+}
+
 /// Writes first; a failed follow-up read does not turn a confirmed write into a failure.
 async fn read_after_local_add<R>(
     write: impl Future<Output = anyhow::Result<()>>,
@@ -5721,5 +5911,62 @@ mod tests {
         let failed_read =
             read_after_local_add(async { Ok(()) }, || async { anyhow::bail!("read failed") }).await;
         assert!(matches!(failed_read, Ok(Err(_))));
+    }
+
+    #[test]
+    fn created_cover_fills_missing_cover_and_marks_origin_owned() {
+        let mut playlist = Playlist::default();
+        apply_created_cover(&mut playlist, Some("file:///cover.png".to_owned()));
+        assert_eq!(playlist.cover.as_deref(), Some("file:///cover.png"));
+        assert!(matches!(
+            playlist.cover_origin,
+            music::CoverOrigin::Own { fallback: None }
+        ));
+
+        let mut with_reported = Playlist {
+            cover: Some("https://cdn.example/cover.jpg".to_owned()),
+            cover_origin: music::CoverOrigin::Provider,
+            ..Playlist::default()
+        };
+        apply_created_cover(&mut with_reported, Some("file:///cover.png".to_owned()));
+        assert_eq!(
+            with_reported.cover.as_deref(),
+            Some("https://cdn.example/cover.jpg")
+        );
+        assert!(matches!(
+            with_reported.cover_origin,
+            music::CoverOrigin::Own { fallback: None }
+        ));
+    }
+
+    #[test]
+    fn created_playlist_issue_reports_single_and_combined_failures() {
+        assert_eq!(created_playlist_issue(false, false), None);
+        assert_eq!(
+            created_playlist_issue(true, false),
+            Some("toast-playlist-created-tracks-failed")
+        );
+        assert_eq!(
+            created_playlist_issue(false, true),
+            Some("toast-playlist-created-cover-failed")
+        );
+        assert_eq!(
+            created_playlist_issue(true, true),
+            Some("toast-playlist-created-partial-failed")
+        );
+    }
+
+    #[test]
+    fn stage_fallback_cover_keeps_submitted_bytes_and_replaces_old_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let first_url = stage_fallback_cover_in(dir.path(), "pl:1", b"first-bytes").unwrap();
+        let first_path = first_url.strip_prefix("file://").unwrap();
+        assert_eq!(std::fs::read(first_path).unwrap(), b"first-bytes");
+
+        let second_url = stage_fallback_cover_in(dir.path(), "pl:1", b"second-bytes").unwrap();
+        let second_path = second_url.strip_prefix("file://").unwrap();
+        assert_ne!(first_url, second_url);
+        assert_eq!(std::fs::read(second_path).unwrap(), b"second-bytes");
+        assert!(!std::path::Path::new(first_path).exists());
     }
 }

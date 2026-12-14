@@ -38,10 +38,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The player's song title opens a SoundCloud song's own page.
 - A song's page has buttons to like it and open its comments.
 - Filter albums and playlists to your favorites only.
-- Sonora updates Soloist to the build Spotify publishes when it starts.
-- Select several songs in the queue, with Ctrl and Shift, and move them together.
-- Drag several songs at once to a new place in a playlist or the queue.
-- Deezer tracks show their bit depth or bit rate in the signal path.
+- Create playlists from the Playlists page with cover and songs.
 
 ### Changed
 
