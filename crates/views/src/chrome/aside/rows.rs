@@ -71,6 +71,7 @@ impl PartialEq for RowLook {
         let sung = a.karaoke == b.karaoke
             && a.lane == b.lane
             && a.scripts == b.scripts
+            && a.base == b.base
             && a.karaoke_tint == b.karaoke_tint
             && a.rise == b.rise
             && a.rise_steps == b.rise_steps

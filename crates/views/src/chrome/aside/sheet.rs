@@ -33,10 +33,10 @@ use super::placed::Placed;
 use super::rows::{RowLook, VerseRow, VerseRows};
 use super::verse::{
     Drag, Haze as _, LaidRows, RowSlot, Wrapped, active_instrumental, active_lyrics_row,
-    active_verse_size, adrift, anchored_lyrics_offset, background_line_singing, elapsed,
-    fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_gap_before,
+    active_verse_size, adrift, anchored_lyrics_offset, background_line_singing, connects_glyphs,
+    elapsed, fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_gap_before,
     instrumental_row, karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise,
-    line_has_passed, lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows,
+    line_has_passed, lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, opaque,
     own_sung_end, pace_limit, plain_lyrics, primary_karaoke_visible, progress_between, ramp,
     reads_right_to_left, romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization,
     stepped, stepped_size, sung_line, verse_gap, verse_sizes, wordless,
@@ -121,7 +121,11 @@ pub(super) struct Sung {
     pub(super) karaoke: bool,
     pub(super) lane: Pixels,
     pub(super) scripts: Option<RomanizationScripts>,
-    pub(super) theme: ui::Theme,
+    pub(super) foreground: gpui::Hsla,
+    pub(super) quiet: gpui::Hsla,
+    /// The line's base colour, used by karaoke rows so connected-script unsung text can paint
+    /// opaque internally under one `layer_opacity` pass.
+    pub(super) base: gpui::Hsla,
     /// The colour of the sung letters, which are drawn over the line's own letters. It fades
     /// out rather than towards the line's colour, so a finished line looks like every other.
     pub(super) karaoke_tint: gpui::Hsla,
@@ -804,7 +808,9 @@ impl LyricsSheet {
             karaoke: karaoke_effects,
             lane: lane_size,
             scripts: romanization_scripts,
-            theme,
+            foreground: theme.foreground,
+            quiet: quiet(&theme),
+            base: theme.foreground,
             karaoke_tint: theme.foreground,
             rise: px(0.),
             rise_steps: 1.,
@@ -930,15 +936,8 @@ impl LyricsSheet {
         let mut body = match (&lines, &state) {
             (Some(lines), _) => {
                 let active_line = sung_line(lines, position);
-                if singing
-                    && karaoke_effects
-                    && lines.iter().enumerate().any(|(index, line)| {
-                        line.worded()
-                            && primary_karaoke_visible(line, Some(index) == active_line, position)
-                    })
-                {
-                    self.keep_moving(window, cx);
-                }
+                let mut karaoke_moving = false;
+                let may_drift = drag.step != px(0.) || !self.drifts.is_empty();
                 if self.previous_active_line != active_line {
                     if self.previous_active_line.is_some() {
                         self.departing_line = self.previous_active_line;
@@ -988,8 +987,12 @@ impl LyricsSheet {
                         if singing && breaking {
                             window.request_animation_frame();
                         }
-                        let notes_along = laid_rows.along(notes_row, view, drag.downward);
-                        let notes_drift = self.dragged(notes_row, notes_along, drag);
+                        let notes_drift = may_drift
+                            .then(|| {
+                                let along = laid_rows.along(notes_row, view, drag.downward);
+                                self.dragged(notes_row, along, drag)
+                            })
+                            .flatten();
                         drifting |= notes_drift.is_some();
                         let notes_translation = presentation + notes_drift.unwrap_or_default();
                         let softness = match hazing && !breaking {
@@ -1013,8 +1016,12 @@ impl LyricsSheet {
                     }
 
                     let row = items.len();
-                    let along = laid_rows.along(row, view, drag.downward);
-                    let drift = self.dragged(row, along, drag);
+                    let drift = may_drift
+                        .then(|| {
+                            let along = laid_rows.along(row, view, drag.downward);
+                            self.dragged(row, along, drag)
+                        })
+                        .flatten();
                     drifting |= drift.is_some();
                     let translation = presentation + drift.unwrap_or_default();
                     let active = Some(index) == active_line;
@@ -1022,19 +1029,11 @@ impl LyricsSheet {
                     let karaoke = karaoke_effects
                         && line.worded()
                         && primary_karaoke_visible(line, active, position);
+                    karaoke_moving |= karaoke;
                     let primary_karaoke = karaoke && line.words.is_some();
-                    if let std::collections::hash_map::Entry::Vacant(slot) =
-                        self.lyrics_wraps.entry(index)
-                    {
-                        let parts = lyrics_parts(&line.text, line.words.as_deref());
-                        if let Some(wrapped) =
-                            lyrics_wrap_rows(&parts, wrap_size, wrap_width, window)
-                        {
-                            slot.insert(wrapped);
-                        }
-                    }
                     // A settled row far off screen is only a spacer of the height it had last frame,
-                    // which is the height it would have now.
+                    // which is the height it would have now. Shape its text only once it enters
+                    // or becomes active.
                     let settled =
                         !active && !departing && !karaoke && !self.handled(Warm::Verse(index));
                     let spared = (measured && settled && self.was_settled.get(row) == Some(&true))
@@ -1048,6 +1047,16 @@ impl LyricsSheet {
                     if let Some(place) = spared {
                         items.push(Item::Spare(place.height));
                         continue;
+                    }
+                    if let std::collections::hash_map::Entry::Vacant(slot) =
+                        self.lyrics_wraps.entry(index)
+                    {
+                        let parts = lyrics_parts(&line.text, line.words.as_deref());
+                        if let Some(wrapped) =
+                            lyrics_wrap_rows(&parts, wrap_size, wrap_width, window)
+                        {
+                            slot.insert(wrapped);
+                        }
                     }
                     let verse_touch = self.touch(Warm::Verse(index), sharpen, sink);
                     let line_has_ended = active_line.is_some_and(|active| index < active)
@@ -1107,6 +1116,7 @@ impl LyricsSheet {
                         _ => tint,
                     };
                     let sung = Sung {
+                        base: paint,
                         karaoke_tint: karaoke_tint(line, active, position, &theme),
                         rise,
                         swell: animations && worded,
@@ -1212,6 +1222,9 @@ impl LyricsSheet {
                         height: live_height.or(height),
                         live: live_height.is_some(),
                     })));
+                }
+                if singing && karaoke_moving {
+                    self.keep_moving(window, cx);
                 }
 
                 Placed::new(phrase_gap, window)
@@ -1605,7 +1618,7 @@ impl LyricsSheet {
             _ => return div().id(("verse", index)),
         };
         let line = &lines[index];
-        let theme = sung.theme;
+        let theme = *cx.theme();
         let position = position.unwrap_or_default();
         let wrapped = self.lyrics_wraps.get(&index);
         let primary = match (primary_karaoke, line.words.as_ref(), wrapped) {
@@ -1693,6 +1706,25 @@ impl LyricsSheet {
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n");
+        let connected = connects_glyphs(&line.text);
+        let base_color = match growing || shrinking || active {
+            true => paint,
+            false => tint,
+        };
+        let isolate_row = connected
+            && !primary_karaoke
+            && touch.warmth <= 0.
+            && fade.is_none()
+            && romanized.is_none();
+        let blur = stepped(row_blur * softness);
+        let primary = match connected && !primary_karaoke && !isolate_row && base_color.a < 1. {
+            true => div()
+                .text_color(opaque(base_color))
+                .layer_opacity(base_color.a)
+                .child(primary)
+                .into_any_element(),
+            false => primary,
+        };
         // The hover tint sits on the content rather than the row, so a one-row verse ends it
         // where the words do. A wrapped verse spans the row instead of ending at its longest row.
         let spans_row = wrapped.is_some_and(|plan| plan.text.len() > 1);
@@ -1713,7 +1745,7 @@ impl LyricsSheet {
             })
             .child(primary)
             .when_some(romanized, |this, text| {
-                this.child(romanized_lyrics_lane(text, lane_size, &theme))
+                this.child(romanized_lyrics_lane(text, lane_size, quiet(&theme)))
             })
             .children(lanes)
             .when(touch.depth > 0., |this| {
@@ -1733,12 +1765,26 @@ impl LyricsSheet {
             })
             .text_size(verse)
             .line_height(line_height)
-            .text_color(tint)
+            .text_color(match isolate_row {
+                true => opaque(base_color),
+                false => tint,
+            })
             .font_weight(FontWeight::SEMIBOLD)
             .child(content)
-            .haze(softness, stepped(row_blur * softness))
-            .when(growing || shrinking || active, |this| {
-                this.text_size(size).text_color(paint)
+            .map(|this| match connected {
+                true if isolate_row => this
+                    .when(growing || shrinking || active, |this| this.text_size(size))
+                    .haze_layered(softness, blur, base_color.a),
+                true => this
+                    .when(growing || shrinking || active, |this| {
+                        this.text_size(size).text_color(paint)
+                    })
+                    .haze_layered(softness, blur, 1.),
+                false => this
+                    .haze(softness, blur)
+                    .when(growing || shrinking || active, |this| {
+                        this.text_size(size).text_color(paint)
+                    }),
             })
     }
 
