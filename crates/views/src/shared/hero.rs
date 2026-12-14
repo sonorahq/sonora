@@ -149,7 +149,7 @@ impl HeroMetaStrip {
 }
 
 impl RenderOnce for HeroMetaStrip {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
         let mut strip = div()
             .flex()
@@ -162,7 +162,7 @@ impl RenderOnce for HeroMetaStrip {
             .when_some(self.one_line, |strip, room| {
                 // A second line starts below the room, so not even its shadow reaches the clip.
                 strip
-                    .h(theme.text(Text::Small) * LEADING + room * 2.)
+                    .h(line(theme.text(Text::Small), window) + room * 2.)
                     .p(room)
                     .m(-room)
                     .gap_y(room * 2.)
@@ -904,6 +904,11 @@ struct Folding {
     radius: (Pixels, Pixels),
     /// The title's text size at rest and compact.
     title: (Pixels, Pixels),
+    /// The height of the title's line at rest and compact.
+    title_line: (Pixels, Pixels),
+    /// How far the text at rest stands below where the lines stacked on the actions would put
+    /// it, to land on the pixel a column of them lands on.
+    settle: Pixels,
     /// The height of the meta line and of the eyebrow.
     small: Pixels,
     /// The height of the actions.
@@ -980,7 +985,7 @@ impl Folding {
         let rem = window.rem_size();
         let spacing = LINE_GAP.to_pixels(rem);
         let lift = ACTIONS_LIFT.to_pixels(rem);
-        let small = theme.text(Text::Small) * LEADING;
+        let small = line(theme.text(Text::Small), window);
         let display = theme.text(Text::Display);
         let title = match lines.meta {
             // A title with a line under it takes a row title's size, so the two lines stand as
@@ -988,7 +993,8 @@ impl Folding {
             true => theme.text(Text::Heading),
             false => theme.text(Text::Large),
         };
-        let stack = title * LEADING
+        let title_line = (line(display, window), line(title, window));
+        let stack = title_line.1
             + match lines.meta {
                 true => small,
                 false => Pixels::ZERO,
@@ -996,14 +1002,14 @@ impl Folding {
         // At rest the text stands as a column of its own, one line after another.
         let column = [
             lines.eyebrow.then_some(small),
-            Some(display * LEADING),
+            Some(title_line.0),
             lines.meta.then_some(small),
             lines.actions.then_some(lift + metrics.control),
         ]
         .into_iter()
         .flatten()
         .fold(-spacing, |column, line| column + spacing + line);
-        Self {
+        let mut folding = Self {
             cover: metrics.cover,
             rest: snapped(metrics.cover.max(column), window),
             foot: snapped(COVER_FOOT.to_pixels(rem), window),
@@ -1014,13 +1020,20 @@ impl Folding {
             inner: snapped(metrics.table_thumb.max(metrics.control).max(stack), window),
             radius: radii(theme),
             title: (display, title),
+            title_line,
+            settle: Pixels::ZERO,
             small,
             control: metrics.control,
             spacing,
             lift,
             aside: metrics.pad * 2.,
             lines,
-        }
+        };
+        // A column rounds the edges it stacks up to the nearest pixel, while a length set by hand
+        // rounds a half toward zero, so the text takes the column's pixel before it is placed.
+        let resting = folding.title_tops().0;
+        folding.settle = snapped(resting, window) - resting;
+        folding
     }
 
     fn heights(&self) -> FoldHeights {
@@ -1034,7 +1047,7 @@ impl Folding {
     /// The space between the title and the meta compact, where the two lines fill the height
     /// the cover stands.
     fn meta_gap(&self) -> Pixels {
-        (self.inner - self.title.1 * LEADING - self.small).max(Pixels::ZERO)
+        (self.inner - self.title_line.1 - self.small).max(Pixels::ZERO)
     }
 
     /// Where the title's line starts at rest and compact. At rest the actions stand on the
@@ -1050,8 +1063,8 @@ impl Folding {
             false => (Pixels::ZERO, Pixels::ZERO),
         };
         (
-            self.rest - actions - rest_meta - self.title.0 * LEADING,
-            (self.inner - self.title.1 * LEADING - compact_meta) / 2.,
+            self.rest - actions - rest_meta - self.title_line.0 + self.settle,
+            (self.inner - self.title_line.1 - compact_meta) / 2.,
         )
     }
 
@@ -1069,7 +1082,7 @@ impl Folding {
         let pad_top = lerp(above, self.pad, linear);
         let pad_bottom = lerp(self.foot, self.pad, linear);
         let title_size = lerp(self.title.0, self.title.1, eased);
-        let title_line = title_size * LEADING;
+        let title_line = lerp(self.title_line.0, self.title_line.1, eased);
         let (resting, middle) = self.title_tops();
         let title_top = lerp(resting, middle, eased);
         let meta_top = title_top + title_line + lerp(self.spacing, self.meta_gap(), eased);
@@ -1098,7 +1111,9 @@ impl Folding {
             title_top,
             meta_top,
             below: 1. - leaving,
-            below_top: text_bottom + self.spacing + self.lift - ACTIONS_DRIFT * leaving,
+            // The actions stand on the foot at rest, where the text's settle does not reach.
+            below_top: text_bottom - self.settle * (1. - eased) + self.spacing + self.lift
+                - ACTIONS_DRIFT * leaving,
             edge: coming,
             edge_top: (art - self.control) / 2.,
             slide: ACTIONS_SLIDE * (1. - coming),
@@ -1240,6 +1255,12 @@ fn action_row(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
         .children(buttons)
 }
 
+/// The height of one line of text at `size`, on the device pixel the text system lays it out
+/// on, so a folding hero at rest stands its lines where a column of them would.
+fn line(size: Pixels, window: &Window) -> Pixels {
+    window.pixel_snap(size * LEADING)
+}
+
 fn lerp(from: Pixels, to: Pixels, progress: f32) -> Pixels {
     from + (to - from) * progress
 }
@@ -1276,6 +1297,15 @@ mod tests {
                     false => px(19.),
                 },
             ),
+            // the lines snapped to the pixel the text system lays them out on
+            title_line: (
+                px(37.),
+                match meta {
+                    true => px(20.),
+                    false => px(24.),
+                },
+            ),
+            settle: px(0.),
             small: px(15.),
             control: px(32.),
             spacing: px(8.),
