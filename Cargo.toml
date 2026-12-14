@@ -50,7 +50,7 @@ youtube = { path = "crates/youtube" }
 
 alsa = "0.11"
 anyhow = "1.0"
-ardftsrc = "0.4.4"
+ardftsrc = "0.5"
 async-trait = "0.1"
 base64 = "0.23"
 blowfish = "0.10"
@@ -197,7 +197,7 @@ reqwest = { version = "0.13", default-features = false, features = [
 ] }
 qrcodegen = "1"
 raw-window-handle = "0.6"
-resvg = { version = "0.50", default-features = false }
+resvg = { version = "0.49", default-features = false }
 ring = "0.17"
 roxmltree = "0.21"
 rodio = { version = "0.22", default-features = false, features = [
@@ -205,7 +205,7 @@ rodio = { version = "0.22", default-features = false, features = [
     "experimental",
 ] }
 rtrb = "0.4"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # Pinned exactly: a young crate, and the decoder every HE-AAC stream goes through.
 rusty_aac = { version = "=2.3.0", default-features = false }
 rustfft = "6.4"
@@ -216,7 +216,7 @@ rustls = { version = "0.23", default-features = false, features = [
 rustls-platform-verifier = "0.7"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
-serde-saphyr = { version = "2.2", default-features = false, features = [
+serde-saphyr = { version = "3.1", default-features = false, features = [
     "deserialize",
 ] }
 sha1 = "0.11"
@@ -235,7 +235,7 @@ symphonia = { version = "0.6.1", default-features = false, features = [
 ] }
 tempfile = "3.27"
 toml_edit = "0.25"
-tray-icon = { version = "0.27", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 unic-langid = { version = "0.9", features = ["macros"] }
 unicode-bidi = "0.3"
 unicode-segmentation = "1.13"
