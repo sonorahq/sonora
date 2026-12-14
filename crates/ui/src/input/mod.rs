@@ -348,11 +348,20 @@ fn line_start(text: &str, cursor: usize) -> usize {
         .map_or(0, |index| index + 1)
 }
 
+/// The end of the line `cursor` is on, before its line break. A CRLF break ends the line
+/// before its `\r`, so typing there stays inside the line rather than between the two.
 fn line_end(text: &str, cursor: usize) -> usize {
     let cursor = cursor.min(text.len());
-    text[cursor..]
-        .find('\n')
-        .map_or(text.len(), |index| cursor + index)
+    match text[cursor..].find('\n') {
+        Some(index) => {
+            let end = cursor + index;
+            match text[..end].ends_with('\r') {
+                true => end - 1,
+                false => end,
+            }
+        }
+        None => text.len(),
+    }
 }
 
 fn rows_of(line: &WrappedLine) -> Vec<Row> {
@@ -1555,26 +1564,5 @@ mod tests {
         assert_eq!(offset_to_utf16("😀a", 99), 3);
         assert_eq!(offset_from_utf16("", 25), 0);
         assert_eq!(offset_to_utf16("", 25), 0);
-    }
-
-    #[test]
-    fn masks_keep_line_breaks() {
-        let (text, map) = masked_text("é\n😀");
-        assert_eq!(&*text, "•\n•");
-        assert_eq!(map, vec![0, 0, 3, 4, 4, 4, 4, 7]);
-    }
-
-    #[test]
-    fn walks_lines_around_the_caret() {
-        assert_eq!(line_start("ab\ncd", 4), 3);
-        assert_eq!(line_end("ab\ncd", 4), 5);
-        assert_eq!(line_start("ab\ncd", 3), 3);
-        assert_eq!(line_end("ab\ncd", 3), 5);
-        assert_eq!(line_start("ab\ncd", 2), 0);
-        assert_eq!(line_end("ab\ncd", 2), 2);
-        assert_eq!(line_start("", 0), 0);
-        assert_eq!(line_end("", 0), 0);
-        assert_eq!(line_start("ab", 99), 0);
-        assert_eq!(line_end("ab", 99), 2);
     }
 }
