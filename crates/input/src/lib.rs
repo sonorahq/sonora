@@ -11,10 +11,12 @@ use ui::{
 };
 
 mod shortcuts;
+mod throttle;
 
 pub use shortcuts::{
     Section, Shortcut, assign, clear, keystroke_of, reset, shortcut, shortcuts, shown,
 };
+pub use throttle::Throttle;
 
 actions!(
     sonora,
@@ -37,14 +39,23 @@ actions!(
         OpenFilter,
         OpenSearch,
         OpenSettings,
+        OpenHome,
+        OpenHistory,
+        OpenSongs,
+        OpenAlbums,
+        OpenArtists,
+        OpenPlaylists,
+        OpenRadio,
         ToggleFullscreen,
         ToggleQueue,
         ToggleLyrics,
+        ToggleSidebar,
         TogglePowerbar,
         PowerbarDetails,
         PowerbarQueue,
         SearchQueue,
         ShowMembers,
+        ToggleComments,
         CloseWindow,
         MinimizeWindow,
         ZoomWindow,

@@ -42,6 +42,10 @@ const REMEMBERED: usize = 32;
 pub struct Identity {
     pub recording: String,
     pub release: Option<String>,
+    /// The release group `release` belongs to.
+    pub release_group: Option<String>,
+    /// The recording's track on `release`.
+    pub track: Option<String>,
     /// The id of the credited artist whose name is the play's artist.
     pub artist: Option<String>,
     pub isrc: Option<String>,
@@ -143,6 +147,37 @@ struct Release {
     /// search leaves it out.
     #[serde(rename = "cover-art-archive")]
     art: Option<Art>,
+    #[serde(rename = "release-group")]
+    group: Option<Group>,
+    /// The release's discs. A search lists only the searched recording's track on each, a
+    /// release lookup with its recordings lists every track, and a browse lists none.
+    #[serde(default)]
+    media: Vec<Medium>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct Medium {
+    /// A search names the list `track` and a lookup names it `tracks`.
+    #[serde(alias = "track", default)]
+    tracks: Vec<ReleaseTrack>,
+}
+
+#[derive(Deserialize)]
+struct ReleaseTrack {
+    id: String,
+    /// What the track is a recording of. Only a release lookup says, since a search lists only
+    /// the searched recording's track.
+    recording: Option<RecordingRef>,
+}
+
+#[derive(Deserialize)]
+struct RecordingRef {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -222,12 +257,13 @@ async fn recordings(query: &str) -> Result<Vec<Recording>> {
     Ok(found.recordings)
 }
 
-/// Every release a recording appears on, with whether each has front art.
+/// Every release a recording appears on, with whether each has front art and its release group.
 async fn releases(recording: &str) -> Result<Vec<Release>> {
     let found: Releases = ask(
         RELEASES,
         &[
             ("recording", recording),
+            ("inc", "release-groups"),
             ("fmt", "json"),
             ("limit", RELEASE_RESULTS),
         ],
@@ -235,6 +271,27 @@ async fn releases(recording: &str) -> Result<Vec<Release>> {
     .await
     .context("cannot list the releases of a musicbrainz recording")?;
     Ok(found.releases)
+}
+
+/// The recording's track on the release `release`, from a lookup of the release's tracks.
+async fn track_on(release: &str, recording: &str) -> Result<Option<String>> {
+    let found: Release = ask(
+        &format!("{RELEASES}/{release}"),
+        &[("inc", "recordings"), ("fmt", "json")],
+    )
+    .await
+    .context("cannot read the tracks of a musicbrainz release")?;
+    Ok(found
+        .media
+        .into_iter()
+        .flat_map(|medium| medium.tracks)
+        .find(|track| {
+            track
+                .recording
+                .as_ref()
+                .is_some_and(|found| found.id == recording)
+        })
+        .map(|track| track.id))
 }
 
 /// Sends one request, waiting its turn under MusicBrainz's rate limit and asking again while the
@@ -297,7 +354,9 @@ fn matches(recording: &Recording, play: &Play, titles: &[String]) -> bool {
 }
 
 /// The ids a matched recording gives the play. The release is looked up among all of the
-/// recording's releases, falling back to the few the search listed when that lookup fails.
+/// recording's releases, falling back to the few the search listed when that lookup fails. The
+/// recording's track on it comes from the search when the search listed that release, and from
+/// a lookup of the release otherwise.
 async fn identity(recording: &Recording, play: &Play) -> Identity {
     let artist = fold(&play.artist);
     let listed = releases(&recording.id).await.unwrap_or_else(|error| {
@@ -308,9 +367,33 @@ async fn identity(recording: &Recording, play: &Play) -> Identity {
         true => best_release(&recording.releases, play),
         false => best_release(&listed, play),
     };
+    let searched = release.and_then(|release| {
+        recording
+            .releases
+            .iter()
+            .find(|listed| listed.id == release.id)
+            .and_then(|listed| listed.media.iter().flat_map(|medium| &medium.tracks).next())
+            .map(|track| track.id.clone())
+    });
+    let track = match (searched, release) {
+        (Some(track), _) => Some(track),
+        (None, Some(release)) => {
+            track_on(&release.id, &recording.id)
+                .await
+                .unwrap_or_else(|error| {
+                    log::info!("scrobble: {error:#}");
+                    None
+                })
+        }
+        (None, None) => None,
+    };
     Identity {
         recording: recording.id.clone(),
-        release,
+        release: release.map(|release| release.id.clone()),
+        release_group: release
+            .and_then(|release| release.group.as_ref())
+            .map(|group| group.id.clone()),
+        track,
         artist: recording
             .credit
             .iter()
@@ -328,7 +411,7 @@ async fn identity(recording: &Recording, play: &Play) -> Identity {
 /// which only lists another release under a translated title and seldom has art, comes last.
 /// Otherwise the play's own album comes first, then a release with front art, then an official
 /// one over a bootleg, and among equals the first MusicBrainz listed.
-fn best_release(releases: &[Release], play: &Play) -> Option<String> {
+fn best_release<'a>(releases: &'a [Release], play: &Play) -> Option<&'a Release> {
     let album = play.release().map(fold);
     let rank = |release: &Release| {
         (
@@ -338,11 +421,7 @@ fn best_release(releases: &[Release], play: &Play) -> Option<String> {
             release.status.as_deref() == Some("Official"),
         )
     };
-    releases
-        .iter()
-        .rev()
-        .max_by_key(|release| rank(release))
-        .map(|release| release.id.clone())
+    releases.iter().rev().max_by_key(|release| rank(release))
 }
 
 /// The titles a recording of the play may carry in MusicBrainz, folded: the title as the provider
@@ -404,4 +483,26 @@ fn fold(text: &str) -> String {
 /// `text` made safe inside a quoted Lucene term, which MusicBrainz searches are.
 fn quoted(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A search names a disc's tracks `track` and a release lookup names them `tracks`.
+    #[test]
+    fn reads_tracks_of_a_search_and_a_lookup() {
+        let searched: Release = serde_json::from_str(
+            r#"{"id":"r","title":"t","media":[{"track":[{"id":"s","number":"7"}]}]}"#,
+        )
+        .unwrap();
+        let looked_up: Release = serde_json::from_str(
+            r#"{"id":"r","title":"t","release-group":{"id":"g"},
+                "media":[{"tracks":[{"id":"l","recording":{"id":"x"}}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(searched.media[0].tracks[0].id, "s");
+        assert_eq!(looked_up.media[0].tracks[0].id, "l");
+        assert_eq!(looked_up.group.map(|group| group.id).as_deref(), Some("g"));
+    }
 }

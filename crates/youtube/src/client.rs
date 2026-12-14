@@ -8,12 +8,13 @@ use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::features::{
-    CollectionRadio, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio, SkipSegments,
+    CollectionRadio, Comments, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
+    SkipSegments, SongPages,
 };
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Feed, Genre,
-    GenreDetail, HomeFeed, MediaKind, MusicApi, Playlist, PlaylistDetail, RadioSeed, SUGGESTIONS,
-    SavedArtist, SkipSegment, Track, UserProfile, escape,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Feed,
+    Genre, GenreDetail, HomeFeed, MediaKind, MusicApi, Pages, Playlist, PlaylistDetail, RadioSeed,
+    SUGGESTIONS, SavedArtist, SkipSegment, Track, UserProfile, escape,
 };
 use tokio::task::JoinSet;
 use ytmusic::YtMusic;
@@ -37,6 +38,9 @@ const EPISODES: &str = "SE";
 /// with an earlier edit, and how long it waits between reads.
 const LISTING_READS: usize = 6;
 const LISTING_RETRY: Duration = Duration::from_secs(1);
+/// How long a song's page waits on the song's watch panel, which only adds to what the player
+/// says of it, before it opens without.
+const PANEL_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct YouTubeClient {
     api: Arc<YtMusic>,
@@ -165,6 +169,12 @@ impl MusicApi for YouTubeClient {
         Some(url)
     }
 
+    /// An album is one browse. A playlist searches for every video row on it and an artist asks
+    /// for every top track without a length, and Google answers a burst by blocking the network.
+    fn reads_ahead(&self, kind: MediaKind) -> bool {
+        kind == MediaKind::Album
+    }
+
     async fn profile(&self) -> Result<UserProfile> {
         Ok(wire::profile(self.api.profile().await?))
     }
@@ -196,12 +206,7 @@ impl MusicApi for YouTubeClient {
             tokio::join!(self.api.artist(artist_id), self.api.discography(artist_id));
         let mut artist = artist?;
         self.hydrate_durations(&mut artist.top_tracks).await;
-        let mut tracks: Vec<Track> = artist
-            .top_tracks
-            .into_iter()
-            .enumerate()
-            .map(|(index, track)| wire::track(track, index as u32))
-            .collect();
+        let mut tracks: Vec<Track> = artist.top_tracks.into_iter().map(wire::track).collect();
         let ranked = async {
             match artist.songs {
                 Some(songs) => self.playlist_tracks(&songs).await,
@@ -268,8 +273,7 @@ impl MusicApi for YouTubeClient {
             .liked_songs_resolved()
             .await?
             .into_iter()
-            .enumerate()
-            .map(|(index, track)| wire::track(track, index as u32))
+            .map(wire::track)
             .collect())
     }
 
@@ -328,7 +332,7 @@ impl MusicApi for YouTubeClient {
             liked: None,
             views: None,
         };
-        let mut track = wire::track(source, 0);
+        let mut track = wire::track(source);
         track.cover = details
             .get("thumbnail")
             .and_then(|thumbnail| wire::cover(&collect_thumbnails(thumbnail)))
@@ -514,11 +518,7 @@ impl MusicApi for YouTubeClient {
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
         let mut tracks = self.api.playlist_page(playlist_id).await?.tracks;
         tracks = self.api.swap_playable(tracks).await;
-        let tracks: Vec<Track> = tracks
-            .into_iter()
-            .enumerate()
-            .map(|(index, track)| wire::track(track, index as u32))
-            .collect();
+        let tracks: Vec<Track> = tracks.into_iter().map(wire::track).collect();
         Ok(music::distinct_covers(&tracks, wanted))
     }
 
@@ -526,8 +526,7 @@ impl MusicApi for YouTubeClient {
         Ok(search::tracks(&self.api, query)
             .await?
             .into_iter()
-            .enumerate()
-            .map(|(index, track)| wire::track(track, index as u32))
+            .map(wire::track)
             .collect())
     }
 
@@ -579,6 +578,57 @@ impl MusicApi for YouTubeClient {
     /// The first cover on the category's own page, since the category buttons carry only a colour.
     async fn genre_cover(&self, genre_id: &str) -> Result<Option<String>> {
         Ok(genres::genre(&self.api, genre_id).await?.cover())
+    }
+}
+
+#[async_trait]
+impl Comments for YouTubeClient {
+    async fn comments(&self, track: &Track) -> Result<Pages<Comment>> {
+        let id = track
+            .id
+            .as_ref()
+            .and_then(music::TrackId::provider)
+            .context("the track has no youtube id")?;
+        crate::comments::comments(self.api.clone(), id.to_owned()).await
+    }
+
+    async fn comment_replies(&self, track_id: &str, thread: &str) -> Result<Pages<Comment>> {
+        Ok(crate::comments::replies(
+            self.api.clone(),
+            track_id.to_owned(),
+            thread.to_owned(),
+        ))
+    }
+}
+
+#[async_trait]
+impl SongPages for YouTubeClient {
+    async fn song_track(&self, track_id: &str) -> Result<Track> {
+        let (track, listed) = tokio::join!(
+            self.track(track_id),
+            tokio::time::timeout(PANEL_TIMEOUT, radio::listed(&self.api, track_id)),
+        );
+        let mut track = track?;
+        // the watch panel knows what the player leaves out: each artist on their own, and the
+        // album
+        match listed {
+            Ok(Ok(Some(listed))) => {
+                // an entry that names nobody leaves the player's author standing
+                if !listed.artist_refs.is_empty() {
+                    track.artists = listed.artists;
+                    track.artist_refs = listed.artist_refs;
+                }
+                track.album = listed.album;
+                track.album_id = listed.album_id;
+                track.explicit = listed.explicit;
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => {
+                log::debug!("youtube: cannot read the watch panel of a song: {error:#}")
+            }
+            Err(_) => log::debug!("youtube: the watch panel of a song took too long"),
+        }
+        Ok(track)
     }
 }
 

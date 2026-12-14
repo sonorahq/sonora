@@ -36,6 +36,7 @@ use crate::shared::blend::{self, Joined};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
+use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
     PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks,
@@ -316,7 +317,9 @@ impl LibraryView {
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
         let playlists = cx.new(|cx| {
-            let source = PlaylistSource::shelved(library.clone(), playback.clone());
+            let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
+            let menu = ItemMenu::new(playlist_scrollbar, cx);
+            let source = PlaylistSource::shelved(library.clone(), playback.clone(), menu);
             let mut delegate = TableDelegate::new(source, width, cx)
                 .with_column_menu(&PINNED)
                 .with_sort(PlaylistField::Modified, RECENT, cx);
@@ -686,10 +689,12 @@ impl LibraryView {
     fn header(&self, cx: &Context<Self>) -> AnyElement {
         let state = self.tracks().read(cx);
         let delegate = state.delegate();
-        let listed = delegate.row_count();
+        let kept = delegate.kept();
+        let listed = kept.len();
         // While the songs are still arriving, the providers' own totals are the count to show,
-        // so it does not climb a page at a time. A filter counts what it kept.
-        let count = match self.table(Section::Songs).filtering(cx) {
+        // so it does not climb a page at a time. A filter counts what it kept, and a search,
+        // which only finds songs, changes neither the count nor the runtime.
+        let count = match self.table(Section::Songs).narrowed(cx) {
             true => listed,
             false => {
                 let library = self.library.read(cx);
@@ -707,8 +712,9 @@ impl LibraryView {
         let duration = match self.duration.get() {
             Some((cached, duration)) if cached == revision => duration,
             _ => {
-                let duration = (0..listed)
-                    .filter_map(|display| delegate.source().peek(delegate.row(display), cx))
+                let duration = kept
+                    .iter()
+                    .filter_map(|&row| delegate.source().peek(row, cx))
                     .map(|track| track.duration)
                     .sum();
                 self.duration.set(Some((revision, duration)));
@@ -732,6 +738,7 @@ impl LibraryView {
         PageHero::new("library-hero", title)
             .fallback(icon)
             .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(eyebrow)
             .meta(strip)
             .actions(
@@ -929,7 +936,7 @@ impl LibraryView {
     fn pending_cards(&self, window: &Window, cx: &App) -> AnyElement {
         let inset = cx.theme().metrics.inset;
         let room = Page::framed_width(window, cx);
-        let layout = CardGrid::layout(room, window);
+        let layout = CardGrid::layout(room, window, cx);
         let gap = deck_gap(window);
         let tile = Card::tile_height(layout.card, window, cx);
         let rows = (window.viewport_size().height / (tile + gap))
@@ -961,7 +968,7 @@ impl LibraryView {
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
         let room = Page::framed_width(window, cx);
-        let layout = CardGrid::layout(room, window);
+        let layout = CardGrid::layout(room, window, cx);
         let columns = layout.columns;
         let card = layout.card;
 
@@ -1304,7 +1311,7 @@ impl Render for LibraryView {
                     .when(header || Page::framed(window, cx), |page| page.pt(inset))
                     .pb(inset)
                     .when(header, |page| {
-                        page.child(div().px(inset).child(self.header(cx)))
+                        page.child(Stage::new(self.header(cx), &self.scrollbar).accent())
                     });
                 match section {
                     Section::Songs => page.table(&self.songs),

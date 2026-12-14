@@ -168,7 +168,8 @@ toast-download-cancelled = Unduhan { $name } dibatalkan
 toast-downloads-cancelled = { $count ->
    *[other] Unduhan { $count } lagu dibatalkan
 }
-toast-settings-broken = Perbaiki baris { $name } di settings.json untuk menyimpan perubahan
+toast-settings-broken = Perbaiki baris { $name } di settings.toml untuk menyimpan perubahan
+toast-settings-unmoved = Perbaiki { $name } lalu mulai ulang Sonora agar pengaturan Anda tetap tersimpan
 toast-tray-unavailable = Tidak ada baki sistem untuk menampilkan ikon
 toast-link-copied = Tautan disalin
 toast-share-failed = Server tidak dapat membuat tautan berbagi
@@ -181,7 +182,7 @@ toast-theme-install-failed = Tidak dapat menginstal { $name }
 toast-theme-delete-failed = Tidak dapat menghapus { $name }
 toast-code-copied = Kode disalin
 toast-settings-save-failed = Pengaturan tidak dapat disimpan
-toast-settings-overwritten = settings.json berubah di disk, jadi perubahan terakhir Anda tidak disimpan
+toast-settings-overwritten = settings.toml berubah di disk, jadi perubahan terakhir Anda tidak disimpan
 toast-widevine-download-failed = Widevine tidak dapat diunduh
 toast-widevine-install-failed = Widevine tidak dapat dipasang
 toast-widevine-remove-failed = Widevine tidak dapat dihapus
@@ -236,3 +237,39 @@ toast-stations-none-found = Tidak ada stasiun radio yang ditemukan di file ini
 toast-stations-not-imported = Stasiun radio tidak dapat diimpor
 toast-stations-exported = Stasiun radio berhasil diekspor
 toast-stations-not-exported = Stasiun radio tidak dapat diekspor
+
+toast-folder-created = Folder dibuat
+toast-folder-renamed = Nama folder diubah
+toast-folder-deleted = Folder dihapus
+toast-folder-left = Dipindahkan keluar dari folder
+toast-plan-refused = { $name } hanya memutar musik dengan paket berbayar
+toast-plan-upgrade = Lihat paket
+toast-cover-server-saved = Server sampul disimpan
+toast-cover-server-empty = Ketik alamat server sampul Anda terlebih dahulu
+toast-autostart-failed = Tidak dapat mengubah pengaturan buka Sonora saat masuk
+
+toast-background-image-failed = Tidak dapat menampilkan gambar tersebut sebagai latar
+
+toast-reposted = Di-repost ke pengikut Anda
+
+toast-repost-removed = Repost dihapus
+
+toast-repost-failed = Tidak dapat mengubah repost
+
+toast-comment-delete-failed = Tidak dapat menghapus komentar
+
+toast-track-unavailable = { $name } tidak tersedia untuk diputar
+
+toast-nothing-available = Tidak ada lagu ini yang tersedia untuk diputar
+
+toast-session-join-needs-provider = Masuk ke layanan streaming untuk bergabung dengan Sesi.
+
+toast-session-not-here = { $name } tidak ada di layanan ini. Pemutaran dijeda di sini hingga Sesi berpindah.
+
+toast-session-lookup-failed = { $name } tidak dapat dicari di layanan ini. Pemutaran dijeda di sini hingga Sesi berpindah.
+
+toast-session-clean-only = Hanya versi bersih dari { $name } yang ada di layanan ini, sehingga versi tersebut yang diputar di sini.
+
+toast-session-track-failed = { $name } tidak dapat diputar di sini. Sesi tetap di lagu ini, dan pemutaran berlanjut ke lagu berikutnya.
+
+toast-session-unsupported = Anggota Sesi ini mendengarkan di layanan yang berbeda. Perbarui Sonora untuk bergabung.

@@ -20,7 +20,6 @@ menu-downloading = Wird heruntergeladen. Zum Stoppen klicken
 menu-start-radio = Radio starten
 menu-go-to-album = Zum Album
 menu-go-to-artist = Zum Künstler
-menu-go-to-playlist = Zur Playlist
 menu-view-details = Details anzeigen
 menu-copy-link = Link kopieren
 menu-select-all = Alle auswählen

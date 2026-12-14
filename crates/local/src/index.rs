@@ -20,11 +20,13 @@ pub struct Known {
 }
 
 /// What the last scan learned about one folder: its album art and, when it is named after an
-/// artist, their portrait. `None` means the folder had none rather than that nobody looked.
+/// artist, their portrait and banner. `None` means the folder had none rather than that nobody
+/// looked.
 pub struct Seen {
     pub mtime: i64,
     pub cover: Option<String>,
     pub portrait: Option<String>,
+    pub banner: Option<String>,
 }
 
 /// Indexed files and folders by path, with cached listings for unchanged folders.
@@ -290,7 +292,7 @@ impl Index {
         }
 
         let mut folders = connection
-            .prepare("SELECT path, parent, mtime, cover, portrait FROM local_dirs")
+            .prepare("SELECT path, parent, mtime, cover, portrait, banner FROM local_dirs")
             .context("cannot read the folder index")?;
         let rows = folders
             .query_map([], |row| {
@@ -300,10 +302,11 @@ impl Index {
                     row.get::<_, i64>(2)?,
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             })
             .context("cannot read the folder index")?;
-        for (path, parent, mtime, cover, portrait) in rows.filter_map(Result::ok) {
+        for (path, parent, mtime, cover, portrait, banner) in rows.filter_map(Result::ok) {
             let path = PathBuf::from(path);
             remembered
                 .children
@@ -317,6 +320,7 @@ impl Index {
                     mtime,
                     cover,
                     portrait,
+                    banner,
                 },
             );
         }
@@ -387,6 +391,7 @@ impl Changes {
                     mtime: look.mtime,
                     cover: look.cover.clone(),
                     portrait: look.portrait.clone(),
+                    banner: look.banner.clone(),
                 },
             ));
         }
@@ -453,8 +458,8 @@ fn write_files(connection: &Connection, files: &[(PathBuf, Known)]) -> Result<()
 fn write_folders(connection: &Connection, folders: &[(PathBuf, Seen)]) -> Result<()> {
     let mut insert = connection
         .prepare(
-            "INSERT OR REPLACE INTO local_dirs (path, parent, mtime, cover, portrait) \
-             VALUES (?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO local_dirs (path, parent, mtime, cover, portrait, banner) \
+             VALUES (?, ?, ?, ?, ?, ?)",
         )
         .context("cannot record a folder")?;
     for (path, seen) in folders {
@@ -464,7 +469,8 @@ fn write_folders(connection: &Connection, folders: &[(PathBuf, Seen)]) -> Result
                 text(parent(path)),
                 seen.mtime,
                 seen.cover,
-                seen.portrait
+                seen.portrait,
+                seen.banner
             ])
             .context("cannot record a folder")?;
     }

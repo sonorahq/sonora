@@ -104,8 +104,7 @@ pub(in crate::screens::settings) fn preview(
         .map(|provider| provider.name())
         .or_else(|| session.provider_name());
 
-    // Soloist plays Spotify to the system itself, so the path ends with it rather than with
-    // Sonora's equalizer, resampler and device
+    // Soloist plays Spotify on its own, so the path skips Sonora's equalizer and resampler
     let direct = match &track {
         Some(track) => track.direct,
         None => view.soloist_plays(cx),
@@ -160,18 +159,23 @@ pub(in crate::screens::settings) fn preview(
     }
     let outputs = view.outputs.read(cx);
     let device = outputs.current().filter(|_| !direct);
+    let listed = |id: &str| {
+        outputs
+            .devices()
+            .iter()
+            .find(|option| option.id == id)
+            .map(|option| option.label.clone())
+    };
+    // Soloist plays on the picked device when it can share it and the device is there, and on
+    // the system's default otherwise
+    let label = match device {
+        Some(device) => Some(listed(&device.id).unwrap_or_else(|| device.name.clone())),
+        None => outputs.shared().filter(|_| direct).and_then(listed),
+    };
     steps.push(Step {
         icon: "icons/speaker.svg",
         tint: None,
-        label: device
-            .map(|device| {
-                outputs
-                    .devices()
-                    .iter()
-                    .find(|option| option.id == device.id)
-                    .map_or_else(|| device.name.clone(), |option| option.label.clone())
-            })
-            .map_or_else(|| t!("settings-output-device-system"), SharedString::from),
+        label: label.map_or_else(|| t!("settings-output-device-system"), SharedString::from),
         detail: device.map(|device| rate(device.format.rate)),
     });
     let perfect = path

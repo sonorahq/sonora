@@ -102,6 +102,46 @@ pub struct Play {
     /// The recording's ISRC, when the provider knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isrc: Option<String>,
+    /// Every credited artist by name, `artist` first. Empty when the provider credits nobody
+    /// apart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<String>,
+    /// The track's place on its album, when the provider says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc_number: Option<u32>,
+    /// The public streaming service the track played from. `None` for a file or a server of
+    /// the listener's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+}
+
+/// Where on a public streaming service a listen was played.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Source {
+    /// The service's canonical domain, such as `spotify.com`.
+    pub domain: String,
+    /// The service's own name, such as `Spotify`.
+    pub name: String,
+    /// The track's public page.
+    pub url: String,
+    #[serde(default)]
+    pub ids: SourceIds,
+}
+
+/// The service's own ids of a played track that ListenBrainz keeps beside its page.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub enum SourceIds {
+    #[default]
+    None,
+    /// Links to the track's album and artists on Spotify. The track's own link is the page.
+    Spotify {
+        album: Option<String>,
+        artists: Vec<String>,
+    },
+    /// The YouTube video id.
+    YouTube(String),
 }
 
 /// How much of a track has to play before the play counts. The default is Last.fm's rule, half
@@ -197,7 +237,7 @@ pub enum Secret {
 
 /// A linked scrobbling account, both as `Service::connect` returns it and as [`store`] keeps it.
 /// `session` is whatever authenticates a later submission, so an empty one means the account is
-/// not linked. Whether listens go to it is a preference that `settings.json` keeps.
+/// not linked. Whether listens go to it is a preference that `settings.toml` keeps.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Account {
@@ -229,7 +269,7 @@ impl Account {
 /// A scrobbling service: how it is linked, and how a linked account submits listens.
 #[async_trait]
 pub trait Service: Send + Sync {
-    /// The slug that keys the account in `settings.json` and names the i18n keys of its row.
+    /// The slug that keys the account in `settings.toml` and names the i18n keys of its row.
     fn id(&self) -> &'static str;
 
     /// What the settings row has to collect before `connect` can run.

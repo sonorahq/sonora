@@ -40,6 +40,17 @@ pub fn drop_into(bounds: Bounds<Pixels>, position: Point<Pixels>) -> bool {
         && position.y < bounds.bottom() - quarter
 }
 
+/// Whether the picked rows already sit in `gap`, where dropping them there would change nothing.
+/// Only a run picked without gaps has such a place: every gap from the one before its first row
+/// to the one after its last. Picked rows with rows unpicked between them are pulled together by
+/// any drop, so every gap moves them.
+pub fn picked_gap_sits(picked: &[usize], gap: usize) -> bool {
+    let (Some(&first), Some(&last)) = (picked.first(), picked.last()) else {
+        return false;
+    };
+    last >= first && picked.len() == last - first + 1 && (first..=last + 1).contains(&gap)
+}
+
 pub fn drop_marker(edge: Edge, cx: &App) -> Div {
     let line = div()
         .absolute()
@@ -72,6 +83,7 @@ pub struct Ghost {
     base: Div,
     position: Point<Pixels>,
     label: SharedString,
+    more: Option<SharedString>,
     cover: Option<String>,
     fallback: Option<SharedString>,
     badge: Option<SharedString>,
@@ -85,6 +97,7 @@ impl Ghost {
             base: div(),
             position,
             label: label.into(),
+            more: None,
             cover: None,
             fallback: None,
             badge: None,
@@ -106,6 +119,13 @@ impl Ghost {
 
     pub fn circle(mut self) -> Self {
         self.round = true;
+        self
+    }
+
+    /// A count of the other items that travel along, such as `+3`. It sits after the label and
+    /// stays whole while a long label truncates.
+    pub fn more(mut self, count: impl Into<SharedString>) -> Self {
+        self.more = Some(count.into());
         self
     }
 
@@ -148,6 +168,9 @@ impl RenderOnce for Ghost {
             .text_color(theme.foreground)
             .children(leading)
             .child(div().min_w_0().truncate().child(self.label))
+            .when_some(self.more, |chip, more| {
+                chip.child(div().flex_none().whitespace_nowrap().child(more))
+            })
             .when_some(self.badge, |chip, badge| {
                 chip.child(
                     svg()
@@ -163,5 +186,46 @@ impl RenderOnce for Ghost {
             .pl(self.position.x + NUDGE)
             .pt(self.position.y + NUDGE)
             .child(chip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::picked_gap_sits;
+
+    #[test]
+    fn the_gaps_a_picked_run_already_sits_in_are_not_offered() {
+        // rows picked next to each other sit in every gap from the one before the first to the
+        // one after the last
+        for gap in 1..=3 {
+            assert!(
+                picked_gap_sits(&[1, 2], gap),
+                "gap {gap} is where the run sits"
+            );
+        }
+        assert!(!picked_gap_sits(&[1, 2], 0));
+        assert!(!picked_gap_sits(&[1, 2], 4));
+        assert!(
+            picked_gap_sits(&[1], 1),
+            "a row dropped before itself stays"
+        );
+        assert!(picked_gap_sits(&[1], 2), "a row dropped after itself stays");
+    }
+
+    #[test]
+    fn picked_rows_apart_move_at_every_gap() {
+        // dropping the two picked rows anywhere pulls them together, even at the gap just
+        // before the first or just after the last, so none of those gaps is a no-op
+        for gap in 0..=4 {
+            assert!(
+                !picked_gap_sits(&[0, 2], gap),
+                "gap {gap} still moves the picked rows"
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_picked_offers_every_gap() {
+        assert!(!picked_gap_sits(&[], 0));
     }
 }

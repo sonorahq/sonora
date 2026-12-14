@@ -1,9 +1,11 @@
 # track menu
 menu-new-playlist = New playlist
+menu-new-folder = New folder
 menu-import-playlist = Import playlist…
 menu-playlist-from-folder = Playlist from folder…
 menu-no-playlists = No playlists
 menu-search-playlists = Search a playlist
+menu-search-folders = Search a folder
 menu-save-library = Library
 menu-add-to-library = Add to Favorites
 menu-remove-from-library = Remove from Favorites
@@ -19,10 +21,13 @@ menu-download = Download
 menu-remove-download = Remove download
 menu-downloading = Downloading. Click to stop
 menu-start-radio = Start radio
+menu-repost = Repost
+menu-unrepost = Remove repost
 menu-go-to-album = Go to album
 menu-go-to-artist = Go to artist
-menu-go-to-playlist = Go to playlist
 menu-go-to-folder = Go to folder
+menu-move-to-folder = Move to folder
+menu-folder-top = No folder
 menu-view-details = View details
 menu-copy-link = Copy link
 menu-select-all = Select all
@@ -33,6 +38,8 @@ menu-remove-playlist-from-library = Remove from Library
 menu-make-playlist-public = Make public
 menu-make-playlist-private = Make private
 menu-play-artist = Play artist
+menu-play-album = Play album
+menu-play-playlist = Play playlist
 
 # playlist editor
 menu-copy-link-none = This has no link to share
@@ -121,6 +128,11 @@ playlist-cover-not-a-picture = This file is not a JPEG, PNG or WebP picture
 
 # cover viewer
 playlist-delete-title = Delete playlist
+folder-name-placeholder = Folder name
+folder-create-title = Create folder
+folder-rename-title = Rename folder
+folder-delete-title = Delete folder
+folder-delete-confirm = Delete “{ $name }”? The playlists in it stay in your library.
 playlist-again-title = Add it again?
 playlist-again-confirm = This track is already in “{ $name }”. Add another copy?
 playlist-again-add = Add again
@@ -167,12 +179,14 @@ confirm-delete-track-files = { $count ->
    *[other] The { $count } files will be permanently deleted from disk. This cannot be undone.
     }
 confirm-uninstall-widevine-title = Uninstall the Widevine module?
-confirm-uninstall-widevine = Sonora deletes the copy it downloaded from Google. Apple Music tracks stop playing until it is downloaded again.
+confirm-uninstall-widevine = Sonora deletes the copy it downloaded from Google. Apple Music tracks and label releases on SoundCloud stop playing until it is downloaded again.
 confirm-remove-soloist-title = Remove Soloist?
 confirm-remove-soloist = Sonora deletes the Soloist program, your API key and its sign-in. Spotify goes back to the built-in player.
 confirm-remove-downloads-title = Remove all downloads?
 confirm-remove-downloads = Every song you downloaded is deleted from this computer, from every service. They stream again until you download them once more.
 confirm-delete-named = Delete “{ $name }”? This cannot be undone.
+confirm-delete-comment-title = Delete this comment?
+confirm-delete-comment = It goes from the song for everyone, and this cannot be undone.
 confirm-open-website-title = Open a website?
 confirm-open-website = This opens { $url } in your browser.
 confirm-continue = Continue

@@ -144,10 +144,6 @@ settings-motion = Kurangi animasi
 settings-motion-detail = Lewati animasi dan transisi antarmuka
 settings-pace = Kecepatan animasi
 settings-pace-detail = Atur seberapa cepat animasi antarmuka berjalan
-settings-saver = Batasi FPS jendela tidak aktif
-settings-saver-detail = Perubahan berlaku setelah Sonora dimulai ulang.
-settings-saver-lower = Turunkan batas FPS
-settings-saver-higher = Naikkan batas FPS
 settings-corners = Kelengkungan sudut
 settings-corners-detail = Atur kelengkungan sudut permukaan dan tombol pada aplikasi
 settings-page-width = Lebar halaman
@@ -541,7 +537,6 @@ motion-never = Tidak pernah
 pace-slow = Lambat
 pace-base = Standar
 pace-quick = Cepat
-saver-off = Nonaktif
 
 update-available = Sonora { $version } telah dirilis
 update-detail = Anda menggunakan versi { $running }. Baca perubahannya, atau perbarui sekarang.
@@ -607,3 +602,50 @@ settings-team-others = { $count ->
 settings-radio-stations = Stasiun radio
 settings-radio-stations-detail = Radio internet yang dapat didengarkan melalui alamat streaming-nya. Setelah ditambahkan, Radio akan tampil di bilah sisi
 settings-radio-stations-none = Belum ada stasiun
+
+settings-launch-at-login = Buka saat masuk
+settings-launch-at-login-detail = Jalankan Sonora saat Anda masuk ke komputer
+settings-panels-detail = Atur bilah judul, bilah sisi, dan bilah pemutar
+settings-discord-badge = Lencana
+settings-discord-badge-detail = Gambar kecil pada sampul: layanan asal lagu, artis, atau Sonora
+settings-discord-badge-provider = Penyedia
+settings-discord-badge-artist = Foto artis
+settings-discord-badge-off = Tidak ada
+settings-discord-show-album = Tampilkan album
+settings-discord-show-album-detail = Cantumkan nama album di baris bawah nama artis
+settings-skip-ai-music = Blokir musik AI
+settings-skip-ai-music-detail = Menghapus lagu yang ditandai dibuat oleh AI oleh layanan streaming Anda atau daftar komunitas dari antrean dan radio. Lagu yang Anda putar sendiri tetap diputar
+soloist-signing-in = Masuk dengan Soloist ke akun Spotify Anda…
+soloist-pair-manual = Soloist tidak dapat masuk secara otomatis. Pilih dari aplikasi Spotify sebagai gantinya.
+settings-discord-cover-official = Gunakan server sampul resmi
+settings-discord-cover-server-hint = https://covers.example.com
+settings-provider-plan-refused = Sedang digunakan · Memerlukan paket berbayar
+settings-ai = Pelajari cara kami menggunakan AI dalam pengembangan
+
+keybind-open-home = Buka Beranda
+
+keybind-open-history = Buka Baru Diputar
+
+keybind-open-songs = Buka Lagu
+
+keybind-open-albums = Buka Album
+
+keybind-open-artists = Buka Artis
+
+keybind-open-playlists = Buka Daftar Putar
+
+keybind-open-radio = Buka Radio
+
+keybind-toggle-sidebar = Tampilkan atau sembunyikan bilah sisi
+
+settings-background-image = Gambar latar
+
+settings-background-image-detail = Tampilkan gambar atau GIF di balik seluruh aplikasi. Opasitas mengatur seberapa jelas tampilannya
+
+settings-background-image-choose = Pilih gambar
+
+settings-background-image-change = Ubah
+
+settings-background-image-remove = Hapus gambar latar
+
+settings-lyrics-provider-unison = Unison

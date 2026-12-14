@@ -22,6 +22,7 @@ use ui::{
 };
 
 use crate::chrome::{Chrome, Sides};
+use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
 use crate::shared::hits::{HitActions as _, HitCard as _, KindName as _};
@@ -316,10 +317,12 @@ impl SearchView {
                 return offers;
             }
         }
+        // a name credited on a song with no account behind it has nowhere to go from a shortcut
         offers.extend(
             suggestions
                 .hits()
                 .iter()
+                .filter(|hit| hit.opens())
                 .take(SUGGESTED)
                 .map(|hit| Offer::Hit(Box::new(hit.clone()))),
         );
@@ -381,7 +384,9 @@ impl SearchView {
     }
 
     fn search_text(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.search.update(cx, |search, cx| search.ask(query, cx));
+        let suggestions = self.suggestions.clone();
+        self.search
+            .update(cx, |search, cx| search.ask_after(query, &suggestions, cx));
         self.close_panel(cx);
     }
 
@@ -883,7 +888,7 @@ impl SearchView {
         let current = self.current(hit);
 
         hit.card(place, compact, current, cx)
-            .when(opens(hit), |card| card.press(pressed(hit, me)))
+            .when(hit.opens(), |card| card.press(pressed(hit, me)))
             .when_some(self.transport(hit, me, cx), |card, (playing, play)| {
                 card.play(playing, play)
             })
@@ -976,7 +981,8 @@ impl SearchView {
                 card.play(playing, play)
             })
             .when_some(hit.pin(), Pinnable::pin)
-            .when(opens(hit), |card| card.press(pressed(hit, &me)))
+            .when(hit.opens(), |card| card.press(pressed(hit, &me)))
+            .when_some(hit.peek(), |card, peek| card.reads_ahead(peek))
             .when_some(HitMenu::of(hit, cx), |card, target| {
                 card.on_mouse_down(MouseButton::Right, menu(target, &me))
             })
@@ -1314,12 +1320,6 @@ fn seat(kind: Kind) -> usize {
         Kind::Playlist => 3,
         Kind::Station => 4,
     }
-}
-
-/// Whether pressing the card of `hit` does anything. Only an artist the provider gave no id
-/// has no page to open.
-fn opens(hit: &Hit) -> bool {
-    !matches!(hit, Hit::Artist(artist) if artist.id.is_none())
 }
 
 /// What a press on the card of `hit` does: a song starts its radio and a station tunes in, each

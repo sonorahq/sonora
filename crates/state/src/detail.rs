@@ -14,7 +14,7 @@ use music::{
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
-use crate::catalog::album_release_ended;
+use crate::catalog::{CatalogSource, album_release_ended};
 use crate::{
     Io, Library, LibraryEvent, Network, Outcome, Session, SessionEvent, SessionState, Shelf,
     Sonora, Toasts, join, mosaic,
@@ -36,6 +36,16 @@ pub enum Collection {
 enum Loaded {
     Album(Arc<AlbumDetail>),
     Playlist(Arc<PlaylistDetail>),
+}
+
+/// What a playlist page found to open with before asking the provider page by page.
+enum Opening {
+    /// The page kept after the last whole read, read again behind it.
+    Kept(PlaylistDetail),
+    /// A whole read made while the pointer rested on a link to the playlist.
+    Read(PlaylistDetail),
+    /// Nothing, so the provider is asked as usual.
+    Unread,
 }
 
 /// Whether the tracks on a page can be dragged into a new order.
@@ -75,6 +85,50 @@ impl Reorder {
     }
 }
 
+/// The rows a playlist page leaves out while their removal waits for its toast to go, each
+/// with the place it had among the rows still shown when it left.
+#[derive(Default)]
+struct Withheld(Vec<(usize, Track)>);
+
+impl Withheld {
+    /// Appends `rows` to `shown`, keeping back the ones whose track `hidden` names.
+    fn keep_back(
+        &mut self,
+        shown: &mut Vec<Track>,
+        rows: impl IntoIterator<Item = Track>,
+        hidden: &HashSet<TrackId>,
+    ) {
+        for row in rows {
+            match row.id.as_ref().is_some_and(|id| hidden.contains(id)) {
+                true => self.0.push((shown.len(), row)),
+                false => shown.push(row),
+            }
+        }
+    }
+
+    /// Puts the kept-back rows of `tracks` into `shown` where they were. Every row goes back,
+    /// the last one kept back first so each place counts the rows it was counted with, and the
+    /// rows of other tracks are then kept back again from the whole list. A place past the end
+    /// of `shown`, left by rows that went since, lands at the end.
+    fn restore(&mut self, shown: &mut Vec<Track>, tracks: &HashSet<TrackId>) {
+        let mut still = HashSet::new();
+        for (place, row) in self.0.drain(..).rev() {
+            if let Some(id) = row.id.as_ref().filter(|id| !tracks.contains(*id)) {
+                still.insert(id.clone());
+            }
+            shown.insert(place.min(shown.len()), row);
+        }
+        let rows = std::mem::take(shown);
+        self.keep_back(shown, rows, &still);
+    }
+
+    /// Lets go of the rows of `tracks`, which the provider has dropped.
+    fn forget(&mut self, tracks: &HashSet<TrackId>) {
+        self.0
+            .retain(|(_, row)| !row.id.as_ref().is_some_and(|id| tracks.contains(id)));
+    }
+}
+
 pub struct Header {
     pub kind: Collection,
     /// What kind of release an album is, `None` for a playlist.
@@ -108,6 +162,8 @@ pub struct Detail {
     album: Option<Album>,
     playlist: Option<Playlist>,
     tracks: Vec<Track>,
+    /// Rows of the playlist left out of `tracks` while an Undo can still bring them back.
+    withheld: Withheld,
     continuation: Option<String>,
     playlist_revision: Option<Vec<u8>>,
     playlist_mix: Option<PlaylistMix>,
@@ -139,6 +195,9 @@ pub struct Detail {
     /// Whether a load of the playlist was put off while its new order waits to be written, so it
     /// runs once the order is written.
     reload_after_order: bool,
+    /// Whether the rows are the kept copy, or the rows from before a change, while the whole
+    /// playlist is read again behind them. They play, and edits wait for the fresh rows.
+    stale: bool,
 }
 
 impl EventEmitter<DetailEvent> for Detail {}
@@ -231,12 +290,28 @@ impl Detail {
             LibraryEvent::ReorderFailed(playlist) if this.id.as_ref() == Some(playlist) => {
                 this.load(Collection::Playlist, playlist.clone(), false, cx);
             }
+            LibraryEvent::TracksHeld { playlist, tracks } if this.id.as_ref() == Some(playlist) => {
+                let held: HashSet<TrackId> = tracks.iter().cloned().collect();
+                let rows = std::mem::take(&mut this.tracks);
+                this.withheld.keep_back(&mut this.tracks, rows, &held);
+                cx.notify();
+            }
+            LibraryEvent::TracksRestored { playlist, tracks }
+                if this.id.as_ref() == Some(playlist) =>
+            {
+                let restored: HashSet<TrackId> = tracks.iter().cloned().collect();
+                this.withheld.restore(&mut this.tracks, &restored);
+                this.keep_page(cx);
+                cx.notify();
+            }
             LibraryEvent::TracksDropped { playlist, tracks }
                 if this.id.as_ref() == Some(playlist) =>
             {
-                let dropped: HashSet<&TrackId> = tracks.iter().collect();
+                let dropped: HashSet<TrackId> = tracks.iter().cloned().collect();
+                this.withheld.forget(&dropped);
                 this.tracks
                     .retain(|shown| !shown.id.as_ref().is_some_and(|id| dropped.contains(id)));
+                this.keep_page(cx);
                 cx.notify();
             }
             LibraryEvent::TracksHidden(ids) => {
@@ -261,6 +336,12 @@ impl Detail {
             if playlist.cover.is_none() {
                 playlist.cover = this.playlist.as_ref().and_then(|shown| shown.cover.clone());
             }
+            // Deezer's library listing names no owner, so the one the page loaded stays.
+            if playlist.owner.is_empty()
+                && let Some(shown) = this.playlist.as_ref()
+            {
+                playlist.owner.clone_from(&shown.owner);
+            }
             if this.playlist.as_ref() == Some(&playlist) {
                 return;
             }
@@ -277,6 +358,7 @@ impl Detail {
             album: None,
             playlist: None,
             tracks: Vec::new(),
+            withheld: Withheld::default(),
             continuation: None,
             playlist_revision: None,
             playlist_mix: None,
@@ -303,6 +385,7 @@ impl Detail {
             release: None,
             release_tries: 0,
             reload_after_order: false,
+            stale: false,
         }
     }
 
@@ -402,6 +485,7 @@ impl Detail {
             && !self.loading_more
             && self.continuation.is_none()
             && self.error.is_none()
+            && !self.stale
     }
 
     /// Appends provider pages in sequence while keeping the first page immediately usable.
@@ -433,19 +517,16 @@ impl Detail {
                 this.request = None;
                 match loaded {
                     Ok((tracks, continuation)) => {
-                        let offset = this.tracks.len() as u32;
-                        this.tracks.extend(tracks.into_iter().enumerate().map(
-                            |(index, mut track)| {
-                                track.track_number = offset + index as u32 + 1;
-                                track
-                            },
-                        ));
+                        this.take_rows(tracks, cx);
                         this.continuation = continuation;
                         if let Some(playlist) = this.playlist.as_mut()
                             && playlist.track_count < this.tracks.len() as u32
                         {
                             playlist.track_count = this.tracks.len() as u32;
                             this.header = Some(playlist_header(playlist));
+                        }
+                        if this.continuation.is_none() {
+                            this.keep_page(cx);
                         }
                         this.load_more(cx);
                     }
@@ -481,31 +562,50 @@ impl Detail {
     /// provider refuses it. A page with a row that has no id cannot name what it shows, so it
     /// moves nothing.
     pub fn move_track(&mut self, from: usize, to: usize, cx: &mut Context<Self>) -> bool {
-        let len = self.tracks.len();
-        if self.reorder(cx) != Reorder::On || from >= len || to >= len || from == to {
+        if to >= self.tracks.len() {
             return false;
         }
-        let Some(playlist_id) = self.id.clone() else {
-            return false;
+        let gap = match to > from {
+            true => to + 1,
+            false => to,
         };
-        let Some(seen) = self
+        self.move_tracks(&[from], gap, cx).is_some()
+    }
+
+    /// Moves the playlist's rows `rows` together into `gap`, the place before row `gap` counted
+    /// before the move, and answers where the first of them landed. The rows keep their order
+    /// among themselves, and the library writes the new order as one change, as a single move
+    /// does.
+    pub fn move_tracks(
+        &mut self,
+        rows: &[usize],
+        gap: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        if self.reorder(cx) != Reorder::On {
+            return None;
+        }
+        if rows.iter().any(|&row| row >= self.tracks.len()) {
+            return None;
+        }
+        let playlist_id = self.id.clone()?;
+        let seen = self
             .tracks
             .iter()
             .map(|track| track.id.clone())
-            .collect::<Option<Vec<TrackId>>>()
-        else {
-            return false;
-        };
+            .collect::<Option<Vec<TrackId>>>()?;
         let mut wanted = seen.clone();
-        music::order::move_item(&mut wanted, from, to);
+        let at = music::order::move_items(&mut wanted, rows, gap)?;
         self.library.update(cx, |library, cx| {
             library.reorder_playlist(playlist_id, seen, wanted, cx);
         });
-        music::order::move_item(&mut self.tracks, from, to);
         self.reload_after_order |=
             self.mix_task.is_some() || self.playlist_mix().is_some_and(|mix| mix.enabled);
+        let landed = music::order::move_items(&mut self.tracks, rows, gap);
+        debug_assert_eq!(landed, Some(at));
+        self.keep_page(cx);
         cx.notify();
-        true
+        Some(at)
     }
 
     pub fn remove_from_playlist(&mut self, track_id: TrackId, cx: &mut Context<Self>) {
@@ -738,9 +838,117 @@ impl Detail {
         }
         self.loading_more = false;
         self.reload_after_order = self.library.read(cx).reordering(&id);
-
-        self.loading = true;
         self.error = None;
+        self.stale = false;
+        match kind {
+            Collection::Playlist if !self.tracks.is_empty() => self.renew(id, catalog, cx),
+            Collection::Playlist if !fresh => self.open_kept(id, catalog, cx),
+            _ => self.fetch(kind, id, fresh, catalog, cx),
+        }
+    }
+
+    /// Opens a playlist from the page kept after its last whole read and reads it again behind
+    /// that. With no kept page it waits for a read made ahead of the press when one is on its
+    /// way, and otherwise asks the provider as usual.
+    fn open_kept(&mut self, id: ItemId, catalog: Arc<CatalogSource>, cx: &mut Context<Self>) {
+        self.loading = true;
+        cx.notify();
+        let read = self.io.spawn({
+            let (catalog, id) = (catalog.clone(), id.clone());
+            async move {
+                if let Some(kept) = catalog.kept_playlist(&id).await {
+                    return Ok(Opening::Kept(kept));
+                }
+                match catalog.reading_ahead(&id) {
+                    true => catalog.renew_playlist(&id).await.map(Opening::Read),
+                    false => Ok(Opening::Unread),
+                }
+            }
+        });
+        self.request = Some(read.abort_handle());
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let opened = join(read).await.unwrap_or(Opening::Unread);
+            this.update(cx, |this, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                this.request = None;
+                match opened {
+                    Opening::Kept(kept) => {
+                        this.loading = false;
+                        this.adopt(Loaded::Playlist(Arc::new(kept)), cx);
+                        this.renew(id, catalog, cx);
+                    }
+                    Opening::Read(whole) => {
+                        this.loading = false;
+                        this.adopt(Loaded::Playlist(Arc::new(whole)), cx);
+                        cx.notify();
+                    }
+                    Opening::Unread => this.fetch(Collection::Playlist, id, false, catalog, cx),
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Reads the whole playlist behind the rows the page shows, which stay playable, and puts
+    /// it in their place once every row is in. A read made while the pointer rested on a link to
+    /// the playlist stands in for it. A failure leaves the rows as they are.
+    fn renew(&mut self, id: ItemId, catalog: Arc<CatalogSource>, cx: &mut Context<Self>) {
+        self.loading = false;
+        self.stale = true;
+        cx.notify();
+        let request = self
+            .io
+            .spawn(async move { catalog.renew_playlist(&id).await });
+        self.request = Some(request.abort_handle());
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let loaded = join(request).await;
+            this.update(cx, |this, cx| {
+                this.request = None;
+                match crate::settled(loaded, cx) {
+                    Ok(detail) => {
+                        this.stale = false;
+                        this.adopt(Loaded::Playlist(Arc::new(detail)), cx);
+                    }
+                    Err(reason) => log::warn!("detail: cannot load the playlist again: {reason}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Keeps the playlist for the next time it opens once the page holds every row of it,
+    /// fresh, which is after it listed the playlist to the end or changed it.
+    fn keep_page(&self, cx: &App) {
+        let (Some(id), Some(playlist)) = (self.id.as_ref(), self.playlist.clone()) else {
+            return;
+        };
+        if !self.playlist_tracks_complete() {
+            return;
+        }
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(id)) else {
+            return;
+        };
+        let tracks = self.tracks.clone();
+        drop(
+            self.io
+                .spawn(async move { catalog.keep_playlist(playlist, tracks).await }),
+        );
+    }
+
+    /// Asks the provider for the page, showing the loading state until it lands. A playlist
+    /// shows its first rows as the provider sends them.
+    fn fetch(
+        &mut self,
+        kind: Collection,
+        id: ItemId,
+        fresh: bool,
+        catalog: Arc<CatalogSource>,
+        cx: &mut Context<Self>,
+    ) {
+        self.loading = true;
         cx.notify();
 
         let local = id
@@ -805,6 +1013,7 @@ impl Detail {
                         if kind == Collection::Playlist {
                             this.load_mix(id, cx);
                         }
+                        this.keep_page(cx);
                     }
                     Ok(None) => {
                         this.clear();
@@ -869,8 +1078,18 @@ impl Detail {
             self.header = Some(playlist_header(&playlist));
             self.playlist = Some(playlist);
         }
-        self.tracks.extend(batch.tracks);
+        self.take_rows(batch.tracks, cx);
         cx.notify();
+    }
+
+    /// Appends rows the provider listed for the playlist on the page, leaving out the ones
+    /// whose removal waits for its toast to go.
+    fn take_rows(&mut self, rows: impl IntoIterator<Item = Track>, cx: &App) {
+        let hidden = match self.id.as_ref() {
+            Some(id) => self.library.read(cx).withheld(id),
+            None => HashSet::new(),
+        };
+        self.withheld.keep_back(&mut self.tracks, rows, &hidden);
     }
 
     /// Reuses a library cover or disk mosaic when the provider's playlist has no usable cover.
@@ -963,7 +1182,9 @@ impl Detail {
                 }
                 self.header = Some(playlist_header(&playlist));
                 self.playlist = Some(playlist);
-                self.tracks = detail.tracks.clone();
+                self.tracks.clear();
+                self.withheld = Withheld::default();
+                self.take_rows(detail.tracks.iter().cloned(), cx);
                 self.continuation = detail.continuation.clone();
                 self.playlist_revision.clone_from(&detail.playlist.revision);
             }
@@ -986,12 +1207,14 @@ impl Detail {
         self.mosaic = None;
         self.release = None;
         self.release_tries = 0;
+        self.stale = false;
         self.id = None;
         self.header = None;
         self.kind = None;
         self.album = None;
         self.playlist = None;
         self.tracks.clear();
+        self.withheld = Withheld::default();
         self.continuation = None;
         self.playlist_revision = None;
         self.also_like.clear();
@@ -1159,6 +1382,7 @@ mod tests {
             blend: false,
             public: false,
             cover: None,
+            cover_origin: music::CoverOrigin::Unknown,
             track_count: 3,
             modified_at: None,
             read_only: false,
@@ -1192,5 +1416,36 @@ mod tests {
         let mut shared = playlist(false);
         shared.collaborative = true;
         assert_eq!(Reorder::of(Some(&shared), true, true), Reorder::On);
+    }
+
+    #[test]
+    fn an_undone_removal_puts_rows_back_in_their_places() {
+        let row = |name: &str| Track {
+            id: Some(TrackId::from(name)),
+            ..Default::default()
+        };
+        let names = |rows: &[Track]| -> Vec<String> {
+            rows.iter()
+                .filter_map(|row| row.id.as_ref().map(ToString::to_string))
+                .collect()
+        };
+        let set = |ids: &[&str]| ids.iter().map(|&id| TrackId::from(id)).collect();
+        let mut withheld = Withheld::default();
+        let mut shown = Vec::new();
+        let listed = ["a", "b", "c", "d", "e", "c"].map(row);
+        withheld.keep_back(&mut shown, listed, &set(&["c"]));
+        assert_eq!(names(&shown), ["a", "b", "d", "e"]);
+
+        // a second removal while the toast is up, counted from the rows left by the first
+        let rows = std::mem::take(&mut shown);
+        withheld.keep_back(&mut shown, rows, &set(&["a", "e"]));
+        assert_eq!(names(&shown), ["b", "d"]);
+
+        // re-adding the first removed track alone puts it back among the rows still shown
+        withheld.restore(&mut shown, &set(&["c"]));
+        assert_eq!(names(&shown), ["b", "c", "d", "c"]);
+
+        withheld.restore(&mut shown, &set(&["a", "e"]));
+        assert_eq!(names(&shown), ["a", "b", "c", "d", "e", "c"]);
     }
 }

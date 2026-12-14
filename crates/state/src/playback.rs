@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
 use futures::future::BoxFuture;
+use futures::stream::{self, StreamExt as _};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
 use logic::live::ListenMode;
 use logic::station::{self, unheard};
@@ -67,12 +68,14 @@ use crate::on_air::OnAir;
 use crate::queue::{Queue, QueuePlacement};
 use serde::{Deserialize, Serialize};
 
-use crate::devices::{collection_of, lined_up};
+use crate::devices::{collection_of, lined_up, recent_queue};
 use crate::{
     AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, QueueKind, QueuePosition,
     Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
 };
 
+/// How many dropped songs are read at once.
+const SONG_READS: usize = 8;
 const POSITION_INTERVAL: Duration = Duration::from_millis(500);
 const CLOCK_SETTLE: Duration = Duration::from_secs(1);
 /// How far a position report may be from the clock and still be eased in. A report further off
@@ -606,10 +609,10 @@ impl Origin {
     }
 }
 
-/// What a queue fetch reads: a whole collection, or one song by its id.
+/// What a queue fetch reads: a whole collection, or songs by their ids in the order they go in.
 enum Wanted {
     Collection(Origin),
-    Song(TrackId),
+    Songs(Vec<TrackId>),
 }
 
 /// A station the queue was started from: the collection its tracks are tagged with, and the
@@ -809,6 +812,12 @@ pub struct Playback {
     /// How many tracks played out to their end, which a Sonora Session tells apart from the
     /// listener moving on.
     ends: u64,
+    /// How many tracks were given up on after failing to load, which a Sonora Session tells
+    /// apart from the listener moving on, so one member's failure never skips the song for
+    /// everyone.
+    fails: u64,
+    /// The track given up on last, which a Sonora Session matches against the song it plays.
+    given_up: Option<TrackId>,
     /// How many times something was started or asked for, so work that gathers tracks for a
     /// while can tell whether the listener moved on before it finished.
     starts: u64,
@@ -979,6 +988,8 @@ impl Playback {
             seeks: 0,
             starts: 0,
             ends: 0,
+            fails: 0,
+            given_up: None,
             lead_in: None,
         };
         // Start the local engine at startup so files can play before the first scan.
@@ -1397,7 +1408,7 @@ impl Playback {
             }
         }
         if !track.playable {
-            return self.failed(format!("{} is not available to stream", track.name), cx);
+            return self.unavailable(track, cx);
         }
         if let Some(reason) = self.reason(&id, cx) {
             return Self::unreachable(reason, start, cx);
@@ -1468,8 +1479,19 @@ impl Playback {
         self.begin(tracks, index, origin, cx);
     }
 
+    /// Plays `track` on its own from `at`, as a page plays a song from one of its moments. A
+    /// seek after `start` would be lost while the track loads. Another device that has
+    /// playback starts the song from its beginning.
+    pub fn start_from(&mut self, track: Track, at: Duration, cx: &mut Context<Self>) {
+        if !track.playable {
+            return;
+        }
+        self.fetch = None;
+        self.begin_at(vec![track], 0, None, at, cx);
+    }
+
     /// Replaces the queue with `tracks` and plays the one at `index` here from `at`, as another
-    /// device handed it over. A seek after `start` would be lost while the track loads.
+    /// device handed it over.
     pub(crate) fn start_at(
         &mut self,
         tracks: Vec<Track>,
@@ -1551,7 +1573,7 @@ impl Playback {
             return self.failed(format!("{} has no track id", seed.name), cx);
         };
         if !seed.playable {
-            return self.failed(format!("{} is not available to stream", seed.name), cx);
+            return self.unavailable(seed, cx);
         }
         // a station has no radio of songs like it, so it plays on its own
         if ListenMode::of(Some(seed)).live() {
@@ -1835,11 +1857,21 @@ impl Playback {
                     let mut tracks = Vec::new();
                     let mut unread = Vec::new();
                     for path in paths {
-                        match provider.track_from_path(&path) {
-                            Some(track) => tracks.push(track),
-                            None => {
-                                log::warn!("local: cannot open {}", path.display());
-                                unread.push(Unread::of(&path));
+                        let files = provider
+                            .files_from_playlist(&path)
+                            .or_else(|| provider.files_from_folder(&path))
+                            .unwrap_or_else(|| vec![path.clone()]);
+                        if files.is_empty() {
+                            log::warn!("local: nothing to play in {}", path.display());
+                            unread.push(Unread::of(&path));
+                        }
+                        for file in files {
+                            match provider.track_from_path(&file) {
+                                Some(track) => tracks.push(track),
+                                None => {
+                                    log::warn!("local: cannot open {}", file.display());
+                                    unread.push(Unread::of(&file));
+                                }
                             }
                         }
                     }
@@ -1899,16 +1931,18 @@ impl Playback {
         self.place(tracks, origin, QueuePlacement::Gap(gap), cx);
     }
 
-    /// Fetches a pinned collection and inserts it `gap` tracks ahead, or at the end. A pinned
-    /// song goes in on its own, without an origin, and a station or a folder never joins songs.
-    pub fn enqueue_pin(&mut self, pin: &Pin, gap: Option<usize>, cx: &mut Context<Self>) {
-        let wanted = match pin.kind {
-            PinKind::Station => return,
-            PinKind::Song => Wanted::Song(crate::pinned_track(pin)),
-            _ => match Origin::of_pin(pin) {
+    /// Fetches dropped pins and inserts them `gap` tracks ahead, or at the end. Songs go in
+    /// without an origin, in the order given, and a pinned collection goes in alone. A station
+    /// or a folder never joins songs, and neither does a mix of songs and anything else.
+    pub fn enqueue_pins(&mut self, pins: &[Pin], gap: Option<usize>, cx: &mut Context<Self>) {
+        let songs = pins.iter().all(|pin| pin.kind == PinKind::Song);
+        let wanted = match pins {
+            _ if songs => Wanted::Songs(pins.iter().map(crate::pinned_track).collect()),
+            [pin] if pin.kind != PinKind::Station => match Origin::of_pin(pin) {
                 Some(origin) => Wanted::Collection(origin),
                 None => return,
             },
+            _ => return,
         };
         self.enqueue_from(wanted, QueuePlacement::Gap(gap.unwrap_or(usize::MAX)), cx);
     }
@@ -1951,16 +1985,9 @@ impl Playback {
         if self.enqueue.is_some() {
             return;
         }
-        let shelf = match &wanted {
-            Wanted::Collection(origin) => origin.shelf(),
-            Wanted::Song(id) => Shelf::of_track(id),
-        };
-        let Some(client) = self.client_for(shelf, cx) else {
-            return;
-        };
         let origin = match &wanted {
             Wanted::Collection(origin) => Some(origin.clone()),
-            Wanted::Song(_) => None,
+            Wanted::Songs(_) => None,
         };
         let source = match origin.as_ref().map(|origin| origin.whence) {
             Some(Whence::Album) => "album",
@@ -1968,20 +1995,40 @@ impl Playback {
             Some(Whence::Artist) => "artist",
             _ => "tracks",
         };
-        let features = self.features(shelf, cx);
-        let skip_ai = self.skips_ai(cx);
-        self.enqueue = Some(Io::global(cx).load(
-            async move {
-                match wanted {
-                    Wanted::Collection(origin) => origin
+        let load: BoxFuture<'static, Result<Vec<Track>>> = match wanted {
+            Wanted::Collection(origin) => {
+                let shelf = origin.shelf();
+                let Some(client) = self.client_for(shelf, cx) else {
+                    return;
+                };
+                let features = self.features(shelf, cx);
+                let skip_ai = self.skips_ai(cx);
+                let held = Self::held_favorites(&origin, cx);
+                Box::pin(async move {
+                    if let Some(tracks) = held {
+                        return Ok(Arc::unwrap_or_clone(tracks));
+                    }
+                    origin
                         .load(&*client, &features, skip_ai)
                         .await
-                        .map(|(tracks, _)| tracks),
-                    Wanted::Song(id) => {
-                        client.track(&id.to_string()).await.map(|track| vec![track])
-                    }
+                        .map(|(tracks, _)| tracks)
+                })
+            }
+            Wanted::Songs(ids) => {
+                let songs: Vec<_> = ids
+                    .iter()
+                    .filter_map(|id| {
+                        Some((self.client_for(Shelf::of_track(id), cx)?, id.to_string()))
+                    })
+                    .collect();
+                if songs.is_empty() {
+                    return;
                 }
-            },
+                Box::pin(read_songs(songs))
+            }
+        };
+        self.enqueue = Some(Io::global(cx).load(
+            load,
             move |this, loaded, cx| {
                 this.enqueue = None;
                 match loaded {
@@ -2096,17 +2143,41 @@ impl Playback {
         let io = Io::global(cx);
         let features = self.features(origin.shelf(), cx);
         let skip_ai = self.skips_ai(cx);
+        let held = Self::held_favorites(&origin, cx);
         cx.spawn(async move |this, cx| {
             if !dwell.is_zero() {
                 cx.background_executor().timer(dwell).await;
             }
             let from = origin.clone();
-            let loaded =
-                crate::join(io.spawn(async move { from.load(&*client, &features, skip_ai).await }))
-                    .await;
+            let loaded = crate::join(io.spawn(async move {
+                match held {
+                    // the library has every favorite already, so no page is read again
+                    Some(tracks) => Ok((Arc::unwrap_or_clone(tracks), None)),
+                    None => from.load(&*client, &features, skip_ai).await,
+                }
+            }))
+            .await;
             this.update(cx, |this, cx| this.collected(origin, loaded, cx))
                 .ok();
         })
+    }
+
+    /// The favorites the library holds whole, when `origin` is the favorites, so playing them
+    /// needs no second read of every page from the provider.
+    fn held_favorites(origin: &Origin, cx: &App) -> Option<Arc<Vec<Track>>> {
+        if origin.whence != Whence::Saved {
+            return None;
+        }
+        let tracks = cx
+            .try_global::<Sonora>()?
+            .library
+            .read(cx)
+            .whole_favorites(origin.shelf())?;
+        log::info!(
+            "playback: the favorites come from the {} songs the library holds",
+            tracks.len()
+        );
+        Some(tracks)
     }
 
     /// Takes the tracks of `origin` once they arrive. A press that was waiting on them starts
@@ -2219,6 +2290,18 @@ impl Playback {
         origin: Option<Origin>,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.begin_at(tracks, index, origin, Duration::ZERO, cx)
+    }
+
+    /// `begin`, with the track at `index` playing from `at` where the local queue takes it.
+    fn begin_at(
+        &mut self,
+        tracks: Vec<Track>,
+        index: usize,
+        origin: Option<Origin>,
+        at: Duration,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.starts += 1;
         if self.hand_over(&tracks, index, origin.as_ref(), cx) {
             return false;
@@ -2237,16 +2320,22 @@ impl Playback {
             .update(cx, |queue, cx| queue.start(tracks, index, origin, cx))
         else {
             if !self.has_active_playback() {
-                let problem = match name {
+                let problem = match &name {
                     Some(name) => format!("{name} is not available to stream"),
                     None => "no tracks are available to stream".to_owned(),
                 };
                 self.failed(problem, cx);
+                match name {
+                    Some(name) => {
+                        Toasts::about(Outcome::Failed, "toast-track-unavailable", name, cx)
+                    }
+                    None => Toasts::show(Outcome::Failed, "toast-nothing-available", cx),
+                }
             }
             return false;
         };
         self.leave_station();
-        self.play(&track, cx);
+        self.load_from(&track, at, Start::Pick, cx);
         true
     }
 
@@ -2638,8 +2727,11 @@ impl Playback {
         let queue = self.queue.read(cx);
         // the line ends at a song the provider cannot play, such as a local file, which another
         // engine plays in between
-        let upcoming = queue.connect_upcoming().take(lined_up(queue)).collect();
-        engine.lineup(upcoming);
+        engine.lineup(connect::QueueWindow {
+            previous: recent_queue(queue),
+            current_uid: queue.current_uid().map(str::to_owned),
+            upcoming: queue.connect_upcoming().take(lined_up(queue)).collect(),
+        });
     }
 
     /// Takes back the track lined up behind the current one, for a change that alters what
@@ -3409,6 +3501,16 @@ impl Playback {
         self.ends
     }
 
+    /// How many tracks failed to load and were given up on since launch.
+    pub fn fails(&self) -> u64 {
+        self.fails
+    }
+
+    /// The track given up on last after it failed to load.
+    pub fn given_up(&self) -> Option<&TrackId> {
+        self.given_up.as_ref()
+    }
+
     /// How many starts and fetches were asked for since launch.
     pub fn starts(&self) -> u64 {
         self.starts
@@ -3923,6 +4025,20 @@ impl Playback {
         self.restart_output(false, None, cx);
     }
 
+    /// Rebuilds the streaming engine when it plays through a program that takes the chosen
+    /// output device only as it starts, so it moves on or off that device as it comes or goes.
+    pub(crate) fn follow_chosen_output(&mut self, cx: &mut Context<Self>) {
+        if !self
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.takes_device_at_start())
+        {
+            return;
+        }
+        log::info!("playback: the chosen output came or went, restarting the streaming engine");
+        self.restart_output(false, None, cx);
+    }
+
     /// Rebuilds the local or the streaming engine, if it is running, on the audio device it
     /// should play on now. The engine of the current track reloads it where the clock stood,
     /// playing if it was and held paused there if it was not; the other one, or one with nothing
@@ -4361,6 +4477,8 @@ impl Playback {
             }
             BackendEvent::Unavailable { timed_out, .. } => {
                 let failed = self.track.take();
+                self.fails += 1;
+                self.given_up = failed.as_ref().and_then(|track| track.id.clone());
                 let target = failed.as_ref().and_then(song_target);
                 let name = failed
                     .as_ref()
@@ -4486,6 +4604,19 @@ impl Playback {
         log::error!("playback: {problem}");
         self.state = PlaybackState::Failed(problem);
         cx.notify();
+    }
+
+    /// Fails on a track its provider will not stream, such as a SoundCloud upload blocked in
+    /// this region, and says so in a toast that links to its song page.
+    fn unavailable(&mut self, track: &Track, cx: &mut Context<Self>) {
+        self.failed(format!("{} is not available to stream", track.name), cx);
+        Toasts::linked(
+            Outcome::Failed,
+            "toast-track-unavailable",
+            track.name.clone(),
+            song_target(track),
+            cx,
+        );
     }
 
     /// Asks for the current track again after the provider turned it down for now. The wait
@@ -4784,6 +4915,31 @@ fn seek_target(at: Duration, total: Duration, forward: bool) -> Duration {
     match forward {
         true => at.saturating_add(SEEK_STEP).min(total),
         false => at.saturating_sub(SEEK_STEP),
+    }
+}
+
+/// Reads songs, each through the client of its own shelf, a few at a time and in their order. A
+/// song that cannot be read is left out, and the read fails only when none could be.
+async fn read_songs(songs: Vec<(Arc<dyn MusicApi>, String)>) -> Result<Vec<Track>> {
+    let reads: Vec<_> = songs
+        .into_iter()
+        .map(|(client, id)| async move { client.track(&id).await })
+        .collect();
+    let read: Vec<Result<Track>> = stream::iter(reads).buffered(SONG_READS).collect().await;
+    let mut tracks = Vec::new();
+    let mut failure = None;
+    for song in read {
+        match song {
+            Ok(track) => tracks.push(track),
+            Err(error) => {
+                log::warn!("playback: cannot read a dropped song: {error:#}");
+                failure = Some(error);
+            }
+        }
+    }
+    match (tracks.is_empty(), failure) {
+        (true, Some(error)) => Err(error),
+        _ => Ok(tracks),
     }
 }
 

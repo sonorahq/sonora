@@ -29,8 +29,8 @@ use state::{
     Reorder, Shelf, Sonora,
 };
 use ui::{
-    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, ROW_GROUP,
-    RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
+    ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, Playing,
+    ROW_GROUP, RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
 };
 
 use crate::shared::blend::{Joined, Reach};
@@ -102,6 +102,11 @@ pub(crate) trait Tracks: 'static {
         None
     }
 
+    /// Whether rows of this list can carry a Date added at all, asked while it has no rows yet.
+    fn dates_rows(&self, _cx: &App) -> bool {
+        true
+    }
+
     /// When a row was added, as the Date added column shows and sorts it. A list may leave out
     /// a date the track carries when its neighbours from the same provider have none.
     fn added_at(&self, track: &Track, _cx: &App) -> Option<i64> {
@@ -109,19 +114,20 @@ pub(crate) trait Tracks: 'static {
     }
 }
 
-/// What a track table answers and does about the songs it shows, in the order it shows them.
-/// Display rows are positions in that order, after sorting and filtering.
+/// What a track table answers and does about its songs. Display rows are positions in the order
+/// the table shows, after sorting, filtering and searching. A search only finds songs, so the
+/// queue a play starts is every song the filters keep, in the order shown.
 pub(crate) trait TrackTable {
-    /// The first display row that can play, if any can.
+    /// The first song in the queue that can play, if any can.
     fn first_playable(&self, cx: &App) -> Option<usize>;
-    /// Whether the table shows the song `id`.
+    /// Whether the queue a play from this table starts holds the song `id`.
     fn holds(&self, id: &TrackId, cx: &App) -> bool;
     /// Where playback started from this table says it came from.
     fn whence(&self, cx: &App) -> Option<Origin>;
-    /// The shown songs in display order, the queue a play from this table starts.
+    /// The songs the filters keep in display order, the queue a play from this table starts.
     fn ordered(&self, cx: &App) -> Vec<Track>;
-    /// Starts the shown songs from `display`. A row that cannot play while the network is gone
-    /// stays inert, with its tooltip saying why.
+    /// Starts the queue from the song on display row `display`. A row that cannot play while
+    /// the network is gone stays inert, with its tooltip saying why.
     fn play(&self, display: usize, cx: &mut App);
     /// Pauses or resumes when `display` is the song already playing, and plays it otherwise.
     fn play_or_toggle(&self, display: usize, cx: &mut App);
@@ -138,23 +144,22 @@ impl TrackTable for Entity<TableState<TrackSource>> {
     fn first_playable(&self, cx: &App) -> Option<usize> {
         let state = self.read(cx);
         let delegate = state.delegate();
+        let source = delegate.source();
 
-        (0..delegate.row_count()).find(|display| {
-            delegate
-                .source()
-                .peek(delegate.row(*display), cx)
-                .is_some_and(|track| track.playable)
-        })
+        delegate
+            .kept()
+            .iter()
+            .position(|&row| source.peek(row, cx).is_some_and(|track| track.playable))
     }
 
     fn holds(&self, id: &TrackId, cx: &App) -> bool {
         let state = self.read(cx);
         let delegate = state.delegate();
+        let source = delegate.source();
 
-        (0..delegate.row_count()).any(|display| {
-            delegate
-                .source()
-                .peek(delegate.row(display), cx)
+        delegate.kept().iter().any(|&row| {
+            source
+                .peek(row, cx)
                 .is_some_and(|track| track.id.as_ref() == Some(id))
         })
     }
@@ -164,33 +169,39 @@ impl TrackTable for Entity<TableState<TrackSource>> {
     }
 
     fn ordered(&self, cx: &App) -> Vec<Track> {
-        let state = self.read(cx);
-        let delegate = state.delegate();
-
-        (0..delegate.row_count())
-            .filter_map(|display| delegate.source().at(delegate.row(display), cx))
-            .collect()
+        queue(self, None, cx).0
     }
 
     fn play(&self, display: usize, cx: &mut App) {
-        let queued = self.ordered(cx);
+        let row = self.read(cx).delegate().row(display);
+        let (queued, start) = queue(self, Some(row), cx);
+        let Some(start) = start else {
+            return;
+        };
         let playback = self.read(cx).delegate().source().playback.clone();
         let unreachable = queued
-            .get(display)
+            .get(start)
             .and_then(|track| playback.read(cx).unreachable_reason(track, cx));
         if unreachable.is_some() {
             return;
         }
         let from = self.whence(cx);
-        playback.update(cx, |playback, cx| playback.start(queued, display, from, cx));
+        playback.update(cx, |playback, cx| playback.start(queued, start, from, cx));
     }
 
     fn play_or_toggle(&self, display: usize, cx: &mut App) {
-        let queued = self.ordered(cx);
-        let Some(track) = queued.get(display).filter(|track| track.playable) else {
+        let (track, playback) = {
+            let state = self.read(cx);
+            let delegate = state.delegate();
+            let source = delegate.source();
+            (
+                source.peek(delegate.row(display), cx).cloned(),
+                source.playback.clone(),
+            )
+        };
+        let Some(track) = track.filter(|track| track.playable) else {
             return;
         };
-        let playback = self.read(cx).delegate().source().playback.clone();
         let current = playback.read(cx).track();
         let same = current.and_then(|track| track.id.as_ref()) == track.id.as_ref();
         match same {
@@ -223,6 +234,31 @@ impl TrackTable for Entity<TableState<TrackSource>> {
             cx.notify();
         });
     }
+}
+
+/// The songs the filters keep in display order, and where among them the song on source row
+/// `picked` sits. A search that hides some of them leaves them in the queue.
+fn queue(
+    table: &Entity<TableState<TrackSource>>,
+    picked: Option<usize>,
+    cx: &App,
+) -> (Vec<Track>, Option<usize>) {
+    let state = table.read(cx);
+    let delegate = state.delegate();
+    let source = delegate.source();
+
+    let mut start = None;
+    let mut tracks = Vec::with_capacity(delegate.kept().len());
+    for &row in delegate.kept() {
+        let Some(track) = source.at(row, cx) else {
+            continue;
+        };
+        if start.is_none() && picked == Some(row) {
+            start = Some(tracks.len());
+        }
+        tracks.push(track);
+    }
+    (tracks, start)
 }
 
 fn forget(
@@ -276,9 +312,6 @@ pub(crate) struct TrackSource {
     table: Option<WeakEntity<TableState<TrackSource>>>,
     sieve: TrackSieve,
     spread: RefCell<Option<Spread>>,
-    /// Which columns hold anything, kept for the rows they were worked out for, since the table
-    /// asks for every column on each step of a resize.
-    filled: RefCell<Option<Filled>>,
     /// The first row the playing track sits on, kept for the rows and the track it was found for.
     playing: RefCell<Option<(Stamp, TrackId, Option<usize>)>>,
     /// Keys the Random sort, so the shuffle holds still until the page is opened again or
@@ -315,42 +348,6 @@ impl Stamp {
             first: at(first),
             last: at(last),
             ends: hasher.finish(),
-        }
-    }
-}
-
-/// The columns worked out for the rows `stamp` tells, by field bit: those asked about so far in
-/// `known`, and the ones among them that hold anything in `filled`.
-struct Filled {
-    stamp: Stamp,
-    known: u16,
-    filled: u16,
-}
-
-impl Filled {
-    /// What is known of `field` for rows that read as `stamp`.
-    fn of(this: &Option<Self>, stamp: Stamp, field: TrackField) -> Option<bool> {
-        let bit = 1 << field as u16;
-        this.as_ref()
-            .filter(|filled| filled.stamp == stamp && filled.known & bit != 0)
-            .map(|filled| filled.filled & bit != 0)
-    }
-
-    /// Notes whether `field` holds anything in rows that read as `stamp`.
-    fn note(this: &mut Option<Self>, stamp: Stamp, field: TrackField, any: bool) {
-        let bit = 1 << field as u16;
-        if this.as_ref().is_none_or(|filled| filled.stamp != stamp) {
-            *this = Some(Self {
-                stamp,
-                known: 0,
-                filled: 0,
-            });
-        }
-        if let Some(filled) = this {
-            filled.known |= bit;
-            if any {
-                filled.filled |= bit;
-            }
         }
     }
 }
@@ -408,7 +405,6 @@ impl TrackSource {
             table: None,
             sieve: TrackSieve::default(),
             spread: RefCell::new(None),
-            filled: RefCell::new(None),
             playing: RefCell::new(None),
             seed: RandomState::new(),
         }
@@ -520,12 +516,16 @@ impl TrackSource {
         }
     }
 
-    /// Whether any shelf with songs listed here is a catalog, so a favorites filter has
-    /// something to drop.
+    /// Whether a favorites filter has something to drop. An album or a playlist can hold songs
+    /// that are not favorites on any shelf, and a library page only when a catalog shelf has
+    /// songs listed here.
     fn starrable(&self, cx: &App) -> bool {
-        let Some(library) = self.is_liked.as_ref().filter(|_| self.shelved) else {
+        let Some(library) = self.is_liked.as_ref() else {
             return false;
         };
+        if !self.shelved {
+            return self.album.is_some() || self.playlist.is_some();
+        }
         let library = library.read(cx);
         [Shelf::Streaming, Shelf::Local].into_iter().any(|shelf| {
             library.shape(shelf).is_catalog() && !library.state(shelf).tracks().is_empty()
@@ -579,6 +579,11 @@ impl TrackSource {
             Numbering::Disc if sectioned => Some(track.track_number.to_string().into()),
             Numbering::Disc => Some(format!("{}.{}", disc(track), track.track_number).into()),
         }
+    }
+
+    /// Whether the Favorites only filter is on, so a change to the favorites changes the rows.
+    pub(crate) fn favorites_only(&self) -> bool {
+        self.sieve.favorites
     }
 
     fn starred(&self, track: &Track, cx: &App) -> bool {
@@ -711,7 +716,6 @@ impl TrackSource {
         let table = self.table.clone();
         let whence = self.whence.clone();
         let row = cell.row;
-        let display = cell.display;
         index
             .preload(Box::new(move |cx| {
                 let Some(track) = source.tracks(cx).get(at).cloned() else {
@@ -721,9 +725,12 @@ impl TrackSource {
             }))
             .toggles(&self.playback, move |playback, cx| {
                 let from = whence.as_ref().and_then(|whence| whence(cx));
-                match table.as_ref().and_then(|table| table.upgrade()) {
-                    Some(table) => playback.start(table.ordered(cx), display, from, cx),
-                    None => playback.start(provider.tracks(cx).to_vec(), row, from, cx),
+                let Some(table) = table.as_ref().and_then(|table| table.upgrade()) else {
+                    playback.start(provider.tracks(cx).to_vec(), row, from, cx);
+                    return;
+                };
+                if let (queued, Some(start)) = queue(&table, Some(row), cx) {
+                    playback.start(queued, start, from, cx);
                 }
             })
             .into_any_element()
@@ -864,14 +871,18 @@ impl TrackSource {
 
     /// Whether the current track is playing locally or remotely, for its first row only.
     pub(crate) fn now_playing(&self, row: usize, cx: &App) -> Option<bool> {
+        let (sole, playing) = self.current_row(cx)?;
+        (sole == row).then_some(playing)
+    }
+
+    /// The first row the current track sits on, and whether it is playing locally or remotely.
+    fn current_row(&self, cx: &App) -> Option<(usize, bool)> {
         let (current, playing) = track_playback(self.playback.read(cx), cx);
         let current = current?;
+        let playing = playing?;
         let tracks = self.provider.tracks(cx);
-        if tracks.get(row)?.id.as_ref() != Some(&current) {
-            return None;
-        }
-        // the playing row is drawn every frame, so where it first sits is found once per list,
-        // and found again once a reorder in place has put another track there
+        // where the playing track first sits is found once per list, and found again once a
+        // reorder in place has put another track there
         let stamp = Stamp::of(tracks);
         let kept = self
             .playing
@@ -894,7 +905,7 @@ impl TrackSource {
             }
         }?;
 
-        playing.filter(|_| sole == row)
+        Some((sole, playing))
     }
 
     pub(crate) fn at(&self, row: usize, cx: &App) -> Option<Track> {
@@ -923,7 +934,7 @@ impl TableSource for TrackSource {
 
     /// A list that comes in the order it was added shows no Date added column, even once a
     /// song added here has been stamped with today's date.
-    fn populated(&self, field: TrackField, cx: &App) -> bool {
+    fn populated(&self, field: TrackField, rows: &[usize], cx: &App) -> bool {
         if field == TrackField::AddedAt && self.provider.arrival(cx).is_some() {
             return false;
         }
@@ -936,30 +947,21 @@ impl TableSource for TrackSource {
                 .as_ref()
                 .is_some_and(|library| library.read(cx).dates_likes(LibraryPart::Tracks));
         }
+        if rows.is_empty() {
+            return field != TrackField::AddedAt || self.provider.dates_rows(cx);
+        }
         let tracks = self.provider.tracks(cx);
-        if tracks.is_empty() {
-            return true;
+        let mut shown = rows.iter().filter_map(|&row| tracks.get(row));
+        match field {
+            TrackField::Artists => shown.any(|track| !track.artists.is_empty()),
+            TrackField::Album => shown.any(|track| !track.album.is_empty()),
+            TrackField::Genre => shown.any(|track| !track.genres.is_empty()),
+            TrackField::AddedAt => shown.any(|track| self.provider.added_at(track, cx).is_some()),
+            TrackField::PlayedAt => shown.any(|track| track.added_at.is_some()),
+            TrackField::AddedBy => shown.any(|track| track.meta.added_by.is_some()),
+            TrackField::Plays => shown.any(|track| track.meta.playcount.is_some()),
+            _ => true,
         }
-
-        // a column nothing fills is read to its last row, so the answer is kept for the rows
-        let stamp = Stamp::of(tracks);
-        if let Some(any) = Filled::of(&self.filled.borrow(), stamp, field) {
-            return any;
-        }
-        let any = match field {
-            TrackField::Artists => tracks.iter().any(|track| !track.artists.is_empty()),
-            TrackField::Album => tracks.iter().any(|track| !track.album.is_empty()),
-            TrackField::Genre => tracks.iter().any(|track| !track.genres.is_empty()),
-            TrackField::AddedAt => tracks
-                .iter()
-                .any(|track| self.provider.added_at(track, cx).is_some()),
-            TrackField::PlayedAt => tracks.iter().any(|track| track.added_at.is_some()),
-            TrackField::AddedBy => tracks.iter().any(|track| track.meta.added_by.is_some()),
-            TrackField::Plays => tracks.iter().any(|track| track.meta.playcount.is_some()),
-            _ => return true,
-        };
-        Filled::note(&mut self.filled.borrow_mut(), stamp, field, any);
-        any
     }
 
     fn directed(&self, field: TrackField) -> bool {
@@ -967,11 +969,11 @@ impl TableSource for TrackSource {
     }
 
     /// A list that comes in the order it was added sorts by Date added through that order.
-    fn sorts_by(&self, field: TrackField, cx: &App) -> bool {
+    fn sorts_by(&self, field: TrackField, populated: bool, cx: &App) -> bool {
         match field {
             TrackField::Random => true,
             TrackField::AddedAt if self.provider.arrival(cx).is_some() => true,
-            _ => self.populated(field, cx),
+            _ => populated,
         }
     }
 
@@ -1077,6 +1079,10 @@ impl TableSource for TrackSource {
 
     fn playing(&self, row: usize, cx: &App) -> bool {
         self.now_playing(row, cx).is_some()
+    }
+
+    fn playing_rows(&self, cx: &App) -> Playing {
+        Playing::One(self.current_row(cx).map(|(sole, _)| sole))
     }
 
     fn is_loading(&self, cx: &App) -> bool {

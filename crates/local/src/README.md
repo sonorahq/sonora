@@ -8,9 +8,10 @@
    Symphonia skips an ID3v2 frame it cannot parse and keeps the rest, so it recovers tags with a
    malformed frame that `lofty` rejects whole.
 4. Cover art: embedded picture -> `.jpg`/`.png` etc. in the folder nearby.
-5. Artist portraits: filesystem only, no tag equivalent. A scanned folder whose name normalizes to
-   a resolved artist's name, with a cover-like image beside it, becomes that artist's portrait. No
-   match, no portrait (UI falls back to initials).
+5. Artist portraits and banners: filesystem only, no tag equivalent. A scanned folder whose name
+   normalizes to a resolved artist's name can hold a cover-like image (`artist.*`, `folder.*`,
+   `cover.*`) for their portrait and a `banner.*` image (`.jpg`, `.jpeg`, `.png`, `.webp`) for
+   their artist page banner. No match, no portrait (UI falls back to initials) or banner.
 6. `album_artist` (the real grouping key for albums, not the per-track `artist`) follows the same
    cascade: tag `AlbumArtist` -> `symphonia`. With neither, the album is keyed by the track's
    folder (a `CD1`/`Disc 2` folder counts as the one above it), so tracks with different features

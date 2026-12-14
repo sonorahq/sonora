@@ -143,7 +143,7 @@ impl FolderView {
             })
             .collect();
         let total = folders.len() + playlists.len();
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
 
         let mut cards = Vec::with_capacity(total);
         for inner in folders {

@@ -19,8 +19,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    AiMarks, CollectionRadio, Downloads, Keeps, PlaylistCovers, PlaylistFolders,
-    PlaylistVisibility, Qualities, Radio,
+    AiMarks, ArtistBios, CollectionRadio, Downloads, FolderEdits, IsrcLookup, Keeps,
+    PlaylistCovers, PlaylistFolders, PlaylistOrder, PlaylistVisibility, PublicService, Qualities,
+    Radio, ServiceIds,
 };
 use music::{
     Features, InputSource, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink,
@@ -196,15 +197,23 @@ async fn session(client: TidalClient) -> Result<ProviderSession> {
         shape: Shape::Saved,
         authenticated: true,
         features: Features::default()
+            .fact(ArtistBios)
             .with::<dyn Radio>(api.clone())
             .with::<dyn CollectionRadio>(api.clone())
             .with::<dyn PlaylistCovers>(api.clone())
+            .with::<dyn PlaylistOrder>(api.clone())
             .with::<dyn PlaylistVisibility>(api.clone())
             .with::<dyn PlaylistFolders>(api.clone())
+            .with::<dyn FolderEdits>(api.clone())
+            .with::<dyn IsrcLookup>(api.clone())
             .with::<dyn AiMarks>(Arc::new(ai::Marks))
             .fact(Keeps)
             .fact(Downloads)
-            .fact(Qualities(client::QUALITIES)),
+            .fact(Qualities(client::QUALITIES))
+            .fact(PublicService {
+                domain: "tidal.com",
+                ids: ServiceIds::Page,
+            }),
         api,
     })
 }

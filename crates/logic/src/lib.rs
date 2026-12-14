@@ -5,5 +5,6 @@
 
 pub mod live;
 pub mod lyrics;
+pub mod matching;
 pub mod queue;
 pub mod station;

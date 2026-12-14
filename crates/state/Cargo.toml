@@ -36,6 +36,7 @@ storage.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
+toml_edit.workspace = true
 ui.workspace = true
 webview.workspace = true
 

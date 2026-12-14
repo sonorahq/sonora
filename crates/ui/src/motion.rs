@@ -166,58 +166,6 @@ impl Pace {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Saver {
-    #[default]
-    Off,
-    Light,
-    Medium,
-    Strong,
-}
-
-impl Saver {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Light, Self::Medium, Self::Strong];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Light => "light",
-            Self::Medium => "medium",
-            Self::Strong => "strong",
-        }
-    }
-
-    pub fn label(self) -> SharedString {
-        match self.rate() {
-            Some(fps) => t!("unit-fps", value = fps),
-            None => t!("saver-off"),
-        }
-    }
-
-    pub fn from_id(id: &str) -> Self {
-        match id {
-            "light" => Self::Light,
-            "medium" => Self::Medium,
-            "strong" => Self::Strong,
-            _ => Self::Off,
-        }
-    }
-
-    pub fn interval(self) -> Option<Duration> {
-        self.rate()
-            .map(|rate| Duration::from_nanos(1_000_000_000 / rate as u64))
-    }
-
-    fn rate(self) -> Option<u32> {
-        match self {
-            Self::Off => None,
-            Self::Light => Some(90),
-            Self::Medium => Some(60),
-            Self::Strong => Some(30),
-        }
-    }
-}
-
 /// Stretches or shortens `span` by the chosen pace, for motion that sets its own length.
 pub fn paced(span: Duration) -> Duration {
     span.mul_f32(pace().scale())
@@ -588,6 +536,27 @@ impl Glow {
     /// The same as [`level`](Self::level), with the pointer alone bringing the element up to
     /// `hover` rather than all the way, for a row whose full light marks the current one.
     pub fn peaked(&mut self, on: bool, hover: f32, window: &Window, cx: &App) -> f32 {
+        let (level, fading) = self.step(on, hover, cx);
+        if fading {
+            window.request_animation_frame();
+        }
+        level
+    }
+
+    /// Whether nothing lights the element and no fade runs, so every level it gives is 0 until
+    /// the pointer comes back.
+    pub fn dark(&self) -> bool {
+        !self.hovered && self.lit == 0. && self.dimming.is_none()
+    }
+
+    /// The same as [`level`](Self::level), for a caller that asks for the next frame itself
+    /// while the second value says the fade still runs.
+    pub fn fading_level(&mut self, on: bool, cx: &App) -> (f32, bool) {
+        self.step(on, 1., cx)
+    }
+
+    /// The level the glow stands at now and whether its fade still runs.
+    fn step(&mut self, on: bool, hover: f32, cx: &App) -> (f32, bool) {
         let peak = match (on, self.hovered) {
             (true, _) => 1.,
             (false, true) => hover,
@@ -596,22 +565,21 @@ impl Glow {
         if peak > 0. {
             self.lit = peak;
             self.dimming = None;
-            return peak;
+            return (peak, false);
         }
         let from = std::mem::take(&mut self.lit);
         if from > 0. && !cx.reduce_motion() {
             self.dimming = Some((Instant::now(), from));
         }
         let Some((since, from)) = self.dimming else {
-            return 0.;
+            return (0., false);
         };
         let passed = since.elapsed().as_secs_f32() / dim_span().as_secs_f32().max(f32::EPSILON);
         if passed >= 1. {
             self.dimming = None;
-            return 0.;
+            return (0., false);
         }
-        window.request_animation_frame();
-        from * (1. - ease_out_quad(passed))
+        (from * (1. - ease_out_quad(passed)), true)
     }
 }
 
@@ -667,9 +635,34 @@ pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
         window: &mut Window,
         cx: &mut App,
     ) -> (Self, f32) {
+        self.glow_level_hearing(id, on, hover, None, window, cx)
+    }
+
+    /// [`glow_level`](Self::glow_level) that also tells `heard` as the pointer comes and goes,
+    /// since the glow holds the element's own `on_hover`.
+    fn glow_level_hearing(
+        self,
+        id: &ElementId,
+        on: bool,
+        hover: f32,
+        heard: Option<Hover>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Self, f32) {
         let glow = Glow::keyed(id, window, cx);
         let level = glow.update(cx, |glow, cx| glow.peaked(on, hover, window, cx));
-        (hearing(self, glow, None), level)
+        (hearing(self, glow, heard), level)
+    }
+
+    /// Feeds `glow` from the pointer over the element, for a highlight that something else
+    /// paints from [`Glow::fading_level`], and tells `heard` so that it draws again. The element
+    /// takes no other `on_hover`.
+    fn glow_for(
+        self,
+        glow: Entity<Glow>,
+        heard: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        hearing(self, glow, Some(Box::new(heard)))
     }
 
     /// Fills the element with `fill` under the pointer at once, and lets the fill fade back to

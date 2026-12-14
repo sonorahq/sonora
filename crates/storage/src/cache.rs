@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context as _, Result};
-use rusqlite::{OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::{File, Pooled};
 
@@ -25,7 +25,8 @@ const SCHEMA: &str = "
         parent TEXT NOT NULL,
         mtime INTEGER NOT NULL,
         cover TEXT,
-        portrait TEXT
+        portrait TEXT,
+        banner TEXT
     );
     CREATE TABLE IF NOT EXISTS lyrics (
         key TEXT PRIMARY KEY,
@@ -67,7 +68,7 @@ impl Cache {
 
     pub fn at(path: PathBuf) -> Self {
         Self {
-            file: Arc::new(File::new(path, SCHEMA, "the cache")),
+            file: Arc::new(File::new(path, SCHEMA, Some(migrate), "the cache")),
         }
     }
 
@@ -221,4 +222,23 @@ impl Cache {
     pub fn open(&self) -> Result<Pooled> {
         self.file.pooled()
     }
+}
+
+/// Adds the banner column to an older folder index and drops its rows so the next scan lists
+/// every folder once to pick up existing artist banners.
+fn migrate(connection: &Connection) -> Result<()> {
+    let has_banner: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('local_dirs') WHERE name = 'banner')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_banner {
+        connection.execute_batch(
+            "BEGIN;
+             ALTER TABLE local_dirs ADD COLUMN banner TEXT;
+             DELETE FROM local_dirs;
+             COMMIT;",
+        )?;
+    }
+    Ok(())
 }

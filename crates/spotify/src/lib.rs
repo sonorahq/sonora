@@ -28,9 +28,10 @@ use async_trait::async_trait;
 
 use crate::playback::Factory;
 use music::features::{
-    AiMarks, CollectionRadio, DownloadGap, Downloads, Keeps, NewReleases, Pins, Playcounts,
-    PlaylistCovers, PlaylistFolders, PlaylistMixing, PlaylistOrder, PlaylistVisibility, Qualities,
-    Radio, TransitionEditing,
+    AccountPages, AiMarks, ArtistBios, CollectionRadio, DownloadGap, Downloads, EditorsPicks,
+    FolderEdits, IsrcLookup, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers, PlaylistFolders,
+    PlaylistMixing, PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
+    TransitionEditing,
 };
 use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
@@ -81,9 +82,11 @@ impl SpotifyProvider {
         let transitions = Arc::new(transitions::Transitions::new(session.clone()));
         let playback = Arc::new(Factory::new(session));
         let features = Features::default()
+            .fact(ArtistBios)
             .with::<dyn Radio>(client.clone())
             .with::<dyn CollectionRadio>(client.clone())
             .with::<dyn NewReleases>(client.clone())
+            .with::<dyn EditorsPicks>(client.clone())
             .with::<dyn Pins>(client.clone())
             .with::<dyn PlaylistCovers>(client.clone())
             .with::<dyn PlaylistOrder>(client.clone())
@@ -91,12 +94,19 @@ impl SpotifyProvider {
             .with::<dyn PlaylistFolders>(client.clone())
             .with::<dyn PlaylistMixing>(mixing)
             .with::<dyn TransitionEditing>(transitions)
+            .with::<dyn FolderEdits>(client.clone())
+            .with::<dyn IsrcLookup>(client.clone())
             .with::<dyn AiMarks>(marks)
+            .fact(AccountPages::Profiles)
             .fact(Playcounts)
             .fact(Keeps)
             .fact(Downloads)
             .fact(DownloadGap(playback::DOWNLOAD_GAP))
-            .fact(Qualities(playback::QUALITIES));
+            .fact(Qualities(playback::QUALITIES))
+            .fact(PublicService {
+                domain: "spotify.com",
+                ids: ServiceIds::Spotify,
+            });
         Ok(ProviderSession {
             profile,
             api: client,

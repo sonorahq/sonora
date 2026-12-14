@@ -1,11 +1,12 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
-use music::features::{PlaylistVisibility, Radio, ServerShares, SmartPlaylists};
+use music::features::{FolderEdits, PlaylistVisibility, Radio, ServerShares, SmartPlaylists};
 use music::{
-    Album, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, Track, TrackId,
+    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, Track, TrackId,
 };
 use router::{Destination, navigate};
 use state::{
@@ -32,6 +33,15 @@ const ITEM_MENU_WIDTH: Pixels = px(196.);
 
 /// How narrow a menu over several selected tracks can get, since its labels carry the count.
 const SELECTION_MENU_WIDTH: Pixels = px(248.);
+
+/// How wide a submenu of playlists, artists or folders is.
+const SUBMENU_WIDTH: Pixels = px(220.);
+
+/// How tall a submenu of playlists, artists or folders grows before it scrolls.
+const SUBMENU_HEIGHT: Pixels = px(360.);
+
+/// The icon of an entry that opens an album, artist, playlist or folder page.
+const OPEN_ICON: &str = "icons/square-arrow-out-up-right.svg";
 
 /// Something a context menu can open on, wherever it was clicked.
 #[derive(Clone)]
@@ -67,10 +77,10 @@ impl Item {
     ) -> Menu {
         match self {
             Self::Album(album) => album_menu(album.clone(), playback, menus, cx),
-            Self::Playlist(playlist) => playlist_menu(playlist.clone(), playback, cx),
+            Self::Playlist(playlist) => playlist_menu(playlist.clone(), playback, menus, cx),
             Self::Artist(artist) => artist_menu(artist.clone(), playback, opened_here, cx),
             Self::Track(track) => menus.for_track(track, cx),
-            Self::Folder(pin) => folder_menu(pin, cx),
+            Self::Folder(pin) => folder_menu(pin, menus, cx),
         }
     }
 
@@ -95,24 +105,33 @@ pub(crate) struct TrackColumns {
 #[derive(Clone)]
 pub(crate) struct ItemMenu {
     playlist_submenu: SubmenuState,
+    /// The Move to folder submenu of a playlist or folder.
+    folder_submenu: SubmenuState,
     artist_submenu: SubmenuState,
+    /// The scrollbar of the one long submenu a menu holds, the playlists of a track or the
+    /// folders a playlist or folder can move to.
     playlist_scrollbar: Entity<Scrollbar>,
     playlist_search: MenuSearch,
+    folder_search: MenuSearch,
 }
 
 impl ItemMenu {
     pub fn new(playlist_scrollbar: Entity<Scrollbar>, cx: &mut App) -> Self {
         Self {
             playlist_submenu: SubmenuState::default(),
+            folder_submenu: SubmenuState::default(),
             artist_submenu: SubmenuState::default(),
             playlist_scrollbar,
             playlist_search: MenuSearch::new("menu-search-playlists", cx),
+            folder_search: MenuSearch::new("menu-search-folders", cx),
         }
     }
 
     pub fn reset(&self, cx: &App) {
         self.playlist_submenu.reset();
+        self.folder_submenu.reset();
         self.playlist_search.reset();
+        self.folder_search.reset();
         self.artist_submenu.reset();
         self.playlist_scrollbar
             .read(cx)
@@ -245,7 +264,7 @@ impl ItemMenu {
             });
         if playlists.is_empty() {
             Menu::new("playlist-submenu")
-                .w(gpui::px(220.))
+                .w(SUBMENU_WIDTH)
                 .items(lead)
                 .item(new_playlist)
                 .item(MenuItem::separator("playlist-separator"))
@@ -259,8 +278,8 @@ impl ItemMenu {
                 .collect();
             let unmatched = found.is_empty();
             Menu::new("playlist-submenu")
-                .w(gpui::px(220.))
-                .max_h(gpui::px(360.))
+                .w(SUBMENU_WIDTH)
+                .max_h(SUBMENU_HEIGHT)
                 .scrollbar(self.playlist_scrollbar.clone())
                 .search(self.playlist_search.clone())
                 .when(!searching, |menu| {
@@ -450,8 +469,8 @@ impl ItemMenu {
                 }
                 _ => {
                     let artist_menu = Menu::new("artist-submenu")
-                        .w(gpui::px(220.))
-                        .max_h(gpui::px(360.))
+                        .w(SUBMENU_WIDTH)
+                        .max_h(SUBMENU_HEIGHT)
                         .items(artists.into_iter().map(|(name, id)| {
                             MenuItem::new(format!("artist-{id}"), name).on_click(move |_, _, cx| {
                                 navigate(Destination::Artist(id.text().into()), cx)
@@ -519,6 +538,23 @@ impl ItemMenu {
                 ),
             ),
         };
+        // a song of a provider that lets the listener repost goes to their followers from here
+        let reposts = Sonora::global(cx).reposts.clone();
+        let repost = track
+            .id
+            .clone()
+            .filter(|id| !many && reposts.read(cx).can_repost(id, cx))
+            .map(|id| {
+                let label = match reposts.read(cx).reposted(&id) {
+                    true => t!("menu-unrepost"),
+                    false => t!("menu-repost"),
+                };
+                MenuItem::new("repost", label)
+                    .icon("icons/repost.svg")
+                    .on_click(move |_, _, cx| {
+                        reposts.update(cx, |reposts, cx| reposts.toggle(&id, cx));
+                    })
+            });
         let tiles = track_tiles(tracks, &ids, shelf, imported, pinnable, cx);
 
         sections(
@@ -526,7 +562,11 @@ impl ItemMenu {
                 .relative()
                 .when(many, |menu| menu.min_w(SELECTION_MENU_WIDTH)),
             vec![
-                add_to_playlist.into_iter().chain(library_action).collect(),
+                add_to_playlist
+                    .into_iter()
+                    .chain(library_action)
+                    .chain(repost)
+                    .collect(),
                 vec![next, queue, last],
                 album.into_iter().chain(artist).chain(radio).collect(),
                 details
@@ -605,9 +645,23 @@ fn open_item(destination: Destination, key: &'static str, cx: &App) -> Vec<MenuI
 
     vec![
         MenuItem::new("open-page", i18n::lookup(key, None))
-            .icon("icons/info.svg")
+            .icon(OPEN_ICON)
             .on_click(move |_, _, cx| navigate(destination.clone(), cx)),
     ]
+}
+
+/// The entry that plays `origin` from its start, named by the Fluent `key`.
+fn play_item(
+    id: &'static str,
+    key: &'static str,
+    origin: Origin,
+    playback: Entity<Playback>,
+) -> MenuItem {
+    MenuItem::new(id, i18n::lookup(key, None))
+        .icon("icons/play.svg")
+        .on_click(move |_, _, cx| {
+            playback.update(cx, |playback, cx| playback.play_origin(origin.clone(), cx));
+        })
 }
 
 /// One toggle of the tile row on top of an item menu. A tile with no click is drawn disabled.
@@ -1022,9 +1076,8 @@ fn album_tiles(album: &Album, cx: &App) -> Vec<Tile> {
         .collect()
 }
 
-/// An album's menu, laid out like a track's: the tiles on top, then the album's page unless it
-/// is open already, Add to playlist, the queue and the link. `menus` holds the playlist
-/// submenu's state.
+/// An album's menu, laid out like a track's: the tiles on top, then playing the album, Add to
+/// playlist, the queue and the link. `menus` holds the playlist submenu's state.
 pub(crate) fn album_menu(
     album: Album,
     playback: Entity<Playback>,
@@ -1051,11 +1104,12 @@ pub(crate) fn album_menu(
     sections(
         item_shell("album-context-menu", album_tiles(&album, cx)),
         vec![
-            open_item(
-                Destination::Album(album_id.text().into()),
-                "menu-go-to-album",
-                cx,
-            ),
+            vec![play_item(
+                "play-album",
+                "menu-play-album",
+                from.clone(),
+                playback.clone(),
+            )],
             vec![add_to_playlist],
             radio_item(
                 RadioSeed::Album,
@@ -1114,14 +1168,12 @@ pub(crate) fn artist_menu(
     let artist_id = artist.id.clone();
     let opened = artist_id.clone();
     let played = Origin::artist(artist_id.clone()).named(artist.name.clone());
-    let queued_from = played.clone();
-    let playing = playback.clone();
 
     let open = match opened_here {
         true => Vec::new(),
         false => vec![
             MenuItem::new("open-artist", t!("menu-go-to-artist"))
-                .icon("icons/info.svg")
+                .icon(OPEN_ICON)
                 .on_click(move |_, _, cx| navigate(Destination::Artist(opened.text().into()), cx)),
         ],
     };
@@ -1130,13 +1182,12 @@ pub(crate) fn artist_menu(
         item_shell("artist-context-menu", artist_tiles(&artist, cx)),
         vec![
             open,
-            vec![
-                MenuItem::new("play-artist", t!("menu-play-artist"))
-                    .icon("icons/play.svg")
-                    .on_click(move |_, _, cx| {
-                        playing.update(cx, |playback, cx| playback.play_origin(played.clone(), cx));
-                    }),
-            ]
+            vec![play_item(
+                "play-artist",
+                "menu-play-artist",
+                played.clone(),
+                playback.clone(),
+            )]
             .into_iter()
             .chain(radio_item(
                 RadioSeed::Artist,
@@ -1145,7 +1196,7 @@ pub(crate) fn artist_menu(
                 &playback,
                 cx,
             ))
-            .chain(collection_queue_items(queued_from, playback, cx))
+            .chain(collection_queue_items(played, playback, cx))
             .collect(),
             vec![copy_link_item(
                 "copy-artist-link",
@@ -1188,9 +1239,14 @@ fn playlist_tiles(playlist: &Playlist, cx: &App) -> Vec<Tile> {
         .collect()
 }
 
-/// A playlist's menu: the tiles on top, then the playlist's page unless it is open already, the
-/// queue, the owner's edits and the link.
-pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: &App) -> Menu {
+/// A playlist's menu: the tiles on top, then playing the playlist, the queue, the owner's edits
+/// and the link.
+fn playlist_menu(
+    playlist: Playlist,
+    playback: Entity<Playback>,
+    menus: &ItemMenu,
+    cx: &App,
+) -> Menu {
     let from = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
     let radio = radio_item(
         RadioSeed::Playlist,
@@ -1204,6 +1260,14 @@ pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: 
     let public = playlist.public;
     let imported = playlist.id.is_local();
     let tiles = playlist_tiles(&playlist, cx);
+    let filing = Sonora::global(cx)
+        .library
+        .read(cx)
+        .playlist(&playlist.id)
+        .and_then(|kept| {
+            let entry = Filed::Playlist(kept.id.clone());
+            move_to_folder_item(entry, menus, cx)
+        });
     let visibility_offered = Sonora::global(cx)
         .session
         .read(cx)
@@ -1289,15 +1353,17 @@ pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: 
     sections(
         item_shell("playlist-context-menu", tiles),
         vec![
-            open_item(
-                Destination::Playlist(id.text().into()),
-                "menu-go-to-playlist",
-                cx,
-            ),
+            vec![play_item(
+                "play-playlist",
+                "menu-play-playlist",
+                from.clone(),
+                playback.clone(),
+            )],
             radio
                 .into_iter()
                 .chain(collection_queue_items(from, playback, cx))
                 .collect(),
+            filing.into_iter().collect(),
             actions,
             match imported {
                 true => Vec::new(),
@@ -1312,15 +1378,20 @@ pub(crate) fn playlist_menu(playlist: Playlist, playback: Entity<Playback>, cx: 
     )
 }
 
-/// The menu of the liked songs: their page unless it is open already, the queue and the pin.
+/// The menu of the liked songs: playing them, the queue and the pin.
 pub(crate) fn liked_menu(playback: Entity<Playback>, cx: &App) -> Menu {
     let pin = Pin::liked();
     let from = Origin::saved().named(pin.label());
 
     sections(
-        item_shell("liked-context-menu", vec![pin_tile(pin.clone(), cx)]),
+        item_shell("liked-context-menu", vec![pin_tile(pin, cx)]),
         vec![
-            open_item(Destination::from(&pin), "menu-go-to-playlist", cx),
+            vec![play_item(
+                "play-liked",
+                "menu-play-playlist",
+                from.clone(),
+                playback.clone(),
+            )],
             collection_queue_items(from, playback, cx),
         ],
     )
@@ -1367,16 +1438,137 @@ pub(crate) fn item_menu(
     built.unwrap_or_else(|| sparse_menu(pin, playback, cx))
 }
 
-/// The menu of a folder of playlists: its pin and the way to its page. Nothing plays or queues
-/// a folder, and it has no link of its own to copy.
-pub(crate) fn folder_menu(pin: &Pin, cx: &App) -> Menu {
+/// The menu of a folder of playlists: its pin, the way to its page and, where the provider
+/// changes folders, a new folder inside it, renaming, moving and deleting it. Nothing plays or
+/// queues a folder, and it has no link of its own to copy.
+fn folder_menu(pin: &Pin, menus: &ItemMenu, cx: &App) -> Menu {
+    let id = state::pinned_item(pin);
+    let shelf = Shelf::of(&id);
+    let known = Sonora::global(cx)
+        .library
+        .read(cx)
+        .outline(shelf)
+        .folder(&id)
+        .map(|folder| folder.name.clone());
+    let edits = match (folder_edits(shelf, cx), known) {
+        (Some(_), Some(name)) => {
+            let (renamed, deleted) = ((id.clone(), name.clone()), (id.clone(), name));
+            let moving = move_to_folder_item(Filed::Folder(id.clone()), menus, cx);
+            [
+                Some(new_folder_item(shelf, Some(id))),
+                Some(
+                    MenuItem::new("rename-folder", t!("folder-rename-title"))
+                        .icon("icons/pencil.svg")
+                        .on_click(move |_, window, cx| {
+                            let (id, name) = renamed.clone();
+                            PlaylistEditor::open(Edit::RenameFolder { id, name }, window, cx);
+                        }),
+                ),
+                moving,
+                Some(
+                    MenuItem::new("delete-folder", t!("folder-delete-title"))
+                        .icon("icons/trash-2.svg")
+                        .on_click(move |_, window, cx| {
+                            let (id, name) = deleted.clone();
+                            PlaylistEditor::open(Edit::DeleteFolder { id, name }, window, cx);
+                        }),
+                ),
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
+        }
+        _ => Vec::new(),
+    };
     sections(
         pin_shell("folder-context-menu", Some(pin.clone()), cx),
-        vec![open_item(
-            Destination::from(pin),
-            open_key(PinKind::Folder),
-            cx,
-        )],
+        vec![
+            open_item(Destination::from(pin), "menu-go-to-folder", cx),
+            edits,
+        ],
+    )
+}
+
+/// The Move to folder entry of a playlist or folder in the library. Its submenu is shaped like a
+/// track's Save to: a way out of every folder, New folder, which files the entry into the folder
+/// it makes, then every folder on its shelf behind a search. A folder leaves out itself and the
+/// folders inside it, and the entry is left out where the provider cannot move things.
+fn move_to_folder_item(entry: Filed, menus: &ItemMenu, cx: &App) -> Option<MenuItem> {
+    let shelf = Shelf::of(entry.id());
+    if !folder_edits(shelf, cx)?.files(&entry) {
+        return None;
+    }
+    let library = Sonora::global(cx).library.clone();
+    let outline = library.read(cx).outline(shelf);
+    let here = outline.parent(&entry).cloned();
+    let targets: Vec<(ItemId, String)> = outline
+        .folders()
+        .into_iter()
+        .filter(
+            |folder| !matches!(&entry, Filed::Folder(moved) if outline.holds(moved, &folder.id)),
+        )
+        .map(|folder| {
+            let path = outline.path(&folder.id);
+            let names: Vec<&str> = path.iter().map(|step| step.name.as_str()).collect();
+            (folder.id.clone(), names.join(" / "))
+        })
+        .collect();
+    let filed = entry.clone();
+    let place = move |folder: Option<ItemId>| {
+        let library = library.clone();
+        let entry = entry.clone();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            library.update(cx, |library, cx| {
+                library.move_to_folder(entry.clone(), folder.clone(), cx)
+            });
+        }
+    };
+    let new_folder = MenuItem::new("new-folder", t!("menu-new-folder"))
+        .icon("icons/plus.svg")
+        .on_click(move |_, window, cx| {
+            let edit = Edit::CreateFolder {
+                shelf,
+                parent: None,
+                filing: Some(filed.clone()),
+            };
+            PlaylistEditor::open(edit, window, cx);
+        });
+    let top = MenuItem::new("folder-top", t!("menu-folder-top"))
+        .checked(here.is_none())
+        .on_click(place(None));
+    let query = menus.folder_search.query(cx);
+    let searching = !query.is_empty();
+    let found: Vec<(ItemId, String)> = targets
+        .iter()
+        .filter(|(_, name)| name.to_lowercase().contains(&query))
+        .cloned()
+        .collect();
+    let rows = Menu::new("folder-submenu")
+        .w(SUBMENU_WIDTH)
+        .max_h(SUBMENU_HEIGHT)
+        .scrollbar(menus.playlist_scrollbar.clone())
+        .when(!targets.is_empty(), |menu| {
+            menu.search(menus.folder_search.clone())
+        })
+        .when(!searching, |menu| {
+            menu.item(top)
+                .item(new_folder)
+                .when(!targets.is_empty(), |menu| {
+                    menu.item(MenuItem::separator("folder-separator"))
+                })
+        })
+        .when(searching && found.is_empty(), |menu| {
+            menu.item(MenuItem::new("no-matching-folders", t!("search-no-matches")).disabled())
+        })
+        .items(found.into_iter().map(|(id, name)| {
+            MenuItem::new(format!("folder-{id}"), name)
+                .checked(here.as_ref() == Some(&id))
+                .on_click(place(Some(id)))
+        }));
+    Some(
+        MenuItem::new("move-to-folder", t!("menu-move-to-folder"))
+            .icon("icons/folder.svg")
+            .submenu(rows, menus.folder_submenu.clone()),
     )
 }
 
@@ -1417,14 +1609,19 @@ fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
     let destination = Destination::from(pin);
     let copied = Shelved::pinned(pin);
     let kind = media_kind(pin.kind);
-    let open = MenuItem::new("open-pin", i18n::lookup(open_key(pin.kind), None))
-        .icon("icons/info.svg")
-        .on_click(move |_, _, cx| navigate(destination.clone(), cx));
+    let open = open_key(pin.kind).map(|key| {
+        MenuItem::new("open-pin", i18n::lookup(key, None))
+            .icon(match pin.kind {
+                PinKind::Song => "icons/info.svg",
+                _ => OPEN_ICON,
+            })
+            .on_click(move |_, _, cx| navigate(destination.clone(), cx))
+    });
 
     sections(
         item_shell("pin-context-menu", vec![pin_tile(pin.clone(), cx)]),
         vec![
-            vec![open],
+            open.into_iter().collect(),
             transport_items(pin, playback, cx),
             vec![copy_link_item("copy-pin-link", kind, copied, cx)],
         ],
@@ -1432,16 +1629,14 @@ fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
 }
 
 /// The Fluent key of the entry that opens a pin's page, worded the way the kind's full menu
-/// words it.
-fn open_key(kind: PinKind) -> &'static str {
+/// words it. An album or playlist menu plays it instead, so it has none.
+fn open_key(kind: PinKind) -> Option<&'static str> {
     match kind {
-        PinKind::Album => "menu-go-to-album",
-        PinKind::Playlist => "menu-go-to-playlist",
-        PinKind::Folder => "menu-go-to-folder",
-        PinKind::Artist => "menu-go-to-artist",
-        PinKind::Song => "menu-view-details",
-        PinKind::Liked => "menu-go-to-playlist",
-        PinKind::Station => "nav-radio",
+        PinKind::Album | PinKind::Playlist | PinKind::Liked => None,
+        PinKind::Folder => Some("menu-go-to-folder"),
+        PinKind::Artist => Some("menu-go-to-artist"),
+        PinKind::Song => Some("menu-view-details"),
+        PinKind::Station => Some("nav-radio"),
     }
 }
 
@@ -1498,24 +1693,19 @@ fn transport_items(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Vec<MenuI
         PinKind::Artist => Some(RadioSeed::Artist),
         PinKind::Song | PinKind::Liked | PinKind::Station | PinKind::Folder => None,
     };
-    let mut items = match pin.kind {
-        PinKind::Song | PinKind::Artist => {
-            let playing = playback.clone();
-            let origin = played.clone();
-            let (label, icon) = match pin.kind {
-                PinKind::Song => ("menu-start-radio", "icons/radio.svg"),
-                _ => ("menu-play-artist", "icons/play.svg"),
-            };
-            vec![
-                MenuItem::new("play-pin", i18n::lookup(label, None))
-                    .icon(icon)
-                    .on_click(move |_, _, cx| {
-                        playing.update(cx, |playback, cx| playback.play_origin(origin.clone(), cx));
-                    }),
-            ]
-        }
-        _ => Vec::new(),
+    let play = match pin.kind {
+        PinKind::Song => Some(("menu-start-radio", "icons/radio.svg")),
+        PinKind::Artist => Some(("menu-play-artist", "icons/play.svg")),
+        PinKind::Album => Some(("menu-play-album", "icons/play.svg")),
+        PinKind::Playlist | PinKind::Liked => Some(("menu-play-playlist", "icons/play.svg")),
+        PinKind::Station | PinKind::Folder => None,
     };
+    let mut items: Vec<MenuItem> = play
+        .map(|(label, icon)| {
+            play_item("play-pin", label, played.clone(), playback.clone()).icon(icon)
+        })
+        .into_iter()
+        .collect();
     items.extend(seed.and_then(|seed| {
         radio_item(
             seed,
@@ -1633,9 +1823,8 @@ fn share_link(kind: MediaKind, target: Option<&Shelved>, cx: &App) -> Result<Str
         })
 }
 
-/// The menu behind the playlists of the library page, which creates a playlist on `shelf`,
-/// a smart one where its provider takes them, or imports a playlist file or a folder of music
-/// into the local shelf.
+/// The menu behind the playlists of the library page, which creates a playlist on `shelf`, a
+/// smart one where its provider takes them, and a folder where it files playlists into folders.
 pub(crate) fn new_playlist_menu(
     shelf: Shelf,
     on_create: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -1648,8 +1837,7 @@ pub(crate) fn new_playlist_menu(
             .read(cx)
             .features_of(shelf)
             .has::<dyn SmartPlaylists>();
-    // An import lands on the local shelf, which only exists once a music folder is configured.
-    let importable = !Sonora::global(cx).session.read(cx).local_paths().is_empty();
+    let folders = folder_edits(shelf, cx).is_some();
     Menu::new("playlist-background-menu")
         .item(
             MenuItem::new("create-playlist", t!("menu-new-playlist"))
@@ -1663,16 +1851,31 @@ pub(crate) fn new_playlist_menu(
                     SmartPlaylistEditor::open(SmartEdit::Create { shelf }, window, cx);
                 })
         }))
-        .items(importable.then(|| {
-            MenuItem::new("import-playlist", t!("menu-import-playlist"))
-                .icon("icons/file-music.svg")
-                .on_click(|_, _, cx| local::import_playlist(cx))
-        }))
-        .items(importable.then(|| {
-            MenuItem::new("playlist-from-folder", t!("menu-playlist-from-folder"))
-                .icon("icons/folder-open.svg")
-                .on_click(|_, _, cx| local::playlist_from_folder(cx))
-        }))
+        .items(folders.then(|| new_folder_item(shelf, None)))
+}
+
+/// How the provider of `shelf` changes playlist folders, or `None` where it cannot.
+fn folder_edits(shelf: Shelf, cx: &App) -> Option<Arc<dyn FolderEdits>> {
+    Sonora::global(cx)
+        .session
+        .read(cx)
+        .features_of(shelf)
+        .get::<dyn FolderEdits>()
+}
+
+/// The entry that asks for the name of a new folder inside `parent`, or at the top level.
+fn new_folder_item(shelf: Shelf, parent: Option<ItemId>) -> MenuItem {
+    MenuItem::new("create-folder", t!("menu-new-folder"))
+        .icon("icons/folder-plus.svg")
+        .on_click(move |_, window, cx| {
+            let parent = parent.clone();
+            let edit = Edit::CreateFolder {
+                shelf,
+                parent,
+                filing: None,
+            };
+            PlaylistEditor::open(edit, window, cx);
+        })
 }
 
 /// The whole album or playlist a download tile acts on.

@@ -6,8 +6,8 @@ use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::connect::{Connect, Pairing};
 use music::features::{
-    CollectionRadio, NewReleases, Pins, PlaylistCovers, PlaylistFolders, PlaylistOrder,
-    PlaylistVisibility, Radio,
+    CollectionRadio, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins, PlaylistCovers,
+    PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio,
 };
 use music::{MediaKind, MusicApi, Stream, escape};
 
@@ -17,8 +17,8 @@ use crate::{
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, CoverSize, Credit,
-    Genre, GenreDetail, HomeFeed, OutlineEntry, Playlist, PlaylistDetail, RadioSeed, SavedArtist,
-    Track, UserDetail, UserProfile,
+    Filed, Genre, GenreDetail, HomeFeed, ItemId, OutlineEntry, Playlist, PlaylistDetail, RadioSeed,
+    SavedArtist, Track, UserDetail, UserProfile,
 };
 
 pub struct SpotifyClient {
@@ -256,14 +256,6 @@ impl MusicApi for SpotifyClient {
         search::tracks(&self.session, query).await
     }
 
-    async fn search_with_preview(
-        &self,
-        query: &str,
-        preview: tokio::sync::mpsc::Sender<music::SearchPart>,
-    ) -> music::Found {
-        search::with_preview(&self.session, query, &preview).await
-    }
-
     async fn search_albums(&self, query: &str) -> Result<Vec<Album>> {
         search::albums(&self.session, query).await
     }
@@ -356,6 +348,18 @@ impl NewReleases for SpotifyClient {
 }
 
 #[async_trait]
+impl EditorsPicks for SpotifyClient {
+    async fn editors_picks(&self) -> Result<GenreDetail> {
+        let page =
+            super::feeds::page(&self.session, super::feeds::NEW_RELEASES, None, None).await?;
+        Ok(GenreDetail {
+            name: String::new(),
+            ..page
+        })
+    }
+}
+
+#[async_trait]
 impl Radio for SpotifyClient {
     async fn track_radio(
         &self,
@@ -389,6 +393,13 @@ impl CollectionRadio for SpotifyClient {
 }
 
 #[async_trait]
+impl IsrcLookup for SpotifyClient {
+    async fn by_isrc(&self, isrc: &music::Isrc) -> Result<Vec<Track>> {
+        search::by_isrc(&self.session, isrc).await
+    }
+}
+
+#[async_trait]
 impl PlaylistVisibility for SpotifyClient {
     async fn set_playlist_public(&self, playlist_id: &str, public: bool) -> Result<()> {
         playlists::set_public(&self.session, playlist_id, public).await
@@ -399,6 +410,40 @@ impl PlaylistVisibility for SpotifyClient {
 impl PlaylistFolders for SpotifyClient {
     async fn playlist_outline(&self) -> Result<Vec<OutlineEntry>> {
         folders::outline(&self.session).await
+    }
+}
+
+#[async_trait]
+impl FolderEdits for SpotifyClient {
+    async fn create_folder(&self, name: &str, parent: Option<&ItemId>) -> Result<ItemId> {
+        let id = folders::fresh_id();
+        let change = folders::Change::Create {
+            id: &id,
+            name,
+            parent: parent.map(ItemId::as_str),
+        };
+        folders::edit(&self.session, change).await?;
+        Ok(ItemId::provider(id))
+    }
+
+    async fn rename_folder(&self, folder: &ItemId, name: &str) -> Result<()> {
+        let change = folders::Change::Rename {
+            id: folder.as_str(),
+            name,
+        };
+        folders::edit(&self.session, change).await
+    }
+
+    async fn delete_folder(&self, folder: &ItemId) -> Result<()> {
+        folders::edit(&self.session, folders::Change::Delete(folder.as_str())).await
+    }
+
+    async fn move_to_folder(&self, entry: &Filed, folder: Option<&ItemId>) -> Result<()> {
+        let change = folders::Change::Move {
+            entry,
+            folder: folder.map(ItemId::as_str),
+        };
+        folders::edit(&self.session, change).await
     }
 }
 
