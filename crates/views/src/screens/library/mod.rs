@@ -741,22 +741,16 @@ impl LibraryView {
             .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(eyebrow)
             .meta(strip)
-            .actions(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(HeroPlayButton::listed(
-                        "play-library",
-                        self.tracks(),
-                        self.playback.clone(),
-                    ))
-                    .child(HeroPlayButton::shuffle_listed(
-                        "shuffle-library",
-                        self.tracks(),
-                        self.playback.clone(),
-                    )),
-            )
+            .action(HeroPlayButton::listed(
+                "play-library",
+                self.tracks(),
+                self.playback.clone(),
+            ))
+            .action(HeroPlayButton::shuffle_listed(
+                "shuffle-library",
+                self.tracks(),
+                self.playback.clone(),
+            ))
             .when(liked, |hero| {
                 let view = cx.entity().downgrade();
                 hero.pin(Some(Pin::liked()))

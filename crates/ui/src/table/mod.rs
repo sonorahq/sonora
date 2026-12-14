@@ -2159,12 +2159,7 @@ impl<S: TableSource> TableState<S> {
             .h(head)
             .when_else(
                 blurring(cx),
-                // The menu material is nearly opaque, so a see-through window takes the
-                // player bar's surface instead and the head stays as clear as the page.
-                |this| match theme.transparent {
-                    true => this.bar_surface(cx),
-                    false => this.popover_surface(cx),
-                },
+                |this| this.pinned_glass(cx),
                 |this| this.bg(theme.table_head),
             )
             .rounded_tl(top.top_left)

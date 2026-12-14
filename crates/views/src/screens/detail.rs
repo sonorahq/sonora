@@ -578,15 +578,6 @@ impl DetailView {
                 .left()
                 .menu(menu.lead(folded))
         });
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(ACTION_GAP)
-            .child(play)
-            .children(shuffle)
-            .children(library)
-            .children(download)
-            .children(overflow);
 
         let cover = header.and_then(|header| header.cover.clone());
         let detail = self.detail.read(cx);
@@ -623,7 +614,11 @@ impl DetailView {
             .when_some(view_cover, |hero, on_cover| hero.on_cover_click(on_cover))
             .eyebrow(eyebrow)
             .meta(strip)
-            .actions(actions)
+            .action(play)
+            .actions(shuffle)
+            .actions(library)
+            .actions(download)
+            .actions(overflow)
             .drag_start(move |event, window, cx| {
                 window.prevent_default();
                 view.update(cx, |this, cx| {

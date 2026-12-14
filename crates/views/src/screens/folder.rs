@@ -96,7 +96,7 @@ impl FolderView {
             .eyebrow(t!("kind-folder"))
             .pin(Some(pin))
             .meta(strip.text(cards::holding(folder)))
-            .actions(self.shuffle_button(Shelf::of(&folder.id), inside, cx))
+            .action(self.shuffle_button(Shelf::of(&folder.id), inside, cx))
             .into_any_element()
     }
 
