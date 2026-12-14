@@ -130,18 +130,16 @@ impl HistoryView {
             .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(t!("kind-playlist"))
             .meta(strip)
-            .actions(
-                div().flex().items_center().child(
-                    Button::new("clear-history")
-                        .outline()
-                        .icon("icons/trash-2.svg")
-                        .label(t!("history-clear"))
-                        .disabled(count == 0)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.clearing = true;
-                            cx.notify();
-                        })),
-                ),
+            .action(
+                Button::new("clear-history")
+                    .outline()
+                    .icon("icons/trash-2.svg")
+                    .label(t!("history-clear"))
+                    .disabled(count == 0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.clearing = true;
+                        cx.notify();
+                    })),
             )
     }
 

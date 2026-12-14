@@ -332,30 +332,6 @@ impl ArtistView {
                 .menu(artist_menu(artist, self.playback.clone(), true, cx))
         });
         let silent = self.silent(cx);
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .when(!silent, |this| {
-                this.child(
-                    HeroPlayButton::new(
-                        "play-artist",
-                        self.popular.as_ref().clone(),
-                        self.playback.clone(),
-                    )
-                    .load_origin(self.playing_from(cx)),
-                )
-                .child(
-                    HeroPlayButton::shuffle(
-                        "shuffle-artist",
-                        self.popular.as_ref().clone(),
-                        self.playback.clone(),
-                    )
-                    .load_origin(self.playing_from(cx)),
-                )
-            })
-            .children(self.favorite_button(cx))
-            .children(overflow);
 
         let cover = artist.and_then(|artist| artist.cover_large.clone());
         let pin = self.detail.read(cx).id().map(|id| {
@@ -388,7 +364,26 @@ impl ArtistView {
             .when(listeners.is_some() || followers.is_some(), |hero| {
                 hero.meta(artist_meta(listeners, followers))
             })
-            .actions(actions)
+            .when(!silent, |hero| {
+                hero.action(
+                    HeroPlayButton::new(
+                        "play-artist",
+                        self.popular.as_ref().clone(),
+                        self.playback.clone(),
+                    )
+                    .load_origin(self.playing_from(cx)),
+                )
+                .action(
+                    HeroPlayButton::shuffle(
+                        "shuffle-artist",
+                        self.popular.as_ref().clone(),
+                        self.playback.clone(),
+                    )
+                    .load_origin(self.playing_from(cx)),
+                )
+            })
+            .actions(self.favorite_button(cx))
+            .actions(overflow)
             .circle()
     }
 

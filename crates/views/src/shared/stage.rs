@@ -2,11 +2,18 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, Pixels, StyleRefinement, Window, div, point};
 use music::features::BannerShape;
 use state::Sonora;
-use ui::{ActiveTheme as _, Scrollbar, Springs, Sprung, snapped};
+use ui::{
+    ActiveTheme as _, Glass as _, MiddleScrolling as _, Scrollbar, blurring, smoothstep, snapped,
+};
 
-use crate::chrome::Chrome;
+use crate::chrome::{Chrome, Sides, inner_corners};
 use crate::shared::banner::Banner;
 use crate::shared::hero::PageHero;
+
+/// The part of a pinned hero's fold before its frosted ground starts to fade in.
+const FROST_FROM: f32 = 0.3;
+/// The part of the fold its ground takes to fade in, done before any content passes under it.
+const FROST_SPAN: f32 = 0.6;
 
 /// A page's hero with a banner behind it, bled to the edges of the content area and up over the
 /// page's top padding, which has to be `metrics.inset`. The hero stands lower to leave the banner
@@ -23,7 +30,8 @@ pub(crate) struct Stage {
     /// The scrollbar of the page the stage scrolls in.
     bar: Entity<Scrollbar>,
     behind: Option<Behind>,
-    sticky: bool,
+    /// Whether the page pins the hero over the stage, which then only keeps its room.
+    pinned: bool,
 }
 
 /// What a stage lays behind its hero.
@@ -47,89 +55,34 @@ impl Stage {
         stage
     }
 
-    /// A backdrop to which the page attaches its sticky hero.
+    /// A stage for a hero the page pins over it, see `Page::sticky_header`.
     pub(crate) fn backdrop(bar: &Entity<Scrollbar>) -> Self {
         Self {
             base: div(),
             hero: None,
             bar: bar.clone(),
             behind: None,
-            sticky: false,
+            pinned: false,
         }
+    }
+
+    /// Keeps `height` of room where the hero the page pins over the stage stands at rest, from
+    /// its cover's top down. The room never changes as the hero folds, so nothing below it moves
+    /// but by the scroll.
+    pub(super) fn room(mut self, height: Pixels) -> Self {
+        self.hero = Some(div().h(height).into_any_element());
+        self.pinned = true;
+        self
+    }
+
+    /// How far below the page's top padding the hero stands, to leave the banner room.
+    pub(super) fn rise(&self, window: &Window, cx: &App) -> Pixels {
+        self.banner_rise(window, cx).unwrap_or_default()
     }
 
     fn banner_rise(&self, window: &Window, cx: &App) -> Option<Pixels> {
         self.banner_shown(cx)
             .then(|| snapped(Banner::rise(cx.theme().metrics.cover), window))
-    }
-
-    /// Positions the real hero in the stage's expanded-height slot and reports how much of the
-    /// viewport it covers. Keep enough scroll range to avoid expanding again on short pages.
-    pub(super) fn pin(
-        mut self,
-        hero: PageHero,
-        lead: Pixels,
-        framed: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (Self, Pixels) {
-        let bar = self.bar.read(cx);
-        let scroll = bar.offset() - bar.presentation().y;
-        let hidden = bar.hidden();
-        let start = lead + self.banner_rise(window, cx).unwrap_or_default();
-        let expanded = PageHero::expanded_height(window, cx);
-        let shrink = (expanded - PageHero::compact_height(cx)).max(Pixels::ZERO);
-        let key = ("collapse", self.bar.entity_id());
-        let motion = window.use_keyed_state(key, cx, |_, _| {
-            let compact = scroll >= start && scroll > Pixels::ZERO;
-            Collapse {
-                compact,
-                spring: Sprung::at(f32::from(compact)),
-                removed: Pixels::ZERO,
-            }
-        });
-        let gap = cx.theme().metrics.pad;
-        let (progress, removed) = motion.update(cx, |motion, cx| {
-            motion.compact = should_compact(motion.compact, scroll, start, gap);
-            let progress = motion.spring.follow(
-                f32::from(motion.compact),
-                Springs::ARTWORK_FLIGHT,
-                0.001,
-                window,
-                cx,
-            );
-            // Changing the stage height also changes the next frame's scroll range.
-            let spare = (hidden + motion.removed - start).max(Pixels::ZERO);
-            motion.removed = (shrink * progress).min(spare);
-            (progress, motion.removed)
-        });
-        let height = expanded - shrink * progress;
-        let bottom_aligned = shrink * progress - removed;
-        let offset = (scroll - start).max(bottom_aligned);
-        let pinned = scroll - start >= bottom_aligned;
-        let outdent = match framed {
-            true => Pixels::ZERO,
-            false => cx.theme().metrics.inset * progress,
-        };
-        self.sticky = true;
-        self.hero = Some(
-            div()
-                .h(expanded - removed)
-                .child(
-                    div()
-                        .relative()
-                        .top(offset)
-                        .mx(-outdent)
-                        .block_mouse_except_scroll()
-                        .child(hero.collapsing(progress, height)),
-                )
-                .into_any_element(),
-        );
-        let covered = match pinned {
-            true => height,
-            false => Pixels::ZERO,
-        };
-        (self, covered)
     }
 
     /// Lays the cover at `url` behind the hero, washed down to its colours, drawing `preview`
@@ -209,7 +162,7 @@ impl RenderOnce for Stage {
         let visible_scroll = scrolled - bar.presentation().y;
         let corners = Chrome::sheet_corners(cx);
         // The banner scrolls under a clip anchored to the sheet's rounded top edge.
-        let clip = self.sticky
+        let clip = self.pinned
             && visible_scroll > Pixels::ZERO
             && (corners.top_left > Pixels::ZERO || corners.top_right > Pixels::ZERO);
         let offset = match (clip, picture) {
@@ -240,16 +193,140 @@ impl RenderOnce for Stage {
     }
 }
 
-/// The spring finishes independently of scrolling, even when a gesture stops at the trigger.
-struct Collapse {
-    compact: bool,
-    spring: Sprung,
-    removed: Pixels,
+/// Where a hero pinned over a page stands with the page scrolled to one place, in the page's
+/// viewport. It scrolls with the page until it reaches the top, then folds by as much as the
+/// page scrolls on, so its foot stays on the content below it, until it stands compact. It
+/// follows the scroll alone, the same on the way down as on the way back up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fold {
+    /// How far the hero has folded, from 0 at rest to 1 compact.
+    pub(crate) progress: f32,
+    /// How tall the hero stands.
+    pub(crate) height: Pixels,
+    /// How far below the viewport's top the hero's top stands. It goes negative only with
+    /// reduced motion, where the hero scrolls up past the top before it snaps compact.
+    pub(crate) top: Pixels,
+    /// How far down the viewport the hero reaches, which is where the page's content shows
+    /// from while the hero folds and what the compact hero covers of it after.
+    pub(crate) covered: Pixels,
 }
 
-/// Leave a little room for trackpad drift before reversing the transition.
-fn should_compact(compact: bool, scroll: Pixels, start: Pixels, gap: Pixels) -> bool {
-    scroll > Pixels::ZERO && (scroll >= start || (compact && scroll > start - gap))
+impl Fold {
+    /// The fold with the page scrolled `scroll` down, for a hero that stands `start` below the
+    /// top of the page's content and `expanded` tall at rest, and folds down to `compact`.
+    /// `snap` keeps the hero at rest, scrolling with the page, until it would stand compact,
+    /// for reduced motion.
+    pub(crate) fn at(
+        scroll: Pixels,
+        start: Pixels,
+        expanded: Pixels,
+        compact: Pixels,
+        snap: bool,
+    ) -> Self {
+        let shrink = (expanded - compact).max(Pixels::ZERO);
+        let progress = match snap || shrink <= Pixels::ZERO {
+            true => f32::from(scroll >= start + shrink),
+            false => ((scroll - start) / shrink).clamp(0., 1.),
+        };
+        let height = expanded - shrink * progress;
+        // The room the stage keeps for the hero ends here, and the content below it starts.
+        let covered = (start + expanded - scroll).max(compact);
+        Self {
+            progress,
+            height,
+            top: covered - height,
+            covered,
+        }
+    }
+}
+
+/// The hero a page pins over its top, on a frosted ground that fades in as it folds, so the
+/// content passing under the compact header blurs rather than shows through it. The ground
+/// spans the sheet from edge to edge while the hero keeps to the page's content.
+#[derive(IntoElement)]
+pub(crate) struct StickyHero {
+    hero: PageHero,
+    fold: Fold,
+    /// The room the hero keeps above its cover at rest, see `FoldHeights::resting`.
+    above: Pixels,
+    /// The scrollbar of the page the hero is pinned over.
+    bar: Entity<Scrollbar>,
+    /// The page's padding on either side of its content.
+    sides: Sides,
+}
+
+impl StickyHero {
+    pub(crate) fn new(
+        hero: PageHero,
+        fold: Fold,
+        above: Pixels,
+        bar: &Entity<Scrollbar>,
+        sides: Sides,
+    ) -> Self {
+        Self {
+            hero,
+            fold,
+            above,
+            bar: bar.clone(),
+            sides,
+        }
+    }
+}
+
+impl RenderOnce for StickyHero {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = *cx.theme();
+        let fold = self.fold;
+        let frost = smoothstep((fold.progress - FROST_FROM) / FROST_SPAN);
+        // The ground only shows once the hero stands at the top, where it meets the sheet's
+        // rounded corners. Its fill and its blur both stop at the curve, and it stays out of a
+        // layer of its own, which would drop the blur.
+        let corners = inner_corners(cx);
+        // Without blurs the ground is the table head's, so a head docked under the header
+        // reads as one bar with it.
+        let ground = match theme.transparent {
+            true => theme.table_head,
+            false => theme.background.blend(theme.table_head),
+        };
+        let inset = theme.metrics.inset;
+
+        div()
+            .absolute()
+            .top(fold.top)
+            .left_0()
+            .right_0()
+            .h(fold.height)
+            // The hero takes the pointer from the rows and cards under it, and hands the wheel
+            // and the middle button on to the page.
+            .block_mouse_except_scroll()
+            .middle_scroll(&self.bar)
+            .when(frost > 0., |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_tl(corners.top_left)
+                        .rounded_tr(corners.top_right)
+                        .map(|this| match blurring(cx) {
+                            true => this.pinned_glass(cx),
+                            false => this.bg(ground),
+                        })
+                        .border_b_1()
+                        .border_color(theme.table_row_border)
+                        // The whole ground fades in at once, its blur at full width from the
+                        // first frame, so the backdrop mixes in evenly rather than stepping as
+                        // a widening blur would.
+                        .when(frost < 1., |this| this.opacity(frost)),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .pl(self.sides.left + inset)
+                    .pr(self.sides.right + inset)
+                    .child(self.hero.folded(fold.progress, self.above)),
+            )
+    }
 }
 
 #[cfg(test)]
@@ -257,13 +334,94 @@ mod tests {
     use super::*;
     use gpui::px;
 
+    const START: Pixels = px(80.);
+    const EXPANDED: Pixels = px(164.);
+    const COMPACT: Pixels = px(56.);
+
+    fn scrolls() -> impl Iterator<Item = Pixels> {
+        (0..=800).map(|step| px(step as f32 / 2.))
+    }
+
+    fn near(a: Pixels, b: Pixels) -> bool {
+        (a - b).abs() < px(0.001)
+    }
+
     #[test]
-    fn reversing_requires_scrolling_back_past_the_trigger() {
-        let mut compact = false;
-        let states = [79., 80., 79., 75., 72., 79., 80., 0.].map(|scroll| {
-            compact = should_compact(compact, px(scroll), px(80.), px(8.));
-            compact
-        });
-        assert_eq!(states, [false, true, true, true, false, false, true, false]);
+    fn the_hero_folds_by_as_much_as_the_page_scrolls() {
+        let shrink = EXPANDED - COMPACT;
+        let mut last: Option<(Pixels, Fold)> = None;
+        for scroll in scrolls() {
+            let fold = Fold::at(scroll, START, EXPANDED, COMPACT, false);
+            // the content below the stage's room starts here in the viewport
+            let content = START + EXPANDED - scroll;
+            assert!(near(fold.top + fold.height, fold.covered));
+            if scroll <= START {
+                assert_eq!((fold.progress, fold.top), (0., START - scroll));
+                assert_eq!(fold.covered, content);
+            } else if scroll <= START + shrink {
+                // the hero's foot and the content's top move as one
+                assert!(near(fold.top, px(0.)));
+                assert!(near(fold.height, EXPANDED - (scroll - START)));
+                assert_eq!(fold.covered, content);
+            } else {
+                assert_eq!(
+                    (fold.progress, fold.top, fold.height),
+                    (1., px(0.), COMPACT)
+                );
+                assert!(content < fold.covered);
+            }
+            if let Some((then, before)) = last {
+                let moved = scroll - then;
+                assert!((fold.covered - before.covered).abs() <= moved);
+                assert!((fold.top - before.top).abs() <= moved + px(0.001));
+                assert!(fold.progress >= before.progress);
+            }
+            last = Some((scroll, fold));
+        }
+    }
+
+    #[test]
+    fn a_hero_padded_above_its_cover_folds_without_moving_it() {
+        // the hero starts the compact header's padding above a cover that rests below the
+        // page's top padding and a banner's rise, and keeps that padding all through its fold
+        let (top, pad) = (px(80.), px(10.));
+        let (start, expanded) = (top - pad, pad + EXPANDED);
+        let shrink = expanded - COMPACT;
+        for scroll in scrolls() {
+            let fold = Fold::at(scroll, start, expanded, COMPACT, false);
+            let cover = fold.top + pad;
+            if scroll == Pixels::ZERO {
+                assert_eq!(cover, top);
+            }
+            // it never meets the top of the sheet, and stands still once the hero reaches it
+            assert!(cover >= pad - px(0.001));
+            if scroll >= start {
+                assert!(near(cover, pad));
+            }
+            // the hero's foot stays where the room the stage keeps for it ends
+            if scroll <= start + shrink {
+                assert!(near(fold.covered, top + EXPANDED - scroll));
+            }
+        }
+    }
+
+    #[test]
+    fn reduced_motion_scrolls_the_hero_away_and_then_stands_compact() {
+        let shrink = EXPANDED - COMPACT;
+        for scroll in scrolls() {
+            let fold = Fold::at(scroll, START, EXPANDED, COMPACT, true);
+            match scroll < START + shrink {
+                true => {
+                    assert_eq!((fold.progress, fold.height), (0., EXPANDED));
+                    assert_eq!(fold.top, START - scroll);
+                }
+                false => assert_eq!(
+                    (fold.progress, fold.top, fold.height),
+                    (1., px(0.), COMPACT)
+                ),
+            }
+            // the foot never jumps, only what stands above it
+            assert_eq!(fold.covered, (START + EXPANDED - scroll).max(COMPACT));
+        }
     }
 }
