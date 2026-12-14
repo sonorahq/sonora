@@ -326,7 +326,7 @@ song-fans-top = برترین
 song-fans-first = اولین
 song-fans-top-caption = آن را بیشتر از همه پخش کرده‌اند
 song-fans-first-caption = در { $days ->
-    [one] روز اولش
+    [1] روز اولش
    *[other] { $days } روز اولش
 } آن را بیشتر از همه پخش کرده‌اند
 song-fan-plays = { $count ->
