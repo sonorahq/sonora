@@ -73,33 +73,64 @@ fn character(name: &str) -> Option<char> {
 }
 
 /// Keep paragraph boundaries and decode entities after tags so escaped text stays literal.
-pub fn editorial_text(mut rest: &str) -> String {
-    let mut plain = String::new();
-    while let Some((before, after)) = rest.split_once('<') {
-        plain.push_str(before);
-        rest = after;
-        let Some((tag, tail)) = after.split_once('>') else {
-            plain.push('<');
-            break;
-        };
-        let name = tag
-            .trim_start_matches('/')
-            .split([' ', '/'])
-            .next()
-            .unwrap_or_default();
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || tag.contains('<') {
-            plain.push('<');
+pub fn editorial_text(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut start = None;
+    let mut quote = None;
+    let mut kept = 0;
+    for (at, ch) in text.char_indices() {
+        if let Some(delimiter) = quote {
+            if ch == delimiter {
+                quote = None;
+            }
             continue;
         }
-        if matches!(
-            name.to_ascii_lowercase().as_str(),
-            "p" | "br" | "li" | "div"
-        ) && !plain.ends_with('\n')
-        {
-            plain.push('\n');
+        match ch {
+            '<' => start = Some(at),
+            '"' | '\'' if start.is_some() => quote = Some(ch),
+            '>' => {
+                let Some(open) = start.take() else { continue };
+                let tag = &text[open + 1..at];
+                let tag = tag.strip_prefix('/').unwrap_or(tag);
+                let name = tag
+                    .split_once(char::is_whitespace)
+                    .map_or(tag, |(name, _)| name);
+                let name = name.strip_suffix('/').unwrap_or(name);
+                let block = match name.to_ascii_lowercase().as_str() {
+                    "br" | "p" | "li" | "div" | "ul" | "ol" | "blockquote" | "hr" | "h1" | "h2"
+                    | "h3" | "h4" | "h5" | "h6" => true,
+                    "a" | "span" | "b" | "strong" | "em" | "i" | "u" | "s" | "small" | "sub"
+                    | "sup" | "code" | "img" => false,
+                    _ => continue,
+                };
+                plain.push_str(&text[kept..open]);
+                if block && !plain.ends_with('\n') {
+                    plain.push('\n');
+                }
+                kept = at + 1;
+            }
+            _ => {}
         }
-        rest = tail;
     }
-    plain.push_str(rest);
+    plain.push_str(&text[kept..]);
     unescape(&plain).trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_editorial_tags_are_removed_and_quotes_protect_angle_brackets() {
+        let input =
+            r#"<a title="x>y" href='a>b'>text</a><BR/>Compare x<y and z>w <bigger> &lt;b&gt;"#;
+        assert_eq!(
+            editorial_text(input),
+            "text\nCompare x<y and z>w <bigger> <b>"
+        );
+        assert_eq!(
+            editorial_text("<<<b>text</b> <unfinished"),
+            "<<text <unfinished"
+        );
+    }
 }

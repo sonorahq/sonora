@@ -1387,18 +1387,23 @@ impl Playback {
     }
 
     fn load_after(&mut self, track: &Track, start: Start, cx: &mut Context<Self>) {
+        self.placed = None;
         self.load_from(track, Duration::ZERO, start, cx);
+    }
+
+    /// Only a new selection sets a position. Retries and output changes reload the same start.
+    fn load_selection(&mut self, track: &Track, at: Duration, cx: &mut Context<Self>) {
+        self.placed = match at.is_zero() {
+            true => None,
+            false => self.queue.read(cx).current_uid().map(str::to_owned),
+        };
+        self.load_from(track, at, Start::Pick, cx);
     }
 
     /// Loads a track to play from `at`, after the debounce `start` asks for. The state reads
     /// Loading from here until the engine reports audio; a refusal or an unplayable track fails
     /// without reaching the engine.
     fn load_from(&mut self, track: &Track, at: Duration, start: Start, cx: &mut Context<Self>) {
-        // A session can start a new queue or pick an upcoming entry at a specific position.
-        self.placed = match !at.is_zero() && start == Start::Pick {
-            true => self.queue.read(cx).current_uid().map(str::to_owned),
-            false => None,
-        };
         let Some(id) = track.id.clone() else {
             return self.failed(format!("{} has no track id", track.name), cx);
         };
@@ -1517,7 +1522,7 @@ impl Playback {
             return;
         };
         self.leave_station();
-        self.load_from(&track, at, Start::Pick, cx);
+        self.load_selection(&track, at, cx);
     }
 
     /// Whether the playing entry started where another device handed it over, a place the
@@ -2332,7 +2337,7 @@ impl Playback {
             return false;
         };
         self.leave_station();
-        self.load_from(&track, at, Start::Pick, cx);
+        self.load_selection(&track, at, cx);
         true
     }
 
@@ -2825,8 +2830,7 @@ impl Playback {
     /// Ends a queue that has run out with repeat off, moving its last song to history so Play
     /// can start it over. Does nothing while a track is loaded or more is queued. A last
     /// episode ends it whatever repeat the songs use, since an episode is heard once.
-    fn finish_queue(&mut self, cx: &mut Context<Self>) {
-        let repeat = self.repeat_after(self.queue.read(cx).current());
+    fn finish_queue(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
         if repeat == Repeat::Off && self.track.is_none() && !self.queue.read(cx).has_next() {
             self.fetch = None;
             self.queue.update(cx, |queue, cx| queue.finish(cx));
@@ -2880,11 +2884,11 @@ impl Playback {
                 }
                 Ok(_) => {
                     log::warn!("playback: radio returned no tracks");
-                    this.finish_queue(cx);
+                    this.finish_queue(this.repeat_after(this.queue.read(cx).current()), cx);
                 }
                 Err(error) => {
                     log::warn!("playback: cannot extend radio: {error:#}");
-                    this.finish_queue(cx);
+                    this.finish_queue(this.repeat_after(this.queue.read(cx).current()), cx);
                 }
             },
             cx,
@@ -2892,10 +2896,20 @@ impl Playback {
     }
 
     fn follow_queue(&mut self, start: Start, cx: &mut Context<Self>) {
-        let Some(track) = self.playable_next(cx) else {
-            return self.finish_queue(cx);
+        let Some(track) = self.next_or_finish(cx) else {
+            return;
         };
         self.load_after(&track, start, cx);
+    }
+
+    /// Skipping unplayable rows changes the current entry. The one that ended decides repeat.
+    fn next_or_finish(&mut self, cx: &mut Context<Self>) -> Option<Track> {
+        let repeat = self.repeat_after(self.queue.read(cx).current());
+        let next = self.playable_next(cx);
+        if next.is_none() {
+            self.finish_queue(repeat, cx);
+        }
+        next
     }
 
     /// The next playable track the queue has, dropping the ones that are not. Reaching the
@@ -3104,7 +3118,7 @@ impl Playback {
         if suggested {
             self.leave_station();
         }
-        self.load_from(&track, at, Start::Pick, cx);
+        self.load_selection(&track, at, cx);
     }
 
     /// Plays on. A restored track the engine does not hold yet, or one paused for longer than
@@ -3304,8 +3318,8 @@ impl Playback {
         self.intent = Intent::Pause;
         self.pressed = Some(Instant::now());
         self.fetch = None;
-        let Some(track) = self.playable_next(cx) else {
-            return self.finish_queue(cx);
+        let Some(track) = self.next_or_finish(cx) else {
+            return;
         };
         self.track = Some(track);
         self.resume_at = Some(Duration::ZERO);
