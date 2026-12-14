@@ -23,5 +23,8 @@ sound.workspace = true
 tokio.workspace = true
 widevine.workspace = true
 
+[dev-dependencies]
+rustls.workspace = true
+
 [lints]
 workspace = true

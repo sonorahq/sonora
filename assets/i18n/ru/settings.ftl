@@ -66,6 +66,7 @@ keybind-refresh = Обновить
 keybind-toggle-fullscreen = Сейчас играет
 keybind-toggle-queue = Показать очередь
 keybind-toggle-lyrics = Показать текст
+keybind-toggle-sidebar = Показать или скрыть боковую панель
 keybind-toggle-window-fullscreen = Окно на весь экран
 keybind-increase-font-size = Увеличить текст
 keybind-decrease-font-size = Уменьшить текст

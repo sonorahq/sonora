@@ -25,6 +25,8 @@ player-mute = Sesi kapat
 player-unmute = Sesi aç
 player-previous = Önceki parça
 player-next = Sonraki parça
+player-previous-station = Önceki istasyon
+player-next-station = Sonraki istasyon
 player-fullscreen = Şimdi çalıyor
 player-fullscreen-leave = Şimdi çalıyor ekranından çık
 player-time-left = -{ $time }
@@ -82,10 +84,82 @@ fullscreen-panels = Şimdi çalıyor görünümleri
 
 # play button
 play-pause = Duraklat
+play-stop = Durdur
 play-resume = Sürdür
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
 signal-path-codec-other = Diğer kodek
+
+# comments
+comments-title = Yorumlar
+comments-nothing = Dinleyicilerin ne dediğini okumak için bir şey çal
+comments-unsupported = Bu şarkının servisi yorum tutmuyor
+comments-failed = Yorumlar yüklenemedi
+comments-empty = Bu şarkıya henüz kimse yorum yapmadı
+comments-closed = Bu şarkıda yorumlar kapalı
+comments-loading = Daha fazla yorum yükleniyor…
+comments-row = { $name }: { $text }
+comments-row-at = { $name }, { $time }: { $text }
+comments-play-from = { $time } anından çal
+comments-reply = Yanıtla
+comments-delete = Sil
+comments-artist = Sanatçı
+comments-liked-by = { $name } beğendi
+comments-replies = { $count ->
+    [one] { $count } yanıt
+   *[other] { $count } yanıt
+}
+comments-replies-hide = Yanıtları gizle
+comments-replies-more = Daha fazla yanıt
+comments-loading-replies = Yanıtlar yükleniyor…
+comments-like = Beğen
+comments-unlike = Beğeniyi kaldır
+comments-likes = { $count ->
+    [one] { $count } beğeni
+   *[other] { $count } beğeni
+}
+comments-count = { $count ->
+    [one] { $count } yorum
+   *[other] { $count } yorum
+}
+comments-reposts = { $count ->
+    [one] { $count } yeniden paylaşım
+   *[other] { $count } yeniden paylaşım
+}
+comments-repost = Yeniden paylaş
+comments-unrepost = Yeniden paylaşımı kaldır
+comments-count-thousands = { $value }B
+comments-count-millions = { $value }Mn
+comments-write-hint = Bir yorum yaz
+comments-reply-hint = Bir yanıt yaz
+comments-replying = { $name } kişisine yanıt veriliyor
+comments-reply-cancel = Yanıttan vazgeç
+comments-send = Gönder
+comments-post-failed = Yorum gönderilemedi
+comments-age-minutes = { $count ->
+    [one] Bir dakika önce
+   *[other] { $count } dakika önce
+}
+comments-age-hours = { $count ->
+    [one] Bir saat önce
+   *[other] { $count } saat önce
+}
+comments-age-days = { $count ->
+    [one] Bir gün önce
+   *[other] { $count } gün önce
+}
+comments-age-weeks = { $count ->
+    [one] Bir hafta önce
+   *[other] { $count } hafta önce
+}
+comments-age-months = { $count ->
+    [one] Bir ay önce
+   *[other] { $count } ay önce
+}
+comments-age-years = { $count ->
+    [one] Bir yıl önce
+   *[other] { $count } yıl önce
+}
 
 # lyrics
 lyrics-title = Şarkı sözleri
@@ -99,4 +173,11 @@ lyrics-copy = Şarkı sözlerini kopyala
 lyrics-source = Şarkı sözleri kaynağı: { $source }
 lyrics-source-local = Şarkı sözleri yerel dosyadan
 lyrics-writers = Yazan: { $writers }
+lyrics-submitter = { $name } gönderdi
 lyrics-instrumental-break = Enstrümantal ara
+likers-one = { $first } beğendi
+likers-two = { $first } ve { $second } beğendi
+likers-more = { $first }, { $second } ve takip ettiğin { $others ->
+    [one] bir kişi daha
+   *[other] { $others } kişi daha
+} beğendi

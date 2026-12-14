@@ -11,6 +11,7 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::Mutex;
 
 use super::{DEVICE, binary, cache};
+use music::output::Route;
 
 /// Grace period before forcing the child to exit.
 const GRACE: Duration = Duration::from_secs(2);
@@ -42,16 +43,17 @@ static REAPING: Mutex<()> = Mutex::const_new(());
 /// Starts Soloist with a stored key and pipes its logs for redaction. Callers hold
 /// [`RUNNING`] while launching, and any stale process is reaped off the runtime thread.
 pub(super) async fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<Daemon> {
-    let path = binary::path();
+    let path = binary::daemon_path();
     let reaping = REAPING.lock().await;
     let (stale, program) = (data.to_owned(), path.clone());
     let reaped = tokio::task::spawn_blocking(move || {
+        let _held = reaping;
         reap(&stale, &program);
-        drop(reaping);
+        binary::prepare_daemon()
     });
-    if let Err(error) = reaped.await {
-        log::warn!("soloist: cannot look for a program an earlier run left behind: {error}");
-    }
+    reaped
+        .await
+        .context("cannot prepare the soloist daemon")??;
     let mut command = Command::from(binary::command(&path));
     command.arg("--device-name").arg(DEVICE);
     if let Err(error) = entrust(&path, key, data).await {
@@ -70,6 +72,7 @@ pub(super) async fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<D
         .kill_on_drop(true);
     #[cfg(target_os = "linux")]
     command.env("PIPEWIRE_REMOTE", NO_PIPEWIRE);
+    route(&mut command, &path).await;
     tie(&mut command);
     let mut child = command
         .spawn()
@@ -91,6 +94,35 @@ pub(super) async fn launch(key: &str, data: &Path, flags: &[&OsStr]) -> Result<D
         child,
         key: key.to_owned(),
     })
+}
+
+/// Points Soloist at the output device chosen in settings while it is connected. Soloist plays
+/// through PulseAudio on Linux, so a sink goes in `PULSE_SINK`. A macOS or Windows device goes in
+/// `--audio-device`, which only builds from 1.4 on take. With no device chosen, one that is gone
+/// or one Soloist cannot share, it plays on the system's default.
+async fn route(command: &mut Command, program: &Path) {
+    let executable = program.to_owned();
+    let routed = tokio::task::spawn_blocking(move || {
+        let route = music::output::chosen_route()?;
+        let build = match route {
+            Route::Sink(_) => None,
+            Route::Device(_) => binary::probe(&executable).ok(),
+        };
+        Some((route, build))
+    });
+    match routed.await.ok().flatten() {
+        None => {}
+        Some((Route::Sink(sink), _)) => {
+            command.env("PULSE_SINK", sink);
+        }
+        Some((Route::Device(device), Some(build))) if build.takes_audio_device() => {
+            command.arg("--audio-device").arg(device);
+        }
+        Some((Route::Device(_), build)) => log::warn!(
+            "soloist: {} cannot pick an output device, so it plays on the default",
+            build.map_or_else(|| program.display().to_string(), |build| build.version)
+        ),
+    }
 }
 
 /// Stores the key over stdin to keep it off the command line. Cancelling launch kills the
@@ -129,14 +161,22 @@ fn reap(data: &Path, program: &Path) {
     let pid = std::fs::read_to_string(data.join(PID))
         .ok()
         .and_then(|pid| pid.trim().parse::<u32>().ok());
-    if let Some(pid) = pid
-        && ended(pid, program, data)
-    {
-        log::info!("soloist: ended a program an earlier run left behind (pid {pid})");
-        // Wait for the signalled process to release the data folder.
-        let deadline = Instant::now() + RELEASE;
-        while alive(pid, program) && Instant::now() < deadline {
-            std::thread::sleep(RELEASE_POLL);
+    if let Some(pid) = pid {
+        let legacy = binary::path();
+        let stopped = if ended(pid, program, data) {
+            Some(program)
+        } else if cfg!(windows) && ended(pid, &legacy, data) {
+            Some(legacy.as_path())
+        } else {
+            None
+        };
+        if let Some(program) = stopped {
+            log::info!("soloist: ended a program an earlier run left behind (pid {pid})");
+            // Wait for the signalled process to release the data folder.
+            let deadline = Instant::now() + RELEASE;
+            while alive(pid, program) && Instant::now() < deadline {
+                std::thread::sleep(RELEASE_POLL);
+            }
         }
     }
     std::fs::remove_file(data.join(PID)).ok();

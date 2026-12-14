@@ -48,8 +48,6 @@ modules:
       env:
         CARGO_HOME: /run/build/sonora/cargo
         CARGO_NET_OFFLINE: 'true'
-        # .cargo/config.toml links x86_64 with mold, which the SDK does not ship.
-        RUSTFLAGS: ''
     sources:
       # The toolchain rust-toolchain.toml pins, since Flathub's rust-stable extension lags behind
       # it. It is unpacked into the build directory and never reaches /app.

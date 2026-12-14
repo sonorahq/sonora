@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
+use music::cenc::Media;
 use music::vault::Shelf;
 use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use rodio::Source as _;
@@ -25,7 +26,6 @@ use sound::decode::{self, Decoded};
 use sound::trim;
 
 use crate::client::AppleClient;
-use crate::progressive::Media;
 use crate::stream;
 
 /// Priming frames at the head of an Apple AAC encode, before the first frame of music.

@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -176,23 +176,57 @@ pub struct DraggedPin {
     pub pin: Pin,
     from: Option<Spot>,
     position: Point<Pixels>,
+    /// The selection a table drag picked up along with the pin, in table order and the pin among
+    /// them. It is `None` for a pin dragged on its own. Every copy of one drag shares it.
+    group: Rc<RefCell<Option<Rc<[Pin]>>>>,
     /// Whether the row's own list lets go of it on a drop here. Every copy of one drag shares it.
     discard: Rc<Cell<bool>>,
     /// Whether the pointer is over a place that takes the pin. Every copy of one drag shares it.
     taken: Rc<Cell<bool>>,
+    /// Whether a drop here moves the selection within the list it left. Every copy of one drag
+    /// shares it.
+    moving: Rc<Cell<bool>>,
 }
 
 impl DraggedPin {
-    fn new(pin: Pin, from: Option<Spot>) -> Self {
+    pub(crate) fn new(pin: Pin, from: Option<Spot>) -> Self {
         Self {
             pin,
             from,
             position: Point::default(),
+            group: Rc::default(),
             discard: Rc::default(),
             taken: Rc::default(),
+            moving: Rc::default(),
         }
     }
 
+    /// Sets the selection this drag carries as it starts. A row keeps one payload across
+    /// drags, so every drag sets it again. Only songs travel together, since playlists and the
+    /// queue are the only places that take a selection, so anything else goes alone.
+    pub(crate) fn carry(&self, pins: impl Into<Rc<[Pin]>>) {
+        let pins = pins.into();
+        let songs = pins.len() > 1 && pins.iter().all(|pin| pin.kind == PinKind::Song);
+        *self.group.borrow_mut() = songs.then_some(pins);
+        self.moving.set(false);
+    }
+
+    /// Whether the drag carries a selection of several pins rather than the pin alone.
+    pub fn is_group(&self) -> bool {
+        self.group.borrow().is_some()
+    }
+
+    /// Every pin the drag carries, in the order of the list it left.
+    pub fn pins(&self) -> Rc<[Pin]> {
+        self.group
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| Rc::from([self.pin.clone()]))
+    }
+
+    /// Where the pin sits in `list`, when it was dragged from there. A selection answers with
+    /// the spot of the row it was pressed on, so a list that moves rows can move the whole
+    /// selection from it.
     pub fn spot(&self, list: &str) -> Option<Spot> {
         self.from.filter(|spot| spot.list == list)
     }
@@ -209,12 +243,18 @@ impl DraggedPin {
         self.taken.set(taken);
     }
 
+    /// Marks whether a drop at the pointer moves the selection within the list it left. Only
+    /// that list writes it.
+    pub fn mark_moving(&self, moving: bool) {
+        self.moving.set(moving);
+    }
+
     /// Whether letting go now discards the row from its list.
     pub fn discards(&self) -> bool {
         self.discard.get() && !self.taken.get()
     }
 
-    fn at(mut self, position: Point<Pixels>) -> Self {
+    pub(crate) fn at(mut self, position: Point<Pixels>) -> Self {
         self.position = position;
         self
     }
@@ -222,9 +262,13 @@ impl DraggedPin {
 
 impl Render for DraggedPin {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let badge = match self.discards() {
-            true => Some("icons/trash-2.svg"),
-            false => self
+        let more = self.group.borrow().as_ref().map(|pins| pins.len() - 1);
+        // A selection moves within the list it left and is copied anywhere else.
+        let badge = match (self.discards(), more) {
+            (true, _) => Some("icons/trash-2.svg"),
+            (false, Some(_)) if self.moving.get() => Some("icons/arrow-right-left.svg"),
+            (false, Some(_)) => Some("icons/copy.svg"),
+            (false, None) => self
                 .pin
                 .origin
                 .as_ref()
@@ -235,6 +279,9 @@ impl Render for DraggedPin {
         };
 
         Ghost::new(self.position, self.pin.label())
+            .when_some(more, |ghost, more| {
+                ghost.more(i18n::t!("common-more-count", count = more))
+            })
             .art(self.pin.cover.clone())
             .fallback(self.pin.kind.icon())
             .when(self.pin.kind.round(), Ghost::circle)
@@ -245,6 +292,12 @@ impl Render for DraggedPin {
 pub trait Pinnable: Sized {
     fn pin(self, pin: Pin) -> Self;
     fn pin_from(self, pin: Pin, spot: Spot) -> Self;
+    /// Like `pin_from`, but the drag carries `group`, the selection the pressed row belongs to,
+    /// so a list that takes the drop moves all of it.
+    fn pin_from_selection(self, pin: Pin, spot: Spot, group: Rc<[Pin]>) -> Self;
+    /// Like `pin`, but the drag carries `group`, the selection the pressed row belongs to, from
+    /// a list that copies rather than moves it.
+    fn pin_selection(self, pin: Pin, group: Rc<[Pin]>) -> Self;
 }
 
 impl<T: StatefulInteractiveElement> Pinnable for T {
@@ -255,10 +308,44 @@ impl<T: StatefulInteractiveElement> Pinnable for T {
     fn pin_from(self, pin: Pin, spot: Spot) -> Self {
         haul(self, DraggedPin::new(pin, Some(spot)))
     }
+
+    fn pin_from_selection(self, pin: Pin, spot: Spot, group: Rc<[Pin]>) -> Self {
+        let dragged = DraggedPin::new(pin, Some(spot));
+        dragged.carry(group);
+        haul(self, dragged)
+    }
+
+    fn pin_selection(self, pin: Pin, group: Rc<[Pin]>) -> Self {
+        let dragged = DraggedPin::new(pin, None);
+        dragged.carry(group);
+        haul(self, dragged)
+    }
 }
 
 fn haul<T: StatefulInteractiveElement>(element: T, dragged: DraggedPin) -> T {
     element.on_drag(dragged, |dragged, position, _, cx| {
         cx.new(|_| dragged.clone().at(position))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_songs_travel_together() {
+        let song = |id: &str| Pin::new(PinKind::Song, id, id);
+        let dragged = DraggedPin::new(song("a"), None);
+        dragged.carry(vec![song("a"), song("b")]);
+        assert_eq!(dragged.pins().len(), 2);
+
+        let album = |id: &str| Pin::new(PinKind::Album, id, id);
+        let dragged = DraggedPin::new(album("a"), None);
+        dragged.carry(vec![album("a"), album("b")]);
+        assert!(
+            !dragged.is_group(),
+            "an album selection drags the pressed album alone"
+        );
+        assert_eq!(dragged.pins().len(), 1);
+    }
 }

@@ -261,59 +261,6 @@ pub struct ThemeOverrides {
 }
 
 impl ThemeOverrides {
-    /// Applies valid values from `overlay` and keeps the remaining values.
-    pub fn merged(mut self, overlay: &Self) -> Self {
-        macro_rules! apply_color {
-            ($($field:ident),+ $(,)?) => {
-                $(
-                    if overlay.$field.as_deref().is_some_and(|value| parse_color(value).is_some()) {
-                        self.$field = overlay.$field.clone();
-                    }
-                )+
-            };
-        }
-
-        apply_color!(
-            background,
-            foreground,
-            border,
-            muted,
-            overlay,
-            overlay_foreground,
-            muted_foreground,
-            secondary,
-            secondary_hover,
-            secondary_active,
-            primary,
-            primary_foreground,
-            primary_hover,
-            danger,
-            danger_foreground,
-            danger_hover,
-            popover,
-            popover_foreground,
-            progress_bar,
-            selection,
-            sidebar,
-            sidebar_accent,
-            sidebar_border,
-            title_bar_border,
-            table_head,
-            table_head_foreground,
-            table_row_border,
-            table_hover,
-            table_active,
-            table_active_border,
-            status_error,
-            status_success,
-            status_warning,
-            status_info,
-        );
-        self.radius = overlay.radius.or(self.radius);
-        self.font_size = overlay.font_size.or(self.font_size);
-        self
-    }
-
     /// Reports whether a field is one of the color tokens a theme file may set. Radius and font
     /// size are left out because the Appearance pickers own them.
     pub fn is_color(field: &str) -> bool {
@@ -797,6 +744,8 @@ impl Theme {
             foreground,
             border,
             muted,
+            overlay,
+            overlay_foreground,
             muted_foreground,
             secondary,
             secondary_hover,
@@ -1038,7 +987,7 @@ fn wash(base: Hsla, tint: Hsla, strength: f32) -> Hsla {
 }
 
 /// The WCAG contrast ratio between two opaque colours, from 1 to 21.
-fn contrast(a: Hsla, b: Hsla) -> f32 {
+pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

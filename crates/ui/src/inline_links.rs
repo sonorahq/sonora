@@ -37,13 +37,15 @@ impl InlineLink {
 }
 
 type ClickHandler = Rc<dyn Fn(SharedString, &mut App) + 'static>;
+type RestHandler = Rc<dyn Fn(SharedString, bool, &mut App) + 'static>;
 type SecondaryHandler = Rc<dyn Fn(&InlineLink, &MouseDownEvent, &mut Window, &mut App) + 'static>;
 type PinFor = Rc<dyn Fn(&InlineLink, &App) -> Option<Pin> + 'static>;
 
-/// What a link does when it is clicked, right-clicked and dragged.
+/// What a link does when it is clicked, right-clicked, dragged and rested on.
 #[derive(Clone, Default)]
 struct Handlers {
     click: Option<ClickHandler>,
+    rest: Option<RestHandler>,
     secondary: Option<SecondaryHandler>,
     pin: Option<PinFor>,
     /// The pin of each link, by its place in the line, resolved from `pin` once a render.
@@ -65,6 +67,7 @@ pub struct InlineLinks {
     color: Hsla,
     text_size: Option<Pixels>,
     clip: bool,
+    wrap: bool,
     handlers: Handlers,
 }
 
@@ -83,6 +86,7 @@ impl InlineLinks {
             color,
             text_size: None,
             clip: false,
+            wrap: false,
             handlers: Handlers::default(),
         }
     }
@@ -97,6 +101,13 @@ impl InlineLinks {
         self
     }
 
+    /// Runs the links onto further lines where one is too short for them all, each link whole
+    /// and the separator closing the line it ends, rather than cutting the line at its box.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
+    }
+
     /// With `quiet`, a truncated line shows no tooltip with what it cut, for a line under an
     /// element whose own tooltip says more.
     pub fn quiet(mut self, quiet: bool) -> Self {
@@ -106,6 +117,13 @@ impl InlineLinks {
 
     pub fn on_click(mut self, handler: impl Fn(SharedString, &mut App) + 'static) -> Self {
         self.handlers.click = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs `handler` with a link's value when the pointer comes onto the link and again with
+    /// `false` when it leaves, so the caller can read ahead what a click would open.
+    pub fn on_rest(mut self, handler: impl Fn(SharedString, bool, &mut App) + 'static) -> Self {
+        self.handlers.rest = Some(Rc::new(handler));
         self
     }
 
@@ -142,6 +160,7 @@ impl RenderOnce for InlineLinks {
             color,
             text_size,
             clip,
+            wrap,
             handlers,
         } = self;
         let handlers = Handlers {
@@ -158,7 +177,8 @@ impl RenderOnce for InlineLinks {
         let mut links = base
             .flex()
             .min_w_0()
-            .when(!clip, |this| this.overflow_hidden())
+            .when(!clip && !wrap, |this| this.overflow_hidden())
+            .when(wrap && !clip, |this| this.flex_wrap())
             .text_color(color)
             .when_some(text_size, |this, text_size| this.text_size(text_size))
             .when(clip, |this| this.whitespace_nowrap());
@@ -186,6 +206,19 @@ impl RenderOnce for InlineLinks {
                     .into_any_element()
             })),
             (_, true) => links.child(Fitted::new(id, items, handlers)),
+            (_, false) if wrap => {
+                links.children(items.into_iter().enumerate().map(|(index, item)| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .max_w_full()
+                        .min_w_0()
+                        .child(link(&id, index, count, item, handlers.clone(), false, None))
+                        .when(index + 1 < count, |this| {
+                            this.child(div().flex_none().child(SEPARATOR))
+                        })
+                }))
+            }
             (_, false) => links.children(items.into_iter().enumerate().map(|(index, item)| {
                 joined(
                     index,
@@ -482,6 +515,10 @@ fn link(
                     window.prevent_default();
                     handler(&link, event, window, cx);
                 })
+            })
+            .when_some(handlers.rest, |this, handler| {
+                let value = value.clone();
+                this.on_hover(move |resting, _, cx| handler(value.clone(), *resting, cx))
             })
             .when_some(handlers.click, |this, handler| {
                 this.on_click(move |_, _, cx| {
