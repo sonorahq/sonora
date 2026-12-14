@@ -86,6 +86,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lyrics no longer jump a pixel as a new line settles into place.
 - Comment, like and play counts write their fraction the way your language does, as in 2,7K in German.
 - With Soloist, Spotify Connect shows recently played tracks from Sonora, and jumping within the queue keeps the current playlist and queue intact.
+- Queue history removals no longer scroll back to the playing song.
 
 ## [0.53.0] - 2026-12-08
 
