@@ -77,7 +77,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Dragging several selected songs onto a playlist or the queue takes all of them.
 - Sidebars open and close at the chosen animation speed.
 - The window has rounded corners on GNOME, which draws no frame of its own.
-- Hindi vowel marks stay attached when lyrics are highlighted.
+- Vowel marks and conjuncts in Hindi and other Indic scripts stay whole on the sung lyrics line.
 - Letters like "fi" and "fl" no longer overlap on the sung lyrics line.
 - A name written with reversed text no longer flips the line it is in.
 - Search suggestions no longer offer artists whose page opens nothing.
