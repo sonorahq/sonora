@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -94,17 +94,17 @@ const VEIL: f32 = 0.34;
 /// How hard that band blurs what passes under it. The settings header has flat page under it
 /// and gets by on a pixel; a bar of the visualizer is a hard edge and needs a real radius
 /// before it stops reading through the text over it.
-const VEIL_BLUR: Pixels = px(12.);
+const VEIL_BLUR: Pixels = px(8.);
 /// How far ahead of the spectrum that band runs as the two come and go: it is at full strength
 /// by the time this share of the spectrum shows. A band that only kept pace would let the bars
 /// read sharp through it for as long as either was partly there.
 const VEIL_LEAD: f32 = 10.;
-/// The blur of each shadow stacked under the title and the artist line. A tight one gives the
-/// shadow a core and a wider one softens its edge.
-const TEXT_SHADOW: [f32; 2] = [2., 8.];
+/// The blur of the shadow stacked under the title and the artist line to soften against moving
+/// art or visualizer peaks behind them.
+const TEXT_SHADOW_BLUR: f32 = 5.;
 /// How much of the page colour the title and artist shadows carry. The text reads on the field
 /// without them, so they only hold it where something bright passes behind.
-const TEXT_SHADOW_STRENGTH: f32 = 0.45;
+const TEXT_SHADOW_STRENGTH: f32 = 0.58;
 /// How hard the docked controls blur once they are all but hidden. The dock shrinks over them as
 /// they leave, so without it the last frames show the tops of the seek row cut off by its edge.
 const DOCK_BLUR: Pixels = px(8.);
@@ -186,6 +186,30 @@ pub struct FullscreenView {
     /// The Sessions picker below `Room::Wide`, where the player bar has its own.
     sessions: Entity<SessionsButton>,
     over_volume: Option<f32>,
+    /// The last seek-bar and clock readout drawn, so ticks that move neither skip a rebuild.
+    seek_drawn: Option<SeekStamp>,
+    /// Cached tabular clock widths for `(start, end)`.
+    clock_widths: RefCell<[Option<ClockWidth>; 2]>,
+}
+
+/// The last seek-bar and clock readout rendered by [`FullscreenView`].
+#[derive(Clone, Copy, PartialEq)]
+struct SeekStamp {
+    elapsed_secs: u64,
+    remaining_secs: u64,
+    total_secs: u64,
+    progress_step: i32,
+    time_left: bool,
+    live: bool,
+}
+
+/// Cached clock width measurement keyed by `(text, size, scale_factor)`.
+#[derive(Clone)]
+struct ClockWidth {
+    text: SharedString,
+    size: Pixels,
+    scale: f32,
+    width: Pixels,
 }
 
 impl VolumeHost for FullscreenView {
@@ -220,7 +244,17 @@ impl FullscreenView {
             .detach();
         // the seek bar and the lyrics follow the position as it moves
         let ticks = playback.read(cx).ticks().clone();
-        cx.observe(&ticks, |this, _, cx| this.redraw(cx)).detach();
+        cx.observe(&ticks, |this, _, cx| {
+            if !this.on_show {
+                return;
+            }
+            let stamp = (!this.controls_hidden(cx)).then(|| this.seek_stamp(cx));
+            if stamp != this.seek_drawn || this.pending.is_some() {
+                this.seek_drawn = stamp;
+                this.redraw(cx);
+            }
+        })
+        .detach();
         let cover = Sonora::global(cx).cover.clone();
         cx.observe(&cover, |this, _, cx| this.redraw(cx)).detach();
         let library = Sonora::global(cx).library.clone();
@@ -324,6 +358,8 @@ impl FullscreenView {
             volume_bar: ScrubberState::new("fullscreen-volume"),
             sessions: cx.new(SessionsButton::new),
             over_volume: None,
+            seek_drawn: None,
+            clock_widths: RefCell::new([None, None]),
         }
     }
 
@@ -370,6 +406,62 @@ impl FullscreenView {
         if self.on_show {
             cx.notify();
         }
+    }
+
+    /// Whether the time clocks and scrubber are completely hidden right now.
+    fn controls_hidden(&self, cx: &App) -> bool {
+        match self.settings.read(cx).fullscreen_controls_autohide() {
+            FullscreenControlsAutohide::AlwaysHidden => true,
+            FullscreenControlsAutohide::AlwaysShown => false,
+            FullscreenControlsAutohide::Automatic => !self.awake && self.hidden.position >= 1.,
+        }
+    }
+
+    /// Snapshot of the displayed seek position and clock readouts used to gate `ticks` redraws.
+    fn seek_stamp(&self, cx: &App) -> SeekStamp {
+        let playback = self.playback.read(cx);
+        let (elapsed, total) = playback.shown_time(cx);
+        let time_left = self.settings.read(cx).player_bar_time_left();
+        let live = playback.shown_listen_mode(cx).live();
+        let progress_step = match total.is_zero() {
+            true => 0,
+            false => ((elapsed.as_secs_f32() / total.as_secs_f32()).clamp(0., 1.) * SEEK_MAX * 2.)
+                .round() as i32,
+        };
+        SeekStamp {
+            elapsed_secs: elapsed.as_secs(),
+            remaining_secs: total.saturating_sub(elapsed).as_secs(),
+            total_secs: total.as_secs(),
+            progress_step,
+            time_left,
+            live,
+        }
+    }
+
+    /// Measures `text` at `size`, reusing the last width measured in slot `slot` when `(text, size, scale)` matches.
+    fn cached_clock_width(
+        &self,
+        slot: usize,
+        text: SharedString,
+        size: Pixels,
+        window: &Window,
+    ) -> Pixels {
+        let scale = window.scale_factor();
+        if let Some(cached) = &self.clock_widths.borrow()[slot]
+            && cached.text == text
+            && cached.size == size
+            && cached.scale == scale
+        {
+            return cached.width;
+        }
+        let width = clock_width(text.clone(), size, window);
+        self.clock_widths.borrow_mut()[slot] = Some(ClockWidth {
+            text,
+            size,
+            scale,
+            width,
+        });
+        width
     }
 
     /// Selects the fullscreen panel and restarts the controls' idle timer.
@@ -789,7 +881,13 @@ impl FullscreenView {
         cx.notify();
     }
 
-    fn meta(&self, hide: f32, lift: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+    fn meta(
+        &self,
+        hide: f32,
+        lift: Pixels,
+        visualizer: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = *cx.theme();
         let frosted = ambient::shown(cx);
         let shown = self.playback.read(cx).shown_track(cx);
@@ -807,11 +905,15 @@ impl FullscreenView {
         // peak or bright ambient art passes behind them. The title ellipsizes without
         // `truncate`, whose `overflow_hidden` would clip the shadow to the line box. Every shadow
         // is a blur layer of its own, so they wait out the player opening or closing, while the
-        // meta is still fading and every frame already carries the most layers.
-        let shadowed = shared::effects() && ShellSwap::global(cx).phase == Phase::Settled;
-        let shadow = TEXT_SHADOW.map(|blur| {
-            TextShadow::new(theme.background.opacity(TEXT_SHADOW_STRENGTH)).blur(px(blur))
-        });
+        // meta is still fading and every frame already carries the most layers, and skip when no
+        // ambient field or visualizer sits behind the text.
+        let shadowed = (frosted || visualizer)
+            && shared::effects()
+            && ShellSwap::global(cx).phase == Phase::Settled;
+        let shadow = [
+            TextShadow::new(theme.background.opacity(TEXT_SHADOW_STRENGTH))
+                .blur(px(TEXT_SHADOW_BLUR)),
+        ];
         let trailing = |track: Option<&music::Track>| {
             div()
                 .flex()
@@ -1198,11 +1300,14 @@ impl FullscreenView {
         // Each clock sits at the deck's edge in a box this wide, its text pressed to the seek bar.
         // A button centres in a slot from that edge to twice its clock's middle.
         let label = size * clock_ems(total, time_left);
-        let slot = |text: SharedString| {
-            snapped((label - clock_width(text, size, window) / 2.) * 2., window)
+        let slot = |index: usize, text: SharedString| {
+            snapped(
+                (label - self.cached_clock_width(index, text, size, window) / 2.) * 2.,
+                window,
+            )
         };
-        let start = slot(clock(elapsed));
-        let end = slot(EndClock::of(elapsed, total, time_left).text);
+        let start = slot(0, clock(elapsed));
+        let end = slot(1, EndClock::of(elapsed, total, time_left).text);
 
         let stack = div()
             .flex()
@@ -1649,6 +1754,7 @@ impl Render for FullscreenView {
             FullscreenControlsAutohide::AlwaysShown => 0.,
             FullscreenControlsAutohide::AlwaysHidden => 1.,
         };
+        self.seek_drawn = (hide < 1.).then(|| self.seek_stamp(cx));
         let (tall, wide, ceiling, tall_rest, wide_rest, ceiling_rest) = match room.fits(Room::Wide)
         {
             true => (
@@ -1837,26 +1943,29 @@ impl Render for FullscreenView {
             false => 1. - hide,
         };
         if visualizer_presence > 0. && veiled > 0. && shared::effects() {
-            let band = viewport.height * VEIL;
-            spectrum.push(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(band)
-                    .opacity(veiled * (visualizer_presence * VEIL_LEAD).min(1.))
-                    .child(veil(
-                        VeilEdge::Bottom,
-                        VeilRamp::Steep,
-                        band,
-                        VEIL_BLUR,
-                        theme.background,
-                        corner.map_or_else(Corners::default, Corners::all),
-                        window,
-                    ))
-                    .into_any_element(),
-            );
+            let veil_opacity = veiled * (visualizer_presence * VEIL_LEAD).min(1.);
+            if veil_opacity > 0.005 {
+                let band = viewport.height * VEIL;
+                spectrum.push(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(band)
+                        .opacity(veil_opacity)
+                        .child(veil(
+                            VeilEdge::Bottom,
+                            VeilRamp::Steep,
+                            band,
+                            VEIL_BLUR,
+                            theme.background,
+                            corner.map_or_else(Corners::default, Corners::all),
+                            window,
+                        ))
+                        .into_any_element(),
+                );
+            }
         }
         let (behind, between) = match over {
             true => (
@@ -1992,9 +2101,12 @@ impl Render for FullscreenView {
                         // visualizer stops.
                         .map(|this| match narrow {
                             false => this.child(lifted(
-                                Flight::new("fullscreen-meta", self.meta(hide, lift, cx))
-                                    .unscaled()
-                                    .follows(self.switch.is_some()),
+                                Flight::new(
+                                    "fullscreen-meta",
+                                    self.meta(hide, lift, visualizer_presence > 0., cx),
+                                )
+                                .unscaled()
+                                .follows(self.switch.is_some()),
                                 // The column's own layer would clip the line while it
                                 // is still outside the column's new bounds.
                                 self.on_show,
