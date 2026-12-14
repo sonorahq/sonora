@@ -1866,6 +1866,11 @@ impl<S: TableSource> TableState<S> {
         if let Some(bar) = &self.bar {
             bar.read(cx).sync();
         }
+        // The page around the table placed its own chrome, a pinned header among it, from the
+        // scroll before the jump, so it draws again from where the jump landed.
+        if scroll.offset().y != before {
+            window.request_animation_frame();
+        }
     }
 
     fn height(&self, head: Pixels, row: Pixels, count: usize) -> Pixels {
