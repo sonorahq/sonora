@@ -229,10 +229,13 @@ impl Page {
             .map_or(Pixels::ZERO, |(first, table)| table.top() - first.top());
         let mut viewport = Viewport::measured(
             scrolled(scroll) - lead - above + covered,
-            scroll.bounds().size.height - covered,
+            scroll.bounds().size.height,
             window,
         )
         .covered(Chrome::bottom(cx));
+        // A hero taller than a short window leaves none of it to the rows, which is no reason
+        // to take the window for not laid out yet.
+        viewport.height = (viewport.height - covered).max(Pixels::ZERO);
         viewport.covered_top = covered;
         if framed {
             viewport.top = (viewport.top - TABLE_BORDER).max(Pixels::ZERO);
