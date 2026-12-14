@@ -930,15 +930,8 @@ impl LyricsSheet {
         let mut body = match (&lines, &state) {
             (Some(lines), _) => {
                 let active_line = sung_line(lines, position);
-                if singing
-                    && karaoke_effects
-                    && lines.iter().enumerate().any(|(index, line)| {
-                        line.worded()
-                            && primary_karaoke_visible(line, Some(index) == active_line, position)
-                    })
-                {
-                    self.keep_moving(window, cx);
-                }
+                let mut karaoke_moving = false;
+                let may_drift = drag.step != px(0.) || !self.drifts.is_empty();
                 if self.previous_active_line != active_line {
                     if self.previous_active_line.is_some() {
                         self.departing_line = self.previous_active_line;
@@ -988,8 +981,12 @@ impl LyricsSheet {
                         if singing && breaking {
                             window.request_animation_frame();
                         }
-                        let notes_along = laid_rows.along(notes_row, view, drag.downward);
-                        let notes_drift = self.dragged(notes_row, notes_along, drag);
+                        let notes_drift = may_drift
+                            .then(|| {
+                                let along = laid_rows.along(notes_row, view, drag.downward);
+                                self.dragged(notes_row, along, drag)
+                            })
+                            .flatten();
                         drifting |= notes_drift.is_some();
                         let notes_translation = presentation + notes_drift.unwrap_or_default();
                         let softness = match hazing && !breaking {
@@ -1013,8 +1010,12 @@ impl LyricsSheet {
                     }
 
                     let row = items.len();
-                    let along = laid_rows.along(row, view, drag.downward);
-                    let drift = self.dragged(row, along, drag);
+                    let drift = may_drift
+                        .then(|| {
+                            let along = laid_rows.along(row, view, drag.downward);
+                            self.dragged(row, along, drag)
+                        })
+                        .flatten();
                     drifting |= drift.is_some();
                     let translation = presentation + drift.unwrap_or_default();
                     let active = Some(index) == active_line;
@@ -1022,19 +1023,11 @@ impl LyricsSheet {
                     let karaoke = karaoke_effects
                         && line.worded()
                         && primary_karaoke_visible(line, active, position);
+                    karaoke_moving |= karaoke;
                     let primary_karaoke = karaoke && line.words.is_some();
-                    if let std::collections::hash_map::Entry::Vacant(slot) =
-                        self.lyrics_wraps.entry(index)
-                    {
-                        let parts = lyrics_parts(&line.text, line.words.as_deref());
-                        if let Some(wrapped) =
-                            lyrics_wrap_rows(&parts, wrap_size, wrap_width, window)
-                        {
-                            slot.insert(wrapped);
-                        }
-                    }
                     // A settled row far off screen is only a spacer of the height it had last frame,
-                    // which is the height it would have now.
+                    // which is the height it would have now. Shape its text only once it enters
+                    // or becomes active.
                     let settled =
                         !active && !departing && !karaoke && !self.handled(Warm::Verse(index));
                     let spared = (measured && settled && self.was_settled.get(row) == Some(&true))
@@ -1048,6 +1041,16 @@ impl LyricsSheet {
                     if let Some(place) = spared {
                         items.push(Item::Spare(place.height));
                         continue;
+                    }
+                    if let std::collections::hash_map::Entry::Vacant(slot) =
+                        self.lyrics_wraps.entry(index)
+                    {
+                        let parts = lyrics_parts(&line.text, line.words.as_deref());
+                        if let Some(wrapped) =
+                            lyrics_wrap_rows(&parts, wrap_size, wrap_width, window)
+                        {
+                            slot.insert(wrapped);
+                        }
                     }
                     let verse_touch = self.touch(Warm::Verse(index), sharpen, sink);
                     let line_has_ended = active_line.is_some_and(|active| index < active)
@@ -1212,6 +1215,9 @@ impl LyricsSheet {
                         height: live_height.or(height),
                         live: live_height.is_some(),
                     })));
+                }
+                if singing && karaoke_moving {
+                    self.keep_moving(window, cx);
                 }
 
                 Placed::new(phrase_gap, window)

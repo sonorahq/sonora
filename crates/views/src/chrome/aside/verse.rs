@@ -27,12 +27,8 @@ use super::words::{LetterLook, Lettering, Words};
 
 const HAZE: f32 = 0.45;
 const VEIL: f32 = 0.3;
-/// How many steps the veil of a row takes from clear to opaque: one per level of a colour
-/// channel, finer than any colour can show. A row that glides keeps its colours from one frame to
-/// the next until its veil has moved a whole step, so the renderer can reuse its blurred layer.
-const VEIL_STEPS: f32 = 255.;
-/// Below this a blur is not worth a layer of its own. The smallest `HAZE_STEP` falls under it,
-/// since a quarter of a pixel cannot be seen and every distinct blur costs a whole layer.
+/// Below this a blur is not worth a layer of its own. The smallest near-focus step falls under it
+/// at zero softness, and deeper blurs step coarser so neighbouring rows share one blurred layer.
 const HAZE_LEAST: Pixels = px(0.3);
 /// How wide the soft edge of the karaoke fill is, relative to the verse size.
 const REVEAL: f32 = 1.2;
@@ -48,9 +44,12 @@ const LYRICS_FRAME_MOST: f32 = 2.;
 // The first row's physical spring. Rows farther along the viewport keep the same damping ratio but
 // use a lower natural frequency, producing the cascading iMessage-like settle.
 const LAG_STAGGER: f32 = 0.35;
-/// The step a row's blur is rounded to. Neighbouring rows that land on the same step share one
-/// offscreen layer in the renderer, where each distinct blur costs a layer of its own.
-const HAZE_STEP: Pixels = px(0.25);
+/// The fine step used for slight near-focus blur (`<= HAZE_FINE_LIMIT`) and the coarse step
+/// used for deeper out-of-focus rows so neighbouring rows merge into one offscreen blur layer
+/// instead of allocating a layer pass per line.
+const HAZE_FINE_STEP: Pixels = px(0.75);
+const HAZE_FINE_LIMIT: Pixels = px(1.5);
+const HAZE_STEP: Pixels = px(1.5);
 const LANDING: f32 = 0.2;
 /// How far a sung letter of a karaoke verse stands above its line, relative to the verse size.
 const LETTER_RISE: f32 = 0.07;
@@ -131,7 +130,7 @@ pub(super) trait Haze: Styled + Sized {
     /// Veils the element `softness` of `VEIL` and blurs it by `blur` once that is worth a layer.
     fn haze(self, softness: f32, blur: Pixels) -> Self {
         let veiled = match softness > 0. {
-            true => self.opacity(((1. - VEIL * softness) * VEIL_STEPS).round() / VEIL_STEPS),
+            true => self.opacity(haze_veil(softness, blur)),
             false => self,
         };
         match blur > HAZE_LEAST {
@@ -1872,9 +1871,13 @@ pub(super) fn lag_spring(along: f32) -> SpringConfig {
     )
 }
 
-/// A row's blur rounded to the nearest `HAZE_STEP`.
+/// A row's blur rounded to coarse steps so neighbouring rows merge in the renderer.
 pub(super) fn stepped(blur: Pixels) -> Pixels {
-    HAZE_STEP * (blur / HAZE_STEP).round()
+    let step = match blur <= HAZE_FINE_LIMIT {
+        true => HAZE_FINE_STEP,
+        false => HAZE_STEP,
+    };
+    step * (blur / step).round()
 }
 
 pub(super) fn line_has_passed(line: &LyricsLine, position: Duration) -> bool {
@@ -1999,6 +2002,18 @@ pub(super) fn has_right_to_left(text: &str) -> bool {
     })
 }
 
+/// Computes the veil dimming factor for `softness`, quantized coarsely alongside blurred steps
+/// so neighbouring rows with matching blur share the same `(blur, opacity)` layer filter.
+fn haze_veil(softness: f32, blur: Pixels) -> f32 {
+    if softness <= 0. {
+        return 1.;
+    }
+    match blur > HAZE_LEAST {
+        true => 1. - VEIL * (softness * 4.).round() / 4.,
+        false => ((1. - VEIL * softness) * 16.).round() / 16.,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -2008,10 +2023,10 @@ mod tests {
     use ui::{Motion, Springs};
 
     use super::{
-        active_lyrics_row, anchored_lyrics_offset, background_line_singing, glyph_start,
+        active_lyrics_row, anchored_lyrics_offset, background_line_singing, glyph_start, haze_veil,
         karaoke_parts, karaoke_tail, karaoke_window, lag_spring, line_has_passed, line_row,
         lyric_row_count, plain_lyrics_fragments, primary_karaoke_fade, primary_karaoke_visible,
-        wrap_fragment_widths,
+        stepped, wrap_fragment_widths,
     };
 
     fn secs(at: u64) -> Duration {
@@ -2232,5 +2247,16 @@ mod tests {
     #[test]
     fn a_finished_line_stays_past_during_a_gap() {
         assert!(line_has_passed(&line(2, 5, "line"), secs(8)));
+    }
+
+    #[test]
+    fn row_blur_steps_group_adjacent_haze_levels() {
+        assert_eq!(stepped(px(0.2)), px(0.));
+        assert_eq!(stepped(px(0.75)), px(0.75));
+        assert_eq!(stepped(px(1.3)), px(1.5));
+        assert_eq!(stepped(px(3.2)), px(3.));
+        assert_eq!(stepped(px(4.1)), px(4.5));
+        assert_eq!(haze_veil(0., px(2.)), 1.);
+        assert_eq!(haze_veil(0.55, px(3.)), haze_veil(0.60, px(3.)));
     }
 }
