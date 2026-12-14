@@ -23,6 +23,7 @@ use ui::{
     SelectRight, Separator, Submit, Text, Unfold, VAST, scrolled, snapped,
 };
 
+use crate::chrome::panels::{self, Look};
 use crate::chrome::{Chrome, Sides};
 use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
@@ -169,7 +170,7 @@ impl SearchView {
     ) -> Self {
         cx.observe(&genres, |_, _, cx| cx.notify()).detach();
         let settings = Sonora::global(cx).settings.clone();
-        let centered = centered_search(settings.read(cx));
+        let centered = search_in_bar(settings.read(cx));
         let input = cx.new(|cx| {
             let input = Input::new("search-placeholder", cx)
                 .name("common-search")
@@ -182,7 +183,7 @@ impl SearchView {
         });
         let placed = Cell::new(centered);
         cx.observe(&settings, move |this, settings, cx| {
-            let centered = centered_search(settings.read(cx));
+            let centered = search_in_bar(settings.read(cx));
             if placed.replace(centered) != centered {
                 this.input.update(cx, |input, cx| {
                     input.set_compact(centered, cx);
@@ -1548,7 +1549,7 @@ impl Render for SearchView {
         let asked = !self.search.read(cx).query().trim().is_empty();
         let gutter = Chrome::sides(pad + inset, window, cx);
         let settings = Sonora::global(cx).settings.read(cx);
-        let in_title_bar = centered_search(settings);
+        let in_title_bar = search_in_bar(settings);
         let results = match self.failure(asked, gutter, cx) {
             Some(failure) => failure,
             None => match (asked, stacked) {
@@ -1589,12 +1590,13 @@ impl Render for SearchView {
     }
 }
 
-/// Whether Search lives in the center slot as an inline field.
-fn centered_search(settings: &AppSettings) -> bool {
-    settings
-        .panels()
-        .slot(Slot::TitleCenter)
-        .contains(&state::Item::Search)
+/// Whether a bar holds Search where it draws as the search field, which then leaves the page.
+fn search_in_bar(settings: &AppSettings) -> bool {
+    let held = settings.panels();
+    Slot::ALL.into_iter().any(|slot| {
+        held.slot(slot).contains(&state::Item::Search)
+            && panels::look(state::Item::Search, slot) != Look::Button
+    })
 }
 
 fn on_search_page(cx: &App) -> bool {

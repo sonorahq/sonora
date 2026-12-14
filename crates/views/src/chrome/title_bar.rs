@@ -23,7 +23,7 @@ use ui::{
 
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
-use crate::chrome::panels;
+use crate::chrome::panels::{self, Look};
 use crate::screens::search::SearchView;
 use crate::shared::cells;
 use crate::shared::marks::ProviderMark;
@@ -37,8 +37,6 @@ const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 const SEGMENT_RULE: Pixels = px(1.);
 /// The room between the back, forward and refresh buttons.
 const HISTORY_GAP: Rems = Rems(0.25);
-/// Preferred width of the centered search field, in field heights.
-const CENTER_SEARCH_SPAN: f32 = 12.;
 /// The branch a debug build was compiled from, as `build.rs` found it, or `None` when it found none.
 /// An empty `SONORA_BRANCH` set for the build reaches rustc as it is, so it counts as none.
 const BRANCH: Option<&str> = match option_env!("SONORA_BRANCH") {
@@ -233,8 +231,8 @@ impl TitleBar {
             .map(|item| {
                 let element = match item {
                     Item::Refresh => self.refresh(slot, turn, window, cx),
-                    Item::Search if slot == Slot::TitleCenter => {
-                        let width = cx.theme().metrics.field * CENTER_SEARCH_SPAN;
+                    Item::Search if panels::look(item, slot) != Look::Button => {
+                        let width = panels::field_width(cx);
                         Some(
                             self.search
                                 .update(cx, |search, cx| search.title_field(width, window, cx)),
@@ -837,6 +835,7 @@ fn offline_item(session: &Entity<Session>, active: bool) -> MenuItem {
 /// The title bar's center slot. It fills the room between the side controls and draws its items
 /// at the middle of the window, or as near to it as that room allows. The shift is taken from the
 /// frame's own layout, so the items never lag a frame behind when the side controls change.
+/// It also tells the bars that room, which a field drawn there while they are arranged keeps to.
 struct Centred {
     child: AnyElement,
 }
@@ -883,6 +882,7 @@ impl Element for Centred {
         window: &mut Window,
         cx: &mut App,
     ) {
+        panels::centre_room(bounds.size.width, window, cx);
         let laid = window.layout_bounds(*child);
         let middle = window.pixel_snap((window.viewport_size().width - laid.size.width) / 2.);
         let last = (bounds.right() - laid.size.width).max(bounds.left());
