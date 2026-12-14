@@ -1,6 +1,7 @@
 //! The episodes of a podcast as its page lists them: a row each with the episode's own cover,
 //! title, description, date and length, and a button that plays it.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::accesskit::Role;
@@ -71,14 +72,23 @@ impl RenderOnce for EpisodeList {
         });
         let popup = menu.read(cx).clone().and_then(|(at, ids)| {
             let source = table.read(cx).delegate().source();
-            let rows: Vec<usize> = (0..source.rows(cx))
-                .filter(|row| {
-                    source
-                        .peek(*row, cx)
-                        .and_then(|track| track.id.as_ref())
-                        .is_some_and(|id| ids.contains(id))
-                })
-                .collect();
+            // Resolve against the full source but keep the selection's displayed order.
+            let mut positions = HashMap::with_capacity(ids.len());
+            for (at, id) in ids.iter().enumerate() {
+                positions.insert(id, at);
+            }
+            let mut resolved = vec![None; ids.len()];
+            for row in 0..source.rows(cx) {
+                if let Some(id) = source.peek(row, cx).and_then(|track| track.id.as_ref())
+                    && let Some(at) = positions.remove(id)
+                {
+                    resolved[at] = Some(row);
+                    if positions.is_empty() {
+                        break;
+                    }
+                }
+            }
+            let rows: Vec<_> = resolved.into_iter().flatten().collect();
             if rows.is_empty() {
                 return None;
             }
