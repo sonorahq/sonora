@@ -8,11 +8,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use music::features::Dj;
+use async_trait::async_trait;
+use music::features::{Dj, DjBatch, DjPage};
 use music::{Track, TrackId};
 use spotifyapis::proto::connect_state::ContextTrack;
+use spotifyapis::proto::sequence_proxy::{Chain, ResolvedSequence};
 
-use crate::{collection, connect::sequence, session::Session};
+use crate::{auth::sign_in_error, collection, connect::sequence, session::Session};
 
 /// The id every account's DJ playlist has.
 pub(crate) const PLAYLIST: &str = "37i9dQZF1EYkqdzj48dyYq";
@@ -42,7 +44,55 @@ impl Sections {
     }
 }
 
+/// Carries introductions across a page boundary until their song arrives.
+#[derive(Clone, Default)]
+struct Pending {
+    said: Vec<Track>,
+    opening: bool,
+}
+
+/// The remaining pages of this particular Spotify listening session.
+struct More {
+    session: Session,
+    chain: Chain,
+    pending: Pending,
+}
+
+#[async_trait]
+impl DjPage for More {
+    async fn load(&self) -> Result<DjBatch> {
+        let session = &self.session;
+        let (set, next) = session
+            .api()
+            .continue_sequence(session.device_id(), self.chain.clone(), 3)
+            .await
+            .map_err(sign_in_error)?;
+        hydrate(session, set, next, Some(self.pending.clone())).await
+    }
+}
+
+#[async_trait]
 impl Dj for Sections {
+    async fn start(&self) -> Result<DjBatch> {
+        let session = &self.session;
+        // The first page may hold only the welcome, the second normally has the first songs.
+        let (set, next) = session
+            .api()
+            .start_sequence(
+                &format!("spotify:playlist:{PLAYLIST}"),
+                session.device_id(),
+                2,
+            )
+            .await
+            .map_err(sign_in_error)?;
+        let mut batch = hydrate(session, set, next, None).await?;
+        while !batch.tracks.iter().any(|song| song.playable) {
+            let Some(page) = batch.next else { break };
+            batch = page.load().await?;
+        }
+        Ok(batch)
+    }
+
     fn name(&self) -> String {
         "DJ".to_owned()
     }
@@ -79,6 +129,18 @@ pub(crate) async fn tracks(session: &Session) -> Result<Vec<Track>> {
     let set = sequence::resolve(session, &format!("spotify:playlist:{PLAYLIST}"))
         .await
         .context("cannot resolve the Spotify DJ")?;
+    Ok(hydrate(session, set, None, None).await?.tracks)
+}
+
+/// Associates each song with all speech since the previous song, even across batches.
+async fn hydrate(
+    session: &Session,
+    set: ResolvedSequence,
+    next: Option<Chain>,
+    pending: Option<Pending>,
+) -> Result<DjBatch> {
+    let fresh = pending.is_none();
+    let mut pending = pending.unwrap_or_default();
     let mut voiced = HashMap::new();
     let mut spoken: HashMap<&str, &ContextTrack> = HashMap::new();
     let rows = set.tracks.iter().map(|row| {
@@ -99,7 +161,7 @@ pub(crate) async fn tracks(session: &Session) -> Result<Vec<Track>> {
         };
         (part, introduces)
     });
-    let (parts, openers) = sections(rows);
+    let (parts, openers) = sections(rows, &mut pending.opening);
     let songs: Vec<String> = parts
         .iter()
         .filter_map(|part| match part {
@@ -116,7 +178,7 @@ pub(crate) async fn tracks(session: &Session) -> Result<Vec<Track>> {
     // The set lists its songs alone, each holding the spoken links said before it
     let mut tracks = Vec::new();
     let mut lead_ins = HashMap::new();
-    let mut said = Vec::new();
+    let mut said = pending.said;
     for part in &parts {
         match part {
             Part::Song(uri) => {
@@ -134,8 +196,18 @@ pub(crate) async fn tracks(session: &Session) -> Result<Vec<Track>> {
             Part::Silent => {}
         }
     }
-    session.remember_dj(openers, voiced, lead_ins);
-    Ok(tracks)
+    session.remember_dj(fresh, openers, voiced, lead_ins);
+    pending.said = said;
+    Ok(DjBatch {
+        tracks,
+        next: next.map(|chain| {
+            Arc::new(More {
+                session: session.clone(),
+                chain,
+                pending,
+            }) as Arc<dyn DjPage>
+        }),
+    })
 }
 
 /// A spoken link as a track of the queue, credited to the DJ's voice.
@@ -164,12 +236,12 @@ fn speech_track(id: &str, row: &ContextTrack) -> Track {
 /// Each row comes with whether it introduces a section.
 fn sections<'a>(
     rows: impl IntoIterator<Item = (Part<'a>, bool)>,
+    opening: &mut bool,
 ) -> (Vec<Part<'a>>, HashSet<String>) {
     let mut parts = Vec::new();
     let mut openers = HashSet::new();
-    let mut opening = false;
     for (part, introduces) in rows {
-        opening |= introduces;
+        *opening |= introduces;
         let id = match part {
             Part::Song(uri) => uri.strip_prefix(TRACK_PREFIX),
             Part::Speech(id) => Some(id),
@@ -178,7 +250,7 @@ fn sections<'a>(
         let Some(id) = id else {
             continue;
         };
-        if std::mem::take(&mut opening) {
+        if std::mem::take(opening) {
             openers.insert(id.to_owned());
         }
         parts.push(part);
@@ -191,16 +263,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_silent_intro_can_open_the_next_batch() {
+        let mut opening = false;
+        sections([(Part::Silent, true)], &mut opening);
+        let (_, openers) = sections(
+            [
+                (Part::Song("spotify:track:a"), false),
+                (Part::Song("spotify:track:b"), false),
+            ],
+            &mut opening,
+        );
+        assert_eq!(openers, HashSet::from(["a".to_owned()]));
+    }
+
+    #[test]
     fn an_introduction_opens_its_section() {
-        let (parts, openers) = sections([
-            (Part::Speech("welcome"), false),
-            (Part::Speech("intro"), true),
-            (Part::Song("spotify:track:a"), false),
-            (Part::Song("spotify:track:b"), false),
-            (Part::Speech("outro"), false),
-            (Part::Silent, true),
-            (Part::Song("spotify:track:c"), false),
-        ]);
+        let (parts, openers) = sections(
+            [
+                (Part::Speech("welcome"), false),
+                (Part::Speech("intro"), true),
+                (Part::Song("spotify:track:a"), false),
+                (Part::Song("spotify:track:b"), false),
+                (Part::Speech("outro"), false),
+                (Part::Silent, true),
+                (Part::Song("spotify:track:c"), false),
+            ],
+            &mut false,
+        );
         assert_eq!(parts.len(), 6);
         assert!(!parts.contains(&Part::Silent));
         assert_eq!(openers, HashSet::from(["intro".to_owned(), "c".to_owned()]));

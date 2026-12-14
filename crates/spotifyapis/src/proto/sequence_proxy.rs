@@ -209,6 +209,15 @@ struct PageResult {
     pub preloaded: HashMap<String, ContextResult>,
 }
 
+/// A linked sequence resumes with the original context state and the page ids already visited.
+#[derive(Clone)]
+pub struct Chain {
+    query: Query,
+    next: Bytes,
+    seen: HashSet<Bytes>,
+    pages: usize,
+}
+
 /// Ordered context rows and whether Spotify reached the end of the sequence.
 pub struct ResolvedSequence {
     pub tracks: Vec<ContextTrack>,
@@ -263,6 +272,16 @@ impl ResolvedSequence {
 impl Session {
     /// Resolves a playback context and follows its pages up to the safety limit.
     pub async fn resolve_sequence(&self, uri: &str, device_id: &str) -> Result<ResolvedSequence> {
+        Ok(self.start_sequence(uri, device_id, MAX_PAGES).await?.0)
+    }
+
+    /// Reads at most `limit` linked pages, leaving ordinary and explicitly paged contexts intact.
+    pub async fn start_sequence(
+        &self,
+        uri: &str,
+        device_id: &str,
+        limit: usize,
+    ) -> Result<(ResolvedSequence, Option<Chain>)> {
         let request = ContextRequest {
             queries: vec![query(uri, None)],
             client: Some(sequence_client(device_id)),
@@ -301,40 +320,65 @@ impl Session {
             }
             (children, complete)
         } else if let Some(sequence) = context.chain_sequence {
-            read_chain(self, &query, device_id, sequence, &mut speech).await?
+            return read_chain(query, sequence, speech, limit, |context, id| {
+                resolve_page(self, context, device_id, id)
+            })
+            .await;
         } else {
             anyhow::bail!("Spotify context has no sequence");
         };
 
-        let known_prefix = children.len();
-        Ok(ResolvedSequence {
-            tracks: children
-                .into_iter()
-                .map(|child| ContextTrack {
-                    uri: Some(child.context_id).filter(|uri| !uri.is_empty()),
-                    uid: Some(child.uid).filter(|uid| !uid.is_empty()),
-                    gid: None,
-                    metadata: child
-                        .metadata
-                        .map(|metadata| metadata.values)
-                        .unwrap_or_default(),
-                })
-                .collect(),
-            complete,
-            known_prefix,
-            speech,
-        })
+        Ok((resolved(children, complete, speech), None))
+    }
+
+    /// Reads another batch without starting a new listening session.
+    pub async fn continue_sequence(
+        &self,
+        device_id: &str,
+        chain: Chain,
+        limit: usize,
+    ) -> Result<(ResolvedSequence, Option<Chain>)> {
+        chain
+            .read(limit, Vec::new(), HashMap::new(), |context, id| {
+                resolve_page(self, context, device_id, id)
+            })
+            .await
+    }
+}
+
+fn resolved(
+    children: Vec<Child>,
+    complete: bool,
+    speech: HashMap<String, Bytes>,
+) -> ResolvedSequence {
+    let known_prefix = children.len();
+    ResolvedSequence {
+        tracks: children
+            .into_iter()
+            .map(|child| ContextTrack {
+                uri: Some(child.context_id).filter(|uri| !uri.is_empty()),
+                uid: Some(child.uid).filter(|uid| !uid.is_empty()),
+                gid: None,
+                metadata: child
+                    .metadata
+                    .map(|metadata| metadata.values)
+                    .unwrap_or_default(),
+            })
+            .collect(),
+        complete,
+        known_prefix,
+        speech,
     }
 }
 
 /// Follows the page IDs supplied by Spotify until the chain ends or the page limit is reached.
-async fn read_chain(
-    session: &Session,
-    context: &Query,
-    device_id: &str,
+async fn read_chain<F: Future<Output = Result<PageResult>>>(
+    query: Query,
     sequence: ChainSequence,
-    speech: &mut HashMap<String, Bytes>,
-) -> Result<(Vec<Child>, bool)> {
+    mut speech: HashMap<String, Bytes>,
+    limit: usize,
+    fetch: impl Fn(Query, Bytes) -> F,
+) -> Result<(ResolvedSequence, Option<Chain>)> {
     let mut children = Vec::new();
     let mut next = sequence.next_page_id;
     let mut seen = HashSet::new();
@@ -345,7 +389,7 @@ async fn read_chain(
         }
         children = page.children;
         if children.is_empty() && !page.page_id.is_empty() {
-            let page = resolve_page(session, context, device_id, page.page_id).await?;
+            let page = fetch(query.clone(), page.page_id).await?;
             speech.extend(spoken(page.preloaded));
             children = page.children;
             if !page.next_page_id.is_empty() {
@@ -355,26 +399,63 @@ async fn read_chain(
         pages = 1;
     }
 
-    for _ in pages..MAX_PAGES {
-        if next.is_empty() {
-            break;
-        }
-        anyhow::ensure!(seen.insert(next.clone()), "Spotify repeated a context page");
-        let page = resolve_page(session, context, device_id, next).await?;
-        speech.extend(spoken(page.preloaded));
-        children.extend(page.children);
-        next = page.next_page_id;
+    Chain {
+        query,
+        next,
+        seen,
+        pages,
     }
-    Ok((children, next.is_empty()))
+    .read(limit.saturating_sub(pages), children, speech, fetch)
+    .await
+}
+
+impl Chain {
+    fn has_more(&self) -> bool {
+        self.pages < MAX_PAGES && !self.next.is_empty()
+    }
+
+    /// Count visits across batches so a cycle cannot restart at a batch boundary.
+    fn take_page(&mut self) -> Result<Bytes> {
+        let id = std::mem::take(&mut self.next);
+        anyhow::ensure!(
+            self.seen.insert(id.clone()),
+            "Spotify repeated a context page"
+        );
+        self.pages += 1;
+        Ok(id)
+    }
+
+    async fn read<F: Future<Output = Result<PageResult>>>(
+        mut self,
+        limit: usize,
+        mut children: Vec<Child>,
+        mut speech: HashMap<String, Bytes>,
+        fetch: impl Fn(Query, Bytes) -> F,
+    ) -> Result<(ResolvedSequence, Option<Self>)> {
+        for _ in 0..limit {
+            if !self.has_more() {
+                break;
+            }
+            let id = self.take_page()?;
+            let page = fetch(self.query.clone(), id).await?;
+            speech.extend(spoken(page.preloaded));
+            children.extend(page.children);
+            self.next = page.next_page_id;
+        }
+        Ok((
+            resolved(children, self.next.is_empty(), speech),
+            self.has_more().then_some(self),
+        ))
+    }
 }
 
 async fn resolve_page(
     session: &Session,
-    context: &Query,
+    context: Query,
     device_id: &str,
     page_id: Bytes,
 ) -> Result<PageResult> {
-    resolve_pages(session, context, device_id, vec![page_id])
+    resolve_pages(session, &context, device_id, vec![page_id])
         .await?
         .next()
         .context("missing Spotify page result")?
@@ -442,5 +523,62 @@ fn sequence_client(device_id: &str) -> Client {
         device: Some(Device {
             device_id: device_id.to_owned(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn welcome_counts_towards_the_first_batch_and_later_pages_keep_the_session() {
+        let start = ChainSequence {
+            page: Some(Page {
+                children: vec![Child {
+                    context_id: "welcome".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            next_page_id: Bytes::from_static(&[1]),
+        };
+        let state = Bytes::from_static(b"session");
+        let fetch = |context: Query, id: Bytes| {
+            assert_eq!(context.state.as_ref().unwrap().state.as_ref(), Some(&state));
+            let n = id[0];
+            std::future::ready(Ok(PageResult {
+                children: vec![Child {
+                    context_id: n.to_string(),
+                    ..Default::default()
+                }],
+                next_page_id: Bytes::from(vec![if n == 4 { 1 } else { n + 1 }]),
+                ..Default::default()
+            }))
+        };
+        let (first, next) = read_chain(
+            query("dj", Some(state.clone())),
+            start,
+            HashMap::new(),
+            2,
+            fetch,
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.tracks.len(), 2);
+        assert_eq!(first.track_at(1).unwrap().uri.as_deref(), Some("1"));
+        let (more, next) = next
+            .unwrap()
+            .read(3, Vec::new(), HashMap::new(), fetch)
+            .await
+            .unwrap();
+        assert_eq!(more.tracks.len(), 3);
+        assert_eq!(more.track_at(2).unwrap().uri.as_deref(), Some("4"));
+        // The last page points back to the first batch.
+        assert!(
+            next.unwrap()
+                .read(3, Vec::new(), HashMap::new(), fetch)
+                .await
+                .is_err()
+        );
     }
 }

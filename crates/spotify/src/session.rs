@@ -103,12 +103,16 @@ impl Session {
     /// each spoken link by the id it plays under, and the links said before each of its songs.
     pub(super) fn remember_dj(
         &self,
+        fresh: bool,
         openers: HashSet<String>,
         speech: HashMap<String, Bytes>,
         lead_ins: HashMap<String, Vec<music::Track>>,
     ) {
         let mut sets = self.dj();
-        sets.openers = openers;
+        if fresh {
+            sets.openers.clear();
+        }
+        sets.openers.extend(openers);
         sets.speech.extend(speech);
         sets.lead_ins.extend(lead_ins);
     }

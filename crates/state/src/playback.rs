@@ -624,7 +624,7 @@ struct Station {
 }
 
 impl Station {
-    /// The station of `origin`, a radio, that the provider continues at `next`.
+    /// A radio or DJ set that the provider continues at `next`.
     fn of(origin: Origin, next: station::Next) -> Self {
         Self {
             rest: station::Station::new(origin.id.to_string(), next),
@@ -2143,12 +2143,17 @@ impl Playback {
         let features = self.features(origin.shelf(), cx);
         let skip_ai = self.skips_ai(cx);
         let held = Self::held_favorites(&origin, cx);
+        // Only playback can keep fetching a DJ set. Enqueuing a collection still reads it whole.
+        let dj = self.dj_of(&origin, cx);
         cx.spawn(async move |this, cx| {
             if !dwell.is_zero() {
                 cx.background_executor().timer(dwell).await;
             }
             let from = origin.clone();
             let loaded = crate::join(io.spawn(async move {
+                if let Some(dj) = dj {
+                    return Ok(station::Next::dj(dj.start().await?));
+                }
                 match held {
                     // the library has every favorite already, so no page is read again
                     Some(tracks) => Ok((Arc::unwrap_or_clone(tracks), None)),
@@ -2718,10 +2723,8 @@ impl Playback {
     }
 
     /// Fetches the station's next stretch once fewer than `station::LOOKAHEAD` tracks are left to
-    /// play, so the queue never reaches its end while the provider has more. What the queue
-    /// has already heard is left out. The station is the queue itself, so it goes on whether
-    /// or not radio suggestions are on; a fetch that fails drops the continuation and hands the
-    /// end of the queue back to `advance` through `stranded`.
+    /// play. Radio skips songs already heard. The DJ keeps the order it announced, repeats included.
+    /// A failed fetch hands the end of the queue back to `advance` through `stranded`.
     fn continue_station(&mut self, cx: &mut Context<Self>) {
         if self.topping.is_some() || !station::runs_low(self.queue.read(cx).ahead()) {
             return;
@@ -2740,6 +2743,9 @@ impl Playback {
         let skip_ai = self.skips_ai(cx);
         self.topping = Some(Io::global(cx).load(
             async move {
+                if let station::Next::Dj(page) = &token {
+                    return Ok(station::Next::dj(page.0.load().await?));
+                }
                 let (mut tracks, next) = seed
                     .station(&*client, &features, Some(&token), skip_ai)
                     .await?;
@@ -2758,6 +2764,7 @@ impl Playback {
                             .filter(|_| !station::ran_dry(this.dry))
                             .map(|next| Station::of(station.origin.clone(), next));
                         let idle = this.track.is_none() && !this.queue.read(cx).has_next();
+                        let (tracks, _) = this.voiced(tracks, 0, Some(&station.origin), cx);
                         this.queue.update(cx, |queue, cx| {
                             queue.extend_context(tracks, station.origin.clone(), cx)
                         });
