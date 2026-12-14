@@ -68,11 +68,11 @@ impl ConnectDevice<'_> {
     }
 
     pub async fn next(&self) -> Result<()> {
-        self.send(json!({ "endpoint": "skip_next" })).await
+        self.skip(true, None).await
     }
 
     pub async fn previous(&self) -> Result<()> {
-        self.send(json!({ "endpoint": "skip_prev" })).await
+        self.skip(false, None).await
     }
 
     pub async fn seek(&self, position: Duration) -> Result<()> {
@@ -112,37 +112,35 @@ impl ConnectDevice<'_> {
             .await
     }
 
-    /// Skips directly to an upcoming queue occurrence.
-    pub async fn skip_to(&self, target: &ProvidedTrack) -> Result<()> {
-        self.send(json!({
-            "endpoint": "skip_next",
-            "track": { "uri": target.uri, "uid": target.uid, "metadata": target.metadata },
-        }))
-        .await
+    /// Skips directly to an occurrence on the requested side of the queue.
+    pub async fn skip_to(&self, target: &ProvidedTrack, forward: bool) -> Result<()> {
+        self.skip(forward, Some(target)).await
     }
 
-    /// Replaces what the device played before and plays next, oldest first. Each song is a uri,
-    /// the uid of its entry when the device already lists it, and whether it was queued by hand
-    /// rather than taken from the context.
+    async fn skip(&self, forward: bool, target: Option<&ProvidedTrack>) -> Result<()> {
+        let mut command = json!({ "endpoint": if forward { "skip_next" } else { "skip_prev" } });
+        if let Some(track) = target {
+            command["track"] =
+                json!({ "uri": track.uri, "uid": track.uid, "metadata": track.metadata });
+        }
+        self.send(command).await
+    }
+
+    /// Replaces what the device played before and plays next, in chronological order.
     pub async fn set_queue(
         &self,
-        previous: &[(String, Option<String>, bool)],
-        next: &[(String, Option<String>, bool)],
+        previous: &[ProvidedTrack],
+        next: &[ProvidedTrack],
     ) -> Result<()> {
-        let tracks = |tracks: &[(String, Option<String>, bool)]| -> Vec<Value> {
+        let tracks = |tracks: &[ProvidedTrack]| -> Vec<Value> {
             tracks
                 .iter()
-                .map(|(uri, uid, queued)| {
-                    let mut track = match queued {
-                        true => json!({
-                            "uri": uri, "provider": "queue", "metadata": { "is_queued": "true" },
-                        }),
-                        false => json!({ "uri": uri, "provider": "context", "metadata": {} }),
-                    };
-                    if let Some(uid) = uid {
-                        track["uid"] = uid.as_str().into();
+                .map(|track| {
+                    let mut entry = json!({ "uri": track.uri, "provider": track.provider, "metadata": track.metadata });
+                    if !track.uid.is_empty() {
+                        entry["uid"] = track.uid.as_str().into();
                     }
-                    track
+                    entry
                 })
                 .collect()
         };

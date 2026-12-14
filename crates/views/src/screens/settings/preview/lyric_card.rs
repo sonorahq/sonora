@@ -17,7 +17,7 @@ const MAX_COVERS_WIDE: f32 = 2.5;
 /// Keeps preview excerpts readable even when a provider returns a paragraph as one line.
 const MAX_LINE_CHARS: usize = 160;
 
-/// Tracks the one history pick and redraws its thumbnail only when the preview inputs change.
+/// Follows the current or last played song and redraws only when the preview inputs change.
 pub(in crate::screens::settings) struct LyricCardPreview {
     stage: Rc<Stage>,
     subject: Option<Subject>,
@@ -62,11 +62,12 @@ impl LyricCardPreview {
             sonora.history.clone(),
             sonora.session.clone(),
         );
+        let playback = sonora.playback.clone();
+        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe(&history, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&session, |this, _, event, cx| {
             if matches!(event, SessionEvent::SignedOut) {
-                this.stage.picked.replace(None);
                 this.clear();
                 cx.notify();
             }
@@ -202,7 +203,7 @@ impl LyricCardPreview {
 
 impl Render for LyricCardPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sample = self.stage.picked(cx);
+        let sample = self.stage.sample(cx);
         let lyrics_enabled = Sonora::global(cx).settings.read(cx).lyrics_enabled();
         self.follow(
             Subject {

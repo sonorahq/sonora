@@ -22,6 +22,7 @@ use crate::shared::cards::track_status;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
+use crate::shared::stage::Stage;
 use crate::shared::station_editor::{StationEdit, StationEditor};
 use crate::shared::station_menu::{export, station_menu};
 use crate::shared::tracks::{STATION_COLUMNS, TrackSource, TrackTable as _, Tracks};
@@ -192,6 +193,7 @@ impl RadioView {
         PageHero::new("radio-hero", t!("nav-radio"))
             .fallback("icons/radio.svg")
             .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
             .meta(HeroMetaStrip::new().text(t!("count-stations", count = count)))
             .actions(
                 div()
@@ -344,7 +346,7 @@ impl RadioView {
     ) -> AnyElement {
         let inset = cx.theme().metrics.inset;
         let room = Page::framed_width(window, cx);
-        let layout = CardGrid::layout(room, window);
+        let layout = CardGrid::layout(room, window, cx);
         let rows = shown
             .chunks(layout.columns)
             .enumerate()
@@ -411,7 +413,13 @@ impl Render for RadioView {
         let page = Page::new("radio-page", &self.scrollbar)
             .pt(inset)
             .pb(inset)
-            .child(div().px(inset).pb(inset).child(self.header(cx)))
+            // The list meets the hero the way every other track table does, and only cards keep
+            // a gap below it
+            .child(
+                Stage::new(self.header(cx), &self.scrollbar)
+                    .accent()
+                    .when(mode == Mode::Grid, |stage| stage.pb(inset)),
+            )
             .map(|page| match mode {
                 Mode::Grid => page.child(self.cards(&shown, &dial, moving, window, cx)),
                 Mode::List => page.table(&self.table),

@@ -12,6 +12,7 @@ use router::{Destination, Link as _};
 use state::Playback;
 use ui::{
     ActiveTheme as _, Button, Card, Deck, Hold, Label, Mode, RailScroll, Skeleton, Text, snapped,
+    tabular,
 };
 
 use crate::shared::album_grid::CardGrid;
@@ -66,7 +67,7 @@ impl Shelves {
     /// Draws loading rows through the page edges, with their headings inside the content inset.
     pub(crate) fn pending(&self, width: Pixels, window: &Window, cx: &App) -> Vec<AnyElement> {
         let theme = *cx.theme();
-        let layout = CardGrid::layout(width, window);
+        let layout = CardGrid::layout(width, window, cx);
 
         (0..PENDING)
             .map(|shelf| {
@@ -154,7 +155,7 @@ impl Shelves {
         let head = head(window, cx) + HEADING_GAP;
         let body = match mode {
             Mode::Grid => {
-                let layout = CardGrid::layout(width, window);
+                let layout = CardGrid::layout(width, window, cx);
                 let rows = match self.whole {
                     true => section.items.len().div_ceil(layout.columns).max(1),
                     false => 1,
@@ -231,7 +232,7 @@ impl Shelves {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let layout = CardGrid::layout(width, window);
+        let layout = CardGrid::layout(width, window, cx);
         let total = section.items.len();
         let rows = section
             .items
@@ -451,6 +452,26 @@ fn lowercase_drop(window: &Window, cx: &App) -> Pixels {
     window.pixel_snap((text.cap_height(font, size) - text.x_height(font, size)) / 2.)
 }
 
+/// How far a heading's count rises from the bottom of the title's line to stand on the title's
+/// baseline. gpui lines text up by its line box and knows no baseline, and the baseline of the
+/// count's smaller text lies nearer the bottom of its box than the title's does. Each line and
+/// baseline is put on the pixel grid before the two are compared, as gpui draws them, so the
+/// digits land on the very row the title's letters stand on.
+fn count_lift(window: &Window, cx: &App) -> Pixels {
+    let theme = cx.theme();
+    let style = window.text_style();
+    let text = window.text_system();
+    let font = text.resolve_font(&style.font());
+    let below = |size: Pixels| {
+        let line = window.pixel_snap(style.line_height.to_pixels(size.into(), window.rem_size()));
+        // a font's descent reads as a negative height, and a line stands its text in the middle
+        // of what its ascent and descent leave of it
+        let (ascent, descent) = (text.ascent(font, size), text.descent(font, size).abs());
+        line - window.pixel_snap((line - ascent - descent) / 2. + ascent)
+    };
+    below(theme.text(Text::Title)) - below(theme.text(Text::Large))
+}
+
 fn head(window: &Window, cx: &App) -> Pixels {
     let theme = *cx.theme();
 
@@ -514,6 +535,8 @@ pub(crate) struct PagedHead {
     /// The page the section is the first row of. With one, the title and a chevron after it
     /// are the link that opens it.
     more: Option<Destination>,
+    /// How many things the section is about, set quietly after the title.
+    count: Option<SharedString>,
 }
 
 impl CardRail {
@@ -578,7 +601,7 @@ impl RenderOnce for CardRail {
             featured,
             more,
         } = self;
-        let layout = CardGrid::layout(width, window);
+        let layout = CardGrid::layout(width, window, cx);
         let (card, columns) = match featured {
             true => {
                 let columns = (layout.columns * 2 / 3).max(1);
@@ -673,7 +696,16 @@ impl PagedHead {
             base: div(),
             arrows: None,
             more: None,
+            count: None,
         }
+    }
+
+    /// Sets `count` after the title, quieter than it: how many things the section is about
+    /// when it shows only some of them. It is drawn only, so whoever sets it says the count to
+    /// screen readers on the section itself.
+    pub(crate) fn count(mut self, count: Option<SharedString>) -> Self {
+        self.count = count;
+        self
     }
 
     /// Suffixes the heading and arrow element ids with `place` so stacked shelves stay distinct.
@@ -714,14 +746,35 @@ impl RenderOnce for PagedHead {
             mut base,
             arrows,
             more,
+            count,
         } = self;
         let overrides = std::mem::take(base.style());
         let theme = *cx.theme();
         let heading = Label::new(title.clone())
             .title()
             .heading(part(tag, "heading", place), 2);
-        let heading = match more {
+        let heading = match count {
             None => heading.into_any_element(),
+            Some(count) => div()
+                .flex()
+                .items_end()
+                .gap_2()
+                .min_w_0()
+                .child(heading)
+                .child(
+                    div()
+                        .flex_none()
+                        .relative()
+                        .bottom(count_lift(window, cx))
+                        .text_size(theme.text(Text::Large))
+                        .text_color(theme.muted_foreground)
+                        .font_features(tabular())
+                        .child(count),
+                )
+                .into_any_element(),
+        };
+        let heading = match more {
+            None => heading,
             Some(more) => div()
                 .id(part(tag, "more", place))
                 .group(MORE)

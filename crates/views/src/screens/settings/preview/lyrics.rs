@@ -73,7 +73,7 @@ impl Render for LyricsPreview {
         let height = (Layout::of(window, cx).width * ASPECT).round();
         let settings = Sonora::global(cx).settings.clone();
         let field = settings.read(cx).ambient().then(|| {
-            let cover = self.stage.playing_or_picked(cx).large_cover(cx);
+            let cover = self.stage.sample(cx).large_cover(cx);
             self.stage.ambient(cover, cx)
         });
         // over the field the lines wear what fullscreen would, not the theme around them

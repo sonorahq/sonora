@@ -169,7 +169,7 @@ toast-downloads-cancelled = { $count ->
     [one] 已取消下载 { $count } 首歌曲
    *[other] 已取消下载 { $count } 首歌曲
 }
-toast-settings-broken = 请修正 settings.json 的第 { $name } 行以保存更改
+toast-settings-broken = 请修正 settings.toml 的第 { $name } 行以保存更改
 toast-tray-unavailable = 没有可放置图标的系统托盘
 toast-link-copied = 链接已复制
 toast-lyrics-copied = 歌词已复制
@@ -181,7 +181,7 @@ toast-theme-install-failed = 无法安装 { $name }
 toast-theme-delete-failed = 无法删除 { $name }
 toast-code-copied = 代码已复制
 toast-settings-save-failed = 设置无法保存
-toast-settings-overwritten = settings.json 已在磁盘上被修改，因此你的上一次更改未保存
+toast-settings-overwritten = settings.toml 已在磁盘上被修改，因此你的上一次更改未保存
 toast-widevine-download-failed = Widevine 无法下载
 toast-widevine-install-failed = Widevine 无法安装
 toast-widevine-remove-failed = Widevine 无法移除

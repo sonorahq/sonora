@@ -3,7 +3,10 @@
 //! that arranges them ask the tool rather than knowing the item.
 
 use gpui::{App, Window};
-use input::{OpenSearch, ShowMembers, ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue};
+use input::{
+    OpenSearch, ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
+    ToggleQueue,
+};
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
 use state::{Item, SideTab, Sonora};
 
@@ -83,6 +86,7 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Lyrics => &Side(SideTab::Lyrics),
         Item::Queue => &Side(SideTab::Queue),
         Item::Members => &Side(SideTab::Members),
+        Item::Comments => &Side(SideTab::Comments),
         Item::Sessions => &Sessions,
         Item::QuickSearch => &QuickSearch,
         Item::Separator => &Separator,
@@ -351,6 +355,7 @@ impl Tool for Side {
             SideTab::Lyrics => "lyrics-title",
             SideTab::Queue => "queue-title",
             SideTab::Members => "members-title",
+            SideTab::Comments => "comments-title",
         }
     }
 
@@ -359,12 +364,20 @@ impl Tool for Side {
             SideTab::Lyrics => "icons/mic-vocal.svg",
             SideTab::Queue => "icons/list-music.svg",
             SideTab::Members => "icons/users-round-collaboration.svg",
+            SideTab::Comments => "icons/message-circle.svg",
         }
     }
 
+    /// Lyrics show while they are turned on, and comments only while the song playing can have
+    /// any.
     fn present(&self, window: &Window, cx: &App) -> bool {
+        let sonora = Sonora::global(cx);
         SidebarRight::available(window)
-            && (self.0 != SideTab::Lyrics || Sonora::global(cx).settings.read(cx).lyrics_enabled())
+            && match self.0 {
+                SideTab::Lyrics => sonora.settings.read(cx).lyrics_enabled(),
+                SideTab::Comments => sonora.comments.read(cx).available(cx),
+                SideTab::Queue | SideTab::Members => true,
+            }
     }
 
     fn on(&self, cx: &App) -> Option<bool> {
@@ -377,6 +390,7 @@ impl Tool for Side {
             SideTab::Lyrics => window.dispatch_action(Box::new(ToggleLyrics), cx),
             SideTab::Queue => window.dispatch_action(Box::new(ToggleQueue), cx),
             SideTab::Members => window.dispatch_action(Box::new(ShowMembers), cx),
+            SideTab::Comments => window.dispatch_action(Box::new(ToggleComments), cx),
         }
     }
 }

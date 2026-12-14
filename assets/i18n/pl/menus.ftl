@@ -22,7 +22,6 @@ menu-downloading = Pobieranie. Kliknij, aby zatrzymać
 menu-start-radio = Uruchom radio
 menu-go-to-album = Przejdź do albumu
 menu-go-to-artist = Przejdź do wykonawcy
-menu-go-to-playlist = Przejdź do playlisty
 menu-view-details = Szczegóły
 menu-copy-link = Kopiuj link
 menu-select-all = Zaznacz wszystko

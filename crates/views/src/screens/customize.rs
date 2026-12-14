@@ -17,7 +17,7 @@ use crate::chrome::panels::{
     self, Shape, figure, flying, held, landing, landing_spot, lifted, offered, tile_size,
 };
 
-/// How many tiles a row of the page holds.
+/// How many tiles a row of the page holds at most.
 const COLUMNS: usize = 5;
 /// How far down the page its tiles start, in insets.
 const TOP: f32 = 3.;
@@ -33,6 +33,8 @@ impl CustomizeView {
         panels::install(cx);
         let settings = Sonora::global(cx).settings.clone();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
+        let chrome = Chrome::entity(cx);
+        cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         Self { settings }
     }
 
@@ -79,15 +81,30 @@ impl Render for CustomizeView {
         let theme = *cx.theme();
         let offers = self.settings.read(cx).panels().unplaced();
         let count = offers.len();
-        // The page keeps one width and its buttons one place whatever it holds, so taking a
-        // tile out only slides the tiles after it into its place.
+        // The page keeps one width and its buttons one place whatever it holds, and each row
+        // centres under them, so taking a tile out only slides the tiles after it into its place.
+        // The rows are laid out here rather than wrapped, since a wrap that rounds every tile to
+        // device pixels can leave a full row one tile short.
         let gap = theme.metrics.pad * GAP;
-        let width = tile_size(cx).width * COLUMNS as f32 + gap * (COLUMNS - 1) as f32;
-        let tiles: Vec<AnyElement> = offers
+        let tile = tile_size(cx).width;
+        let room = Chrome::content(window, cx) - theme.metrics.inset * 2.;
+        let columns = (((room + gap) / (tile + gap)).floor() as usize).clamp(1, COLUMNS);
+        let width = tile * columns as f32 + gap * (columns - 1) as f32;
+        let mut tiles = offers
             .into_iter()
             .enumerate()
             .map(|(index, item)| self.tile(item, index, count, cx))
-            .collect();
+            .peekable();
+        let mut rows = Vec::new();
+        while tiles.peek().is_some() {
+            rows.push(
+                div()
+                    .flex()
+                    .justify_center()
+                    .gap(gap)
+                    .children(tiles.by_ref().take(columns)),
+            );
+        }
 
         // The tiles scroll in a window too small for them, while the held and flying items draw
         // over the whole window from outside the scrolled part.
@@ -136,9 +153,9 @@ impl Render for CustomizeView {
                             .role(Role::List)
                             .aria_label(t!("panels-offers"))
                             .flex()
-                            .flex_wrap()
+                            .flex_col()
                             .gap(gap)
-                            .children(tiles),
+                            .children(rows),
                     ),
             );
         div()

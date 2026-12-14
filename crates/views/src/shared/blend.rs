@@ -33,10 +33,6 @@ impl<'a, T> Joined<'a, T> {
         self.head.len() + self.tail.len()
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.head.is_empty() && self.tail.is_empty()
-    }
-
     pub(crate) fn get(&self, row: usize) -> Option<&'a T> {
         match self.head.get(row) {
             Some(item) => Some(item),
