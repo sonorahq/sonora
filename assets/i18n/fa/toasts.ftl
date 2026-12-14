@@ -33,6 +33,7 @@ toast-playlist-import-empty = هیچ‌کدام از آهنگ‌های { $name }
 toast-playlist-folder-unscanned = { $name } یکی از پوشه‌های موسیقی شما نیست
 toast-playlist-exported = لیست پخش صادر شد
 toast-file-dialog-failed = پنجره انتخاب فایل باز نشد
+toast-background-image-failed = این تصویر به‌عنوان پس‌زمینه نمایش داده نشد
 toast-queued-track = { $name } به صف پخش اضافه شد
 toast-next-track = { $name } بعدی پخش می‌شود
 toast-last-track = { $name } در آخر پخش می‌شود
