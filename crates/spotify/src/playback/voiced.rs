@@ -10,7 +10,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use futures::future::{BoxFuture, Either, select};
 
-use music::connect::{Collection, Command, QueuedTrack, Repeat};
+use music::connect::{Collection, Command, QueueWindow, QueuedTrack, Repeat};
 use music::{Fraction, PlaybackEvent, PlaybackEvents, Player, Spectrum, TrackId, Tuning};
 
 use crate::{dj, session::Session};
@@ -117,13 +117,12 @@ impl Player for Voiced {
         self.songs.within(collection.filter(|_| !dj));
     }
 
-    /// Spotify only knows the songs, so the spoken links stay out of what it is told comes next.
-    fn lineup(&self, upcoming: Vec<QueuedTrack>) {
-        let songs = upcoming
-            .into_iter()
-            .filter(|track| self.session.dj_speech(&track.id).is_none())
-            .collect();
-        self.songs.lineup(songs);
+    /// Soloist only plays songs, so omit spoken links from both sides of its queue.
+    fn lineup(&self, mut queue: QueueWindow) {
+        let song = |track: &QueuedTrack| self.session.dj_speech(&track.id).is_none();
+        queue.previous.retain(song);
+        queue.upcoming.retain(song);
+        self.songs.lineup(queue);
     }
 
     fn repeat(&self, mode: Repeat) {
