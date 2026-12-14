@@ -421,6 +421,14 @@ impl Input {
         self
     }
 
+    /// Switches between the field's usual corners and fully rounded ends.
+    pub fn set_pill(&mut self, pill: bool, cx: &mut Context<Self>) {
+        if self.pill != pill {
+            self.pill = pill;
+            cx.notify();
+        }
+    }
+
     /// Marks a field that floats over content, the settings header say. It always casts a
     /// soft shadow, and draws as frosted glass rather than the flat secondary fill while
     /// `blurring` is on. The flag is usually set once at construction, so the field asks

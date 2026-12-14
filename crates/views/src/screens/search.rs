@@ -175,10 +175,9 @@ impl SearchView {
             let input = Input::new("search-placeholder", cx)
                 .name("common-search")
                 .icon("icons/search.svg")
-                .clearable()
-                .pill();
+                .clearable();
             match centered {
-                true => input.compact(),
+                true => input.compact().pill(),
                 false => input,
             }
         });
@@ -188,6 +187,7 @@ impl SearchView {
             if placed.replace(centered) != centered {
                 this.input.update(cx, |input, cx| {
                     input.set_compact(centered, cx);
+                    input.set_pill(centered, cx);
                 });
                 cx.notify();
             }
