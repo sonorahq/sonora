@@ -1,8 +1,10 @@
+use std::path::Path;
+
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, FontWeight, Global, PathPromptOptions, Render, SharedString, Task,
-    Window, div,
+    App, Context, Entity, Focusable as _, FontWeight, Global, PathPromptOptions, Render,
+    SharedString, Task, Window, div,
 };
 use i18n::t;
 use music::{Track, TrackTags};
@@ -14,21 +16,26 @@ use ui::{
 
 use crate::shared::overlay::Overlay;
 
+/// How large a text file loaded as lyrics may be.
+const LYRICS_FILE_MAX: u64 = 4 * 1024 * 1024;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sheet {
     Song,
     Album,
     Details,
+    Lyrics,
 }
 
 impl Sheet {
-    const ALL: [Self; 3] = [Self::Song, Self::Album, Self::Details];
+    const ALL: [Self; 4] = [Self::Song, Self::Album, Self::Details, Self::Lyrics];
 
     fn key(self) -> &'static str {
         match self {
             Sheet::Song => "tags-sheet-song",
             Sheet::Album => "tags-sheet-album",
             Sheet::Details => "tags-sheet-details",
+            Sheet::Lyrics => "tags-sheet-lyrics",
         }
     }
 
@@ -52,17 +59,19 @@ impl Sheet {
                 Row::Fields(&[Field::Isrc]),
                 Row::Fields(&[Field::Comment]),
             ],
+            Sheet::Lyrics => &[Row::Lyrics],
         }
     }
 }
 
-/// One line of a sheet: single-value fields side by side, a list of artist names, or the cover
-/// editor.
+/// One line of a sheet: single-value fields side by side, a list of artist names, the cover
+/// editor or the lyrics editor.
 #[derive(Clone, Copy)]
 enum Row {
     Fields(&'static [Field]),
     Names(Credit),
     Cover,
+    Lyrics,
 }
 
 /// Whose artists a list of names holds: the track's own or the album's.
@@ -228,10 +237,12 @@ pub(crate) struct TagEditor {
     /// One input per name for each credit, indexed by `Credit::slot`. A list is never empty, so a
     /// track with no artist still shows a field.
     names: [Vec<Entity<Input>>; 2],
+    lyrics: Entity<Input>,
     sheet: Sheet,
     filled: bool,
     cover: CoverEdit,
     picking_cover: Option<Task<()>>,
+    picking_lyrics: Option<Task<()>>,
     focus: ModalFocus,
 }
 
@@ -260,10 +271,12 @@ impl TagEditor {
                     settings,
                     inputs,
                     names: Credit::ALL.map(|credit| vec![name_input(credit, cx)]),
+                    lyrics: cx.new(|cx| Input::new("", cx).multiline().fill().name("tags-lyrics")),
                     sheet: Sheet::Song,
                     filled: false,
                     cover: CoverEdit::Keep,
                     picking_cover: None,
+                    picking_lyrics: None,
                     focus: ModalFocus::new(cx),
                 }
             });
@@ -282,6 +295,7 @@ impl TagEditor {
         self.filled = false;
         self.cover = CoverEdit::Keep;
         self.picking_cover = None;
+        self.picking_lyrics = None;
         self.focus.take_own(window, cx);
         self.tags.update(cx, |tags, cx| tags.open(track, cx));
         // A track the tags cannot open leaves the editor closed and out of the tree, so it gives
@@ -294,6 +308,7 @@ impl TagEditor {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picking_cover = None;
+        self.picking_lyrics = None;
         self.tags.update(cx, |tags, cx| tags.close(cx));
         self.focus.release(window, cx);
         cx.notify();
@@ -318,6 +333,8 @@ impl TagEditor {
                 })
                 .collect();
         }
+        self.lyrics
+            .update(cx, |input, cx| input.set_text(tags.lyrics.clone(), cx));
         self.filled = true;
     }
 
@@ -338,6 +355,7 @@ impl TagEditor {
                 .collect();
             credit.write(&mut edited, names);
         }
+        edited.lyrics = self.lyrics.read(cx).text().to_owned();
         let cover = self.cover.clone();
         self.tags
             .update(cx, |tags, cx| tags.save(edited, cover, cx));
@@ -404,6 +422,45 @@ impl TagEditor {
     fn remove_cover(&mut self, cx: &mut Context<Self>) {
         self.cover = CoverEdit::Remove;
         cx.notify();
+    }
+
+    /// Reads a text file the user picks into the lyrics field.
+    fn lyrics_from_file(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        self.picking_lyrics = Some(cx.spawn(async move |this, cx| {
+            let path = match receiver.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let Some(path) = path else {
+                this.update(cx, |this, cx| {
+                    this.picking_lyrics = None;
+                    cx.notify();
+                })
+                .ok();
+                return;
+            };
+            let text = cx
+                .background_spawn(async move { read_lyrics_file(&path) })
+                .await;
+            this.update(cx, |this, cx| {
+                match text {
+                    Ok(text) => this.lyrics.update(cx, |input, cx| input.set_text(text, cx)),
+                    Err(problem) => {
+                        log::warn!("tags: cannot read the lyrics file: {problem}");
+                        Toasts::show(Outcome::Failed, problem, cx);
+                    }
+                }
+                this.picking_lyrics = None;
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     fn sheets(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -495,17 +552,49 @@ impl TagEditor {
     /// The fields of the sheet on show as one form, so Tab walks them in order. Enter and Escape go
     /// on to the dialog around it.
     fn form(&self, cx: &Context<Self>) -> Form {
-        self.sheet
-            .rows()
-            .iter()
-            .fold(Form::new("tag-editor-form"), |form, row| match row {
+        self.sheet.rows().iter().fold(
+            Form::new("tag-editor-form").flex_1().min_h_0(),
+            |form, row| match row {
                 Row::Fields(fields) => form.row(fields.iter().map(|field| {
                     ui::Field::new(&self.inputs[field.slot()], cx)
                         .label(i18n::lookup(field.key(), None))
                 })),
                 Row::Names(credit) => form.fields(self.name_fields(*credit, cx)),
                 Row::Cover => form.child(self.cover_editor(cx)),
-            })
+                Row::Lyrics => form
+                    .child(self.lyrics_editor(cx))
+                    .placed([self.lyrics.read(cx).focus_handle(cx)]),
+            },
+        )
+    }
+
+    fn lyrics_editor(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.lyrics.clone()),
+            )
+            .child(
+                div().flex().flex_wrap().gap_2().child(
+                    Button::new("lyrics-from-file")
+                        .outline()
+                        .small()
+                        .icon("icons/file-music.svg")
+                        .label(t!("tags-lyrics-from-file"))
+                        .disabled(self.picking_lyrics.is_some())
+                        .on_click(cx.listener(|this, _, _, cx| this.lyrics_from_file(cx))),
+                ),
+            )
     }
 
     /// The fields of `credit`, one per name, with a button to add another beside the label and
@@ -553,6 +642,7 @@ impl TagEditor {
             Row::Fields(fields) => fields.first().map(|field| &self.inputs[field.slot()]),
             Row::Names(credit) => self.names[credit.slot()].first(),
             Row::Cover => None,
+            Row::Lyrics => Some(&self.lyrics),
         });
         if let Some(first) = first {
             first.update(cx, |input, cx| input.focus(window, cx));
@@ -601,6 +691,7 @@ impl Render for TagEditor {
             }))
             .child(
                 Modal::new("tag-editor", t!("tags-edit-title"))
+                    .when(self.sheet == Sheet::Lyrics, |modal| modal.fill())
                     .focus(self.focus.handle())
                     .w(theme.metrics.cover * 3.2)
                     .h(theme.metrics.cover * 4.3)
@@ -646,6 +737,24 @@ impl Render for TagEditor {
                     .on_submit(cx.listener(|this, _, _, cx| this.apply(cx))),
             )
             .into_any_element()
+    }
+}
+
+/// Reads a file as UTF-8 lyrics with `\n` line breaks, or answers the Fluent key of why it
+/// cannot be read.
+fn read_lyrics_file(path: &Path) -> Result<String, &'static str> {
+    let size = std::fs::metadata(path)
+        .map_err(|_| "toast-lyrics-unreadable")?
+        .len();
+    if size > LYRICS_FILE_MAX {
+        return Err("toast-lyrics-too-large");
+    }
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text.replace("\r\n", "\n")),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            Err("toast-lyrics-not-text")
+        }
+        Err(_) => Err("toast-lyrics-unreadable"),
     }
 }
 
