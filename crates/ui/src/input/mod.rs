@@ -1,13 +1,17 @@
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::actions;
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, Global,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString,
-    UTF16Selection, Window, point, px,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString,
+    UTF16Selection, Window, WrappedLine, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
+
+use crate::glide::{Glide, ScrollPosition};
 
 mod element;
 
@@ -38,11 +42,20 @@ actions!(
         Cut,
         Copy,
         Space,
-        ShowCharacterPalette
+        ShowCharacterPalette,
+        Newline,
+        Up,
+        Down,
+        SelectUp,
+        SelectDown
     ]
 );
 
 pub const INPUT_CONTEXT: &str = "Input";
+/// Added while multiline, so Enter and the vertical arrows stay in the field.
+pub const MULTILINE_CONTEXT: &str = "Multiline";
+/// Both contexts stacked (a multiline field's).
+pub const MULTILINE_INPUT_CONTEXT: &str = "Input Multiline";
 
 const CARET: Pixels = px(2.);
 const CARET_LINES: f32 = 1.25;
@@ -176,31 +189,29 @@ fn clamp_range(text: &str, range: &Range<usize>) -> Range<usize> {
     start..clamp_offset(text, range.end).max(start)
 }
 
-/// The stretch of `bounds` between the carets at `range.start` and `range.end` of a `line` drawn
-/// from `left`. In right-to-left text the caret at the start sits right of the one at the end, so
-/// the two are taken in whichever order they fall.
-fn span(
-    line: &ShapedLine,
-    range: Range<usize>,
-    left: Pixels,
-    bounds: Bounds<Pixels>,
-) -> Bounds<Pixels> {
-    let start = left + line.x_for_index(range.start);
-    let end = left + line.x_for_index(range.end);
-    Bounds::from_corners(
-        point(start.min(end), bounds.top()),
-        point(start.max(end), bounds.bottom()),
-    )
+const MASK: &str = "•";
+
+/// Whether `grapheme` is a line break (kept unmasked when multiline).
+fn line_break(grapheme: &str) -> bool {
+    grapheme
+        .chars()
+        .next()
+        .is_some_and(|character| LINE_BREAKS.contains(&character))
 }
 
-const MASK: &str = "•";
+fn mask_len(grapheme: &str) -> usize {
+    match line_break(grapheme) {
+        true => grapheme.len(),
+        false => MASK.len(),
+    }
+}
 
 fn mask_map(content: &str) -> Vec<usize> {
     let mut map = vec![0usize; content.len() + 1];
     let mut display = 0usize;
     for (start, grapheme) in content.grapheme_indices(true) {
         map[start..start + grapheme.len()].fill(display);
-        display += MASK.len();
+        display += mask_len(grapheme);
     }
     map[content.len()] = display;
     map
@@ -208,8 +219,11 @@ fn mask_map(content: &str) -> Vec<usize> {
 
 pub(crate) fn masked_text(content: &str) -> (SharedString, Vec<usize>) {
     let mut text = String::with_capacity(content.len());
-    for _ in content.graphemes(true) {
-        text.push_str(MASK);
+    for grapheme in content.graphemes(true) {
+        match line_break(grapheme) {
+            true => text.push_str(grapheme),
+            false => text.push_str(MASK),
+        }
     }
     (text.into(), mask_map(content))
 }
@@ -218,6 +232,155 @@ fn content_at(content: &str, display: usize) -> usize {
     let map = mask_map(content);
     let at = map.partition_point(|&offset| offset < display);
     at.min(content.len())
+}
+
+/// One paragraph, wrapped at the field's width.
+struct TextLine {
+    shaped: WrappedLine,
+    start: usize,
+    top: Pixels,
+    rows: Vec<Range<usize>>,
+}
+
+/// Last frame's layout: paragraphs, their places, total height.
+struct TextLayout {
+    lines: Vec<TextLine>,
+    height: Pixels,
+    line_height: Pixels,
+}
+
+impl TextLayout {
+    fn new(lines: Vec<WrappedLine>, line_height: Pixels) -> Self {
+        let mut built: Vec<TextLine> = Vec::with_capacity(lines.len());
+        let mut top = Pixels::ZERO;
+        let mut start = 0;
+        for shaped in lines {
+            let rows = rows_of(&shaped);
+            let length = shaped.len();
+            let height = line_height * rows.len() as f32;
+            built.push(TextLine {
+                shaped,
+                start,
+                top,
+                rows,
+            });
+            start += length + 1;
+            top += height;
+        }
+        Self {
+            height: top,
+            lines: built,
+            line_height,
+        }
+    }
+
+    fn line_at(&self, offset: usize) -> Option<usize> {
+        (!self.lines.is_empty()).then(|| {
+            self.lines
+                .partition_point(|line| line.start <= offset)
+                .saturating_sub(1)
+        })
+    }
+
+    /// Position of `offset` from the text's top left. At a row boundary,
+    /// `downstream` picks the next row's start over the previous row's end.
+    fn point(&self, offset: usize, downstream: bool) -> Option<Point<Pixels>> {
+        let (index, row, x) = self.row_of(offset, downstream)?;
+        let line = &self.lines[index];
+        Some(point(x, line.top + self.line_height * row as f32))
+    }
+
+    fn row_of(&self, offset: usize, downstream: bool) -> Option<(usize, usize, Pixels)> {
+        let index = self.line_at(offset)?;
+        let line = &self.lines[index];
+        let local = offset.saturating_sub(line.start).min(line.shaped.len());
+        let row = line
+            .rows
+            .iter()
+            .position(|row| match downstream {
+                true => local < row.end,
+                false => local <= row.end,
+            })
+            .unwrap_or(line.rows.len() - 1);
+        let shaped = &line.shaped;
+        let x = shaped.unwrapped_layout.x_for_index(local)
+            - shaped.unwrapped_layout.x_for_index(line.rows[row].start);
+        Some((index, row, x))
+    }
+
+    /// Offset nearest `position`, plus whether it belongs to the clicked row
+    /// (at a row's end it belongs upstream, elsewhere downstream).
+    fn index_at(&self, position: Point<Pixels>) -> (usize, bool) {
+        if self.lines.is_empty() {
+            return (0, true);
+        }
+        let y = position
+            .y
+            .clamp(Pixels::ZERO, (self.height - px(1.)).max(Pixels::ZERO));
+        let index = self
+            .lines
+            .partition_point(|line| line.top <= y)
+            .saturating_sub(1);
+        let line = &self.lines[index];
+        let bottom = self.line_height * line.rows.len() as f32;
+        let local = (y - line.top).clamp(Pixels::ZERO, (bottom - px(1.)).max(Pixels::ZERO));
+        let row = ((local / self.line_height) as usize).min(line.rows.len() - 1);
+        let at = line
+            .shaped
+            .closest_index_for_position(point(position.x, local), self.line_height)
+            .unwrap_or_else(|index| index);
+        (at + line.start, at != line.rows[row].end)
+    }
+}
+
+fn line_start(text: &str, cursor: usize) -> usize {
+    text[..cursor.min(text.len())]
+        .rfind('\n')
+        .map_or(0, |index| index + 1)
+}
+
+fn line_end(text: &str, cursor: usize) -> usize {
+    let cursor = cursor.min(text.len());
+    text[cursor..]
+        .find('\n')
+        .map_or(text.len(), |index| cursor + index)
+}
+
+fn rows_of(line: &WrappedLine) -> Vec<Range<usize>> {
+    let mut starts = vec![0];
+    for boundary in line.wrap_boundaries() {
+        let run = &line.runs()[boundary.run_ix];
+        starts.push(run.glyphs[boundary.glyph_ix].index);
+    }
+    starts
+        .iter()
+        .copied()
+        .zip(starts.iter().copied().skip(1).chain([line.len()]))
+        .map(|(start, end)| start..end)
+        .collect()
+}
+
+/// One-line scroll offset for the glide, negative once scrolled left as GPUI keeps it.
+#[derive(Clone, Default)]
+struct Horizontal {
+    offset: Rc<Cell<Pixels>>,
+    max: Rc<Cell<Pixels>>,
+}
+
+impl ScrollPosition for Horizontal {
+    const EXACT: bool = true;
+
+    fn offset(&self) -> Point<Pixels> {
+        point(self.offset.get(), Pixels::ZERO)
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        self.offset.set(offset.x);
+    }
+
+    fn max_offset(&self) -> Point<Pixels> {
+        point(self.max.get(), Pixels::ZERO)
+    }
 }
 
 fn previous_boundary(text: &str, offset: usize) -> usize {
@@ -341,11 +504,19 @@ pub struct Input {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
-    last_layout: Option<ShapedLine>,
+    multiline: bool,
+    fills: bool,
+    last_layout: Option<TextLayout>,
     last_bounds: Option<Bounds<Pixels>>,
-    /// How far the text is scrolled left under the field, so the caret stays in sight when the
-    /// text is wider than the field.
-    scroll: Pixels,
+    content_height: Pixels,
+    /// Caret last drawn, `None` after an edit at a still caret.
+    caret: Option<usize>,
+    /// Boundary caret draws at the next row's start (true) or the previous row's end (false).
+    caret_downstream: bool,
+    /// Desired x for vertical moves, kept across short rows and cleared by other motions.
+    goal_x: Option<Pixels>,
+    hscroll: Horizontal,
+    glide: Glide,
     selecting: bool,
     selected_word: Option<Range<usize>>,
     context_menu: Option<Point<Pixels>>,
@@ -379,9 +550,20 @@ impl Input {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            multiline: false,
+            fills: false,
             last_layout: None,
             last_bounds: None,
-            scroll: Pixels::ZERO,
+            content_height: Pixels::ZERO,
+            caret: None,
+            caret_downstream: true,
+            goal_x: None,
+            hscroll: Horizontal::default(),
+            glide: {
+                let mut glide = Glide::default();
+                glide.watch(cx.entity_id());
+                glide
+            },
             selecting: false,
             selected_word: None,
             context_menu: None,
@@ -428,6 +610,17 @@ impl Input {
 
     pub fn masked(mut self) -> Self {
         self.masked = true;
+        self
+    }
+
+    pub fn multiline(mut self) -> Self {
+        self.multiline = true;
+        self
+    }
+
+    /// Takes the parent-given height instead of a control height.
+    pub fn fill(mut self) -> Self {
+        self.fills = true;
         self
     }
 
@@ -517,10 +710,14 @@ impl Input {
 
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = text.into();
-        self.selected_range = self.content.len()..self.content.len();
-        self.selection_reversed = false;
+        self.caret_downstream = true;
         self.marked_range = None;
-        cx.notify();
+        self.caret = None;
+        let caret = match self.multiline {
+            true => 0,
+            false => self.content.len(),
+        };
+        self.move_to(caret, cx);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -546,6 +743,7 @@ impl Input {
             (false, false) => self.selected_range.end,
         };
         self.move_to(offset, cx);
+        self.caret_downstream = !backward;
     }
 
     fn extend(&mut self, motion: Motion, cx: &mut Context<Self>) {
@@ -591,6 +789,7 @@ impl Input {
         } else {
             self.move_to(self.selected_range.start, cx);
         }
+        self.caret_downstream = false;
     }
 
     /// Moves the caret one character towards the end of the text.
@@ -605,6 +804,7 @@ impl Input {
         } else {
             self.move_to(self.selected_range.end, cx);
         }
+        self.caret_downstream = true;
     }
 
     fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
@@ -622,35 +822,32 @@ impl Input {
     }
 
     fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
-        let motion: Motion = match self.right_to_left() {
-            true => next_boundary,
-            false => previous_boundary,
-        };
-        self.extend(motion, cx);
+        self.extend_dir(true, false, cx);
     }
 
     fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
-        let motion: Motion = match self.right_to_left() {
-            true => previous_boundary,
-            false => next_boundary,
-        };
-        self.extend(motion, cx);
+        self.extend_dir(false, false, cx);
     }
 
     fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
-        let motion: Motion = match self.right_to_left() {
-            true => next_word,
-            false => previous_word,
-        };
-        self.extend(motion, cx);
+        self.extend_dir(true, true, cx);
     }
 
     fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
-        let motion: Motion = match self.right_to_left() {
-            true => previous_word,
-            false => next_word,
+        self.extend_dir(false, true, cx);
+    }
+
+    /// Extends the selection visually left or right, by grapheme or by word.
+    fn extend_dir(&mut self, left: bool, word: bool, cx: &mut Context<Self>) {
+        let backward = left ^ self.right_to_left();
+        let motion: Motion = match (word, backward) {
+            (false, true) => previous_boundary,
+            (false, false) => next_boundary,
+            (true, true) => previous_word,
+            (true, false) => next_word,
         };
         self.extend(motion, cx);
+        self.caret_downstream = !backward;
     }
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
@@ -658,24 +855,143 @@ impl Input {
         self.select_to(self.content.len(), cx);
     }
 
+    fn line_bound(&self, start: bool) -> usize {
+        match (self.multiline, start) {
+            (true, true) => line_start(&self.content, self.cursor()),
+            (true, false) => line_end(&self.content, self.cursor()),
+            (false, true) => 0,
+            (false, false) => self.content.len(),
+        }
+    }
+
     fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(0, cx);
+        self.move_to(self.line_bound(true), cx);
     }
 
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(self.content.len(), cx);
+        self.move_to(self.line_bound(false), cx);
     }
 
     fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(0, cx);
+        self.select_to(self.line_bound(true), cx);
     }
 
     fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(self.content.len(), cx);
+        self.select_to(self.line_bound(false), cx);
     }
 
     fn space(&mut self, _: &Space, window: &mut Window, cx: &mut Context<Self>) {
         self.replace_text_in_range(None, " ", window, cx);
+    }
+
+    fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        self.replace_text_in_range(None, "\n", window, cx);
+        cx.stop_propagation();
+    }
+
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_row(-1, false, cx);
+        cx.stop_propagation();
+    }
+
+    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_row(1, false, cx);
+        cx.stop_propagation();
+    }
+
+    fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_row(-1, true, cx);
+        cx.stop_propagation();
+    }
+
+    fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_row(1, true, cx);
+        cx.stop_propagation();
+    }
+
+    /// Move one wrapped row, keeping x. Extends the selection if `select`.
+    fn move_row(&mut self, step: isize, select: bool, cx: &mut Context<Self>) {
+        let Some(layout) = self.last_layout.as_ref() else {
+            return;
+        };
+        let masked = self.masked && !self.content.is_empty();
+        let cursor = self.cursor();
+        let display = match masked {
+            true => mask_map(&self.content)[cursor],
+            false => cursor,
+        };
+        let Some((line, row, x)) = layout.row_of(display, self.caret_downstream) else {
+            return;
+        };
+        let goal_x = self.goal_x.unwrap_or(x);
+        let above: usize = layout.lines[..line]
+            .iter()
+            .map(|line| line.rows.len())
+            .sum();
+        let rows: usize = layout.lines.iter().map(|line| line.rows.len()).sum();
+        if rows == 0 {
+            return;
+        }
+        let target = (above + row).saturating_add_signed(step).min(rows - 1);
+        let mut remaining = target;
+        let mut offset = 0;
+        let mut caret_downstream = true;
+        for line in &layout.lines {
+            if remaining < line.rows.len() {
+                let row = &line.rows[remaining];
+                let y = layout.line_height * remaining as f32 + layout.line_height / 2.;
+                let index = line
+                    .shaped
+                    .closest_index_for_position(point(goal_x, y), layout.line_height)
+                    .unwrap_or_else(|index| index)
+                    .clamp(row.start, row.end);
+                caret_downstream = index < row.end || remaining == line.rows.len() - 1;
+                offset = line.start + index;
+                break;
+            }
+            remaining -= line.rows.len();
+        }
+        let offset = match masked {
+            true => content_at(&self.content, offset),
+            false => offset,
+        };
+        match select {
+            true => self.select_to(offset, cx),
+            false => self.move_to(offset, cx),
+        }
+        self.caret_downstream = caret_downstream;
+        self.goal_x = Some(goal_x);
+    }
+
+    fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::MiddleScroll::is_active(cx) {
+            self.glide.stop(&self.hscroll);
+            cx.stop_propagation();
+            return;
+        }
+        if self.multiline {
+            return;
+        }
+        let delta = event.delta.pixel_delta(window.line_height());
+        let step = match delta.x != Pixels::ZERO {
+            true => delta.x,
+            false if event.modifiers.shift => delta.y,
+            false => Pixels::ZERO,
+        };
+        let target = self.glide.goal(&self.hscroll).x;
+        let goal = (target + step).clamp(-self.hscroll.max.get(), Pixels::ZERO);
+        if step == Pixels::ZERO || goal == target {
+            return;
+        }
+        self.glide.sync(&self.hscroll);
+        let offset = self.hscroll.offset();
+        self.hscroll.set_offset(point(
+            (offset.x + step).clamp(-self.hscroll.max.get(), Pixels::ZERO),
+            Pixels::ZERO,
+        ));
+        self.glide.nudge(&self.hscroll, window);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -761,13 +1077,18 @@ impl Input {
             return;
         };
         self.selected_word = None;
-        self.move_to(self.offset_for(position), cx);
+        let (offset, _) = self.offset_for(position);
+        self.move_to(offset, cx);
         self.insert_pasted(&pasted, window, cx);
     }
 
-    /// Inserts pasted `text` over the selection, on one line.
+    /// Paste over the selection: multiline keeps breaks, one-line flattens them.
     fn insert_pasted(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.replace_text_in_range(None, &single_line(text), window, cx);
+        let text = match self.multiline {
+            true => text.replace("\r\n", "\n").replace('\r', "\n"),
+            false => single_line(text),
+        };
+        self.replace_text_in_range(None, &text, window, cx);
     }
 
     fn show_character_palette(
@@ -790,6 +1111,7 @@ impl Input {
         let hovered = word_at(&self.content, offset);
         self.selected_range = hovered.start.min(anchor.start)..hovered.end.max(anchor.end);
         self.selection_reversed = offset < anchor.start;
+        self.goal_x = None;
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         self.publish_selection(cx);
         cx.notify();
@@ -818,15 +1140,17 @@ impl Input {
         }
         self.context_menu = None;
         self.selecting = true;
-        let offset = self.offset_for(event.position);
+        let (offset, downstream) = self.offset_for(event.position);
         match (event.click_count, event.modifiers.shift) {
             (0 | 1, true) => {
                 self.selected_word = None;
                 self.select_to(offset, cx);
+                self.caret_downstream = downstream;
             }
             (0 | 1, false) => {
                 self.selected_word = None;
                 self.move_to(offset, cx);
+                self.caret_downstream = downstream;
             }
             (2, _) => self.select_word(offset, cx),
             _ => {
@@ -893,11 +1217,12 @@ impl Input {
         if !self.selecting {
             return;
         }
-        let offset = self.offset_for(position);
+        let (offset, downstream) = self.offset_for(position);
         match self.selected_word.clone() {
             Some(anchor) => self.select_words(anchor, offset, cx),
             None => self.select_to(offset, cx),
         }
+        self.caret_downstream = downstream;
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
@@ -905,27 +1230,32 @@ impl Input {
         self.selected_word = None;
     }
 
-    /// The text offset nearest to `position`. A point left of the line takes its visual start,
-    /// which is the logical end of right-to-left text.
-    fn offset_for(&self, position: Point<Pixels>) -> usize {
-        let Some((bounds, line)) = self.last_bounds.as_ref().zip(self.last_layout.as_ref()) else {
-            return 0;
+    /// Offset nearest `position`, plus its clicked-row affinity. Left of the line is its
+    /// visual start (the logical end in RTL).
+    fn offset_for(&self, position: Point<Pixels>) -> (usize, bool) {
+        let Some((bounds, layout)) = self.last_bounds.as_ref().zip(self.last_layout.as_ref())
+        else {
+            return (0, true);
         };
-        let offset = line.closest_index_for_x(position.x - bounds.left());
-        match self.masked && !self.content.is_empty() {
+        let (offset, downstream) =
+            layout.index_at(point(position.x - bounds.left(), position.y - bounds.top()));
+        let offset = match self.masked && !self.content.is_empty() {
             true => content_at(&self.content, offset),
             false => clamp_offset(&self.content, offset),
-        }
+        };
+        (offset, downstream)
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         let offset = clamp_offset(&self.content, offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
+        self.goal_x = None;
         cx.notify();
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.goal_x = None;
         let offset = clamp_offset(&self.content, offset);
         match self.selection_reversed {
             true => self.selected_range.start = offset,
@@ -1029,7 +1359,10 @@ impl EntityInputHandler for Input {
         let caret = range.start + text.len();
         self.selected_range = caret..caret;
         self.selection_reversed = false;
+        self.caret_downstream = true;
+        self.goal_x = None;
         self.marked_range.take();
+        self.caret = None;
         cx.notify();
     }
 
@@ -1054,27 +1387,30 @@ impl EntityInputHandler for Input {
             .unwrap_or(caret..caret);
         self.selected_range = clamp_range(&self.content, &selected);
         self.selection_reversed = false;
+        self.caret_downstream = true;
+        self.goal_x = None;
+        self.caret = None;
         cx.notify();
     }
 
     fn bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
-        bounds: Bounds<Pixels>,
+        _: Bounds<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let line = self.last_layout.as_ref()?;
+        let bounds = self.last_bounds?;
+        let layout = self.last_layout.as_ref()?;
         let range = clamp_range(&self.content, &self.range_from_utf16(&range_utf16));
         let at = |offset: usize| match self.masked && !self.content.is_empty() {
             true => mask_map(&self.content)[offset],
             false => offset,
         };
-        Some(span(
-            line,
-            at(range.start)..at(range.end),
-            bounds.left() - self.scroll,
-            bounds,
+        let at = layout.point(at(range.start), self.caret_downstream)?;
+        Some(Bounds::new(
+            bounds.origin + at,
+            size(CARET, layout.line_height),
         ))
     }
 
@@ -1085,8 +1421,9 @@ impl EntityInputHandler for Input {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let bounds = self.last_bounds?;
-        let line = self.last_layout.as_ref()?;
-        let index = line.index_for_x(position.x - bounds.left())?;
+        let layout = self.last_layout.as_ref()?;
+        let (index, _) =
+            layout.index_at(point(position.x - bounds.left(), position.y - bounds.top()));
         let index = match self.masked && !self.content.is_empty() {
             true => content_at(&self.content, index),
             false => clamp_offset(&self.content, index),
@@ -1174,5 +1511,26 @@ mod tests {
         assert_eq!(offset_to_utf16("😀a", 99), 3);
         assert_eq!(offset_from_utf16("", 25), 0);
         assert_eq!(offset_to_utf16("", 25), 0);
+    }
+
+    #[test]
+    fn masks_keep_line_breaks() {
+        let (text, map) = masked_text("é\n😀");
+        assert_eq!(&*text, "•\n•");
+        assert_eq!(map, vec![0, 0, 3, 4, 4, 4, 4, 7]);
+    }
+
+    #[test]
+    fn walks_lines_around_the_caret() {
+        assert_eq!(line_start("ab\ncd", 4), 3);
+        assert_eq!(line_end("ab\ncd", 4), 5);
+        assert_eq!(line_start("ab\ncd", 3), 3);
+        assert_eq!(line_end("ab\ncd", 3), 5);
+        assert_eq!(line_start("ab\ncd", 2), 0);
+        assert_eq!(line_end("ab\ncd", 2), 2);
+        assert_eq!(line_start("", 0), 0);
+        assert_eq!(line_end("", 0), 0);
+        assert_eq!(line_start("ab", 99), 0);
+        assert_eq!(line_end("ab", 99), 2);
     }
 }

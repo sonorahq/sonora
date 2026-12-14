@@ -690,6 +690,11 @@ impl MiddleScroll {
         cx.default_global::<MiddleScroll>().0 = Some(scrollbar.downgrade());
     }
 
+    /// Whether a middle-button auto-scroll is in action anywhere now.
+    pub fn is_active(cx: &mut App) -> bool {
+        cx.default_global::<MiddleScroll>().0.is_some()
+    }
+
     /// Stops the active middle-button auto-scroll, if any.
     pub fn cancel(cx: &mut App) -> bool {
         let Some(active) = cx.default_global::<MiddleScroll>().0.take() else {
@@ -866,6 +871,7 @@ impl Render for Scrollbar {
                     this.stirred();
                     jump.set_offset(offset);
                     this.moved(offset, cx);
+                    cx.stop_propagation();
                 }),
             )
             .child(

@@ -3,11 +3,12 @@ use std::collections::BTreeMap;
 use gpui::{App, KeyBinding, actions};
 use ui::{
     Activate, Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd,
-    DeleteWord, Deselect, Dismiss, End, FORM_CONTEXT, Home, INPUT_CONTEXT, Left, MENU_CONTEXT,
-    MoveRowDown, MoveRowUp, NextField, PageDown, PageUp, Paste, PreviousField, Remove, Right,
-    SelectAll, SelectAllRows, SelectEnd, SelectFirst, SelectHome, SelectLast, SelectLeft,
-    SelectNext, SelectPrevious, SelectRight, SelectWordLeft, SelectWordRight, ShowCharacterPalette,
-    Space, Submit, TABLE_CONTEXT, WordLeft, WordRight,
+    DeleteWord, Deselect, Dismiss, Down, End, FORM_CONTEXT, Home, INPUT_CONTEXT, Left,
+    MENU_CONTEXT, MULTILINE_CONTEXT, MoveRowDown, MoveRowUp, Newline, NextField, PageDown, PageUp,
+    Paste, PreviousField, Remove, Right, SelectAll, SelectAllRows, SelectDown, SelectEnd,
+    SelectFirst, SelectHome, SelectLast, SelectLeft, SelectNext, SelectPrevious, SelectRight,
+    SelectUp, SelectWordLeft, SelectWordRight, ShowCharacterPalette, Space, Submit, TABLE_CONTEXT,
+    Up, WordLeft, WordRight,
 };
 
 mod shortcuts;
@@ -121,6 +122,7 @@ fn shared() -> Vec<KeyBinding> {
     let menu = Some(MENU_CONTEXT);
     let search = Some(SEARCH_CONTEXT);
     let filter = Some(FILTER_CONTEXT);
+    let multiline = Some(MULTILINE_CONTEXT);
     let browsing = browsing();
     let results = format!("{SEARCH_CONTEXT} && !{INPUT_CONTEXT}");
     let typing = format!("{SEARCH_CONTEXT} > {INPUT_CONTEXT}");
@@ -230,6 +232,11 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, editing),
         KeyBinding::new("space", Space, editing),
         KeyBinding::new("escape", Dismiss, editing),
+        KeyBinding::new("enter", Newline, multiline),
+        KeyBinding::new("up", Up, multiline),
+        KeyBinding::new("down", Down, multiline),
+        KeyBinding::new("shift-up", SelectUp, multiline),
+        KeyBinding::new("shift-down", SelectDown, multiline),
         KeyBinding::new("enter", Submit, form),
         KeyBinding::new("escape", Dismiss, form),
         KeyBinding::new("tab", NextField, form),

@@ -100,9 +100,10 @@ pub use info_card::{Fact, InfoCard};
 pub use inline_links::{InlineLink, InlineLinks};
 pub use input::{
     Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd, DeleteWord,
-    Dismiss, End, FocusAfterFrame, FocusFallback, Home, INPUT_CONTEXT, Input, Left, Paste, Right,
-    SelectAll, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight,
-    ShowCharacterPalette, Space, WordLeft, WordRight, refresh_primary_paste, single_line,
+    Dismiss, Down, End, FocusAfterFrame, FocusFallback, Home, INPUT_CONTEXT, Input, Left,
+    MULTILINE_CONTEXT, MULTILINE_INPUT_CONTEXT, Newline, Paste, Right, SelectAll, SelectDown,
+    SelectEnd, SelectHome, SelectLeft, SelectRight, SelectUp, SelectWordLeft, SelectWordRight,
+    ShowCharacterPalette, Space, Up, WordLeft, WordRight, refresh_primary_paste, single_line,
 };
 pub use kbd::Kbd;
 pub use label::{Faint, Label, SpokenLabel, Tails};
