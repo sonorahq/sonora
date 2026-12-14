@@ -42,17 +42,17 @@ Lyrics can be turned off entirely, per source, or for local files alone in the s
 
 ## Streaming and third-party services
 
-When you use Spotify, Apple Music, YouTube Music, Deezer, Tidal, Subsonic, Jellyfin, Plex or another online integration, Sonora communicates with that service as needed to provide what you asked for. Data handled by those services is subject to their own privacy policies and terms.
+When you use Spotify, Apple Music, YouTube Music, Deezer, Tidal, SoundCloud, Subsonic, Jellyfin, Plex or another online integration, Sonora communicates with that service as needed to provide what you asked for. Data handled by those services is subject to their own privacy policies and terms.
 
 Some services are told what you play. Apple Music receives a report for every catalog track played. Subsonic, Jellyfin and Plex servers receive now-playing and stop reports with the playback position. To check that the network is up, Sonora opens a connection to the current service's host.
 
 Plex and Jellyfin receive the computer's hostname as the device name with their requests, along with a random identifier Sonora keeps on the device. Plex sees the same identifier for every Plex account on the device, and Jellyfin gets a new one at each sign-in.
 
-Signing in to YouTube Music, Apple Music, Deezer or Plex opens the service's own sign-in page in a separate window that keeps no cookies or data after it closes. To play YouTube tracks, Sonora may load a YouTube page in a hidden window of the same kind, where Google's own scripts check that playback comes from a real client.
+Signing in to YouTube Music, Apple Music, Deezer, SoundCloud or Plex opens the service's own sign-in page in a separate window that keeps no cookies or data after it closes. To play YouTube tracks, Sonora may load a YouTube page in a hidden window of the same kind, where Google's own scripts check that playback comes from a real client.
 
 ## Protected playback
 
-Apple Music tracks are encrypted, and playing them needs Google's Widevine module. When no browser on the device already has a copy, Sonora asks before downloading it from Google (update.googleapis.com), then shows Google's terms from the download and installs the module only once the user accepts them. Google receives the operating system and processor architecture. After Sonora installs the module, it asks Google for a newer version each time it starts.
+Apple Music tracks and label releases on SoundCloud are encrypted, and playing them needs Google's Widevine module. When no browser on the device already has a copy, Sonora asks before downloading it from Google (update.googleapis.com), then shows Google's terms from the download and installs the module only once the user accepts them. Google receives the operating system and processor architecture. After Sonora installs the module, it asks Google for a newer version each time it starts.
 
 Spotify plays through Spotify's own player program. Sonora asks before downloading it from Spotify (soloist-builds.spotifycdn.com) and afterwards downloads new versions without asking.
 
@@ -115,7 +115,7 @@ The About section of the settings loads contributors' profile pictures from GitH
 
 Authentication credentials used by Sonora are stored locally on the user's device.
 
-Sonora does not transmit Spotify, Apple Music, YouTube Music, Deezer, Tidal, or other provider credentials to Sonora-operated servers.
+Sonora does not transmit Spotify, Apple Music, YouTube Music, Deezer, Tidal, SoundCloud, or other provider credentials to Sonora-operated servers.
 
 Credentials are sent only to the relevant third-party service when required for authentication or API requests.
 

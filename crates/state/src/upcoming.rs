@@ -14,17 +14,20 @@ pub struct Upcoming {
 impl Upcoming {
     pub(crate) fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
-            SessionEvent::SignedOut => {
+            SessionEvent::SignedOut | SessionEvent::SignedIn => {
                 this.task = None;
                 this.result = None;
+                if this.opened && matches!(event, SessionEvent::SignedIn) {
+                    this.reload(cx);
+                }
                 cx.notify();
             }
             SessionEvent::WentOffline => {
                 this.task = None;
                 cx.notify();
             }
-            SessionEvent::SignedIn | SessionEvent::Reconnected if this.opened => this.reload(cx),
-            SessionEvent::SignedIn | SessionEvent::Reconnected | SessionEvent::LocalChanged => {}
+            SessionEvent::Reconnected if this.opened => this.reload(cx),
+            SessionEvent::Reconnected | SessionEvent::LocalChanged => {}
         })
         .detach();
         Self {

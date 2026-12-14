@@ -91,6 +91,9 @@ impl Timeline {
             .detach();
         let sponsorblock = Sonora::global(cx).sponsorblock.clone();
         cx.observe(&sponsorblock, |_, _, cx| cx.notify()).detach();
+        // a Session holding playback for a song this service lacks takes the seek bar with it
+        let listening = Sonora::global(cx).listening.clone();
+        cx.observe(&listening, |_, _, cx| cx.notify()).detach();
         Self {
             playback,
             settings,
@@ -226,7 +229,9 @@ impl Render for Timeline {
 
         let playback = self.playback.read(cx);
         let streaming = playback.shown_listen_mode(cx).live();
-        let seekable = playback.has_shown_track(cx) && !streaming;
+        // a Session holding playback for a song this service lacks seeks nowhere either
+        let held = Sonora::global(cx).listening.read(cx).held().is_some();
+        let seekable = playback.has_shown_track(cx) && !streaming && !held;
         let (elapsed, total) = playback.shown_time(cx);
         let time_left = self.settings.read(cx).player_bar_time_left();
         let time = SeekTime::of(elapsed, total, self.pending, streaming, time_left);
@@ -263,10 +268,8 @@ impl Render for Timeline {
         // The slim line rests thin and bare, and swells with its clocks as it opens. Its
         // thumb is part of the line rather than a dot of its own: at rest it is as thick as the
         // line and its colour, and it grows and lightens to a full thumb as the line opens. The
-        // line and thumb follow the spring past either end, while colours stay within it. While
-        // the spring moves the line is laid out off the pixel grid and the thumb grows as a
-        // scaled layer, so both swell smoothly rather than a pixel at a time.
-        let (thickness, pin, dot, moving) = match self.spread {
+        // line and thumb follow the spring past either end, while colours stay within it.
+        let (thickness, pin, dot) = match self.spread {
             Some(spread) => {
                 let thickness = ISLAND_THIN + (ISLAND_THICK - ISLAND_THIN) * spread;
                 let flush = thickness * TRACK / THUMB;
@@ -274,10 +277,9 @@ impl Render for Timeline {
                     thickness,
                     ui::mix(theme.progress_bar, theme.foreground, spread.clamp(0., 1.)),
                     flush + (1. - flush) * spread,
-                    spread != 0. && spread != 1.,
                 )
             }
-            None => (1., theme.foreground, 1., false),
+            None => (1., theme.foreground, 1.),
         };
         // In a low row the bubble's bottom meets the thumb's top, as low as it goes without
         // covering it, which keeps it clear of the row's top edge.
@@ -327,7 +329,6 @@ impl Render for Timeline {
                         .value(clock(elapsed))
                         .thickness(thickness)
                         .thumb_scale(dot)
-                        .off_grid(moving)
                         .colors(theme.progress_bar, empty, pin)
                         .ranges(
                             Sonora::global(cx).sponsorblock.read(cx).ranges(cx),

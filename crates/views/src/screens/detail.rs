@@ -8,7 +8,7 @@ use gpui::{
 use i18n::t;
 use music::features::PlaylistArrival;
 use music::{Album, AlbumDetail, Arrival, ItemId, Playlist, ReleaseType, Track};
-use router::{Destination, navigate};
+use router::navigate;
 use state::{
     AppSettings, Collection, Detail, DownloadsChanged, LibraryEvent, Origin, Outcome, Playback,
     Progress, Reorder, Shelf, Sonora, Toasts,
@@ -30,6 +30,7 @@ use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::blend::Joined;
 use crate::shared::cards;
+use crate::shared::cells;
 use crate::shared::countdown;
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
@@ -38,6 +39,7 @@ use crate::shared::hero::{
 use crate::shared::page::Page;
 use crate::shared::shelved::Shelved;
 use crate::shared::shelves::CardRail;
+use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
     PlaybackStatus, TrackField, TrackSource, TrackTable as _, Tracks, playback_status,
@@ -92,6 +94,23 @@ impl Tracks for DetailTracks {
             .get::<PlaylistArrival>()
             .map(|arrival| arrival.0)
     }
+
+    /// A provider that lists playlists in the order songs were added dates none of their rows,
+    /// so the loading page keeps no room for a Date added column it would drop on arrival.
+    fn dates_rows(&self, cx: &App) -> bool {
+        let detail = self.0.read(cx);
+        if detail.kind() != Some(Collection::Playlist) {
+            return true;
+        }
+        let Some(id) = detail.id() else {
+            return true;
+        };
+        !Sonora::global(cx)
+            .session
+            .read(cx)
+            .features_of(Shelf::of(id))
+            .has::<PlaylistArrival>()
+    }
 }
 
 pub(crate) struct DetailView {
@@ -104,8 +123,9 @@ pub(crate) struct DetailView {
     settings: Entity<AppSettings>,
     section: &'static str,
     sorted: Option<String>,
-    /// The row the listener last moved and the track on it, kept picked across rebuilds.
-    moved: Option<(usize, music::TrackId)>,
+    /// The first row of the run the listener last moved and the tracks on it, kept picked
+    /// across rebuilds.
+    moved: Option<(usize, Vec<music::TrackId>)>,
     shown: Option<ItemId>,
     context_menu: Option<Point<Pixels>>,
     cover_viewer: Entity<CoverViewer>,
@@ -196,8 +216,14 @@ impl DetailView {
 
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, move |this, _, cx| {
+            // A favorites filter has to read the rows again to drop a song just unfavorited.
             if show_liked {
-                this.table.update(cx, |table, cx| table.refresh(cx));
+                this.table.update(cx, |table, cx| {
+                    match table.delegate().source().favorites_only() {
+                        true => table.rebuild(cx),
+                        false => table.refresh(cx),
+                    }
+                });
             }
             cx.notify();
         })
@@ -274,6 +300,7 @@ impl DetailView {
             }
             TableEvent::Removed => this.table.drop_picked(cx),
             TableEvent::Moved { from, to } => this.move_track(*from, *to, cx),
+            TableEvent::MovedMany { rows, gap } => this.move_tracks(rows.clone(), *gap, cx),
             TableEvent::MoveRefused => {
                 let key = match this.detail.read(cx).reorder(cx) {
                     Reorder::Ruled => "toast-playlist-reorder-ruled",
@@ -336,20 +363,23 @@ impl DetailView {
         });
     }
 
-    /// Rebuilds the rows with nothing picked, except a row the listener just moved, which
-    /// stays picked while the pick and the track are still on it, so the next Alt+arrow moves
-    /// it on.
+    /// Rebuilds the rows with nothing picked, except the rows the listener just moved, which
+    /// stay picked while the pick and the tracks are still on them, so the next Alt+arrow or
+    /// drag moves them on.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let tracks = self.detail.read(cx).tracks();
-        let picked = self.table.read(cx).delegate().selected();
-        let moved = self.moved.take().filter(|(row, id)| {
-            picked == Some(*row) && tracks.get(*row).and_then(|track| track.id.as_ref()) == Some(id)
+        let picked = self.table.read(cx).delegate().picked();
+        let moved = self.moved.take().filter(|(at, ids)| {
+            picked.iter().copied().eq(*at..at + ids.len())
+                && ids.iter().enumerate().all(|(offset, id)| {
+                    tracks.get(at + offset).and_then(|track| track.id.as_ref()) == Some(id)
+                })
         });
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             delegate.clear_selection();
-            if let Some((row, _)) = &moved {
-                delegate.select(*row);
+            if let Some((at, ids)) = &moved {
+                delegate.select_span(*at, at + ids.len() - 1);
             }
             table.rebuild(cx);
         });
@@ -364,15 +394,40 @@ impl DetailView {
         if !started {
             return;
         }
-        let id = self
+        self.keep_moved(to, 1, cx);
+    }
+
+    /// Moves a playlist selection, and picks the moved rows at their new place once the move
+    /// has started.
+    fn move_tracks(&mut self, rows: Vec<usize>, gap: usize, cx: &mut Context<Self>) {
+        let landed = self
+            .detail
+            .update(cx, |detail, cx| detail.move_tracks(&rows, gap, cx));
+        if let Some(at) = landed {
+            self.keep_moved(at, rows.len(), cx);
+        }
+    }
+
+    /// Picks the `count` rows that landed at `at` and remembers their tracks, so a rebuild
+    /// keeps them picked.
+    fn keep_moved(&mut self, at: usize, count: usize, cx: &mut Context<Self>) {
+        if count == 0 {
+            return;
+        }
+        let last = at + count - 1;
+        let ids = self
             .detail
             .read(cx)
             .tracks()
-            .get(to)
-            .and_then(|track| track.id.clone());
-        self.moved = id.map(|id| (to, id));
+            .iter()
+            .skip(at)
+            .take(count)
+            .map(|track| track.id.clone())
+            .collect::<Option<Vec<_>>>()
+            .filter(|ids| ids.len() == count);
+        self.moved = ids.map(|ids| (at, ids));
         self.table.update(cx, |table, cx| {
-            table.delegate_mut().select(to);
+            table.delegate_mut().select_span(at, last);
             cx.notify();
         });
     }
@@ -455,6 +510,11 @@ impl DetailView {
             ));
         }
         if let Some(owner) = owner {
+            let shelf = self
+                .detail
+                .read(cx)
+                .id()
+                .map_or(Shelf::Streaming, Shelf::of);
             strip = strip.item(
                 InlineLinks::new(
                     SharedString::new_static("detail-owner"),
@@ -462,7 +522,7 @@ impl DetailView {
                     owner.name,
                     muted,
                 )
-                .on_click(|id, cx| navigate(Destination::User(id), cx))
+                .on_click(move |id, cx| navigate(cells::account(id, shelf, cx), cx))
                 .truncate(),
             );
         }
@@ -556,6 +616,7 @@ impl DetailView {
         PageHero::new("detail-hero", title)
             .pending(header.is_none() && self.detail.read(cx).is_loading())
             .pin(pin)
+            .when(cover.is_some() && Stage::shown(cx), PageHero::shadowed)
             .cover(cover)
             .cover_preview(header.and_then(|header| header.cover_preview.clone()))
             .cover_away(self.cover_viewer.read(cx).is_open())
@@ -822,6 +883,7 @@ impl Render for DetailView {
             viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
         if let Some(failure) = self.failure(cx) {
+            CoverViewer::unseen(&self.cover_viewer, cx);
             return div()
                 .id("detail-failure")
                 .role(Role::Alert)
@@ -845,6 +907,7 @@ impl Render for DetailView {
         });
 
         let rails = self.recommended(cx);
+        let stage = self.stage(window, cx);
         let release_at = self
             .detail
             .read(cx)
@@ -865,7 +928,7 @@ impl Render for DetailView {
                     .hold()
                     .pt(inset)
                     .pb(inset)
-                    .child(div().px(inset).child(self.header(window, cx)))
+                    .child(stage)
                     // The countdown keeps its place while it is away, so the table stays the
                     // page's third child and its rows are measured from the same child each frame.
                     .child(div().when_some(countdown, |this, pill| {
@@ -890,6 +953,19 @@ impl Render for DetailView {
 }
 
 impl DetailView {
+    /// The hero with its cover washed down to its colours behind it. The banner's room is kept
+    /// while the header loads, so the skeleton stands where the hero will, and a header with no
+    /// cover goes without.
+    fn stage(&self, window: &Window, cx: &Context<Self>) -> Stage {
+        let header = self.detail.read(cx).header();
+        let cover = header.map(|header| header.cover.clone());
+        let preview = header.and_then(|header| header.cover_preview.clone());
+        Stage::new(self.header(window, cx), &self.scrollbar).map(|stage| match cover {
+            Some(None) => stage,
+            cover => stage.cover(cover.flatten(), preview),
+        })
+    }
+
     /// The page an album or a playlist shows instead of its header and its table when it cannot
     /// be read: the No connection state as soon as the network is gone, whatever rows this page
     /// happens to hold, and the failure of its own load otherwise. A downloaded album or

@@ -4,11 +4,12 @@
 //! `state::Links` holds the offer and does the installing. This only draws it.
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Pixels, Render, Window, div, px};
+use gpui::{App, Context, Entity, Pixels, Render, Window, div, px};
 use i18n::t;
 use state::{Links, Sonora};
 use ui::{ActiveTheme as _, Button, Look, Modal, ModalFocus, Text, Theme, ThemeKind};
 
+use crate::shared::overlay::Overlay;
 use crate::shared::theme_miniature::{SLICES, framed, sliced};
 
 /// The modal panel's border, which counts toward its width.
@@ -56,6 +57,12 @@ impl ThemeInvite {
             &overrides,
             cx,
         );
+    }
+}
+
+impl Overlay for ThemeInvite {
+    fn open(&self, _: &Window, cx: &App) -> bool {
+        self.links.read(cx).theme_offer().is_some()
     }
 }
 

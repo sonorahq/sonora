@@ -6,4 +6,5 @@ mod playlist_privacy;
 mod playlist_reorder;
 mod release_type;
 mod smart_playlist;
+mod song_matching;
 mod upcoming;

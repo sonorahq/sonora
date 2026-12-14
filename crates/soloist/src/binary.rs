@@ -1,4 +1,4 @@
-//! Downloads and installs Soloist builds before their 90-day expiration.
+//! Downloads and installs Soloist builds, and keeps the installed one current.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,9 +29,6 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Lifetime of a Soloist build from its build date.
 const LIFE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
-
-/// Refresh builds two weeks before expiration.
-const KEEP: Duration = Duration::from_secs(76 * 24 * 60 * 60);
 
 /// How long a program that just ran may stay locked before it is copied into place instead.
 const SETTLE_PATIENCE: Duration = Duration::from_secs(15);
@@ -77,11 +74,6 @@ impl Build {
         }
     }
 
-    /// Whether the build is old enough to replace.
-    pub fn stale(&self) -> bool {
-        self.age().is_some_and(|age| age >= KEEP)
-    }
-
     fn expired(&self) -> bool {
         self.age().is_some_and(|age| age >= LIFE)
     }
@@ -116,6 +108,29 @@ pub(crate) fn path() -> PathBuf {
     store().join(program())
 }
 
+/// Windows locks the running image, so the daemon uses a separate copy of the installed build.
+pub(super) fn daemon_path() -> PathBuf {
+    if cfg!(windows) {
+        store().join("running").join(program())
+    } else {
+        path()
+    }
+}
+
+/// Copies the current installed build after the previous daemon has stopped, on Windows only.
+pub(super) fn prepare_daemon() -> Result<()> {
+    if cfg!(windows) {
+        let _held = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        let folder = store().join("running");
+        std::fs::create_dir_all(&folder).context("cannot create the soloist daemon folder")?;
+        let staging = tempfile::tempdir_in(folder).context("cannot stage the soloist daemon")?;
+        let part = staging.path().join(program());
+        std::fs::copy(path(), &part).context("cannot copy the installed soloist for launch")?;
+        settle(&part, &daemon_path())?;
+    }
+    Ok(())
+}
+
 /// Hides the Windows console and uses the Nix loader when configured.
 pub(crate) fn command(program: &Path) -> Command {
     #[cfg(target_os = "linux")]
@@ -148,23 +163,20 @@ pub fn installed() -> Option<Build> {
 }
 
 /// Downloads the build Spotify publishes now and installs it once it runs, whatever its version.
-pub async fn fetch() -> Result<Build> {
-    get(false).await
+/// Removal invalidates the request even if it happens before the future is polled.
+pub fn fetch() -> impl Future<Output = Result<Build>> {
+    let get = get(Download::Install);
+    async move {
+        get.await?
+            .context("spotify's download server sent no soloist build")
+    }
 }
 
-/// Replaces a build close to its end with the one Spotify publishes now, unless that is the
-/// version Sonora went back from because it stopped songs.
-pub async fn refresh() -> Result<Build> {
-    let waited = std::fs::metadata(refused_path())
-        .and_then(|refused| refused.modified())
-        .ok()
-        .and_then(|checked| checked.elapsed().ok())
-        .is_none_or(|elapsed| elapsed >= REFUSED_RECHECK);
-    ensure!(
-        waited,
-        "spotify still published the refused build less than a day ago"
-    );
-    get(true).await
+/// Installs the build Spotify publishes now when it is not the installed one, and answers with
+/// it. Spotify's archive tag is compared first, so an unchanged release is not downloaded again.
+/// A version Sonora went back from is left alone.
+pub fn update() -> impl Future<Output = Result<Option<Build>>> {
+    get(Download::Refresh)
 }
 
 /// Puts the build kept from before the last update back in place of the installed one, and
@@ -201,21 +213,59 @@ pub(crate) fn earlier() -> Option<Build> {
         .then_some(earlier)
 }
 
-/// Downloads and installs the current build. `choosy` leaves out a version Sonora went back from.
-async fn get(choosy: bool) -> Result<Build> {
-    let name = archive().context("spotify builds no soloist for this computer")?;
-    let url = format!("{CDN}/{name}");
-    log::info!("soloist: fetching {name} from spotify");
-    let removals = REMOVALS.load(Ordering::Relaxed);
-    let bytes = download(&url).await?;
-    let build = tokio::task::spawn_blocking(move || install(&bytes, name, removals, choosy))
-        .await
-        .context("the soloist install stopped")??;
-    log::info!("soloist: {} is installed", build.version);
-    Ok(build)
+/// Whether the listener asked for the build or Sonora refreshes the installed one by itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Download {
+    Install,
+    Refresh,
 }
 
-async fn download(url: &str) -> Result<Vec<u8>> {
+/// Downloads and installs the published build. A refresh answers `None` when the installed
+/// build is already the published one.
+fn get(mode: Download) -> impl Future<Output = Result<Option<Build>>> {
+    let removals = REMOVALS.load(Ordering::Relaxed);
+    async move {
+        ensure!(
+            REMOVALS.load(Ordering::Relaxed) == removals,
+            "soloist was removed before the download began"
+        );
+        let name = archive().context("spotify builds no soloist for this computer")?;
+        let url = format!("{CDN}/{name}");
+        let http = client()?;
+        if mode == Download::Refresh {
+            // without the tag the archive is downloaded and compared by its build
+            let published = tag(&http, &url)
+                .await
+                .inspect_err(|error| log::warn!("soloist: cannot read the archive tag: {error:#}"))
+                .ok()
+                .flatten();
+            let known = installed_tag();
+            if published.is_some() && published == known {
+                log::info!("soloist: the installed build is the one spotify publishes");
+                return Ok(None);
+            }
+            // a tag other than the last one seen names a new archive, which the wait does not hold
+            let renewed = published.is_some() && known.is_some();
+            let waited = renewed
+                || tokio::fs::metadata(refused_path())
+                    .await
+                    .and_then(|refused| refused.modified())
+                    .ok()
+                    .and_then(|checked| checked.elapsed().ok())
+                    .is_none_or(|elapsed| elapsed >= REFUSED_RECHECK);
+            ensure!(
+                waited,
+                "spotify still published the refused build less than a day ago"
+            );
+        }
+        log::info!("soloist: fetching {name} from spotify");
+        let (bytes, tag) = download(&http, &url).await?;
+        tokio::task::spawn_blocking(move || install(&bytes, tag, name, removals, mode)).await?
+    }
+}
+
+/// An HTTP client that only follows redirects within Spotify's own hosts.
+fn client() -> Result<reqwest::Client> {
     let redirects = reqwest::redirect::Policy::custom(|attempt| {
         let trusted = attempt.url().scheme() == "https"
             && attempt.url().host_str().is_some_and(|host| {
@@ -228,12 +278,37 @@ async fn download(url: &str) -> Result<Vec<u8>> {
             false => attempt.error("the soloist download was sent somewhere unexpected"),
         }
     });
-    let http = reqwest::Client::builder()
+    reqwest::Client::builder()
         .redirect(redirects)
         .connect_timeout(CONNECT_PATIENCE)
         .timeout(DOWNLOAD_PATIENCE)
         .build()
-        .context("cannot build an http client")?;
+        .context("cannot build an http client")
+}
+
+/// The tag Spotify's download server gives the archive it publishes now, without downloading it.
+async fn tag(http: &reqwest::Client, url: &str) -> Result<Option<String>> {
+    let response = http
+        .head(url)
+        .send()
+        .await
+        .context("cannot reach spotify's download server")?
+        .error_for_status()
+        .context("spotify's download server refused the request")?;
+    Ok(etag(&response))
+}
+
+fn etag(response: &reqwest::Response) -> Option<String> {
+    response
+        .headers()
+        .get(reqwest::header::ETAG)?
+        .to_str()
+        .ok()
+        .map(str::to_owned)
+}
+
+/// Downloads the archive along with its tag.
+async fn download(http: &reqwest::Client, url: &str) -> Result<(Vec<u8>, Option<String>)> {
     let mut response = http
         .get(url)
         .send()
@@ -241,6 +316,7 @@ async fn download(url: &str) -> Result<Vec<u8>> {
         .context("cannot reach spotify's download server")?
         .error_for_status()
         .context("spotify's download server refused the request")?;
+    let tag = etag(&response);
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
@@ -253,7 +329,7 @@ async fn download(url: &str) -> Result<Vec<u8>> {
         );
         bytes.extend_from_slice(&chunk);
     }
-    Ok(bytes)
+    Ok((bytes, tag))
 }
 
 /// Uninstalls Soloist and invalidates downloads in flight. Blocks on disk I/O.
@@ -264,14 +340,21 @@ pub(super) fn uninstall() -> Result<()> {
 }
 
 /// Tests the unpacked binary before installing it, unless removal came first. The installed
-/// build is kept as the earlier one. `choosy` turns down a version Sonora went back from.
-fn install(bytes: &[u8], name: &str, removals: u64, choosy: bool) -> Result<Build> {
+/// build is kept as the earlier one. A refresh leaves the installed build in place when it is
+/// the same version or the downloaded one is a version Sonora went back from.
+fn install(
+    bytes: &[u8],
+    tag: Option<String>,
+    name: &str,
+    removals: u64,
+    mode: Download,
+) -> Result<Option<Build>> {
+    let program = archive::extract(bytes, name, &program())?;
     let _held = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     ensure!(
         REMOVALS.load(Ordering::Relaxed) == removals,
         "soloist was removed while it downloaded"
     );
-    let program = archive::extract(bytes, name, &program())?;
     let folder = store();
     std::fs::create_dir_all(&folder)
         .with_context(|| format!("cannot create {}", folder.display()))?;
@@ -280,20 +363,54 @@ fn install(bytes: &[u8], name: &str, removals: u64, choosy: bool) -> Result<Buil
     std::fs::write(&part, program).with_context(|| format!("cannot write {}", part.display()))?;
     runnable(&part)?;
     let build = probe(&part)?;
-    if refused().as_deref() == Some(&build.version) {
-        if choosy {
-            // the next refresh waits a day from now before it downloads again
-            std::fs::write(refused_path(), &build.version).ok();
-            bail!(
-                "spotify still publishes soloist {}, which stopped songs here",
-                build.version
-            );
-        }
-        std::fs::remove_file(refused_path()).ok();
+    if mode == Download::Refresh && probe(&path()).is_ok_and(|installed| installed == build) {
+        remember_tag(tag.as_deref());
+        log::info!("soloist: {} is already installed", build.version);
+        return Ok(None);
+    }
+    let retrying_refused = refused().as_deref() == Some(&build.version);
+    if retrying_refused && mode == Download::Refresh {
+        // the next refresh waits a day from now, and skips this archive for good
+        std::fs::write(refused_path(), &build.version).ok();
+        remember_tag(tag.as_deref());
+        bail!(
+            "spotify still publishes soloist {}, which stopped songs here",
+            build.version
+        );
     }
     keep(&build);
     settle(&part, &path())?;
-    Ok(build)
+    remember_tag(tag.as_deref());
+    if retrying_refused {
+        std::fs::remove_file(refused_path()).ok();
+    }
+    log::info!("soloist: {} is installed", build.version);
+    Ok(Some(build))
+}
+
+/// Where the tag of the archive the installed build came from is kept.
+fn tag_path() -> PathBuf {
+    store().join("etag")
+}
+
+fn installed_tag() -> Option<String> {
+    std::fs::read_to_string(tag_path()).ok()
+}
+
+/// Records the archive tag of the installed build, or forgets it when the server sent none.
+fn remember_tag(tag: Option<&str>) {
+    match tag {
+        Some(tag) => {
+            if let Err(error) = std::fs::write(tag_path(), tag) {
+                log::warn!("soloist: cannot remember the archive tag: {error}");
+                // a tag left from another build would pass that build off as installed
+                std::fs::remove_file(tag_path()).ok();
+            }
+        }
+        None => {
+            std::fs::remove_file(tag_path()).ok();
+        }
+    }
 }
 
 /// Copies the installed build aside as the earlier one before `build` replaces it, when it
@@ -378,7 +495,7 @@ fn runnable(_path: &Path) -> Result<()> {
 }
 
 /// Runs the program for its version and fails when it does not run or its build is too old.
-fn probe(path: &Path) -> Result<Build> {
+pub(super) fn probe(path: &Path) -> Result<Build> {
     let output = command(path)
         .arg("--version")
         .output()

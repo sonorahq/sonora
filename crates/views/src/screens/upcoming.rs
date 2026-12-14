@@ -138,7 +138,7 @@ impl Render for UpcomingView {
             _ => None,
         };
         let inset = cx.theme().metrics.inset;
-        let layout = CardGrid::layout(Page::content_width(window, inset * 2., cx), window);
+        let layout = CardGrid::layout(Page::content_width(window, inset * 2., cx), window, cx);
         Page::new("upcoming-page", &self.scrollbar)
             .side(inset)
             .py(inset)

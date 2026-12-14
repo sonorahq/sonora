@@ -18,7 +18,6 @@ menu-downloading = Mengunduh. Klik untuk berhenti
 menu-start-radio = Mulai radio
 menu-go-to-album = Buka album
 menu-go-to-artist = Buka artis
-menu-go-to-playlist = Buka daftar putar
 menu-view-details = Lihat detail
 menu-copy-link = Salin tautan
 menu-select-all = Pilih semua
@@ -162,3 +161,30 @@ stations-import = Impor stasiun
 stations-export = Ekspor stasiun
 menu-import-stations = Impor stasiun…
 menu-export-stations = Ekspor stasiun…
+
+menu-new-folder = Folder baru
+menu-search-folders = Cari folder
+menu-go-to-folder = Buka folder
+menu-move-to-folder = Pindahkan ke folder
+menu-folder-top = Tanpa folder
+smart-rules-custom-field = Bidang khusus
+smart-rules-custom-field-pick = Bidang khusus…
+smart-rules-custom-field-placeholder = Nama tag
+folder-name-placeholder = Nama folder
+folder-create-title = Buat folder
+folder-rename-title = Ubah nama folder
+folder-delete-title = Hapus folder
+folder-delete-confirm = Hapus “{ $name }”? Daftar putar di dalamnya tetap berada di koleksi Anda.
+cover-copy-address = Salin alamat gambar
+
+menu-repost = Repost
+
+menu-unrepost = Hapus repost
+
+menu-play-album = Putar album
+
+menu-play-playlist = Putar daftar putar
+
+confirm-delete-comment-title = Hapus komentar ini?
+
+confirm-delete-comment = Komentar ini akan dihapus dari lagu untuk semua orang, dan tindakan ini tidak dapat dibatalkan.

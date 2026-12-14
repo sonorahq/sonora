@@ -189,6 +189,7 @@ pub struct Modal {
     detail: Option<SharedString>,
     body: Vec<AnyElement>,
     actions: Vec<AnyElement>,
+    aside: Option<AnyElement>,
     focus: Option<FocusHandle>,
     dismiss: Option<Dismiss>,
     submit: Option<Dismiss>,
@@ -205,6 +206,7 @@ impl Modal {
             detail: None,
             body: Vec::new(),
             actions: Vec::new(),
+            aside: None,
             focus: None,
             dismiss: None,
             submit: None,
@@ -226,6 +228,13 @@ impl Modal {
     /// outlines a ghost button.
     pub fn action(mut self, action: Button) -> Self {
         self.actions.push(action.answer().into_any_element());
+        self
+    }
+
+    /// Puts `aside` at the start of the row along the bottom, apart from the answers at its end,
+    /// for a choice that goes with them such as a checkbox.
+    pub fn aside(mut self, aside: impl IntoElement) -> Self {
+        self.aside = Some(aside.into_any_element());
         self
     }
 
@@ -287,6 +296,7 @@ impl RenderOnce for Modal {
             detail,
             body,
             actions,
+            aside,
             focus,
             dismiss,
             submit,
@@ -480,11 +490,15 @@ impl RenderOnce for Modal {
                             div()
                                 .flex()
                                 .flex_none()
+                                .items_center()
                                 .justify_end()
                                 .gap_2()
                                 .px(room)
                                 .pb(room)
                                 .pt(room - tail)
+                                .when_some(aside, |row, aside| {
+                                    row.child(div().flex_1().min_w_0().child(aside))
+                                })
                                 .children(actions),
                         )
                     });

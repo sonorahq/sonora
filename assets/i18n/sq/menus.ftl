@@ -20,7 +20,6 @@ menu-downloading = Duke shkarkuar. Kliko për ta ndalur
 menu-start-radio = Nis radion
 menu-go-to-album = Shko te albumi
 menu-go-to-artist = Shko te artisti
-menu-go-to-playlist = Shko te lista e luajtjes
 menu-view-details = Shiko detajet
 menu-copy-link = Kopjo lidhjen
 menu-select-all = Përzgjidh të gjitha
