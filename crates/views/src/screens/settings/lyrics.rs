@@ -31,7 +31,7 @@ pub(super) struct DraggedSource {
 
 impl SettingsView {
     pub(super) fn lyrics_groups(&self, cx: &App) -> Vec<Group> {
-        let mut groups = vec![Group::untitled().rows([Slot::Lyrics])];
+        let mut groups = vec![Group::untitled().rows([Slot::Lyrics, Slot::Genius])];
         if !self.settings.read(cx).lyrics_enabled() {
             return groups;
         }

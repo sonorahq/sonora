@@ -17,8 +17,8 @@ use gpui::{
 use i18n::t;
 use music::{LyricsAttribution, LyricsHit, LyricsLine, TrackId};
 use state::{
-    AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, RomanizationScripts,
-    Sonora,
+    AppSettings, Genius, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue,
+    RomanizationScripts, Sonora,
 };
 use ui::{
     ActiveTheme as _, Button, Label, Motion, Scrollbar, Scroller, Springs, Text, ease_out_cubic,
@@ -29,6 +29,7 @@ use crate::chrome::{Chrome, PlayerBar};
 use crate::shared::{effects, quiet};
 
 use super::body::{BodyPlan, BreakItem, CreditItem, Item, ScrollerLook, SheetBody, VerseItem};
+use super::explanation::Explained as _;
 use super::placed::Placed;
 use super::rows::{RowLook, VerseRow, VerseRows};
 use super::verse::{
@@ -204,6 +205,7 @@ struct SheetLayout {
 pub(crate) struct LyricsSheet {
     playback: Entity<Playback>,
     lyrics: Entity<Lyrics>,
+    genius: Entity<Genius>,
     settings: Entity<AppSettings>,
     verse_bar: Entity<Scrollbar>,
     followed: Option<usize>,
@@ -368,6 +370,9 @@ impl LyricsSheet {
         let lyrics = Sonora::global(cx).lyrics.clone();
         cx.observe(&lyrics, |this, _, cx| this.panel.redraw(cx))
             .detach();
+        let genius = Sonora::global(cx).genius.clone();
+        cx.observe(&genius, |this, _, cx| this.panel.redraw(cx))
+            .detach();
         let settings = Sonora::global(cx).settings.clone();
         cx.observe(&settings, |this, _, cx| this.panel.redraw(cx))
             .detach();
@@ -383,6 +388,7 @@ impl LyricsSheet {
         Self {
             playback,
             lyrics,
+            genius,
             settings,
             verse_bar,
             followed: None,
@@ -971,6 +977,7 @@ impl LyricsSheet {
                     self.panel.remeasure.wanted.set(true);
                 }
 
+                let explanations = self.genius.read(cx).explanations(take);
                 for (index, line) in lines.iter().enumerate() {
                     let gap = instrumental_gap_before(lines, index);
                     let instrumental_start = line.start.saturating_sub(gap);
@@ -1143,6 +1150,7 @@ impl LyricsSheet {
                         index,
                         row,
                         take,
+                        annotated: explanations.is_some_and(|notes| notes.contains_key(&index)),
                         active,
                         growing,
                         shrinking,
@@ -1220,7 +1228,8 @@ impl LyricsSheet {
                 match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
                     Some(music::Lyrics::Plain { text, romanized }) => {
                         let romanized = selected_romanization(romanized, romanization_scripts);
-                        let plain = plain_lyrics(text, romanized, wrap_width, &sung, window);
+                        let notes = self.genius.read(cx).explanations(take);
+                        let plain = plain_lyrics(text, romanized, wrap_width, &sung, notes, window);
                         Placed::alone(plain.px(verse_pad).into_any_element(), window)
                     }
                     _ => Placed::alone(wordless("lyrics-missing", "icons/mic-off.svg"), window),
@@ -1722,9 +1731,12 @@ impl LyricsSheet {
 
         Self::spot(Warm::Verse(index), row, line.start, cx)
             .aria_label(SharedString::from(line.text.clone()))
-            .when(!lanes_spoken.is_empty(), |this| {
-                this.aria_description(SharedString::from(lanes_spoken))
-            })
+            .explained(
+                self.genius.read(cx).explanations(look.take),
+                index,
+                lanes_spoken,
+                window,
+            )
             .when(active, |this| this.aria_selected(true))
             .aria_position_in_set(index + 1)
             .aria_size_of_set(lines.len())
@@ -1971,6 +1983,8 @@ impl Render for LyricsSheet {
             })
             .child(
                 div()
+                    // A tooltip must not follow the same row number into another sheet.
+                    .id(("lyrics-take", self.verse_take))
                     .relative()
                     .flex()
                     .flex_col()

@@ -14,8 +14,8 @@ use input::{CHECKLIST_CONTEXT, SEARCH_CONTEXT};
 use music::SignInPrompt;
 use router::{Destination, SettingsPage, SettingsTab, navigate};
 use state::{
-    AppSettings, Contributors, Drm, Equalizer, Io, Outputs, Playback, Scan, Scrobbling, Session,
-    SessionState, Sleep, Soloist, Sonora, Updates,
+    AppSettings, Contributors, Drm, Equalizer, Genius, Io, Outputs, Playback, Scan, Scrobbling,
+    Session, SessionState, Sleep, Soloist, Sonora, Updates,
 };
 use ui::FocusAfterFrame as _;
 use ui::{
@@ -35,6 +35,7 @@ mod appearance;
 mod connect;
 mod discord;
 mod general;
+mod genius;
 mod header;
 mod keybinds;
 mod layout;
@@ -127,6 +128,7 @@ enum Slot {
     LyricsPriority,
     WordSyncedFirst,
     LyricsForLocal,
+    Genius,
     Normalisation,
     Gapless,
     SponsorBlock,
@@ -316,6 +318,8 @@ pub struct SettingsView {
     secret: Entity<Input>,
     manual_secret: Option<(&'static str, &'static str)>,
     scrobbling: Entity<Scrobbling>,
+    genius: Entity<Genius>,
+    genius_prompt: Option<genius::Prompt>,
     scrobble_first: Entity<Input>,
     scrobble_second: Entity<Input>,
     /// The field for the custom name Sonora goes by in Spotify's device list.
@@ -388,6 +392,7 @@ impl SettingsView {
     ) -> Self {
         let settings = Sonora::global(cx).settings.clone();
         let scrobbling = Sonora::global(cx).scrobbling.clone();
+        let genius = Sonora::global(cx).genius.clone();
         let drm = Sonora::global(cx).drm.clone();
         let equalizer = Sonora::global(cx).equalizer.clone();
         let outputs = Sonora::global(cx).outputs.clone();
@@ -416,6 +421,8 @@ impl SettingsView {
         })
         .detach();
         cx.observe(&scrobbling, |this, _, cx| this.remeasure(cx))
+            .detach();
+        cx.observe(&genius, |this, _, cx| this.remeasure(cx))
             .detach();
         cx.observe(&settings, |this, _, cx| {
             this.show_filter_shortcut(cx);
@@ -571,6 +578,8 @@ impl SettingsView {
             library_draft: Vec::new(),
             library_account: None,
             scrobbling,
+            genius,
+            genius_prompt: None,
             scrobble_first: cx.new(|cx| Input::new("common-api-key", cx)),
             scrobble_second: cx.new(|cx| Input::new("settings-scrobble-secret", cx)),
             connect_name,
@@ -1275,6 +1284,7 @@ impl SettingsView {
                 t!("settings-lyrics-word-synced-first-detail"),
             ),
             Slot::Lyrics => (t!("settings-lyrics"), t!("settings-lyrics-detail")),
+            Slot::Genius => (t!("settings-genius"), t!("settings-genius-detail")),
             Slot::Karaoke => (
                 t!("settings-karaoke-lyrics"),
                 t!("settings-karaoke-lyrics-detail"),
@@ -1454,6 +1464,7 @@ impl SettingsView {
             Slot::LyricsPriority => self.lyrics_priority(cx),
             Slot::WordSyncedFirst => self.word_synced_first_row(cx),
             Slot::Lyrics => self.lyrics_row(cx),
+            Slot::Genius => self.genius_row(cx),
             Slot::Karaoke => self.karaoke_lyrics_row(cx),
             Slot::Romanized => self.romanized_lyrics_row(cx),
             Slot::LyricsForLocal => self.lyrics_for_local_files_row(cx),
@@ -1999,6 +2010,7 @@ impl Render for SettingsView {
         let dialog = taken
             || sign_in_for.is_some()
             || self.scrobble_prompt.is_some()
+            || self.genius_prompt.is_some()
             || theme_delete.is_some()
             || self.library_picker;
         match (dialog, self.grabbed) {
@@ -2066,6 +2078,9 @@ impl Render for SettingsView {
             })
             .when_some(self.scrobble_prompt, |this, service| {
                 this.child(self.scrobble_modal(service, cx).into_any_element())
+            })
+            .when_some(self.genius_prompt.as_ref(), |this, prompt| {
+                this.child(self.genius_modal(prompt, cx).into_any_element())
             })
             .when_some(sign_in_for, |this, (slug, provider)| {
                 this.child(self.sign_in_prompt(slug, provider, cx).into_any_element())

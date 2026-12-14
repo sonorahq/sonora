@@ -174,9 +174,18 @@ fn main() -> ExitCode {
             Arc::new(lyric_sources::unison::Unison::new(lyrics_http.clone())),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
-            Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),
+            Arc::new(lyric_sources::netease::NetEase::new(lyrics_http.clone())),
         ];
-        state::init(cx, io, database, providers, local_provider, lyrics);
+        let annotations = Arc::new(lyric_sources::genius::Genius::new(lyrics_http));
+        state::init(
+            cx,
+            io,
+            database,
+            providers,
+            local_provider,
+            lyrics,
+            annotations,
+        );
         #[cfg(target_os = "windows")]
         state::install_rounded_window_hook(set_corner_preference, cx);
         #[cfg(target_os = "macos")]

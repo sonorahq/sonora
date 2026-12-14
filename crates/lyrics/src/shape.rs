@@ -187,6 +187,11 @@ fn spread(text: &str, start: Duration, end: Duration) -> Vec<Sung> {
     sung
 }
 
+/// The same word boundaries and spelling used when aligning karaoke timing to a sheet.
+pub(super) fn words(text: &str) -> impl Iterator<Item = String> {
+    tokens(text).into_iter().map(|slot| slot.key)
+}
+
 fn tokens(text: &str) -> Vec<Slot> {
     let mut slots = Vec::new();
     let mut open: Option<Slot> = None;

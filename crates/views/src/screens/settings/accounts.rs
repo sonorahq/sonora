@@ -1205,6 +1205,10 @@ impl SettingsView {
             self.close_scrobble(cx);
             return true;
         }
+        if self.genius_prompt.is_some() {
+            self.close_genius(cx);
+            return true;
+        }
         let prompted = matches!(
             self.session.read(cx).state(),
             SessionState::Authorizing(Some(_))

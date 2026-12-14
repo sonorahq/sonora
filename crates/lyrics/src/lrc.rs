@@ -717,6 +717,11 @@ fn place_words(text: &str, words: &[LyricsWord]) -> Option<Vec<Range<usize>>> {
     Some(placed)
 }
 
+/// The words that remain when the sheet puts parenthetical vocals in their own lanes.
+pub(super) fn lead_words(text: &str) -> String {
+    without_spans(text, &parenthetical_spans(text))
+}
+
 fn without_spans(text: &str, spans: &[Parenthetical]) -> String {
     let mut primary = String::new();
     let mut cursor = 0;
