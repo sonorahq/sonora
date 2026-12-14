@@ -1,10 +1,15 @@
 use std::collections::HashMap;
+use std::panic::Location;
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::Decorations;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, SharedString, Window, canvas, div, px};
+use gpui::{
+    AlignItems, AnyElement, App, Bounds, Display, Element, ElementId, GlobalElementId,
+    InspectorElementId, JustifyContent, LayoutId, SharedString, Style, Window, div, point, px,
+    relative,
+};
 use gpui::{
     AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Rems, Render,
@@ -34,7 +39,6 @@ const SEGMENT_RULE: Pixels = px(1.);
 const HISTORY_GAP: Rems = Rems(0.25);
 /// Preferred width of the centered search field, in field heights.
 const CENTER_SEARCH_SPAN: f32 = 12.;
-const CENTER_TOLERANCE: Pixels = px(0.5);
 /// The branch a debug build was compiled from, as `build.rs` found it, or `None` when it found none.
 /// An empty `SONORA_BRANCH` set for the build reaches rustc as it is, so it counts as none.
 const BRANCH: Option<&str> = match option_env!("SONORA_BRANCH") {
@@ -97,7 +101,6 @@ pub(crate) struct TitleBar {
     navigation: Entity<Navigation>,
     settings: Entity<AppSettings>,
     search: Entity<SearchView>,
-    center_shift: Pixels,
     options: TitleBarOptions,
     grabbed: bool,
     /// Set by a refresh and dropped once the page has its data or the user moves on, so the
@@ -145,7 +148,6 @@ impl TitleBar {
             navigation,
             settings,
             search,
-            center_shift: Pixels::ZERO,
             options: TitleBarOptions::default(),
             grabbed: false,
             busy: None,
@@ -247,43 +249,6 @@ impl TitleBar {
             .aria_label(i18n::lookup(slot.key(), None))
             .children(panels::lay_out(slot, drawn, cx))
             .into_any_element()
-    }
-
-    /// Centers controls in the window while keeping them within the space left by side controls.
-    fn middle(&self, center: AnyElement, cx: &Context<Self>) -> impl IntoElement {
-        let title = cx.weak_entity();
-        div()
-            .relative()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .relative()
-                    .min_w_0()
-                    .max_w_full()
-                    .left(self.center_shift)
-                    .child(center),
-            )
-            .child(canvas(|_, _, _| {}, |_, _, _, _| {}).absolute().inset_0())
-            .on_children_prepainted(move |bounds, window, cx| {
-                let [center, available] = bounds.as_slice() else {
-                    return;
-                };
-                let free = (available.size.width - center.size.width).max(Pixels::ZERO) / 2.;
-                let shift =
-                    (window.viewport_size().width / 2. - available.center().x).clamp(-free, free);
-                title
-                    .update(cx, |title, cx| {
-                        if (shift - title.center_shift).abs() > CENTER_TOLERANCE {
-                            title.center_shift = shift;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-            })
     }
 
     /// Opens the bar's menu at `position`. The bars have nothing to offer while they are being
@@ -678,7 +643,7 @@ impl Render for TitleBar {
                     })
                     .when_else(
                         navigation,
-                        |this| this.child(self.middle(center, cx)),
+                        |this| this.child(Centred { child: center }),
                         |this| this.child(div().flex_1()),
                     )
                     .when(navigation, |this| {
@@ -867,4 +832,76 @@ fn offline_item(session: &Entity<Session>, active: bool) -> MenuItem {
                 }
             }
         })
+}
+
+/// The title bar's center slot. It fills the room between the side controls and draws its items
+/// at the middle of the window, or as near to it as that room allows. The shift is taken from the
+/// frame's own layout, so the items never lag a frame behind when the side controls change.
+struct Centred {
+    child: AnyElement,
+}
+
+impl Element for Centred {
+    type RequestLayoutState = LayoutId;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let child = self.child.request_layout(window, cx);
+        let mut style = Style {
+            display: Display::Flex,
+            flex_grow: 1.,
+            flex_shrink: 1.,
+            flex_basis: relative(0.).into(),
+            align_items: Some(AlignItems::Center),
+            justify_content: Some(JustifyContent::Center),
+            ..Style::default()
+        };
+        style.min_size.width = px(0.).into();
+        (window.request_layout(style, [child], cx), child)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let laid = window.layout_bounds(*child);
+        let middle = window.pixel_snap((window.viewport_size().width - laid.size.width) / 2.);
+        let last = (bounds.right() - laid.size.width).max(bounds.left());
+        let shift = middle.clamp(bounds.left(), last) - laid.left();
+        window.with_element_offset(point(shift, Pixels::ZERO), |window| {
+            self.child.prepaint(window, cx)
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
 }
