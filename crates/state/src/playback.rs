@@ -2416,7 +2416,7 @@ impl Playback {
         let start = self.burst();
         // Next on the last song of a repeating queue wraps like the end of the song does
         if self.repeat_in_effect() == Repeat::All && self.queue.read(cx).ahead() == 0 {
-            if let Some(track) = self.queue.update(cx, |queue, cx| queue.rewind(cx)) {
+            if let Some(track) = self.rewind_queue(cx) {
                 self.follow_after(track, start, cx);
             }
             return;
@@ -2962,7 +2962,7 @@ impl Playback {
             },
             Repeat::All if self.queue.read(cx).ahead() == 0 => {
                 self.fetch = None;
-                if let Some(track) = self.queue.update(cx, |queue, cx| queue.rewind(cx)) {
+                if let Some(track) = self.rewind_queue(cx) {
                     self.follow_after(track, Start::Segue, cx);
                 }
             }
@@ -3070,6 +3070,13 @@ impl Playback {
                 return Some(track);
             }
         }
+    }
+
+    /// A new loop drops the previous picks, so even an exhausted playlist radio can start again.
+    fn rewind_queue(&mut self, cx: &mut Context<Self>) -> Option<Track> {
+        self.mix = None;
+        self.mixing = None;
+        self.queue.update(cx, |queue, cx| queue.rewind(cx))
     }
 
     fn follow_after(&mut self, track: Track, start: Start, cx: &mut Context<Self>) {
@@ -3264,7 +3271,7 @@ impl Playback {
             return;
         }
         if self.can_restart_queue(cx) {
-            if let Some(track) = self.queue.update(cx, |queue, cx| queue.rewind(cx)) {
+            if let Some(track) = self.rewind_queue(cx) {
                 self.follow_after(track, Start::Pick, cx);
             }
             return;

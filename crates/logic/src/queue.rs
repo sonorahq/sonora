@@ -1524,7 +1524,8 @@ impl<O: Clone + PartialEq> Order<O> {
                 }
                 continue;
             }
-            if (entry.kind == QueueKind::Suggested && batch != self.suggested)
+            if (entry.recommended && !self.shuffle)
+                || (entry.kind == QueueKind::Suggested && batch != self.suggested)
                 || self.current_uid() == Some(&entry.uid)
                 || self.past.iter().any(|played| played.uid == entry.uid)
             {
@@ -2295,16 +2296,34 @@ mod tests {
         assert_eq!(order.position(uid), Some(QueuePosition::Upcoming(again)));
     }
 
-    #[test]
-    fn repeat_all_drops_smart_picks_but_keeps_the_playlist() {
+    fn with_smart_pick() -> Order<()> {
         let mut order = Order::new(true);
         let songs = (0..=super::SMART_SPACING)
             .map(|index| track(&index.to_string()))
             .collect();
         order.start(songs, 0, Some(()));
-        let original = held(&order);
         order.recommend(vec![track("pick")], ());
-        assert!(held(&order).iter().any(|name| name == "pick"));
+        order
+    }
+
+    #[test]
+    fn undo_cannot_restore_a_smart_pick_after_shuffle_is_off() {
+        let mut order = with_smart_pick();
+        let at = order
+            .upcoming()
+            .position(|song| song.name == "pick")
+            .unwrap();
+        let removed = order.remove(QueuePosition::Upcoming(at)).unwrap();
+        order.set_shuffle(false);
+        order.put_back(vec![removed]);
+        assert!(!held(&order).iter().any(|name| name == "pick"));
+    }
+
+    #[test]
+    fn repeat_all_drops_smart_picks_but_keeps_the_playlist() {
+        let mut order = with_smart_pick();
+        let mut original = held(&order);
+        original.retain(|name| name != "pick");
         while order.advance().is_some() {}
         order.rewind();
         assert_eq!(held(&order), original);
