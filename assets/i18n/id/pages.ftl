@@ -288,3 +288,58 @@ releases-unsupported = Layanan ini belum mendukung Rilisan Baru.
 releases-guest = Rilisan Baru tidak tersedia dalam mode tamu. Tanpa akun yang masuk, Sonora tidak dapat melihat artis mana yang Anda ikuti.
 releases-offline = Hubungkan kembali untuk menyelesaikan pemuatan rilisan baru.
 releases-incomplete = Rilisan beberapa artis tidak dapat dimuat.
+
+members-listens-on = { $name }, mendengarkan di { $service }
+
+challenge-window-title = Tunjukkan ke { $provider } bahwa Anda bukan robot
+
+artist-playlists = Daftar putar
+
+song-on-album = Di { $album }
+
+song-similar = Lainnya yang serupa
+
+song-waveform = Bentuk gelombang
+
+song-yours = Milik Anda
+
+song-yours-plays = { $count ->
+    [one] Diputar sekali
+   *[other] Diputar { $count } kali
+}
+
+song-yours-liked = Disukai pada { $date }
+
+song-yours-playlists = { $count ->
+    [one] Di daftar putar Anda
+   *[other] Di daftar putar Anda
+}
+
+song-show-in-folder = Tampilkan di folder
+
+song-streams-count = { $count ->
+    [one] { $shown } pemutaran
+   *[other] { $shown } pemutaran
+}
+
+song-description = Deskripsi
+
+song-fans = Penggemar
+
+song-fans-boards = Papan penggemar
+
+song-fans-top = Teratas
+
+song-fans-first = Pertama
+
+song-fans-top-caption = Paling sering memutarnya
+
+song-fans-first-caption = Paling sering memutarnya dalam { $days ->
+    [one] hari pertama
+   *[other] { $days } hari pertama
+}
+
+song-fan-plays = { $count ->
+    [one] { $shown } pemutaran
+   *[other] { $shown } pemutaran
+}

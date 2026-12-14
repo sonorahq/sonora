@@ -102,3 +102,130 @@ lyrics-instrumental-break = Istirahat instrumental
 player-previous-station = Stasiun sebelumnya
 player-next-station = Stasiun berikutnya
 play-stop = Hentikan
+
+player-session-looking = Mencari { $name } di layanan Anda
+
+player-session-held = Menunggu hingga Sesi berpindah dari { $name }
+
+devices-session-code-detail-any = Siapa pun dapat bergabung dengan kode ini, di layanan mana pun mereka mendengarkan
+
+comments-title = Komentar
+
+comments-nothing = Putar sesuatu untuk membaca pendapat pendengar tentangnya
+
+comments-unsupported = Layanan lagu ini tidak menyediakan komentar
+
+comments-failed = Tidak dapat memuat komentar
+
+comments-empty = Belum ada yang mengomentari lagu ini
+
+comments-closed = Komentar dinonaktifkan untuk lagu ini
+
+comments-loading = Memuat lebih banyak komentar…
+
+comments-row = { $name }: { $text }
+
+comments-row-at = { $name } pada { $time }: { $text }
+
+comments-play-from = Putar dari { $time }
+
+comments-reply = Balas
+
+comments-delete = Hapus
+
+comments-artist = Artis
+
+comments-liked-by = Disukai oleh { $name }
+
+comments-replies = { $count ->
+    [one] { $count } balasan
+   *[other] { $count } balasan
+}
+
+comments-replies-hide = Sembunyikan balasan
+
+comments-replies-more = Balasan lainnya
+
+comments-read-more = Baca selengkapnya
+
+comments-loading-replies = Memuat balasan…
+
+comments-like = Suka
+
+comments-unlike = Batal suka
+
+comments-likes = { $count ->
+    [one] { $count } suka
+   *[other] { $count } suka
+}
+
+comments-count = { $count ->
+    [one] { $count } komentar
+   *[other] { $count } komentar
+}
+
+comments-reposts = { $count ->
+    [one] { $count } repost
+   *[other] { $count } repost
+}
+
+comments-repost = Repost
+
+comments-unrepost = Hapus repost
+
+comments-count-thousands = { $value } rb
+
+comments-count-millions = { $value } jt
+
+comments-write-hint = Tulis komentar
+
+comments-reply-hint = Tulis balasan
+
+comments-replying = Membalas { $name }
+
+comments-reply-cancel = Batalkan balasan
+
+comments-send = Kirim
+
+comments-post-failed = Tidak dapat mengirim komentar
+
+comments-age-minutes = { $count ->
+    [one] Semenit yang lalu
+   *[other] { $count } menit yang lalu
+}
+
+comments-age-hours = { $count ->
+    [one] Sejam yang lalu
+   *[other] { $count } jam yang lalu
+}
+
+comments-age-days = { $count ->
+    [one] Sehari yang lalu
+   *[other] { $count } hari yang lalu
+}
+
+comments-age-weeks = { $count ->
+    [one] Seminggu yang lalu
+   *[other] { $count } minggu yang lalu
+}
+
+comments-age-months = { $count ->
+    [one] Sebulan yang lalu
+   *[other] { $count } bulan yang lalu
+}
+
+comments-age-years = { $count ->
+    [one] Setahun yang lalu
+   *[other] { $count } tahun yang lalu
+}
+
+lyrics-submitter = Dikirim oleh { $name }
+
+likers-one = Disukai oleh { $first }
+
+likers-two = Disukai oleh { $first } dan { $second }
+
+likers-more = Disukai oleh { $first }, { $second }, dan { $others ->
+    [one] satu lainnya yang Anda ikuti
+   *[other] { $others } lainnya yang Anda ikuti
+}
