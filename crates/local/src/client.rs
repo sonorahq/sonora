@@ -1150,14 +1150,6 @@ impl TagEditing for LocalClient {
 
     async fn track_cover(&self, track_id: &str) -> Result<Option<String>> {
         let track_id = self.current_id(track_id);
-        if let Some(cover) = self
-            .local_track(&track_id)
-            .and_then(|track| track.cover.as_deref())
-            .filter(|cover| wire::is_embedded(cover, &self.cache_dir))
-        {
-            return Ok(Some(cover.to_owned()));
-        }
-        // A file outside the library has no scanned track, so its own picture is read here.
         let Some(path) = wire::path_from_track_id(&track_id).map(Path::to_path_buf) else {
             return Ok(None);
         };
