@@ -141,6 +141,7 @@ impl Links {
     /// Asks the signed-in provider's server for a public link to `id` and copies it. A newer
     /// request replaces one still running, and a failure shows as a toast.
     pub fn share(&mut self, kind: MediaKind, id: String, cx: &mut Context<Self>) {
+        self.copying = None;
         let shares = self
             .session
             .read(cx)
@@ -167,6 +168,12 @@ impl Links {
             },
             cx,
         ));
+    }
+
+    /// Drops the universal link a click is waiting for, so a copy made since wins and the late
+    /// answer only fills the cache.
+    pub fn supersede_copy(&mut self) {
+        self.copying = None;
     }
 
     /// Starts looking up the sono.rs link of `lookup` unless it is known or on its way, by its
