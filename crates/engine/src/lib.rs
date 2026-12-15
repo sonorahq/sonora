@@ -1321,8 +1321,8 @@ struct Join<F: Fetch> {
     loaded: F::Loaded,
     next: Option<(TrackId, Option<Duration>)>,
     at: u64,
-    /// How far into the next track the join lands: nothing at a gapless join, the whole overlap
-    /// after a crossfade.
+    /// How far into the next track the join lands: nothing at a gapless join, what the overlap
+    /// consumed of it after a crossfade.
     started: Duration,
 }
 
@@ -1693,9 +1693,11 @@ fn audio_loop<F: Fetch>(
                 Some(next) => {
                     let converter =
                         mix::Converter::new(next.channels, next.rate, held.channels, held.rate);
-                    if converter.is_none() && next.channels != held.channels {
-                        // A layout the mix cannot line up plays as a plain join instead, and is
-                        // not opened again for the rest of this track.
+                    let short = next.length.is_some_and(|length| length < crossfade);
+                    if (converter.is_none() && next.channels != held.channels) || short {
+                        // A layout the mix cannot line up, or a track too short to fade over,
+                        // plays as a plain join instead, and is not opened again for the rest
+                        // of this track.
                         refused = Some(next.id.clone());
                         queued = Some((next.id, next.loaded));
                         continue;
@@ -1757,8 +1759,21 @@ fn audio_loop<F: Fetch>(
             }
 
             // Both decoders ran out before the overlap did: the rest of it would be silence,
-            // so the join completes now rather than on empty chunks that never end it.
-            if done < frames && !(out.is_empty() && ended) {
+            // so the join completes now rather than on empty chunks that never end it. What
+            // the resampler still holds is let out, as it is when a track ends with nothing
+            // after it.
+            if out.is_empty() && ended {
+                written += paced.flush() as u64;
+                joining = Some(Join {
+                    ended: from.id,
+                    loaded: from.loaded,
+                    next: None,
+                    at: written,
+                    started: Duration::from_secs_f64(done as f64 / f64::from(from.rate.max(1))),
+                });
+                continue;
+            }
+            if done < frames {
                 crossing = Some(Crossing {
                     from,
                     to,
@@ -1779,13 +1794,18 @@ fn audio_loop<F: Fetch>(
                     written += queued as u64;
                 }
             }
-            let started = Duration::from_secs_f64(frames as f64 / f64::from(from.rate.max(1)));
+            // What the incoming decoder actually consumed, which runs past the requested
+            // overlap by the chunk it last read whole.
+            let started = Duration::from_secs_f64(to.filled as f64 / f64::from(to.rate.max(1)));
             let next = (!ended).then(|| (to.id.clone(), to.length));
+            if next.is_none() {
+                written += paced.flush() as u64;
+            }
             if next.is_some() {
-                // The position counts from the end of the overlap, so what was just heard is
-                // not counted again from the incoming track's own channel count and rate.
+                // The position counts from where the overlap left off, so what was just heard
+                // is not counted again from the incoming track's own channel count and rate.
                 to.base = started;
-                to.offset = written;
+                to.offset = written + paced.held_back() as u64;
                 to.filled = 0;
                 paced.follow_rate(to.rate);
                 current = Some(to);
