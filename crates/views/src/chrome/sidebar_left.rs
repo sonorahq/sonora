@@ -851,7 +851,6 @@ impl Render for SidebarLeft {
             }))
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedPin>, _, cx| {
-                    // Without the pinned section there is nowhere for a pin to land.
                     if !this.pins_placed(cx) {
                         return;
                     }

@@ -1048,7 +1048,8 @@ impl FullscreenView {
         let cover = PlayerBar::tuck(cover, side, room, window);
         let details = PlayerBar::shows_track(window)
             .then(|| track_details(track, &self.playback, false, Self::menu_at, cx));
-        let sound = match PlayerBar::volume(window, cx) {
+        let side = PlayerBar::fullscreen_side(window, cx);
+        let sound = match PlayerBar::volume(side, window, cx) {
             Volume::Slider(width) => dozing(
                 volume_slider(
                     &self.volume_bar,
@@ -1093,6 +1094,7 @@ impl FullscreenView {
                     .child(self.leave(idle, false, true, window, cx))
                     .into_any_element(),
             ),
+            side,
         };
         let base = div()
             .id("fullscreen-bar")
@@ -1447,9 +1449,9 @@ impl FullscreenView {
         )
     }
 
-    /// The fullscreen leave button, among the items of the bar's end slot that stand beside
-    /// it, follows the idle spring and hands off to the player bar. `frosted` blurs its hover
-    /// fill, and `holds` keeps its room while it sleeps.
+    /// The fullscreen leave button, with the buttons beside it, follows the idle spring and hands
+    /// off to the player bar. `frosted` blurs its hover fill, and `holds` keeps its room while it
+    /// sleeps.
     fn leave(
         &self,
         idle: f32,

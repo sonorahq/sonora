@@ -11,8 +11,7 @@ use std::collections::BTreeMap;
 const ABSENT: &str = "absent";
 /// The stored id of the sidebar's former second slot, whose rows are read into the sidebar.
 const FORMER_LIBRARY: &str = "library";
-/// The stored id of the player bar's former slot after the volume, whose buttons are read into
-/// the player bar after its volume.
+/// The stored id of the player bar's former slot after the volume, read in after the volume.
 const FORMER_PLAYER_END: &str = "player-end";
 
 /// A place in a bar that holds items. The slots of one bar sit at fixed spots, so the title bar
@@ -25,7 +24,6 @@ pub enum Slot {
     TitleCenter,
     /// The title bar's run before the current page's controls.
     TitleEnd,
-    /// The sidebar's rows.
     Sidebar,
     /// The player bar's buttons and volume at its end.
     Player,
@@ -144,7 +142,6 @@ impl Slot {
         }
     }
 
-    /// Whether the slot stands in the title bar.
     pub fn in_title_bar(self) -> bool {
         matches!(
             self,
@@ -322,10 +319,8 @@ impl Panels {
     }
 
     /// Reads a stored arrangement leniently. An unknown id, an item in a slot that cannot hold it
-    /// and a second copy of an item that cannot repeat are all dropped. The player bar once kept
-    /// its buttons after the volume in a slot of their own, whose buttons now follow the volume,
-    /// and an arrangement with that slot already knew the fullscreen button, so one it left out
-    /// stays out.
+    /// and a second copy of an item that cannot repeat are all dropped. An arrangement with the
+    /// former end slot already knew the fullscreen button, so one it left out stays out.
     pub(crate) fn read(stored: &StoredPanels) -> Self {
         let mut panels = Self {
             slots: Default::default(),
@@ -333,8 +328,6 @@ impl Panels {
         let player_end = stored.get(FORMER_PLAYER_END);
         for slot in Slot::ALL {
             let ids = stored.get(slot.id()).map(Vec::as_slice).unwrap_or_default();
-            // The sidebar once had a second slot under it, whose rows now follow its own, and
-            // the player bar a slot after its volume, whose buttons now follow the volume.
             let (between, former) = match slot {
                 Slot::Sidebar => (None, stored.get(FORMER_LIBRARY)),
                 Slot::Player => (player_end.map(|_| Item::Volume.id().to_owned()), player_end),

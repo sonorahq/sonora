@@ -11,7 +11,7 @@ use router::{Destination, navigate};
 use state::{Item, Slot};
 use ui::{Menu, MenuItem, Popup};
 
-use super::{items, label, remove};
+use super::{Look, items, label, remove};
 
 /// The item a right click picked: where it stands, and where the pointer was.
 #[derive(Clone, Copy)]
@@ -40,9 +40,11 @@ pub(crate) fn watch_menu<T: 'static>(cx: &mut Context<T>) {
 pub(crate) fn pickable(slot: Slot, index: usize, item: Item, element: AnyElement) -> AnyElement {
     div()
         .flex()
-        .map(|this| match slot.stacks() {
-            true => this.flex_col().w_full(),
-            false => this.flex_none().items_center(),
+        .map(|this| match (slot.stacks(), super::look(item, slot)) {
+            (true, _) => this.flex_col().w_full(),
+            // A field gives way in a narrow bar, as it does standing in the bar on its own.
+            (false, Look::Field { .. }) => this.flex_shrink_1().min_w_0().items_center(),
+            (false, Look::Button) => this.flex_none().items_center(),
         })
         .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
             cx.stop_propagation();

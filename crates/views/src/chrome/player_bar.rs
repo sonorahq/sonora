@@ -109,26 +109,35 @@ pub(crate) enum Volume {
     Rising,
 }
 
-/// What the bar's right side holds, which its layout leaves room for.
+/// What the bar's right side holds: icon buttons `TOOL_GAP` apart, in groups `SIDE_GAP` apart.
 #[derive(Clone, Copy)]
-struct Side {
-    /// The icon buttons, the Now playing button among them.
-    tools: usize,
-    /// Whether the volume stands among them, as a mute button with a slider.
-    volume: bool,
+pub(crate) enum Side {
+    /// The bar's own slot: one run of icon buttons, the mute button among them with `volume`.
+    Slot { tools: usize, volume: bool },
+    /// The narrow fullscreen player's tools, mute button and corner. An empty group keeps its gaps.
+    Fullscreen { tools: usize, corner: usize },
 }
 
 impl Side {
-    /// How wide the side stands with its volume folded into a button: the icon buttons
-    /// `TOOL_GAP` apart, then the mute button `SIDE_GAP` on from them.
+    fn volume(self) -> bool {
+        match self {
+            Self::Slot { volume, .. } => volume,
+            Self::Fullscreen { .. } => true,
+        }
+    }
+
+    /// How wide the side stands with its volume folded into a button.
     fn width(self, window: &Window) -> Pixels {
         let rem = window.rem_size();
-        let button = px(ICON_BUTTON);
-        let tools = self.tools as f32;
-        let buttons = button * tools + rem * TOOL_GAP * (tools - 1.).max(0.);
-        match self.volume {
-            true => buttons + button + rem * SIDE_GAP,
-            false => buttons,
+        let run = |count: usize| {
+            let count = count as f32;
+            px(ICON_BUTTON) * count + rem * TOOL_GAP * (count - 1.).max(0.)
+        };
+        match self {
+            Self::Slot { tools, volume } => run(tools + usize::from(volume)),
+            Self::Fullscreen { tools, corner } => {
+                run(tools) + run(1) + run(corner) + rem * SIDE_GAP * 2.
+            }
         }
     }
 }
@@ -148,6 +157,9 @@ pub(crate) struct BarParts {
     pub(crate) sound: Option<AnyElement>,
     /// What ends the row. The bar's Now playing button stands among its tools instead.
     pub(crate) corner: Option<AnyElement>,
+    /// What `tools`, `sound` and `corner` hold together, which the classic layout leaves room
+    /// for on either side of its middle.
+    pub(crate) side: Side,
 }
 
 pub(crate) struct PlayerBar {
@@ -362,9 +374,8 @@ impl PlayerBar {
         }
     }
 
-    /// The buttons the player bar's slot holds, the volume drawn the way `volume` says among
-    /// them, or its tiles while the bars are arranged. The bar draws the Sessions and output
-    /// pickers, the volume and the fullscreen button itself, since each has state of its own.
+    /// The buttons the player bar's slot holds, the volume drawn as `volume` says, or its tiles
+    /// while the bars are arranged.
     fn items(&self, volume: Volume, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let base = div()
             .id("player-items")
@@ -396,9 +407,9 @@ impl PlayerBar {
             .into_any_element()
     }
 
-    /// The button that opens the fullscreen player, muted before the volume as every button
-    /// there is. It takes over from the player's leave button the moment the player starts
-    /// closing and paints above its fade, and it paints nothing while the player opens over it.
+    /// The button that opens the fullscreen player, muted before the volume. It takes over from
+    /// the player's leave button the moment the player starts closing and paints above its fade,
+    /// and it paints nothing while the player opens over it.
     fn fullscreen_button(&self, cx: &gpui::App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let button = Button::new("toggle-fullscreen")
@@ -530,15 +541,13 @@ impl PlayerBar {
     fn classic(row: Pixels, window: &Window, side: Side, cx: &gpui::App) -> (Pixels, Volume) {
         let title = cx.theme().metrics.cover * TITLE_ROOM;
         let row = row - window.rem_size() * COLUMN_GAP * 2.;
-        // The right side without its slider: the buttons, the mute button and the gaps.
         let rising = side.width(window);
         let keep = (row / 3.).max(px(SEEK_KEEP)).min(px(SEEK_MAX));
         let fallback = (row - title * 2.)
             .max(px(SEEK_FLOOR))
             .min(keep)
             .min(row - rising * 2.);
-        // Without a volume there is no slider to give way, only the buttons.
-        if !side.volume {
+        if !side.volume() {
             let middle = match (row - keep) / 2. >= rising {
                 true => keep,
                 false => fallback,
@@ -776,18 +785,31 @@ impl PlayerBar {
     /// as a tile too.
     fn side(window: &Window, cx: &App) -> Side {
         if panels::tiled(cx) {
-            return Side {
+            return Side::Slot {
                 tools: panels::shown(Slot::Player, cx).max(2),
                 volume: false,
             };
         }
         let items = panels::items(Slot::Player, cx);
-        Side {
+        Side::Slot {
             tools: items
                 .iter()
                 .filter(|item| **item != Item::Volume && panels::present(**item, window, cx))
                 .count(),
             volume: items.contains(&Item::Volume),
+        }
+    }
+
+    /// What the narrow fullscreen player's right side holds: the Sessions picker where it shows,
+    /// the volume, and the leave button with the buttons beside it.
+    pub(crate) fn fullscreen_side(window: &Window, cx: &App) -> Side {
+        let beside = Self::corner_items(window, cx)
+            .into_iter()
+            .filter(|item| *item != Item::Fullscreen)
+            .count();
+        Side::Fullscreen {
+            tools: usize::from(Self::picker_shown(cx)),
+            corner: beside + 1,
         }
     }
 
@@ -811,10 +833,8 @@ impl PlayerBar {
             .when(Self::picker_shown(cx), |this| this.child(sessions))
     }
 
-    /// The buttons after the bar's volume as the fullscreen player draws them in the bar's
-    /// corner: `leave` where the fullscreen button stands, or last when it stands elsewhere,
-    /// with every other button there that still does something over the fullscreen player
-    /// beside it.
+    /// The buttons after the bar's volume as the fullscreen player's corner draws them, `leave`
+    /// in the fullscreen button's place or last.
     pub(crate) fn corner_like(leave: AnyElement, window: &Window, cx: &App) -> Div {
         let mut leave = Some(leave);
         let mut row: Vec<AnyElement> = Self::corner_items(window, cx)
@@ -833,9 +853,7 @@ impl PlayerBar {
             .children(row)
     }
 
-    /// The items after the bar's volume that the fullscreen player's corner draws: the
-    /// fullscreen button, whose place its leave button takes, and the buttons that still do
-    /// something over the fullscreen player and have something to show.
+    /// The items after the bar's volume that the fullscreen player's corner draws.
     fn corner_items(window: &Window, cx: &App) -> Vec<Item> {
         let items = panels::items(Slot::Player, cx);
         let Some(volume) = items.iter().position(|item| *item == Item::Volume) else {
@@ -853,21 +871,21 @@ impl PlayerBar {
             .collect()
     }
 
-    /// How a bar along the window's foot draws its volume control at this width, in whatever
-    /// layout it has. The narrow fullscreen player draws its own the same way.
-    pub(crate) fn volume(window: &Window, cx: &App) -> Volume {
-        Self::volume_in(Self::strip_row(window), window, cx)
+    /// How a bar along the window's foot whose right side holds `side` draws its volume control
+    /// at this width, in whatever layout it has. The narrow fullscreen player draws its own the
+    /// same way.
+    pub(crate) fn volume(side: Side, window: &Window, cx: &App) -> Volume {
+        Self::volume_in(Self::strip_row(window), side, window, cx)
     }
 
-    /// How the bar draws its volume control with `row` across inside its padding.
-    fn volume_in(row: Pixels, window: &Window, cx: &App) -> Volume {
+    /// How the bar draws its volume control with `row` across inside its padding and `side` on
+    /// its right.
+    fn volume_in(row: Pixels, side: Side, window: &Window, cx: &App) -> Volume {
         let layout = Self::layout(cx);
         match (Self::stacked(window, layout), layout) {
             // A narrow bar keeps its seek bar long and folds the volume into the mute button.
             (true, _) => Volume::Rising,
-            (false, PlayerBarLayout::Classic) => {
-                Self::classic(row, window, Self::side(window, cx), cx).1
-            }
+            (false, PlayerBarLayout::Classic) => Self::classic(row, window, side, cx).1,
             // The minimal row keeps to its low height, so its volume is a button with a slider
             // that rises.
             (false, PlayerBarLayout::Minimal) => Volume::Rising,
@@ -1047,6 +1065,7 @@ impl PlayerBar {
             tools,
             sound,
             corner,
+            side,
         } = parts;
         let now_playing = div().flex().flex_1().min_w_0().child(now_playing);
         match (Self::stacked(window, layout), layout) {
@@ -1088,7 +1107,7 @@ impl PlayerBar {
             // The two sides share what the middle leaves them evenly, so the transport and the
             // seek bar stay centred. `classic` works out how wide the middle is.
             _ => {
-                let (middle, _) = Self::classic(row, window, Self::side(window, cx), cx);
+                let (middle, _) = Self::classic(row, window, side, cx);
                 let column = div().flex().flex_col().items_center().flex_none().w(middle);
                 let column = match slim {
                     // In the island the transport stands in the middle of the room over the
@@ -1164,8 +1183,9 @@ impl Render for PlayerBar {
                 island_volume.unwrap_or(Volume::Slider(px(VOLUME_WIDTH)))
             }
             (false, PlayerBarLayout::Minimal) => Volume::Rising,
-            _ => island_volume
-                .unwrap_or_else(|| Self::volume_in(Self::strip_row(window), window, cx)),
+            _ => island_volume.unwrap_or_else(|| {
+                Self::volume_in(Self::strip_row(window), Self::side(window, cx), window, cx)
+            }),
         };
         let buttons = self.items(sound, window, cx);
 
@@ -1362,6 +1382,7 @@ impl Render for PlayerBar {
                     tools: Some(buttons.into_any_element()),
                     sound: None,
                     corner: None,
+                    side: Self::side(window, cx),
                 };
                 let slim = opened.filter(|_| floating);
                 Self::lay_out(base, parts, row, slim, window, cx)

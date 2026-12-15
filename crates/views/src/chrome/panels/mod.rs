@@ -1293,8 +1293,8 @@ fn ink(item: Item, slot: Slot, cx: &App) -> f32 {
 
 /// Lights `button`, the face of `item` in `slot`, when its page or panel is on show: a row down
 /// the sidebar takes the accent and a button along a bar the selected look. A button after the
-/// player bar's volume keeps its icon in full ink either way. Its tiles light the same, so the bars do not change as they
-/// ease out of arranging.
+/// player bar's volume keeps its icon in full ink either way. Its tiles light the same, so the
+/// bars do not change as they ease out of arranging.
 fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
     let theme = *cx.theme();
     let tool = tool(item);
@@ -1316,8 +1316,7 @@ fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
         .when(on, |button| button.aria_selected(true))
 }
 
-/// Whether `item` stands after the volume in the player bar, where every button draws in full
-/// ink, as bright as the fullscreen button, rather than muting what has nothing on show.
+/// Whether `item` stands after the volume in the player bar, where buttons draw in full ink.
 pub(crate) fn bright(item: Item, slot: Slot, cx: &App) -> bool {
     if slot != Slot::Player {
         return false;
@@ -1327,8 +1326,7 @@ pub(crate) fn bright(item: Item, slot: Slot, cx: &App) -> bool {
     matches!((at(Item::Volume), at(item)), (Some(volume), Some(own)) if own > volume)
 }
 
-/// Whether `item` stands before the volume in the player bar, or along a player bar without
-/// one, where every button with nothing on show is muted so those after the volume stand out.
+/// Whether `item` stands in the player bar but not after its volume, where buttons are muted.
 pub(crate) fn muted(item: Item, slot: Slot, cx: &App) -> bool {
     slot == Slot::Player && !bright(item, slot, cx)
 }
