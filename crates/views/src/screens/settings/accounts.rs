@@ -207,6 +207,7 @@ impl SettingsView {
             .child(
                 div()
                     .flex()
+                    .flex_1()
                     .flex_col()
                     .gap_1()
                     .child(match self.session.read(cx).state() {
@@ -246,6 +247,16 @@ impl SettingsView {
                         _ => Skeleton::new().w(px(90.)).h(px(10.)).into_any_element(),
                     }),
             )
+            .children({
+                // the source in use is the one leaving through here, like the card's own button
+                let leave = match (provider.as_deref(), offline) {
+                    (Some(_), _) => self.session.read(cx).provider_slug(),
+                    (None, true) => Some(self.session.read(cx).local_slug()),
+                    (None, false) => None,
+                };
+                let pending = self.session.read(cx).is_pending();
+                leave.map(|slug| self.sign_out_button("profile", slug, pending, cx))
+            })
     }
 
     /// The row that opens the music folders page, saying how many folders it watches.
@@ -887,10 +898,18 @@ impl SettingsView {
     }
 
     /// One card per provider, then the offline card, two to a line, or one where the page is
-    /// tight.
+    /// tight. The source in use is left out of the list, since it stands on the profile above
+    /// the cards as the account it is signed in to.
     pub(super) fn accounts_cards(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let pending = self.session.read(cx).is_pending();
-        let cards = self.account_cards(cx);
+        let cards = self
+            .account_cards(cx)
+            .into_iter()
+            .filter(|card| match card {
+                Card::Account(account) => !account.active,
+                Card::Offline { active } => !active,
+            })
+            .collect::<Vec<_>>();
         let count = cards.len();
         let cards: Vec<AnyElement> = cards
             .into_iter()
