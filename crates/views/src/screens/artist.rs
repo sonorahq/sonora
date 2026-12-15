@@ -329,7 +329,14 @@ impl ArtistView {
                 .tooltip("common-more")
                 .large()
                 .left()
-                .menu(artist_menu(artist, self.playback.clone(), true, cx))
+                .on_open(cx.listener(|this, _: &(), _, _| this.track_menu.link_submenu().reset()))
+                .menu(artist_menu(
+                    artist,
+                    self.playback.clone(),
+                    true,
+                    self.track_menu.link_submenu(),
+                    cx,
+                ))
         });
         let silent = self.silent(cx);
 
