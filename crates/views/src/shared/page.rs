@@ -233,9 +233,10 @@ impl Page {
             window,
         )
         .covered(Chrome::bottom(cx));
-        // A hero taller than a short window leaves none of it to the rows, which is no reason
-        // to take the window for not laid out yet.
-        viewport.height = (viewport.height - covered).max(Pixels::ZERO);
+        // Measured whole first, since a hero taller than a short window leaves the rows less
+        // than nothing, which is no reason to take the window for not laid out yet. The height
+        // stays below zero then: the table finds the window's bottom edge from it.
+        viewport.height -= covered;
         viewport.covered_top = covered;
         if framed {
             viewport.top = (viewport.top - TABLE_BORDER).max(Pixels::ZERO);
