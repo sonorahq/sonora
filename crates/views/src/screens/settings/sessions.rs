@@ -8,26 +8,14 @@ use super::Row;
 use super::{Group, SettingsView, Slot};
 
 impl SettingsView {
-    /// The Sessions group: whether the player bar shows the Sessions button, and which server
-    /// Sonora Sessions go through. The address row stands only while the official server is off.
+    /// The Sessions group: which server Sonora Sessions go through. The address row stands only
+    /// while the official server is off. The Sessions button is placed from Customize panels.
     pub(super) fn sessions_groups(&self, cx: &App) -> Vec<Group> {
-        let mut slots = vec![Slot::SessionsButton, Slot::SessionsOfficial];
+        let mut slots = vec![Slot::SessionsOfficial];
         if !self.settings.read(cx).sessions_official() {
             slots.push(Slot::SessionsServer);
         }
         vec![Group::new("settings-group-sessions").rows(slots)]
-    }
-
-    pub(super) fn sessions_button_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).sessions_button();
-        Row::switch(
-            t!("settings-sessions-button"),
-            Switch::new("sessions-button", on).on_click(cx.listener(move |this, _, _, cx| {
-                this.settings
-                    .update(cx, |settings, cx| settings.set_sessions_button(!on, cx));
-            })),
-        )
-        .into_any_element()
     }
 
     pub(super) fn sessions_official_row(&self, cx: &mut Context<Self>) -> AnyElement {

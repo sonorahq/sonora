@@ -6,6 +6,15 @@
 
 use std::collections::BTreeMap;
 
+/// The stored list of late items the listener took out, kept beside the slots so an
+/// arrangement saved before such an item existed still gets it.
+const ABSENT: &str = "absent";
+/// The stored id of the sidebar's former second slot, whose rows are read into the sidebar.
+const FORMER_LIBRARY: &str = "library";
+/// The stored id of the player bar's former slot after the volume, whose buttons are read into
+/// the player bar after its volume.
+const FORMER_PLAYER_END: &str = "player-end";
+
 /// A place in a bar that holds items. The slots of one bar sit at fixed spots, so the title bar
 /// keeps one run of items after the sidebar toggle, one in the center and one by the account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -16,14 +25,14 @@ pub enum Slot {
     TitleCenter,
     /// The title bar's run before the current page's controls.
     TitleEnd,
-    /// The sidebar's rows above the library heading.
+    /// The sidebar's rows.
     Sidebar,
-    /// The sidebar's rows under the library heading.
-    Library,
-    /// The player bar's buttons before the volume.
+    /// The player bar's buttons and volume at its end.
     Player,
-    /// The player bar's buttons after the volume, at its end, which draw in full ink.
-    PlayerEnd,
+    /// The title bar's place for the left sidebar's button, at its start.
+    LeftToggle,
+    /// The title bar's place for the right sidebar's button, at its end.
+    RightToggle,
 }
 
 /// How an item draws: its icon alone, or its icon with its name beside it.
@@ -48,6 +57,8 @@ pub enum Item {
     Artists,
     Playlists,
     Radio,
+    /// The sidebar's section of pinned entries, which stands where it is placed among the rows.
+    Pinned,
     Equalizer,
     Back,
     Forward,
@@ -56,6 +67,8 @@ pub enum Item {
     Fullscreen,
     /// The button that opens the always-on-top mini player.
     MiniPlayer,
+    /// The player bar's volume: the mute button with its slider.
+    Volume,
     Lyrics,
     Queue,
     /// The right panel's list of who listens along in a Sonora Session.
@@ -67,6 +80,12 @@ pub enum Item {
     QuickSearch,
     /// A thin rule between two items.
     Separator,
+    /// The picker of the device Sonora plays through.
+    Outputs,
+    /// The button that shows or hides the left sidebar.
+    LeftToggle,
+    /// The button that shows or hides the right sidebar.
+    RightToggle,
 }
 
 /// The whole arrangement: the items of every slot, in order.
@@ -84,9 +103,9 @@ impl Slot {
         Self::TitleCenter,
         Self::TitleEnd,
         Self::Sidebar,
-        Self::Library,
         Self::Player,
-        Self::PlayerEnd,
+        Self::LeftToggle,
+        Self::RightToggle,
     ];
 
     /// The id the slot is stored under, which element ids reuse.
@@ -96,9 +115,9 @@ impl Slot {
             Self::TitleCenter => "title-center",
             Self::TitleEnd => "title-end",
             Self::Sidebar => "sidebar",
-            Self::Library => "library",
             Self::Player => "player",
-            Self::PlayerEnd => "player-end",
+            Self::LeftToggle => "left-toggle",
+            Self::RightToggle => "right-toggle",
         }
     }
 
@@ -109,32 +128,37 @@ impl Slot {
             Self::TitleCenter => "panels-slot-title-center",
             Self::TitleEnd => "panels-slot-title-end",
             Self::Sidebar => "panels-slot-sidebar",
-            Self::Library => "panels-slot-library",
             Self::Player => "panels-slot-player",
-            Self::PlayerEnd => "panels-slot-player-end",
+            Self::LeftToggle => "panels-slot-left-toggle",
+            Self::RightToggle => "panels-slot-right-toggle",
         }
     }
 
-    /// Whether the slot is one of the player bar's.
-    pub fn in_player_bar(self) -> bool {
-        matches!(self, Self::Player | Self::PlayerEnd)
+    /// The one item a slot with a fixed place holds, so that item can be taken out and put back
+    /// but never moved anywhere else, and nothing else goes there.
+    pub fn only(self) -> Option<Item> {
+        match self {
+            Self::LeftToggle => Some(Item::LeftToggle),
+            Self::RightToggle => Some(Item::RightToggle),
+            _ => None,
+        }
     }
 
-    /// Whether the slot draws every item in full ink, as bright as the fullscreen button beside
-    /// it, rather than muting what has nothing on show.
-    pub fn bright(self) -> bool {
-        self == Self::PlayerEnd
-    }
-
-    /// Whether the slot mutes every item that has nothing on show, those that open nothing to be
-    /// on show included, so the bright slot beside it stands out.
-    pub fn muted(self) -> bool {
-        self == Self::Player
+    /// Whether the slot stands in the title bar.
+    pub fn in_title_bar(self) -> bool {
+        matches!(
+            self,
+            Self::TitleStart
+                | Self::TitleCenter
+                | Self::TitleEnd
+                | Self::LeftToggle
+                | Self::RightToggle
+        )
     }
 
     /// Whether the slot stacks its items in a column rather than a row.
     pub fn stacks(self) -> bool {
-        matches!(self, Self::Sidebar | Self::Library)
+        self == Self::Sidebar
     }
 
     /// How the slot draws its items when its bar has the room. The sidebar's rail draws its
@@ -148,7 +172,7 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 29] = [
         Self::Home,
         Self::Search,
         Self::Picks,
@@ -160,19 +184,24 @@ impl Item {
         Self::Artists,
         Self::Playlists,
         Self::Radio,
+        Self::Pinned,
         Self::Equalizer,
         Self::Back,
         Self::Forward,
         Self::Refresh,
         Self::Fullscreen,
         Self::MiniPlayer,
+        Self::Volume,
         Self::Lyrics,
         Self::Queue,
         Self::Members,
         Self::Comments,
         Self::Sessions,
         Self::QuickSearch,
+        Self::Outputs,
         Self::Separator,
+        Self::LeftToggle,
+        Self::RightToggle,
     ];
 
     /// The id the item is stored under. A sidebar row shares its id with `router::NavEntry`, so
@@ -192,12 +221,14 @@ impl Item {
             Self::Artists => "artists",
             Self::Playlists => "playlists",
             Self::Radio => "radio",
+            Self::Pinned => "sidebar-pins",
             Self::Equalizer => "equalizer",
             Self::Back => "back",
             Self::Forward => "forward",
             Self::Refresh => "refresh",
             Self::Fullscreen => "fullscreen",
             Self::MiniPlayer => "mini-player-button",
+            Self::Volume => "volume",
             Self::Lyrics => "lyrics",
             Self::Queue => "queue",
             Self::Members => "members",
@@ -205,6 +236,9 @@ impl Item {
             Self::Sessions => "sessions",
             Self::QuickSearch => "quick-search",
             Self::Separator => "separator",
+            Self::Outputs => "outputs",
+            Self::LeftToggle => "sidebar-toggle",
+            Self::RightToggle => "sidebar-right-toggle",
         }
     }
 
@@ -214,12 +248,23 @@ impl Item {
 
     /// Whether `slot` can hold the item. Refresh turns with the title bar's own state and the
     /// Sessions picker opens above the player bar, so each keeps to its bar, and the player bar's
-    /// rows of equal buttons have no room for a rule.
+    /// row of equal buttons has no room for a rule. A slot with a fixed place holds only its own
+    /// item.
     pub fn fits(self, slot: Slot) -> bool {
+        if let Some(only) = slot.only() {
+            return self == only;
+        }
         match self {
-            Self::Refresh => matches!(slot, Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd),
-            Self::Sessions => slot.in_player_bar(),
-            Self::Separator => !slot.in_player_bar(),
+            Self::Refresh => slot.in_title_bar(),
+            // The slider needs the player bar's room and its playback.
+            Self::Volume => slot == Slot::Player,
+            Self::Sessions => slot == Slot::Player,
+            Self::Separator => slot != Slot::Player,
+            // A picker opens its list beside a bar's button, not from a sidebar row.
+            Self::Outputs => !slot.stacks(),
+            // The pinned section is a list of its own, so it only stands down the sidebar.
+            Self::Pinned => slot.stacks(),
+            Self::LeftToggle | Self::RightToggle => false,
             _ => true,
         }
     }
@@ -227,6 +272,15 @@ impl Item {
     /// Whether a slot can hold more than one of the item.
     pub fn repeats(self) -> bool {
         self == Self::Separator
+    }
+
+    /// Whether the item came after arrangements were first saved, so one that does not name it
+    /// gets it in its usual place unless it lists the item as taken out.
+    fn late(self) -> bool {
+        matches!(
+            self,
+            Self::Pinned | Self::LeftToggle | Self::RightToggle | Self::Volume | Self::Fullscreen
+        )
     }
 }
 
@@ -238,10 +292,12 @@ impl Default for Panels {
                 vec![Back, Forward, Refresh],
                 Vec::new(),
                 Vec::new(),
-                vec![Home, Search, History],
-                vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Sessions, Comments, Lyrics, Queue],
-                vec![Fullscreen],
+                vec![
+                    Home, Search, History, Songs, Albums, Artists, Playlists, Radio, Pinned,
+                ],
+                vec![Sessions, Comments, Lyrics, Queue, Volume, Fullscreen],
+                vec![LeftToggle],
+                vec![RightToggle],
             ],
         }
     }
@@ -253,11 +309,9 @@ impl Panels {
     /// its button off.
     pub(crate) fn seeded(hidden: &[String], added: &[String], sessions: bool) -> Self {
         let mut panels = Self::default();
-        for slot in [Slot::Sidebar, Slot::Library] {
-            panels
-                .slot_mut(slot)
-                .retain(|item| !hidden.iter().any(|id| id == item.id()));
-        }
+        panels
+            .slot_mut(Slot::Sidebar)
+            .retain(|item| !hidden.iter().any(|id| id == item.id()));
         if added.iter().any(|id| id == Item::Settings.id()) {
             panels.show(Item::Settings);
         }
@@ -268,37 +322,56 @@ impl Panels {
     }
 
     /// Reads a stored arrangement leniently. An unknown id, an item in a slot that cannot hold it
-    /// and a second copy of an item that cannot repeat are all dropped. An arrangement stored
-    /// before the player bar had an end slot kept a fullscreen button there that no slot named,
-    /// so the button moves into that slot.
+    /// and a second copy of an item that cannot repeat are all dropped. The player bar once kept
+    /// its buttons after the volume in a slot of their own, whose buttons now follow the volume,
+    /// and an arrangement with that slot already knew the fullscreen button, so one it left out
+    /// stays out.
     pub(crate) fn read(stored: &StoredPanels) -> Self {
         let mut panels = Self {
             slots: Default::default(),
         };
+        let player_end = stored.get(FORMER_PLAYER_END);
         for slot in Slot::ALL {
-            let Some(ids) = stored.get(slot.id()) else {
-                continue;
+            let ids = stored.get(slot.id()).map(Vec::as_slice).unwrap_or_default();
+            // The sidebar once had a second slot under it, whose rows now follow its own, and
+            // the player bar a slot after its volume, whose buttons now follow the volume.
+            let (between, former) = match slot {
+                Slot::Sidebar => (None, stored.get(FORMER_LIBRARY)),
+                Slot::Player => (player_end.map(|_| Item::Volume.id().to_owned()), player_end),
+                _ => (None, None),
             };
-            for item in ids.iter().filter_map(|id| Item::from_id(id)) {
+            let ids = ids
+                .iter()
+                .chain(&between)
+                .chain(former.map(Vec::as_slice).unwrap_or_default());
+            for item in ids.filter_map(|id| Item::from_id(id)) {
                 if item.fits(slot) && (item.repeats() || panels.find(item).is_none()) {
                     panels.slot_mut(slot).push(item);
                 }
             }
         }
-        if !stored.contains_key(Slot::PlayerEnd.id()) {
-            panels.hide(Item::Fullscreen);
-            panels.slot_mut(Slot::PlayerEnd).push(Item::Fullscreen);
+        let absent = stored.get(ABSENT).map(Vec::as_slice).unwrap_or_default();
+        for item in Item::ALL.into_iter().filter(|item| item.late()) {
+            let known = item == Item::Fullscreen && player_end.is_some();
+            if !known && !absent.iter().any(|id| id == item.id()) {
+                panels.show(item);
+            }
         }
         panels
     }
 
     pub(crate) fn stored(&self) -> StoredPanels {
+        let absent = Item::ALL
+            .into_iter()
+            .filter(|item| item.late() && !self.holds(*item))
+            .map(|item| item.id().to_owned());
         Slot::ALL
             .into_iter()
             .map(|slot| {
                 let ids = self.slot(slot).iter().map(|item| item.id().to_owned());
                 (slot.id().to_owned(), ids.collect())
             })
+            .chain(std::iter::once((ABSENT.to_owned(), absent.collect())))
             .collect()
     }
 
@@ -391,9 +464,15 @@ impl Panels {
     }
 
     /// Where `item` goes in `slot`: after the last of the items that come before it in the
-    /// order the default arrangement and the customize page give them.
+    /// default arrangement of the slot when that holds it, or else in the order the customize
+    /// page gives them.
     fn usual_place(&self, item: Item, slot: Slot) -> usize {
-        let rank = |item: Item| Item::ALL.iter().position(|known| *known == item);
+        let default = Self::default();
+        let order = match default.slot(slot).contains(&item) {
+            true => default.slot(slot),
+            false => &Item::ALL[..],
+        };
+        let rank = |item: Item| order.iter().position(|known| *known == item);
         let Some(own) = rank(item) else {
             return self.slot(slot).len();
         };
@@ -412,7 +491,7 @@ fn usual(item: Item) -> Slot {
         Some((slot, _)) => slot,
         None => match item {
             Item::Picks | Item::Releases | Item::Settings | Item::Equalizer => Slot::Sidebar,
-            Item::Members => Slot::Player,
+            Item::Members | Item::Outputs | Item::MiniPlayer => Slot::Player,
             _ => Slot::TitleEnd,
         },
     }
@@ -422,43 +501,119 @@ fn usual(item: Item) -> Slot {
 mod tests {
     use super::*;
 
-    fn stored(slots: &[(Slot, &[Item])]) -> StoredPanels {
-        slots
-            .iter()
-            .map(|(slot, items)| {
-                let ids = items.iter().map(|item| item.id().to_owned()).collect();
-                (slot.id().to_owned(), ids)
-            })
-            .collect()
+    /// An arrangement saved before the late items existed: the defaults without them.
+    fn saved_before_late_items() -> StoredPanels {
+        let mut panels = Panels::default();
+        for item in Item::ALL.into_iter().filter(|item| item.late()) {
+            panels.hide(item);
+        }
+        let mut stored = panels.stored();
+        stored.remove(ABSENT);
+        stored
     }
 
     #[test]
-    fn older_arrangement_keeps_the_bar_fullscreen_button() {
-        let older = stored(&[
-            (Slot::TitleEnd, &[Item::Fullscreen]),
-            (Slot::Player, &[Item::Lyrics]),
-        ]);
-        let panels = Panels::read(&older);
-        assert_eq!(panels.slot(Slot::PlayerEnd), [Item::Fullscreen]);
-        assert!(panels.slot(Slot::TitleEnd).is_empty());
+    fn an_older_arrangement_gets_the_late_items_in_their_usual_places() {
+        let panels = Panels::read(&saved_before_late_items());
+        assert_eq!(panels, Panels::default());
+    }
+
+    #[test]
+    fn now_playing_placed_in_the_title_bar_is_not_added_to_the_player_bar_again() {
+        let mut stored = saved_before_late_items();
+        stored.insert(
+            Slot::TitleEnd.id().to_owned(),
+            vec!["fullscreen".to_owned()],
+        );
+        let panels = Panels::read(&stored);
+        assert_eq!(panels.find(Item::Fullscreen), Some((Slot::TitleEnd, 0)));
+        assert_eq!(
+            panels.slot(Slot::Player),
+            [
+                Item::Sessions,
+                Item::Comments,
+                Item::Lyrics,
+                Item::Queue,
+                Item::Volume
+            ]
+        );
+    }
+
+    #[test]
+    fn the_former_library_slot_follows_the_sidebar() {
+        let mut stored = Panels::default().stored();
+        stored.insert(Slot::Sidebar.id().to_owned(), vec!["home".to_owned()]);
+        stored.insert(
+            FORMER_LIBRARY.to_owned(),
+            vec!["songs".to_owned(), "sidebar-pins".to_owned()],
+        );
+        let panels = Panels::read(&stored);
+        assert_eq!(
+            panels.slot(Slot::Sidebar),
+            [Item::Home, Item::Songs, Item::Pinned]
+        );
+        assert!(!panels.stored().contains_key(FORMER_LIBRARY));
+    }
+
+    #[test]
+    fn a_late_item_taken_out_stays_out() {
+        let mut panels = Panels::default();
+        panels.hide(Item::Pinned);
+        panels.hide(Item::LeftToggle);
+        let read = Panels::read(&panels.stored());
+        assert!(!read.holds(Item::Pinned));
+        assert!(!read.holds(Item::LeftToggle));
+        assert!(read.holds(Item::RightToggle));
+    }
+
+    #[test]
+    fn a_sidebar_button_keeps_to_its_own_place() {
+        let mut panels = Panels::default();
+        assert!(!panels.place(Item::LeftToggle, None, Slot::TitleStart, 0));
+        assert!(!panels.place(Item::LeftToggle, None, Slot::RightToggle, 0));
+        assert!(!panels.place(Item::Home, None, Slot::LeftToggle, 0));
+
+        panels.hide(Item::LeftToggle);
+        assert!(panels.place(Item::LeftToggle, None, Slot::LeftToggle, 0));
+        assert_eq!(panels.slot(Slot::LeftToggle), [Item::LeftToggle]);
+    }
+
+    /// An arrangement saved by Sonora 0.55, whose player bar kept a slot after the volume.
+    fn saved_with_player_end(player: &[&str], end: &[&str]) -> StoredPanels {
+        let mut stored = saved_before_late_items();
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+        stored.insert(Slot::Player.id().to_owned(), ids(player));
+        stored.insert(FORMER_PLAYER_END.to_owned(), ids(end));
+        stored
+    }
+
+    #[test]
+    fn the_former_player_end_slot_follows_the_volume() {
+        let stored = saved_with_player_end(&["lyrics"], &["mini-player-button", "fullscreen"]);
+        let panels = Panels::read(&stored);
+        assert_eq!(
+            panels.slot(Slot::Player),
+            [
+                Item::Lyrics,
+                Item::Volume,
+                Item::MiniPlayer,
+                Item::Fullscreen
+            ]
+        );
+        assert!(!panels.stored().contains_key(FORMER_PLAYER_END));
+    }
+
+    #[test]
+    fn a_fullscreen_button_taken_out_of_the_former_player_end_stays_out() {
+        let panels = Panels::read(&saved_with_player_end(&["lyrics"], &[]));
+        assert_eq!(panels.slot(Slot::Player), [Item::Lyrics, Item::Volume]);
+        assert!(!panels.holds(Item::Fullscreen));
     }
 
     #[test]
     fn mini_player_button_stored_by_0_55_is_dropped() {
-        let released = BTreeMap::from([(
-            Slot::PlayerEnd.id().to_owned(),
-            vec!["mini-player".to_owned(), Item::Fullscreen.id().to_owned()],
-        )]);
-        let panels = Panels::read(&released);
+        let panels = Panels::read(&saved_with_player_end(&[], &["mini-player", "fullscreen"]));
         assert!(!panels.holds(Item::MiniPlayer));
-        assert_eq!(panels.slot(Slot::PlayerEnd), [Item::Fullscreen]);
-    }
-
-    #[test]
-    fn emptied_end_slot_stays_empty() {
-        let emptied = stored(&[(Slot::Player, &[Item::Lyrics]), (Slot::PlayerEnd, &[])]);
-        let panels = Panels::read(&emptied);
-        assert!(panels.slot(Slot::PlayerEnd).is_empty());
-        assert!(!panels.holds(Item::Fullscreen));
+        assert_eq!(panels.slot(Slot::Player), [Item::Volume, Item::Fullscreen]);
     }
 }

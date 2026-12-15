@@ -57,7 +57,6 @@ nav-history = 最近播放
 nav-home = 首页
 nav-search = 搜索
 nav-library = 你的音乐库
-sidebar-library = 音乐库
 nav-settings = 设置
 account-manage = 管理账户
 account-label-numbered = { $label }（{ $number }）

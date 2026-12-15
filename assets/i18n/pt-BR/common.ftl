@@ -57,7 +57,6 @@ nav-history = Recentes
 nav-home = Início
 nav-search = Buscar
 nav-library = Sua Biblioteca
-sidebar-library = Biblioteca
 nav-settings = Configurações
 account-manage = Gerenciar contas
 account-label-numbered = { $label } ({ $number })
