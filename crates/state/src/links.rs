@@ -197,6 +197,7 @@ impl Links {
         cx: &mut Context<Self>,
     ) {
         if let Some(url) = instant(&lookup) {
+            self.copying = None;
             return copy_link(url, cx);
         }
         let key = universal_key(&lookup, address.as_deref());

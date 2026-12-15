@@ -263,6 +263,10 @@ impl TableSource for ArtistSource {
         ))
     }
 
+    fn context_menu_will_open(&self, _rows: &[usize], _cx: &App) {
+        self.links.reset();
+    }
+
     fn populated(&self, field: ArtistField, _rows: &[usize], cx: &App) -> bool {
         match field {
             ArtistField::LikedAt => self.library.read(cx).dates_likes(LibraryPart::Artists),

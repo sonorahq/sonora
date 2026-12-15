@@ -329,6 +329,7 @@ impl ArtistView {
                 .tooltip("common-more")
                 .large()
                 .left()
+                .on_open(cx.listener(|this, _: &(), _, _| this.track_menu.link_submenu().reset()))
                 .menu(artist_menu(
                     artist,
                     self.playback.clone(),
