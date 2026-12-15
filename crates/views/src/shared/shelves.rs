@@ -531,6 +531,7 @@ pub(crate) struct PagedHead {
     place: Option<usize>,
     title: SharedString,
     base: Div,
+    action: Option<Button>,
     arrows: Option<[(bool, Option<PagingClick>); 2]>,
     /// The page the section is the first row of. With one, the title and a chevron after it
     /// are the link that opens it.
@@ -694,10 +695,17 @@ impl PagedHead {
             place: None,
             title: title.into(),
             base: div(),
+            action: None,
             arrows: None,
             more: None,
             count: None,
         }
+    }
+
+    /// Places a section action at the right, alongside any paging arrows.
+    pub(crate) fn action(mut self, action: Option<Button>) -> Self {
+        self.action = action;
+        self
     }
 
     /// Sets `count` after the title, quieter than it: how many things the section is about
@@ -744,6 +752,7 @@ impl RenderOnce for PagedHead {
             place,
             title,
             mut base,
+            action,
             arrows,
             more,
             count,
@@ -803,6 +812,9 @@ impl RenderOnce for PagedHead {
             .justify_between()
             .gap_4()
             .child(heading)
+            .when_some(action, |head, action| {
+                head.child(action.ml_auto().flex_shrink(1.).min_w_0().self_center())
+            })
             .when_some(arrows, |head, [back, forward]| {
                 head.child(
                     div()
