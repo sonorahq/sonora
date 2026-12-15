@@ -11,7 +11,7 @@ use music::ItemId;
 use music::SavedArtist;
 use state::{Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora};
 use ui::rank::{ESSENTIAL, HANDY};
-use ui::{Cell, ColumnSpec, Menu, Pin, Sort, TableSource, Width};
+use ui::{Cell, ColumnSpec, Menu, Pin, Sort, SubmenuState, TableSource, Width};
 
 use crate::shared::blend::{self, Joined, Reach};
 use crate::shared::cells::{ArtworkCell, DATE, IndexCell, NUMBER, TextCell};
@@ -90,6 +90,8 @@ pub(super) struct ArtistSource {
     /// Keys the Random sort, so the shuffle holds still until the page is opened again or
     /// refreshed.
     seed: RandomState,
+    /// The Copy link submenu of an artist's menu.
+    links: SubmenuState,
 }
 
 /// The artists there is downloaded music of, worked out again only when the library's songs or the
@@ -108,6 +110,7 @@ impl ArtistSource {
             reach: Reach::default(),
             heard: RefCell::new(None),
             seed: RandomState::new(),
+            links: SubmenuState::default(),
         }
     }
 
@@ -255,6 +258,7 @@ impl TableSource for ArtistSource {
             self.at(*rows.first()?, cx)?,
             self.playback.clone(),
             false,
+            self.links.clone(),
             cx,
         ))
     }

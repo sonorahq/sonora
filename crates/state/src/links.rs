@@ -6,7 +6,8 @@
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, Task};
 use music::features::ServerShares;
 use music::link::{self, Linked};
-use music::{MediaKind, SongRef, universal};
+use music::universal::{self, Lookup};
+use music::{MediaKind, SongRef};
 
 use crate::settings::{is_own_link, read_theme_link};
 use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, Shelf, ThemeOffer, Toasts};
@@ -146,21 +147,24 @@ impl Links {
         ));
     }
 
-    /// Copies the sono.rs link of `song`. A song without a known ISRC is looked up on sono.rs
-    /// first, by its provider link `address` when there is one. A newer request replaces one
-    /// still running, and a song sono.rs cannot find shows as a toast.
+    /// Copies the sono.rs link of `lookup`, looked up on sono.rs by its provider link `address`
+    /// when there is one and by name otherwise. A song whose ISRC is known is copied at once. A
+    /// newer request replaces one still running, and a miss shows as a toast.
     pub fn share_universal(
         &mut self,
-        song: SongRef,
+        lookup: Lookup,
         address: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(isrc) = &song.isrc {
-            cx.write_to_clipboard(ClipboardItem::new_string(universal::link(isrc)));
+        if let Lookup::Song(SongRef {
+            isrc: Some(isrc), ..
+        }) = &lookup
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(universal::song_link(isrc)));
             return Toasts::show(Outcome::Done, "toast-link-copied", cx);
         }
         self.sharing = Some(Io::global(cx).load(
-            universal::resolve(song, address),
+            universal::resolve(lookup, address),
             |this: &mut Self, made, cx| {
                 this.sharing = None;
                 match made {
@@ -169,7 +173,7 @@ impl Links {
                         Toasts::show(Outcome::Done, "toast-link-copied", cx);
                     }
                     Err(error) => {
-                        log::warn!("links: sono.rs cannot find the song: {error:#}");
+                        log::warn!("links: sono.rs cannot find it: {error:#}");
                         Toasts::show(Outcome::Failed, "toast-universal-link-failed", cx);
                     }
                 }

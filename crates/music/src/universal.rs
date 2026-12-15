@@ -1,29 +1,53 @@
-//! Universal song links on sono.rs. A universal link names a recording by its ISRC, and its page
-//! lists the song on every service, so whoever opens it plays it on their own.
+//! Universal links on sono.rs. A universal link names a song, an album or an artist on a page
+//! that lists it on every service, so whoever opens it plays it on their own.
 
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Deserialize;
 
 use crate::{Isrc, SongRef};
 
 const PAGE: &str = "https://sono.rs";
 const API: &str = "https://api.sono.rs";
-/// How long the lookup of a song without a known ISRC may take before it is given up on.
-const TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a lookup may take before it is given up on. sono.rs asks every service in turn, so a
+/// rare album can take several seconds.
+const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The universal link of the recording `isrc`.
-pub fn link(isrc: &Isrc) -> String {
+/// What sono.rs is asked to find.
+#[derive(Clone, Debug)]
+pub enum Lookup {
+    Song(SongRef),
+    Album { title: String, artist: String },
+    Artist { name: String },
+}
+
+impl Lookup {
+    /// The route that answers for this kind, and the query that finds it by name.
+    fn by_name(&self) -> (&'static str, Vec<(&'static str, &str)>) {
+        match self {
+            Self::Song(song) => ("t", vec![("title", &song.title), ("artist", song.artist())]),
+            Self::Album { title, artist } if artist.is_empty() => ("album", vec![("title", title)]),
+            Self::Album { title, artist } => ("album", vec![("title", title), ("artist", artist)]),
+            Self::Artist { name } => ("artist", vec![("name", name)]),
+        }
+    }
+}
+
+/// The universal link of the recording `isrc`, which needs no lookup.
+pub fn song_link(isrc: &Isrc) -> String {
     format!("{PAGE}/t/{}", isrc.as_str())
 }
 
-/// Asks sono.rs which recording `song` is and returns its universal link. The provider link
-/// `address` finds the song exactly when there is one, and the title and main artist otherwise.
-pub async fn resolve(song: SongRef, address: Option<String>) -> Result<String> {
-    if let Some(isrc) = &song.isrc {
-        return Ok(link(isrc));
+/// Asks sono.rs for the universal link of `lookup`. The provider link `address` finds it exactly
+/// when there is one, and its name otherwise. A song whose ISRC is known needs no request.
+pub async fn resolve(lookup: Lookup, address: Option<String>) -> Result<String> {
+    if let Lookup::Song(SongRef {
+        isrc: Some(isrc), ..
+    }) = &lookup
+    {
+        return Ok(song_link(isrc));
     }
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     let client = CLIENT.get_or_init(|| {
@@ -32,22 +56,22 @@ pub async fn resolve(song: SongRef, address: Option<String>) -> Result<String> {
             .build()
             .unwrap_or_default()
     });
-    let query: Vec<(&str, &str)> = match &address {
-        Some(address) => vec![("url", address)],
-        None => vec![("title", &song.title), ("artist", song.artist())],
+    let (route, by_name) = lookup.by_name();
+    let query = match &address {
+        Some(address) => vec![("url", address.as_str())],
+        None => by_name,
     };
     #[derive(Deserialize)]
     struct Found {
-        isrc: String,
+        page: String,
     }
     let found: Found = client
-        .get(format!("{API}/t"))
+        .get(format!("{API}/{route}"))
         .query(&query)
         .send()
         .await?
         .error_for_status()?
         .json()
         .await?;
-    let isrc = Isrc::read(&found.isrc).context("sono.rs answered with no ISRC")?;
-    Ok(link(&isrc))
+    Ok(found.page)
 }

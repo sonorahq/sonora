@@ -5,6 +5,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
 use music::features::{FolderEdits, PlaylistVisibility, Radio, ServerShares, SmartPlaylists};
+use music::universal::Lookup;
 use music::{
     Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, SongRef, Track,
     TrackId,
@@ -80,7 +81,13 @@ impl Item {
         match self {
             Self::Album(album) => album_menu(album.clone(), playback, menus, cx),
             Self::Playlist(playlist) => playlist_menu(playlist.clone(), playback, menus, cx),
-            Self::Artist(artist) => artist_menu(artist.clone(), playback, opened_here, cx),
+            Self::Artist(artist) => artist_menu(
+                artist.clone(),
+                playback,
+                opened_here,
+                menus.link_submenu(),
+                cx,
+            ),
             Self::Track(track) => menus.for_track(track, cx),
             Self::Folder(pin) => folder_menu(pin, menus, cx),
         }
@@ -361,44 +368,26 @@ impl ItemMenu {
         }
     }
 
-    /// The Copy link submenu of one song: its universal sono.rs link, which opens on any
-    /// service, and the link to it on its own provider. A station gets the plain Copy link item,
-    /// since sono.rs knows only songs.
+    /// The Copy link submenu of one song. A station gets the plain Copy link item, since
+    /// sono.rs knows only songs.
     fn track_link_item(&self, track: &Track, target: Option<Shelved>, cx: &App) -> MenuItem {
-        let Some(song) = SongRef::of(track) else {
-            return copy_link_item("copy-track-link", MediaKind::Track, target, cx);
-        };
-        let address = share_link(MediaKind::Track, target.as_ref(), cx).ok();
-        let universal = MenuItem::new("copy-universal-link", t!("menu-copy-link-universal"))
-            .icon("icons/sonora-logo.svg")
-            .trailing(
-                Hint::new("universal-link-hint", t!("menu-copy-link-universal-hint"))
-                    .perch(Perch::Above),
-            )
-            .on_click(move |_, _, cx| {
-                let links = Sonora::global(cx).links.clone();
-                let (song, address) = (song.clone(), address.clone());
-                links.update(cx, |links, cx| links.share_universal(song, address, cx));
-            });
-        let provider = target
-            .as_ref()
-            .filter(|target| !target.shelf.local())
-            .and_then(|_| {
-                let session = Sonora::global(cx).session.read(cx);
-                Some((session.provider_name()?, session.provider_slug()?))
-            })
-            .map(|(provider, slug)| {
-                let item =
-                    MenuItem::new("copy-track-link", provider).icon(ProviderMark::of(slug).logo());
-                link_action(item, MediaKind::Track, target.clone(), cx)
-            });
-        let links = Menu::new("link-submenu")
-            .w(SUBMENU_WIDTH)
-            .item(universal)
-            .items(provider);
-        MenuItem::new("copy-link", t!("menu-copy-link"))
-            .icon("icons/link.svg")
-            .submenu(links, self.link_submenu.clone())
+        match SongRef::of(track) {
+            Some(song) => copy_link_menu(
+                "copy-track-link",
+                MediaKind::Track,
+                target,
+                Lookup::Song(song),
+                self.link_submenu.clone(),
+                cx,
+            ),
+            None => copy_link_item("copy-track-link", MediaKind::Track, target, cx),
+        }
+    }
+
+    /// The state of the Copy link submenu, for a menu built outside this one such as an
+    /// artist's.
+    pub(crate) fn link_submenu(&self) -> SubmenuState {
+        self.link_submenu.clone()
     }
 
     fn build(
@@ -1167,10 +1156,19 @@ pub(crate) fn album_menu(
             .into_iter()
             .chain(collection_queue_items(from, playback, cx))
             .collect(),
-            vec![copy_link_item(
+            vec![copy_link_menu(
                 "copy-album-link",
                 MediaKind::Album,
                 Some(Shelved::item(&album_id)),
+                Lookup::Album {
+                    artist: album
+                        .artist_refs
+                        .first()
+                        .map(|artist| artist.name.clone())
+                        .unwrap_or_else(|| album.artists.clone()),
+                    title: album.name.clone(),
+                },
+                menus.link_submenu.clone(),
                 cx,
             )],
         ],
@@ -1204,11 +1202,12 @@ fn artist_tiles(artist: &SavedArtist, cx: &App) -> Vec<Tile> {
 }
 
 /// An artist's menu: the tiles on top, then the artist page unless it is open already, playing
-/// and queueing the artist, and the link.
+/// and queueing the artist, and the link. `links` holds the Copy link submenu's state.
 pub(crate) fn artist_menu(
     artist: SavedArtist,
     playback: Entity<Playback>,
     opened_here: bool,
+    links: SubmenuState,
     cx: &App,
 ) -> Menu {
     let artist_id = artist.id.clone();
@@ -1244,10 +1243,14 @@ pub(crate) fn artist_menu(
             ))
             .chain(collection_queue_items(played, playback, cx))
             .collect(),
-            vec![copy_link_item(
+            vec![copy_link_menu(
                 "copy-artist-link",
                 MediaKind::Artist,
                 Some(Shelved::item(&artist_id)),
+                Lookup::Artist {
+                    name: artist.name.clone(),
+                },
+                links,
                 cx,
             )],
         ],
@@ -1814,6 +1817,49 @@ fn saved_track(id: &TrackId, cx: &App) -> Option<Track> {
         .iter()
         .find(|track| track.id.as_ref() == Some(id))
         .cloned()
+}
+
+/// The Copy link submenu: the universal sono.rs link of what `lookup` names, which opens on any
+/// service, and the link to `target` on its own provider. A local item has only the universal
+/// link, which sono.rs finds by name. `id` names the provider link's row.
+fn copy_link_menu(
+    id: &'static str,
+    kind: MediaKind,
+    target: Option<Shelved>,
+    lookup: Lookup,
+    state: SubmenuState,
+    cx: &App,
+) -> MenuItem {
+    let address = share_link(kind, target.as_ref(), cx).ok();
+    let universal = MenuItem::new("copy-universal-link", t!("menu-copy-link-universal"))
+        .icon("icons/sonora-logo.svg")
+        .trailing(
+            Hint::new("universal-link-hint", t!("menu-copy-link-universal-hint"))
+                .perch(Perch::Above),
+        )
+        .on_click(move |_, _, cx| {
+            let links = Sonora::global(cx).links.clone();
+            let (lookup, address) = (lookup.clone(), address.clone());
+            links.update(cx, |links, cx| links.share_universal(lookup, address, cx));
+        });
+    let provider = target
+        .as_ref()
+        .filter(|target| !target.shelf.local())
+        .and_then(|_| {
+            let session = Sonora::global(cx).session.read(cx);
+            Some((session.provider_name()?, session.provider_slug()?))
+        })
+        .map(|(provider, slug)| {
+            let item = MenuItem::new(id, provider).icon(ProviderMark::of(slug).logo());
+            link_action(item, kind, target.clone(), cx)
+        });
+    let links = Menu::new("link-submenu")
+        .w(SUBMENU_WIDTH)
+        .item(universal)
+        .items(provider);
+    MenuItem::new("copy-link", t!("menu-copy-link"))
+        .icon("icons/link.svg")
+        .submenu(links, state)
 }
 
 /// The Copy link item. The link is made while the menu is built, so an item with no link shows
