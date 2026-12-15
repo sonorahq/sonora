@@ -308,7 +308,14 @@ impl YouTubeProvider {
                     })
                     .collect();
                 let refreshed = accounts::refresh(channels.clone(), authuser, listed);
+                // a sign-out or another channel picked while this restore ran stays as it is
+                let unchanged = matches!(
+                    self.saved(),
+                    Some(Saved::Cookies { authuser: kept, page_id: ref page, .. })
+                        if kept == authuser && page.as_deref() == page_id
+                );
                 if refreshed != channels
+                    && unchanged
                     && let Err(error) =
                         self.store_cookies(cookies, authuser, page_id.map(str::to_owned), refreshed)
                 {

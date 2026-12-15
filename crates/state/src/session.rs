@@ -630,8 +630,8 @@ impl Session {
     }
 
     /// Makes the stored sign-in of `slug` act as its identity `id`, and opens that account.
-    /// One already in use is rebuilt around the new identity. Fails when the choice cannot be
-    /// kept, and leaves the session as it was.
+    /// One already in use is rebuilt around the new identity. Fails while another sign-in is
+    /// under way or when the choice cannot be kept, and leaves the session as it was.
     pub fn switch_identity(
         &mut self,
         slug: &str,
@@ -639,7 +639,7 @@ impl Session {
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         if self.is_pending() {
-            return Ok(());
+            anyhow::bail!("another sign-in is under way");
         }
         let Some(provider) = self
             .providers
