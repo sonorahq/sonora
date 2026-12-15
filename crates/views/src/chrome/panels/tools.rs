@@ -101,12 +101,14 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Artists => &Library(LibraryTab::Artists),
         Item::Playlists => &Library(LibraryTab::Playlists),
         Item::Radio => &Radio,
+        Item::Pinned => &Pinned,
         Item::Equalizer => &Equalizer,
         Item::Back => &Back,
         Item::Forward => &Forward,
         Item::Refresh => &Refresh,
         Item::Fullscreen => &Fullscreen,
         Item::MiniPlayer => &MiniPlayer,
+        Item::Volume => &Volume,
         Item::Lyrics => &Side(SideTab::Lyrics),
         Item::Queue => &Side(SideTab::Queue),
         Item::Members => &Side(SideTab::Members),
@@ -114,6 +116,9 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Sessions => &Sessions,
         Item::QuickSearch => &QuickSearch,
         Item::Separator => &Separator,
+        Item::Outputs => &Outputs,
+        Item::LeftToggle => &Toggle(SidebarSide::Left),
+        Item::RightToggle => &Toggle(SidebarSide::Right),
     }
 }
 
@@ -397,6 +402,23 @@ impl Tool for MiniPlayer {
     }
 }
 
+/// The volume, which the player bar draws itself as its mute button and slider.
+struct Volume;
+
+impl Tool for Volume {
+    fn label(&self) -> &'static str {
+        "player-volume"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/volume-2.svg"
+    }
+
+    fn pressable(&self) -> bool {
+        false
+    }
+}
+
 /// A tab of the right panel, shown only while the window has room for the panel.
 struct Side(SideTab);
 
@@ -507,6 +529,23 @@ impl Tool for QuickSearch {
     }
 }
 
+/// The sidebar's pinned section, which the sidebar draws itself where the item stands.
+struct Pinned;
+
+impl Tool for Pinned {
+    fn label(&self) -> &'static str {
+        NavEntry::Pins.key()
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/pin.svg"
+    }
+
+    fn pressable(&self) -> bool {
+        false
+    }
+}
+
 /// A rule between two items, which a slot draws as a line rather than a button.
 struct Separator;
 
@@ -517,6 +556,54 @@ impl Tool for Separator {
 
     fn icon(&self) -> &'static str {
         "icons/minus.svg"
+    }
+
+    fn pressable(&self) -> bool {
+        false
+    }
+}
+
+/// The picker of the device Sonora plays through, which the bar that holds it draws with its
+/// list of devices.
+struct Outputs;
+
+impl Tool for Outputs {
+    fn label(&self) -> &'static str {
+        "settings-output-device"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/speaker.svg"
+    }
+
+    fn pressable(&self) -> bool {
+        false
+    }
+}
+
+/// Which sidebar a [`Toggle`] shows or hides.
+#[derive(Clone, Copy)]
+enum SidebarSide {
+    Left,
+    Right,
+}
+
+/// A sidebar's button, which the title bar draws itself at the one place it stands.
+struct Toggle(SidebarSide);
+
+impl Tool for Toggle {
+    fn label(&self) -> &'static str {
+        match self.0 {
+            SidebarSide::Left => "nav-sidebar",
+            SidebarSide::Right => "nav-sidebar-right",
+        }
+    }
+
+    fn icon(&self) -> &'static str {
+        match self.0 {
+            SidebarSide::Left => "icons/panel-left-open.svg",
+            SidebarSide::Right => "icons/panel-right-open.svg",
+        }
     }
 
     fn pressable(&self) -> bool {

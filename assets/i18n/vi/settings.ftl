@@ -445,7 +445,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Điều khiển từ xa Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Sessions
-settings-sessions-button = Hiện nút Sessions
 settings-sessions-official = Dùng máy chủ Sonora Sessions chính thức
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Menu ngữ cảnh thích ứng

@@ -445,7 +445,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin リモート操作
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = セッション
-settings-sessions-button = セッションボタンを表示
 settings-sessions-official = 公式の Sonora Sessions サーバーを使う
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = アダプティブコンテキストメニュー

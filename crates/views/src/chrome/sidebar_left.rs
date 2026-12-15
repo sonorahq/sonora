@@ -10,15 +10,15 @@ use ui::{
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, DragMoveEvent, Entity, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, ScrollHandle, SharedString, svg,
+    AnyElement, App, Context, DragMoveEvent, Entity, MouseButton, MouseDownEvent, Pixels, Point,
+    Render, ScrollHandle, SharedString, svg,
 };
 use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
-    Addition, AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora,
-    Variant,
+    Addition, AppSettings, Item, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot,
+    Sonora, Variant,
 };
 
 use crate::chrome::panels;
@@ -46,9 +46,6 @@ const BORDER: Pixels = px(1.);
 /// How far the scrollbar's thumb stands in from the sidebar's edge, which sets it about midway
 /// between the rows and the sheet's edge.
 const BAR_INSET: Pixels = px(2.);
-/// The side padding of a navigation row, which the library heading lines up with. It matches
-/// the regular `ui::Button`.
-const ROW_INSET: Pixels = px(12.);
 
 pub(crate) struct SidebarLeft {
     settings: Entity<AppSettings>,
@@ -87,6 +84,7 @@ impl SidebarLeft {
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&pins, |_, _, cx| cx.notify()).detach();
+        panels::watch_menu(cx);
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         let stations = Sonora::global(cx).radio_stations.clone();
         cx.observe(&stations, |_, _, cx| cx.notify()).detach();
@@ -301,94 +299,55 @@ impl SidebarLeft {
         cx.refresh_windows();
     }
 
-    /// The sidebar's two slots of navigation rows, on the rail and in the full sidebar alike: the
-    /// rows on top, then the library's under a heading, or a rule on the rail. While the bars are
-    /// arranged both slots show as tiles, empty or not.
+    /// The sidebar's navigation rows, on the rail and in the full sidebar alike, with the pinned
+    /// section wherever its item stands. While the bars are arranged the slot shows as tiles,
+    /// empty or not, and the pinned section as the tile standing for it.
     fn navigation(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let folded = self.folded();
-        let variant = match folded {
+        let variant = match self.folded() {
             true => Variant::Compact,
             false => Variant::Full,
         };
         let mut rows = Vec::new();
         if panels::tiled(cx) {
-            for slot in [Slot::Sidebar, Slot::Library] {
-                if slot == Slot::Library {
-                    rows.push(match folded {
-                        true => self.divider(cx),
-                        false => self.section("sidebar-library", cx),
-                    });
-                }
-                let tiles = panels::tiles(slot, variant, window, cx);
-                let base = div().id(SharedString::from(format!("sidebar-{}", slot.id())));
-                rows.push(
-                    panels::frame(slot, base, window, cx)
-                        .children(tiles)
-                        .into_any_element(),
-                );
-            }
-            rows.push(self.gap(cx));
+            let slot = Slot::Sidebar;
+            let tiles = panels::tiles(slot, variant, window, cx);
+            let base = div().id(SharedString::from(format!("sidebar-{}", slot.id())));
+            rows.push(
+                panels::frame(slot, base, window, cx)
+                    .children(tiles)
+                    .into_any_element(),
+            );
             return rows;
         }
-        let draw = |slot: Slot, cx: &App| {
-            let drawn = panels::items(slot, cx)
-                .into_iter()
-                .map(|item| (item, panels::control(item, slot, variant, window, cx)))
+        // The slot draws in two runs around the pinned section when it holds it, the second
+        // counting its items from just past the section.
+        let draw = |items: &[Item], start: usize, slot: Slot, cx: &App| {
+            let drawn = items
+                .iter()
+                .map(|item| (*item, panels::control(*item, slot, variant, window, cx)))
                 .collect();
-            panels::lay_out(slot, drawn, cx)
+            panels::lay_out(slot, start, drawn, cx)
         };
-        let top = draw(Slot::Sidebar, cx);
-        let library = draw(Slot::Library, cx);
-        let (some_top, some_library) = (!top.is_empty(), !library.is_empty());
-        rows.extend(top);
-        match folded {
-            true if some_top && some_library => rows.push(self.divider(cx)),
-            true => {}
-            false if some_library => rows.push(self.section("sidebar-library", cx)),
-            false => {}
+        let slot = Slot::Sidebar;
+        let items = panels::items(slot, cx);
+        let Some(at) = items.iter().position(|item| *item == Item::Pinned) else {
+            rows.extend(draw(&items, 0, slot, cx));
+            return rows;
+        };
+        rows.extend(draw(&items[..at], 0, slot, cx));
+        let mut pins = self.pins(window, cx).into_iter();
+        // The header stands for the section, so a right click on it opens the item's menu.
+        if let Some(header) = pins.next() {
+            rows.push(panels::pickable(slot, at, Item::Pinned, header));
         }
-        rows.extend(library);
-        if some_library && !folded {
-            rows.push(self.gap(cx));
-        }
+        rows.extend(pins);
+        rows.extend(draw(&items[at + 1..], at + 1, slot, cx));
         rows
     }
 
-    /// A heading over a group of entries, set like a settings group's heading. It starts where
-    /// the glyphs of the rows below it start.
-    fn section(&self, key: &'static str, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(theme.metrics.control_small)
-            .pl(ROW_INSET)
-            .mt(theme.metrics.pad)
-            .child(
-                Label::new(i18n::lookup(key, None))
-                    .eyebrow()
-                    .font_weight(FontWeight::MEDIUM),
-            )
-            .into_any_element()
-    }
-
-    /// The space between the library rows and the pinned section under them.
-    fn gap(&self, cx: &App) -> AnyElement {
-        div().h(cx.theme().metrics.pad).into_any_element()
-    }
-
-    /// A rule between two groups on the rail, where there is no room for a heading.
-    fn divider(&self, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-
-        div()
-            .h(BORDER)
-            .mx_2()
-            .my_1()
-            .bg(theme.sidebar_border)
-            .into_any_element()
+    /// Whether the pinned section stands in the sidebar, so a pin dropped on it lands somewhere.
+    fn pins_placed(&self, cx: &App) -> bool {
+        self.settings.read(cx).panels().holds(Item::Pinned)
     }
 
     /// The pinned section: its header, and its entries once it is expanded.
@@ -856,8 +815,7 @@ impl Render for SidebarLeft {
         }
 
         panels::animate(window, cx);
-        let mut rows = self.navigation(window, cx);
-        rows.extend(self.pins(window, cx));
+        let rows = self.navigation(window, cx);
 
         let overlaid = self.overlays();
         let rail = self.folded();
@@ -893,6 +851,10 @@ impl Render for SidebarLeft {
             }))
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedPin>, _, cx| {
+                    // Without the pinned section there is nowhere for a pin to land.
+                    if !this.pins_placed(cx) {
+                        return;
+                    }
                     // The sidebar takes any pin, so a row dropped here stays where it came from.
                     event
                         .drag(cx)
@@ -912,6 +874,9 @@ impl Render for SidebarLeft {
                 }),
             )
             .on_drop(cx.listener(|this, dragged: &DraggedPin, window, cx| {
+                if !this.pins_placed(cx) {
+                    return;
+                }
                 let gap = this.drop_gap.take();
                 this.dropping = false;
                 match (this.drop_into.take(), dragged.is_group()) {
@@ -992,7 +957,8 @@ impl Render for SidebarLeft {
                     )
                     .children(perch.map(|perch| super::Chrome::sidebar_perch(perch, cx))),
             )
-            .children(self.menu(cx));
+            .children(self.menu(cx))
+            .children(panels::item_menu(&[Slot::Sidebar], cx));
 
         match overlaid {
             false => panel.into_any_element(),

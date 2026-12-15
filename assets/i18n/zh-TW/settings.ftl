@@ -459,7 +459,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin 遠端控制
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = 一起聽
-settings-sessions-button = 顯示一起聽按鈕
 settings-sessions-official = 使用 Sonora 官方一起聽伺服器
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = 自適應快顯選單

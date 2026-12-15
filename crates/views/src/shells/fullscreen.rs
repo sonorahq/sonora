@@ -1085,12 +1085,14 @@ impl FullscreenView {
             tools: Some(
                 dozing(PlayerBar::tools_like(self.sessions.clone(), cx), hide).into_any_element(),
             ),
-            sound: sound.into_any_element(),
-            corner: div()
-                .flex_none()
-                .when_some(drowse(idle), |this, blur| this.blur(blur))
-                .child(self.leave(idle, false, true, window, cx))
-                .into_any_element(),
+            sound: Some(sound.into_any_element()),
+            corner: Some(
+                div()
+                    .flex_none()
+                    .when_some(drowse(idle), |this, blur| this.blur(blur))
+                    .child(self.leave(idle, false, true, window, cx))
+                    .into_any_element(),
+            ),
         };
         let base = div()
             .id("fullscreen-bar")

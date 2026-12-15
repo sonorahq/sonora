@@ -483,7 +483,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin 원격 제어
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = 세션
-settings-sessions-button = 세션 버튼 표시
 settings-sessions-official = 공식 Sonora 세션 서버 사용
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = 적응형 컨텍스트 메뉴

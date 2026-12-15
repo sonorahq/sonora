@@ -21,6 +21,7 @@ use ui::{
     SubmenuState,
 };
 
+use crate::chrome::OutputPicker;
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::panels::{self, Look};
@@ -112,6 +113,8 @@ pub(crate) struct TitleBar {
     /// The place of the refresh button, which grows and folds as pages that reload come and go.
     slots: Slots,
     downloads: Entity<DownloadsButton>,
+    /// The output device picker, drawn where the listener placed it along the bar.
+    outputs: Entity<OutputPicker>,
     /// The account menu's group, so it closes when another of the bar's menus opens.
     popovers: Popovers,
     /// The account menu's submenu for each provider with several accounts, by the provider's
@@ -127,6 +130,7 @@ impl TitleBar {
     pub fn new(search: Entity<SearchView>, cx: &mut Context<Self>) -> Self {
         let navigation = router::trail(cx);
         let settings = Sonora::global(cx).settings.clone();
+        let popovers = Popovers::default();
 
         cx.observe(&navigation, |this, _, cx| {
             this.busy = None;
@@ -135,6 +139,7 @@ impl TitleBar {
         .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        panels::watch_menu(cx);
         cx.observe(&Sonora::global(cx).session.clone(), |_, _, cx| cx.notify())
             .detach();
         // Radio placed in the bar shows once there is a station.
@@ -155,7 +160,8 @@ impl TitleBar {
             spin: Spin::default(),
             slots: Slots::new(HISTORY_GAP),
             downloads: cx.new(DownloadsButton::new),
-            popovers: Popovers::default(),
+            outputs: cx.new(|cx| OutputPicker::button(popovers.clone(), false, cx)),
+            popovers,
             providers: HashMap::new(),
             context_menu: None,
         }
@@ -241,6 +247,7 @@ impl TitleBar {
                                 .update(cx, |search, cx| search.title_field(width, window, cx)),
                         )
                     }
+                    Item::Outputs => Some(self.outputs.clone().into_any_element()),
                     item => panels::control(item, slot, slot.variant(), window, cx),
                 };
                 (item, element)
@@ -248,8 +255,28 @@ impl TitleBar {
             .collect();
         base.role(Role::Toolbar)
             .aria_label(i18n::lookup(slot.key(), None))
-            .children(panels::lay_out(slot, drawn, cx))
+            .children(panels::lay_out(slot, 0, drawn, cx))
             .into_any_element()
+    }
+
+    /// What stands at the fixed place of a sidebar's button: its tile while the bars are
+    /// arranged, the working `button` while the slot holds it, and nothing once it was taken out.
+    fn toggle_place(
+        &mut self,
+        slot: Slot,
+        turn: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+        button: impl FnOnce(&Self, &mut Context<Self>) -> AnyElement,
+    ) -> Option<AnyElement> {
+        if panels::tiled(cx) {
+            return Some(self.items(slot, turn, window, cx));
+        }
+        let item = slot.only()?;
+        if !panels::items(slot, cx).contains(&item) {
+            return None;
+        }
+        Some(panels::pickable(slot, 0, item, button(self, cx)))
     }
 
     /// Opens the bar's menu at `position`. The bars have nothing to offer while they are being
@@ -534,15 +561,23 @@ impl Render for TitleBar {
         let start = self.items(Slot::TitleStart, turn, window, cx);
         let center = self.items(Slot::TitleCenter, turn, window, cx);
         let end = self.items(Slot::TitleEnd, turn, window, cx);
+        let sidebar_right = self
+            .options
+            .sidebar_right
+            .filter(|_| SidebarRight::available(window));
+        let left_toggle = self.toggle_place(Slot::LeftToggle, turn, window, cx, |this, _| {
+            this.toggle().into_any_element()
+        });
+        let right_toggle = sidebar_right.and_then(|open| {
+            self.toggle_place(Slot::RightToggle, turn, window, cx, move |this, cx| {
+                this.lyrics_toggle(open, cx).into_any_element()
+            })
+        });
         self.slots.settle();
         let menu = self.menu(window, cx);
         let theme = cx.theme();
         let height = ui::snapped(theme.metrics.title_bar, window);
         let navigation = self.options.navigation;
-        let sidebar_right = self
-            .options
-            .sidebar_right
-            .filter(|_| SidebarRight::available(window));
         let content = self.options.content.clone();
         let window_fullscreen = window.is_fullscreen();
         let settings = self.settings.read(cx);
@@ -644,7 +679,7 @@ impl Render for TitleBar {
                     .when(leading, |this| {
                         this.child(window_controls(true, traffic_light))
                     })
-                    .when(navigation, |this| this.child(self.toggle())),
+                    .when(navigation, |this| this.children(left_toggle)),
             )
             .child(
                 div()
@@ -691,9 +726,7 @@ impl Render for TitleBar {
                         // The end slot stands right beside the account button, past the rule after
                         // the current screen's controls, so it stays put as they come and go.
                         .when(navigation, |this| this.child(end).child(self.account(cx)))
-                        .when_some(sidebar_right, |this, open| {
-                            this.child(self.lyrics_toggle(open, cx))
-                        }),
+                        .children(right_toggle),
                 )
             })
             .when(decorated && !leading, |this| {
@@ -712,6 +745,16 @@ impl Render for TitleBar {
                 )
             })
             .children(menu)
+            .children(panels::item_menu(
+                &[
+                    Slot::TitleStart,
+                    Slot::TitleCenter,
+                    Slot::TitleEnd,
+                    Slot::LeftToggle,
+                    Slot::RightToggle,
+                ],
+                cx,
+            ))
     }
 }
 
