@@ -32,6 +32,7 @@ menu-view-details = View details
 menu-copy-link = Copy link
 menu-copy-link-universal = Sonora
 menu-copy-link-universal-hint = Opens on any service through sono.rs
+menu-copy-local-path = Local path
 menu-select-all = Select all
 menu-remove-from-queue = Remove from queue
 menu-export-playlist = Export playlist…

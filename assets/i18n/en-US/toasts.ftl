@@ -212,6 +212,7 @@ toast-settings-unmoved = Fix { $name } and restart Sonora to keep your settings
 toast-tray-unavailable = There is no system tray to put the icon in
 toast-autostart-failed = Could not change whether Sonora opens at login
 toast-link-copied = Link copied
+toast-path-copied = Path copied
 toast-share-failed = The server could not make a share link
 toast-universal-link-failed = sono.rs could not find it
 toast-lyrics-copied = Lyrics copied

@@ -20,6 +20,7 @@ use ui::{
     PinKind, Scrollbar, SubmenuState,
 };
 
+use crate::shared::blend::LOCAL_MARK;
 use crate::shared::confirm::Confirm;
 use crate::shared::copy_text;
 use crate::shared::local;
@@ -1821,8 +1822,9 @@ fn saved_track(id: &TrackId, cx: &App) -> Option<Track> {
 
 /// The Copy link submenu: the universal sono.rs link of what `lookup` names, which opens on any
 /// service, and the link to `target` on its own provider. sono.rs is asked as soon as the
-/// submenu opens, so the click copies at once. A local item has only the universal
-/// link, which sono.rs finds by name. `id` names the provider link's row.
+/// submenu opens, so the click copies at once. A local item offers the path of its file or
+/// folder in place of a provider link, and sono.rs finds it by name, so the path never leaves
+/// the machine. `id` names the provider link's row.
 fn copy_link_menu(
     id: &'static str,
     kind: MediaKind,
@@ -1831,7 +1833,14 @@ fn copy_link_menu(
     state: SubmenuState,
     cx: &App,
 ) -> MenuItem {
-    let address = share_link(kind, target.as_ref(), cx).ok();
+    let shared = share_link(kind, target.as_ref(), cx).ok();
+    let (address, local) = match target.as_ref().is_some_and(|target| target.shelf.local()) {
+        true => (
+            None,
+            shared.and_then(|link| link.strip_prefix("file://").map(str::to_owned)),
+        ),
+        false => (shared, None),
+    };
     let prefetch = {
         let (lookup, address) = (lookup.clone(), address.clone());
         move |cx: &mut App| {
@@ -1864,12 +1873,18 @@ fn copy_link_menu(
             let item = MenuItem::new(id, provider).icon(ProviderMark::of(slug).logo());
             link_action(item, kind, target.clone(), cx)
         });
+    let path = local.map(|path| {
+        MenuItem::new("copy-local-path", t!("menu-copy-local-path"))
+            .icon(LOCAL_MARK)
+            .on_click(move |_, _, cx| copy_text(path.clone(), "toast-path-copied", cx))
+    });
     // the lookup starts as the submenu opens, so the link is ready by the time it is picked
     let links = Menu::new("link-submenu")
         .w(SUBMENU_WIDTH)
         .on_shown(prefetch)
         .item(universal)
-        .items(provider);
+        .items(provider)
+        .items(path);
     MenuItem::new("copy-link", t!("menu-copy-link"))
         .icon("icons/link.svg")
         .submenu(links, state)
