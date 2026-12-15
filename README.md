@@ -9,8 +9,6 @@
   ·
   <a href="https://sonorahq.org/docs">Docs</a>
   ·
-  <a href="https://sonorahq.org/docs/roadmap">Roadmap</a>
-  ·
   <a href="https://sonorahq.org/faq">FAQ</a>
 </p>
 
