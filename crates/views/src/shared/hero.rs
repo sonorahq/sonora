@@ -738,7 +738,7 @@ impl RenderOnce for PageHero {
                     meta: Some(skeleton_line(theme.text(Text::Small)).child(meta)),
                     actions: Some(Actions::known(actions, ACTION_SKELETON)),
                 }
-                .place(&pose, &folding),
+                .place(&pose, &folding, window),
                 None => column
                     .children(eyebrow)
                     .child(skeleton_line(title_size).child(title))
@@ -886,7 +886,7 @@ impl RenderOnce for PageHero {
                             meta: self.meta.map(|strip| meta(strip.one_line(SHADOW_ROOM))),
                             actions,
                         }
-                        .place(&pose, &folding)
+                        .place(&pose, &folding, window)
                     }
                     None => column
                         .children(eyebrow)
@@ -970,6 +970,8 @@ struct Pose {
     title_size: Pixels,
     title_line: Pixels,
     title_top: Pixels,
+    /// Whether the title is between its resting and compact sizes and has to draw unhinted.
+    scaling: bool,
     meta_top: Pixels,
     /// How opaque the actions under the meta stand, and where. They stand nowhere at 0.
     below: f32,
@@ -1097,6 +1099,27 @@ impl Folding {
         )
     }
 
+    /// The total width the text column gains from the shrinking cover and gap by the end of the
+    /// fold.
+    fn full_growth(&self) -> Pixels {
+        (self.cover - self.thumb) + (self.gap - self.thumb_gap)
+    }
+
+    /// How far from the column's right edge the meta strip lays out and clips for `pose`, given
+    /// the edge actions' width. The layout width moves monotonically from the resting width to
+    /// the compact width and never dips below it while the cover is still shrinking. The clip
+    /// keeps a strip that fills the compact width from touching the edge buttons as they fade in.
+    fn meta_bounds(&self, pose: &Pose, actions: Option<Pixels>) -> (Pixels, Pixels) {
+        let reach = actions.map_or(Pixels::ZERO, |width| width + self.aside);
+        let narrow = (reach - self.full_growth()).max(Pixels::ZERO);
+        let layout = pose.grown + narrow * pose.beside;
+        let clip = match (pose.edge > 0., actions) {
+            (true, Some(width)) => layout.max((width - pose.slide).max(Pixels::ZERO)),
+            _ => layout,
+        };
+        (layout, clip)
+    }
+
     /// The hero `progress` of the way through its fold, keeping `above` of room over its cover
     /// at rest. The sizes that make its height move in step with the progress, which follows the
     /// scroll, so the hero's foot stays on the content below it; the type and the places it
@@ -1138,6 +1161,7 @@ impl Folding {
             title_size,
             title_line,
             title_top,
+            scaling: linear > 0. && linear < 1. && self.title.0 != self.title.1,
             meta_top,
             below: 1. - leaving,
             // The actions stand on the foot at rest, where the text's settle does not reach.
@@ -1158,11 +1182,21 @@ impl Folding {
 impl Column {
     /// Stands the parts where `pose` puts them, the text at the left, which keeps clear of the
     /// actions wherever they stand at the right edge.
-    fn place(self, pose: &Pose, folding: &Folding) -> Div {
-        let reach = self.actions.as_ref().map_or(Pixels::ZERO, |actions| {
-            actions.width.unwrap_or_default() + folding.aside
-        });
+    fn place(self, pose: &Pose, folding: &Folding, window: &Window) -> Div {
+        let actions = self
+            .actions
+            .as_ref()
+            .map(|actions| actions.width.unwrap_or_default());
+        let reach = actions.map_or(Pixels::ZERO, |width| width + folding.aside);
         let beside = reach * pose.beside;
+        let (meta_right, meta_clip) = folding.meta_bounds(pose, actions);
+        let overhang = meta_clip - meta_right;
+        // gpui snaps a text element's line height to whole device pixels, which shifts its
+        // baseline by half the rounding error. Counter that shift while the title scales.
+        let title_shift = match pose.scaling {
+            true => (pose.title_line - line(pose.title_size, window)) / 2.,
+            false => Pixels::ZERO,
+        };
         div()
             .relative()
             .flex_1()
@@ -1177,20 +1211,37 @@ impl Column {
                     .bottom(pose.art - pose.title_top + folding.spacing + pose.drift)
                     .opacity(pose.eyebrow)
             }))
+            // Opting out on an inset wrapper whose own origin stays on the grid keeps the title's
+            // fractional top and unhinted outlines off the grid for the whole fold.
             .child(
-                self.title
+                div()
                     .absolute()
-                    .top(pose.title_top)
-                    .left_0()
-                    .right(beside),
+                    .inset_0()
+                    .when(pose.scaling, |this| this.pixel_snap(false))
+                    .child(
+                        self.title
+                            .absolute()
+                            .top(pose.title_top + title_shift)
+                            .left_0()
+                            .right(beside),
+                    ),
             )
-            // The meta keeps the width it has at rest, so no fact comes or goes as the hero folds
-            // until the actions at the right edge need the room.
+            // The meta lays out at no less than its compact width, so a fact that fits compact
+            // never drops mid-fold and pops back in as the cover finishes shrinking.
             .children(self.meta.map(|meta| {
-                meta.absolute()
-                    .top(pose.meta_top)
-                    .left_0()
-                    .right(beside.max(pose.grown))
+                div()
+                    .absolute()
+                    .top(pose.meta_top - SHADOW_ROOM)
+                    .left(-SHADOW_ROOM)
+                    .right(meta_clip)
+                    .h(folding.small + SHADOW_ROOM * 2.)
+                    .when(overhang > Pixels::ZERO, |this| this.overflow_hidden())
+                    .child(
+                        meta.absolute()
+                            .top(SHADOW_ROOM)
+                            .left(SHADOW_ROOM)
+                            .right(-overhang),
+                    )
             }))
             .children(self.actions.and_then(|actions| actions.place(pose)))
     }
@@ -1554,6 +1605,51 @@ mod tests {
                 }
                 last = pose;
             }
+        }
+    }
+
+    #[test]
+    fn the_meta_width_never_dips_below_compact_as_the_hero_folds() {
+        let folding = folding(true);
+        let rest_width = px(600.);
+        for actions in [None, Some(px(40.)), Some(px(280.))] {
+            let compact = folding.at(1., folding.pad);
+            let (compact_right, compact_clip) = folding.meta_bounds(&compact, actions);
+            let compact_width = rest_width + compact.grown - compact_right;
+            assert_eq!(compact_clip, compact_right);
+
+            let rest = folding.at(0., folding.pad);
+            let (rest_right, rest_clip) = folding.meta_bounds(&rest, actions);
+            assert_eq!((rest_right, rest_clip), (Pixels::ZERO, Pixels::ZERO));
+
+            let mut prev_width = rest_width;
+            for progress in steps() {
+                let pose = folding.at(progress, folding.pad);
+                let (layout, clip) = folding.meta_bounds(&pose, actions);
+                let width = rest_width + pose.grown - layout;
+                assert!(width <= prev_width + px(0.001), "{actions:?} {progress}");
+                assert!(width >= compact_width - px(0.001), "{actions:?} {progress}");
+                assert!(clip >= layout, "{actions:?} {progress}");
+                if let Some(buttons) = actions
+                    && pose.edge > 0.
+                {
+                    assert!(
+                        clip >= (buttons - pose.slide).max(Pixels::ZERO) - px(0.001),
+                        "{actions:?} {progress}"
+                    );
+                }
+                prev_width = width;
+            }
+        }
+    }
+
+    #[test]
+    fn the_title_scales_unhinted_only_while_folding() {
+        let folding = folding(true);
+        assert!(!folding.at(0., folding.pad).scaling);
+        assert!(!folding.at(1., folding.pad).scaling);
+        for progress in steps().skip(1).take(999) {
+            assert!(folding.at(progress, folding.pad).scaling, "{progress}");
         }
     }
 }
