@@ -67,7 +67,8 @@ enum Saved {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_id: Option<String>,
         /// Every account and channel the cookies reach, for the switch in settings. A sign-in
-        /// kept before the switch existed has none until its next restore lists them.
+        /// kept before the switch existed learns only the channels of its own Google account,
+        /// on its next restore.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         channels: Vec<accounts::Channel>,
     },

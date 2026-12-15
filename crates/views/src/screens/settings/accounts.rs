@@ -978,8 +978,15 @@ impl SettingsView {
                         Some(_) => kept,
                         None => Vec::new(),
                     };
+                    // only the account in use ticks the channel it acts as
                     let identities = match channels {
-                        true => identities,
+                        true => identities
+                            .into_iter()
+                            .map(|identity| music::Identity {
+                                active: active && identity.active,
+                                ..identity
+                            })
+                            .collect(),
                         false => Vec::new(),
                     };
                     self.accounts_picker(slug, kept, identities, spare, pending, cx)

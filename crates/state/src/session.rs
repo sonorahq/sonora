@@ -657,8 +657,10 @@ impl Session {
             provider.choose_identity(id)?;
         }
         let in_use = self.provider_slug() == Some(slug) && !self.local_only;
+        let signed_in = matches!(self.state, SessionState::SignedIn(_));
         match (in_use, current) {
-            (true, true) => {}
+            (true, true) if signed_in => {}
+            (true, true) => self.reload(cx),
             (true, false) => self.reload(cx),
             (false, _) => self.switch(slug, cx),
         }

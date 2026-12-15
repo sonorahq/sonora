@@ -92,15 +92,16 @@ pub async fn list(cookies: &str) -> Vec<Account> {
 /// The kept channels brought up to date with `fresh`, what the account switcher of `authuser`
 /// lists now. A channel another authuser already lists keeps its place, since every switcher can
 /// name the channels of the other accounts too. A channel of `authuser` that `fresh` no longer
-/// names is dropped. An empty `fresh` changes nothing.
+/// names is dropped only when `fresh` holds several, since a switcher that did not answer leaves
+/// ytmusic naming the one profile in use.
 pub fn refresh(kept: Vec<Channel>, authuser: usize, fresh: Vec<Channel>) -> Vec<Channel> {
-    if fresh.is_empty() {
-        return kept;
-    }
+    let answered = fresh.len() > 1;
     let mut channels: Vec<Channel> = kept
         .into_iter()
         .filter(|channel| {
-            channel.authuser != authuser || fresh.iter().any(|new| new.key == channel.key)
+            !answered
+                || channel.authuser != authuser
+                || fresh.iter().any(|new| new.key == channel.key)
         })
         .map(
             |channel| match fresh.iter().find(|new| new.key == channel.key) {
@@ -114,7 +115,10 @@ pub fn refresh(kept: Vec<Channel>, authuser: usize, fresh: Vec<Channel>) -> Vec<
         )
         .collect();
     for new in fresh {
-        if !channels.iter().any(|channel| channel.key == new.key) {
+        let known = channels.iter().any(|channel| {
+            channel.key == new.key || channel.is(new.authuser, new.page_id.as_deref())
+        });
+        if !known {
             channels.push(new);
         }
     }
@@ -163,8 +167,12 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_refresh_keeps_every_channel() {
-        let kept = vec![channel(0, Some("p1"), "p1", "Brand")];
-        assert_eq!(refresh(kept.clone(), 0, Vec::new()), kept);
+    fn a_lone_fallback_profile_neither_prunes_nor_doubles_an_id() {
+        let kept = vec![
+            channel(0, None, "@me", "Me"),
+            channel(0, Some("p1"), "p1", "Brand"),
+        ];
+        let fresh = vec![channel(0, None, "@brand", "Brand")];
+        assert_eq!(refresh(kept.clone(), 0, fresh), kept);
     }
 }

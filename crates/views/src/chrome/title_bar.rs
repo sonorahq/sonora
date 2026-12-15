@@ -392,7 +392,7 @@ impl TitleBar {
                 .flat_map(|info| {
                     info.identities
                         .iter()
-                        .map(|identity| identity_item(&session, info.slug, identity))
+                        .map(|identity| identity_item(&session, info.slug, identity, info.active))
                 })
                 .collect();
             let Some(state) = self
@@ -826,8 +826,14 @@ fn switch_item(
 }
 
 /// The account menu row that makes the sign-in of `slug` act as `identity`, one of its accounts
-/// or channels, and opens the start screen once that changes who is listening.
-fn identity_item(session: &Entity<Session>, slug: &'static str, identity: &Identity) -> MenuItem {
+/// or channels, and opens the start screen once that changes who is listening. It is ticked
+/// only while `slug` is the account in use.
+fn identity_item(
+    session: &Entity<Session>,
+    slug: &'static str,
+    identity: &Identity,
+    in_use: bool,
+) -> MenuItem {
     let session = session.clone();
     let id = identity.account.id.clone();
     let switches = !identity.active;
@@ -835,7 +841,7 @@ fn identity_item(session: &Entity<Session>, slug: &'static str, identity: &Ident
         SharedString::from(format!("account-{slug}-{id}")),
         identity.account.name.clone(),
     )
-    .selected(identity.active)
+    .selected(in_use && identity.active)
     .on_click(move |_, _, cx| {
         let before = session.read(cx).provider_slug();
         let switched = session.update(cx, |session, cx| session.switch_identity(slug, &id, cx));
