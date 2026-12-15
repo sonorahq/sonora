@@ -401,6 +401,29 @@ fn is_bare_own_link(text: &str) -> bool {
     }
 }
 
+/// The universal link of a song whose ISRC is known, which needs no lookup.
+fn instant(lookup: &Lookup) -> Option<String> {
+    match lookup {
+        Lookup::Song(SongRef {
+            isrc: Some(isrc), ..
+        }) => Some(universal::song_link(isrc)),
+        _ => None,
+    }
+}
+
+/// What a sono.rs lookup is remembered by: the provider link when there is one, else the name.
+fn universal_key(lookup: &Lookup, address: Option<&str>) -> String {
+    match address {
+        Some(address) => address.to_owned(),
+        None => format!("{lookup:?}"),
+    }
+}
+
+fn copy_link(url: String, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(url));
+    Toasts::show(Outcome::Done, "toast-link-copied", cx);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,27 +451,4 @@ mod tests {
             assert!(!is_bare_own_link(link), "{link}");
         }
     }
-}
-
-/// The universal link of a song whose ISRC is known, which needs no lookup.
-fn instant(lookup: &Lookup) -> Option<String> {
-    match lookup {
-        Lookup::Song(SongRef {
-            isrc: Some(isrc), ..
-        }) => Some(universal::song_link(isrc)),
-        _ => None,
-    }
-}
-
-/// What a sono.rs lookup is remembered by: the provider link when there is one, else the name.
-fn universal_key(lookup: &Lookup, address: Option<&str>) -> String {
-    match address {
-        Some(address) => address.to_owned(),
-        None => format!("{lookup:?}"),
-    }
-}
-
-fn copy_link(url: String, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(url));
-    Toasts::show(Outcome::Done, "toast-link-copied", cx);
 }
