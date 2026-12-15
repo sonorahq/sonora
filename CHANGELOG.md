@@ -44,6 +44,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Deezer tracks show their bit depth or bit rate in the signal path.
 - Place buttons in the middle of the title bar, where Search becomes a field to type in.
 - Show compact headers when scrolling down in playlist, albums, and artist pages.
+- Switch between your YouTube channels and Google accounts from Settings or the account menu.
 
 ### Changed
 

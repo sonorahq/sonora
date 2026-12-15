@@ -117,6 +117,9 @@ pub struct ProviderInfo {
     pub stored: bool,
     /// Whether what is stored is an anonymous session rather than an account.
     pub guest: bool,
+    /// The accounts or channels the stored sign-in can act as without signing in again, the
+    /// one in use marked. A switch between them is offered once there are two.
+    pub identities: Vec<music::Identity>,
     pub active: bool,
     pub pending: bool,
     pub error: Option<Failure>,
@@ -499,6 +502,10 @@ impl Session {
                     protected: provider.protected(),
                     stored: stored[index],
                     guest: provider.stored_guest(),
+                    identities: match stored[index] {
+                        true => provider.identities(),
+                        false => Vec::new(),
+                    },
                     active: self.active == Some(index),
                     pending: self.awaiting == Some(index),
                     error: match &self.error {
@@ -620,6 +627,42 @@ impl Session {
         self.local_only = false;
         self.active = Some(index);
         self.restore(cx);
+    }
+
+    /// Makes the stored sign-in of `slug` act as its identity `id`, and opens that account.
+    /// One already in use is rebuilt around the new identity. Fails when the choice cannot be
+    /// kept, and leaves the session as it was.
+    pub fn switch_identity(
+        &mut self,
+        slug: &str,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        if self.is_pending() {
+            return Ok(());
+        }
+        let Some(provider) = self
+            .providers
+            .iter()
+            .find(|provider| provider.slug() == slug)
+            .cloned()
+        else {
+            anyhow::bail!("no provider goes by {slug}");
+        };
+        let current = provider
+            .identities()
+            .iter()
+            .any(|identity| identity.active && identity.account.id == id);
+        if !current {
+            provider.choose_identity(id)?;
+        }
+        let in_use = self.provider_slug() == Some(slug) && !self.local_only;
+        match (in_use, current) {
+            (true, true) => {}
+            (true, false) => self.reload(cx),
+            (false, _) => self.switch(slug, cx),
+        }
+        Ok(())
     }
 
     pub fn provider_name(&self) -> Option<&'static str> {

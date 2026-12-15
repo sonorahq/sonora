@@ -29,6 +29,7 @@ use crate::shared::cells;
 use crate::shared::marks::ProviderMark;
 use i18n::t;
 use input::{Refresh, ToggleSidebar};
+use music::Identity;
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
 use state::{AppSettings, Item, ProviderInfo, Session, Shelf, Slot, Sonora, Source};
 
@@ -323,13 +324,14 @@ impl TitleBar {
     }
 
     /// Keeps one submenu state for every provider that keeps an account per server and has one,
-    /// and drops the states of providers that no longer do.
+    /// or whose sign-in reaches several accounts or channels, and drops the states of providers
+    /// that no longer do.
     fn keep_provider_menus(&mut self, cx: &App) {
         let kinds: Vec<&'static str> = Sonora::global(cx)
             .session
             .read(cx)
             .providers()
-            .filter(|info| info.spare || info.several)
+            .filter(|info| info.spare || info.several || info.identities.len() > 1)
             .map(|info| info.kind)
             .collect();
         self.providers.retain(|kind, _| kinds.contains(kind));
@@ -374,8 +376,9 @@ impl TitleBar {
             .map(|info| (info.kind, info.slug))
             .collect();
         // A provider with accounts on several servers opens a submenu of them, each under the
-        // name that tells it apart, and a way to add another. One with a single account switches
-        // at once, like any other provider.
+        // name that tells it apart, and a way to add another. A sign-in that reaches several
+        // accounts or channels lists those. One with a single account switches at once, like
+        // any other provider.
         let mut services: Vec<MenuItem> = Vec::new();
         for group in groups {
             let (kind, name) = (group[0].kind, group[0].name);
@@ -383,10 +386,19 @@ impl TitleBar {
                 .iter()
                 .find(|(spared, _)| *spared == kind)
                 .map(|(_, slug)| *slug);
+            let channels: Vec<MenuItem> = group
+                .iter()
+                .filter(|info| info.identities.len() > 1)
+                .flat_map(|info| {
+                    info.identities
+                        .iter()
+                        .map(|identity| identity_item(&session, info.slug, identity))
+                })
+                .collect();
             let Some(state) = self
                 .providers
                 .get(kind)
-                .filter(|_| group.len() > 1)
+                .filter(|_| group.len() > 1 || !channels.is_empty())
                 .cloned()
             else {
                 services.extend(group.into_iter().map(|info| {
@@ -396,7 +408,7 @@ impl TitleBar {
                 continue;
             };
             let active = group.iter().any(|info| info.active);
-            let accounts = group.iter().map(|info| {
+            let accounts = group.iter().filter(|_| group.len() > 1).map(|info| {
                 let label = crate::shared::account_label(info)
                     .unwrap_or_else(|| SharedString::from(info.name));
                 switch_item(&session, info.slug, label, info.active)
@@ -421,6 +433,7 @@ impl TitleBar {
                             .w(Picker::REGULAR)
                             .name(name)
                             .items(accounts)
+                            .items(channels)
                             .items(rule)
                             .items(add),
                         state,
@@ -810,6 +823,28 @@ fn switch_item(
                 open_startup(cx);
             }
         })
+}
+
+/// The account menu row that makes the sign-in of `slug` act as `identity`, one of its accounts
+/// or channels, and opens the start screen once that changes who is listening.
+fn identity_item(session: &Entity<Session>, slug: &'static str, identity: &Identity) -> MenuItem {
+    let session = session.clone();
+    let id = identity.account.id.clone();
+    let switches = !identity.active;
+    MenuItem::new(
+        SharedString::from(format!("account-{slug}-{id}")),
+        identity.account.name.clone(),
+    )
+    .selected(identity.active)
+    .on_click(move |_, _, cx| {
+        let before = session.read(cx).provider_slug();
+        let switched = session.update(cx, |session, cx| session.switch_identity(slug, &id, cx));
+        match switched {
+            Ok(()) if switches || session.read(cx).provider_slug() != before => open_startup(cx),
+            Ok(()) => {}
+            Err(error) => log::warn!("account: cannot switch the {slug} account: {error:#}"),
+        }
+    })
 }
 
 /// The account menu's offline entry. Picking it with no music folder chosen asks for one first.
