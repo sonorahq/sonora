@@ -705,6 +705,8 @@ pub struct Playback {
     sliding: Option<Slide>,
     normalisation: bool,
     gapless: bool,
+    /// How long one track fades into the next. Zero keeps the gapless join the engine makes.
+    crossfade: Duration,
     transcode: Transcode,
     quality: Quality,
     /// Whether tracks that played are cached in `vault`, so playing one again downloads nothing.
@@ -907,6 +909,7 @@ impl Playback {
         let level = settings.read(cx).volume();
         let normalisation = settings.read(cx).normalisation();
         let gapless = settings.read(cx).gapless();
+        let crossfade = Duration::from_millis(u64::from(settings.read(cx).crossfade_ms()));
         let transcode = settings.read(cx).transcode();
         let quality = settings.read(cx).quality();
         let keep_tracks = settings.read(cx).keep_tracks();
@@ -934,6 +937,7 @@ impl Playback {
             sliding: None,
             normalisation,
             gapless,
+            crossfade,
             transcode,
             quality,
             keep_tracks,
@@ -2456,14 +2460,15 @@ impl Playback {
     }
 
     /// Lines the next track up behind the current one once it is near its end, so a gapless
-    /// engine can join them. An engine that fetched it already only queues it here.
+    /// engine can join them, and no later than the crossfade needs it to start fading in. An
+    /// engine that fetched it already only queues it here.
     fn preload_next(&mut self, position: Duration, cx: &Context<Self>) {
         let Some(duration) = self.track.as_ref().map(|track| track.duration) else {
             return;
         };
         if duration.is_zero()
             || self.state != PlaybackState::Playing
-            || duration.saturating_sub(position) > PRELOAD_BEFORE_END
+            || duration.saturating_sub(position) > PRELOAD_BEFORE_END.max(self.crossfade)
         {
             return;
         }
@@ -3736,6 +3741,10 @@ impl Playback {
         self.gapless
     }
 
+    pub fn crossfade(&self) -> Duration {
+        self.crossfade
+    }
+
     pub fn transcode(&self) -> Transcode {
         self.transcode
     }
@@ -3889,6 +3898,21 @@ impl Playback {
         self.retune(false, cx);
     }
 
+    /// Changes how long a track takes to fade into the next one, for tracks played from here on.
+    pub fn set_crossfade(&mut self, crossfade: Duration, cx: &mut Context<Self>) {
+        let crossfade = crossfade.min(Duration::from_millis(u64::from(
+            crate::settings::MAX_CROSSFADE_MS,
+        )));
+        if self.crossfade == crossfade {
+            return;
+        }
+        self.crossfade = crossfade;
+        self.settings.update(cx, |settings, cx| {
+            settings.set_crossfade_ms(crossfade.as_millis() as u32, cx);
+        });
+        self.retune(false, cx);
+    }
+
     /// Changes how a converting server is asked to send tracks. The current track reloads in the
     /// new format where it was.
     pub fn set_transcode(&mut self, transcode: Transcode, cx: &mut Context<Self>) {
@@ -3960,6 +3984,7 @@ impl Playback {
         Tuning {
             normalisation: self.normalisation,
             gapless: self.gapless,
+            crossfade: self.crossfade,
             ask: Ask {
                 quality: self.quality,
                 transcode: self.transcode,

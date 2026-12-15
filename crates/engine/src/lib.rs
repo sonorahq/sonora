@@ -31,6 +31,7 @@ use music::{
 };
 use sound::audio::{Chain, Volume};
 use sound::decode::Decoded;
+use sound::mix;
 use sound::sink::{Cue, Paced, packet, watch_for_output};
 use sound::spectrum::Spectrum;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -311,6 +312,8 @@ enum Job<F: Fetch> {
     Gain(f32),
     /// Turn normalisation on or off, for the track decoding now and every one after it.
     Normalise(bool),
+    /// Take a new overlap length. What has already been written keeps the one it started with.
+    Crossfade(Duration),
 }
 
 struct Handle {
@@ -570,6 +573,7 @@ async fn engine_loop<F: Fetch>(
     let audio_fetch = fetch.clone();
     let interval = config.position_interval;
     let normalisation = config.tuning.normalisation;
+    let crossfade = config.tuning.crossfade;
     let spawned = std::thread::Builder::new()
         .name(format!("{}-audio", fetch.name()))
         .spawn(move || {
@@ -583,6 +587,7 @@ async fn engine_loop<F: Fetch>(
                 joins,
                 audio_events,
                 interval,
+                crossfade,
                 normalisation,
                 heard_audio,
             )
@@ -596,6 +601,7 @@ async fn engine_loop<F: Fetch>(
     let mut announcing: Option<PlaybackEvent> = None;
     let mut ask = config.tuning.ask;
     let mut normalise = config.tuning.normalisation;
+    let mut crossfade = config.tuning.crossfade;
     let mut epoch = 0u64;
     let mut inflight: Option<AbortOnDrop> = None;
     let mut ahead: Option<(TrackId, F::Loaded)> = None;
@@ -819,6 +825,10 @@ async fn engine_loop<F: Fetch>(
                         if tuning.normalisation != normalise {
                             normalise = tuning.normalisation;
                             jobs.send(Job::Normalise(normalise)).ok();
+                        }
+                        if tuning.crossfade != crossfade {
+                            crossfade = tuning.crossfade;
+                            jobs.send(Job::Crossfade(crossfade)).ok();
                         }
                         // The app reloads the current track at the new ask. What was fetched,
                         // is fetching or is lined up is at the old one, so it goes, and a fetch
@@ -1149,6 +1159,28 @@ struct Playing<F: Fetch> {
     /// The track's normalisation gain, applied to every sample as it is decoded. Each track
     /// carries its own, so a gapless join changes it on the first sample of the next one.
     gain: f32,
+
+    /// How long the service says the track is, when it says. A track of unknown length never
+    /// crossfades, as nothing says where its end is.
+    length: Option<Duration>,
+
+    /// Frames decoded since `base`, which says how far into the track the decoder is.
+    filled: u64,
+}
+
+/// Two tracks heard at once while one runs into the next: the last seconds of the outgoing one
+/// are mixed under the first seconds of the incoming one, so the join has no seam and no silence.
+struct Crossing<F: Fetch> {
+    /// The track fading out, which is the one the position still reports.
+    from: Playing<F>,
+    /// The track fading in, which the queue lined up behind it.
+    to: Playing<F>,
+    /// How long the overlap is, in frames of the outgoing track's format.
+    frames: usize,
+    /// How many frames are mixed already.
+    done: usize,
+    /// Brings the incoming track's samples to the outgoing track's format, when they differ.
+    converter: Option<mix::Converter>,
 }
 
 impl<F: Fetch> Playing<F> {
@@ -1165,6 +1197,7 @@ impl<F: Fetch> Playing<F> {
     ) -> Option<Self> {
         let (source, base) = fetch.open_near(id, &loaded, at)?;
         let gain = normalisation(normalise, fetch.loudness(&loaded));
+        let length = fetch.length(&loaded);
         let (channels, rate) = (source.channels(), source.sample_rate());
         let playing = Self {
             id: id.clone(),
@@ -1175,6 +1208,8 @@ impl<F: Fetch> Playing<F> {
             base,
             offset,
             gain,
+            length,
+            filled: 0,
         };
         playing.announce(fetch, normalise, events);
         Some(playing)
@@ -1222,7 +1257,15 @@ impl<F: Fetch> Playing<F> {
     fn take(&mut self, frames: usize, samples: Vec<f32>) -> Option<Vec<f32>> {
         let wanted = self.samples(frames);
         let samples = self.source.take(wanted, self.gain, samples);
+        self.filled += (samples.len() / usize::from(self.channels).max(1)) as u64;
         (!samples.is_empty()).then_some(samples)
+    }
+
+    /// How much of the track is left, when its service said how long it is.
+    fn left(&self) -> Option<Duration> {
+        let length = self.length?;
+        let played = self.base.as_secs_f64() + self.filled as f64 / f64::from(self.rate.max(1));
+        Some(length.saturating_sub(Duration::from_secs_f64(played)))
     }
 }
 
@@ -1278,6 +1321,9 @@ struct Join<F: Fetch> {
     loaded: F::Loaded,
     next: Option<(TrackId, Option<Duration>)>,
     at: u64,
+    /// How far into the next track the join lands: nothing at a gapless join, the whole overlap
+    /// after a crossfade.
+    started: Duration,
 }
 
 /// Decodes and writes until told otherwise. Every wait here is on the queue draining or on a
@@ -1292,6 +1338,7 @@ fn audio_loop<F: Fetch>(
     joins: UnboundedSender<Joined>,
     events: UnboundedSender<PlaybackEvent>,
     interval: Duration,
+    mut crossfade: Duration,
     mut normalise: bool,
     heard: Heard,
 ) {
@@ -1312,6 +1359,9 @@ fn audio_loop<F: Fetch>(
     let mut current: Option<Playing<F>> = None;
     let mut written = 0u64;
     let mut joining: Option<Join<F>> = None;
+    // Two tracks mixing while one runs into the next. The current track is in here while it
+    // lasts, so `current` is `None` through an overlap.
+    let mut crossing: Option<Crossing<F>> = None;
     let mut queued: Option<(TrackId, F::Loaded)> = None;
     let mut playing = false;
     let mut reported_at = Instant::now();
@@ -1322,7 +1372,8 @@ fn audio_loop<F: Fetch>(
         // anything but decoding means waiting for work rather than spinning: no
         // track, a paused one, or a full queue. A restored track sits paused
         // with an empty queue, which the old condition mistook for decoding.
-        let idle = current.is_none() || !playing || paced.full();
+        let busy = current.is_some() || crossing.is_some();
+        let idle = !busy || !playing || paced.full();
         let job = match (stashed.take(), idle) {
             (Some(job), _) => Some(job),
             (None, false) => match jobs.try_recv() {
@@ -1333,7 +1384,9 @@ fn audio_loop<F: Fetch>(
             (None, true) => {
                 let rate = current
                     .as_ref()
-                    .map_or_else(|| paced.rate(), |held| held.rate);
+                    .map(|held| held.rate)
+                    .or_else(|| crossing.as_ref().map(|cross| cross.from.rate))
+                    .unwrap_or_else(|| paced.rate());
                 let report_in = interval.saturating_sub(reported_at.elapsed());
                 let waited = match idle_wait(playing, joining.is_some(), rate, report_in) {
                     Some(timeout) => jobs.recv_timeout(timeout),
@@ -1354,7 +1407,12 @@ fn audio_loop<F: Fetch>(
         if let Some(join) = &joining
             && cue.played() >= join.at
         {
-            let Join { ended, next, .. } = joining.take().unwrap_or_else(|| unreachable!());
+            let Join {
+                ended,
+                next,
+                started,
+                ..
+            } = joining.take().unwrap_or_else(|| unreachable!());
             joins
                 .send(Joined {
                     ended: ended.clone(),
@@ -1372,7 +1430,7 @@ fn audio_loop<F: Fetch>(
                     events
                         .send(PlaybackEvent::Playing {
                             id: Some(id),
-                            at: Duration::ZERO,
+                            at: started,
                         })
                         .ok();
                 }
@@ -1405,6 +1463,7 @@ fn audio_loop<F: Fetch>(
                 } => {
                     queued = None;
                     joining = None;
+                    crossing = None;
                     written = 0;
                     current = Playing::open(fetch.as_ref(), &id, loaded, at, 0, normalise, &events);
                     heard.set(current.as_ref().map(|held| held.mark(paced.rate())));
@@ -1461,6 +1520,7 @@ fn audio_loop<F: Fetch>(
                     current = None;
                     queued = None;
                     joining = None;
+                    crossing = None;
                     heard.set(None);
                     written = 0;
                     playing = false;
@@ -1469,7 +1529,7 @@ fn audio_loop<F: Fetch>(
                 Job::Resume => {
                     // A track whose decoder is done still has its end queued, which a pause in
                     // its last seconds holds, so it plays on until the join is heard.
-                    playing = current.is_some() || joining.is_some();
+                    playing = current.is_some() || joining.is_some() || crossing.is_some();
                     if playing && paced.play().is_err() {
                         return;
                     }
@@ -1526,6 +1586,14 @@ fn audio_loop<F: Fetch>(
                     cue.arm();
                 }
                 Job::Seek(position) => {
+                    // A seek during an overlap goes back to the track being heard. The one
+                    // fading in was taken off the queue, so it goes back for the join it would
+                    // have had, and the queue's clear drops the mixed samples already written.
+                    if let Some(cross) = crossing.take() {
+                        current = Some(cross.from);
+                        queued = Some((cross.to.id, cross.to.loaded));
+                        written = 0;
+                    }
                     let Some(held) = &mut current else { continue };
                     match fetch.reopen_to_seek() {
                         // A second decoder over the same download. Whatever is lined up behind
@@ -1563,6 +1631,7 @@ fn audio_loop<F: Fetch>(
                             }
                             held.base = position;
                             held.offset = 0;
+                            held.filled = 0;
                         }
                     }
                     joining = None;
@@ -1577,15 +1646,136 @@ fn audio_loop<F: Fetch>(
                         held.gain = normalisation(on, fetch.loudness(&held.loaded));
                         held.announce(fetch.as_ref(), on, &events);
                     }
+                    if let Some(cross) = &mut crossing {
+                        cross.from.gain = normalisation(on, fetch.loudness(&cross.from.loaded));
+                        cross.to.gain = normalisation(on, fetch.loudness(&cross.to.loaded));
+                    }
                 }
+                Job::Crossfade(length) => crossfade = length,
             }
             continue;
         }
 
-        let Some(held) = &mut current else { continue };
         if idle {
             continue;
         }
+
+        // Near its end, a track fades into the one lined up behind it instead of joining it on
+        // the sample, so the last seconds of one play under the first seconds of the next.
+        if crossing.is_none()
+            && joining.is_none()
+            && !crossfade.is_zero()
+            && queued.is_some()
+            && let Some(held) = &current
+            && held.left().is_some_and(|left| left <= crossfade)
+        {
+            let (id, loaded) = queued.take().unwrap_or_else(|| unreachable!());
+            let offset = written + paced.held_back() as u64;
+            match Playing::open(
+                fetch.as_ref(),
+                &id,
+                loaded.clone(),
+                Duration::ZERO,
+                offset,
+                normalise,
+                &events,
+            ) {
+                Some(next) => {
+                    let converter =
+                        mix::Converter::new(next.channels, next.rate, held.channels, held.rate);
+                    if converter.is_none() && next.channels != held.channels {
+                        // A layout the mix cannot line up plays as a plain join instead.
+                        queued = Some((next.id, next.loaded));
+                        continue;
+                    }
+                    let frames = (crossfade.as_secs_f64() * f64::from(held.rate)).round() as usize;
+                    let from = current.take().unwrap_or_else(|| unreachable!());
+                    crossing = Some(Crossing {
+                        from,
+                        to: next,
+                        frames: frames.max(1),
+                        done: 0,
+                        converter,
+                    });
+                }
+                // Nothing to fade into: the join at the end of the track still gets it.
+                None => queued = Some((id, loaded)),
+            }
+        }
+
+        // Both tracks are heard at once through the overlap, mixed sample by sample.
+        if crossing.is_some() {
+            let Crossing {
+                mut from,
+                mut to,
+                frames,
+                mut done,
+                mut converter,
+            } = crossing.take().unwrap_or_else(|| unreachable!());
+            let channels = usize::from(from.channels).max(1);
+
+            let buffer = paced.buffer(from.samples(CHUNK));
+            let out = from.take(CHUNK, buffer).unwrap_or_default();
+            let buffer = paced.buffer(to.samples(CHUNK));
+            let into = to.take(CHUNK, buffer);
+            let ended = into.is_none();
+            let mut into = into.unwrap_or_default();
+            if let Some(converter) = &mut converter {
+                into = converter.convert(&into);
+            }
+            if into.len() < out.len() {
+                into.resize(out.len(), 0.);
+            }
+
+            let mixed = out.len().max(into.len()) / channels;
+            mix::overlap(&mut into, &out, done, frames, channels);
+            done += mixed;
+
+            if let Some(chunk) = packet(into, from.channels, from.rate) {
+                match paced.write(chunk) {
+                    Ok(queued) => written += queued as u64,
+                    Err(_) => return,
+                }
+            }
+
+            if done < frames {
+                crossing = Some(Crossing {
+                    from,
+                    to,
+                    frames,
+                    done,
+                    converter,
+                });
+                continue;
+            }
+            // The overlap is over: the incoming track is the one that plays on, and the end of
+            // the outgoing one is reported once the queue reaches it.
+            if let Some(converter) = &mut converter {
+                let tail = converter.finish();
+                if !tail.is_empty()
+                    && let Some(chunk) = packet(tail, from.channels, from.rate)
+                    && let Ok(queued) = paced.write(chunk)
+                {
+                    written += queued as u64;
+                }
+            }
+            let started = Duration::from_secs_f64(frames as f64 / f64::from(from.rate.max(1)));
+            let next = (!ended).then(|| (to.id.clone(), to.length));
+            if next.is_some() {
+                paced.follow_rate(to.rate);
+                current = Some(to);
+            }
+            joining = Some(Join {
+                ended: from.id,
+                loaded: from.loaded,
+                next,
+                at: written,
+                started,
+            });
+            continue;
+        }
+
+        let Some(held) = &mut current else { continue };
 
         let buffer = paced.buffer(held.samples(CHUNK));
         let Some(samples) = held.take(CHUNK, buffer) else {
@@ -1632,6 +1822,7 @@ fn audio_loop<F: Fetch>(
                 loaded,
                 next,
                 at,
+                started: Duration::ZERO,
             });
             continue;
         };
@@ -1822,6 +2013,10 @@ mod tests {
             let media = sound::decode::Media::new(std::io::Cursor::new(silence(CLIP)));
             let decoder = rodio::Decoder::builder().with_data(media).build().ok()?;
             Some(Decoded::new(decoder))
+        }
+
+        fn length(&self, _: &Clip) -> Option<Duration> {
+            Some(CLIP)
         }
     }
 
@@ -2090,6 +2285,29 @@ mod tests {
         );
         assert_eq!(normalisation(false, measured(TARGET_LUFS + 6.0, None)), 1.0);
         assert_eq!(normalisation(true, None), 1.0);
+    }
+
+    /// What is left of a track counts from where its decoder opened, so a seek near the end
+    /// leaves only the rest for a crossfade to run over.
+    #[test]
+    fn a_tracks_left_counts_from_where_it_opened() {
+        let fetch = Clips::default();
+        let (events, _) = unbounded_channel();
+        let loaded = Clip {
+            load: 1,
+            spoiled: Arc::default(),
+        };
+        let held = Playing::open(
+            &fetch,
+            &TrackId::from("one"),
+            loaded,
+            Duration::from_secs(3),
+            0,
+            false,
+            &events,
+        )
+        .expect("a clip opens");
+        assert_eq!(held.left(), Some(Duration::from_secs(1)));
     }
 
     #[test]

@@ -18,9 +18,11 @@ use crate::shared::confirm::{Confirm, Kind};
 /// How many quality cards a row is laid out for, however few levels a service has.
 const QUALITY_COLUMNS: usize = 4;
 const STREAM_BITRATES: &str = "stream-bitrates";
-/// How wide the sleep slider and the time beside it stand, in covers.
-const SLEEP_WIDTH: f32 = 1.;
-const SLEEP_LABEL: f32 = 0.7;
+/// How wide a setting's slider and the value beside it stand, in covers.
+const SLIDER_WIDTH: f32 = 1.;
+const SLIDER_LABEL: f32 = 0.7;
+/// How finely the crossfade slider steps, in milliseconds.
+const CROSSFADE_STEP: u32 = 500;
 /// The shortest and longest timer the slider sets, in minutes.
 const SLEEP_MIN_MINUTES: u64 = 1;
 const SLEEP_MAX_MINUTES: u64 = 120;
@@ -36,7 +38,7 @@ impl SettingsView {
     pub(super) fn playback_groups(&self, cx: &App) -> Vec<Group> {
         let session = self.session.read(cx);
         let features = session.features_of(Shelf::Streaming);
-        let mut playing = vec![Slot::Normalisation, Slot::Gapless];
+        let mut playing = vec![Slot::Normalisation, Slot::Gapless, Slot::Crossfade];
         if features.has::<dyn SkipSegments>() {
             playing.push(Slot::SponsorBlock);
         }
@@ -100,6 +102,72 @@ impl SettingsView {
         .into_any_element()
     }
 
+    /// How long one track takes to fade into the next, as a slider with the length before it.
+    /// Off at the left keeps the gapless join. The label follows a drag at once, and the length
+    /// is taken when the drag lets go.
+    pub(super) fn crossfade_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let high = state::MAX_CROSSFADE_MS;
+        let current = self.pending_crossfade.unwrap_or_else(|| {
+            self.playback
+                .read(cx)
+                .crossfade()
+                .as_millis()
+                .min(u128::from(high)) as u32
+        });
+
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                Label::new(crossfade_label(current))
+                    .spoken("settings-crossfade-value")
+                    .flex_none()
+                    .w(theme.metrics.cover * SLIDER_LABEL)
+                    .whitespace_nowrap()
+                    .text_right()
+                    .text_color(match current {
+                        0 => theme.muted_foreground,
+                        _ => theme.foreground,
+                    }),
+            )
+            .child(
+                div()
+                    .id("settings-crossfade-slider")
+                    .role(Role::Group)
+                    .aria_label(t!("settings-crossfade"))
+                    .w(theme.metrics.cover * SLIDER_WIDTH)
+                    .child(
+                        Scrubber::new(&self.crossfade, current as f32 / high as f32)
+                            .name(t!("settings-crossfade"))
+                            .value(crossfade_label(current))
+                            .colors(
+                                theme.progress_bar,
+                                theme.muted_foreground.opacity(0.3),
+                                theme.foreground,
+                            )
+                            .on_move(cx.listener(move |this, fraction: &f32, _, cx| {
+                                this.pending_crossfade = Some(snap_crossfade(*fraction, high));
+                                cx.notify();
+                            }))
+                            .on_release(cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                                let Some(milliseconds) = this.pending_crossfade.take() else {
+                                    return;
+                                };
+                                this.playback.update(cx, |playback, cx| {
+                                    playback.set_crossfade(
+                                        Duration::from_millis(u64::from(milliseconds)),
+                                        cx,
+                                    );
+                                });
+                            })),
+                    ),
+            );
+
+        Row::new(t!("settings-crossfade"), control).into_any_element()
+    }
+
     pub(super) fn sponsorblock_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).sponsorblock();
         Row::switch(
@@ -161,7 +229,7 @@ impl SettingsView {
                 Label::new(t!("unit-gb", value = current))
                     .spoken("settings-cache-size-value")
                     .flex_none()
-                    .w(theme.metrics.cover * SLEEP_LABEL)
+                    .w(theme.metrics.cover * SLIDER_LABEL)
                     .whitespace_nowrap()
                     .text_right(),
             )
@@ -170,7 +238,7 @@ impl SettingsView {
                     .id("settings-cache-slider")
                     .role(Role::Group)
                     .aria_label(t!("settings-cache-size"))
-                    .w(theme.metrics.cover * SLEEP_WIDTH)
+                    .w(theme.metrics.cover * SLIDER_WIDTH)
                     .child(
                         Scrubber::new(&self.cache, fraction)
                             .name(t!("settings-cache-size"))
@@ -348,7 +416,7 @@ impl SettingsView {
                 Label::new(sleep_label(current))
                     .spoken("settings-sleep-value")
                     .flex_none()
-                    .w(theme.metrics.cover * SLEEP_LABEL)
+                    .w(theme.metrics.cover * SLIDER_LABEL)
                     .whitespace_nowrap()
                     .text_right()
                     .text_color(match current {
@@ -361,7 +429,7 @@ impl SettingsView {
                     .id("settings-sleep-slider")
                     .role(Role::Group)
                     .aria_label(t!("settings-sleep"))
-                    .w(theme.metrics.cover * SLEEP_WIDTH)
+                    .w(theme.metrics.cover * SLIDER_WIDTH)
                     .child(
                         Scrubber::new(&self.sleep, sleep_slot(current) as f32 / SLEEP_LAST as f32)
                             .name(t!("settings-sleep"))
@@ -599,6 +667,24 @@ fn slot_minute(slot: usize) -> u64 {
         first += width;
     }
     SLEEP_MAX_MINUTES
+}
+
+/// The crossfade length a drag at `fraction` of the slider points at, rounded to half a second
+/// so the label reads a round number, and off only at the very left.
+fn snap_crossfade(fraction: f32, high: u32) -> u32 {
+    let milliseconds = (fraction.clamp(0., 1.) * high as f32).round() as u32;
+    let stepped = (milliseconds + CROSSFADE_STEP / 2) / CROSSFADE_STEP * CROSSFADE_STEP;
+    stepped.min(high)
+}
+
+fn crossfade_label(milliseconds: u32) -> SharedString {
+    match milliseconds {
+        0 => t!("settings-crossfade-off"),
+        length => t!(
+            "settings-crossfade-value",
+            seconds = f64::from(length) / 1000.
+        ),
+    }
 }
 
 fn sleep_label(sleep: Option<Sleep>) -> SharedString {

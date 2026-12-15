@@ -548,13 +548,16 @@ show_paused = true
         let mut values = read(previous).unwrap();
         values.discord.show_paused = false;
         values.playback.gapless = false;
+        values.playback.crossfade_ms = 3_000;
         let text = write(&values, previous).unwrap();
         assert!(
             text.contains("# shown to friends\npresence = true # always"),
             "{text}"
         );
         assert!(!text.contains("show_paused"), "{text}");
-        assert!(text.contains("[playback]\ngapless = false"), "{text}");
+        assert!(text.contains("[playback]"), "{text}");
+        assert!(text.contains("gapless = false"), "{text}");
+        assert!(text.contains("crossfade_ms = 3000"), "{text}");
         assert!(
             text.find("[playback]").unwrap() < text.find("[discord]").unwrap(),
             "{text}"

@@ -661,6 +661,9 @@ pub struct Tuning {
     pub normalisation: bool,
     /// Only Soloist reads this. Sonora's own engine joins whatever track the app lines up.
     pub gapless: bool,
+    /// How long one track fades into the next in Sonora's own engine. Soloist keeps the
+    /// crossfade setting its own player makes.
+    pub crossfade: Duration,
     pub ask: Ask,
 }
 
