@@ -438,8 +438,8 @@ pub struct MenuItem {
     content: Option<AnyElement>,
     face: Option<SharedString>,
     icon: Option<&'static str>,
-    /// A small logo drawn right after the label on its line.
-    mark: Option<&'static str>,
+    /// What sits right after the label on its line, such as a hint mark.
+    beside: Option<AnyElement>,
     leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
     artwork: Option<Option<SharedString>>,
@@ -466,7 +466,7 @@ impl MenuItem {
             separator: false,
             content: None,
             icon: None,
-            mark: None,
+            beside: None,
             leading: None,
             trailing: None,
             artwork: None,
@@ -534,10 +534,10 @@ impl MenuItem {
         self
     }
 
-    /// Draws the small logo `path` right after the label on its line, such as the service a
-    /// link opens on, for a row whose detail would leave a leading icon between two lines.
-    pub fn mark(mut self, path: &'static str) -> Self {
-        self.mark = Some(path);
+    /// Draws `beside` right after the label on its line, such as a `Hint` that explains the
+    /// item. A long label truncates before it, so it always shows.
+    pub fn beside(mut self, beside: impl IntoElement) -> Self {
+        self.beside = Some(beside.into_any_element());
         self
     }
 
@@ -945,7 +945,7 @@ impl RenderOnce for Menu {
                 content,
                 face,
                 icon,
-                mark,
+                beside,
                 leading,
                 trailing,
                 artwork,
@@ -1075,21 +1075,15 @@ impl RenderOnce for Menu {
                                             ClippedText::new("label", label)
                                                 .quiet(tooltip.is_some()),
                                         );
-                                    match mark {
+                                    match beside {
                                         None => title.into_any_element(),
-                                        Some(mark) => div()
+                                        Some(beside) => div()
                                             .flex()
                                             .items_center()
                                             .gap_1p5()
                                             .min_w_0()
                                             .child(title.min_w_0())
-                                            .child(
-                                                svg()
-                                                    .path(icons::path(mark))
-                                                    .size(px(12.))
-                                                    .flex_none()
-                                                    .text_color(theme.muted_foreground),
-                                            )
+                                            .child(div().flex_none().child(beside))
                                             .into_any_element(),
                                     }
                                 })

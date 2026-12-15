@@ -15,8 +15,8 @@ use state::{
     Shelf, Sonora,
 };
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, Menu, MenuItem, MenuPress, MenuSearch, Pin, PinKind,
-    Scrollbar, SubmenuState, Text,
+    ActiveTheme as _, ArrowRing, Button, Hint, Menu, MenuItem, MenuPress, MenuSearch, Pin, PinKind,
+    Scrollbar, SubmenuState,
 };
 
 use crate::shared::confirm::Confirm;
@@ -368,13 +368,13 @@ impl ItemMenu {
         let Some(song) = SongRef::of(track) else {
             return copy_link_item("copy-track-link", MediaKind::Track, target, cx);
         };
-        let theme = cx.theme();
-        let (small, muted) = (theme.text(Text::Small), theme.muted_foreground);
-        let detail = move |text: SharedString| div().text_size(small).text_color(muted).child(text);
         let address = share_link(MediaKind::Track, target.as_ref(), cx).ok();
         let universal = MenuItem::new("copy-universal-link", t!("menu-copy-link-universal"))
-            .mark("icons/sonora.svg")
-            .detail(detail(t!("menu-copy-link-universal-detail")))
+            .icon("icons/sonora.svg")
+            .beside(Hint::new(
+                "universal-link-hint",
+                t!("menu-copy-link-universal-hint"),
+            ))
             .on_click(move |_, _, cx| {
                 let links = Sonora::global(cx).links.clone();
                 let (song, address) = (song.clone(), address.clone());
@@ -392,11 +392,7 @@ impl ItemMenu {
                     "copy-track-link",
                     t!("menu-copy-link-provider", provider = provider),
                 )
-                .mark(ProviderMark::of(slug).logo())
-                .detail(detail(t!(
-                    "menu-copy-link-provider-detail",
-                    provider = provider
-                )));
+                .icon(ProviderMark::of(slug).logo());
                 link_action(item, MediaKind::Track, target.clone(), cx)
             });
         let links = Menu::new("link-submenu")
