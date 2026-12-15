@@ -61,8 +61,7 @@ pub(crate) trait Tool {
     }
 
     /// Whether the item stays beside the leave button while the fullscreen player covers the
-    /// bar's end slot. The right panel's tabs and the Sessions picker have places of their own
-    /// there.
+    /// player bar. The right panel's tabs and the Sessions picker have places of their own there.
     fn follows_fullscreen(&self) -> bool {
         true
     }
