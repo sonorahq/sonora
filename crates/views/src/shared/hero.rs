@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Global, MouseButton,
     MouseDownEvent, Pixels, Rems, SharedString, TextShadow, Window, div, px, relative, rems,
 };
 use i18n::t;
@@ -58,6 +58,21 @@ const SHADOW_ROOM: Pixels = px(TEXT_SHADOW[1] * 2.);
 pub(crate) const ACTION_GAP: Rems = rems(0.5);
 /// The name a clickable hero cover is seen under, for the cover viewer to fly from and back to.
 pub(crate) const COVER_FLIGHT: &str = "hero-cover";
+
+/// The side and corner radius a clickable hero cover is drawn with, which shrink as a page folds
+/// its hero into a compact header.
+#[derive(Clone, Copy)]
+pub(crate) struct CoverShape {
+    pub(crate) side: Pixels,
+    pub(crate) radius: Pixels,
+}
+
+/// The shape the clickable hero cover drew with last, for the cover viewer's flight to take off
+/// from and land on.
+#[derive(Default)]
+struct DrawnCover(Option<CoverShape>);
+
+impl Global for DrawnCover {}
 
 /// One copyright line, with a © in front unless the provider already led it with © or ℗.
 pub(crate) fn copyright_notice(text: &str) -> SharedString {
@@ -541,9 +556,20 @@ impl PageHero {
         self
     }
 
-    /// The corner radius of the hero cover, which a cover flying to or from it eases towards.
-    pub(crate) fn cover_radius(theme: &Theme) -> Pixels {
+    /// The corner radius of the hero cover at rest.
+    fn cover_radius(theme: &Theme) -> Pixels {
         theme.radius * 1.5
+    }
+
+    /// The shape the clickable hero cover drew with last, or its shape at rest before one has
+    /// drawn.
+    pub(crate) fn drawn_cover(cx: &App) -> CoverShape {
+        cx.try_global::<DrawnCover>()
+            .and_then(|drawn| drawn.0)
+            .unwrap_or_else(|| CoverShape {
+                side: cx.theme().metrics.cover,
+                radius: Self::cover_radius(cx.theme()),
+            })
     }
 
     /// Marks the cover with `icon` under a veil while it shows a picture, as a folder's does
@@ -654,6 +680,9 @@ impl RenderOnce for PageHero {
                 1.,
             ),
         };
+        if self.cover_click.is_some() {
+            cx.default_global::<DrawnCover>().0 = Some(CoverShape { side: art, radius });
+        }
         let drag_start = self.drag_start.map(Rc::from);
         let starter = drag_start.clone();
         let cover_click: Option<Rc<CoverHandler>> = self.cover_click.map(Rc::from);
