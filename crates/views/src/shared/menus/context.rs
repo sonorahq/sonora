@@ -1820,7 +1820,8 @@ fn saved_track(id: &TrackId, cx: &App) -> Option<Track> {
 }
 
 /// The Copy link submenu: the universal sono.rs link of what `lookup` names, which opens on any
-/// service, and the link to `target` on its own provider. A local item has only the universal
+/// service, and the link to `target` on its own provider. sono.rs is asked as soon as the
+/// submenu opens, so the click copies at once. A local item has only the universal
 /// link, which sono.rs finds by name. `id` names the provider link's row.
 fn copy_link_menu(
     id: &'static str,
@@ -1831,6 +1832,16 @@ fn copy_link_menu(
     cx: &App,
 ) -> MenuItem {
     let address = share_link(kind, target.as_ref(), cx).ok();
+    let prefetch = {
+        let (lookup, address) = (lookup.clone(), address.clone());
+        move |cx: &mut App| {
+            let links = Sonora::global(cx).links.clone();
+            let (lookup, address) = (lookup.clone(), address.clone());
+            links.update(cx, |links, cx| {
+                links.prefetch_universal(lookup, address, cx)
+            });
+        }
+    };
     let universal = MenuItem::new("copy-universal-link", t!("menu-copy-link-universal"))
         .icon("icons/sonora-logo.svg")
         .trailing(
@@ -1853,8 +1864,10 @@ fn copy_link_menu(
             let item = MenuItem::new(id, provider).icon(ProviderMark::of(slug).logo());
             link_action(item, kind, target.clone(), cx)
         });
+    // the lookup starts as the submenu opens, so the link is ready by the time it is picked
     let links = Menu::new("link-submenu")
         .w(SUBMENU_WIDTH)
+        .on_shown(prefetch)
         .item(universal)
         .items(provider);
     MenuItem::new("copy-link", t!("menu-copy-link"))

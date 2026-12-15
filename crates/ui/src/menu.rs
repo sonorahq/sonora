@@ -50,6 +50,7 @@ const PRIORITY: usize = 2;
 type Close = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type StillHeld = Rc<dyn Fn(&App) -> bool>;
+type Shown = Rc<dyn Fn(&mut App)>;
 type Header = Box<dyn FnOnce(Option<MenuPress>) -> AnyElement + 'static>;
 
 #[derive(Default)]
@@ -632,6 +633,7 @@ pub struct Menu {
     above: bool,
     /// How far from its trigger the panel opens when it stands beside it rather than under it.
     beside: Option<Pixels>,
+    shown: Option<Shown>,
 }
 
 impl Menu {
@@ -654,7 +656,16 @@ impl Menu {
             pressed: None,
             above: false,
             beside: None,
+            shown: None,
         }
+    }
+
+    /// Runs `shown` after each frame that draws the menu, so a submenu can start work the
+    /// moment it opens, such as fetching what one of its items copies. It runs again every
+    /// frame the menu stays open, so it has to be cheap to repeat.
+    pub fn on_shown(mut self, shown: impl Fn(&mut App) + 'static) -> Self {
+        self.shown = Some(Rc::new(shown));
+        self
     }
 
     pub fn item(mut self, item: MenuItem) -> Self {
@@ -832,8 +843,12 @@ impl RenderOnce for Menu {
             pressed,
             above,
             beside,
+            shown,
         } = self;
         let header = header.map(|header| header(pressed.clone()));
+        if let Some(shown) = shown {
+            cx.defer(move |cx| shown(cx));
+        }
 
         if let Some(search) = search.as_ref() {
             search.hold(window, cx);

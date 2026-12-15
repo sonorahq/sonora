@@ -3,6 +3,8 @@
 //! and only bring the window forward. Links going out are here too, when the provider's server
 //! has to make one before it can be copied.
 
+use std::collections::HashMap;
+
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, Task};
 use music::features::ServerShares;
 use music::link::{self, Linked};
@@ -36,8 +38,26 @@ pub struct Links {
     following: Option<Task<()>>,
     /// The share link the provider's server is making, copied once it arrives.
     sharing: Option<Task<()>>,
+    /// The sono.rs links asked for so far, keyed by what found them, so a menu that fetches one
+    /// as it opens has it ready by the click.
+    universal: HashMap<String, Universal>,
+    /// The universal link a click is waiting for, copied once it arrives.
+    copying: Option<String>,
     theme: Option<ThemeOffer>,
 }
+
+/// A sono.rs link asked for.
+enum Universal {
+    /// Holds the lookup, which stops when it is dropped.
+    Pending {
+        _lookup: Task<()>,
+    },
+    Found(String),
+    Missing,
+}
+
+/// How many sono.rs links are kept before the oldest asks start over.
+const UNIVERSAL_KEPT: usize = 256;
 
 impl EventEmitter<Opened> for Links {}
 
@@ -57,6 +77,8 @@ impl Links {
             waiting: None,
             following: None,
             sharing: None,
+            universal: HashMap::new(),
+            copying: None,
             theme: None,
         }
     }
@@ -147,39 +169,90 @@ impl Links {
         ));
     }
 
-    /// Copies the sono.rs link of `lookup`, looked up on sono.rs by its provider link `address`
-    /// when there is one and by name otherwise. A song whose ISRC is known is copied at once. A
-    /// newer request replaces one still running, and a miss shows as a toast.
+    /// Starts looking up the sono.rs link of `lookup` unless it is known or on its way, by its
+    /// provider link `address` when there is one and by name otherwise. A song whose ISRC is
+    /// known needs no lookup.
+    pub fn prefetch_universal(
+        &mut self,
+        lookup: Lookup,
+        address: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if instant(&lookup).is_some() {
+            return;
+        }
+        let key = universal_key(&lookup, address.as_deref());
+        if self.universal.contains_key(&key) {
+            return;
+        }
+        self.ask_universal(key, lookup, address, cx);
+    }
+
+    /// Copies the sono.rs link of `lookup`. A link already found is copied at once, and one
+    /// still on its way is copied when it arrives. A miss shows as a toast.
     pub fn share_universal(
         &mut self,
         lookup: Lookup,
         address: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Lookup::Song(SongRef {
-            isrc: Some(isrc), ..
-        }) = &lookup
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(universal::song_link(isrc)));
-            return Toasts::show(Outcome::Done, "toast-link-copied", cx);
+        if let Some(url) = instant(&lookup) {
+            return copy_link(url, cx);
         }
-        self.sharing = Some(Io::global(cx).load(
+        let key = universal_key(&lookup, address.as_deref());
+        match self.universal.get(&key) {
+            Some(Universal::Found(url)) => {
+                self.copying = None;
+                copy_link(url.clone(), cx);
+            }
+            Some(Universal::Pending { .. }) => self.copying = Some(key),
+            Some(Universal::Missing) | None => {
+                self.copying = Some(key.clone());
+                self.ask_universal(key, lookup, address, cx);
+            }
+        }
+    }
+
+    fn ask_universal(
+        &mut self,
+        key: String,
+        lookup: Lookup,
+        address: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.universal.len() >= UNIVERSAL_KEPT {
+            self.universal
+                .retain(|_, asked| matches!(asked, Universal::Pending { .. }));
+        }
+        let asked = key.clone();
+        let task = Io::global(cx).load(
             universal::resolve(lookup, address),
-            |this: &mut Self, made, cx| {
-                this.sharing = None;
-                match made {
+            move |this: &mut Self, found, cx| {
+                let wanted = this.copying.as_ref() == Some(&asked);
+                if wanted {
+                    this.copying = None;
+                }
+                let answer = match found {
                     Ok(url) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(url));
-                        Toasts::show(Outcome::Done, "toast-link-copied", cx);
+                        if wanted {
+                            copy_link(url.clone(), cx);
+                        }
+                        Universal::Found(url)
                     }
                     Err(error) => {
                         log::warn!("links: sono.rs cannot find it: {error:#}");
-                        Toasts::show(Outcome::Failed, "toast-universal-link-failed", cx);
+                        if wanted {
+                            Toasts::show(Outcome::Failed, "toast-universal-link-failed", cx);
+                        }
+                        Universal::Missing
                     }
-                }
+                };
+                this.universal.insert(asked, answer);
             },
             cx,
-        ));
+        );
+        self.universal
+            .insert(key, Universal::Pending { _lookup: task });
     }
 
     /// Fetches a short link and opens what its address or its page leads to on `slug`.
@@ -354,4 +427,27 @@ mod tests {
             assert!(!is_bare_own_link(link), "{link}");
         }
     }
+}
+
+/// The universal link of a song whose ISRC is known, which needs no lookup.
+fn instant(lookup: &Lookup) -> Option<String> {
+    match lookup {
+        Lookup::Song(SongRef {
+            isrc: Some(isrc), ..
+        }) => Some(universal::song_link(isrc)),
+        _ => None,
+    }
+}
+
+/// What a sono.rs lookup is remembered by: the provider link when there is one, else the name.
+fn universal_key(lookup: &Lookup, address: Option<&str>) -> String {
+    match address {
+        Some(address) => address.to_owned(),
+        None => format!("{lookup:?}"),
+    }
+}
+
+fn copy_link(url: String, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(url));
+    Toasts::show(Outcome::Done, "toast-link-copied", cx);
 }
