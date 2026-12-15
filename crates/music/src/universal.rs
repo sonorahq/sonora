@@ -6,21 +6,10 @@ use std::time::Duration;
 use anyhow::Result;
 use serde::Deserialize;
 
-use crate::{Isrc, SongRef, link, tls};
+use crate::{Isrc, SongRef, tls};
 
 const PAGE: &str = "https://sono.rs";
 const API: &str = "https://api.sono.rs";
-/// The hosts of the catalogs sono.rs reads links of. A link anywhere else, such as a
-/// self-hosted server's, is never sent, so the item is found by name instead.
-const CATALOGS: [&str; 7] = [
-    "open.spotify.com",
-    "music.apple.com",
-    "deezer.com",
-    "tidal.com",
-    "music.youtube.com",
-    "youtube.com",
-    "soundcloud.com",
-];
 /// How long a lookup may take before it is given up on. sono.rs asks every service in turn, so a
 /// rare album can take several seconds.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -50,9 +39,9 @@ pub fn song_link(isrc: &Isrc) -> String {
     format!("{PAGE}/t/{}", isrc.as_str())
 }
 
-/// Asks sono.rs for the universal link of `lookup`. The provider link `address` finds it exactly
-/// when it points into a catalog sono.rs reads, and its name otherwise. A song whose ISRC is
-/// known needs no request.
+/// Asks sono.rs for the universal link of `lookup`. `address`, the item's link on a public
+/// service, finds it exactly, and its name is asked otherwise. A song whose ISRC is known needs
+/// no request.
 pub async fn resolve(lookup: Lookup, address: Option<String>) -> Result<String> {
     if let Lookup::Song(SongRef {
         isrc: Some(isrc), ..
@@ -60,7 +49,6 @@ pub async fn resolve(lookup: Lookup, address: Option<String>) -> Result<String> 
     {
         return Ok(song_link(isrc));
     }
-    let address = address.filter(|address| in_catalog(address));
     let (route, by_name) = lookup.by_name();
     let query = match &address {
         Some(address) => vec![("url", address.as_str())],
@@ -80,31 +68,4 @@ pub async fn resolve(lookup: Lookup, address: Option<String>) -> Result<String> 
         .json()
         .await?;
     Ok(found.page)
-}
-
-/// Whether `address` points into a catalog sono.rs reads.
-fn in_catalog(address: &str) -> bool {
-    link::address(address)
-        .as_ref()
-        .and_then(link::host)
-        .is_some_and(|host| CATALOGS.contains(&host))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_catalog_links_reach_sono_rs() {
-        assert!(in_catalog(
-            "https://open.spotify.com/track/2B7c0dmcoRzw4PTiyyvfw2"
-        ));
-        assert!(in_catalog("https://www.deezer.com/album/302127"));
-        assert!(in_catalog(
-            "https://music.apple.com/us/album/kid-a/1097862870"
-        ));
-        assert!(!in_catalog("http://192.168.1.5:8096/web/#/details?id=abc"));
-        assert!(!in_catalog("https://music.example.org/rest/stream?id=1"));
-        assert!(!in_catalog("file:///home/me/Music/song.flac"));
-    }
 }

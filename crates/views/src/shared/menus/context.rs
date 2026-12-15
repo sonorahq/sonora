@@ -4,7 +4,9 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
-use music::features::{FolderEdits, PlaylistVisibility, Radio, ServerShares, SmartPlaylists};
+use music::features::{
+    FolderEdits, PlaylistVisibility, PublicService, Radio, ServerShares, SmartPlaylists,
+};
 use music::universal::Lookup;
 use music::{
     Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, SongRef, Track,
@@ -1821,10 +1823,11 @@ fn saved_track(id: &TrackId, cx: &App) -> Option<Track> {
 }
 
 /// The Copy link submenu: the universal sono.rs link of what `lookup` names, which opens on any
-/// service, and the link to `target` on its own provider. sono.rs is asked as soon as the
-/// submenu opens, so the click copies at once. A local item offers the path of its file or
-/// folder in place of a provider link, and sono.rs finds it by name, so the path never leaves
-/// the machine. `id` names the provider link's row.
+/// service, and the link to `target` on its own provider. An item of a public service is looked
+/// up by its link as soon as the submenu opens, so the click copies at once. A library of the
+/// listener's own, on disk or on their own server, is looked up by name and only on the click,
+/// so nothing of it leaves the machine unless the listener asks. A local item offers the path
+/// of its file or folder in place of a provider link. `id` names the provider link's row.
 fn copy_link_menu(
     id: &'static str,
     kind: MediaKind,
@@ -1834,13 +1837,19 @@ fn copy_link_menu(
     cx: &App,
 ) -> MenuItem {
     let shared = share_link(kind, target.as_ref(), cx).ok();
-    let (address, local) = match target.as_ref().is_some_and(|target| target.shelf.local()) {
-        true => (
-            None,
-            shared.and_then(|link| link.strip_prefix("file://").map(str::to_owned)),
-        ),
-        false => (shared, None),
-    };
+    let is_local = target.as_ref().is_some_and(|target| target.shelf.local());
+    let public = target.as_ref().is_some_and(|target| {
+        !target.shelf.local()
+            && Sonora::global(cx)
+                .session
+                .read(cx)
+                .features_of(target.shelf)
+                .has::<PublicService>()
+    });
+    let address = shared.clone().filter(|_| public);
+    let local = shared
+        .filter(|_| is_local)
+        .and_then(|link| link.strip_prefix("file://").map(str::to_owned));
     let prefetch = {
         let (lookup, address) = (lookup.clone(), address.clone());
         move |cx: &mut App| {
@@ -1878,10 +1887,9 @@ fn copy_link_menu(
             .icon(LOCAL_MARK)
             .on_click(move |_, _, cx| copy_text(path.clone(), "toast-path-copied", cx))
     });
-    // the lookup starts as the submenu opens, so the link is ready by the time it is picked
     let links = Menu::new("link-submenu")
         .w(SUBMENU_WIDTH)
-        .on_shown(prefetch)
+        .when(public, |menu| menu.on_shown(prefetch))
         .item(universal)
         .items(provider)
         .items(path);
