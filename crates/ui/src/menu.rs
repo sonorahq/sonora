@@ -438,8 +438,6 @@ pub struct MenuItem {
     content: Option<AnyElement>,
     face: Option<SharedString>,
     icon: Option<&'static str>,
-    /// What sits right after the label on its line, such as a hint mark.
-    beside: Option<AnyElement>,
     leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
     artwork: Option<Option<SharedString>>,
@@ -466,7 +464,6 @@ impl MenuItem {
             separator: false,
             content: None,
             icon: None,
-            beside: None,
             leading: None,
             trailing: None,
             artwork: None,
@@ -531,13 +528,6 @@ impl MenuItem {
 
     pub fn icon(mut self, path: &'static str) -> Self {
         self.icon = Some(path);
-        self
-    }
-
-    /// Draws `beside` right after the label on its line, such as a `Hint` that explains the
-    /// item. A long label truncates before it, so it always shows.
-    pub fn beside(mut self, beside: impl IntoElement) -> Self {
-        self.beside = Some(beside.into_any_element());
         self
     }
 
@@ -945,7 +935,6 @@ impl RenderOnce for Menu {
                 content,
                 face,
                 icon,
-                beside,
                 leading,
                 trailing,
                 artwork,
@@ -1064,8 +1053,8 @@ impl RenderOnce for Menu {
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
-                                .child({
-                                    let title = div()
+                                .child(
+                                    div()
                                         .truncate()
                                         .tails()
                                         .when_some(face, |this, family| {
@@ -1074,19 +1063,8 @@ impl RenderOnce for Menu {
                                         .child(
                                             ClippedText::new("label", label)
                                                 .quiet(tooltip.is_some()),
-                                        );
-                                    match beside {
-                                        None => title.into_any_element(),
-                                        Some(beside) => div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .min_w_0()
-                                            .child(title.min_w_0())
-                                            .child(div().flex_none().child(beside))
-                                            .into_any_element(),
-                                    }
-                                })
+                                        ),
+                                )
                                 .when_some(detail, |this, detail| this.child(detail)),
                         ),
                 )

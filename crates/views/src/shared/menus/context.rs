@@ -371,7 +371,7 @@ impl ItemMenu {
         let address = share_link(MediaKind::Track, target.as_ref(), cx).ok();
         let universal = MenuItem::new("copy-universal-link", t!("menu-copy-link-universal"))
             .icon("icons/sonora-logo.svg")
-            .beside(
+            .trailing(
                 Hint::new("universal-link-hint", t!("menu-copy-link-universal-hint"))
                     .perch(Perch::Above),
             )
