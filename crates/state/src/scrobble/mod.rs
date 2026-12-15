@@ -1336,6 +1336,17 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn disconnect_interrupts_an_active_retry_wait() {
+        let (generation, mut current) = watch::channel(1);
+        let retry = wait_for_retry(&mut current, 1);
+        tokio::pin!(retry);
+        assert!(futures::poll!(&mut retry).is_pending());
+
+        generation.send(2).unwrap();
+        assert_eq!(futures::poll!(&mut retry), std::task::Poll::Ready(false));
+    }
+
     #[test]
     fn disconnect_cancels_retry_promptly_and_prevents_cross_account_misdelivery() {
         let io = Io::new().unwrap();
@@ -1358,8 +1369,6 @@ mod tests {
             completed.recv_timeout(WAIT).unwrap(),
             ("alice".into(), "stale".into(), true)
         );
-        // Let the worker enter the retry sleep so disconnect has to interrupt it promptly.
-        std::thread::sleep(Duration::from_millis(20));
 
         row.replace_account(Account::default());
         row.favorite(&track("while-disconnected"), true);
