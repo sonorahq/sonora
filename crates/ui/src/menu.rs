@@ -438,6 +438,8 @@ pub struct MenuItem {
     content: Option<AnyElement>,
     face: Option<SharedString>,
     icon: Option<&'static str>,
+    /// A small logo drawn right after the label on its line.
+    mark: Option<&'static str>,
     leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
     artwork: Option<Option<SharedString>>,
@@ -464,6 +466,7 @@ impl MenuItem {
             separator: false,
             content: None,
             icon: None,
+            mark: None,
             leading: None,
             trailing: None,
             artwork: None,
@@ -528,6 +531,13 @@ impl MenuItem {
 
     pub fn icon(mut self, path: &'static str) -> Self {
         self.icon = Some(path);
+        self
+    }
+
+    /// Draws the small logo `path` right after the label on its line, such as the service a
+    /// link opens on, for a row whose detail would leave a leading icon between two lines.
+    pub fn mark(mut self, path: &'static str) -> Self {
+        self.mark = Some(path);
         self
     }
 
@@ -935,6 +945,7 @@ impl RenderOnce for Menu {
                 content,
                 face,
                 icon,
+                mark,
                 leading,
                 trailing,
                 artwork,
@@ -1053,8 +1064,8 @@ impl RenderOnce for Menu {
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
-                                .child(
-                                    div()
+                                .child({
+                                    let title = div()
                                         .truncate()
                                         .tails()
                                         .when_some(face, |this, family| {
@@ -1063,8 +1074,25 @@ impl RenderOnce for Menu {
                                         .child(
                                             ClippedText::new("label", label)
                                                 .quiet(tooltip.is_some()),
-                                        ),
-                                )
+                                        );
+                                    match mark {
+                                        None => title.into_any_element(),
+                                        Some(mark) => div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .min_w_0()
+                                            .child(title.min_w_0())
+                                            .child(
+                                                svg()
+                                                    .path(icons::path(mark))
+                                                    .size(px(12.))
+                                                    .flex_none()
+                                                    .text_color(theme.muted_foreground),
+                                            )
+                                            .into_any_element(),
+                                    }
+                                })
                                 .when_some(detail, |this, detail| this.child(detail)),
                         ),
                 )

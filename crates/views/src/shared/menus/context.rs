@@ -373,7 +373,7 @@ impl ItemMenu {
         let detail = move |text: SharedString| div().text_size(small).text_color(muted).child(text);
         let address = share_link(MediaKind::Track, target.as_ref(), cx).ok();
         let universal = MenuItem::new("copy-universal-link", t!("menu-copy-link-universal"))
-            .icon("icons/sonora.svg")
+            .mark("icons/sonora.svg")
             .detail(detail(t!("menu-copy-link-universal-detail")))
             .on_click(move |_, _, cx| {
                 let links = Sonora::global(cx).links.clone();
@@ -392,7 +392,7 @@ impl ItemMenu {
                     "copy-track-link",
                     t!("menu-copy-link-provider", provider = provider),
                 )
-                .icon(ProviderMark::of(slug).logo())
+                .mark(ProviderMark::of(slug).logo())
                 .detail(detail(t!(
                     "menu-copy-link-provider-detail",
                     provider = provider
