@@ -7,8 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-15
+
 ### Added
 
+- Join a Session whatever streaming service you and the others listen on.
 - Copy link on a song, album or artist offers a Sonora link that opens on any service, through sono.rs.
 - Settings → Appearance has a Background image. Pick a picture or an animated GIF and it shows behind the whole app, and Opacity sets how much of it shows.
 - Show or hide the sidebar with Cmd+B, or Ctrl+B on Linux and Windows.
@@ -100,7 +103,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Comment, like and play counts write their fraction the way your language does, as in 2,7K in German.
 - With Soloist, Spotify Connect shows recently played tracks from Sonora, and jumping within the queue keeps the current playlist and queue intact.
 - Queue history removals no longer scroll back to the playing song.
-- The Persian translation is complete again.
+- A reshuffled queue no longer lists songs twice after a restart.
+- The Korean, Indonesian and Persian translations are complete again.
 
 ## [0.53.0] - 2026-12-08
 
@@ -131,7 +135,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Listens sent to ListenBrainz from a streaming service name the service and link to the song on it, and every listen carries the credited artists, the track and disc number and the MusicBrainz release group and track when they are known.
 - Opening an M3U or M3U8 playlist file plays the music files it lists, and dropping one on the queue queues them all. Sonora shows up in Open With for playlist files as well. Dropping a folder on the queue adds all the music files directly inside it.
 - `"scrobble_percent"` in settings.json sets how much of a song has to play before it scrobbles, from 50 to 100, and `"scrobble_four_minutes": false` stops four minutes of listening from scrobbling a long song early.
-- Join a Session whatever streaming service you and the others listen on.
 
 ### Changed
 
@@ -3265,7 +3268,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.53.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/sonorahq/sonora/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/sonorahq/sonora/compare/v0.51.1...v0.52.0
 [0.51.1]: https://github.com/sonorahq/sonora/compare/v0.51.0...v0.51.1
