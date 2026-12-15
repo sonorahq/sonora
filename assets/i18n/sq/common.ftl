@@ -57,7 +57,6 @@ nav-history = Të fundit
 nav-home = Kryefaqja
 nav-search = Kërko
 nav-library = Biblioteka jote
-sidebar-library = Biblioteka
 nav-settings = Cilësimet
 account-manage = Menaxho llogaritë
 account-label-numbered = { $label } ({ $number })

@@ -7,6 +7,7 @@
 //! pointer as a small card with its icon, and the items of the slot under it step aside to
 //! leave a hole where it would land.
 
+mod menu;
 mod tools;
 
 use std::cell::{Cell, RefCell};
@@ -26,6 +27,7 @@ use router::Destination;
 use state::{Item, Slot, Sonora, Variant};
 use ui::{ActiveTheme as _, Button, Flight, Springs, Sprung, Text};
 
+pub(crate) use self::menu::{item_menu, pickable, watch_menu};
 pub(crate) use self::tools::Look;
 use self::tools::tool;
 use crate::shared::nav::{nav_icon, nav_row};
@@ -97,8 +99,8 @@ const CHIP_HOLD: (f32, f32) = (0.5, 0.5);
 const FIELD_SPAN: f32 = 12.;
 /// The room every bar sets between its items, in rems.
 const SPACING: f32 = 0.25;
-/// How long a held item keeps a stacking slot's row shape after leaving it, so passing across the
-/// library heading never flickers through the card.
+/// How long a held item keeps a stacking slot's row shape after leaving it, so passing over its
+/// edge never flickers through the card.
 const LINGER: Duration = Duration::from_millis(120);
 /// How far past its edge a stacking slot keeps the held item, as a share of the pad metric.
 const SAFE: f32 = 0.75;
@@ -322,7 +324,7 @@ struct Lift {
     /// Card size last frame, so a card shrinking inside a bar stays centred on its hole.
     prev_size: [f32; 2],
     last_mouse: Option<Point<Pixels>>,
-    /// The slot last aimed at, kept briefly for stacking slots while crossing the library heading.
+    /// The slot last aimed at, kept briefly for a stacking slot while crossing its edge.
     last_slot: Option<Gap>,
     /// The slot whose hole anchored `at` last frame.
     anchored_slot: Option<Slot>,
@@ -1327,18 +1329,24 @@ pub(crate) fn rule(slot: Slot, cx: &App) -> Div {
 }
 
 /// Lays out what a slot draws when it is not being arranged: the controls that have something
-/// to show, and every separator where it stands, even at an end or beside another. `drawn`
-/// holds each item with its control, `None` for one that draws nothing now.
+/// to show, and every separator where it stands, even at an end or beside another.
+/// `drawn` holds each item with its control, `None` for one that draws nothing now, starting at
+/// the slot's item `start`. A right click on any of them opens its menu.
 pub(crate) fn lay_out(
     slot: Slot,
+    start: usize,
     drawn: Vec<(Item, Option<AnyElement>)>,
     cx: &App,
 ) -> Vec<AnyElement> {
     drawn
         .into_iter()
-        .filter_map(|(item, element)| match item {
-            Item::Separator => Some(rule(slot, cx).into_any_element()),
-            _ => element,
+        .enumerate()
+        .filter_map(|(index, (item, element))| {
+            let element = match item {
+                Item::Separator => Some(rule(slot, cx).into_any_element()),
+                _ => element,
+            }?;
+            Some(menu::pickable(slot, start + index, item, element))
         })
         .collect()
 }
@@ -2468,7 +2476,7 @@ fn snap_icon_centre(mut pose: Pose, slot: Option<Slot>, window: &Window, cx: &Ap
     let half = pose.icon / 2.;
     let icon_x = window.pixel_snap(pose.centre.x - half);
     let icon_y = match slot {
-        Some(Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd) => {
+        Some(slot) if slot.in_title_bar() => {
             let scale = window.scale_factor();
             let bar = (f32::from(cx.theme().metrics.title_bar) * scale).round() as i32;
             let border = (f32::from(window.pixel_snap(RULE)) * scale).round().max(1.) as i32;
@@ -2565,7 +2573,7 @@ fn slot_tint(item: Item, slot: Slot, pressed: bool, window: &Window, cx: &App) -
     let tint = match (slot, active || pressed) {
         (Slot::Player, true) => theme.secondary_active,
         (Slot::Player, false) => theme.secondary_hover,
-        (Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd, _) => theme.sidebar_accent,
+        (slot, _) if slot.in_title_bar() => theme.sidebar_accent,
         (_, true) => theme.sidebar_accent,
         (_, false) => theme.table_hover,
     };

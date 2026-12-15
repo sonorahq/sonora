@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Context, Entity, SharedString, Window, div};
 use i18n::t;
-use state::Outputs;
+use state::{Outputs, Sonora};
 use ui::ActiveTheme as _;
 use ui::{MenuItem, Picker, Popovers, Spinner, Text};
 
@@ -10,6 +10,15 @@ use crate::shared::device_menu::{DeviceMenu, device_rows};
 /// The popover key of the device menu, among the other popovers of the page it sits on.
 const OUTPUT_DEVICES: &str = "output-devices";
 
+/// How the picker's trigger draws.
+#[derive(Clone, Copy)]
+enum Trigger {
+    /// The chosen device's name, as a setting shows it.
+    Label,
+    /// A speaker icon, as a bar's button, with its tooltip above it along the player bar.
+    Icon { above: bool },
+}
+
 /// The output device picker: "System default" first, then every device the system offers in the
 /// shared `DeviceMenu`. Picking goes through `Outputs`, and the picker is held behind a spinner
 /// while a pick is being opened.
@@ -17,6 +26,7 @@ pub(crate) struct OutputPicker {
     outputs: Entity<Outputs>,
     popovers: Popovers,
     menu: DeviceMenu,
+    trigger: Trigger,
 }
 
 impl OutputPicker {
@@ -31,6 +41,16 @@ impl OutputPicker {
             outputs,
             popovers,
             menu: DeviceMenu::new(cx),
+            trigger: Trigger::Label,
+        }
+    }
+
+    /// The picker as a bar's icon button, its tooltip above it when `above`.
+    pub(crate) fn button(popovers: Popovers, above: bool, cx: &mut Context<Self>) -> Self {
+        let outputs = Sonora::global(cx).outputs.clone();
+        Self {
+            trigger: Trigger::Icon { above },
+            ..Self::new(outputs, popovers, cx)
         }
     }
 }
@@ -98,10 +118,23 @@ impl Render for OutputPicker {
             item,
         );
         // a device plugged in since the list was read is only found by asking again
-        let picker = Picker::new(OUTPUT_DEVICES, &self.popovers, label)
-            .name(t!("settings-output-device"))
+        let picker = match self.trigger {
             // a long device name is cut short rather than crowding the setting's own label
-            .max_w(Picker::WIDE)
+            Trigger::Label => {
+                Picker::new(OUTPUT_DEVICES, &self.popovers, label).max_w(Picker::WIDE)
+            }
+            Trigger::Icon { above } => {
+                let picker = Picker::icon(OUTPUT_DEVICES, &self.popovers, "icons/speaker.svg")
+                    .width(Picker::WIDE)
+                    .tint(cx.theme().muted_foreground);
+                match above {
+                    true => picker.tooltip_above("settings-output-device"),
+                    false => picker.tooltip("settings-output-device"),
+                }
+            }
+        };
+        let picker = picker
+            .name(t!("settings-output-device"))
             .on_open(cx.listener(|this, _, _, cx| {
                 this.outputs.update(cx, |outputs, cx| outputs.refresh(cx));
             }))

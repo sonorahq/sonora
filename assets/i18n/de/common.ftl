@@ -61,7 +61,6 @@ nav-new = Redaktionstipps
 nav-search = Suche
 nav-releases = Neuerscheinungen
 nav-library = Deine Bibliothek
-sidebar-library = Bibliothek
 nav-settings = Einstellungen
 account-manage = Konten verwalten
 account-label-numbered = { $label } ({ $number })

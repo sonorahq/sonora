@@ -45,6 +45,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Place buttons in the middle of the title bar, where Search becomes a field to type in.
 - Show compact headers when scrolling down in playlist, albums, and artist pages.
 - Switch between your YouTube channels and Google accounts from Settings or the account menu.
+- Remove or move the sidebar's Pinned section in Customize panels.
+- Remove either sidebar's button in Customize panels.
+- Move or remove the volume and Now playing in the player bar.
+- Right-click a bar's button to remove it from the bar.
+- Add an output device button to the title bar or player bar.
 
 ### Changed
 
@@ -66,6 +71,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Liked songs start at once from their pin once the library has loaded.
 - Local and Deezer artists no longer show an empty About the artist card.
 - Drag either sidebar smoothly all the way closed.
+- Show or hide the Sessions button from Customize panels, not Settings.
+- The sidebar no longer shows a Library heading or gap.
 
 ### Fixed
 
