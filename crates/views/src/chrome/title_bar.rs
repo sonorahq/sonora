@@ -1,10 +1,15 @@
 use std::collections::HashMap;
+use std::panic::Location;
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::Decorations;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, SharedString, Window, div, px};
+use gpui::{
+    AlignItems, AnyElement, App, Bounds, Display, Element, ElementId, GlobalElementId,
+    InspectorElementId, JustifyContent, LayoutId, SharedString, Style, Window, div, point, px,
+    relative,
+};
 use gpui::{
     AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Rems, Render,
@@ -18,7 +23,8 @@ use ui::{
 
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
-use crate::chrome::panels;
+use crate::chrome::panels::{self, Look};
+use crate::screens::search::SearchView;
 use crate::shared::cells;
 use crate::shared::marks::ProviderMark;
 use i18n::t;
@@ -92,6 +98,7 @@ pub(crate) enum TitleBarEvent {
 pub(crate) struct TitleBar {
     navigation: Entity<Navigation>,
     settings: Entity<AppSettings>,
+    search: Entity<SearchView>,
     options: TitleBarOptions,
     grabbed: bool,
     /// Set by a refresh and dropped once the page has its data or the user moves on, so the
@@ -114,7 +121,7 @@ pub(crate) struct TitleBar {
 impl EventEmitter<TitleBarEvent> for TitleBar {}
 
 impl TitleBar {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(search: Entity<SearchView>, cx: &mut Context<Self>) -> Self {
         let navigation = router::trail(cx);
         let settings = Sonora::global(cx).settings.clone();
 
@@ -124,6 +131,7 @@ impl TitleBar {
         })
         .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.observe(&Sonora::global(cx).session.clone(), |_, _, cx| cx.notify())
             .detach();
         // Radio placed in the bar shows once there is a station.
@@ -137,6 +145,7 @@ impl TitleBar {
         Self {
             navigation,
             settings,
+            search,
             options: TitleBarOptions::default(),
             grabbed: false,
             busy: None,
@@ -205,7 +214,8 @@ impl TitleBar {
         let base = div()
             .id(SharedString::from(format!("titlebar-{}", slot.id())))
             .flex()
-            .flex_none()
+            .when(slot == Slot::TitleCenter, |this| this.min_w_0())
+            .when(slot != Slot::TitleCenter, |this| this.flex_none())
             .items_center()
             .gap(panels::spacing(window))
             .occlude()
@@ -221,6 +231,13 @@ impl TitleBar {
             .map(|item| {
                 let element = match item {
                     Item::Refresh => self.refresh(slot, turn, window, cx),
+                    Item::Search if panels::look(item, slot) != Look::Button => {
+                        let width = panels::field_width(cx);
+                        Some(
+                            self.search
+                                .update(cx, |search, cx| search.title_field(width, window, cx)),
+                        )
+                    }
                     item => panels::control(item, slot, slot.variant(), window, cx),
                 };
                 (item, element)
@@ -498,6 +515,7 @@ impl Render for TitleBar {
         panels::animate(window, cx);
         let turn = self.turn(window, cx);
         let start = self.items(Slot::TitleStart, turn, window, cx);
+        let center = self.items(Slot::TitleCenter, turn, window, cx);
         let end = self.items(Slot::TitleEnd, turn, window, cx);
         self.slots.settle();
         let menu = self.menu(window, cx);
@@ -621,7 +639,11 @@ impl Render for TitleBar {
                     .when(dev_badge_shown(), |this| {
                         this.child(div().min_w_0().child(dev_badge()))
                     })
-                    .child(div().flex_1())
+                    .when_else(
+                        navigation,
+                        |this| this.child(Centred { child: center }),
+                        |this| this.child(div().flex_1()),
+                    )
                     .when(navigation, |this| {
                         this.child(
                             div()
@@ -808,4 +830,82 @@ fn offline_item(session: &Entity<Session>, active: bool) -> MenuItem {
                 }
             }
         })
+}
+
+/// The title bar's center slot. It fills the room between the side controls and draws its items
+/// at the middle of the window, or as near to it as that room allows. The shift is taken from the
+/// frame's own layout, so the items never lag a frame behind when the side controls change.
+/// It also tells the bars that room, which a field drawn there while they are arranged keeps to.
+/// While the bars are arranged it keeps room on either side for the ring the slot draws around a
+/// field.
+struct Centred {
+    child: AnyElement,
+}
+
+impl Element for Centred {
+    type RequestLayoutState = LayoutId;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let child = self.child.request_layout(window, cx);
+        let mut style = Style {
+            display: Display::Flex,
+            flex_grow: 1.,
+            flex_shrink: 1.,
+            flex_basis: relative(0.).into(),
+            align_items: Some(AlignItems::Center),
+            justify_content: Some(JustifyContent::Center),
+            ..Style::default()
+        };
+        style.min_size.width = px(0.).into();
+        (window.request_layout(style, [child], cx), child)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        panels::centre_room(bounds.size.width, window, cx);
+        let laid = window.layout_bounds(*child);
+        let inset = panels::centre_inset(window, cx);
+        let middle = window.pixel_snap((window.viewport_size().width - laid.size.width) / 2.);
+        let first = bounds.left() + inset;
+        let last = (bounds.right() - laid.size.width - inset).max(first);
+        let shift = window.pixel_snap(middle.clamp(first, last)) - laid.left();
+        window.with_element_offset(point(shift, Pixels::ZERO), |window| {
+            self.child.prepaint(window, cx)
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _child: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
 }
