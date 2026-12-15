@@ -36,7 +36,7 @@ pub fn services() -> Vec<Arc<dyn Service>> {
     vec![
         Arc::new(audioscrobbler::LASTFM),
         Arc::new(audioscrobbler::LIBREFM),
-        Arc::new(listenbrainz::ListenBrainz),
+        Arc::new(listenbrainz::ListenBrainz::default()),
         Arc::new(maloja::Maloja),
         Arc::new(tealfm::TealFm::default()),
     ]
@@ -494,6 +494,78 @@ mod tests {
         let mut body = vec![0; length];
         stream.read_exact(&mut body).await.unwrap();
         (headers, String::from_utf8(body).unwrap())
+    }
+
+    async fn read_request(stream: &mut BufReader<tokio::net::TcpStream>) -> (String, String) {
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(stream.read_line(&mut headers).await.unwrap(), 0);
+        }
+        let length = headers
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().unwrap())
+            })
+            .unwrap_or(0);
+        let mut body = vec![0; length];
+        if length > 0 {
+            stream.read_exact(&mut body).await.unwrap();
+        }
+        (headers, String::from_utf8(body).unwrap())
+    }
+
+    /// A loopback HTTP server that serves scripted responses and records every request it saw.
+    pub struct Scripted {
+        url: String,
+        requests: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+        server: JoinHandle<()>,
+    }
+
+    impl Scripted {
+        /// Starts a loopback server that answers each request with the next `(status, body)` pair.
+        pub async fn start(replies: Vec<(&'static str, String)>) -> Self {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let recorded = Arc::clone(&requests);
+            let mut replies = std::collections::VecDeque::from(replies);
+            let server = tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let mut stream = BufReader::new(stream);
+                    let captured = read_request(&mut stream).await;
+                    recorded.lock().unwrap().push(captured);
+                    let (status, body) = replies
+                        .pop_front()
+                        .unwrap_or_else(|| ("500 Internal Server Error", "{}".into()));
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.get_mut().write_all(reply.as_bytes()).await;
+                }
+            });
+            Self {
+                url,
+                requests,
+                server,
+            }
+        }
+
+        pub fn url(&self) -> &str {
+            &self.url
+        }
+
+        pub fn requests(&self) -> Vec<(String, String)> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for Scripted {
+        fn drop(&mut self) {
+            self.server.abort();
+        }
     }
 
     /// Captures one POST and responds with an empty JSON object.
