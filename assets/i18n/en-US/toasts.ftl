@@ -213,6 +213,7 @@ toast-tray-unavailable = There is no system tray to put the icon in
 toast-autostart-failed = Could not change whether Sonora opens at login
 toast-link-copied = Link copied
 toast-share-failed = The server could not make a share link
+toast-universal-link-failed = sono.rs could not find this song
 toast-lyrics-copied = Lyrics copied
 toast-link-sign-in = Sign in to { $name } to open this link
 toast-keybind-taken = { $name } no longer has that shortcut

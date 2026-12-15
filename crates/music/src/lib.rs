@@ -30,6 +30,7 @@ pub use item_id::ItemId;
 mod track_id;
 pub use track_id::TrackId;
 pub mod trouble;
+pub mod universal;
 pub mod vault;
 
 use std::collections::{HashMap, HashSet};

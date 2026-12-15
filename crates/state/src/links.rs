@@ -4,9 +4,9 @@
 //! has to make one before it can be copied.
 
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, Task};
-use music::MediaKind;
 use music::features::ServerShares;
 use music::link::{self, Linked};
+use music::{MediaKind, SongRef, universal};
 
 use crate::settings::{is_own_link, read_theme_link};
 use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, Shelf, ThemeOffer, Toasts};
@@ -139,6 +139,38 @@ impl Links {
                     Err(error) => {
                         log::warn!("links: cannot make a share link: {error:#}");
                         Toasts::show(Outcome::Failed, "toast-share-failed", cx);
+                    }
+                }
+            },
+            cx,
+        ));
+    }
+
+    /// Copies the sono.rs link of `song`. A song without a known ISRC is looked up on sono.rs
+    /// first, by its provider link `address` when there is one. A newer request replaces one
+    /// still running, and a song sono.rs cannot find shows as a toast.
+    pub fn share_universal(
+        &mut self,
+        song: SongRef,
+        address: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(isrc) = &song.isrc {
+            cx.write_to_clipboard(ClipboardItem::new_string(universal::link(isrc)));
+            return Toasts::show(Outcome::Done, "toast-link-copied", cx);
+        }
+        self.sharing = Some(Io::global(cx).load(
+            universal::resolve(song, address),
+            |this: &mut Self, made, cx| {
+                this.sharing = None;
+                match made {
+                    Ok(url) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(url));
+                        Toasts::show(Outcome::Done, "toast-link-copied", cx);
+                    }
+                    Err(error) => {
+                        log::warn!("links: sono.rs cannot find the song: {error:#}");
+                        Toasts::show(Outcome::Failed, "toast-universal-link-failed", cx);
                     }
                 }
             },

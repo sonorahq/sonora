@@ -6,7 +6,8 @@ use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
 use music::features::{FolderEdits, PlaylistVisibility, Radio, ServerShares, SmartPlaylists};
 use music::{
-    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, Track, TrackId,
+    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, SongRef, Track,
+    TrackId,
 };
 use router::{Destination, navigate};
 use state::{
@@ -15,7 +16,7 @@ use state::{
 };
 use ui::{
     ActiveTheme as _, ArrowRing, Button, Menu, MenuItem, MenuPress, MenuSearch, Pin, PinKind,
-    Scrollbar, SubmenuState,
+    Scrollbar, SubmenuState, Text,
 };
 
 use crate::shared::confirm::Confirm;
@@ -108,6 +109,8 @@ pub(crate) struct ItemMenu {
     /// The Move to folder submenu of a playlist or folder.
     folder_submenu: SubmenuState,
     artist_submenu: SubmenuState,
+    /// The Copy link submenu of a song, with its universal link and its provider link.
+    link_submenu: SubmenuState,
     /// The scrollbar of the one long submenu a menu holds, the playlists of a track or the
     /// folders a playlist or folder can move to.
     playlist_scrollbar: Entity<Scrollbar>,
@@ -121,6 +124,7 @@ impl ItemMenu {
             playlist_submenu: SubmenuState::default(),
             folder_submenu: SubmenuState::default(),
             artist_submenu: SubmenuState::default(),
+            link_submenu: SubmenuState::default(),
             playlist_scrollbar,
             playlist_search: MenuSearch::new("menu-search-playlists", cx),
             folder_search: MenuSearch::new("menu-search-folders", cx),
@@ -133,6 +137,7 @@ impl ItemMenu {
         self.playlist_search.reset();
         self.folder_search.reset();
         self.artist_submenu.reset();
+        self.link_submenu.reset();
         self.playlist_scrollbar
             .read(cx)
             .scroll()
@@ -355,6 +360,48 @@ impl ItemMenu {
         }
     }
 
+    /// The Copy link submenu of one song: its universal sono.rs link, which opens on any
+    /// service, and the link to it on its own provider. A station gets the plain Copy link item,
+    /// since sono.rs knows only songs.
+    fn track_link_item(&self, track: &Track, target: Option<Shelved>, cx: &App) -> MenuItem {
+        let Some(song) = SongRef::of(track) else {
+            return copy_link_item("copy-track-link", MediaKind::Track, target, cx);
+        };
+        let theme = cx.theme();
+        let (small, muted) = (theme.text(Text::Small), theme.muted_foreground);
+        let detail = move |text: SharedString| div().text_size(small).text_color(muted).child(text);
+        let address = share_link(MediaKind::Track, target.as_ref(), cx).ok();
+        let universal = MenuItem::new("copy-universal-link", t!("menu-copy-link-universal"))
+            .detail(detail(t!("menu-copy-link-universal-detail")))
+            .on_click(move |_, _, cx| {
+                let links = Sonora::global(cx).links.clone();
+                let (song, address) = (song.clone(), address.clone());
+                links.update(cx, |links, cx| links.share_universal(song, address, cx));
+            });
+        let provider = target
+            .as_ref()
+            .filter(|target| !target.shelf.local())
+            .and_then(|_| Sonora::global(cx).session.read(cx).provider_name())
+            .map(|provider| {
+                let item = MenuItem::new(
+                    "copy-track-link",
+                    t!("menu-copy-link-provider", provider = provider),
+                )
+                .detail(detail(t!(
+                    "menu-copy-link-provider-detail",
+                    provider = provider
+                )));
+                link_action(item, MediaKind::Track, target.clone(), cx)
+            });
+        let links = Menu::new("link-submenu")
+            .w(SUBMENU_WIDTH)
+            .item(universal)
+            .items(provider);
+        MenuItem::new("copy-link", t!("menu-copy-link"))
+            .icon("icons/link.svg")
+            .submenu(links, self.link_submenu.clone())
+    }
+
     fn build(
         &self,
         tracks: &[Track],
@@ -380,7 +427,7 @@ impl ItemMenu {
             false => Shelf::Streaming,
         };
         let link = track.id.as_ref().map(Shelved::track);
-        let copy = (!many).then(|| copy_link_item("copy-track-link", MediaKind::Track, link, cx));
+        let copy = (!many).then(|| self.track_link_item(track, link, cx));
         let queued: Vec<Track> = tracks
             .iter()
             .filter(|track| track.playable)
@@ -1780,6 +1827,11 @@ fn copy_link_item(
     cx: &App,
 ) -> MenuItem {
     let item = MenuItem::new(id, t!("menu-copy-link")).icon("icons/link.svg");
+    link_action(item, kind, target, cx)
+}
+
+/// Makes `item` copy the link to `target`, or disables it with the reason when there is none.
+fn link_action(item: MenuItem, kind: MediaKind, target: Option<Shelved>, cx: &App) -> MenuItem {
     let on_server = target
         .as_ref()
         .filter(|target| server_shares(target, cx))

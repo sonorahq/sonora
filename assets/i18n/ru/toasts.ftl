@@ -216,6 +216,7 @@ toast-downloads-cancelled = { $count ->
 toast-settings-broken = Исправьте строку { $name } в settings.toml, чтобы сохранять изменения
 toast-tray-unavailable = Системного трея нет, значок некуда поместить
 toast-link-copied = Ссылка скопирована
+toast-universal-link-failed = sono.rs не нашёл эту песню
 toast-lyrics-copied = Текст скопирован
 toast-link-sign-in = Войдите в { $name }, чтобы открыть эту ссылку
 toast-keybind-taken = Сочетание снято с действия «{ $name }»
