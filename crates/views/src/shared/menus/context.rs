@@ -22,6 +22,7 @@ use ui::{
 use crate::shared::confirm::Confirm;
 use crate::shared::copy_text;
 use crate::shared::local;
+use crate::shared::marks::ProviderMark;
 use crate::shared::pins::Pinned as _;
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 use crate::shared::shelved::Shelved;
@@ -372,6 +373,7 @@ impl ItemMenu {
         let detail = move |text: SharedString| div().text_size(small).text_color(muted).child(text);
         let address = share_link(MediaKind::Track, target.as_ref(), cx).ok();
         let universal = MenuItem::new("copy-universal-link", t!("menu-copy-link-universal"))
+            .icon("icons/sonora.svg")
             .detail(detail(t!("menu-copy-link-universal-detail")))
             .on_click(move |_, _, cx| {
                 let links = Sonora::global(cx).links.clone();
@@ -381,12 +383,16 @@ impl ItemMenu {
         let provider = target
             .as_ref()
             .filter(|target| !target.shelf.local())
-            .and_then(|_| Sonora::global(cx).session.read(cx).provider_name())
-            .map(|provider| {
+            .and_then(|_| {
+                let session = Sonora::global(cx).session.read(cx);
+                Some((session.provider_name()?, session.provider_slug()?))
+            })
+            .map(|(provider, slug)| {
                 let item = MenuItem::new(
                     "copy-track-link",
                     t!("menu-copy-link-provider", provider = provider),
                 )
+                .icon(ProviderMark::of(slug).logo())
                 .detail(detail(t!(
                     "menu-copy-link-provider-detail",
                     provider = provider
