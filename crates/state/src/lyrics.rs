@@ -211,6 +211,19 @@ impl Lyrics {
         self.hits.get(self.chosen)
     }
 
+    /// Only a sheet on display can receive annotations. Its metadata follows the same
+    /// online lookup permissions as the lyrics themselves, including for cached sheets.
+    pub(crate) fn annotation_query(&self, cx: &App) -> Option<&LyricsQuery> {
+        if self.state != LyricsState::Ready
+            || !self.enabled
+            || self.offline
+            || !self.online(self.following()?, cx)
+        {
+            return None;
+        }
+        self.following_query.as_ref()
+    }
+
     /// Looks up the lyrics for a song without changing the sheet the player follows.
     pub(crate) fn for_song(
         &self,

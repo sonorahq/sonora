@@ -38,6 +38,8 @@ The sources on by default are:
 
 Kugou and NetEase are off by default. When turned on, they receive the title and artist. Subsonic, Jellyfin and Plex servers are asked only for lyrics of their own tracks.
 
+Genius explanations are off until you connect an account under Settings → Lyrics. When Sonora finds lyrics for the current song, it sends the title and artist to api.genius.com and requests explanations by Genius song ID. Sonora matches the passages to the lyrics on your device, even when the lyrics panel is closed. It keeps your Genius username and access token in the accounts folder and discards the client secret after sign-in. Disconnecting removes the saved account and stops these requests.
+
 Lyrics can be turned off entirely, per source, or for local files alone in the settings. Offline mode stops all online lookups.
 
 ## Streaming and third-party services

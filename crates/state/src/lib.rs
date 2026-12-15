@@ -15,6 +15,7 @@ mod downloads;
 mod drm;
 mod equalizer;
 mod folder;
+mod genius;
 mod genre;
 mod history;
 mod home;
@@ -78,6 +79,7 @@ pub use downloads::{
 pub use drm::{CdmState, Drm};
 pub use equalizer::{DeviceRule, Equalizer, RuleDevice, Sound};
 pub use folder::FolderShuffle;
+pub use genius::{Genius, GeniusState};
 pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
@@ -147,7 +149,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use music::{LyricsProvider, MusicProvider};
+use music::{AnnotationSource, LyricsProvider, MusicProvider};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -316,6 +318,7 @@ pub struct Sonora {
     pub listening: Entity<Listening>,
     pub history: Entity<History>,
     pub lyrics: Entity<Lyrics>,
+    pub genius: Entity<Genius>,
     pub network: Entity<Network>,
     pub outputs: Entity<Outputs>,
     pub pins: Entity<Pins>,
@@ -364,6 +367,7 @@ pub fn init(
     providers: Vec<Arc<dyn MusicProvider>>,
     local_provider: Arc<dyn MusicProvider>,
     lyrics_providers: Vec<Arc<dyn LyricsProvider>>,
+    annotations: Arc<dyn AnnotationSource>,
 ) {
     cx.set_global(io.clone());
     let settings = cx.new(|cx| {
@@ -474,6 +478,7 @@ pub fn init(
             cx,
         )
     });
+    let genius = cx.new(|cx| Genius::new(annotations, &lyrics, &session, &network, cx));
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
     let portraits = cx.new(|cx| Portraits::new(session.clone(), io.clone(), cx));
     let reposts = cx.new(|cx| Reposts::new(session.clone(), io.clone(), cx));
@@ -571,6 +576,7 @@ pub fn init(
         listening,
         history,
         lyrics,
+        genius,
         network,
         outputs,
         pins,

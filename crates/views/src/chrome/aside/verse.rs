@@ -13,6 +13,8 @@ use gpui::{
     AnyElement, Bounds, Div, FontWeight, Pixels, ScrollHandle, SharedString, Size, SpringConfig,
     Stateful, Window, div, ease_in_out, point, px, relative, size, svg,
 };
+use i18n::t;
+use lyrics::annotations::Explanations;
 use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
 use state::RomanizationScripts;
 use ui::{Motion, Motioned as _, Springs, Text, Vacancy, ease_out_expo, mix, snapped};
@@ -21,6 +23,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::shared::{effects, quiet};
 
+use super::explanation::Explained as _;
 use super::sheet::{
     AHEAD, BLUR, INSTRUMENTAL_BREAK, PAST, PIN, Sung, VERSE_PADDING, VERSE_SIDE_PADDING, VerseLook,
 };
@@ -259,6 +262,7 @@ pub(super) fn plain_lyrics(
     romanized: Option<String>,
     width: Pixels,
     sung: &Sung,
+    explanations: Option<&Explanations>,
     window: &mut Window,
 ) -> Stateful<Div> {
     let size = (sung.lane * PLAIN_LYRICS_GROWTH).round();
@@ -279,36 +283,63 @@ pub(super) fn plain_lyrics(
             })
             .collect::<Vec<_>>()
     });
+    let separate = rows.is_some() || romanized.is_some();
+    let count = text.lines().count();
     div()
         .id("plain-lyrics")
-        .role(Role::Paragraph)
-        .aria_label(SharedString::from(text.to_owned()))
+        .map(|sheet| match explanations.is_some() {
+            true => sheet.role(Role::Group).aria_label(t!("lyrics-title")),
+            false => sheet
+                .role(Role::Paragraph)
+                .aria_label(SharedString::from(text.to_owned())),
+        })
         .w_full()
         .flex()
         .flex_col()
-        .gap_1()
+        .when(separate, |sheet| sheet.gap_1())
         .text_size(size)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(sung.theme.foreground)
         .when(sung.mirrored, |this| this.text_right())
-        .map(|this| match (&rows, romanized.is_some()) {
-            (None, false) => this.child(SharedString::from(text.to_owned())),
-            _ => this.children(text.lines().enumerate().map(|(index, line)| {
+        .map(|this| match separate || explanations.is_some() {
+            false => this.child(SharedString::from(text.to_owned())),
+            true => this.children(text.lines().enumerate().map(|(index, line)| {
                 let spoken = match &rows {
                     Some(rows) => fixed_lyrics_lane(&rows[index], Voice::Lead, sung),
                     None => div().child(SharedString::from(line.to_owned())),
                 };
                 let romanized = romanized_lines.get(index).filter(|line| !line.is_empty());
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(spoken)
-                    .when_some(romanized, |this, line| {
-                        this.child(
-                            romanized_lyrics_lane((*line).to_owned(), sung.lane, &sung.theme)
-                                .font_weight(FontWeight::NORMAL),
-                        )
+                let row =
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(spoken)
+                        .when_some(romanized, |this, line| {
+                            this.child(
+                                romanized_lyrics_lane((*line).to_owned(), sung.lane, &sung.theme)
+                                    .font_weight(FontWeight::NORMAL),
+                            )
+                        });
+                let Some(explanations) = explanations else {
+                    return row.into_any_element();
+                };
+                row.id(("plain-line", index))
+                    .role(Role::Paragraph)
+                    .aria_label(SharedString::from(line.to_owned()))
+                    .aria_position_in_set(index + 1)
+                    .aria_size_of_set(count)
+                    .explained(
+                        Some(explanations),
+                        index,
+                        romanized.copied().unwrap_or_default().to_owned(),
+                        window,
+                    )
+                    .when(line.is_empty(), |row| row.min_h(size * ui::LEADING))
+                    .when(explanations.contains_key(&index), |row| {
+                        row.rounded(sung.theme.radius)
+                            .hover(|style| style.bg(sung.theme.table_hover))
                     })
+                    .into_any_element()
             })),
         })
 }

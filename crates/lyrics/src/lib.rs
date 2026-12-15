@@ -3,6 +3,7 @@
 //! sources that serve nothing but lyrics live in `lyric-sources`, and a provider with lyrics of
 //! its own fetches them in its own crate.
 
+pub mod annotations;
 pub mod catalog;
 mod japanese;
 pub mod lrc;

@@ -631,6 +631,33 @@ pub trait MusicApi: Send + Sync {
     }
 }
 
+/// A passage on a lyrics sheet and the explanation its source gives for it.
+pub struct Annotation {
+    pub fragment: String,
+    pub body: String,
+    pub url: String,
+}
+
+/// The account used to read annotations. Client secrets are only needed during sign-in.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct AnnotationAccount {
+    pub name: String,
+    pub token: String,
+}
+
+/// Explanations attach to lyrics from any source and never compete in the sheet ranking.
+#[async_trait]
+pub trait AnnotationSource: Send + Sync {
+    fn redirect_uri(&self) -> &'static str;
+    async fn connect(
+        &self,
+        client_id: &str,
+        secret: &str,
+        return_message: &str,
+    ) -> Result<AnnotationAccount>;
+    async fn annotations(&self, token: &str, query: &LyricsQuery) -> Result<Vec<Annotation>>;
+}
+
 #[async_trait]
 pub trait LyricsProvider: Send + Sync {
     fn name(&self) -> &'static str;

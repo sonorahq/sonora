@@ -21,6 +21,8 @@ pub(super) struct RowLook {
     /// The revision of the lyrics the look was made from, so a row of a sheet put up since never
     /// replays.
     pub(super) take: u64,
+    /// Arrival or removal of an explanation changes the row's hover and spoken description.
+    pub(super) annotated: bool,
     pub(super) active: bool,
     pub(super) growing: bool,
     pub(super) shrinking: bool,
@@ -85,6 +87,7 @@ impl PartialEq for RowLook {
         sung && self.index == other.index
             && self.row == other.row
             && self.take == other.take
+            && self.annotated == other.annotated
             && self.active == other.active
             && self.growing == other.growing
             && self.shrinking == other.shrinking
