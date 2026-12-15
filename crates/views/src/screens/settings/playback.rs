@@ -108,6 +108,9 @@ impl SettingsView {
     pub(super) fn crossfade_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let high = state::MAX_CROSSFADE_MS;
+        // Spotify plays through Soloist, whose own player does the fading, so the slider is
+        // out of use while it plays.
+        let unavailable = self.soloist_plays(cx);
         let current = self.pending_crossfade.unwrap_or_else(|| {
             self.playback
                 .read(cx)
@@ -142,6 +145,7 @@ impl SettingsView {
                         Scrubber::new(&self.crossfade, current as f32 / high as f32)
                             .name(t!("settings-crossfade"))
                             .value(crossfade_label(current))
+                            .enabled(!unavailable)
                             .colors(
                                 theme.progress_bar,
                                 theme.muted_foreground.opacity(0.3),
@@ -165,7 +169,9 @@ impl SettingsView {
                     ),
             );
 
-        Row::new(t!("settings-crossfade"), control).into_any_element()
+        Row::new(t!("settings-crossfade"), control)
+            .taken_by_soloist(unavailable)
+            .into_any_element()
     }
 
     pub(super) fn sponsorblock_row(&self, cx: &mut Context<Self>) -> AnyElement {

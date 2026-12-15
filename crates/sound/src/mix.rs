@@ -12,6 +12,9 @@ pub struct Converter {
     from_rate: u32,
     /// `None` when both rates match and only the channel layout changes.
     resampler: Option<RealtimeResampler>,
+    /// Converted samples not handed out yet. A resampler holds some back, so a chunk at another
+    /// rate can come out shorter than it went in; keeping the rest makes the next one whole.
+    pending: Vec<f32>,
 }
 
 impl Converter {
@@ -38,49 +41,50 @@ impl Converter {
             to_channels: target_channels,
             from_rate: rate,
             resampler,
+            pending: Vec::new(),
         })
     }
 
-    /// Converts one chunk, returning what it has ready. A resampler holds some back, so a chunk
-    /// can come back shorter than it went in; [`finish`](Self::finish) lets out the rest.
-    pub fn convert(&mut self, samples: &[f32]) -> Vec<f32> {
+    /// Converts one chunk and hands out up to `wanted` samples, taking them from what earlier
+    /// chunks left over first. A resampler holds some back, so fewer can come out than were
+    /// asked for; [`finish`](Self::finish) lets the rest out.
+    pub fn convert(&mut self, samples: &[f32], wanted: usize) -> Vec<f32> {
         let mapped = spread(samples, self.from_channels, self.to_channels);
-        let Some(resampler) = &mut self.resampler else {
-            return mapped;
-        };
-        let channels = usize::from(self.to_channels).max(1);
-        let written = resampler.write_span(
-            self.from_rate as usize,
-            channels,
-            mapped.iter().map(|&sample| f64::from(sample)),
-        );
-        if let Err(error) = written {
-            log::error!("mix: cannot resample an overlap: {error}");
-            resampler.reset();
-            return Vec::new();
+        match &mut self.resampler {
+            Some(resampler) => {
+                let channels = usize::from(self.to_channels).max(1);
+                let written = resampler.write_span(
+                    self.from_rate as usize,
+                    channels,
+                    mapped.iter().map(|&sample| f64::from(sample)),
+                );
+                if let Err(error) = written {
+                    log::error!("mix: cannot resample an overlap: {error}");
+                    resampler.reset();
+                } else {
+                    while let Some(span) = resampler.read_span(1024) {
+                        self.pending.extend(span.map(|sample| sample as f32));
+                    }
+                }
+            }
+            None => self.pending.extend(mapped),
         }
-        let mut converted = Vec::new();
-        while let Some(span) = resampler.read_span(1024) {
-            converted.extend(span.map(|sample| sample as f32));
-        }
-        converted
+        let taken = wanted.min(self.pending.len());
+        self.pending.drain(..taken).collect()
     }
 
     /// Lets out what the resampler still holds, for the last chunk of the overlap.
     pub fn finish(&mut self) -> Vec<f32> {
-        let Some(resampler) = &mut self.resampler else {
-            return Vec::new();
-        };
-        if let Err(error) = resampler.finalize() {
-            log::error!("mix: cannot flush an overlap: {error}");
-            resampler.reset();
-            return Vec::new();
+        if let Some(resampler) = &mut self.resampler {
+            if let Err(error) = resampler.finalize() {
+                log::error!("mix: cannot flush an overlap: {error}");
+                resampler.reset();
+            }
+            while let Some(span) = resampler.read_span(1024) {
+                self.pending.extend(span.map(|sample| sample as f32));
+            }
         }
-        let mut converted = Vec::new();
-        while let Some(span) = resampler.read_span(1024) {
-            converted.extend(span.map(|sample| sample as f32));
-        }
-        converted
+        std::mem::take(&mut self.pending)
     }
 }
 
@@ -156,13 +160,13 @@ mod tests {
     #[test]
     fn converting_keeps_the_channel_layout() {
         let mut same = Converter::new(2, 44_100, 2, 44_100).expect("stereo to stereo");
-        assert_eq!(same.convert(&[1., 2.]), vec![1., 2.]);
+        assert_eq!(same.convert(&[1., 2.], 2), vec![1., 2.]);
 
         let mut down = Converter::new(2, 44_100, 1, 44_100).expect("stereo to mono");
-        assert_eq!(down.convert(&[1., 2.]), vec![1.5]);
+        assert_eq!(down.convert(&[1., 2.], 1), vec![1.5]);
 
         let mut up = Converter::new(1, 44_100, 2, 44_100).expect("mono to stereo");
-        assert_eq!(up.convert(&[1., 2.]), vec![1., 1., 2., 2.]);
+        assert_eq!(up.convert(&[1., 2.], 4), vec![1., 1., 2., 2.]);
 
         assert!(Converter::new(2, 44_100, 3, 44_100).is_none());
     }
@@ -171,7 +175,7 @@ mod tests {
     fn a_converted_overlap_keeps_its_length() {
         let mono = vec![0.; 44_100];
         let mut converter = Converter::new(1, 44_100, 1, 48_000).expect("the rate converts");
-        let mut converted = converter.convert(&mono);
+        let mut converted = converter.convert(&mono, 48_000);
         converted.extend(converter.finish());
         assert!((converted.len() as f64 - 48_000.).abs() < 1000.);
     }

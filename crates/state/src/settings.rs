@@ -1591,8 +1591,10 @@ impl AppSettings {
         self.values.playback.gapless
     }
 
+    /// A value written by hand into settings.toml is held to the range the slider offers, so a
+    /// typo cannot make one track fade for minutes.
     pub fn crossfade_ms(&self) -> u32 {
-        self.values.playback.crossfade_ms
+        self.values.playback.crossfade_ms.min(MAX_CROSSFADE_MS)
     }
 
     pub fn sponsorblock(&self) -> bool {
