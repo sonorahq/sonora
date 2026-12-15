@@ -248,6 +248,8 @@ settings-discord-show-album = Show album
 settings-discord-show-album-detail = Name the album on the line under the artist
 settings-discord-hide-on-connect = Hide during Spotify Connect
 settings-discord-hide-on-connect-detail = Leave the status to Spotify's own while Sonora plays as a Spotify device or another device plays
+settings-discord-hide-on-spotify = Hide with Spotify
+settings-discord-hide-on-spotify-detail = Turn the status off while Spotify is the active service, since Spotify shows its own status on Discord
 settings-discord-buttons = Buttons
 settings-discord-buttons-detail = Links under the status for your friends to open, one to the track on its service and one to Sonora
 

@@ -759,6 +759,7 @@ struct Discord {
     /// Whether the Discord status names the album on the line under the artist.
     show_album: bool,
     hide_on_connect: bool,
+    hide_on_spotify: bool,
     sonora_button: bool,
     provider_button: bool,
     local_artwork: bool,
@@ -1138,6 +1139,7 @@ impl Default for Discord {
             without_details: false,
             show_album: true,
             hide_on_connect: false,
+            hide_on_spotify: false,
             sonora_button: true,
             provider_button: true,
             local_artwork: true,
@@ -1671,6 +1673,12 @@ impl AppSettings {
     /// another of the account's devices, for a listener who shows Spotify's own status instead.
     pub fn discord_hide_on_connect(&self) -> bool {
         self.values.discord.hide_on_connect
+    }
+
+    /// Whether the Discord status stays off whenever Spotify is the active provider, since
+    /// Spotify shows its own status on Discord.
+    pub fn discord_hide_on_spotify(&self) -> bool {
+        self.values.discord.hide_on_spotify
     }
 
     /// Whether the Discord status leaves the track out and only says that music is playing.
@@ -2470,6 +2478,11 @@ impl AppSettings {
 
     pub fn set_discord_hide_on_connect(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.values.discord.hide_on_connect = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_discord_hide_on_spotify(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.discord.hide_on_spotify = enabled;
         self.schedule_save(cx);
     }
 

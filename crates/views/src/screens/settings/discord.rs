@@ -117,8 +117,11 @@ impl SettingsView {
         let upload = settings.discord_upload_covers();
         let local = settings.artwork_for_local_files();
         let quiet = settings.discord_hide_on_connect();
-        // the choice only means something while Spotify is signed in and listed as a device
-        let connect = settings.spotify_connect()
+        let hide_spotify = settings.discord_hide_on_spotify();
+        let spotify = Sonora::global(cx).session.read(cx).provider_slug() == Some("spotify");
+        // the Connect choice only means something while Spotify is signed in and listed as a device
+        let connect = !hide_spotify
+            && settings.spotify_connect()
             && Sonora::global(cx).devices.read(cx).supported()
             && !super::connect::jellyfin(cx)
             && !super::connect::youtube(cx);
@@ -192,6 +195,20 @@ impl SettingsView {
                 });
             })),
         ];
+        let hide_spotify_chip = spotify.then(|| {
+            option(
+                "discord-hide-on-spotify",
+                "icons/spotify.svg",
+                "settings-discord-hide-on-spotify",
+                hide_spotify,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_discord_hide_on_spotify(!hide_spotify, cx)
+                });
+            }))
+        });
         let quiet = connect.then(|| {
             option(
                 "discord-hide-on-connect",
@@ -211,7 +228,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap_2()
-            .children(shown.into_iter().chain(quiet))
+            .children(shown.into_iter().chain(hide_spotify_chip).chain(quiet))
             .flex_wrap()
             .pt(cx.theme().metrics.pad)
             .into_any_element()

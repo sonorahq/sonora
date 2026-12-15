@@ -418,9 +418,12 @@ impl Discord {
         if !playing && !settings.discord_show_paused() {
             return Shown::Off;
         }
-        // Spotify shows its own status on Discord while Connect plays, which a cast screen or a
-        // Jellyfin session does not, and the setting is offered for Spotify alone
         let session = self.session.read(cx);
+        // Spotify shows its own status on Discord, so the whole presence can step aside
+        if settings.discord_hide_on_spotify() && session.provider_slug() == Some("spotify") {
+            return Shown::Off;
+        }
+        // the narrower Connect-only variant hides only while a Spotify device is active
         let devices = self.devices.read(cx);
         if settings.discord_hide_on_connect()
             && session.provider_slug() == Some("spotify")
