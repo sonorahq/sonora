@@ -463,7 +463,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin uzaktan denetimi
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Oturumlar
-settings-sessions-button = Oturumlar düğmesini göster
 settings-sessions-official = Resmî Sonora Sessions sunucusunu kullan
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Uyarlanabilir bağlam menüsü

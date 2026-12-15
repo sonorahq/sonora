@@ -58,7 +58,6 @@ nav-releases = Nová vydání
 nav-home = Domů
 nav-search = Hledat
 nav-library = Tvoje knihovna
-sidebar-library = Knihovna
 nav-settings = Nastavení
 account-manage = Spravovat účty
 account-label-numbered = { $label } ({ $number })

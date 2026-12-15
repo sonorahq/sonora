@@ -57,7 +57,6 @@ nav-history = Недавние
 nav-home = Главная
 nav-search = Поиск
 nav-library = Моя медиатека
-sidebar-library = Медиатека
 nav-settings = Настройки
 account-view = Открыть профиль
 account-manage = Мои аккаунты

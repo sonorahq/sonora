@@ -23,6 +23,7 @@ player-repeat-all = Repeat all
 player-repeat-one = Repeat one
 player-mute = Mute
 player-unmute = Unmute
+player-volume = Volume
 player-previous = Previous track
 player-next = Next track
 player-previous-station = Previous station
