@@ -195,13 +195,15 @@ pub(super) struct Stand {
 
 impl Stand {
     /// Whether a song now at `position` left the break early while the sheet watched, as a seek
-    /// away from it does, so its dots are seen out. A song that played on into the next line, as it
-    /// does between two frames far apart, or left while the break went undrawn, has its dots gone
-    /// already.
+    /// away from it does, so its dots are seen out. A playing song that ran on into the next line,
+    /// as it does between two frames far apart, or left while the break went undrawn, has its dots
+    /// gone already. A paused sheet draws nothing while it stands still, so its age says nothing.
     pub(super) fn left_early(&self, position: Duration, playing: bool) -> bool {
+        if !playing {
+            return true;
+        }
         let since = self.drawn.elapsed();
-        let ran_on = playing
-            && position >= self.span.end
+        let ran_on = position >= self.span.end
             && position.saturating_sub(self.position) <= since + RAN_ON_SLACK;
         since <= UNWATCHED && !ran_on
     }

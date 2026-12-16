@@ -877,8 +877,11 @@ impl LyricsSheet {
             // one the song just left, now before whichever of their lines starts as it ended.
             let (seen, unlaid) = (self.break_seen, self.unlaid);
             let cut = self.break_cut.take().and_then(|(mut stand, at)| {
-                stand.line = (lines.as_deref().unwrap_or_default().iter())
-                    .position(|line| line.start.abs_diff(stand.span.end) <= BREAK_SAME)?;
+                let lines = lines.as_deref().unwrap_or_default();
+                stand.line = (0..lines.len()).find(|&index| {
+                    lines[index].start.abs_diff(stand.span.end) <= BREAK_SAME
+                        && instrumental_gap_before(lines, index) >= INSTRUMENTAL_BREAK
+                })?;
                 Some((stand, at))
             });
             self.forget_verse();
@@ -2189,8 +2192,7 @@ fn reading(text: &str) -> String {
 
 /// The lines of `new` that do not read as a line of `old` standing in the same order, found by
 /// the longest run of lines the two share in order. A line rewritten to read as another line of
-/// the song, as a repeated chorus line does, still counts as rewritten, and of two lines that
-/// could each be the one kept, the later is.
+/// the song, as a repeated chorus line does, still counts as rewritten.
 fn rewritten(old: &[String], new: &[String]) -> HashSet<usize> {
     // shared[i][j] is how many lines `old[i..]` and `new[j..]` share in order
     let mut shared = vec![vec![0usize; new.len() + 1]; old.len() + 1];
