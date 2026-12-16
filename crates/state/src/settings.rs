@@ -1089,7 +1089,7 @@ impl Default for Lyrics {
             // Kugou and NetEase, the last two, start switched off.
             sources: {
                 // sorted, as switching a source keeps them
-                let mut sources: Vec<String> = LYRICS_SOURCES[..9]
+                let mut sources: Vec<String> = LYRICS_SOURCES[..LYRICS_SOURCES.len() - 2]
                     .iter()
                     .map(|name| name.to_string())
                     .collect();
@@ -4252,6 +4252,10 @@ mod tests {
             lyrics_priority(&values.lyrics.priority),
             lyrics_priority(&[])
         );
+        assert!(values.lyrics.sources.iter().any(|s| s == "BetterLyrics"));
+        assert!(values.lyrics.sources.iter().any(|s| s == "LrcLib"));
+        assert!(!values.lyrics.sources.iter().any(|s| s == "Kugou"));
+        assert!(!values.lyrics.sources.iter().any(|s| s == "NetEase"));
         values.lyrics.priority = vec!["LrcLib".into(), "Spotify".into()];
         values.lyrics.sources = vec!["Spotify".into()];
         let loaded: Values =
