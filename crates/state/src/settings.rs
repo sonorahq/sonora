@@ -392,6 +392,8 @@ fn system_font() -> String {
     SYSTEM_FONT.to_owned()
 }
 
+/// The longest fade into the next track the Playback setting offers.
+pub const MAX_CROSSFADE_MS: u32 = 12_000;
 /// How long a save waits after the last change, so a slider drag lands as one write.
 const SAVE_DELAY: Duration = Duration::from_millis(300);
 /// The `app_state` row of the runtime state.
@@ -627,6 +629,8 @@ struct Visualizer {
 struct Playback {
     normalisation: bool,
     gapless: bool,
+    /// How long one track fades into the next, in milliseconds. Zero keeps tracks gapless.
+    crossfade_ms: u32,
     sponsorblock: bool,
     /// Whether songs the streaming service marks as made by AI are taken out of the queue.
     skip_ai_music: bool,
@@ -1063,6 +1067,7 @@ impl Default for Playback {
         Self {
             normalisation: false,
             gapless: true,
+            crossfade_ms: 0,
             sponsorblock: false,
             skip_ai_music: false,
             stream_quality: Quality::default().id().to_owned(),
@@ -1584,6 +1589,12 @@ impl AppSettings {
 
     pub fn gapless(&self) -> bool {
         self.values.playback.gapless
+    }
+
+    /// A value written by hand into settings.toml is held to the range the slider offers, so a
+    /// typo cannot make one track fade for minutes.
+    pub fn crossfade_ms(&self) -> u32 {
+        self.values.playback.crossfade_ms.min(MAX_CROSSFADE_MS)
     }
 
     pub fn sponsorblock(&self) -> bool {
@@ -2356,6 +2367,11 @@ impl AppSettings {
 
     pub fn set_gapless(&mut self, gapless: bool, cx: &mut Context<Self>) {
         self.values.playback.gapless = gapless;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_crossfade_ms(&mut self, milliseconds: u32, cx: &mut Context<Self>) {
+        self.values.playback.crossfade_ms = milliseconds.min(MAX_CROSSFADE_MS);
         self.schedule_save(cx);
     }
 

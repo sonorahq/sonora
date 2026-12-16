@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Fade one track into the next, up to 12 seconds, with Crossfade under Settings → Playback.
+
 ## [0.54.0] - 2026-12-15
 
 ### Added
