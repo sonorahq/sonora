@@ -862,14 +862,10 @@ impl LyricsSheet {
         } else if self.verse_take != take {
             self.verse_take = take;
             let readings = readings(lines.as_deref());
-            let known = self.readings.iter().collect::<HashSet<_>>();
             // Nothing was on screen before, so there is no change to play: the
             // sheet is simply put up.
             self.rewritten = match self.showed {
-                true => (readings.iter().enumerate())
-                    .filter(|(_, reading)| !known.contains(reading))
-                    .map(|(index, _)| index)
-                    .collect(),
+                true => rewritten(&self.readings, &readings),
                 false => HashSet::new(),
             };
             // Synced lyrics on screen keep their rows where they stood, so the lines the new ones
@@ -877,10 +873,17 @@ impl LyricsSheet {
             let kept = self.showed && !self.readings.is_empty();
             self.readings = readings;
             self.resolved = Instant::now();
-            // New lyrics for the same song keep a break that plays on through them.
+            // New lyrics for the same song keep a break that plays on through them, and see out
+            // one the song just left, now before whichever of their lines starts as it ended.
             let (seen, unlaid) = (self.break_seen, self.unlaid);
+            let cut = self.break_cut.take().and_then(|(mut stand, at)| {
+                stand.line = (lines.as_deref().unwrap_or_default().iter())
+                    .position(|line| line.start.abs_diff(stand.span.end) <= BREAK_SAME)?;
+                Some((stand, at))
+            });
             self.forget_verse();
             self.break_seen = seen;
+            self.break_cut = cut;
             if kept {
                 self.unlaid = unlaid;
             }
@@ -1024,9 +1027,14 @@ impl LyricsSheet {
                 if let Some(stand) = self.break_stand.take()
                     && animations
                     && instrumental_line != Some(stand.line)
+                    && stand.left_early(position, singing)
                     && !stand.cut(Duration::ZERO).over()
                 {
                     self.break_cut = Some((stand, Instant::now()));
+                }
+                // with motion turned down the dots of a break left early are simply gone
+                if !animations {
+                    self.break_cut = None;
                 }
                 self.break_closing = None;
                 self.break_seen = match (break_end, self.break_seen) {
@@ -1083,6 +1091,7 @@ impl LyricsSheet {
                                     span: span.clone(),
                                     position,
                                     shown,
+                                    drawn: Instant::now(),
                                 });
                                 // the dots fill with the song as a sung word does, at its pace
                                 if singing {
@@ -2160,18 +2169,90 @@ fn credit_link(id: &'static str, text: SharedString, url: SharedString) -> AnyEl
         .into_any_element()
 }
 
-/// Each line of a sheet as it reads, lowercased and with only its letters and digits, so two
-/// sources that write a line with other capitals or punctuation count as reading it the same.
+/// Each line of a sheet as it [reads](reading).
 fn readings(lines: Option<&[LyricsLine]>) -> Vec<String> {
-    lines
-        .unwrap_or_default()
-        .iter()
-        .map(|line| {
-            line.text
-                .chars()
-                .filter(|letter| letter.is_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect()
-        })
+    (lines.unwrap_or_default().iter())
+        .map(|line| reading(&line.text))
         .collect()
+}
+
+/// A line as it reads, lowercased, its words kept apart by single spaces and only their letters
+/// and digits kept, so two sources that write a line with other capitals or punctuation count as
+/// reading it the same, while "a part" and "apart" do not.
+fn reading(text: &str) -> String {
+    text.split(|letter: char| !letter.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The lines of `new` that do not read as a line of `old` standing in the same order, found by
+/// the longest run of lines the two share in order. A line rewritten to read as another line of
+/// the song, as a repeated chorus line does, still counts as rewritten, and of two lines that
+/// could each be the one kept, the later is.
+fn rewritten(old: &[String], new: &[String]) -> HashSet<usize> {
+    // shared[i][j] is how many lines `old[i..]` and `new[j..]` share in order
+    let mut shared = vec![vec![0usize; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            shared[i][j] = match old[i] == new[j] {
+                true => shared[i + 1][j + 1] + 1,
+                false => shared[i + 1][j].max(shared[i][j + 1]),
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut changed = HashSet::new();
+    while j < new.len() {
+        if i < old.len() && old[i] == new[j] {
+            i += 1;
+            j += 1;
+        } else if i < old.len() && shared[i + 1][j] > shared[i][j + 1] {
+            i += 1;
+        } else {
+            changed.insert(j);
+            j += 1;
+        }
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sheet(lines: &[&str]) -> Vec<String> {
+        lines.iter().map(|line| reading(line)).collect()
+    }
+
+    #[test]
+    fn reading_keeps_words_apart() {
+        assert_eq!(reading("A PART!"), reading("a, part"));
+        assert_ne!(
+            reading("We are a part of it"),
+            reading("We are apart of it")
+        );
+    }
+
+    #[test]
+    fn rewritten_line_reading_as_another_still_fades() {
+        let changed = rewritten(
+            &sheet(&["misheard", "chorus"]),
+            &sheet(&["chorus", "chorus"]),
+        );
+        assert_eq!(changed, HashSet::from([0]));
+        let changed = rewritten(
+            &sheet(&["chorus", "misheard"]),
+            &sheet(&["chorus", "chorus"]),
+        );
+        assert_eq!(changed, HashSet::from([1]));
+    }
+
+    #[test]
+    fn rewritten_follows_inserted_and_dropped_lines() {
+        let old = sheet(&["one", "two", "three", "four"]);
+        let new = sheet(&["one", "added", "two", "four"]);
+        assert_eq!(rewritten(&old, &new), HashSet::from([1]));
+    }
 }

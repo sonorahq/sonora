@@ -2,7 +2,7 @@
 //! one another, fill and breathe, and breathe out to nothing before the next line.
 
 use std::ops::Range;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 
@@ -99,6 +99,12 @@ const LEAVE_FADE: f32 = 0.5;
 const LEAVE_LAST: f32 = 0.04;
 const LEAVE_RISE: f32 = 0.06;
 const LEAVE_RISING: SpringConfig = ui::spring(0.28, 0.);
+/// How far the song may run ahead of the time since a break was last drawn and still count as
+/// having played on into the next line rather than been seeked there.
+const RAN_ON_SLACK: Duration = Duration::from_millis(250);
+/// How long a break may go undrawn before a song that left it counts as having done so unseen, as
+/// it does while the window is hidden.
+const UNWATCHED: Duration = Duration::from_millis(500);
 
 /// Where a dot of an instrumental break stands against where it rests, as it comes in or leaves.
 #[derive(Clone, Copy)]
@@ -176,17 +182,30 @@ pub(super) struct Interlude {
 }
 
 /// An instrumental break as the sheet drew it playing: the line it comes before, the break from
-/// the end of the line before to that line's start, where the song was in it and how long its
-/// dots had shown.
+/// the end of the line before to that line's start, where the song was in it, how long its dots
+/// had shown and when the sheet drew it.
 #[derive(Clone)]
 pub(super) struct Stand {
     pub(super) line: usize,
     pub(super) span: Range<Duration>,
     pub(super) position: Duration,
     pub(super) shown: Duration,
+    pub(super) drawn: Instant,
 }
 
 impl Stand {
+    /// Whether a song now at `position` left the break early while the sheet watched, as a seek
+    /// away from it does, so its dots are seen out. A song that played on into the next line, as it
+    /// does between two frames far apart, or left while the break went undrawn, has its dots gone
+    /// already.
+    pub(super) fn left_early(&self, position: Duration, playing: bool) -> bool {
+        let since = self.drawn.elapsed();
+        let ran_on = playing
+            && position >= self.span.end
+            && position.saturating_sub(self.position) <= since + RAN_ON_SLACK;
+        since <= UNWATCHED && !ran_on
+    }
+
     /// The break `since` after the song left it early, its dots on their way out. They come in
     /// no further and its room opens no wider than they had when it was left, so a break left as
     /// it starts leaves nothing to see.
