@@ -1232,22 +1232,27 @@ impl Session {
         self.window_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(WINDOW_POLL).await;
-                let open = this.update(cx, |this, cx| {
-                    let Some(login) = this.window.as_mut() else {
-                        return false;
-                    };
-                    match login.poll() {
-                        webview::Poll::Pending => true,
-                        webview::Poll::Closed => {
-                            this.window = None;
-                            this.cancel_sign_in(cx);
-                            false
+                let Some(mut login) = this.update(cx, |this, _| this.window.take()).ok().flatten()
+                else {
+                    break;
+                };
+                // `login.poll()` pumps the platform message loop, which can dispatch GPUI input
+                // events; run it outside `this.update` so `App` is not mutably borrowed.
+                let poll = login.poll();
+                let open = this.update(cx, |this, cx| match poll {
+                    webview::Poll::Pending => {
+                        if this.window.is_none() {
+                            this.window = Some(login);
                         }
-                        webview::Poll::Cookies(header) => {
-                            this.window = None;
-                            this.submit_input(header, cx);
-                            false
-                        }
+                        true
+                    }
+                    webview::Poll::Closed => {
+                        this.cancel_sign_in(cx);
+                        false
+                    }
+                    webview::Poll::Cookies(header) => {
+                        this.submit_input(header, cx);
+                        false
                     }
                 });
                 if !open.unwrap_or(false) {
