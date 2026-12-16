@@ -162,6 +162,9 @@ pub struct Play {
     /// The recording's ISRC, when the provider knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isrc: Option<String>,
+    /// The recording's MusicBrainz ID, when a local file embeds a valid one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_mbid: Option<String>,
     /// Every credited artist by name, `artist` first. Empty when the provider credits nobody
     /// apart.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -471,6 +474,7 @@ mod tests {
             duration: Duration::from_secs(200),
             at: SystemTime::UNIX_EPOCH,
             isrc: None,
+            recording_mbid: None,
             artists: vec!["Artist".into(), "Guest".into()],
             track_number: Some(3),
             disc_number: None,

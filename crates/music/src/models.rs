@@ -320,6 +320,10 @@ pub struct TrackMeta {
     pub added_by: Option<Arc<Contributor>>,
     pub playcount: Option<u64>,
     pub isrc: Option<String>,
+    /// The MusicBrainz recording ID embedded in a local file's tags, when valid. Left out of a
+    /// stored row when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_mbid: Option<String>,
     pub tags: Vec<String>,
     pub moods: Vec<String>,
     pub bpm: Option<f32>,
@@ -339,6 +343,7 @@ static NO_META: TrackMeta = TrackMeta {
     added_by: None,
     playcount: None,
     isrc: None,
+    recording_mbid: None,
     tags: Vec::new(),
     moods: Vec::new(),
     bpm: None,
@@ -1540,6 +1545,7 @@ mod tests {
                 })),
                 playcount: Some(123_456_789),
                 isrc: Some("GBAAP0300011".to_owned()),
+                recording_mbid: None,
                 tags: vec!["Dance".to_owned()],
                 moods: vec!["Energetic".to_owned()],
                 bpm: Some(130.5),

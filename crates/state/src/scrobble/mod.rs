@@ -13,7 +13,7 @@ use futures::future::join_all;
 use gpui::{App, Context, Entity, SharedString, Task};
 use music::connect::Collection;
 use music::features::{PublicService, ServiceIds};
-use music::{Cause, MediaKind, MusicApi, Report, Stream, Track, TrackId};
+use music::{Cause, MediaKind, MusicApi, RecordingMbid, Report, Stream, Track, TrackId};
 use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service, Source, SourceIds};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
@@ -944,6 +944,20 @@ fn played(track: &Track, at: SystemTime, source: Option<Source>) -> Option<Play>
         return None;
     }
 
+    let recording_mbid = track
+        .id
+        .as_ref()
+        .is_some_and(TrackId::is_local)
+        .then(|| {
+            track
+                .meta
+                .recording_mbid
+                .as_deref()
+                .and_then(RecordingMbid::read)
+                .map(String::from)
+        })
+        .flatten();
+
     Some(Play {
         artist,
         title: track.name.clone(),
@@ -951,6 +965,7 @@ fn played(track: &Track, at: SystemTime, source: Option<Source>) -> Option<Play>
         duration: track.duration,
         at,
         isrc: track.meta.isrc.clone().filter(|isrc| !isrc.is_empty()),
+        recording_mbid,
         artists: track
             .artist_refs
             .iter()
@@ -1108,6 +1123,7 @@ mod tests {
     struct FavoriteCall {
         session: String,
         title: String,
+        recording_mbid: Option<String>,
         saved: bool,
         finish: oneshot::Sender<anyhow::Result<()>>,
     }
@@ -1147,6 +1163,7 @@ mod tests {
                 .send(FavoriteCall {
                     session: account.session.clone(),
                     title: play.title.clone(),
+                    recording_mbid: play.recording_mbid.clone(),
                     saved,
                     finish,
                 })
@@ -1513,5 +1530,64 @@ mod tests {
         let mut batch = VecDeque::from([Progress]);
         drop_overtaken(&mut batch, |report| *report);
         assert_eq!(batch, [Progress]);
+    }
+
+    #[test]
+    fn favorite_forwards_valid_local_recording_mbid_without_disk_reads() {
+        use music::TrackMeta;
+        use std::path::PathBuf;
+
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+
+        let recording = "cdd18d7d-5fc1-4eb1-a74e-0b4c7db31ca2";
+        let local_track = |name: &str, recording_mbid: Option<&str>| Track {
+            id: Some(TrackId::Local(PathBuf::from(format!(
+                "/nonexistent/library/{name}.flac"
+            )))),
+            name: name.into(),
+            artists: "Artist".into(),
+            meta: TrackMeta {
+                recording_mbid: recording_mbid.map(str::to_owned),
+                ..TrackMeta::default()
+            }
+            .into(),
+            ..Track::default()
+        };
+        let provider_track = Track {
+            id: Some(TrackId::Provider("provider-1".into())),
+            name: "streaming".into(),
+            artists: "Artist".into(),
+            meta: TrackMeta {
+                recording_mbid: Some(recording.into()),
+                ..TrackMeta::default()
+            }
+            .into(),
+            ..Track::default()
+        };
+
+        let cases = [
+            (
+                local_track("valid", Some("  CDD18D7D-5FC1-4EB1-A74E-0B4C7DB31CA2 ")),
+                Some(recording),
+            ),
+            (local_track("missing", None), None),
+            (local_track("invalid", Some("not-a-uuid")), None),
+            (provider_track, None),
+        ];
+
+        for (item, expected) in cases {
+            row.favorite(&item, true);
+            let call = started.recv_timeout(WAIT).unwrap();
+            assert_eq!(call.title, item.name);
+            assert_eq!(call.recording_mbid.as_deref(), expected, "{}", item.name);
+            call.finish.send(Ok(())).unwrap();
+            assert_eq!(
+                completed.recv_timeout(WAIT).unwrap(),
+                ("alice".into(), item.name, true)
+            );
+        }
     }
 }

@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
+use music::RecordingMbid;
 use reqwest::header::AUTHORIZATION;
 use serde::{Deserialize, Serialize};
 
@@ -106,8 +107,15 @@ impl Service for ListenBrainz {
     }
 
     async fn favorite(&self, account: &Account, play: &Play, saved: bool) -> Result<()> {
-        let identity = self.musicbrainz().try_identify(play).await?;
-        feedback(account, identity.as_ref(), saved).await
+        let recording = match play.recording_mbid.as_deref().and_then(RecordingMbid::read) {
+            Some(recording) => Some(String::from(recording)),
+            None => self
+                .musicbrainz()
+                .try_identify(play)
+                .await?
+                .map(|identity| identity.recording),
+        };
+        feedback(account, recording.as_deref(), saved).await
     }
 
     async fn scrobble(&self, account: &Account, plays: &[Play]) -> Result<()> {
@@ -156,15 +164,15 @@ fn base(url: &str) -> String {
 }
 
 /// Feedback needs a MusicBrainz recording id, even when the provider knows its own id.
-async fn feedback(account: &Account, identity: Option<&Identity>, saved: bool) -> Result<()> {
-    let Some(identity) = identity else {
+async fn feedback(account: &Account, recording: Option<&str>, saved: bool) -> Result<()> {
+    let Some(recording) = recording else {
         return Ok(());
     };
     super::http()
         .post(format!("{}/1/feedback/recording-feedback", api(account)))
         .header(AUTHORIZATION, format!("Token {}", account.session))
         .json(&serde_json::json!({
-            "recording_mbid": identity.recording,
+            "recording_mbid": recording,
             "score": u8::from(saved),
         }))
         .send()
@@ -519,7 +527,9 @@ mod tests {
                 ..Account::default()
             };
             feedback(&account, None, saved).await.unwrap();
-            feedback(&account, Some(&identity), saved).await.unwrap();
+            feedback(&account, Some(identity.recording.as_str()), saved)
+                .await
+                .unwrap();
             let (headers, body) = request.await.unwrap();
             assert!(headers.starts_with(
                 "POST /custom/listenbrainz/1/feedback/recording-feedback HTTP/1.1\r\n"
@@ -580,5 +590,115 @@ mod tests {
         })));
         assert_eq!(youtube["youtube_id"], json!("v"));
         assert!(youtube.get("spotify_id").is_none());
+    }
+
+    #[tokio::test]
+    async fn favorite_uses_valid_embedded_recording_mbid_and_skips_musicbrainz_lookup() {
+        let mb = Scripted::start(Vec::new()).await;
+        let lb = Scripted::start(vec![
+            ("503 Service Unavailable", "{}".into()),
+            ("200 OK", "{}".into()),
+            ("200 OK", "{}".into()),
+        ])
+        .await;
+        let service = service_against(mb.url());
+        let account = Account {
+            server: lb.url().into(),
+            session: "test-token".into(),
+            ..Account::default()
+        };
+        let mut listen = play(None);
+        listen.isrc = Some("USRC17607839".into());
+        listen.recording_mbid = Some("  CDD18D7D-5FC1-4EB1-A74E-0B4C7DB31CA2  ".into());
+        let expected = "cdd18d7d-5fc1-4eb1-a74e-0b4c7db31ca2";
+
+        let error = service.favorite(&account, &listen, true).await.unwrap_err();
+        assert!(crate::Temporary::in_error(&error));
+        assert!(mb.requests().is_empty());
+
+        service.favorite(&account, &listen, true).await.unwrap();
+        service.favorite(&account, &listen, false).await.unwrap();
+        assert!(mb.requests().is_empty());
+
+        let requests = lb.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(
+            serde_json::from_str::<Value>(&requests[1].1).unwrap(),
+            json!({
+                "recording_mbid": expected,
+                "score": 1,
+            })
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&requests[2].1).unwrap(),
+            json!({
+                "recording_mbid": expected,
+                "score": 0,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn favorite_falls_back_to_isrc_and_title_lookup_with_retries_for_invalid_recording_mbid()
+    {
+        let mut mb_replies = vec![("503 Service Unavailable", "{}".into()); musicbrainz::ATTEMPTS];
+        mb_replies.push(("200 OK", matched_recording_body()));
+        mb_replies.push(("200 OK", r#"{"releases":[]}"#.into()));
+        mb_replies.push(("200 OK", matched_recording_body()));
+        mb_replies.push(("200 OK", r#"{"releases":[]}"#.into()));
+        let mb = Scripted::start(mb_replies).await;
+        let lb = Scripted::start(vec![("200 OK", "{}".into()), ("200 OK", "{}".into())]).await;
+        let service = service_against(mb.url());
+        let account = Account {
+            server: lb.url().into(),
+            session: "test-token".into(),
+            ..Account::default()
+        };
+
+        let mut isrc_listen = play(None);
+        isrc_listen.isrc = Some("USRC17607839".into());
+        isrc_listen.recording_mbid = Some("not-a-uuid".into());
+
+        let error = service
+            .favorite(&account, &isrc_listen, true)
+            .await
+            .unwrap_err();
+        assert!(crate::Temporary::in_error(&error));
+        assert!(lb.requests().is_empty());
+
+        service
+            .favorite(&account, &isrc_listen, true)
+            .await
+            .unwrap();
+        assert!(mb.requests()[musicbrainz::ATTEMPTS].0.contains("isrc"));
+
+        let mut title_listen = play(None);
+        title_listen.recording_mbid = Some("00000000-0000-0000-0000-000000000000".into());
+        service
+            .favorite(&account, &title_listen, false)
+            .await
+            .unwrap();
+        assert!(
+            mb.requests()[musicbrainz::ATTEMPTS + 2]
+                .0
+                .contains("recording")
+        );
+
+        let requests = lb.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            serde_json::from_str::<Value>(&requests[0].1).unwrap(),
+            json!({
+                "recording_mbid": RECORDING_MBID,
+                "score": 1,
+            })
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&requests[1].1).unwrap(),
+            json!({
+                "recording_mbid": RECORDING_MBID,
+                "score": 0,
+            })
+        );
     }
 }
