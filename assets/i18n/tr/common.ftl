@@ -93,6 +93,7 @@ toolbar-menu = Araç çubuğu
 toolbar-sidebar = Kenar çubuğu
 toolbar-sidebar-right = Şarkı sözleri ve sıra
 panels-slot-title-start = Başlık çubuğu, başlangıç
+panels-slot-title-center = Başlık çubuğu, orta
 panels-slot-title-end = Başlık çubuğu, son
 panels-slot-sidebar = Kenar çubuğu
 panels-slot-library = Kenar çubuğu kitaplığı

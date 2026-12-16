@@ -11,6 +11,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Share likes and unlikes with ListenBrainz, Last.fm and Libre.fm.
 
+### Changed
+
+- Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.
+
+### Fixed
+
+- Better lyrics arriving mid-song fade in only the lines they change.
+
 ## [0.54.0] - 2026-12-15
 
 ### Added

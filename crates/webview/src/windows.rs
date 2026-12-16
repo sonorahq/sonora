@@ -20,9 +20,9 @@ use windows::Win32::Foundation::{E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, RE
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-    GetSystemMetrics, IsWindow, MINMAXINFO, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
-    ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WM_GETMINMAXINFO, WM_NCDESTROY, WM_SIZE, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    GetSystemMetrics, IsWindow, MINMAXINFO, PostMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN,
+    SW_SHOW, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WM_GETMINMAXINFO, WM_NCDESTROY, WM_SIZE,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{GUID, Interface as _, PCWSTR, PWSTR, w};
 
@@ -178,12 +178,15 @@ impl Window {
         }
     }
 
+    /// Closes the view now and leaves destroying the host to the message loop. Destroying a
+    /// window in front activates Sonora's window at once, and GPUI cannot take that while the
+    /// caller is inside an update.
     pub(crate) fn close(&self) {
         if let Some(browser) = self.browser.borrow_mut().take() {
             let _ = unsafe { browser.controller.Close() };
         }
         if !self.closed() {
-            let _ = unsafe { DestroyWindow(self.hwnd) };
+            let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
     }
 }
