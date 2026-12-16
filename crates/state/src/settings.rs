@@ -419,12 +419,13 @@ const DEFAULT_STARTUP: &str = "home";
 pub const SYSTEM_FONT: &str = "auto";
 /// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
 /// install prefers them.
-pub const LYRICS_SOURCES: [&str; 11] = [
+pub const LYRICS_SOURCES: [&str; 12] = [
     LOCAL,
     "Subsonic",
     "Jellyfin",
     "Plex",
     lyrics::UNISON,
+    "BetterLyrics",
     "Apple Music",
     "Spotify",
     "YouTube Music",
@@ -4237,6 +4238,7 @@ mod tests {
                 "Jellyfin",
                 "Plex",
                 "Unison",
+                "BetterLyrics",
                 "Apple Music",
                 "Spotify",
                 "YouTube Music",

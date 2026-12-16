@@ -465,6 +465,7 @@ settings-lyrics-provider-spotify = Spotify
 settings-lyrics-provider-youtube = YouTube Music
 settings-lyrics-provider-lrc-red = lrc.red
 settings-lyrics-provider-unison = Unison
+settings-lyrics-provider-betterlyrics = BetterLyrics
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase

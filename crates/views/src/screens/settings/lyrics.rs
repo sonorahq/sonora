@@ -476,6 +476,7 @@ pub(super) fn source_name(provider: &str) -> SharedString {
         "YouTube Music" => "settings-lyrics-provider-youtube",
         "Apple Music" => "settings-lyrics-provider-lrc-red",
         lyrics::UNISON => "settings-lyrics-provider-unison",
+        "BetterLyrics" => "settings-lyrics-provider-betterlyrics",
         "LrcLib" => "settings-lyrics-provider-lrclib",
         "Kugou" => "settings-lyrics-provider-kugou",
         "NetEase" => "settings-lyrics-provider-netease",

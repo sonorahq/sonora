@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Find word-synced lyrics from BetterLyrics.
+
 ## [0.54.0] - 2026-12-15
 
 ### Added
