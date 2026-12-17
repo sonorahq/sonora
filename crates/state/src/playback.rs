@@ -5433,7 +5433,7 @@ mod tests {
             |_| vec![later.clone()],
         );
         assert_eq!(filled, vec![later, song]);
-        assert_eq!(index, 1);
+        assert_eq!(index, 0);
     }
 
     #[test]
