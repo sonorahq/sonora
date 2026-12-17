@@ -33,6 +33,8 @@ mod output_hog;
 #[cfg(target_os = "linux")]
 mod output_host;
 mod output_rate;
+#[cfg(target_os = "macos")]
+mod output_spatial;
 #[cfg(windows)]
 mod output_wasapi;
 
@@ -284,6 +286,8 @@ struct DeviceSelection {
     buffer: Option<u32>,
     /// The devices that would not open, most recent last.
     failed: Vec<Failure>,
+    #[cfg(target_os = "macos")]
+    spatial_failure: Option<String>,
     /// Whether the last attempt to get a stream to play on failed, so nothing is heard: every
     /// device to try would not open, or there was none.
     failing: bool,
@@ -298,6 +302,8 @@ impl DeviceSelection {
             track_rate: None,
             buffer: None,
             failed: Vec::new(),
+            #[cfg(target_os = "macos")]
+            spatial_failure: None,
             failing: false,
         }
     }
@@ -311,11 +317,19 @@ impl DeviceSelection {
 
     /// Chooses `id`, or the system's default when `None`, and forgets every failure, so every
     /// device is tried afresh.
-    fn choose(&mut self, id: Option<String>) {
+    /// Returns whether a change of direct device can invalidate a stream opened before this choice.
+    fn choose(&mut self, id: Option<String>) -> bool {
+        let direct_changed = self.chosen.as_deref().filter(|id| is_direct_copy(id))
+            != id.as_deref().filter(|id| is_direct_copy(id));
+        #[cfg(target_os = "macos")]
+        {
+            self.spatial_failure = None;
+        }
         self.chosen = id;
         self.track_rate = None;
         self.failed.clear();
         self.failing = false;
+        direct_changed
     }
 
     /// The chosen device's cpal id, without the marker a macOS or Windows device carries when it
@@ -371,15 +385,17 @@ impl DeviceSelection {
 
     /// The ids of the devices that have failed to open.
     fn failed_ids(&self) -> Vec<String> {
-        self.failed
-            .iter()
-            .map(|failure| failure.id.clone())
-            .collect()
+        let ids = self.failed.iter().map(|failure| &failure.id);
+        #[cfg(target_os = "macos")]
+        let ids = ids.chain(&self.spatial_failure);
+        ids.cloned().collect()
     }
 
     /// Forgets the failures of the devices in `gone`.
     fn forget(&mut self, gone: &[String]) {
         self.failed.retain(|failure| !gone.contains(&failure.id));
+        #[cfg(target_os = "macos")]
+        self.spatial_failure.take_if(|id| gone.contains(id));
     }
 }
 
@@ -463,6 +479,8 @@ struct Device {
 /// exclusive one.
 enum Stream {
     Shared(MixerDeviceSink),
+    #[cfg(target_os = "macos")]
+    Spatial(output_spatial::Spatial),
     #[cfg(windows)]
     Exclusive(output_wasapi::Exclusive),
 }
@@ -660,7 +678,7 @@ impl Device {
             buffers,
             sink: None,
         };
-        Ok(Self::new(info, failed, Stream::Shared(stream), false))
+        Ok(Self::new(info, failed, stream, false))
     }
 
     /// A device for a stream that has just opened, paused.
@@ -765,6 +783,12 @@ impl Device {
     /// How long the stream takes to play out everything it may hold.
     fn drain(&self) -> Duration {
         let frames = f64::from(self.info.buffer * DRAIN_BUFFERS);
+        #[cfg(target_os = "macos")]
+        let frames = match &self.stream {
+            Stream::Spatial(_) => frames
+                .max(output_spatial::queued_frames(self.info.format.rate, self.info.buffer) as f64),
+            _ => frames,
+        };
         Duration::from_secs_f64(frames / f64::from(self.info.format.rate.max(1)))
     }
 
@@ -923,6 +947,8 @@ impl Stream {
     fn mixer(&self) -> &rodio::mixer::Mixer {
         match self {
             Self::Shared(stream) => stream.mixer(),
+            #[cfg(target_os = "macos")]
+            Self::Spatial(stream) => stream.mixer(),
             #[cfg(windows)]
             Self::Exclusive(stream) => stream.mixer(),
         }
@@ -931,6 +957,8 @@ impl Stream {
     fn play(&self) {
         match self {
             Self::Shared(stream) => stream.play(),
+            #[cfg(target_os = "macos")]
+            Self::Spatial(stream) => stream.play(),
             #[cfg(windows)]
             Self::Exclusive(stream) => stream.play(),
         }
@@ -939,6 +967,8 @@ impl Stream {
     fn pause(&self) {
         match self {
             Self::Shared(stream) => stream.pause(),
+            #[cfg(target_os = "macos")]
+            Self::Spatial(stream) => stream.pause(),
             #[cfg(windows)]
             Self::Exclusive(stream) => stream.pause(),
         }
@@ -949,6 +979,8 @@ impl Stream {
     fn own_rate(&self) -> Option<u32> {
         match self {
             Self::Shared(_) => None,
+            #[cfg(target_os = "macos")]
+            Self::Spatial(_) => None,
             #[cfg(windows)]
             Self::Exclusive(stream) => Some(stream.own_rate()),
         }
@@ -1152,7 +1184,16 @@ pub fn open(id: Option<&str>) -> Result<Opened> {
 /// The chosen device gives way to the default while it is not connected or would not open.
 /// Every device is tried afresh.
 pub fn choose_device(id: Option<String>) {
-    DeviceSelection::lock().choose(id);
+    let direct_changed = DeviceSelection::lock().choose(id);
+    if cfg!(target_os = "macos") && direct_changed {
+        let open = ACTIVE_DEVICE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .upgrade();
+        if let Some(open) = open {
+            open.retire();
+        }
+    }
     if cfg!(windows) {
         set_hold_failure(None);
     }
@@ -1894,7 +1935,7 @@ fn open_stream(
     config: &cpal::SupportedStreamConfig,
     frames: u32,
     failed: &Arc<AtomicBool>,
-) -> Result<(MixerDeviceSink, u32)> {
+) -> Result<(Stream, u32)> {
     let frames = match buffer_range(config) {
         Some((min, max)) => frames.clamp(min, max),
         None => frames,
@@ -1908,6 +1949,10 @@ fn open_stream(
         config.sample_format()
     );
 
+    #[cfg(target_os = "macos")]
+    if let Some(stream) = output_spatial::Spatial::open(id, config, frames, failed) {
+        return Ok((Stream::Spatial(stream), frames));
+    }
     let stream_failed = failed.clone();
     let builder = DeviceSinkBuilder::default()
         .with_device(device)
@@ -1929,7 +1974,7 @@ fn open_stream(
         .open_stream()
         .map_err(|error| anyhow::Error::new(error).context("cannot open the audio output"))?;
     stream.log_on_drop(false);
-    Ok((stream, frames))
+    Ok((Stream::Shared(stream), frames))
 }
 
 /// Checks the device until its stream closes or needs to reopen, reports sink changes, and pauses
