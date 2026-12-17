@@ -252,12 +252,12 @@ impl Resumes {
             match kept {
                 // the player already went back there itself
                 Some(kept) if at.abs_diff(kept) <= LEAD => {
-                    self.resumed = Some((id.clone(), occurrence.clone()));
+                    self.resumed = Some((id.clone(), occurrence));
                 }
                 // started from the top, so it moves to where it was left
                 Some(kept) if top || (at < LEAD && !sought) => {
                     log::debug!("resumes: moving {id} to {kept:?}");
-                    self.resumed = Some((id.clone(), occurrence.clone()));
+                    self.resumed = Some((id, occurrence));
                     self.waits = 0;
                     self.top = None;
                     // only the engine here, and not as the listener's seek: another device that
@@ -275,11 +275,11 @@ impl Resumes {
                     self.waits += 1;
                     return;
                 }
-                Some(_) => self.resumed = Some((id.clone(), occurrence.clone())),
+                Some(_) => self.resumed = Some((id.clone(), occurrence)),
                 // the provider may still have this episode's point, so keep the start from the
                 // top open for a retry unless the listener chose another position
                 None if !self.settled && self.asked && top => return,
-                None => self.resumed = Some((id.clone(), occurrence.clone())),
+                None => self.resumed = Some((id.clone(), occurrence)),
             }
             self.waits = 0;
             self.top = None;
