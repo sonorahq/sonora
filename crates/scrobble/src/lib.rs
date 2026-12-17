@@ -357,13 +357,15 @@ fn file(service: &str) -> PathBuf {
 /// The one http client every service shares, so they pool connections and reuse TLS sessions
 /// between them rather than each holding its own. A request that stalls fails after
 /// [`REQUEST_WAIT`], so a dead server cannot hold up the listens waiting behind it.
-fn http() -> &'static reqwest::Client {
-    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+fn http() -> &'static net::Http {
+    static HTTP: OnceLock<net::Http> = OnceLock::new();
     HTTP.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(REQUEST_WAIT)
-            .build()
-            .unwrap_or_default()
+        net::Http::new(|| {
+            net::proxied(reqwest::Client::builder())
+                .timeout(REQUEST_WAIT)
+                .build()
+                .unwrap_or_else(|_| net::client())
+        })
     })
 }
 

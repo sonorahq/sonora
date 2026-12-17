@@ -17,8 +17,9 @@ type Identity = (String, String, String);
 /// Asks the connected Plex server for the lyrics of one of its tracks. Any other track, or no
 /// stored sign-in, gets no answer.
 pub struct PlexLyrics {
-    /// The client last made, with the slug of the account it signs in as.
-    client: Mutex<Option<(&'static str, Identity, PlexClient)>>,
+    /// The client last made, with the slug of the account it signs in as and the
+    /// [`net::generation`] it was made for.
+    client: Mutex<Option<(&'static str, Identity, u64, PlexClient)>>,
 }
 
 impl PlexLyrics {
@@ -28,25 +29,28 @@ impl PlexLyrics {
         }
     }
 
-    /// A client for the sign-in of the account `slug`, kept until the credentials change. This
-    /// provider has no session handle, so it reads the same file the session was restored from.
+    /// A client for the sign-in of the account `slug`, kept until the credentials or the proxy
+    /// change. This provider has no session handle, so it reads the same file the session was
+    /// restored from.
     fn client(&self, slug: &'static str) -> Result<Option<PlexClient>> {
         let Some(stored) = auth::load(slug) else {
             return Ok(None);
         };
         let identity = identity(&stored);
+        let route = net::generation();
         let mut held = self
             .client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((account, known, client)) = held.as_ref()
+        if let Some((account, known, made, client)) = held.as_ref()
             && *account == slug
             && *known == identity
+            && *made == route
         {
             return Ok(Some(client.clone()));
         }
         let client = PlexClient::new(stored, auth::client_id()?, slug)?;
-        *held = Some((slug, identity, client.clone()));
+        *held = Some((slug, identity, route, client.clone()));
         Ok(Some(client))
     }
 }

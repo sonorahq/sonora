@@ -48,9 +48,17 @@ const AGENT: &str = concat!(
 /// catalogue that lacks the album, or refuses or cannot be reached, hands over to the next. It is
 /// for a track whose own art cannot be handed to someone else, so a miss is `None` rather than an
 /// error.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ArtworkSearch {
-    http: reqwest::Client,
+    http: net::Http,
+}
+
+impl Default for ArtworkSearch {
+    fn default() -> Self {
+        Self {
+            http: net::Http::new(net::client),
+        }
+    }
 }
 
 /// What a lookup searches for. A track with an album is looked up by the album, so every track

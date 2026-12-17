@@ -19,9 +19,7 @@ use tokio::sync::mpsc::{
 };
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message as Frame,
-};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message as Frame};
 
 use crate::{
     Session,
@@ -216,7 +214,7 @@ async fn connect(session: &Session) -> Result<Socket> {
     let (urls, token) = tokio::try_join!(session.dealer_urls(), session.access_token())?;
     for mut url in urls {
         url.query_pairs_mut().append_pair("access_token", &token);
-        if let Ok(Ok((socket, _))) = timeout(CONNECT_TIMEOUT, connect_async(url.as_str())).await {
+        if let Ok(Ok((socket, _))) = timeout(CONNECT_TIMEOUT, net::websocket(url.as_str())).await {
             return Ok(socket);
         }
     }
