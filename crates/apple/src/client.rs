@@ -2747,6 +2747,10 @@ impl MusicApi for AppleClient {
 
 #[async_trait]
 impl ShowPages for AppleClient {
+    fn is_show(&self, album_id: &str) -> bool {
+        podcasts::is_show(album_id)
+    }
+
     async fn show_about(&self, show_id: &str) -> Result<ShowAbout> {
         podcasts::about(self, show_id).await
     }

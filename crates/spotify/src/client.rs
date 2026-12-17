@@ -565,6 +565,10 @@ impl Chapters for SpotifyClient {
 
 #[async_trait]
 impl music::features::ShowPages for SpotifyClient {
+    fn is_show(&self, album_id: &str) -> bool {
+        podcasts::is_show(album_id)
+    }
+
     async fn show_about(&self, show_id: &str) -> Result<music::ShowAbout> {
         podcasts::about(&self.session, show_id).await
     }
@@ -583,9 +587,7 @@ impl music::features::PodcastCharts for SpotifyClient {
 
 #[async_trait]
 impl music::features::ResumePoints for SpotifyClient {
-    async fn resume_points(
-        &self,
-    ) -> Result<std::collections::HashMap<String, music::EpisodeProgress>> {
+    async fn resume_points(&self) -> Result<music::features::ResumeListing> {
         podcasts::resume_points(&self.session).await
     }
 }

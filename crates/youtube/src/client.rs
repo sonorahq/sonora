@@ -735,6 +735,10 @@ impl Chapters for YouTubeClient {
 
 #[async_trait]
 impl ShowPages for YouTubeClient {
+    fn is_show(&self, album_id: &str) -> bool {
+        podcasts::is_show(album_id)
+    }
+
     async fn show_about(&self, show_id: &str) -> Result<ShowAbout> {
         podcasts::about(&self.api, show_id).await
     }

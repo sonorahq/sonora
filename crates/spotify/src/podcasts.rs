@@ -326,13 +326,13 @@ fn wide_cover(identity: &VisualIdentity) -> Option<String> {
         .map(|(_, url)| url.clone())
 }
 
-/// How far the account got through every episode it started, keyed by episode URI.
-pub(super) async fn resume_points(
-    session: &Session,
-) -> Result<std::collections::HashMap<String, music::EpisodeProgress>> {
+/// How far the account got through every episode it started, keyed by episode URI. A page that
+/// fails after earlier ones were read keeps those points and reports the listing incomplete.
+pub(super) async fn resume_points(session: &Session) -> Result<music::features::ResumeListing> {
     use spotifyapis::proto::herodotus::{ListCurrentStatesRequest, Progress};
     let api = session.api();
     let mut found = std::collections::HashMap::new();
+    let mut complete = true;
     let mut token = String::new();
     // every page is read, since an episode left unread would lose its place, and a token that
     // comes back is the one guard against a listing that never ends
@@ -351,6 +351,7 @@ pub(super) async fn resume_points(
             Ok(page) => page,
             Err(error) if !seen.is_empty() => {
                 log::warn!("spotify: partial resume points: {error:#}");
+                complete = false;
                 break;
             }
             Err(error) => return Err(error),
@@ -380,7 +381,10 @@ pub(super) async fn resume_points(
         }
         token = page.next_page_token;
     }
-    Ok(found)
+    Ok(music::features::ResumeListing {
+        points: found,
+        complete,
+    })
 }
 
 /// A show as a podcast release, credited to its publisher.

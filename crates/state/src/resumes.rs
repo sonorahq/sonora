@@ -14,6 +14,10 @@ const LEAD: Duration = Duration::from_secs(5);
 const TAIL: Duration = Duration::from_secs(30);
 /// How many playback updates a starting episode waits for a position left by the track before.
 const SETTLE: usize = 20;
+/// How many times a failed or partial read of the provider's points is asked again.
+const RETRIES: usize = 3;
+/// How long a failed or partial read waits before it is asked again.
+const RETRY_AFTER: Duration = Duration::from_secs(15);
 
 /// How far the listener got through each podcast episode: the points the provider keeps, read
 /// once per sign-in, and the progress made here since. An episode that starts from its
@@ -26,6 +30,10 @@ pub struct Resumes {
     asked: bool,
     /// Whether the provider's points have arrived, or failed to.
     loaded: bool,
+    /// How many times a failed or partial read has been asked again.
+    retries: usize,
+    /// The wait before a failed or partial read is asked again.
+    retry: Option<Task<()>>,
     /// The episode already moved to its kept point, so it is moved once.
     resumed: Option<String>,
     /// How many updates the playing episode has waited for its position to settle.
@@ -56,6 +64,8 @@ impl Resumes {
                 this.loading = None;
                 this.asked = false;
                 this.loaded = false;
+                this.retries = 0;
+                this.retry = None;
                 this.resumed = None;
                 cx.notify();
             }
@@ -68,6 +78,8 @@ impl Resumes {
             loading: None,
             asked: false,
             loaded: false,
+            retries: 0,
+            retry: None,
             resumed: None,
             waits: 0,
             top: None,
@@ -106,18 +118,44 @@ impl Resumes {
         self.loading = Some(cx.spawn(async move |this, cx| {
             let found = join(io.spawn(async move { source.resume_points().await })).await;
             this.update(cx, |this, cx| {
-                match found {
+                let incomplete = match found {
                     // what was heard here since stays, as it is newer than the provider's copy
-                    Ok(found) => {
-                        for (id, progress) in found {
+                    Ok(listing) => {
+                        for (id, progress) in listing.points {
                             this.points.entry(id).or_insert(progress);
                         }
+                        !listing.complete
                     }
-                    Err(error) => log::warn!("resumes: {error:#}"),
-                }
+                    Err(error) => {
+                        log::warn!("resumes: {error:#}");
+                        true
+                    }
+                };
                 this.loaded = true;
+                match incomplete {
+                    true => this.retry_later(cx),
+                    false => this.retries = 0,
+                }
                 this.follow(cx);
                 cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Asks again for points a failed or partial read left out, a few times at most, since the
+    /// failure may only be the network.
+    fn retry_later(&mut self, cx: &mut Context<Self>) {
+        if self.retries >= RETRIES {
+            return;
+        }
+        self.retries += 1;
+        self.retry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RETRY_AFTER).await;
+            this.update(cx, |this, cx| {
+                this.retry = None;
+                this.asked = false;
+                this.want(cx);
             })
             .ok();
         }));

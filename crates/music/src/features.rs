@@ -304,11 +304,19 @@ pub trait PlaylistFiles: Send + Sync {
     async fn export_playlist(&self, playlist_id: &str, path: &Path) -> Result<()>;
 }
 
+/// What one read of a provider's podcast resume points found: the points it read and whether
+/// every page was read. A listing that stopped at a failed page is asked again later.
+#[derive(Clone, Debug, Default)]
+pub struct ResumeListing {
+    pub points: HashMap<String, EpisodeProgress>,
+    pub complete: bool,
+}
+
 /// The provider remembers how far the listener got through each podcast episode.
 #[async_trait]
 pub trait ResumePoints: Send + Sync {
     /// The progress the service keeps, keyed by episode id.
-    async fn resume_points(&self) -> Result<HashMap<String, EpisodeProgress>>;
+    async fn resume_points(&self) -> Result<ResumeListing>;
 }
 
 /// The provider ranks podcasts, so a listener can find shows they do not follow yet.
@@ -321,6 +329,9 @@ pub trait PodcastCharts: Send + Sync {
 /// The provider tells about its podcasts and their episodes beyond listing them.
 #[async_trait]
 pub trait ShowPages: Send + Sync {
+    /// Whether `album_id` names a show rather than an album.
+    fn is_show(&self, album_id: &str) -> bool;
+
     /// What the page of the show `show_id` shows above its episodes.
     async fn show_about(&self, show_id: &str) -> Result<ShowAbout>;
 

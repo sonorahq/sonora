@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
 use music::features::{
-    FolderEdits, PlaylistVisibility, PublicService, Radio, ServerShares, SmartPlaylists,
+    FolderEdits, PlaylistVisibility, PublicService, Radio, ServerShares, ShowPages, SmartPlaylists,
 };
 use music::universal::Lookup;
 use music::{
@@ -1475,7 +1475,7 @@ pub(crate) fn item_menu(
                 .read(cx)
                 .album(&state::pinned_item(pin))
                 .cloned()
-                .unwrap_or_else(|| pinned_album(pin)),
+                .unwrap_or_else(|| pinned_album(pin, cx)),
         )),
         PinKind::Playlist => library
             .read(cx)
@@ -1651,12 +1651,25 @@ fn pinned_station_menu(pin: &Pin, cx: &App) -> Menu {
 }
 
 /// An album pinned from outside the library, such as from a song's row, rebuilt from what its
-/// pin keeps so it still gets the full album menu.
-fn pinned_album(pin: &Pin) -> Album {
+/// pin keeps so it still gets the full album menu. A provider that names shows tells whether
+/// the pin is a podcast, so the menu leaves out the actions a show does not have.
+fn pinned_album(pin: &Pin, cx: &App) -> Album {
+    let id = state::pinned_item(pin);
+    let release_type = match Sonora::global(cx)
+        .session
+        .read(cx)
+        .features_of(Shelf::of(&id))
+        .get::<dyn ShowPages>()
+        .is_some_and(|pages| pages.is_show(id.as_str()))
+    {
+        true => ReleaseType::Podcast,
+        false => ReleaseType::Album,
+    };
     Album {
-        id: state::pinned_item(pin),
+        id,
         name: pin.title.clone(),
         cover: pin.cover.clone(),
+        release_type,
         ..Default::default()
     }
 }
