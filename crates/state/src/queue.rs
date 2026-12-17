@@ -146,6 +146,11 @@ impl Queue {
         self.edit(cx, |order| order.extend_similar(tracks, origin));
     }
 
+    /// Mixes `tracks` into what is ahead as smart shuffle's recommendations from `origin`.
+    pub fn recommend(&mut self, tracks: Vec<Track>, origin: Origin, cx: &mut Context<Self>) {
+        self.edit(cx, |order| order.recommend(tracks, origin));
+    }
+
     pub fn clear_similar(&mut self, cx: &mut Context<Self>) {
         self.edit(cx, Order::clear_similar);
     }

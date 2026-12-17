@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Click the shuffle button again while a playlist from your streaming service or media server plays in Sonora to turn on smart shuffle, which mixes songs picked for that playlist in with its own.
+
 ### Changed
 
 - Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.

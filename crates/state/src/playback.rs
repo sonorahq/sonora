@@ -8,6 +8,7 @@ use futures::future::BoxFuture;
 use futures::stream::{self, StreamExt as _};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
 use logic::live::ListenMode;
+use logic::queue::SMART_SPACING;
 use logic::station::{self, unheard};
 use music::connect::{self, Command, Repeat};
 use music::features::{AiMarks, CollectionRadio, Radio};
@@ -132,6 +133,22 @@ const VOLUME_SEND: Duration = Duration::from_millis(120);
 /// The level a mute button restores when the volume was already zero.
 const DEFAULT_UNMUTE_VOLUME: f32 = 0.7;
 const SIMILAR_LIMIT: usize = 20;
+/// How far ahead smart shuffle's recommendations reach before no more are asked for, in songs.
+const SMART_REACH: usize = 4 * SMART_SPACING;
+/// How many recommendations smart shuffle asks for at a time.
+const SMART_BATCH: usize = 10;
+/// How many stretches of a playlist's radio one smart shuffle fetch reads at most. A blended
+/// radio opens with one of the playlist's own songs, which the queue already holds.
+const SMART_STRETCHES: usize = 3;
+
+/// What the shuffle button shows: off, the collection shuffled, or shuffled with
+/// recommendations mixed into a playlist as smart shuffle does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShuffleMode {
+    Off,
+    On,
+    Smart,
+}
 
 /// How many unreadable files a toast names before it cuts the list short.
 const LISTED_FILES: usize = 5;
@@ -742,6 +759,13 @@ pub struct Playback {
     topping: Option<Task<()>>,
     /// Continuations in a row that brought no track the queue had not already heard.
     dry: u8,
+    /// Whether shuffle mixes recommendations into a playlist, as smart shuffle does.
+    smart: bool,
+    /// The playlist smart shuffle last drew recommendations for, and the continuation of its
+    /// radio, which is `None` once the radio has nothing more.
+    mix: Option<(Origin, Option<station::Next>)>,
+    /// The fetch of smart shuffle's next recommendations; one runs at a time.
+    mixing: Option<Task<()>>,
     /// The streaming engine's event pump; dropping it stops listening.
     task: Option<Task<()>>,
     local_task: Option<Task<()>>,
@@ -897,6 +921,7 @@ impl Playback {
         .detach();
         cx.observe(&queue, |this, _, cx| {
             this.continue_station(cx);
+            this.mix_smart(cx);
             this.suggest_similar(false, cx);
             if let Some(engine) = this.active_engine() {
                 this.line_up(engine, cx);
@@ -917,6 +942,7 @@ impl Playback {
         let (equalizer, meter) = (equalizer.read(cx).reader(), equalizer.read(cx).meter());
         let repeat = settings.read(cx).repeat();
         let radio = settings.read(cx).radio();
+        let smart = settings.read(cx).smart_shuffle();
 
         let mut playback = Self {
             state: PlaybackState::Idle,
@@ -953,6 +979,9 @@ impl Playback {
             station: None,
             topping: None,
             dry: 0,
+            smart,
+            mix: None,
+            mixing: None,
             task: None,
             local_task: None,
             load: None,
@@ -2261,6 +2290,8 @@ impl Playback {
         self.station = None;
         self.topping = None;
         self.dry = 0;
+        self.mix = None;
+        self.mixing = None;
     }
 
     /// Starts a collection at `index` and returns whether the local queue took it. A remote start
@@ -2385,7 +2416,7 @@ impl Playback {
         let start = self.burst();
         // Next on the last song of a repeating queue wraps like the end of the song does
         if self.repeat_in_effect() == Repeat::All && self.queue.read(cx).ahead() == 0 {
-            if let Some(track) = self.queue.update(cx, |queue, cx| queue.rewind(cx)) {
+            if let Some(track) = self.rewind_queue(cx) {
                 self.follow_after(track, start, cx);
             }
             return;
@@ -2756,11 +2787,156 @@ impl Playback {
             return;
         }
         self.queue.update(cx, |queue, cx| queue.set_shuffle(on, cx));
+        // smart shuffle is a kind of shuffle, so shuffle off switches it off too
+        if !on {
+            self.keep_smart(false, cx);
+        }
     }
 
     /// Flips shuffle from what the player shows, which is the other device's when it has playback.
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         self.set_shuffle(!self.shown_shuffle(cx), cx);
+    }
+
+    /// Moves the shuffle button on: off, shuffle, smart shuffle and off again. Smart shuffle is
+    /// offered for a playlist this app plays, so anything else goes from shuffle back to off.
+    pub fn cycle_shuffle(&mut self, cx: &mut Context<Self>) {
+        match self.shown_shuffle_mode(cx) {
+            ShuffleMode::Off => self.set_shuffle(true, cx),
+            ShuffleMode::On if self.smart_offered(cx) => {
+                self.keep_smart(true, cx);
+                self.mix_smart(cx);
+            }
+            ShuffleMode::On | ShuffleMode::Smart => self.set_shuffle(false, cx),
+        }
+    }
+
+    /// The shuffle mode of the device that has playback. Another device being steered shows
+    /// only whether it shuffles.
+    pub fn shown_shuffle_mode(&self, cx: &App) -> ShuffleMode {
+        match (self.shown_shuffle(cx), self.smart && self.smart_offered(cx)) {
+            (false, _) => ShuffleMode::Off,
+            (true, false) => ShuffleMode::On,
+            (true, true) => ShuffleMode::Smart,
+        }
+    }
+
+    /// Whether smart shuffle can mix recommendations into what plays: a playlist in this app's
+    /// own queue, from a provider that seeds a radio.
+    fn smart_offered(&self, cx: &App) -> bool {
+        if self.steered(cx).is_some() || !self.listen_mode().reorders() {
+            return false;
+        }
+        self.queue
+            .read(cx)
+            .context_origin()
+            .filter(|origin| origin.whence == Whence::Playlist)
+            .is_some_and(|origin| {
+                let session = self.session.read(cx);
+                session
+                    .features_of(Shelf::of(&origin.id))
+                    .has::<dyn Radio>()
+            })
+    }
+
+    /// Remembers whether smart shuffle is on, here and in settings.
+    fn keep_smart(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.smart == on {
+            return;
+        }
+        self.smart = on;
+        self.mix = None;
+        self.mixing = None;
+        self.settings
+            .update(cx, |settings, cx| settings.set_smart_shuffle(on, cx));
+        cx.notify();
+    }
+
+    /// Mixes the next few recommendations into a shuffled playlist while smart shuffle is on,
+    /// once they reach fewer than `SMART_REACH` songs ahead. They come
+    /// from the playlist's radio, leaving out what the queue already holds, and stop when the
+    /// radio has no more.
+    fn mix_smart(&mut self, cx: &mut Context<Self>) {
+        if !self.smart || self.mixing.is_some() || !self.smart_offered(cx) {
+            return;
+        }
+        let queue = self.queue.read(cx);
+        let room = queue.unmixed() >= SMART_SPACING;
+        if !queue.shuffle() || !room || queue.mixed_end() >= SMART_REACH {
+            return;
+        }
+        let Some(playlist) = queue.context_origin().cloned() else {
+            return;
+        };
+        let from = match &self.mix {
+            Some((mixed, next)) if *mixed == playlist => match next {
+                Some(next) => Some(next.clone()),
+                None => return,
+            },
+            _ => None,
+        };
+        let Some(client) = self.client_for(Shelf::of(&playlist.id), cx) else {
+            return;
+        };
+        let features = self.features(Shelf::of(&playlist.id), cx);
+        let mut heard = self.queue.read(cx).ids();
+        let radio = Origin::collection_radio(RadioSeed::Playlist, playlist.id.clone());
+        let skip_ai = self.skips_ai(cx);
+        self.mixing = Some(Io::global(cx).load(
+            async move {
+                let mut from = from;
+                let mut picks = Vec::new();
+                for _ in 0..SMART_STRETCHES {
+                    // a stretch that fails after others landed keeps their picks, and the
+                    // continuation it failed at is tried again on the next fetch
+                    let (mut tracks, next) = match radio
+                        .station(&*client, &features, from.as_ref(), skip_ai)
+                        .await
+                    {
+                        Ok(stretch) => stretch,
+                        Err(error) if !picks.is_empty() => {
+                            log::warn!("playback: smart shuffle stopped early: {error:#}");
+                            break;
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    unheard(&mut tracks, &heard);
+                    heard.extend(tracks.iter().filter_map(|track| track.id.clone()));
+                    picks.extend(tracks);
+                    from = next;
+                    if picks.len() >= SMART_BATCH || from.is_none() {
+                        break;
+                    }
+                }
+                anyhow::Ok((picks, from))
+            },
+            move |this, loaded, cx| {
+                this.mixing = None;
+                // a failed fetch leaves the continuation alone, so the next queue change retries
+                let (mut picks, next) = match loaded {
+                    Ok(loaded) => loaded,
+                    Err(error) => {
+                        return log::warn!(
+                            "playback: cannot load smart shuffle's picks: {error:#}"
+                        );
+                    }
+                };
+                log::debug!("playback: smart shuffle picked {} songs", picks.len());
+                // a radio that ran out starts over from fresh seeds, unless it brought nothing
+                this.mix = match (picks.is_empty(), next) {
+                    (false, None) => None,
+                    (_, next) => Some((playlist.clone(), next)),
+                };
+                let current = this.queue.read(cx).context_origin() == Some(&playlist);
+                if this.smart && current {
+                    // the queue may have gained some of them while the radio was read
+                    unheard(&mut picks, &this.queue.read(cx).ids());
+                    this.queue
+                        .update(cx, |queue, cx| queue.recommend(picks, playlist, cx));
+                }
+            },
+            cx,
+        ));
     }
 
     /// Whether the device that has playback shuffles, which is this app's queue unless another
@@ -2786,7 +2962,7 @@ impl Playback {
             },
             Repeat::All if self.queue.read(cx).ahead() == 0 => {
                 self.fetch = None;
-                if let Some(track) = self.queue.update(cx, |queue, cx| queue.rewind(cx)) {
+                if let Some(track) = self.rewind_queue(cx) {
                     self.follow_after(track, Start::Segue, cx);
                 }
             }
@@ -2894,6 +3070,13 @@ impl Playback {
                 return Some(track);
             }
         }
+    }
+
+    /// A new loop drops the previous picks, so even an exhausted playlist radio can start again.
+    fn rewind_queue(&mut self, cx: &mut Context<Self>) -> Option<Track> {
+        self.mix = None;
+        self.mixing = None;
+        self.queue.update(cx, |queue, cx| queue.rewind(cx))
     }
 
     fn follow_after(&mut self, track: Track, start: Start, cx: &mut Context<Self>) {
@@ -3088,7 +3271,7 @@ impl Playback {
             return;
         }
         if self.can_restart_queue(cx) {
-            if let Some(track) = self.queue.update(cx, |queue, cx| queue.rewind(cx)) {
+            if let Some(track) = self.rewind_queue(cx) {
                 self.follow_after(track, Start::Pick, cx);
             }
             return;

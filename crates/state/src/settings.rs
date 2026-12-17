@@ -1190,6 +1190,8 @@ struct StateValues {
     sidebar_right_tab: SideTab,
     fullscreen_tab: Option<SideTab>,
     shuffle: bool,
+    /// Whether shuffle mixes recommendations into a playlist, as smart shuffle does.
+    smart_shuffle: bool,
     repeat: Repeat,
     radio: bool,
     /// The provider the last session signed in to, or `None` while nothing was ever chosen or
@@ -1237,6 +1239,7 @@ impl Default for StateValues {
             sidebar_right_tab: SideTab::Queue,
             fullscreen_tab: Some(SideTab::Lyrics),
             shuffle: false,
+            smart_shuffle: false,
             repeat: Repeat::Off,
             radio: true,
             provider: None,
@@ -1946,6 +1949,10 @@ impl AppSettings {
 
     pub fn shuffle(&self) -> bool {
         self.state.shuffle
+    }
+
+    pub fn smart_shuffle(&self) -> bool {
+        self.state.smart_shuffle
     }
 
     pub fn repeat(&self) -> Repeat {
@@ -2887,6 +2894,11 @@ impl AppSettings {
 
     pub fn set_shuffle(&mut self, shuffle: bool, cx: &mut Context<Self>) {
         self.state.shuffle = shuffle;
+        self.schedule_state_save(cx);
+    }
+
+    pub fn set_smart_shuffle(&mut self, smart: bool, cx: &mut Context<Self>) {
+        self.state.smart_shuffle = smart;
         self.schedule_state_save(cx);
     }
 
