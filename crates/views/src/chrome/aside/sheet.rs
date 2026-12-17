@@ -509,11 +509,17 @@ impl LyricsSheet {
                 sheet
                     .update(cx, |sheet, cx| {
                         sheet.lyric_card = None;
+                        if !sheet.panel.titled {
+                            cx.emit(PerchMoved);
+                        }
                         cx.notify();
                     })
                     .ok();
             })
         }));
+        if !self.panel.titled {
+            cx.emit(PerchMoved);
+        }
         cx.notify();
     }
 
