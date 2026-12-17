@@ -94,6 +94,7 @@ toolbar-menu = Toolbar
 toolbar-sidebar = Sidebar
 toolbar-sidebar-right = Lyrics and queue
 panels-slot-title-start = Title bar, start
+panels-slot-title-center = Title bar, center
 panels-slot-title-end = Title bar, end
 panels-slot-sidebar = Sidebar
 panels-slot-library = Sidebar library

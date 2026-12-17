@@ -1,6 +1,7 @@
 members-title = Üyeler
 members-empty = Seninle birlikte kimlerin dinlediğini görmek için bir oturum başlat ya da bir oturuma katıl
 members-picked = Şu an çalan şarkıyı sıraya ekledi
+members-listens-on = { $name }, { $service } üzerinden dinliyor
 
 # login
 login-restoring = Kayıtlı oturumun denetleniyor…
@@ -193,7 +194,25 @@ search-saved =
 # song page
 song-eyebrow = Şarkı
 song-view-album = Albümü gör
+song-on-album = { $album } albümünde
+song-similar = Benzer şarkılar
+song-waveform = Dalga biçimi
+song-yours = Sana özel
+song-yours-plays = { $count ->
+    [one] Bir kez çalındı
+   *[other] { $count } kez çalındı
+}
+song-yours-liked = Beğenme tarihi: { $date }
+song-yours-playlists = { $count ->
+    [one] Çalma listende
+   *[other] Çalma listelerinde
+}
+song-show-in-folder = Klasörde göster
 song-album-artist = Albüm sanatçısı
+song-streams-count = { $count ->
+    [one] { $shown } dinlenme
+   *[other] { $shown } dinlenme
+}
 song-description = Açıklama
 song-position = Sıra
 song-label = Etiket
