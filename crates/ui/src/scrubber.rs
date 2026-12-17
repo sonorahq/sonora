@@ -291,6 +291,7 @@ impl RenderOnce for Scrubber {
             bounds: bounds.clone(),
         });
         let on_move = on_move.map(Rc::new);
+        let releasing = on_release.is_some();
         let on_release = on_release.map(Rc::new);
 
         let at = move |state: &ScrubberState, position: Point<Pixels>| match vertical {
@@ -554,7 +555,10 @@ impl RenderOnce for Scrubber {
                     .on_mouse_down(MouseButton::Left, down)
                     .on_drag(Grab(id.clone()), |grab, _, _, cx| cx.new(|_| grab.clone()))
                     .on_drag_move(dragged)
-                    .on_mouse_up(MouseButton::Left, released.clone())
+            })
+            // Release cleanup stays installed so a drag disabled midway still lets go.
+            .when(releasing, |this| {
+                this.on_mouse_up(MouseButton::Left, released.clone())
                     .on_mouse_up_out(MouseButton::Left, released)
             })
             .child(bar);
