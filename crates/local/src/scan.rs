@@ -327,21 +327,21 @@ fn read_tags(
     reread: bool,
 ) -> Vec<Reading> {
     spread(files, progress, |found| {
-        let mut reading = match found.known && !reread {
-            true => remembered.files.get(&found.path).map(|known| Reading {
+        let cached = remembered.files.get(&found.path);
+        let mut reading = match cached
+            .filter(|known| found.known && !reread && known.tagged.isrc_read)
+        {
+            Some(known) => Some(Reading {
                 path: found.path.clone(),
                 mtime: found.mtime,
                 size: found.size,
                 tagged: known.tagged.clone(),
                 fresh: false,
             }),
-            false => read_one(&found.path, roots, cache_dir).map(|mut tagged| {
+            None => read_one(&found.path, roots, cache_dir).map(|mut tagged| {
                 // The fingerprint reads the file's contents, so an unchanged file keeps its own.
                 if found.known {
-                    tagged.fingerprint = remembered
-                        .files
-                        .get(&found.path)
-                        .and_then(|known| known.tagged.fingerprint.clone());
+                    tagged.fingerprint = cached.and_then(|known| known.tagged.fingerprint.clone());
                 }
                 Reading {
                     path: found.path.clone(),
@@ -360,7 +360,7 @@ fn read_tags(
                     found.path.clone(),
                     format!("cannot read audio file {}", found.path.display()),
                 ));
-            reading = remembered.files.get(&found.path).map(|known| {
+            reading = cached.map(|known| {
                 let mut tagged = known.tagged.clone();
                 tagged.track.playable = false;
                 Reading {
@@ -1191,6 +1191,33 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_track_is_read_again_when_the_index_did_not_record_isrcs() {
+        let _scanning = alone();
+        let (root, dir, index) = scratch();
+        fs::create_dir_all(&dir).unwrap();
+        let track = dir.join("track.flac");
+        flac(&track, &["TITLE=Track", "ISRC=GBUM71100986"]);
+
+        let roots = std::slice::from_ref(&dir);
+        let first = scan(roots, &dir, &index);
+        assert_eq!(first.tracks[0].meta.isrc.as_deref(), Some("GBUM71100986"));
+
+        let connection = rusqlite::Connection::open(root.path().join("index.sqlite")).unwrap();
+        connection
+            .execute(
+                "UPDATE local_files SET track = json_set(json_remove(track, '$.isrc_read'), '$.track.isrc', NULL)",
+                [],
+            )
+            .unwrap();
+        let rescanned = scan(roots, &dir, &index);
+        assert_eq!(
+            rescanned.tracks[0].meta.isrc.as_deref(),
+            Some("GBUM71100986")
+        );
+        assert!(index.load().files[&track].tagged.isrc_read);
+    }
+
+    #[test]
     fn scans_ignore_new_and_previously_indexed_appledouble_files() {
         let _scanning = alone();
         let (root, dir, index) = scratch();
@@ -1372,6 +1399,7 @@ mod tests {
             },
             fingerprint: None,
             readable: true,
+            isrc_read: true,
             album_artist: None,
             album_artists: Vec::new(),
             year: release_date.map_or(0, |date: ReleaseDate| date.year() as i32),

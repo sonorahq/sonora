@@ -330,6 +330,15 @@ pub trait IsrcLookup: Send + Sync {
     async fn by_isrc(&self, isrc: &Isrc) -> Result<Vec<Track>>;
 }
 
+/// The provider can search its songs a page at a time, so a lookup can reach a match past the
+/// first page of hits.
+#[async_trait]
+pub trait PagedSearch: Send + Sync {
+    /// Songs matching `query` a page at a time, in the provider's own ranking. Dropping the
+    /// pages stops the requests.
+    async fn search_tracks(&self, query: &str) -> Result<Pages<Track>>;
+}
+
 /// Listeners leave comments on tracks, some at a moment of the track.
 #[async_trait]
 pub trait Comments: Send + Sync {
@@ -518,6 +527,7 @@ impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn AiMarks {}
 impl Feature for dyn IsrcLookup {}
+impl Feature for dyn PagedSearch {}
 impl Feature for dyn Comments {}
 impl Feature for dyn CommentLikes {}
 impl Feature for dyn CommentWriting {}

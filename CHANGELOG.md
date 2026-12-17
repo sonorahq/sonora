@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Search for songs by a line of their lyrics.
+
 ### Changed
 
 - Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.

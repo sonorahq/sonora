@@ -15,8 +15,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    ArtistBios, CollectionRadio, Downloads, Keeps, PlainDownloads, Playcounts, PlaylistCovers,
-    PlaylistOrder, PlaylistVisibility, Radio, Transcodes,
+    ArtistBios, CollectionRadio, Downloads, Keeps, PagedSearch, PlainDownloads, Playcounts,
+    PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio, Transcodes,
 };
 use music::{
     Catalog, Features, MusicApi as _, MusicProvider, PlaybackFactory, PromptSink, ProviderSession,
@@ -287,6 +287,7 @@ fn session(client: JellyfinClient, profile: music::UserProfile) -> ProviderSessi
             .fact(ArtistBios)
             .with::<dyn Radio>(api.clone())
             .with::<dyn CollectionRadio>(api.clone())
+            .with::<dyn PagedSearch>(api.clone())
             .with::<dyn PlaylistCovers>(api.clone())
             .with::<dyn PlaylistOrder>(api.clone())
             .with::<dyn PlaylistVisibility>(api.clone())

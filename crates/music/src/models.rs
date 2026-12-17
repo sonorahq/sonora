@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ItemId, ReleaseDate, TrackId};
+use crate::{Isrc, ItemId, ReleaseDate, TrackId};
 
 /// A size of the same cover that a provider can name without fetching anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1376,6 +1376,30 @@ pub struct LyricsAttribution {
 pub struct LyricsSubmitter {
     pub name: String,
     pub page: String,
+}
+
+/// Names a lyric search result by the source that found it and that source's own id, so a
+/// result without an ISRC still has a stable identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MatchKey {
+    pub source: &'static str,
+    pub id: String,
+}
+
+/// A recording returned by a search for words in its lyrics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LyricMatch {
+    pub key: MatchKey,
+    /// The recording code, when the source knows it.
+    pub isrc: Option<Isrc>,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub release_date: Option<ReleaseDate>,
+    pub duration: Option<Duration>,
+    pub cover: Option<String>,
+    /// The source's raw excerpt, which may be from a different part of the song.
+    pub excerpt: String,
 }
 
 /// Something the provider keeps sidebar pins for, with whether it is pinned now. Its kind and id

@@ -288,6 +288,9 @@ pub struct Tagged {
     /// Whether audio or tags were readable, as distinct from filename-only fallback metadata.
     #[serde(default)]
     pub readable: bool,
+    /// Old index rows need one more tag read to distinguish a missing ISRC from an unread one.
+    #[serde(default)]
+    pub isrc_read: bool,
     /// The album artist the tags name, `None` when they name none.
     pub album_artist: Option<String>,
     /// The individual album artists, empty when no album artist is tagged.
@@ -328,6 +331,7 @@ struct FallbackProbe {
     artist: Option<String>,
     album: Option<String>,
     album_artist: Option<String>,
+    isrc: Option<String>,
     track_number: u32,
     disc_number: u32,
     release_date: Option<music::ReleaseDate>,
@@ -409,6 +413,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
     let mut artist = None;
     let mut album = None;
     let mut album_artist = None;
+    let mut isrc = None;
     let mut track_number = 0;
     let mut disc_number = 0;
     let mut release_date = None;
@@ -434,6 +439,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
                 StandardTag::Artist(_) if artist.is_none() => artist = text(),
                 StandardTag::Album(_) if album.is_none() => album = text(),
                 StandardTag::AlbumArtist(_) if album_artist.is_none() => album_artist = text(),
+                StandardTag::IdentIsrc(_) if isrc.is_none() => isrc = text(),
                 StandardTag::TrackNumber(n) if track_number == 0 => {
                     track_number = u32::try_from(*n).unwrap_or_default();
                 }
@@ -495,6 +501,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
         artist,
         album,
         album_artist,
+        isrc,
         track_number,
         disc_number,
         release_date,
@@ -644,6 +651,8 @@ pub fn track_from_file(
             .and_then(|fb| release_type(fb.release.iter().map(String::as_str), fb.compilation)),
     };
 
+    let isrc = clean(tag.and_then(|tag| tag.get_string(ItemKey::Isrc).map(Cow::Borrowed)))
+        .or_else(|| fallback.as_ref()?.isrc.clone());
     let (genres, moods, bpm, languages, label) = match (tag, fallback) {
         (Some(tag), _) => {
             let listed = |key| clean_multiple(tag.get_strings(key));
@@ -691,6 +700,7 @@ pub fn track_from_file(
             release_date,
             genres,
             meta: TrackMeta {
+                isrc,
                 moods,
                 bpm,
                 languages: languages.iter().map(|code| language_code(code)).collect(),
@@ -700,6 +710,7 @@ pub fn track_from_file(
         },
         fingerprint: None,
         readable,
+        isrc_read: true,
         album_artist,
         album_artists,
         year,

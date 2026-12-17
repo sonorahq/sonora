@@ -112,6 +112,16 @@ impl TabBar {
         self
     }
 
+    /// Includes the tabs in the surrounding page's keyboard tab order.
+    pub fn tab_stops(mut self) -> Self {
+        self.items = self
+            .items
+            .into_iter()
+            .map(|item| item.tab_index(0).focus_visible(|style| style.underline()))
+            .collect();
+        self
+    }
+
     pub fn blurred(mut self) -> Self {
         self.blurred = true;
         self
