@@ -9,7 +9,7 @@
 #[cfg(not(target_os = "macos"))]
 pub(crate) use elsewhere::Hog;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::Hog;
+pub(crate) use macos::{Hog, bluetooth};
 
 /// The rate to run a device at for a track made at `track` Hz, out of the `available` rates it
 /// offers. The track's own when the device has it, otherwise the nearest rate above that is a
@@ -77,11 +77,24 @@ mod macos {
         AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
         AudioObjectPropertyAddress, AudioObjectSetPropertyData,
         kAudioDevicePropertyAvailableNominalSampleRates, kAudioDevicePropertyHogMode,
-        kAudioDevicePropertyNominalSampleRate, kAudioHardwarePropertyTranslateUIDToDevice,
-        kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
-        kAudioObjectUnknown,
+        kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyTransportType,
+        kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
+        kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyElementMain,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioObjectUnknown,
     };
     use objc2_core_foundation::CFString;
+
+    /// Reads the transport from Core Audio so renamed headphones are recognized too.
+    pub(crate) fn bluetooth(uid: &str) -> bool {
+        translate(uid)
+            .ok()
+            .flatten()
+            .and_then(|device| get::<u32>(device, kAudioDevicePropertyTransportType).ok())
+            .is_some_and(|kind| {
+                kind == kAudioDeviceTransportTypeBluetooth
+                    || kind == kAudioDeviceTransportTypeBluetoothLE
+            })
+    }
 
     /// The rates a device that offers any rate between two bounds is taken to offer, which are the
     /// ones music is published and mastered at.

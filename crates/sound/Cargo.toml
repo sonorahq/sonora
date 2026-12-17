@@ -14,7 +14,6 @@ bytes.workspace = true
 cpal.workspace = true
 ctr.workspace = true
 dirs.workspace = true
-futures.workspace = true
 jiff.workspace = true
 log.workspace = true
 reqwest.workspace = true
@@ -45,11 +44,17 @@ alsa.workspace = true
 # cpal release sets `node.rate` (upstream commit ec35008, unreleased in 0.18) and CI builds on a
 # distro with libpipewire 0.3.53 or newer.
 cpal = { workspace = true, features = ["pulseaudio"] }
+futures.workspace = true
 pulseaudio.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-av-foundation.workspace = true
 objc2-core-audio.workspace = true
+objc2-core-audio-types.workspace = true
 objc2-core-foundation.workspace = true
+objc2-core-media.workspace = true
+objc2-foundation = { workspace = true, features = ["NSString"] }
 
 [target.'cfg(windows)'.dependencies]
 # cpal 0.18 raises its WASAPI thread to real-time priority only with `realtime`. Without it a busy
