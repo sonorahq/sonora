@@ -1509,6 +1509,16 @@ impl Playback {
         cx: &mut Context<Self>,
     ) {
         self.fetch = None;
+        // A DJ set and any speech it carries play in the order they were laid out
+        let ordered = origin
+            .as_ref()
+            .is_some_and(|origin| self.dj_of(origin, cx).is_some())
+            || tracks
+                .iter()
+                .any(|track| track.id.as_ref().is_some_and(|id| self.speaks(id, cx)));
+        if ordered {
+            self.play_in_order(cx);
+        }
         let Some(track) = self
             .queue
             .update(cx, |queue, cx| queue.start(tracks, index, origin, cx))
@@ -2956,7 +2966,16 @@ impl Playback {
 
     /// Turns shuffle on or off, on the other device when one has playback.
     pub fn set_shuffle(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.plays_dj(cx) && on {
+        let speech_ahead = {
+            let upcoming: Vec<_> = self
+                .queue
+                .read(cx)
+                .upcoming()
+                .filter_map(|track| track.id.clone())
+                .collect();
+            upcoming.iter().any(|id| self.speaks(id, cx))
+        };
+        if on && (self.plays_dj(cx) || speech_ahead) {
             return;
         }
         if self.steer(|_| Command::Shuffle(on), cx) {
@@ -2989,8 +3008,13 @@ impl Playback {
         if ListenMode::of(ended.as_ref()).live() {
             return self.segue_queue(cx);
         }
+        // Repeat-one belongs to songs, never to one of the DJ's spoken links
+        let spoken = ended
+            .as_ref()
+            .and_then(|track| track.id.as_ref())
+            .is_some_and(|id| self.speaks(id, cx));
         match self.repeat {
-            Repeat::One => match ended {
+            Repeat::One if !spoken => match ended {
                 Some(track) => self.load_after(&track, Start::Segue, cx),
                 None => self.segue_queue(cx),
             },
