@@ -195,30 +195,22 @@ impl RadioView {
             .accent()
             .when(Stage::shown(cx), PageHero::shadowed)
             .meta(HeroMetaStrip::new().text(t!("count-stations", count = count)))
-            .actions(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Button::new("radio-create")
-                            .outline()
-                            .icon("icons/plus.svg")
-                            .label(t!("station-create"))
-                            .on_click(|_, window, cx| {
-                                StationEditor::open(StationEdit::Create, window, cx)
-                            }),
-                    )
-                    .when(exportable, |actions| {
-                        actions.child(
-                            Button::new("radio-export")
-                                .outline()
-                                .icon("icons/upload.svg")
-                                .tooltip("stations-export")
-                                .on_click(|_, _, cx| export(cx)),
-                        )
-                    }),
+            .action(
+                Button::new("radio-create")
+                    .outline()
+                    .icon("icons/plus.svg")
+                    .label(t!("station-create"))
+                    .on_click(|_, window, cx| StationEditor::open(StationEdit::Create, window, cx)),
             )
+            .when(exportable, |hero| {
+                hero.action(
+                    Button::new("radio-export")
+                        .outline()
+                        .icon("icons/upload.svg")
+                        .tooltip("stations-export")
+                        .on_click(|_, _, cx| export(cx)),
+                )
+            })
             .into_any_element()
     }
 

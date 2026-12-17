@@ -102,9 +102,10 @@ pub use info_card::{Fact, InfoCard};
 pub use inline_links::{InlineLink, InlineLinks};
 pub use input::{
     Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd, DeleteWord,
-    Dismiss, End, FocusAfterFrame, FocusFallback, Home, INPUT_CONTEXT, Input, Left, Paste, Right,
-    SelectAll, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight,
-    ShowCharacterPalette, Space, WordLeft, WordRight, refresh_primary_paste, single_line,
+    Dismiss, End, FieldMarks, FocusAfterFrame, FocusFallback, Home, INPUT_CONTEXT, Input, Left,
+    Paste, Right, SelectAll, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft,
+    SelectWordRight, ShowCharacterPalette, Space, WordLeft, WordRight, refresh_primary_paste,
+    single_line,
 };
 pub use kbd::Kbd;
 pub use label::{Faint, Label, SpokenLabel, Tails};
@@ -120,7 +121,7 @@ pub use motion::{
     Entrance, Fading, Glow, Glowed, Glowing, HoverFade, Motion, Motioned, PRESS_SCALE,
     PRESS_SCALE_CARD, Pace, Pressing, Rising, Springs, Sprung, Stillness, Veiled, css_ease,
     css_ease_out, dim_span, ease_in_out_cubic, ease_in_out_expo, ease_out_cubic, ease_out_expo,
-    ease_out_quad, entrance_span, glow_fill, mix, paced, spring,
+    ease_out_quad, entrance_span, glow_fill, mix, paced, smoothstep, spring,
 };
 pub use notice::Notice;
 pub use option_card::OptionCard;
