@@ -67,6 +67,9 @@ impl EnhancerStage {
     /// format changes and seeks. A rate at or below twice the lowest shelf corner cannot use it.
     pub(crate) fn begin(&mut self, control: &SoundEnhancer, rate: u32, channels: u16) -> bool {
         let Some(amount) = control.active() else {
+            if self.amount.take().is_some() {
+                self.channels = Default::default();
+            }
             return false;
         };
         if !SoundEnhancer::supports(rate, channels) {

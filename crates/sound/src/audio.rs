@@ -574,14 +574,17 @@ mod tests {
     }
 
     #[test]
-    fn switching_off_between_channels_finishes_the_pair_then_bypasses() {
+    fn switching_off_between_channels_finishes_the_pair_and_clears_the_tail() {
         let chain = chain();
         chain.enhancer.set(true, 255);
-        let mut output = play(&chain, 44_100, 2, vec![1., 0., 0.25, -0.5]);
+        let mut output = play(&chain, 44_100, 2, vec![1., 0., 0.25, -0.5, 0., 0.]);
         assert_eq!(output.next(), Some(2.4268599));
         chain.enhancer.set(false, 255);
         assert_eq!(output.next(), Some(-1.0052326));
-        assert_eq!(output.collect::<Vec<_>>(), [0.25, -0.5]);
+        assert_eq!(output.next(), Some(0.25));
+        assert_eq!(output.next(), Some(-0.5));
+        chain.enhancer.set(true, 255);
+        assert_eq!(output.collect::<Vec<_>>(), [0., 0.]);
     }
 
     #[test]
