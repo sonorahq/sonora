@@ -380,8 +380,6 @@ impl TitleBar {
         // accounts or channels lists those. One with a single account switches at once, like
         // any other provider.
         let mut services: Vec<MenuItem> = Vec::new();
-        // a row that opens a submenu carries a tick and a chevron beside the provider's name
-        let mut submenus = false;
         for group in groups {
             let (kind, name) = (group[0].kind, group[0].name);
             let spare = spares
@@ -426,7 +424,6 @@ impl TitleBar {
             let rule = add
                 .as_ref()
                 .map(|_| MenuItem::separator(SharedString::from(format!("account-{kind}-rule"))));
-            submenus = true;
             services.push(
                 MenuItem::new(SharedString::from(format!("account-{kind}-group")), name)
                     .icon(ProviderMark::of(kind).logo())
@@ -466,10 +463,9 @@ impl TitleBar {
                 Picker::icon("account", &self.popovers, "icons/circle-user-round.svg")
                     .tooltip("tool-account")
                     .name(t!("tool-account"))
-                    .width(match submenus {
-                        true => Picker::WIDE,
-                        false => Picker::REGULAR,
-                    })
+                    // a row that opens a submenu carries a tick and a chevron beside the
+                    // provider's name, so the menu widens just enough for them
+                    .fit()
                     .items(own)
                     .items(own_rule)
                     .items(services)
