@@ -56,6 +56,17 @@ impl Start {
     }
 }
 
+/// Whether tracks may take the DJ's spoken links from the session's loaded sets. A set batch
+/// from the DJ carries the links its own set said, even when it said none; a songs-only list
+/// such as the playlist page gets each song's links put back in front of it.
+#[derive(Clone, Copy, PartialEq)]
+enum LeadIns {
+    /// The tracks are a set batch and keep whatever speech came with them.
+    Kept,
+    /// The tracks are songs alone and may be filled from the loaded sets.
+    Filled,
+}
+
 /// What the user asked for last. It moves the moment they act, while `PlaybackState` waits for
 /// the engine to confirm, so a control can follow the intent without waiting on the network.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1484,7 +1495,7 @@ impl Playback {
             return;
         }
         self.fetch = None;
-        self.begin(tracks, index, origin, cx);
+        self.begin(tracks, index, origin, LeadIns::Filled, cx);
     }
 
     /// Plays `track` on its own from `at`, as a page plays a song from one of its moments. A
@@ -1495,7 +1506,7 @@ impl Playback {
             return;
         }
         self.fetch = None;
-        self.begin_at(vec![track], 0, None, at, cx);
+        self.begin_at(vec![track], 0, None, at, LeadIns::Filled, cx);
     }
 
     /// Replaces the queue with `tracks` and plays the one at `index` here from `at`, as another
@@ -1587,7 +1598,13 @@ impl Playback {
         let radio = self.features(Shelf::of_track(&id), cx).get::<dyn Radio>();
 
         self.fetch = None;
-        if !self.begin(vec![seed.clone()], 0, Some(origin.clone()), cx) {
+        if !self.begin(
+            vec![seed.clone()],
+            0,
+            Some(origin.clone()),
+            LeadIns::Filled,
+            cx,
+        ) {
             return;
         }
 
@@ -1751,7 +1768,7 @@ impl Playback {
             };
             return sent.then_some(placed);
         }
-        let (tracks, _) = self.voiced(tracks, 0, origin.as_ref(), cx);
+        let (tracks, _) = self.voiced(tracks, 0, origin.as_ref(), LeadIns::Filled, cx);
         if self.mixes(&tracks, cx) {
             return None;
         }
@@ -1764,7 +1781,7 @@ impl Playback {
             self.play_in_order(cx);
         }
         if !playing {
-            self.begin(tracks, 0, origin, cx);
+            self.begin(tracks, 0, origin, LeadIns::Filled, cx);
             return None;
         }
         // In a Jam a song the listener queues names them, as it does for everyone else. A song
@@ -2291,7 +2308,7 @@ impl Playback {
         }
         .unwrap_or_default();
         let station = next.map(|next| Station::of(origin.clone(), next));
-        if self.begin(tracks, index, Some(origin), cx) {
+        if self.begin(tracks, index, Some(origin), LeadIns::Kept, cx) {
             self.station = station;
         }
     }
@@ -2312,27 +2329,14 @@ impl Playback {
         tracks: Vec<Track>,
         index: usize,
         origin: Option<&Origin>,
+        links: LeadIns,
         cx: &App,
     ) -> (Vec<Track>, usize) {
         let Some(dj) = origin.and_then(|origin| self.dj_of(origin, cx)) else {
             return (tracks, index);
         };
         let speaks = |track: &Track| track.id.as_ref().is_some_and(|id| dj.speaks(id));
-        if tracks.iter().any(speaks) {
-            return (tracks, index);
-        }
-        let mut voiced = Vec::with_capacity(tracks.len() * 2);
-        let mut start = index;
-        for (at, track) in tracks.into_iter().enumerate() {
-            if at == index {
-                start = voiced.len();
-            }
-            if let Some(id) = &track.id {
-                voiced.extend(dj.lead_in(id));
-            }
-            voiced.push(track);
-        }
-        (voiced, start)
+        voiced_tracks(tracks, index, links, speaks, |id| dj.lead_in(id))
     }
 
     /// Starts a collection at `index` and returns whether the local queue took it. A remote start
@@ -2342,9 +2346,10 @@ impl Playback {
         tracks: Vec<Track>,
         index: usize,
         origin: Option<Origin>,
+        links: LeadIns,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.begin_at(tracks, index, origin, Duration::ZERO, cx)
+        self.begin_at(tracks, index, origin, Duration::ZERO, links, cx)
     }
 
     /// `begin`, with the track at `index` playing from `at` where the local queue takes it.
@@ -2354,13 +2359,14 @@ impl Playback {
         index: usize,
         origin: Option<Origin>,
         at: Duration,
+        links: LeadIns,
         cx: &mut Context<Self>,
     ) -> bool {
         self.starts += 1;
         if self.hand_over(&tracks, index, origin.as_ref(), cx) {
             return false;
         }
-        let (tracks, index) = self.voiced(tracks, index, origin.as_ref(), cx);
+        let (tracks, index) = self.voiced(tracks, index, origin.as_ref(), links, cx);
         let selected = tracks.get(index);
         // A track that cannot play here leaves the queue and whatever plays as they were.
         if let Some(reason) = selected.and_then(|track| self.unreachable_reason(track, cx)) {
@@ -2789,7 +2795,11 @@ impl Playback {
                             .filter(|_| !station::ran_dry(this.dry))
                             .map(|next| Station::of(station.origin.clone(), next));
                         let idle = this.track.is_none() && !this.queue.read(cx).has_next();
-                        let (tracks, _) = this.voiced(tracks, 0, Some(&station.origin), cx);
+                        let links = match station.rest.next() {
+                            station::Next::Dj(_) => LeadIns::Kept,
+                            _ => LeadIns::Filled,
+                        };
+                        let (tracks, _) = this.voiced(tracks, 0, Some(&station.origin), links, cx);
                         this.queue.update(cx, |queue, cx| {
                             queue.extend_context(tracks, station.origin.clone(), cx)
                         });
@@ -5180,6 +5190,33 @@ fn seek_target(at: Duration, total: Duration, forward: bool) -> Duration {
     }
 }
 
+/// Puts the spoken links `lead_in` names in front of each song of `tracks`, moving `index` to
+/// the first link of the song it names. A set batch keeps its own speech, even when it has none,
+/// and a list that already holds speech passes as it is so it is not voiced twice.
+fn voiced_tracks(
+    tracks: Vec<Track>,
+    index: usize,
+    links: LeadIns,
+    speaks: impl Fn(&Track) -> bool,
+    lead_in: impl Fn(&TrackId) -> Vec<Track>,
+) -> (Vec<Track>, usize) {
+    if links == LeadIns::Kept || tracks.iter().any(speaks) {
+        return (tracks, index);
+    }
+    let mut voiced = Vec::with_capacity(tracks.len() * 2);
+    let mut start = index;
+    for (at, track) in tracks.into_iter().enumerate() {
+        if at == index {
+            start = voiced.len();
+        }
+        if let Some(id) = &track.id {
+            voiced.extend(lead_in(id));
+        }
+        voiced.push(track);
+    }
+    (voiced, start)
+}
+
 /// Reads songs, each through the client of its own shelf, a few at a time and in their order. A
 /// song that cannot be read is left out, and the read fails only when none could be.
 async fn read_songs(songs: Vec<(Arc<dyn MusicApi>, String)>) -> Result<Vec<Track>> {
@@ -5209,8 +5246,11 @@ async fn read_songs(songs: Vec<(Arc<dyn MusicApi>, String)>) -> Result<Vec<Track
 mod tests {
     use std::time::{Duration, Instant};
 
+    use music::{Track, TrackId};
+
     use super::{
-        DEFAULT_UNMUTE_VOLUME, LiveClock, MuteMemory, VOLUME_STEP, gain, seek_target, volume_after,
+        DEFAULT_UNMUTE_VOLUME, LeadIns, LiveClock, MuteMemory, VOLUME_STEP, gain, seek_target,
+        voiced_tracks, volume_after,
     };
 
     #[test]
@@ -5350,5 +5390,40 @@ mod tests {
             Duration::ZERO
         );
         assert_eq!(seek_target(Duration::from_secs(98), total, true), total);
+    }
+
+    #[test]
+    fn a_dj_set_without_speech_keeps_none_from_another_set() {
+        let song = Track {
+            id: Some(TrackId::Provider("song".to_owned())),
+            name: "song".to_owned(),
+            playable: true,
+            ..Track::default()
+        };
+        let later = Track {
+            id: Some(TrackId::Provider("later".to_owned())),
+            name: "later".to_owned(),
+            playable: true,
+            ..Track::default()
+        };
+        let (kept, index) = voiced_tracks(
+            vec![song.clone()],
+            0,
+            LeadIns::Kept,
+            |_| false,
+            |_| vec![later.clone()],
+        );
+        assert_eq!(kept, vec![song.clone()]);
+        assert_eq!(index, 0);
+
+        let (filled, index) = voiced_tracks(
+            vec![song.clone()],
+            0,
+            LeadIns::Filled,
+            |_| false,
+            |_| vec![later.clone()],
+        );
+        assert_eq!(filled, vec![later, song]);
+        assert_eq!(index, 1);
     }
 }
