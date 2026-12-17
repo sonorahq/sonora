@@ -226,7 +226,7 @@ fn main() -> ExitCode {
         gestures::install(cx);
         memory::watch(cx);
 
-        open_window(cx);
+        open_window(cx).detach();
         let session = Sonora::global(cx).session.clone();
         session.update(cx, |session, cx| session.restore(cx));
 
@@ -352,22 +352,32 @@ fn show_window(cx: &mut App) {
         }
         None => {
             dock::show(true);
-            open_window(cx);
+            let opening = open_window(cx);
+            // Closing the mini player first would leave no window, which quits Sonora.
+            cx.spawn(async move |cx| {
+                opening.await;
+                cx.update(close_mini_player);
+            })
+            .detach();
+            cx.activate(true);
+            return;
         }
     }
     // The mini player may still be handling the expand click, so close it after its update.
-    cx.defer(|cx| {
-        for window in cx
-            .windows()
-            .into_iter()
-            .filter(|window| window.downcast::<MiniPlayer>().is_some())
-        {
-            window
-                .update(cx, |_, window, _| window.remove_window())
-                .ok();
-        }
-    });
+    cx.defer(close_mini_player);
     cx.activate(true);
+}
+
+fn close_mini_player(cx: &mut App) {
+    for window in cx
+        .windows()
+        .into_iter()
+        .filter(|window| window.downcast::<MiniPlayer>().is_some())
+    {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+    }
 }
 
 /// What a tray click does to the main window.
@@ -379,9 +389,8 @@ enum WindowAction {
 
 /// Shows the window when it is hidden, minimized or closed, and hides it when it is visible.
 fn toggle_window(cx: &mut App) {
-    let visible = cx
-        .windows()
-        .first()
+    // The mini player is not the main window, so a tray click alone still brings Root back.
+    let visible = main_window(cx)
         .and_then(|window| window.update(cx, |_, window, _| window.is_visible()).ok());
     match window_action(visible) {
         WindowAction::Show => reveal_window(visible, cx),
@@ -406,11 +415,17 @@ fn hide_window(cx: &mut App) {
 
 #[cfg(not(target_os = "linux"))]
 fn hide_window(cx: &mut App) {
-    if let Some(window) = cx.windows().first() {
+    if let Some(window) = main_window(cx) {
         window
             .update(cx, |_, window, _| window.minimize_window())
             .ok();
     }
+}
+
+fn main_window(cx: &App) -> Option<gpui::AnyWindowHandle> {
+    cx.windows()
+        .into_iter()
+        .find(|window| window.downcast::<Root>().is_some())
 }
 
 /// Picks the action from whether the window is visible, `None` when there is no window.
@@ -533,6 +548,7 @@ fn open_mini_player(cx: &mut App) {
                     }
                 }
             }
+            state::attach_remote(platform_handle(window), cx);
             state::remember_mini_player(window, cx);
             cx.new(|cx| MiniPlayer::new(window, cx))
         },
@@ -545,7 +561,8 @@ fn open_mini_player(cx: &mut App) {
     .detach();
 }
 
-fn open_window(cx: &mut App) {
+/// Opens the main window, resolving once it exists.
+fn open_window(cx: &mut App) -> gpui::Task<()> {
     let Sonora {
         session,
         library,
@@ -628,8 +645,9 @@ fn open_window(cx: &mut App) {
         },
     );
     // gpui opens the window on the app's next turn, and Sonora cannot run without it.
-    cx.spawn(async move |_| opening.await.expect("failed to open window"))
-        .detach();
+    cx.spawn(async move |_| {
+        opening.await.expect("failed to open window");
+    })
 }
 
 // DWM only offers two rounded presets (no arbitrary radius), so the four `Rounding` choices

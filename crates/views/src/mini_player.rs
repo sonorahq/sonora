@@ -62,6 +62,14 @@ impl MiniPlayer {
         })
         .detach();
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        // Only the main window draws a destination, so a link followed here brings it back.
+        cx.subscribe(
+            &router::trail(cx),
+            |_, _, _: &router::NavigationEvent, cx| {
+                cx.dispatch_action(&input::ShowMainWindow);
+            },
+        )
+        .detach();
         cx.observe(&cover, |_, _, cx| cx.notify()).detach();
         let aside =
             cx.new(|cx| Aside::new(queue.clone(), playback.clone(), SideTab::Lyrics, false, cx));
