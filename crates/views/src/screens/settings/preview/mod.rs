@@ -20,6 +20,7 @@ use super::SettingsView;
 use crate::shared::ambient::Ambient;
 
 pub(super) mod discord;
+pub(super) mod lyric_card;
 pub(super) mod lyrics;
 pub(super) mod now_playing;
 pub(super) mod sound;
@@ -37,6 +38,7 @@ const DIMMED: f32 = 0.4;
 /// moves draws itself and leaves the page's groups as they were.
 pub(super) struct Previews {
     pub(super) now_playing: Entity<now_playing::NowPlayingPreview>,
+    pub(super) lyric_card: Entity<lyric_card::LyricCardPreview>,
     pub(super) lyrics: Entity<lyrics::LyricsPreview>,
     pub(super) sound: sound::SoundPreview,
     pub(super) discord: discord::DiscordPreview,
@@ -85,6 +87,7 @@ impl Previews {
         });
         Self {
             now_playing: cx.new(|cx| now_playing::NowPlayingPreview::new(stage.clone(), cx)),
+            lyric_card: cx.new(|cx| lyric_card::LyricCardPreview::new(stage.clone(), cx)),
             lyrics: cx.new(|cx| lyrics::LyricsPreview::new(stage.clone(), cx)),
             sound: sound::SoundPreview::new(cx),
             discord: discord::DiscordPreview::new(cx),
@@ -98,8 +101,9 @@ impl Previews {
     }
 
     /// Settings closed: whatever a preview keeps running only for itself stops.
-    pub(super) fn closed(&mut self) {
+    pub(super) fn closed(&mut self, cx: &mut App) {
         self.sound.hide();
+        self.lyric_card.update(cx, |preview, _| preview.clear());
     }
 
     /// The tab on show changed, so the previews of the others stop what they keep running.
@@ -119,12 +123,20 @@ impl Stage {
     /// The track playing, or while nothing is loaded the last one played, or a placeholder
     /// while history is empty.
     pub(super) fn sample(&self, cx: &App) -> Sample {
-        let sonora = Sonora::global(cx);
-        let track = sonora.playback.read(cx).track();
-        match track.or_else(|| sonora.history.read(cx).tracks().first()) {
+        match self.track(cx) {
             Some(track) => Sample::of(track),
             None => Sample::placeholder(),
         }
+    }
+
+    /// Use the same song for the preview and its lyric lookup, even before it enters history.
+    fn track<'a>(&self, cx: &'a App) -> Option<&'a music::Track> {
+        let sonora = Sonora::global(cx);
+        sonora
+            .playback
+            .read(cx)
+            .track()
+            .or_else(|| sonora.history.read(cx).tracks().first())
     }
 
     /// The ambient field following `cover`, for a preview to place.

@@ -17,6 +17,7 @@ use crate::chrome::Chrome;
 
 mod body;
 mod interlude;
+mod lyric_card;
 mod placed;
 mod queue;
 mod rows;
