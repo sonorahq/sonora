@@ -1377,6 +1377,7 @@ mod tests {
             year: release_date.map_or(0, |date: ReleaseDate| date.year() as i32),
             release: None,
             label: String::new(),
+            musicbrainz: Default::default(),
         };
         let parsed = [
             tagged("/music/2019 - Album/1.mp3", None),
