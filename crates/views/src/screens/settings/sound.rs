@@ -1,12 +1,14 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, MouseButton, Pixels, SharedString, div, px, svg};
 use i18n::t;
+use music::SoundEnhancer;
 use router::{Destination, navigate};
-use ui::{ActiveTheme as _, Button, Glowing as _, Label, Picker, Switch, Text};
+use ui::{ActiveTheme as _, Button, Glowing as _, Label, Picker, Scrubber, Switch, Text};
 
 use super::rows::Stepper;
 use super::{Group, Row, SettingsView, Slot};
 use crate::shared::equalizer::sound_picker;
+use crate::shared::format::percent;
 
 /// The chevron at the end of the equalizer row, as large as a button's icon.
 const CHEVRON: Pixels = px(16.);
@@ -31,7 +33,7 @@ impl SettingsView {
         };
         vec![
             Group::new("settings-group-output").rows(output),
-            Group::new("settings-equalizer").rows([Slot::Equalizer]),
+            Group::new("settings-group-effects").rows([Slot::Equalizer, Slot::SoundEnhancer]),
         ]
     }
 
@@ -230,6 +232,54 @@ impl SettingsView {
             t!("settings-buffer"),
             div().flex().items_center().gap_2().child(buffer),
         )
+        .into_any_element()
+    }
+
+    /// The slider keeps its position when the switch turns off the effect.
+    pub(super) fn sound_enhancer_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let playback = self.playback.read(cx);
+        let on = playback.sound_enhancer();
+        let fraction = f32::from(playback.sound_enhancer_amount()) / f32::from(u8::MAX);
+        let title = t!("settings-sound-enhancer");
+        let filled = match on {
+            true => theme.progress_bar,
+            false => theme.muted_foreground,
+        };
+        let slider = Scrubber::new(&self.enhancer, fraction)
+            .w(theme.metrics.cover)
+            .ticks(SoundEnhancer::STEPS.len())
+            .name(t!("settings-sound-enhancer-amount"))
+            .value(percent(fraction))
+            .enabled(on)
+            .colors(filled, theme.muted, theme.foreground)
+            .on_move(cx.listener(|this, fraction: &f32, _, cx| {
+                let index = (*fraction * (SoundEnhancer::STEPS.len() - 1) as f32).round() as usize;
+                this.playback.update(cx, |playback, cx| {
+                    playback.set_sound_enhancer_amount(SoundEnhancer::STEPS[index], cx)
+                });
+            }));
+        let switch = Switch::new("sound-enhancer", on)
+            .name(title.clone())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.playback
+                    .update(cx, |playback, cx| playback.set_sound_enhancer(!on, cx));
+            }));
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(theme.text(Text::Small))
+            .text_color(theme.muted_foreground)
+            .child(t!("settings-sound-enhancer-low"))
+            .child(slider)
+            .child(t!("settings-sound-enhancer-high"))
+            .child(switch);
+        let row = Row::new(title, control).detail(t!("settings-sound-enhancer-detail"));
+        match self.local_only(cx) {
+            Some(note) => row.warning(note),
+            None => row,
+        }
         .into_any_element()
     }
 

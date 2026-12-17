@@ -558,6 +558,7 @@ async fn engine_loop<F: Fetch>(
     let chain = Chain {
         volume: Volume::new(config.gain),
         equalizer: config.equalizer.clone(),
+        enhancer: config.enhancer.clone(),
         spectrum,
         meter: config.meter.clone(),
         analyzer: config.analyzer.clone(),
@@ -1901,6 +1902,7 @@ mod tests {
                 sound::equalizer::Curve::bands(&[]),
             )
             .reader(),
+            enhancer: Default::default(),
             meter: Default::default(),
             analyzer: Default::default(),
             vault: None,

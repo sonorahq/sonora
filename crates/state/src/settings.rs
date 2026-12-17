@@ -626,6 +626,8 @@ struct Visualizer {
 #[serde(default)]
 struct Playback {
     normalisation: bool,
+    sound_enhancer: bool,
+    sound_enhancer_amount: u8,
     gapless: bool,
     sponsorblock: bool,
     /// Whether songs the streaming service marks as made by AI are taken out of the queue.
@@ -1062,6 +1064,8 @@ impl Default for Playback {
     fn default() -> Self {
         Self {
             normalisation: false,
+            sound_enhancer: false,
+            sound_enhancer_amount: music::SoundEnhancer::STEPS[2],
             gapless: true,
             sponsorblock: false,
             skip_ai_music: false,
@@ -1580,6 +1584,12 @@ impl AppSettings {
 
     pub fn normalisation(&self) -> bool {
         self.values.playback.normalisation
+    }
+
+    /// Whether to enhance the sound and the slider position to keep even while off.
+    pub(crate) fn sound_enhancer(&self) -> (bool, u8) {
+        let playback = &self.values.playback;
+        (playback.sound_enhancer, playback.sound_enhancer_amount)
     }
 
     pub fn gapless(&self) -> bool {
@@ -2351,6 +2361,12 @@ impl AppSettings {
 
     pub fn set_normalisation(&mut self, normalisation: bool, cx: &mut Context<Self>) {
         self.values.playback.normalisation = normalisation;
+        self.schedule_save(cx);
+    }
+
+    pub(crate) fn set_sound_enhancer(&mut self, on: bool, amount: u8, cx: &mut Context<Self>) {
+        self.values.playback.sound_enhancer = on;
+        self.values.playback.sound_enhancer_amount = amount;
         self.schedule_save(cx);
     }
 
@@ -4169,6 +4185,21 @@ mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn sound_enhancer_keeps_the_lowest_amount_while_switched_off() {
+        let mut values = file::read("[playback]\ngapless = false\n").unwrap();
+        assert!(!values.playback.sound_enhancer);
+        assert_eq!(values.playback.sound_enhancer_amount, 127);
+        values.playback.sound_enhancer = true;
+        values.playback.sound_enhancer_amount = 0;
+        let on = file::write(&values, "").unwrap();
+        values.playback.sound_enhancer = false;
+        let off = file::write(&values, &on).unwrap();
+        let restored = file::read(&off).unwrap();
+        assert!(!restored.playback.sound_enhancer);
+        assert_eq!(restored.playback.sound_enhancer_amount, 0);
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_after_a_restart() {

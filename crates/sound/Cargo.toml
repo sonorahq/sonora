@@ -14,7 +14,6 @@ bytes.workspace = true
 cpal.workspace = true
 ctr.workspace = true
 dirs.workspace = true
-futures.workspace = true
 jiff.workspace = true
 log.workspace = true
 reqwest.workspace = true
@@ -45,6 +44,7 @@ alsa.workspace = true
 # cpal release sets `node.rate` (upstream commit ec35008, unreleased in 0.18) and CI builds on a
 # distro with libpipewire 0.3.53 or newer.
 cpal = { workspace = true, features = ["pulseaudio"] }
+futures.workspace = true
 pulseaudio.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

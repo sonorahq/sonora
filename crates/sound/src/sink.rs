@@ -751,6 +751,7 @@ mod tests {
         let chain = Chain {
             volume: Volume::new(0.5),
             equalizer: writer.reader(),
+            enhancer: Default::default(),
             spectrum: Spectrum::new(),
             meter: Meter::default(),
             analyzer: Analyzer::default(),
