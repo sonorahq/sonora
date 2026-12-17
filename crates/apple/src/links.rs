@@ -5,8 +5,7 @@ use music::link::{self, Linked};
 const HOSTS: [&str; 3] = ["music.apple.com", "geo.music.apple.com", "itunes.apple.com"];
 
 /// What an Apple Music link points at. A song shared from its album page is the album's address
-/// with the song in `?i=`, and it opens the song. A station opens as the playlist the client
-/// reads stations as: its `ra.` id never collides with a playlist's.
+/// with the song in `?i=`, and it opens the song.
 pub(super) fn read(text: &str) -> Option<Linked> {
     let url = link::address(text)
         .filter(|url| matches!(url.scheme(), "https" | "http" | "music" | "itms" | "itmss"))?;
@@ -25,6 +24,7 @@ pub(super) fn read(text: &str) -> Option<Linked> {
         },
         "song" => Some(Linked::Track(id)),
         "artist" => Some(Linked::Artist(id)),
+        "station" => Some(Linked::Station(id)),
         _ => Some(Linked::Playlist(id)),
     }
 }
@@ -34,18 +34,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_station_opens_as_a_playlist() {
+    fn a_station_link_names_a_station() {
         assert_eq!(
             read(
                 "https://music.apple.com/de/station/peters-sender/ra.u-6e4d72dd33513ccc1abb70ff757aa95f"
             ),
-            Some(Linked::Playlist(
+            Some(Linked::Station(
                 "ra.u-6e4d72dd33513ccc1abb70ff757aa95f".into()
             ))
         );
         assert_eq!(
             read("https://music.apple.com/us/station/ra.978194965"),
-            Some(Linked::Playlist("ra.978194965".into()))
+            Some(Linked::Station("ra.978194965".into()))
         );
     }
 

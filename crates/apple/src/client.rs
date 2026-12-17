@@ -21,14 +21,15 @@ use async_trait::async_trait;
 use engine::Loudness;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use music::features::{
-    EditableLibrary, EditorsPicks, EndlessPlaylists, FolderEdits, IsrcLookup, NewReleases, Pins,
-    PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio, ShelfPages,
+    EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins, PlaylistFolders,
+    PlaylistOrder, PlaylistVisibility, Radio, ShelfPages, Stations,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Filed, Found,
     Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, Isrc, ItemId, MediaKind, MusicApi,
-    OutlineEntry, Page, Pages, PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail,
-    PlaylistFolder, SavedArtist, SearchPart, SectionLink, Track, UserProfile, escape,
+    OutlineEntry, Page, Pages, PinOutcome, PinTarget, PinTargetKind, PlayedFrom, Playlist,
+    PlaylistDetail, PlaylistFolder, SavedArtist, SearchPart, SectionLink, Station, Track,
+    UserProfile, escape,
 };
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -589,16 +590,21 @@ impl AppleClient {
             .map(|_| ())
     }
 
-    /// The container type and ids a play from `playlist_id` is reported under. A station is its
-    /// own kind of container, so Apple lists it once in the recently played rather than each
-    /// song. Apple lists a playlist's play only through a catalog playlist id, so a library
-    /// playlist adds the catalog copy it was shared as, and one that was never shared gives
-    /// `None`.
-    async fn playlist_container(&self, playlist_id: Option<&str>) -> Option<(u8, Value)> {
-        let playlist_id = playlist_id?;
-        if Self::is_station(playlist_id) {
-            return Some((CONTAINER_STATION, self.station_container(playlist_id).await));
+    /// The container type and ids a play from `from` is reported under. A station is its own
+    /// kind of container, so Apple lists it once in the recently played rather than each song.
+    async fn container(&self, from: Option<PlayedFrom<'_>>) -> Option<(u8, Value)> {
+        match from? {
+            PlayedFrom::Station(station) => {
+                Some((CONTAINER_STATION, self.station_container(station).await))
+            }
+            PlayedFrom::Playlist(playlist) => self.playlist_container(playlist).await,
         }
+    }
+
+    /// The ids a play from `playlist_id` is reported under. Apple lists a playlist's play only
+    /// through a catalog playlist id, so a library playlist adds the catalog copy it was shared
+    /// as, and one that was never shared gives `None`.
+    async fn playlist_container(&self, playlist_id: &str) -> Option<(u8, Value)> {
         if !Self::is_mine(playlist_id) {
             let ids = serde_json::json!({ "global-playlist-id": playlist_id });
             return Some((CONTAINER_PLAYLIST, ids));
@@ -688,7 +694,7 @@ impl AppleClient {
                 Some("playlists") | Some("library-playlists") => {
                     wire::playlist(row).map(GenreItem::Playlist)
                 }
-                Some("stations") => wire::station(row).map(GenreItem::Playlist),
+                Some("stations") => wire::station(row).map(GenreItem::Station),
                 _ => None,
             })
             .collect())
@@ -1379,47 +1385,9 @@ impl AppleClient {
         matches!(letters.next(), Some('i' | 'l' | 'r' | 'p')) && letters.next() == Some('.')
     }
 
-    /// Whether an id names a station, read here as a playlist that never ends: an editorial
-    /// station (`ra.978194965`) or a listener's own (`ra.u-…`).
-    pub(crate) fn is_station(id: &str) -> bool {
-        id.starts_with("ra.")
-    }
-
-    /// A station's name and picture, as the playlist its page is drawn as. Apple lists editorial
-    /// stations in the catalog but may not list a listener's own, so a station it does not
-    /// describe still opens, under a plain name and with no picture of its own.
-    async fn station_about(&self, station_id: &str) -> Playlist {
-        let path = self.catalog(&format!("/stations/{}", escape::component(station_id)));
-        let found = match self.get(&path, &[]).await {
-            Ok(body) => {
-                let answered: wire::Answer = wire::answer(&body);
-                answered.data.first().and_then(wire::station)
-            }
-            Err(error) => {
-                log::debug!("apple: the catalog does not describe station {station_id}: {error:#}");
-                None
-            }
-        };
-        found.unwrap_or_else(|| Playlist {
-            id: ItemId::provider(station_id),
-            name: "Station".to_owned(),
-            owner: "Apple Music".to_owned(),
-            owner_id: "Apple Music".to_owned(),
-            owned: false,
-            collaborative: false,
-            blend: false,
-            public: true,
-            cover: None,
-            cover_origin: music::CoverOrigin::Unknown,
-            track_count: 0,
-            modified_at: None,
-            read_only: true,
-            revision: None,
-        })
-    }
-
-    /// The next stretch of a station, a few requests long since Apple hands out ten tracks at a
-    /// time. A station is free to come back to a song, so repeats within the stretch are dropped.
+    /// The next stretch of a station, ten tracks long, since each request takes Apple about a
+    /// second and the first track waits for it. Playback tops the queue up while it plays. A
+    /// station is free to come back to a song, so repeats within the stretch are dropped.
     async fn station_stretch(&self, station_id: &str) -> Result<Vec<Track>> {
         // A song's station, as recent plays list it, answers only once it is built again from
         // its song, which is what a track's radio does.
@@ -1427,14 +1395,7 @@ impl AppleClient {
             let (tracks, _) = <Self as Radio>::track_radio(self, song, None).await?;
             return Ok(tracks);
         }
-        let mut tracks = Vec::new();
-        for _ in 0..STATION_PULLS {
-            let more = self.station_tracks(station_id).await?;
-            if more.is_empty() {
-                break;
-            }
-            tracks.extend(more);
-        }
+        let mut tracks = self.station_tracks(station_id).await?;
         let mut seen = HashSet::new();
         tracks.retain(|track| track.id.as_ref().is_some_and(|id| seen.insert(id.clone())));
         log::debug!("apple: station {station_id} gave {} tracks", tracks.len());
@@ -1795,7 +1756,6 @@ impl MusicApi for AppleClient {
             MediaKind::Track => "song",
             MediaKind::Album => "album",
             MediaKind::Artist => "artist",
-            MediaKind::Playlist if Self::is_station(id) => "station",
             MediaKind::Playlist => "playlist",
         };
         // A library id means nothing to anyone else.
@@ -2044,7 +2004,7 @@ impl MusicApi for AppleClient {
     ///
     /// The field shape is read off music.apple.com's MusicKit rather than documented: the
     /// service silently drops a beacon missing the tokens and client identity it expects.
-    async fn report_play(&self, track_id: &str, playlist_id: Option<&str>) -> Result<()> {
+    async fn report_play(&self, track_id: &str, from: Option<PlayedFrom<'_>>) -> Result<()> {
         if Self::is_mine(track_id) {
             return Ok(());
         }
@@ -2107,7 +2067,7 @@ impl MusicApi for AppleClient {
         });
         // The playlist or station a play came from wins over its album, which is reported only
         // without one.
-        if let Some((kind, ids)) = self.playlist_container(playlist_id).await {
+        if let Some((kind, ids)) = self.container(from).await {
             item["container-type"] = serde_json::json!(kind);
             item["container-ids"] = ids;
         } else if let Some(album) = album {
@@ -2366,17 +2326,7 @@ impl MusicApi for AppleClient {
         Ok(found)
     }
 
-    /// A playlist, or a station wearing a playlist's id. A station's page is only its name and
-    /// picture, as in Apple's own app: what it plays is decided as it plays, through
-    /// `collection_radio`, so no list could say what comes.
     async fn playlist(&self, playlist_id: &str) -> Result<PlaylistDetail> {
-        if Self::is_station(playlist_id) {
-            return Ok(PlaylistDetail {
-                playlist: self.station_about(playlist_id).await,
-                tracks: Vec::new(),
-                continuation: None,
-            });
-        }
         let mine = Self::is_mine(playlist_id);
         let path = match mine {
             true => format!("/me/library/playlists/{}", escape::component(playlist_id)),
@@ -2422,9 +2372,6 @@ impl MusicApi for AppleClient {
     /// The rows skip the listing memo, since startup reads every playlist at once and only the
     /// tracks read from them are used.
     async fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>> {
-        if Self::is_station(playlist_id) {
-            return self.station_stretch(playlist_id).await;
-        }
         let path = match Self::is_mine(playlist_id) {
             true => format!(
                 "/me/library/playlists/{}/tracks",
@@ -2482,13 +2429,6 @@ impl MusicApi for AppleClient {
     }
 
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
-        if Self::is_station(playlist_id) {
-            if let Some(cover) = self.station_about(playlist_id).await.cover {
-                return Ok(vec![cover]);
-            }
-            let tracks = self.station_stretch(playlist_id).await?;
-            return Ok(music::distinct_covers(&tracks, wanted));
-        }
         let path = match Self::is_mine(playlist_id) {
             true => format!(
                 "/me/library/playlists/{}/tracks",
@@ -2562,18 +2502,12 @@ impl MusicApi for AppleClient {
     }
 
     async fn add_playlist_to_library(&self, playlist_id: &str) -> Result<()> {
-        if Self::is_station(playlist_id) {
-            bail!("apple music keeps no stations in the library");
-        }
         self.post("/me/library", &[("ids[playlists]", playlist_id)], None)
             .await
             .map(|_| ())
     }
 
     async fn remove_playlist_from_library(&self, playlist_id: &str) -> Result<()> {
-        if Self::is_station(playlist_id) {
-            bail!("apple music keeps no stations in the library");
-        }
         let id = match Self::is_mine(playlist_id) {
             true => Some(playlist_id.to_owned()),
             false => self.mine("playlists", playlist_id).await?,
@@ -2829,23 +2763,37 @@ impl NewReleases for AppleClient {
 }
 
 #[async_trait]
-impl EndlessPlaylists for AppleClient {
-    fn endless(&self, playlist_id: &str) -> bool {
-        Self::is_station(playlist_id)
+impl Stations for AppleClient {
+    /// A station as the catalog describes it. One the catalog does not describe does not open,
+    /// and neither does a live one, which plays no tracks.
+    async fn station(&self, station_id: &str) -> Result<Station> {
+        let path = self.catalog(&format!("/stations/{}", escape::component(station_id)));
+        let body = self.get(&path, &[]).await?;
+        let answered: wire::Answer = wire::answer(&body);
+        answered
+            .data
+            .first()
+            .and_then(wire::station)
+            .context("apple describes no such station")
     }
 
-    /// A station opened as a playlist, a stretch at a time. A station never ends, so the
-    /// continuation is always there; the queue stops asking once stretches come back empty.
+    fn share_url(&self, station_id: &str) -> Option<String> {
+        Some(format!(
+            "https://music.apple.com/{}/station/{}",
+            escape::component(&self.storefront),
+            escape::component(station_id)
+        ))
+    }
+
+    /// A station never ends, so it always answers with its own id as the continuation, and the
+    /// queue lets go once stretches keep coming back with nothing new.
     async fn stretch(
         &self,
-        playlist_id: &str,
+        station_id: &str,
         _from: Option<&str>,
     ) -> Result<(Vec<Track>, Option<String>)> {
-        if !Self::is_station(playlist_id) {
-            bail!("only a station plays on without end");
-        }
-        let tracks = self.station_stretch(playlist_id).await?;
-        Ok((tracks, Some(playlist_id.to_owned())))
+        let tracks = self.station_stretch(station_id).await?;
+        Ok((tracks, Some(station_id.to_owned())))
     }
 }
 
@@ -2965,10 +2913,6 @@ impl Pins for AppleClient {
         let Some(library_kind) = wire::pin_kind(kind) else {
             return Ok(PinOutcome::Outside);
         };
-        // Apple keeps no stations in the library, so a station is only ever pinned here.
-        if Self::is_station(id) {
-            return Ok(PinOutcome::Outside);
-        }
         if pinned && self.remembered().count >= PIN_LIMIT {
             return Ok(PinOutcome::LimitReached);
         }
@@ -3406,7 +3350,7 @@ fn group_items(group: &Resource) -> Vec<GenreItem> {
         .iter()
         .filter_map(|row| match row.kind.as_str() {
             Some("playlists") => wire::playlist(row).map(GenreItem::Playlist),
-            Some("stations") => wire::station(row).map(GenreItem::Playlist),
+            Some("stations") => wire::station(row).map(GenreItem::Station),
             Some("library-playlists") => {
                 wire::library_playlist(row, OWNER).map(GenreItem::Playlist)
             }

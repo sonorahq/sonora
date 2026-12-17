@@ -216,6 +216,8 @@ pub struct Attributes<'a> {
     pub kind: Leaf<'a>,
     /// Whether a recommendation group has a page of its own that lists more than its shelf.
     pub has_see_all: Leaf<'a>,
+    /// Whether a station is a live broadcast, which plays no tracks of its own.
+    pub is_live: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
     pub genre_names: Vec<Leaf<'a>>,
     /// Present whenever Apple sent play parameters, which is what makes a song streamable. Apple
@@ -1153,27 +1155,17 @@ pub fn playlist(value: &Resource) -> Option<Playlist> {
     })
 }
 
-/// A station, read as the playlist the client opens stations as: endless, so it has no length,
-/// and nothing on it can be changed.
-pub fn station(value: &Resource) -> Option<Playlist> {
-    let id = value.id.as_str()?;
+/// A station that plays tracks. A live one is a broadcast with no tracks to queue, so it is left
+/// out.
+pub fn station(value: &Resource) -> Option<music::Station> {
     let attributes = value.attributes.as_ref()?;
-    Some(Playlist {
-        revision: None,
-        id: ItemId::provider(id),
+    if attributes.is_live.as_bool() == Some(true) {
+        return None;
+    }
+    Some(music::Station {
+        id: ItemId::provider(value.id.as_str()?),
         name: text(&attributes.name)?,
-        owner: "Apple Music".to_owned(),
-        owner_id: "Apple Music".to_owned(),
-        owned: false,
-        collaborative: false,
-        blend: false,
-        public: true,
         cover: artwork(attributes, ART),
-        cover_origin: music::CoverOrigin::Unknown,
-        // Zero leaves the count off the page.
-        track_count: 0,
-        modified_at: None,
-        read_only: true,
     })
 }
 

@@ -129,7 +129,7 @@ impl Queue {
         self.edit(cx, |order| order.set_shuffle(on));
     }
 
-    /// Notes the endless station playback keeps this queue going from, or that it has none, so
+    /// Notes the provider's station playback keeps this queue going from, or that it has none, so
     /// the saved queue brings it back on the next launch.
     pub(crate) fn follow(&mut self, origin: Option<Origin>, cx: &mut Context<Self>) {
         self.edit(cx, |order| order.follow(origin));

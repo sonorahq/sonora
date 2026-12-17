@@ -1,4 +1,4 @@
-use music::{Album, Playlist, SavedArtist, Track};
+use music::{Album, Playlist, SavedArtist, Station, Track};
 use state::{Hit, Leaving, Origin, Whence};
 use ui::{DragOrigin, Pin, PinKind};
 
@@ -47,11 +47,21 @@ impl Pinned for SavedArtist {
     }
 }
 
+impl Pinned for Station {
+    fn pin(&self) -> Option<Pin> {
+        Some(
+            Pin::new(PinKind::Station, self.id.to_string(), self.name.clone())
+                .cover(self.cover.clone()),
+        )
+    }
+}
+
 impl Pinned for Hit {
     fn pin(&self) -> Option<Pin> {
         let (kind, id, name, cover) = match self {
             Self::Song(track) => return track.pin(),
-            Self::Station(station) => return state::station_pin(&station.track()),
+            Self::Radio(station) => return state::station_pin(&station.track()),
+            Self::Station(station) => return station.pin(),
             Self::Artist(artist) => (
                 PinKind::Artist,
                 artist.id.clone()?,

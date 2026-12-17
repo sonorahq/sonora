@@ -42,7 +42,7 @@ pub struct Resume<O> {
     pub past: Vec<Stub>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub upcoming: Vec<Stub>,
-    /// The collection the queue was following as an endless station, so the next launch
+    /// The collection the queue was following as a provider's station, so the next launch
     /// follows it again. A station only queued behind something else is not one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub station: Option<O>,
@@ -510,7 +510,7 @@ pub struct Order<O> {
     revision: u64,
     /// Counts the times the suggestions were replaced or dropped.
     suggested: u64,
-    /// The collection the owner keeps this order going from as an endless station.
+    /// The collection the owner keeps this order going from as a provider's station.
     following: Option<O>,
 }
 
@@ -614,12 +614,12 @@ impl<O: Clone + PartialEq> Order<O> {
         })
     }
 
-    /// The collection this order is kept going from as an endless station, if any.
+    /// The collection this order is kept going from as a provider's station, if any.
     pub fn following(&self) -> Option<&O> {
         self.following.as_ref()
     }
 
-    /// Notes the endless station this order is kept going from, or that it has none, so a
+    /// Notes the provider's station this order is kept going from, or that it has none, so a
     /// saved queue brings it back. The owner fetches the stretches. This only remembers.
     pub fn follow(&mut self, origin: Option<O>) {
         if self.following == origin {

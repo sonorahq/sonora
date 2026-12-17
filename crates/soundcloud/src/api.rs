@@ -22,8 +22,8 @@ use music::features::{
 use music::{
     Album, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Contributor, CoverSize,
     Credit, Engagement, Fans, Feed, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    MediaKind, Mixed, MusicApi, Page, Pages, Playlist, PlaylistDetail, Plays, RadioSeed,
-    SavedArtist, SearchPart, Track, TrackId, TrackNotes, UserProfile, order,
+    MediaKind, Mixed, MusicApi, Page, Pages, PlayedFrom, Playlist, PlaylistDetail, Plays,
+    RadioSeed, SavedArtist, SearchPart, Track, TrackId, TrackNotes, UserProfile, order,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -409,9 +409,13 @@ impl MusicApi for SoundCloudClient {
         self.batch(&wanted).await
     }
 
-    async fn report_play(&self, track_id: &str, playlist_id: Option<&str>) -> Result<()> {
+    async fn report_play(&self, track_id: &str, from: Option<PlayedFrom<'_>>) -> Result<()> {
         let mut body = json!({ "track_urn": format!("{TRACK_URN}{}", numeric(track_id)?) });
-        if let Some(context) = playlist_id.and_then(context_urn) {
+        let playlist = match from {
+            Some(PlayedFrom::Playlist(playlist)) => Some(playlist),
+            Some(PlayedFrom::Station(_)) | None => None,
+        };
+        if let Some(context) = playlist.and_then(context_urn) {
             body["context_urn"] = Value::String(context);
         }
         self.send(Method::POST, "me/play-history", &[], Some(&body))
@@ -1561,6 +1565,7 @@ fn card_id(item: &GenreItem) -> String {
         GenreItem::Genre(genre) => format!("genre:{}", genre.id),
         GenreItem::Track(track) => format!("track:{}", track.provider_id().unwrap_or_default()),
         GenreItem::Artist(artist) => format!("artist:{}", artist.id),
+        GenreItem::Station(station) => format!("station:{}", station.id),
     }
 }
 

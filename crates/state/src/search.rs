@@ -4,12 +4,13 @@ use std::mem::DropGuard;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, Task};
+use music::features::Stations;
 use music::link::{self, Linked};
 use music::{
     Album, ArtistRef, Found, ItemId, Mixed, MusicApi, Playlist, RadioStation, SavedArtist,
-    SearchPart, Track, TrackId,
+    SearchPart, Station, Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
@@ -41,15 +42,17 @@ pub enum Kind {
     Artist,
     Album,
     Playlist,
+    Radio,
     Station,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
+    pub const ALL: [Kind; 6] = [
         Kind::Song,
         Kind::Artist,
         Kind::Album,
         Kind::Playlist,
+        Kind::Radio,
         Kind::Station,
     ];
 }
@@ -87,8 +90,13 @@ pub enum Hit {
     Artist(ArtistHit),
     Album(AlbumHit),
     Playlist(PlaylistHit),
-    /// One of the listener's own radio stations, which search finds by name and address.
-    Station(Box<RadioStation>),
+    /// One of the listener's own radio stations, which search finds by name and address. The
+    /// search history keeps it under its old name.
+    #[serde(rename = "Station")]
+    Radio(Box<RadioStation>),
+    /// A station of the provider's own, which only a link to it finds.
+    #[serde(rename = "ProviderStation")]
+    Station(Box<Station>),
 }
 
 impl Hit {
@@ -98,7 +106,7 @@ impl Hit {
             Hit::Artist(artist) => artist.id.clone().map(Peek::Artist),
             Hit::Album(album) => Some(Peek::Album(album.id.clone())),
             Hit::Playlist(list) => Some(Peek::Playlist(list.id.clone(), 0)),
-            Hit::Song(_) | Hit::Station(_) => None,
+            Hit::Song(_) | Hit::Radio(_) | Hit::Station(_) => None,
         }
     }
 
@@ -108,6 +116,7 @@ impl Hit {
             Hit::Artist(_) => Kind::Artist,
             Hit::Album(_) => Kind::Album,
             Hit::Playlist(_) => Kind::Playlist,
+            Hit::Radio(_) => Kind::Radio,
             Hit::Station(_) => Kind::Station,
         }
     }
@@ -121,7 +130,8 @@ impl Hit {
             Hit::Artist(artist) => artist.id.as_ref().map(|id| Cow::Borrowed(id.as_str())),
             Hit::Album(album) => Some(Cow::Borrowed(album.id.as_str())),
             Hit::Playlist(list) => Some(Cow::Borrowed(list.id.as_str())),
-            Hit::Station(_) => None,
+            Hit::Station(station) => Some(Cow::Borrowed(station.id.as_str())),
+            Hit::Radio(_) => None,
         }
     }
 
@@ -132,7 +142,7 @@ impl Hit {
             Hit::Artist(artist) => artist.id.as_ref().is_some_and(ItemId::is_local),
             Hit::Album(album) => album.id.is_local(),
             Hit::Playlist(list) => list.id.is_local(),
-            Hit::Station(_) => false,
+            Hit::Radio(_) | Hit::Station(_) => false,
         }
     }
 
@@ -146,11 +156,12 @@ impl Hit {
     /// name when there is no id.
     pub fn key(&self) -> String {
         let (kind, name) = match self {
-            Hit::Station(station) => return format!("station:{}", station.address),
+            Hit::Radio(station) => return format!("station:{}", station.address),
             Hit::Song(track) => ("song", &track.name),
             Hit::Artist(artist) => ("artist", &artist.name),
             Hit::Album(album) => ("album", &album.name),
             Hit::Playlist(list) => ("playlist", &list.name),
+            Hit::Station(station) => ("provider-station", &station.name),
         };
         format!("{kind}:{}", self.id().unwrap_or(Cow::Borrowed(name)))
     }
@@ -165,7 +176,8 @@ impl Hit {
             Hit::Artist(artist) => artist.id.as_ref().and_then(|id| session.slug_for(id)),
             Hit::Album(album) => session.slug_for(&album.id),
             Hit::Playlist(list) => session.slug_for(&list.id),
-            Hit::Station(_) => None,
+            Hit::Station(station) => session.slug_for(&station.id),
+            Hit::Radio(_) => None,
         };
         let Some(slug) = slug else {
             return;
@@ -533,6 +545,11 @@ impl Search {
         };
         // an offline run searches the local files, which say nothing about the network
         let local = self.session.read(cx).local_only();
+        let stations = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .get::<dyn Stations>();
 
         if let Some((slug, _)) = &linked
             && self.session.read(cx).provider_slug() != Some(*slug)
@@ -571,8 +588,10 @@ impl Search {
                     linked = resolved.unwrap_or(Linked::Short);
                 }
                 let api = client.clone();
-                let found =
-                    join(io.spawn(async move { linked_hit(api.as_ref(), linked).await })).await;
+                let found = join(io.spawn(async move {
+                    linked_hit(api.as_ref(), stations.as_deref(), linked).await
+                }))
+                .await;
                 let Ok(hit) = found else {
                     this.update(cx, |this, cx| {
                         if this.query == query {
@@ -688,7 +707,11 @@ impl Search {
             .filter_map(|hit| match hit {
                 Hit::Artist(artist) if artist.cover.is_none() => artist.id.clone(),
                 Hit::Artist(_) => None,
-                Hit::Song(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => None,
+                Hit::Song(_)
+                | Hit::Album(_)
+                | Hit::Playlist(_)
+                | Hit::Radio(_)
+                | Hit::Station(_) => None,
             })
             .filter(|id| !self.portraits.urls.contains_key(id.as_str()))
             .collect();
@@ -791,8 +814,13 @@ impl Search {
     }
 }
 
-/// Loads the linked item's metadata without changing the active provider or playback.
-async fn linked_hit(client: &dyn MusicApi, linked: Linked) -> Result<Hit> {
+/// Loads the linked item's metadata without changing the active provider or playback. A station
+/// is read through `stations`, the provider's own.
+async fn linked_hit(
+    client: &dyn MusicApi,
+    stations: Option<&dyn Stations>,
+    linked: Linked,
+) -> Result<Hit> {
     match linked {
         Linked::Track(id) => Ok(Hit::Song(Box::new(client.track(&id).await?))),
         Linked::Artist(id) => {
@@ -824,6 +852,10 @@ async fn linked_hit(client: &dyn MusicApi, linked: Linked) -> Result<Hit> {
                 cover: playlist.cover,
             }))
         }
+        Linked::Station(id) => {
+            let stations = stations.context("the provider plays no stations")?;
+            Ok(Hit::Station(Box::new(stations.station(&id).await?)))
+        }
         _ => anyhow::bail!("link has no searchable metadata"),
     }
 }
@@ -834,6 +866,7 @@ fn hit_name(hit: &Hit) -> &str {
         Hit::Artist(artist) => &artist.name,
         Hit::Album(album) => &album.name,
         Hit::Playlist(playlist) => &playlist.name,
+        Hit::Radio(station) => &station.name,
         Hit::Station(station) => &station.name,
     }
 }
@@ -846,7 +879,7 @@ fn same_hit(left: &Hit, right: &Hit) -> bool {
         (Hit::Artist(left), Hit::Artist(right)) => left.id.is_some() && left.id == right.id,
         (Hit::Album(left), Hit::Album(right)) => left.id == right.id,
         (Hit::Playlist(left), Hit::Playlist(right)) => left.id == right.id,
-        (Hit::Station(left), Hit::Station(right)) => left.address == right.address,
+        (Hit::Radio(left), Hit::Radio(right)) => left.address == right.address,
         _ => false,
     }
 }
@@ -1263,7 +1296,7 @@ fn stations_of(stations: &[&RadioStation], query: &Query, folded: &mut Folded) -
 
     capped(scored)
         .into_iter()
-        .map(|scored| scored.map(|station| Hit::Station(Box::new(station.clone()))))
+        .map(|scored| scored.map(|station| Hit::Radio(Box::new(station.clone()))))
         .collect()
 }
 

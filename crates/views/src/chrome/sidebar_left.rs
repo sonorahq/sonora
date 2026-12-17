@@ -613,14 +613,16 @@ impl SidebarLeft {
         let accent = theme.sidebar_accent;
         let destination = Destination::from(&pin);
         // A station has no page of its own, so its row tunes in rather than opening one
-        let station = (pin.kind == PinKind::Station).then(|| Track {
+        let station = (pin.kind == PinKind::Radio).then(|| Track {
             id: Some(state::pinned_track(&pin)),
             name: pin.title.clone(),
             cover: pin.cover.as_deref().map(Into::into),
             playable: true,
             ..Track::default()
         });
-        let active = station.is_none() && destination == self.trail.read(cx).current();
+        // and a provider's station has none either, so its row plays it
+        let starts = pin.kind == PinKind::Station;
+        let active = station.is_none() && !starts && destination == self.trail.read(cx).current();
         let opened = pin.clone();
         let target = pin.clone();
         let aimed = self.drop_into.as_ref() == Some(&pin);
@@ -643,25 +645,13 @@ impl SidebarLeft {
         let plays = station.is_some() || origin.is_some();
         let warmed = origin.clone();
         let live = station.is_some();
-        // A provider's station, an endless playlist, plays on a press too, as in the provider's
-        // own app, since it has no page worth opening,
-        let endless = pin.kind == PinKind::Playlist
-            && Sonora::global(cx)
-                .session
-                .read(cx)
-                .endless(&state::pinned_item(&pin));
-        let started = station.clone();
-        let pressed = (station, endless, origin.clone());
-        // and it is named for what it is, not for the playlist it is read as.
-        let kind = match endless {
-            true => "kind-provider-station",
-            false => pin.kind.key(),
-        };
+        let (started, pressed) = (station.clone(), station);
+        let played = origin.clone().filter(|_| starts);
 
         let folded = self.folded();
         let key = format!("{}-{}", pin.kind.key(), pin.id);
         let card = Card::new(SharedString::from(format!("pinned-{key}")), pin.label())
-            .aria_description(i18n::lookup(kind, None))
+            .aria_description(i18n::lookup(pin.kind.key(), None))
             .cover(pin.cover.clone())
             .fallback(pin.kind.icon())
             .when(pin.kind.round(), Card::circle)
@@ -696,21 +686,23 @@ impl SidebarLeft {
                 true => theme.foreground,
                 false => theme.muted_foreground,
             })
-            .meta(caption(kind, marked, cx))
+            .meta(caption(pin.kind.key(), marked, cx))
             .lit(active && !aimed, accent)
             .chosen(aimed)
             // A folded row is only its cover, which opens the page, so a station there takes
             // over the play control the cover drops: a tuned one pauses or stops.
             .press(cx.listener(move |this, _, _, cx| {
                 match &pressed {
-                    (Some(_), ..) if folded && tuned => this
+                    Some(_) if folded && tuned => this
                         .playback
                         .update(cx, |playback, cx| playback.toggle_play(cx)),
-                    (Some(track), ..) => tune_all(track, cx),
-                    (None, true, Some(origin)) => this
-                        .playback
-                        .update(cx, |playback, cx| playback.toggle_origin(origin, cx)),
-                    (None, ..) => navigate(destination.clone(), cx),
+                    Some(track) => tune_all(track, cx),
+                    None => match &played {
+                        Some(origin) => this
+                            .playback
+                            .update(cx, |playback, cx| playback.toggle_origin(origin, cx)),
+                        None => navigate(destination.clone(), cx),
+                    },
                 }
             }))
             .menu(cx.listener(move |this, event: &MouseDownEvent, _, cx| {

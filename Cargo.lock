@@ -8581,6 +8581,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "qrcodegen",
  "serde",
+ "serde_json",
  "unicode-bidi",
  "unicode-segmentation",
  "windows-sys 0.61.2",

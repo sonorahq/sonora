@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ElementId, Entity, FontWeight, SharedString, div};
 use i18n::t;
 use music::{
-    Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Track,
+    Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Station, Track,
 };
 use router::{Destination, navigate};
 use state::{Folder, Origin, Peek, Playback, Sonora};
@@ -84,7 +84,7 @@ pub(crate) fn playlist_card(
     let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = playlist.pin();
-    let station = Sonora::global(cx).session.read(cx).endless(&playlist.id);
+    let opened = SharedString::from(playlist.id.text());
 
     Card::new(id, SharedString::from(playlist.name.clone()))
         .aria_description(SharedString::from(playlist.owner.clone()))
@@ -98,16 +98,8 @@ pub(crate) fn playlist_card(
         .underline()
         .meta(ui::ClippedText::new("meta", playlist.owner.clone()))
         .map(|card| playable(card, origin, playing, playback))
-        .press({
-            let (opened, playback) = (playlist.clone(), playback.clone());
-            move |_, _, cx| {
-                open_playlist(&opened.id, &opened.name, &playback, cx);
-            }
-        })
-        // A station has no page to read ahead.
-        .when(!station, |card| {
-            card.reads_ahead(Peek::Playlist(playlist.id.clone(), playlist.track_count))
-        })
+        .press(move |_, _, cx| navigate(Destination::Playlist(opened.clone()), cx))
+        .reads_ahead(Peek::Playlist(playlist.id.clone(), playlist.track_count))
         .menu(CardMenu::opener(
             Item::Playlist(playlist.clone()),
             playback.clone(),
@@ -115,22 +107,34 @@ pub(crate) fn playlist_card(
         .when_some(pin, Pinnable::pin)
 }
 
-/// Opens a playlist's page, or plays a station, which has no page worth opening, as in the
-/// provider's own app: a press starts it, or pauses and resumes it while it plays. Says whether
-/// it played, which leaves the listener where they were.
-pub(crate) fn open_playlist(
-    id: &ItemId,
-    name: &str,
+/// A station of the provider's own. It has no page, as in the provider's own app, so a press
+/// starts it, or pauses and resumes it while it plays.
+pub(crate) fn station_card(
+    id: impl Into<ElementId>,
+    station: &Station,
     playback: &Entity<Playback>,
-    cx: &mut App,
-) -> bool {
-    if !Sonora::global(cx).session.read(cx).endless(id) {
-        navigate(Destination::Playlist(id.text().into()), cx);
-        return false;
-    }
-    let origin = Origin::playlist(id.clone()).named(name.to_owned());
-    playback.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
-    true
+    cx: &App,
+) -> Card {
+    let origin = Origin::station(station.id.clone()).named(station.name.clone());
+    let playing = playback.read(cx).engaged(&origin, cx);
+    let (pressed, toggled) = (origin.clone(), playback.clone());
+    let kind = t!("kind-provider-station");
+
+    Card::new(id, SharedString::from(station.name.clone()))
+        .aria_description(kind.clone())
+        .cover(station.cover.clone())
+        .fallback(PinKind::Station.icon())
+        .weight(FontWeight::SEMIBOLD)
+        .meta(ui::ClippedText::new("meta", kind))
+        .map(|card| playable(card, origin, playing, playback))
+        .press(move |_, _, cx| {
+            toggled.update(cx, |playback, cx| playback.toggle_origin(&pressed, cx));
+        })
+        .menu(CardMenu::opener(
+            Item::Station(station.clone()),
+            playback.clone(),
+        ))
+        .when_some(station.pin(), Pinnable::pin)
 }
 
 /// A folder among the playlists it sits with. It wears the cover of a playlist inside it under
@@ -245,7 +249,8 @@ pub(crate) fn track_artists(
 }
 
 /// A shelf item as a card, whatever it is: an album, playlist or artist opens its page and
-/// plays from its play control, a track starts its radio, a genre opens its page.
+/// plays from its play control, a track starts its radio, a station starts, a genre opens its
+/// page.
 pub(crate) fn item_card(
     id: impl Into<ElementId>,
     item: &GenreItem,
@@ -259,6 +264,7 @@ pub(crate) fn item_card(
             .meta(ui::ClippedText::new("meta", playlist_meta(playlist))),
         GenreItem::Artist(artist) => artist_card(id, artist, playback, cx),
         GenreItem::Genre(genre) => genre_card(id, genre),
+        GenreItem::Station(station) => station_card(id, station, playback, cx),
         GenreItem::Track(track) => {
             let theme = *cx.theme();
             let (current, playing) = track_status(track, playback, cx);
