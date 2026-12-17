@@ -37,6 +37,7 @@ struct Subject {
     url: Option<String>,
     lyrics_enabled: bool,
     providers: Vec<String>,
+    lyrics_for_local_files: bool,
 }
 
 /// The exact render inputs that can change while the song stays on screen.
@@ -200,12 +201,14 @@ impl Render for LyricCardPreview {
         let settings = Sonora::global(cx).settings.read(cx);
         let lyrics_enabled = settings.lyrics_enabled();
         let providers = settings.lyrics_providers().to_vec();
+        let lyrics_for_local_files = settings.lyrics_for_local_files();
         self.follow(
             Subject {
                 url: sample.large_cover(cx),
                 sample: sample.clone(),
                 lyrics_enabled,
                 providers,
+                lyrics_for_local_files,
             },
             cx,
         );
