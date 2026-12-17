@@ -176,3 +176,15 @@ folder-rename-title = Ubah nama folder
 folder-delete-title = Hapus folder
 folder-delete-confirm = Hapus “{ $name }”? Daftar putar di dalamnya tetap berada di koleksi Anda.
 cover-copy-address = Salin alamat gambar
+
+menu-repost = Repost
+
+menu-unrepost = Hapus repost
+
+menu-play-album = Putar album
+
+menu-play-playlist = Putar daftar putar
+
+confirm-delete-comment-title = Hapus komentar ini?
+
+confirm-delete-comment = Komentar ini akan dihapus dari lagu untuk semua orang, dan tindakan ini tidak dapat dibatalkan.

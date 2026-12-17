@@ -126,7 +126,6 @@
             else
               [ ];
 
-          inherit (pkgs.stdenv.hostPlatform) system;
           rustToolchain = pkgs.rust-bin.stable.${toolchainChannel}.minimal;
 
           # WebKit plays a page's media through GStreamer and aborts its web process when no
@@ -144,15 +143,15 @@
           # WebKit reads its font settings from org.gnome.desktop.interface, and a session without
           # GNOME lists no schema for it. The defaults it falls back on mismeasure text, which on
           # Google's sign-in page collapsed the whole layout into one narrow column.
-          gsettingsSchemas = lib.concatMapStringsSep ":" (
-            package: "${package}/share/gsettings-schemas/${package.name}"
-          ) (
-            with pkgs;
-            [
-              gsettings-desktop-schemas
-              gtk3
-            ]
-          );
+          gsettingsSchemas =
+            lib.concatMapStringsSep ":" (package: "${package}/share/gsettings-schemas/${package.name}")
+              (
+                with pkgs;
+                [
+                  gsettings-desktop-schemas
+                  gtk3
+                ]
+              );
 
           alsaPluginDirectory = pkgs.symlinkJoin {
             name = "sonora-alsa-plugins";

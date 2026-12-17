@@ -9,8 +9,6 @@
   ·
   <a href="https://sonorahq.org/docs">Docs</a>
   ·
-  <a href="https://sonorahq.org/docs/roadmap">Roadmap</a>
-  ·
   <a href="https://sonorahq.org/faq">FAQ</a>
 </p>
 
@@ -197,27 +195,27 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1689/1689 | 100% |
-| Deutsch (`de`) | 1430/1689 | 85% |
-| Español (`es`) | 1674/1689 | 99% |
-| Català (`ca`) | 1435/1689 | 85% |
-| Français (`fr`) | 1402/1689 | 83% |
-| Italiano (`it`) | 1402/1689 | 83% |
-| Bahasa Indonesia (`id`) | 1587/1689 | 94% |
-| 日本語 (`ja`) | 1402/1689 | 83% |
-| 한국어 (`ko`) | 1682/1689 | 100% |
-| Русский (`ru`) | 1474/1689 | 87% |
-| Українська (`uk`) | 1421/1689 | 84% |
-| Polski (`pl`) | 1402/1689 | 83% |
-| Čeština (`cs`) | 1503/1689 | 89% |
-| Português (Brasil) (`pt-BR`) | 1402/1689 | 83% |
-| Português (Portugal) (`pt-PT`) | 1402/1689 | 83% |
-| 简体中文 (`zh-CN`) | 1402/1689 | 83% |
-| 繁體中文 (`zh-TW`) | 1673/1689 | 99% |
-| Türkçe (`tr`) | 1652/1689 | 98% |
-| Shqip (`sq`) | 1402/1689 | 83% |
-| Tiếng Việt (`vi`) | 1402/1689 | 83% |
-| فارسی (`fa`) | 1499/1689 | 89% |
+| English (`en-US`) | 1694/1694 | 100% |
+| Deutsch (`de`) | 1428/1694 | 84% |
+| Español (`es`) | 1674/1694 | 99% |
+| Català (`ca`) | 1435/1694 | 85% |
+| Français (`fr`) | 1402/1694 | 83% |
+| Italiano (`it`) | 1402/1694 | 83% |
+| Bahasa Indonesia (`id`) | 1688/1694 | 100% |
+| 日本語 (`ja`) | 1402/1694 | 83% |
+| 한국어 (`ko`) | 1694/1694 | 100% |
+| Русский (`ru`) | 1479/1694 | 87% |
+| Українська (`uk`) | 1421/1694 | 84% |
+| Polski (`pl`) | 1402/1694 | 83% |
+| Čeština (`cs`) | 1503/1694 | 89% |
+| Português (Brasil) (`pt-BR`) | 1402/1694 | 83% |
+| Português (Portugal) (`pt-PT`) | 1402/1694 | 83% |
+| 简体中文 (`zh-CN`) | 1402/1694 | 83% |
+| 繁體中文 (`zh-TW`) | 1673/1694 | 99% |
+| Türkçe (`tr`) | 1694/1694 | 100% |
+| Shqip (`sq`) | 1402/1694 | 83% |
+| Tiếng Việt (`vi`) | 1402/1694 | 83% |
+| فارسی (`fa`) | 1688/1694 | 100% |
 
 <!-- i18n:end -->
 
