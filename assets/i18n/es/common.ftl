@@ -56,6 +56,7 @@ runtime-hours = { $hours } h { $minutes } min
 
 # navigation
 nav-history = Recientes
+nav-upcoming = Próximos lanzamientos
 nav-releases = Nuevos lanzamientos
 nav-home = Inicio
 nav-new = Selección editorial

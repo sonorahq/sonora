@@ -19,6 +19,7 @@ mod links;
 mod playback;
 mod recommend;
 mod stream;
+mod upcoming;
 mod wire;
 
 use std::sync::Arc;
@@ -28,7 +29,7 @@ use async_trait::async_trait;
 use music::features::{
     AiMarks, ArtistBios, Downloads, EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, Keeps,
     NewReleases, Pins, PlaylistArrival, PlaylistFolders, PlaylistOrder, PublicService, Qualities,
-    Radio, ServiceIds, ShelfPages, SongArrival,
+    Radio, ServiceIds, ShelfPages, SongArrival, UpcomingReleases,
 };
 use music::{
     Arrival, Catalog, Features, InputSource, MusicApi as _, MusicProvider, PromptSink,
@@ -144,6 +145,7 @@ fn session(client: AppleClient, profile: music::UserProfile) -> ProviderSession 
             .fact(ArtistBios)
             .with::<dyn Radio>(api.clone())
             .with::<dyn NewReleases>(api.clone())
+            .with::<dyn UpcomingReleases>(api.clone())
             .with::<dyn EditorsPicks>(api.clone())
             .with::<dyn ShelfPages>(api.clone())
             .with::<dyn Pins>(api.clone())

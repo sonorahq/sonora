@@ -56,6 +56,7 @@ mod sponsorblock;
 mod tags;
 mod tally;
 mod toast;
+mod upcoming;
 mod updates;
 mod usage;
 mod vault;
@@ -133,6 +134,7 @@ pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
 pub use tally::Tally;
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
+pub use upcoming::Upcoming;
 pub use updates::{
     Channel, Release, UpdateState, Updates, commit, start_staged, updates_itself, version,
 };
@@ -336,6 +338,8 @@ pub struct Sonora {
     pub radio_stations: Entity<RadioStations>,
     /// The new releases of the followed artists.
     pub releases: Entity<Releases>,
+    /// Upcoming releases the streaming service highlights before release.
+    pub upcoming: Entity<Upcoming>,
     /// The tracks the listener reposted to their followers.
     pub reposts: Entity<Reposts>,
     pub requirements: Entity<Requirements>,
@@ -451,6 +455,7 @@ pub fn init(
         )
     });
     let releases = cx.new(|cx| Releases::new(session.clone(), &library, io.clone(), cx));
+    let upcoming = cx.new(|cx| Upcoming::new(session.clone(), cx));
     let scan = cx.new(|cx| Scan::new(session.clone(), cx));
     let scrobbling = cx.new(|cx| {
         Scrobbling::new(
@@ -581,6 +586,7 @@ pub fn init(
         queue,
         radio_stations,
         releases,
+        upcoming,
         requirements,
         scan,
         scrobbling,

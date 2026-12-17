@@ -32,6 +32,7 @@ commands it sends to other devices and reads the queue Spotify reports.
 | Search | `GET /searchview/v3/search` · `entity_types=playlist` | Searches playlists. |
 | Metadata | `POST /extended-metadata/v0/extended-metadata` | Loads catalogue metadata, compact profiles, Home and Browse cards, release countdowns, and track audio file IDs for playback and downloads. |
 | Browse | `GET /browsita/v1/browse` | Supplies music categories and directory links for the flat Browse grid. |
+| Upcoming Releases | `POST /spotify.upcomingreleases.v1.UpcomingReleasesService/GetUpcomingReleasesPage` | Reads personalized album countdowns and the most pre-saved upcoming releases. |
 | Home | `GET /casita/v1/home/default` | Loads Home shelves and shortcuts. |
 | Lyrics | `GET /color-lyrics/v3/track/{id}` | Loads lyrics and timing. |
 | Profiles | `GET /user-profile-view/v3/profile/{user}` | Loads a profile, follower and following counts, and public playlists. |
