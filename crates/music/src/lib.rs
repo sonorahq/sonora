@@ -62,6 +62,7 @@ pub use smart::{
     RuleVocabulary, SmartPlaylist, SmartPlaylistUpdate, SmartRules, field_kind, parse_number,
 };
 pub use sound::audio::Meter;
+pub use sound::enhancer::SoundEnhancer;
 pub use sound::equalizer::{self, Equalizer};
 pub use sound::output::{self, Server as SoundServer, missing_bridge};
 pub use sound::spectrum::{Analyzer, Level, Listening, Spectrum, Watch};
@@ -646,6 +647,7 @@ pub struct PlaybackConfig {
     pub position_interval: Duration,
     pub gain: f32,
     pub equalizer: Equalizer,
+    pub enhancer: SoundEnhancer,
     /// Shared like `equalizer`: every output the engine opens reports its loudest sample here.
     pub meter: Meter,
     /// Shared like `equalizer`: every output the engine opens lets it hear the music ahead of the

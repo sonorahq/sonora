@@ -17,6 +17,7 @@ use ui::{ActiveTheme as _, Label, Text, tabular};
 
 use crate::screens::settings::SettingsView;
 use crate::shared::equalizer::sound_name;
+use crate::shared::format::percent;
 use crate::shared::marks::ProviderMark;
 
 /// How large a step's icon draws, and the chevron between two steps.
@@ -141,6 +142,14 @@ pub(in crate::screens::settings) fn preview(
             detail: None,
         });
     }
+    if let Some((from, to)) = path.as_ref().and_then(SignalPath::resampled) {
+        steps.push(Step {
+            icon: "icons/arrow-right-left.svg",
+            tint: None,
+            label: t!("settings-signal-resampled"),
+            detail: Some(t!("equalizer-status-rate", from = khz(from), to = khz(to))),
+        });
+    }
     if view.equalizer.read(cx).enabled() && !direct {
         steps.push(Step {
             icon: "icons/sliders-horizontal.svg",
@@ -149,12 +158,19 @@ pub(in crate::screens::settings) fn preview(
             detail: Some(sound_name(view.settings.read(cx))),
         });
     }
-    if let Some((from, to)) = path.as_ref().and_then(SignalPath::resampled) {
+    let enhancer = match &track {
+        Some(_) => path.as_ref().and_then(|path| path.enhancer),
+        None => {
+            let playback = view.playback.read(cx);
+            (!direct && playback.sound_enhancer()).then(|| playback.sound_enhancer_amount())
+        }
+    };
+    if let Some(amount) = enhancer {
         steps.push(Step {
-            icon: "icons/arrow-right-left.svg",
+            icon: "icons/audio-lines.svg",
             tint: None,
-            label: t!("settings-signal-resampled"),
-            detail: Some(t!("equalizer-status-rate", from = khz(from), to = khz(to))),
+            label: t!("settings-sound-enhancer"),
+            detail: Some(percent(f32::from(amount) / f32::from(u8::MAX))),
         });
     }
     let outputs = view.outputs.read(cx);

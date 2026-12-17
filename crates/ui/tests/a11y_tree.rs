@@ -690,6 +690,26 @@ async fn scrubber_names_itself_and_steps(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn scrubber_steps_between_visible_ticks(cx: &mut TestAppContext) {
+    let state = ScrubberState::new("amount");
+    let lines = open_probe(cx, move |window, cx| {
+        let element = Scrubber::new(&state, 0.62)
+            .ticks(5)
+            .name("Amount")
+            .on_move(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        let mut node = Node::new(Role::Slider);
+        element.write_a11y_info(&mut node);
+        assert_eq!(node.numeric_value(), Some(0.5));
+        assert_eq!(node.numeric_value_step(), Some(0.25));
+        snapshot("stepped-scrubber", &element)
+    });
+    let lines = rendered(&lines, "stepped-scrubber");
+    assert!(lines.iter().any(|line| line.contains("step=true")));
+}
+
+#[gpui::test]
 async fn range_scrubber_groups_its_handles(cx: &mut TestAppContext) {
     let state = RangeState::new("year");
     let lines = open_probe(cx, move |window, cx| {

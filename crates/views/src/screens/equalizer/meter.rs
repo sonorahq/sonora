@@ -68,6 +68,7 @@ enum Alter {
     Normalized,
     Resampled(u32, u32),
     Equalized,
+    Enhanced,
     Volume,
     Remixed(u16, u16),
     /// The bits Sonora carries, `None` for a track without a bit depth, and the device's.
@@ -245,6 +246,7 @@ impl Alter {
                 t!("equalizer-status-rate", from = khz(from), to = khz(to))
             }
             Self::Equalized => t!("equalizer-status-equalized"),
+            Self::Enhanced => t!("settings-sound-enhancer"),
             Self::Volume => t!("equalizer-status-volume"),
             Self::Remixed(from, to) => t!("equalizer-status-channels", from = from, to = to),
             Self::Requantized(Some(from), to) => t!("equalizer-status-bits", from = from, to = to),
@@ -261,6 +263,7 @@ impl From<Change> for Alter {
             Change::Normalised(_) => Self::Normalized,
             Change::Resampled { from, to } => Self::Resampled(from, to),
             Change::Equalized => Self::Equalized,
+            Change::Enhanced => Self::Enhanced,
             Change::Volume(_) => Self::Volume,
             Change::Remixed { from, to } => Self::Remixed(from, to),
             Change::Requantized { from, to } => Self::Requantized(from, to),

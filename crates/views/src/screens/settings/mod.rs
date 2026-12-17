@@ -150,6 +150,7 @@ enum Slot {
     Buffer,
     MatchRate,
     Equalizer,
+    SoundEnhancer,
     SpotifyConnect,
     SpotifyConnectName,
     SpotifyConnectCustom,
@@ -300,6 +301,7 @@ pub struct SettingsView {
     /// The column width, text size and rounding the cached heights were measured for.
     geometry: Option<(Pixels, Pixels, Pixels)>,
     opacity: ScrubberState,
+    enhancer: ScrubberState,
     sleep: ScrubberState,
     pending_sleep: Option<Option<Sleep>>,
     cache: ScrubberState,
@@ -548,6 +550,7 @@ impl SettingsView {
             layout_revision: 0,
             geometry: None,
             opacity: ScrubberState::new("opacity"),
+            enhancer: ScrubberState::new("sound-enhancer-amount"),
             sleep: ScrubberState::new("sleep"),
             pending_sleep: None,
             cache: ScrubberState::new("cache-size"),
@@ -1253,6 +1256,10 @@ impl SettingsView {
             ),
             Slot::Buffer => (t!("settings-buffer"), t!("settings-buffer-detail")),
             Slot::MatchRate => (t!("settings-match-rate"), t!("settings-match-rate-detail")),
+            Slot::SoundEnhancer => (
+                t!("settings-sound-enhancer"),
+                t!("settings-sound-enhancer-detail"),
+            ),
             Slot::Equalizer => (
                 t!("settings-equalizer"),
                 format!(
@@ -1450,6 +1457,7 @@ impl SettingsView {
             Slot::Widevine => self.widevine_row(cx),
             Slot::Soloist => self.soloist_row(cx),
             Slot::Equalizer => self.equalizer_row(cx),
+            Slot::SoundEnhancer => self.sound_enhancer_row(cx),
             Slot::LyricsSources => self.lyrics_sources_row(cx),
             Slot::LyricsPriority => self.lyrics_priority(cx),
             Slot::WordSyncedFirst => self.word_synced_first_row(cx),
