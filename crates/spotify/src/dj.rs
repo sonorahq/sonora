@@ -14,7 +14,12 @@ use music::{Track, TrackId};
 use spotifyapis::proto::connect_state::ContextTrack;
 use spotifyapis::proto::sequence_proxy::{Chain, ResolvedSequence};
 
-use crate::{auth::sign_in_error, collection, connect::sequence, session::Session};
+use crate::{
+    auth::sign_in_error,
+    collection,
+    connect::sequence,
+    session::{DjReport, DjSpeech, Session},
+};
 
 /// The id every account's DJ playlist has.
 pub(crate) const PLAYLIST: &str = "37i9dQZF1EYkqdzj48dyYq";
@@ -67,7 +72,7 @@ impl DjPage for More {
             .continue_sequence(session.device_id(), self.chain.clone(), 3)
             .await
             .map_err(sign_in_error)?;
-        hydrate(session, set, next, Some(self.pending.clone())).await
+        hydrate(session, set, next, Some(self.pending.clone()), true).await
     }
 }
 
@@ -85,8 +90,13 @@ impl Dj for Sections {
             )
             .await
             .map_err(sign_in_error)?;
-        let mut batch = hydrate(session, set, next, None).await?;
-        while !batch.tracks.iter().any(|song| song.playable) {
+        let mut batch = hydrate(session, set, next, None, true).await?;
+        let has_song = |tracks: &[Track]| {
+            tracks
+                .iter()
+                .any(|track| track.playable && track.id.as_ref().is_some_and(|id| !self.speaks(id)))
+        };
+        while !has_song(&batch.tracks) {
             let Some(page) = batch.next else { break };
             batch = page.load().await?;
         }
@@ -129,15 +139,17 @@ pub(crate) async fn tracks(session: &Session) -> Result<Vec<Track>> {
     let set = sequence::resolve(session, &format!("spotify:playlist:{PLAYLIST}"))
         .await
         .context("cannot resolve the Spotify DJ")?;
-    Ok(hydrate(session, set, None, None).await?.tracks)
+    Ok(hydrate(session, set, None, None, false).await?.tracks)
 }
 
-/// Associates each song with all speech since the previous song, even across batches.
+/// Associates each song with all speech since the previous song, even across batches. A set
+/// played back keeps its spoken links in `tracks` so they stay with the songs they came from.
 async fn hydrate(
     session: &Session,
     set: ResolvedSequence,
     next: Option<Chain>,
     pending: Option<Pending>,
+    with_speech: bool,
 ) -> Result<DjBatch> {
     let fresh = pending.is_none();
     let mut pending = pending.unwrap_or_default();
@@ -149,11 +161,35 @@ async fn hydrate(
             .metadata
             .get(INTRODUCES_SECTION)
             .is_some_and(|value| value == "true");
+        let jump = row
+            .metadata
+            .get("provider")
+            .is_some_and(|provider| provider == "narration/jump");
         let media = row.uid.as_ref().and_then(|uid| set.speech.get(uid));
         let part = match (uri.starts_with(TRACK_PREFIX), media) {
             (true, _) => Part::Song(uri),
+            _ if jump => Part::Silent,
             (false, Some(media)) if !uri.is_empty() => {
-                voiced.insert(uri.to_owned(), media.clone());
+                let decision_id = row
+                    .uid
+                    .as_ref()
+                    .and_then(|uid| set.decision_ids.get(uid))
+                    .cloned()
+                    .unwrap_or_default();
+                voiced.insert(
+                    uri.to_owned(),
+                    DjSpeech {
+                        media: media.clone(),
+                        report: DjReport {
+                            provider: row.metadata.get("provider").cloned().unwrap_or_default(),
+                            decision_id,
+                            sequence_provider_id: set
+                                .sequence_provider_id
+                                .clone()
+                                .unwrap_or_default(),
+                        },
+                    },
+                );
                 spoken.insert(uri, row);
                 Part::Speech(uri)
             }
@@ -189,7 +225,11 @@ async fn hydrate(
                     continue;
                 };
                 // an empty lead-in clears what an earlier set said before the same song
-                lead_ins.insert(id.to_owned(), std::mem::take(&mut said));
+                let lead_in = std::mem::take(&mut said);
+                if with_speech {
+                    tracks.extend(lead_in.iter().cloned());
+                }
+                lead_ins.insert(id.to_owned(), lead_in);
                 tracks.push(song.clone());
             }
             Part::Speech(id) => said.extend(spoken.get(id).map(|row| speech_track(id, row))),

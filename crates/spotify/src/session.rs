@@ -21,9 +21,24 @@ pub struct Session(Arc<Inner>);
 #[derive(Default)]
 struct DjSets {
     openers: HashSet<String>,
-    speech: HashMap<String, Bytes>,
+    speech: HashMap<String, DjSpeech>,
     /// The spoken links said before each song of every set loaded, by the song's id.
     lead_ins: HashMap<String, Vec<music::Track>>,
+}
+
+/// One of the DJ's spoken links: its audio and how Spotify reports it.
+#[derive(Clone)]
+pub(crate) struct DjSpeech {
+    pub(crate) media: Bytes,
+    pub(crate) report: DjReport,
+}
+
+/// The reporting fields Spotify expects on a stream event for a spoken link.
+#[derive(Clone, Default)]
+pub(crate) struct DjReport {
+    pub(crate) provider: String,
+    pub(crate) decision_id: String,
+    pub(crate) sequence_provider_id: String,
 }
 
 /// Account state, service discovery and the optional native audio connection.
@@ -105,7 +120,7 @@ impl Session {
         &self,
         fresh: bool,
         openers: HashSet<String>,
-        speech: HashMap<String, Bytes>,
+        speech: HashMap<String, DjSpeech>,
         lead_ins: HashMap<String, Vec<music::Track>>,
     ) {
         let mut sets = self.dj();
@@ -129,7 +144,12 @@ impl Session {
 
     /// The media id of the DJ's spoken link `id`, or `None` for any other track.
     pub(super) fn dj_speech(&self, id: &str) -> Option<Bytes> {
-        self.dj().speech.get(id).cloned()
+        self.dj().speech.get(id).map(|speech| speech.media.clone())
+    }
+
+    /// How Spotify reports the stream of the DJ's spoken link `id`.
+    pub(super) fn dj_report(&self, id: &str) -> Option<DjReport> {
+        self.dj().speech.get(id).map(|speech| speech.report.clone())
     }
 
     fn dj(&self) -> std::sync::MutexGuard<'_, DjSets> {

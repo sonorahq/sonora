@@ -87,8 +87,8 @@ struct Context {
     // pub attributes: Option<Vec<u8>>,
     #[prost(message, optional, tag = "2")]
     pub metadata: Option<Metadata>,
-    // #[prost(bytes, optional, tag = "3")]
-    // pub provenance: Option<Vec<u8>>,
+    #[prost(message, optional, tag = "3")]
+    pub timeline_behavior: Option<TimelineBehavior>,
     #[prost(message, optional, tag = "7")]
     pub sequence: Option<Sequence>,
     #[prost(message, optional, tag = "8")]
@@ -127,6 +127,22 @@ struct Sequence {
     pub children: Vec<Child>,
 }
 
+/// How Spotify reports the timeline a context or child came from.
+#[derive(Clone, PartialEq, prost::Message)]
+struct TimelineBehavior {
+    #[prost(message, optional, tag = "2")]
+    pub reporting: Option<Reporting>,
+}
+
+/// The reporting identity Spotify expects on stream events for a played item.
+#[derive(Clone, PartialEq, prost::Message)]
+struct Reporting {
+    #[prost(string, tag = "2")]
+    pub decision_id: String,
+    #[prost(string, tag = "4")]
+    pub sequence_provider_id: String,
+}
+
 /// A child context and the occurrence ID Spotify assigns it in this sequence.
 #[derive(PartialEq, prost::Message)]
 struct Child {
@@ -134,6 +150,8 @@ struct Child {
     pub context_id: String,
     #[prost(string, tag = "2")]
     pub uid: String,
+    #[prost(message, optional, tag = "8")]
+    pub timeline_behavior: Option<TimelineBehavior>,
     #[prost(message, optional, tag = "9")]
     pub metadata: Option<Metadata>,
 }
@@ -216,6 +234,7 @@ pub struct Chain {
     next: Bytes,
     seen: HashSet<Bytes>,
     pages: usize,
+    reporting: Reporting,
 }
 
 /// Ordered context rows and whether Spotify reached the end of the sequence.
@@ -225,6 +244,10 @@ pub struct ResolvedSequence {
     /// The media ids of the spoken links among `tracks`, keyed by their occurrence id, which
     /// [`Session::speech_url`] turns into audio.
     pub speech: HashMap<String, Bytes>,
+    /// Spotify's reporting decision id for each occurrence, when it gave one.
+    pub decision_ids: HashMap<String, String>,
+    /// The sequence provider Spotify named for this context.
+    pub sequence_provider_id: Option<String>,
     known_prefix: usize,
 }
 
@@ -260,6 +283,8 @@ impl ResolvedSequence {
             tracks: pages.into_iter().flat_map(|page| page.tracks).collect(),
             known_prefix,
             speech: HashMap::new(),
+            decision_ids: HashMap::new(),
+            sequence_provider_id: None,
         }
     }
 
@@ -293,6 +318,10 @@ impl Session {
             .context("missing Spotify context result")?;
         anyhow::ensure!(result.error.is_none(), "Spotify could not resolve context");
         let context = result.context.context("missing Spotify context")?;
+        let reporting = context
+            .timeline_behavior
+            .and_then(|behavior| behavior.reporting)
+            .unwrap_or_default();
         let query = query(uri, result.state);
         let mut speech: HashMap<_, _> = spoken(result.preloaded).collect();
 
@@ -320,7 +349,7 @@ impl Session {
             }
             (children, complete)
         } else if let Some(sequence) = context.chain_sequence {
-            return read_chain(query, sequence, speech, limit, |context, id| {
+            return read_chain(query, sequence, speech, reporting, limit, |context, id| {
                 resolve_page(self, context, device_id, id)
             })
             .await;
@@ -328,7 +357,7 @@ impl Session {
             anyhow::bail!("Spotify context has no sequence");
         };
 
-        Ok((resolved(children, complete, speech), None))
+        Ok((resolved(children, complete, speech, reporting), None))
     }
 
     /// Reads another batch without starting a new listening session.
@@ -350,12 +379,37 @@ fn resolved(
     children: Vec<Child>,
     complete: bool,
     speech: HashMap<String, Bytes>,
+    reporting: Reporting,
 ) -> ResolvedSequence {
     let known_prefix = children.len();
-    ResolvedSequence {
-        tracks: children
-            .into_iter()
-            .map(|child| ContextTrack {
+    let sequence_provider_id = match reporting.sequence_provider_id.is_empty() {
+        false => Some(reporting.sequence_provider_id.clone()),
+        true => children.iter().find_map(|child| {
+            child
+                .timeline_behavior
+                .as_ref()
+                .and_then(|behavior| behavior.reporting.as_ref())
+                .map(|reporting| reporting.sequence_provider_id.as_str())
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        }),
+    };
+    let mut decision_ids = HashMap::new();
+    let tracks = children
+        .into_iter()
+        .map(|child| {
+            let child_reporting = child
+                .timeline_behavior
+                .and_then(|behavior| behavior.reporting)
+                .unwrap_or_default();
+            let decision = match child_reporting.decision_id.is_empty() {
+                true => reporting.decision_id.clone(),
+                false => child_reporting.decision_id,
+            };
+            if !decision.is_empty() && !child.uid.is_empty() {
+                decision_ids.insert(child.uid.clone(), decision);
+            }
+            ContextTrack {
                 uri: Some(child.context_id).filter(|uri| !uri.is_empty()),
                 uid: Some(child.uid).filter(|uid| !uid.is_empty()),
                 gid: None,
@@ -363,11 +417,16 @@ fn resolved(
                     .metadata
                     .map(|metadata| metadata.values)
                     .unwrap_or_default(),
-            })
-            .collect(),
+            }
+        })
+        .collect();
+    ResolvedSequence {
+        tracks,
         complete,
         known_prefix,
         speech,
+        decision_ids,
+        sequence_provider_id,
     }
 }
 
@@ -376,6 +435,7 @@ async fn read_chain<F: Future<Output = Result<PageResult>>>(
     query: Query,
     sequence: ChainSequence,
     mut speech: HashMap<String, Bytes>,
+    reporting: Reporting,
     limit: usize,
     fetch: impl Fn(Query, Bytes) -> F,
 ) -> Result<(ResolvedSequence, Option<Chain>)> {
@@ -404,6 +464,7 @@ async fn read_chain<F: Future<Output = Result<PageResult>>>(
         next,
         seen,
         pages,
+        reporting,
     }
     .read(limit.saturating_sub(pages), children, speech, fetch)
     .await
@@ -442,8 +503,10 @@ impl Chain {
             children.extend(page.children);
             self.next = page.next_page_id;
         }
+        let complete = self.next.is_empty();
+        let reporting = self.reporting.clone();
         Ok((
-            resolved(children, self.next.is_empty(), speech),
+            resolved(children, complete, speech, reporting),
             self.has_more().then_some(self),
         ))
     }
@@ -559,6 +622,7 @@ mod tests {
             query("dj", Some(state.clone())),
             start,
             HashMap::new(),
+            Reporting::default(),
             2,
             fetch,
         )
