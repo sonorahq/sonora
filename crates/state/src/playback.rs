@@ -1559,19 +1559,16 @@ impl Playback {
         origin: Option<Origin>,
         cx: &mut Context<Self>,
     ) {
-        self.queue
-            .update(cx, |queue, cx| queue.set_shuffle(true, cx));
+        if self.opener(&tracks, cx).is_some() {
+            self.queue
+                .update(cx, |queue, cx| queue.set_shuffle(true, cx));
+        }
         self.start_any(tracks, origin, cx);
     }
 
     /// Which of `tracks` a collection opens with.
     fn opener(&self, tracks: &[Track], cx: &Context<Self>) -> Option<usize> {
-        let playable = tracks
-            .iter()
-            .enumerate()
-            .filter(|(_, track)| track.playable && self.unreachable_reason(track, cx).is_none())
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
+        let playable = startable(tracks, |track| self.unreachable_reason(track, cx).is_none());
         match self.queue.read(cx).shuffle() {
             true => fastrand::choice(&playable).copied(),
             false => playable.first().copied(),
@@ -2296,7 +2293,7 @@ impl Playback {
         // The DJ opens with its first song whatever shuffle says. `begin` turns shuffle off only
         // once the set plays here, so a start on another device leaves this queue alone.
         let dj = self.dj_of(&origin, cx).is_some();
-        if shuffled && !dj && !tracks.is_empty() {
+        if shuffled && !dj && self.opener(&tracks, cx).is_some() {
             self.queue
                 .update(cx, |queue, cx| queue.set_shuffle(true, cx));
         }
@@ -5190,6 +5187,18 @@ fn seek_target(at: Duration, total: Duration, forward: bool) -> Duration {
     }
 }
 
+/// The positions in `tracks` that can start playback here: playable and not turned down from
+/// this machine. Shuffling a replacement turns shuffle on only when one exists, so a folder that
+/// cannot start leaves the queue already playing in its own order.
+fn startable(tracks: &[Track], reachable: impl Fn(&Track) -> bool) -> Vec<usize> {
+    tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| track.playable && reachable(track))
+        .map(|(index, _)| index)
+        .collect()
+}
+
 /// Puts the spoken links `lead_in` names in front of each song of `tracks`, moving `index` to
 /// the first link of the song it names. A set batch keeps its own speech, even when it has none,
 /// and a list that already holds speech passes as it is so it is not voiced twice.
@@ -5250,7 +5259,7 @@ mod tests {
 
     use super::{
         DEFAULT_UNMUTE_VOLUME, LeadIns, LiveClock, MuteMemory, VOLUME_STEP, gain, seek_target,
-        voiced_tracks, volume_after,
+        startable, voiced_tracks, volume_after,
     };
 
     #[test]
@@ -5425,5 +5434,16 @@ mod tests {
         );
         assert_eq!(filled, vec![later, song]);
         assert_eq!(index, 1);
+    }
+
+    #[test]
+    fn only_playable_reachable_tracks_can_start_shuffled() {
+        let track = |playable| Track {
+            playable,
+            ..Track::default()
+        };
+        assert!(startable(&[track(false)], |_| true).is_empty());
+        assert!(startable(&[track(true)], |_| false).is_empty());
+        assert_eq!(startable(&[track(false), track(true)], |_| true), vec![1]);
     }
 }
