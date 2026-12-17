@@ -81,18 +81,24 @@ pub struct RawCoreStream {
     pub play_context: String,
     #[prost(string, tag = "24")]
     pub content_uri: String,
+    #[prost(string, tag = "28")]
+    pub provider: String,
     /// The build of the player core. The sender ignores a stream without a plausible one.
     #[prost(int64, tag = "37")]
     pub core_version: i64,
     /// The sender ignores a stream from a player stack it does not know.
     #[prost(string, tag = "45")]
     pub playback_stack: String,
+    #[prost(string, tag = "48")]
+    pub decision_id: String,
     /// 16 random bytes, new for every stream. The sender ignores a stream without them.
     #[prost(bytes = "vec", tag = "53")]
     pub stream_id: Vec<u8>,
     /// Milliseconds since the epoch.
     #[prost(int64, tag = "56")]
     pub end_timestamp: i64,
+    #[prost(string, repeated, tag = "58")]
+    pub sequence_provider_ids: Vec<String>,
 }
 
 /// Sends one event, gzipped as Spotify's players send it. The sender answers every event it can

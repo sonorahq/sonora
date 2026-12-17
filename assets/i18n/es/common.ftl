@@ -210,6 +210,7 @@ kind-song = Canción
 kind-artist = Artista
 kind-album = Álbum
 kind-playlist = Lista de reproducción
+card-start-listening = Haz clic para empezar a escuchar
 kind-folder = Carpeta
 kind-station = Estación de radio
 

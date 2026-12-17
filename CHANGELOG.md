@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Play Spotify's DJ from Home, Made For You or your pins, with its voice between songs, and press the sparkles button in the player bar to hear something else from your DJ.
+
 ### Changed
 
 - Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.

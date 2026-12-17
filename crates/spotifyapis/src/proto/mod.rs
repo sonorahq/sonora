@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer};
 pub(super) mod access_point;
 pub mod browsita;
 pub mod casita;
+pub mod client_tts;
 pub mod collection;
 pub mod color_lyrics;
 pub mod connect_state;

@@ -113,17 +113,26 @@ impl RenderOnce for Transport {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let (playback, big) = (&self.playback, self.big);
         let frosted = big && ambient::shown(cx);
+        // While the DJ talks the listener can only skip ahead or ask it for something else
+        let (speaking, plays_dj) = (
+            playback.read(cx).dj_speaking(cx),
+            playback.read(cx).plays_dj(cx),
+        );
+        // and the DJ plays its set in its own order, never shuffled or repeated
+        let ordered = |button: Button| button.when(plays_dj, |button| button.disabled(true));
+        let held = |button: Button| button.when(speaking, |button| button.disabled(true));
         let waiting = waiting(cx);
 
         div()
             .flex()
             .items_center()
             .gap_2()
-            .child(shuffle(playback, frosted, cx))
-            .child(previous(playback, frosted, waiting.as_ref(), cx))
+            .child(ordered(shuffle(playback, frosted, cx)))
+            .child(held(previous(playback, frosted, waiting.as_ref(), cx)))
             .child(toggle(playback, big, frosted, waiting.as_ref(), cx))
             .child(next(playback, frosted, waiting.as_ref(), cx))
-            .child(repeat(playback, frosted, cx))
+            .child(ordered(repeat(playback, frosted, cx)))
+            .when(plays_dj, |row| row.child(dj_section(playback, frosted)))
     }
 }
 
@@ -181,7 +190,7 @@ fn toggle(
         .when(!big, Button::small)
         .icon(icon)
         .tooltip_above(tooltip)
-        .disabled(idle)
+        .disabled(idle || held.dj_speaking(cx))
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.toggle_play(cx));
         });
@@ -298,4 +307,19 @@ fn next(playback: &Entity<Playback>, frosted: bool, waiting: Option<&Waiting>, c
             playback.update(cx, |playback, cx| playback.next(cx));
         });
     waited(button, waiting, waiting.is_some_and(|held| held.moving_on))
+}
+
+/// Asks the DJ for something else, which moves on to its next section.
+fn dj_section(playback: &Entity<Playback>, frosted: bool) -> Button {
+    let playback = playback.clone();
+
+    Button::new("dj-section")
+        .ghost()
+        .when(frosted, Button::frosted)
+        .small()
+        .icon("icons/sparkles.svg")
+        .tooltip_above("player-dj-section")
+        .on_click(move |_, _, cx| {
+            playback.update(cx, |playback, cx| playback.next_dj_section(cx));
+        })
 }

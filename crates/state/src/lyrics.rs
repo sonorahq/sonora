@@ -316,6 +316,9 @@ impl Lyrics {
         let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) else {
             return self.forget(cx);
         };
+        if self.playback.read(cx).speaks(id, cx) {
+            return self.forget(cx);
+        }
         let query = self.query(track, id, cx);
         if self.following.as_ref() == Some(id) {
             if self
@@ -733,6 +736,9 @@ impl Lyrics {
         let Some(id) = track.id.clone().filter(|id| !id.is_station()) else {
             return;
         };
+        if self.playback.read(cx).speaks(&id, cx) {
+            return;
+        }
         if self.ahead_of.as_ref() == Some(&id) {
             return;
         }
@@ -761,6 +767,9 @@ impl Lyrics {
         let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) else {
             return true;
         };
+        if self.playback.read(cx).speaks(id, cx) {
+            return true;
+        }
         self.ahead_of.as_ref().is_some_and(|ahead| id == ahead)
             || self.recent.iter().any(|(held, found)| {
                 id == held

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use music::features::{CollectionRadio, Radio};
+use music::features::{CollectionRadio, DjBatch, DjPage, Radio};
 use music::{MusicApi, RadioSeed, Track, TrackId};
 
 /// How few tracks may be left to play before the next stretch of radio is asked for. Asking this
@@ -22,22 +22,52 @@ const BLEND_WIDTH: usize = 3;
 /// How many of a collection's songs a blended radio is seeded from before it ends.
 const BLEND_SEEDS: usize = 24;
 
+/// Only copies of the same pending DJ page can accept its result.
+#[derive(Clone)]
+pub struct DjCursor(pub Arc<dyn DjPage>);
+
+impl PartialEq for DjCursor {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for DjCursor {}
+
+impl std::fmt::Debug for DjCursor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DjCursor")
+    }
+}
+
 /// Where a station goes on from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
     /// The continuation the provider handed out with the last stretch.
     Provider(String),
+    Dj(DjCursor),
     /// A radio Sonora blends from a collection: every seed song, none of which is ever played as
     /// part of it, and the one the next stretch starts at.
-    Blend { seeds: Arc<[String]>, at: usize },
+    Blend {
+        seeds: Arc<[String]>,
+        at: usize,
+    },
 }
 
 impl Next {
-    /// The provider's continuation, or `None` for a blended radio, which no provider continues.
+    /// Keeps the provider's page with the queue that started this DJ set.
+    pub fn dj(batch: DjBatch) -> (Vec<Track>, Option<Self>) {
+        (
+            batch.tracks,
+            batch.next.map(|page| Self::Dj(DjCursor(page))),
+        )
+    }
+
+    /// The provider's radio token, when the station uses one.
     pub fn provider(&self) -> Option<&str> {
         match self {
             Self::Provider(token) => Some(token),
-            Self::Blend { .. } => None,
+            Self::Blend { .. } | Self::Dj(_) => None,
         }
     }
 }
@@ -84,6 +114,7 @@ pub async fn collection_radio(
     from: Option<&Next>,
 ) -> Result<(Vec<Track>, Option<Next>)> {
     match from {
+        Some(Next::Dj(_)) => anyhow::bail!("cannot continue a DJ set as collection radio"),
         Some(Next::Blend { seeds, at }) => return blend(radio, seeds.clone(), *at).await,
         Some(Next::Provider(token)) => {
             let (tracks, next) = native

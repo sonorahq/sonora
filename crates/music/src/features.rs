@@ -320,6 +320,43 @@ pub trait AiMarks: Send + Sync {
     async fn made_by_ai(&self, tracks: &[Track]) -> Result<Vec<TrackId>>;
 }
 
+/// The service has a DJ: a personal playlist that plays in sections the service picks, and
+/// that can move on to another section when the listener asks for something else.
+#[async_trait]
+pub trait Dj: Send + Sync {
+    /// Starts a fresh set, returning the first songs and where to resume it.
+    async fn start(&self) -> Result<DjBatch>;
+
+    /// The DJ's name as the service shows it, for a start that names no playlist.
+    fn name(&self) -> String;
+
+    /// Whether the playlist `id` is the DJ.
+    fn is_dj(&self, id: &str) -> bool;
+
+    /// Whether `track` opens one of the sections of the DJ set loaded last.
+    fn opens_section(&self, track: &TrackId) -> bool;
+
+    /// Whether `track` is one of the DJ's spoken links rather than a song.
+    fn speaks(&self, track: &TrackId) -> bool;
+
+    /// The spoken links the DJ says before `song`, in order, in any set loaded. A set
+    /// played back carries its links already; a list of songs alone, such as the playlist page,
+    /// gets these put back in front of them.
+    fn lead_in(&self, song: &TrackId) -> Vec<Track>;
+}
+
+/// Songs from one stretch of the set, with the next stretch owned by this session.
+pub struct DjBatch {
+    pub tracks: Vec<Track>,
+    pub next: Option<Arc<dyn DjPage>>,
+}
+
+/// A provider-held position in a DJ set. Each fetch gives the next position its own identity.
+#[async_trait]
+pub trait DjPage: Send + Sync {
+    async fn load(&self) -> Result<DjBatch>;
+}
+
 /// The provider finds its songs by ISRC, which matches a song shared from another service
 /// more surely than a search by its name.
 #[async_trait]
@@ -517,6 +554,7 @@ impl Feature for dyn FileDeletion {}
 impl Feature for dyn PlaylistFiles {}
 impl Feature for dyn SkipSegments {}
 impl Feature for dyn AiMarks {}
+impl Feature for dyn Dj {}
 impl Feature for dyn IsrcLookup {}
 impl Feature for dyn Comments {}
 impl Feature for dyn CommentLikes {}

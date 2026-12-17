@@ -545,7 +545,14 @@ impl Scrobbling {
                 row.sent = false;
             }
         }
-        self.play = played(&track, self.started, source(&track, self.session.read(cx)));
+        let spoken = track
+            .id
+            .as_ref()
+            .is_some_and(|id| self.playback.read(cx).speaks(id, cx));
+        self.play = match spoken {
+            true => None,
+            false => played(&track, self.started, source(&track, self.session.read(cx))),
+        };
         self.position = self.playback.read(cx).position();
         self.listening(true);
         self.report(Report::Playing, cx);

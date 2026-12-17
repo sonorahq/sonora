@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex as SyncMutex, RwLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex as SyncMutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -16,6 +17,30 @@ const HEAD_PAUSE: Duration = Duration::from_secs(60);
 #[derive(Clone)]
 pub struct Session(Arc<Inner>);
 
+/// What the DJ sets loaded so far say about their tracks.
+#[derive(Default)]
+struct DjSets {
+    openers: HashSet<String>,
+    speech: HashMap<String, DjSpeech>,
+    /// The spoken links said before each song of every set loaded, by the song's id.
+    lead_ins: HashMap<String, Vec<music::Track>>,
+}
+
+/// One of the DJ's spoken links: its audio and how Spotify reports it.
+#[derive(Clone)]
+pub(crate) struct DjSpeech {
+    pub(crate) media: Bytes,
+    pub(crate) report: DjReport,
+}
+
+/// The reporting fields Spotify expects on a stream event for a spoken link.
+#[derive(Clone, Default)]
+pub(crate) struct DjReport {
+    pub(crate) provider: String,
+    pub(crate) decision_id: String,
+    pub(crate) sequence_provider_id: String,
+}
+
 /// Account state, service discovery and the optional native audio connection.
 struct Inner {
     api: Arc<spotifyapis::Session>,
@@ -27,6 +52,9 @@ struct Inner {
     rootlist_revision: SyncMutex<Option<Bytes>>,
     /// When Spotify last refused a key asked for behind a head file.
     heads_refused: SyncMutex<Option<Instant>>,
+    /// What the DJ sets loaded so far say about their tracks. A queue can still hold an older
+    /// set, so a new one adds to it.
+    dj: SyncMutex<DjSets>,
 }
 
 impl Session {
@@ -41,6 +69,7 @@ impl Session {
             display_name: OnceCell::new(),
             rootlist_revision: SyncMutex::default(),
             heads_refused: SyncMutex::default(),
+            dj: SyncMutex::default(),
         }))
     }
 
@@ -83,6 +112,48 @@ impl Session {
             .expect("Spotify root-list lock poisoned")
             .as_deref()
             == Some(revision)
+    }
+
+    /// Keeps what a DJ set just loaded says: the tracks that open its sections, the media id of
+    /// each spoken link by the id it plays under, and the links said before each of its songs.
+    pub(super) fn remember_dj(
+        &self,
+        fresh: bool,
+        openers: HashSet<String>,
+        speech: HashMap<String, DjSpeech>,
+        lead_ins: HashMap<String, Vec<music::Track>>,
+    ) {
+        let mut sets = self.dj();
+        if fresh {
+            sets.openers.clear();
+        }
+        sets.openers.extend(openers);
+        sets.speech.extend(speech);
+        sets.lead_ins.extend(lead_ins);
+    }
+
+    /// The spoken links a DJ set loaded says before the song `id`.
+    pub(super) fn dj_lead_in(&self, id: &str) -> Vec<music::Track> {
+        self.dj().lead_ins.get(id).cloned().unwrap_or_default()
+    }
+
+    /// Whether the track `id` opens a section of a DJ set.
+    pub(super) fn opens_dj_section(&self, id: &str) -> bool {
+        self.dj().openers.contains(id)
+    }
+
+    /// The media id of the DJ's spoken link `id`, or `None` for any other track.
+    pub(super) fn dj_speech(&self, id: &str) -> Option<Bytes> {
+        self.dj().speech.get(id).map(|speech| speech.media.clone())
+    }
+
+    /// How Spotify reports the stream of the DJ's spoken link `id`.
+    pub(super) fn dj_report(&self, id: &str) -> Option<DjReport> {
+        self.dj().speech.get(id).map(|speech| speech.report.clone())
+    }
+
+    fn dj(&self) -> std::sync::MutexGuard<'_, DjSets> {
+        self.0.dj.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The canonical username returned by Spotify Accounts at sign-in.

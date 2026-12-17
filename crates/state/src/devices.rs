@@ -657,7 +657,7 @@ impl Devices {
                         preserve_queue: true,
                         restart: true,
                     };
-                    self.here(cx, |playback, cx| playback.pause(cx));
+                    self.here(cx, |playback, cx| playback.halt(cx));
                     link.send(Request::Control(device.to_owned(), Command::Start(start)));
                 }
             }
@@ -1313,7 +1313,7 @@ impl Devices {
             && (self.mode == Mode::Observe || self.playback.read(cx).local_active())
         {
             self.claimed = false;
-            self.here(cx, |playback, cx| playback.pause(cx));
+            self.here(cx, |playback, cx| playback.halt(cx));
         }
         // what failed to read is asked for again once the other device plays something else
         if moved {
@@ -1492,7 +1492,7 @@ impl Devices {
             }
             Command::Seek(at) => self.seek(at, cx),
             Command::Volume(level) => self.here(cx, |playback, cx| playback.set_volume(level, cx)),
-            Command::Shuffle(on) => self.queue.update(cx, |queue, cx| queue.set_shuffle(on, cx)),
+            Command::Shuffle(on) => self.here(cx, |playback, cx| playback.set_shuffle(on, cx)),
             Command::Repeat(mode) => self.here(cx, |playback, cx| playback.set_repeat(mode, cx)),
             Command::Enqueue { id, added_by } => self.enqueue(id, added_by, cx),
             Command::Start(start) => self.start(start, cx),
@@ -1502,7 +1502,7 @@ impl Devices {
                 self.changing = None;
                 self.filling = None;
                 self.claimed = false;
-                self.here(cx, |playback, cx| playback.pause(cx));
+                self.here(cx, |playback, cx| playback.halt(cx));
                 self.publish(cx);
             }
         }
@@ -1677,12 +1677,14 @@ impl Devices {
                                 if let Some(shuffle) = state.shuffle {
                                     queue.update(cx, |queue, cx| queue.set_shuffle(shuffle, cx));
                                 }
+                                playback.start_at(tracks, index, origin, state.live_position(), cx);
+                                // repeat follows the start, so it is weighed against what now
+                                // plays rather than what played before
                                 if let Some(repeat) = state.repeat {
                                     playback.set_repeat(repeat, cx);
                                 }
-                                playback.start_at(tracks, index, origin, state.live_position(), cx);
                                 if !state.playing {
-                                    playback.pause(cx);
+                                    playback.halt(cx);
                                 }
                             });
                         }

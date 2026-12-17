@@ -12,7 +12,7 @@ use spotifyapis::proto::list_read_service::{
 use spotifyapis::proto::playlist_v2::{self, ListChanges, Op, RegisterPlaylistImageRequest};
 use tokio::sync::mpsc;
 
-use crate::{auth::sign_in_error, collection, profiles, wire};
+use crate::{auth::sign_in_error, collection, dj, profiles, wire};
 use music::cover::{self, CoverLimits};
 use music::order;
 use music::{Contributor, ItemId, Playlist, PlaylistDetail, PlaylistPreview, Track, TrackId};
@@ -192,7 +192,14 @@ pub(super) async fn playlist(
         .take()
         .context("Spotify omitted the playlist summary")?;
     let mut playlist = summary(session, playlist_id, attrs, revision);
-    let tracks = hydrate_tracks(session, &content, Some(&mut playlist), preview).await?;
+    let tracks = match playlist_id == dj::PLAYLIST {
+        true => {
+            let tracks = dj::tracks(session).await?;
+            playlist.track_count = tracks.len() as u32;
+            tracks
+        }
+        false => hydrate_tracks(session, &content, Some(&mut playlist), preview).await?,
+    };
 
     Ok(PlaylistDetail {
         playlist,
@@ -457,6 +464,9 @@ async fn hydrate_tracks(
 }
 
 pub async fn playlist_tracks(session: &Session, playlist_id: &str) -> Result<Vec<Track>> {
+    if playlist_id == dj::PLAYLIST {
+        return dj::tracks(session).await;
+    }
     let (content, _) = snapshot(session, playlist_id, &[]).await?;
     hydrate_tracks(session, &content, None, None)
         .await

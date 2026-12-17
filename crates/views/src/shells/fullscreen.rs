@@ -1120,7 +1120,8 @@ impl FullscreenView {
         let streaming = playback.shown_listen_mode(cx).live();
         // a Session holding playback for a song this service lacks seeks nowhere either
         let held = Sonora::global(cx).listening.read(cx).held().is_some();
-        let seekable = playback.has_shown_track(cx) && !streaming && !held;
+        let seekable =
+            playback.has_shown_track(cx) && !streaming && !held && !playback.dj_speaking(cx);
         let (elapsed, total) = playback.shown_time(cx);
         let time_left = self.settings.read(cx).player_bar_time_left();
         let time = SeekTime::of(elapsed, total, self.pending, streaming, time_left);

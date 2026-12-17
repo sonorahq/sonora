@@ -7,6 +7,7 @@ mod client;
 mod collection;
 mod connect;
 mod credits;
+mod dj;
 mod feeds;
 mod folders;
 mod links;
@@ -26,7 +27,7 @@ use async_trait::async_trait;
 
 use crate::playback::Factory;
 use music::features::{
-    AccountPages, AiMarks, ArtistBios, CollectionRadio, DownloadGap, Downloads, EditorsPicks,
+    AccountPages, AiMarks, ArtistBios, CollectionRadio, Dj, DownloadGap, Downloads, EditorsPicks,
     FolderEdits, IsrcLookup, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers, PlaylistFolders,
     PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
 };
@@ -75,6 +76,7 @@ impl SpotifyProvider {
         let client = Arc::new(SpotifyClient::new(session.clone()));
         let profile = client.profile().await?;
         let marks = Arc::new(ai::Marks::new(session.clone()));
+        let sections = Arc::new(dj::Sections::new(session.clone()));
         let playback = Arc::new(Factory::new(session));
         let features = Features::default()
             .fact(ArtistBios)
@@ -90,6 +92,7 @@ impl SpotifyProvider {
             .with::<dyn FolderEdits>(client.clone())
             .with::<dyn IsrcLookup>(client.clone())
             .with::<dyn AiMarks>(marks)
+            .with::<dyn Dj>(sections)
             .fact(AccountPages::Profiles)
             .fact(Playcounts)
             .fact(Keeps)
