@@ -234,7 +234,7 @@ impl Lyrics {
         let priority = settings.lyrics_provider_priority();
         let worded_first = settings.lyrics_word_synced_first();
         let scripts = scripts_of(settings);
-        let (enabled, asked) = self.sources(id, cx);
+        let (enabled, asked) = self.sources(id, track.is_episode(), cx);
         let cached = match self.recent.iter().find(|(held, _)| held == id) {
             Some((_, found)) => Task::ready(Some(found.clone())),
             None => self.stored(id, track, cx),
@@ -643,17 +643,27 @@ impl Lyrics {
     }
 
     /// Sources whose cached sheets may be shown and sources this lookup may contact.
-    fn sources(&self, id: &TrackId, cx: &App) -> (Vec<&'static str>, Vec<Arc<dyn LyricsProvider>>) {
+    fn sources(
+        &self,
+        id: &TrackId,
+        episode: bool,
+        cx: &App,
+    ) -> (Vec<&'static str>, Vec<Arc<dyn LyricsProvider>>) {
         let settings = self.settings.read(cx);
+        // a sheet a song-only source kept before the track showed as an episode is no transcript
         let enabled = self
             .providers
             .iter()
+            .filter(|provider| !episode || provider.reads_episodes())
             .map(|provider| provider.name())
             .filter(|name| settings.lyrics_provider_enabled(name))
             .collect();
         let mut asked = self.asked(id, cx);
         if crate::Network::offline(cx) {
             asked.retain(|provider| provider.name() == LOCAL);
+        }
+        if episode {
+            asked.retain(|provider| provider.reads_episodes());
         }
         (enabled, asked)
     }
@@ -779,7 +789,7 @@ impl Lyrics {
     /// Looks in memory and on disk before asking providers for missing answers or fresh file
     /// tags. Ranks cached and incoming sheets together in the background as replies arrive.
     fn fetch(&mut self, id: TrackId, track: Track, cx: &mut Context<Self>) -> Task<()> {
-        let (enabled, asked) = self.sources(&id, cx);
+        let (enabled, asked) = self.sources(&id, track.is_episode(), cx);
         let key = self.key(&id, &track, cx);
         let remembered = self.recall(&id);
         let stored = remembered.is_none().then(|| self.stored(&id, &track, cx));
@@ -1279,6 +1289,7 @@ fn query_for(track: &Track, key: Option<TrackKey>) -> LyricsQuery {
         album: (!track.album.is_empty()).then(|| track.album.to_string()),
         duration: track.duration,
         track: key,
+        episode: track.is_episode(),
     }
 }
 

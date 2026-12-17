@@ -51,6 +51,7 @@ async fn main() -> Result<()> {
             kind: provider,
             id: id.to_owned(),
         }),
+        episode: track.is_episode(),
     };
 
     println!(

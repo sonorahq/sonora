@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Search, follow and play Spotify podcasts from their own library page.
+- Jump between podcast chapters and skip 15 seconds back or forward.
+- Discover top and trending podcasts and read show and episode descriptions.
+- Read along with podcast episodes through their word-synced transcripts.
+- Pick up podcast episodes where you left off, with the time left shown.
+- Search, save and play YouTube Music podcasts, with chapters for any video.
+- Search, follow and play Apple Podcasts shows, and see their top charts.
+
 ### Changed
 
 - Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.

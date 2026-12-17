@@ -2,7 +2,7 @@ use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, SharedString, Window, div};
 use i18n::t;
-use state::{Held, ListenMode, Playback, Repeat, Sonora};
+use state::{EPISODE_JUMP, Held, ListenMode, Playback, Repeat, Sonora};
 use ui::{ActiveTheme as _, Button, Side};
 
 use crate::shared::ambient;
@@ -36,7 +36,8 @@ impl LikeButton {
         Self {
             known: id.is_some(),
             saved: id.is_some_and(|id| library.saved(id)),
-            station: ListenMode::of(track).live(),
+            // an episode is not kept among the liked songs
+            station: ListenMode::of(track).live() || track.is_some_and(music::Track::is_episode),
             playback: playback.clone(),
             frosted: false,
         }
@@ -113,17 +114,28 @@ impl RenderOnce for Transport {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let (playback, big) = (&self.playback, self.big);
         let frosted = big && ambient::shown(cx);
+        // an episode is listened through, so its outer buttons jump within it instead
+        let episode = playback
+            .read(cx)
+            .shown_track(cx)
+            .is_some_and(|track| track.is_episode());
         let waiting = waiting(cx);
 
         div()
             .flex()
             .items_center()
             .gap_2()
-            .child(shuffle(playback, frosted, cx))
+            .child(match episode {
+                true => jump(playback, false, frosted),
+                false => shuffle(playback, frosted, cx),
+            })
             .child(previous(playback, frosted, waiting.as_ref(), cx))
             .child(toggle(playback, big, frosted, waiting.as_ref(), cx))
             .child(next(playback, frosted, waiting.as_ref(), cx))
-            .child(repeat(playback, frosted, cx))
+            .child(match episode {
+                true => jump(playback, true, frosted),
+                false => repeat(playback, frosted, cx),
+            })
     }
 }
 
@@ -188,6 +200,29 @@ fn toggle(
     // play and pause are held for every member, the host included: the Session stays on the
     // song, and nothing here would be heard by anyone else
     waited(button, waiting, true)
+}
+
+/// Jumps back or forward through an episode by [`EPISODE_JUMP`].
+fn jump(playback: &Entity<Playback>, forward: bool, frosted: bool) -> Button {
+    let playback = playback.clone();
+    Button::new(match forward {
+        true => "jump-forward",
+        false => "jump-back",
+    })
+    .ghost()
+    .when(frosted, Button::frosted)
+    .small()
+    .icon(match forward {
+        true => "icons/redo-2.svg",
+        false => "icons/undo-2.svg",
+    })
+    .tooltip_above(match forward {
+        true => "player-jump-forward",
+        false => "player-jump-back",
+    })
+    .on_click(move |_, _, cx| {
+        playback.update(cx, |playback, cx| playback.jump(EPISODE_JUMP, forward, cx));
+    })
 }
 
 fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {

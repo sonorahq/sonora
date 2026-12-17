@@ -376,10 +376,7 @@ impl Remote {
 
     fn load(&self, track_id: &TrackId, at: Duration, playing: bool) -> Result<()> {
         let id = track_id.require_provider()?;
-        ensure!(
-            id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()),
-            "invalid Spotify track ID"
-        );
+        ensure!(crate::desk::playable(id), "invalid Spotify track ID");
         // a load no thread takes would stay loading for good, so it fails instead
         self.orders
             .send(Order::Load {

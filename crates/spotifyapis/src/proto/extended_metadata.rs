@@ -343,6 +343,132 @@ pub struct AudioFile {
     pub format: Option<i32>,
 }
 
+/// A podcast, from `SHOW_V4`. Its episodes are listed newest first, by gid only.
+#[derive(prost::Message)]
+pub struct Show {
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub gid: Option<Bytes>,
+    #[prost(string, optional, tag = "2")]
+    pub name: Option<String>,
+    #[prost(string, optional, tag = "64")]
+    pub description: Option<String>,
+    #[prost(string, optional, tag = "66")]
+    pub publisher: Option<String>,
+    #[prost(bool, optional, tag = "68")]
+    pub explicit: Option<bool>,
+    #[prost(message, optional, tag = "69")]
+    pub cover_image: Option<ImageGroup>,
+    #[prost(message, repeated, tag = "70")]
+    pub episode: Vec<ShowEpisode>,
+    #[prost(message, repeated, tag = "71")]
+    pub copyright: Vec<Copyright>,
+}
+
+/// An episode as its show lists it: the gid, and the episode number Spotify keeps in a field
+/// its published schema leaves out.
+#[derive(prost::Message)]
+pub struct ShowEpisode {
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub gid: Option<Bytes>,
+    #[prost(int32, optional, tag = "89")]
+    pub number: Option<i32>,
+}
+
+/// One episode, from `EPISODE_V4`. Its gid, name, duration and audio share their field numbers
+/// with [`Track`], so playback reads an episode as a track.
+#[derive(prost::Message)]
+pub struct Episode {
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub gid: Option<Bytes>,
+    #[prost(string, optional, tag = "2")]
+    pub name: Option<String>,
+    #[prost(sint32, optional, tag = "7")]
+    pub duration_ms: Option<i32>,
+    #[prost(message, repeated, tag = "12")]
+    pub audio: Vec<AudioFile>,
+    #[prost(string, optional, tag = "64")]
+    pub description: Option<String>,
+    #[prost(message, optional, tag = "66")]
+    pub publish_time: Option<Date>,
+    #[prost(message, optional, tag = "68")]
+    pub cover_image: Option<ImageGroup>,
+    #[prost(bool, optional, tag = "70")]
+    pub explicit: Option<bool>,
+    #[prost(message, optional, tag = "71")]
+    pub show: Option<EpisodeShow>,
+    #[prost(int32, optional, tag = "89")]
+    pub number: Option<i32>,
+}
+
+/// The listeners' star rating of a show, from `PODCAST_RATING`.
+#[derive(prost::Message)]
+pub struct PodcastRating {
+    #[prost(message, optional, tag = "1")]
+    pub rating: Option<Rating>,
+}
+
+#[derive(prost::Message)]
+pub struct Rating {
+    #[prost(double, optional, tag = "1")]
+    pub average: Option<f64>,
+    #[prost(int64, optional, tag = "2")]
+    pub count: Option<i64>,
+}
+
+/// The topics a show is filed under, from `PODCAST_TOPICS`.
+#[derive(prost::Message)]
+pub struct PodcastTopics {
+    #[prost(message, repeated, tag = "1")]
+    pub topics: Vec<PodcastTopic>,
+}
+
+#[derive(prost::Message)]
+pub struct PodcastTopic {
+    #[prost(string, optional, tag = "1")]
+    pub uri: Option<String>,
+    #[prost(string, optional, tag = "2")]
+    pub title: Option<String>,
+}
+
+/// The show an episode belongs to, as the episode names it.
+#[derive(prost::Message)]
+pub struct EpisodeShow {
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub gid: Option<Bytes>,
+    #[prost(string, optional, tag = "2")]
+    pub name: Option<String>,
+}
+
+/// An episode's chapters, from `DISPLAY_SEGMENTS`.
+#[derive(prost::Message)]
+pub struct DisplaySegments {
+    #[prost(string, optional, tag = "1")]
+    pub episode_uri: Option<String>,
+    #[prost(message, repeated, tag = "2")]
+    pub segments: Vec<DisplaySegment>,
+    #[prost(int32, optional, tag = "3")]
+    pub duration_ms: Option<i32>,
+}
+
+/// One chapter of an episode, as the span of the episode a listener can seek through.
+#[derive(prost::Message)]
+pub struct DisplaySegment {
+    #[prost(string, optional, tag = "1")]
+    pub uri: Option<String>,
+    #[prost(int32, optional, tag = "2")]
+    pub r#type: Option<i32>,
+    #[prost(int32, optional, tag = "3")]
+    pub duration_ms: Option<i32>,
+    #[prost(int32, optional, tag = "4")]
+    pub seek_start_ms: Option<i32>,
+    #[prost(int32, optional, tag = "5")]
+    pub seek_stop_ms: Option<i32>,
+    #[prost(string, optional, tag = "6")]
+    pub title: Option<String>,
+    #[prost(string, optional, tag = "7")]
+    pub subtitle: Option<String>,
+}
+
 /// Display fields from Spotify's compact identity profile.
 #[derive(prost::Message)]
 pub struct IdentityProfile {
@@ -406,8 +532,8 @@ pub struct AiPersona {}
 pub struct VisualIdentity {
     // #[prost(message, optional, tag = "1")]
     // pub square_cover_image: Option<VisualImage>,
-    // #[prost(message, optional, tag = "2")]
-    // pub sixteen_by_nine_cover_image: Option<VisualImage>,
+    #[prost(message, optional, tag = "2")]
+    pub sixteen_by_nine_cover_image: Option<VisualImage>,
     // #[prost(message, optional, tag = "3")]
     // pub nine_by_sixteen_cover_image: Option<VisualImage>,
     // #[prost(message, optional, tag = "4")]
@@ -613,7 +739,26 @@ pub enum ExtensionKind {
     ArtistV4 = 8,
     AlbumV4 = 9,
     TrackV4 = 10,
+    ShowV4 = 11,
+    EpisodeV4 = 12,
+    PodcastHtmlDescription = 13,
     UserProfile = 15,
+    ShowV4Base = 17,
+    ShowV4EpisodesAssoc = 18,
+    PodcastTopics = 3,
+    PodcastSegments = 4,
+    EpisodeTranscripts = 21,
+    PodcastRating = 37,
+    DisplaySegments = 38,
+    ShowHtmlDescription = 42,
+    EpisodeHtmlDescription = 45,
+    ChapterV5 = 51,
+    DisplaySegmentsCount = 106,
+    EpisodeTopics = 176,
+    ShowEpisodeList = 188,
+    PodcastResumptionSegments = 161,
+    ChapterSpecifics = 198,
+    ShowEpisodesAssoc = 47,
     RelatedReleases = 153,
     RelatedCreatorsSection = 165,
     VisualIdentity = 179,
@@ -791,4 +936,28 @@ impl Session {
         }
         Ok(indexed)
     }
+}
+
+/// The transcripts Spotify keeps of an episode, from `EPISODE_TRANSCRIPTS`.
+#[derive(prost::Message)]
+pub struct EpisodeTranscripts {
+    #[prost(string, optional, tag = "1")]
+    pub episode_uri: Option<String>,
+    #[prost(message, repeated, tag = "2")]
+    pub transcripts: Vec<TranscriptRef>,
+}
+
+/// One transcript of an episode, in one language.
+#[derive(prost::Message)]
+pub struct TranscriptRef {
+    #[prost(string, optional, tag = "1")]
+    pub uri: Option<String>,
+    #[prost(string, optional, tag = "2")]
+    pub language: Option<String>,
+    #[prost(bool, optional, tag = "3")]
+    pub curated: Option<bool>,
+    #[prost(string, optional, tag = "4")]
+    pub cdn_url: Option<String>,
+    #[prost(bool, optional, tag = "5")]
+    pub is_static: Option<bool>,
 }

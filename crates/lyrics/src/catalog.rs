@@ -35,6 +35,7 @@ pub fn candidates(
                 album: (!track.album.is_empty()).then(|| track.album.to_string()),
                 duration: track.duration,
                 track: None,
+                episode: false,
             };
             let hit = hit(source, &candidate, crate::plain(String::new()));
             super::matched(query, &hit).then_some((id, hit))

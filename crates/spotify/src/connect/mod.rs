@@ -1648,6 +1648,7 @@ fn shared(now: &Snapshot) -> Option<&Collection> {
 /// Builds the Spotify URI for a playback context.
 pub(crate) fn collection_uri(collection: &Collection, username: &str) -> String {
     match collection {
+        Collection::Album(id) if crate::podcasts::is_show(id) => id.clone(),
         Collection::Album(id) => format!("spotify:album:{id}"),
         Collection::Playlist(id) => format!("spotify:playlist:{id}"),
         Collection::Saved => format!("spotify:user:{username}:collection"),
@@ -1930,6 +1931,7 @@ pub(crate) fn collection(uri: &str) -> Option<Collection> {
     let kind = parts.next()?;
     let id = parts.next()?;
     match (kind, parts.next(), parts.next(), parts.next()) {
+        ("show", None, None, None) if !id.is_empty() => Some(Collection::Album(uri.to_owned())),
         ("album", None, None, None) => Some(Collection::Album(id.to_owned())),
         ("playlist", None, None, None) => Some(Collection::Playlist(id.to_owned())),
         ("user", Some("playlist"), Some(id), None) => Some(Collection::Playlist(id.to_owned())),

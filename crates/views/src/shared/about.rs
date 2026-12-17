@@ -4,14 +4,15 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Entity, FontStyle, HighlightStyle, Pixels, SharedString, StyledText, Window,
-    div, px,
+    App, ClickEvent, ElementId, Entity, FontStyle, HighlightStyle, Pixels, SharedString,
+    StyledText, Window, div, px,
 };
 use i18n::t;
 use router::{Destination, navigate};
 use ui::{ActiveTheme as _, Artwork, Button, Glowing as _, Label, Modal, Scrollbar, Scroller};
 
 use crate::shared::effects;
+use crate::shared::page::Page;
 
 const PORTRAIT: Pixels = px(88.);
 const LINES: usize = 3;
@@ -200,7 +201,7 @@ fn rich(biography: &str) -> (SharedString, Vec<Range<usize>>) {
         plain.push_str(&rest[..at]);
         let after = &rest[at..];
         let Some(end) = after.find('>') else {
-            plain.push_str(after);
+            rest = after;
             break;
         };
         match &after[..=end] {
@@ -223,13 +224,148 @@ fn rich(biography: &str) -> (SharedString, Vec<Range<usize>>) {
 /// A biography with its `<i>` titles drawn slanted, in the style around it.
 fn bio_text(biography: &str) -> StyledText {
     let (plain, italics) = rich(biography);
-    StyledText::new(plain).with_highlights(italics.into_iter().map(|range| {
-        (
-            range,
-            HighlightStyle {
-                font_style: Some(FontStyle::Italic),
-                ..Default::default()
-            },
+    StyledText::new(plain).with_highlights(italics.into_iter().map(highlight))
+}
+
+/// The highlight that draws the byte `range` of an editorial text slanted.
+fn highlight(range: Range<usize>) -> (Range<usize>, HighlightStyle) {
+    (
+        range,
+        HighlightStyle {
+            font_style: Some(FontStyle::Italic),
+            ..Default::default()
+        },
+    )
+}
+
+/// What a podcast's page tells above its episodes: its rating, its topics and the publisher's
+/// description, cut to a few lines until the listener opens it.
+#[derive(IntoElement)]
+pub(crate) struct AboutShow {
+    id: &'static str,
+    about: music::ShowAbout,
+}
+
+impl AboutShow {
+    pub(crate) fn new(id: &'static str, about: music::ShowAbout) -> Self {
+        Self { id, about }
+    }
+}
+
+impl RenderOnce for AboutShow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = *cx.theme();
+        let open = window.use_keyed_state((ElementId::from(self.id), "open"), cx, |_, _| false);
+        let opened = *open.read(cx);
+        let music::ShowAbout {
+            description,
+            italics,
+            rating,
+            ratings,
+            topics,
+        } = self.about;
+        let description = SharedString::from(description);
+        let styled = StyledText::new(description.clone())
+            .with_highlights(italics.into_iter().map(highlight));
+        let long = !description.is_empty() && wrapped_lines(&description, window, cx) > LINES;
+        // the locale's message writes the decimal mark, so the average goes in as its digits
+        let rating = rating.map(|average| {
+            let tenths = (average * 10.).round() as u32;
+            t!(
+                "show-rating",
+                whole = tenths / 10,
+                tenth = tenths % 10,
+                count = ratings
+            )
+        });
+
+        div()
+            .id(self.id)
+            .role(Role::Group)
+            .aria_label(t!("show-about"))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(rating.is_some() || !topics.is_empty(), |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .when_some(rating, |this, rating| {
+                            this.child(Label::new(rating).text_color(theme.foreground))
+                        })
+                        .children(topics.into_iter().enumerate().map(|(index, topic)| {
+                            div()
+                                .id(("show-topic", index))
+                                .role(Role::Label)
+                                .aria_label(SharedString::from(topic.clone()))
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .bg(theme.secondary)
+                                .text_size(theme.text(ui::Text::Small))
+                                .child(topic)
+                        })),
+                )
+            })
+            .when(!description.is_empty(), |this| {
+                this.child(
+                    div()
+                        .id("show-description")
+                        .role(Role::Paragraph)
+                        .aria_label(description.clone())
+                        .min_w_0()
+                        .text_color(theme.muted_foreground)
+                        .when(!opened, |this| {
+                            this.overflow_hidden().line_clamp(LINES).text_ellipsis()
+                        })
+                        .child(styled),
+                )
+                .when(long, |this| {
+                    this.child(
+                        div().flex().child(
+                            Button::new("show-description-toggle")
+                                .label(match opened {
+                                    true => t!("common-show-less"),
+                                    false => t!("common-show-all"),
+                                })
+                                .ghost()
+                                .small()
+                                .on_click(move |_, _, cx| {
+                                    open.update(cx, |open, cx| {
+                                        *open = !*open;
+                                        cx.notify();
+                                    })
+                                }),
+                        ),
+                    )
+                })
+            })
+    }
+}
+
+/// How many lines `text` wraps to across the width a podcast page gives its description, so the
+/// toggle shows exactly when the clamp hides some of it.
+fn wrapped_lines(text: &str, window: &Window, cx: &App) -> usize {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let width = Page::content_width(window, cx.theme().metrics.inset * 2., cx);
+    let run = style.to_run(text.len());
+    window
+        .text_system()
+        .shape_text(
+            SharedString::from(text.to_owned()),
+            font_size,
+            &[run],
+            Some(width),
+            None,
         )
-    }))
+        .map_or(0, |lines| {
+            lines
+                .iter()
+                .map(|line| line.wrap_boundaries().len() + 1)
+                .sum()
+        })
 }

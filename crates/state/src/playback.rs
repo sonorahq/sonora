@@ -809,6 +809,9 @@ pub struct Playback {
     /// How many seeks the listener asked for, which a Sonora Session watches to share them. Seeks
     /// made for the session itself, through `locally`, are not counted.
     seeks: u64,
+    /// The queue entry another device handed over at a position of its own, which is where the
+    /// listener chose to be rather than the top of the track.
+    placed: Option<String>,
     /// How many tracks played out to their end, which a Sonora Session tells apart from the
     /// listener moving on.
     ends: u64,
@@ -986,6 +989,7 @@ impl Playback {
             devices: None,
             local: false,
             seeks: 0,
+            placed: None,
             starts: 0,
             ends: 0,
             fails: 0,
@@ -1184,7 +1188,10 @@ impl Playback {
         else {
             return false;
         };
-        let shuffled = self.queue.read(cx).shuffle();
+        let shuffled = self.queue.read(cx).shuffle()
+            && tracks
+                .get(index)
+                .is_some_and(|track| ListenMode::of(Some(track)).reorders());
         let mut upcoming: Vec<_> = tracks
             .iter()
             .enumerate()
@@ -1383,7 +1390,17 @@ impl Playback {
     }
 
     fn load_after(&mut self, track: &Track, start: Start, cx: &mut Context<Self>) {
+        self.placed = None;
         self.load_from(track, Duration::ZERO, start, cx);
+    }
+
+    /// Only a new selection sets a position. Retries and output changes reload the same start.
+    fn load_selection(&mut self, track: &Track, at: Duration, cx: &mut Context<Self>) {
+        self.placed = match at.is_zero() {
+            true => None,
+            false => self.queue.read(cx).current_uid().map(str::to_owned),
+        };
+        self.load_from(track, at, Start::Pick, cx);
     }
 
     /// Loads a track to play from `at`, after the debounce `start` asks for. The state reads
@@ -1508,7 +1525,19 @@ impl Playback {
             return;
         };
         self.leave_station();
-        self.load_from(&track, at, Start::Pick, cx);
+        self.load_selection(&track, at, cx);
+    }
+
+    /// Whether the playing entry started where another device handed it over, a place the
+    /// listener chose, rather than from its top.
+    pub fn started_where_placed(&self, cx: &App) -> bool {
+        self.placed.is_some() && self.placed.as_deref() == self.queue.read(cx).current_uid()
+    }
+
+    /// The identity of the playing queue occurrence, which stays the same while the track is
+    /// retried or reloaded on another output and changes when playback moves to another one.
+    pub(crate) fn occurrence(&self, cx: &App) -> Option<String> {
+        self.queue.read(cx).current_uid().map(str::to_owned)
     }
 
     /// Replaces the queue with `tracks` and plays the first playable one, or a random one when
@@ -1535,7 +1564,8 @@ impl Playback {
         self.start_any(tracks, origin, cx);
     }
 
-    /// Which of `tracks` a collection opens with.
+    /// Which of `tracks` a collection opens with. Shuffle chooses only among songs, so episodes
+    /// and stations keep their listed order.
     fn opener(&self, tracks: &[Track], cx: &Context<Self>) -> Option<usize> {
         let playable = tracks
             .iter()
@@ -1543,10 +1573,21 @@ impl Playback {
             .filter(|(_, track)| track.playable && self.unreachable_reason(track, cx).is_none())
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
-        match self.queue.read(cx).shuffle() {
-            true => fastrand::choice(&playable).copied(),
-            false => playable.first().copied(),
+        if self.queue.read(cx).shuffle() {
+            let songs = playable
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    tracks
+                        .get(index)
+                        .is_some_and(|track| ListenMode::of(Some(track)).reorders())
+                })
+                .collect::<Vec<_>>();
+            if !songs.is_empty() {
+                return fastrand::choice(&songs).copied();
+            }
         }
+        playable.first().copied()
     }
 
     /// Plays `seed` now and fills the queue behind it with its radio once that arrives.
@@ -2317,7 +2358,7 @@ impl Playback {
             return false;
         };
         self.leave_station();
-        self.load_from(&track, at, Start::Pick, cx);
+        self.load_selection(&track, at, cx);
         true
     }
 
@@ -2475,7 +2516,7 @@ impl Playback {
     fn preload_upcoming(&mut self, segue: bool, cx: &Context<Self>) {
         let queue = self.queue.clone();
         let queue = queue.read(cx);
-        let next = match self.repeat {
+        let next = match self.repeat_after(self.track.as_ref()) {
             // nothing plays after the track a sleep request ends on
             _ if self.sleep == Some(Sleep::EndOfTrack) => None,
             Repeat::One => None,
@@ -2779,7 +2820,7 @@ impl Playback {
         if ListenMode::of(ended.as_ref()).live() {
             return self.segue_queue(cx);
         }
-        match self.repeat {
+        match self.repeat_after(ended.as_ref()) {
             Repeat::One => match ended {
                 Some(track) => self.load_after(&track, Start::Segue, cx),
                 None => self.segue_queue(cx),
@@ -2808,9 +2849,10 @@ impl Playback {
     }
 
     /// Ends a queue that has run out with repeat off, moving its last song to history so Play
-    /// can start it over. Does nothing while a track is loaded or more is queued.
-    fn finish_queue(&mut self, cx: &mut Context<Self>) {
-        if self.repeat == Repeat::Off && self.track.is_none() && !self.queue.read(cx).has_next() {
+    /// can start it over. Does nothing while a track is loaded or more is queued. A last
+    /// episode ends it whatever repeat the songs use, since an episode is heard once.
+    fn finish_queue(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
+        if repeat == Repeat::Off && self.track.is_none() && !self.queue.read(cx).has_next() {
             self.fetch = None;
             self.queue.update(cx, |queue, cx| queue.finish(cx));
             cx.notify();
@@ -2863,11 +2905,11 @@ impl Playback {
                 }
                 Ok(_) => {
                     log::warn!("playback: radio returned no tracks");
-                    this.finish_queue(cx);
+                    this.finish_queue(this.repeat_after(this.queue.read(cx).current()), cx);
                 }
                 Err(error) => {
                     log::warn!("playback: cannot extend radio: {error:#}");
-                    this.finish_queue(cx);
+                    this.finish_queue(this.repeat_after(this.queue.read(cx).current()), cx);
                 }
             },
             cx,
@@ -2875,10 +2917,20 @@ impl Playback {
     }
 
     fn follow_queue(&mut self, start: Start, cx: &mut Context<Self>) {
-        let Some(track) = self.playable_next(cx) else {
-            return self.finish_queue(cx);
+        let Some(track) = self.next_or_finish(cx) else {
+            return;
         };
         self.load_after(&track, start, cx);
+    }
+
+    /// Skipping unplayable rows changes the current entry. The one that ended decides repeat.
+    fn next_or_finish(&mut self, cx: &mut Context<Self>) -> Option<Track> {
+        let repeat = self.repeat_after(self.queue.read(cx).current());
+        let next = self.playable_next(cx);
+        if next.is_none() {
+            self.finish_queue(repeat, cx);
+        }
+        next
     }
 
     /// The next playable track the queue has, dropping the ones that are not. Reaching the
@@ -2936,6 +2988,15 @@ impl Playback {
     /// The repeat that steers next and previous.
     fn repeat_in_effect(&self) -> Repeat {
         self.listen_mode().repeat(self.repeat)
+    }
+
+    /// The repeat that decides what follows `track` once it ends. An episode is heard once, so
+    /// the repeat chosen for songs waits for them.
+    fn repeat_after(&self, track: Option<&Track>) -> Repeat {
+        match ListenMode::of(track) {
+            ListenMode::Episodes => Repeat::Off,
+            _ => self.repeat,
+        }
     }
 
     /// Tunes in to the last station in the queue, which is what previous does on the first one.
@@ -3078,7 +3139,7 @@ impl Playback {
         if suggested {
             self.leave_station();
         }
-        self.load_from(&track, at, Start::Pick, cx);
+        self.load_selection(&track, at, cx);
     }
 
     /// Plays on. A restored track the engine does not hold yet, or one paused for longer than
@@ -3278,8 +3339,8 @@ impl Playback {
         self.intent = Intent::Pause;
         self.pressed = Some(Instant::now());
         self.fetch = None;
-        let Some(track) = self.playable_next(cx) else {
-            return self.finish_queue(cx);
+        let Some(track) = self.next_or_finish(cx) else {
+            return;
         };
         self.track = Some(track);
         self.resume_at = Some(Duration::ZERO);
@@ -3361,6 +3422,22 @@ impl Playback {
             Some(_) => self.toggle_play(cx),
             None => self.play_origin(origin.clone(), cx),
         }
+    }
+
+    /// Moves `by` forward or back from where the shown track plays, on the steered device
+    /// while one is, staying within the track.
+    pub fn jump(&mut self, by: Duration, forward: bool, cx: &mut Context<Self>) {
+        let (at, duration) = match self.steered(cx) {
+            Some(_) => self.shown_time(cx),
+            None => (self.live_position(), self.shown_time(cx).1),
+        };
+        let target = match forward {
+            // a length the provider never gave bounds nothing
+            true if duration.is_zero() => at + by,
+            true => (at + by).min(duration),
+            false => at.saturating_sub(by),
+        };
+        self.seek(target, cx);
     }
 
     /// Moves to `position`. While playing, the clock parks there until the engine reports
@@ -4503,7 +4580,10 @@ impl Playback {
                     ),
                 }
                 cx.emit(PlaybackEvent::EndedPlayback);
-                match (exhausted || self.intent == Intent::Pause, self.repeat) {
+                match (
+                    exhausted || self.intent == Intent::Pause,
+                    self.repeat_after(self.track.as_ref()),
+                ) {
                     (true, _) => self.hold_next(cx),
                     (false, Repeat::One) => self.segue_queue(cx),
                     (false, _) => self.advance(failed, cx),

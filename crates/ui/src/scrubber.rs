@@ -14,8 +14,12 @@ const TRACK: f32 = 0.5;
 const THUMB: f32 = 1.5;
 const HIT: f32 = 3.;
 const BUBBLE: f32 = 7.;
+/// How many bubble widths a bubble label may run to before it is cut short.
+const BUBBLE_WIDEST: f32 = 5.;
 /// How far the bubble stands off the track unless `lift` says otherwise.
 const LIFT: Pixels = px(12.);
+/// The width of the cut a mark makes across a horizontal track.
+const MARK: Pixels = px(2.);
 /// How far one screen reader step moves the slider, as a share of its length.
 const STEP: f32 = 0.05;
 
@@ -107,6 +111,9 @@ pub struct Scrubber {
     value: Option<SharedString>,
     bubble: Option<(f32, SharedString)>,
     ranges: Vec<(f32, f32, Hsla)>,
+    /// Fractions where the track is cut, such as where chapters meet, and the cut's colour.
+    marks: Vec<f32>,
+    mark_color: Hsla,
     lift: Pixels,
     /// How thick the track draws, as a multiple of its usual thickness.
     thickness: f32,
@@ -135,6 +142,8 @@ impl Scrubber {
             value: None,
             bubble: None,
             ranges: Vec::new(),
+            marks: Vec::new(),
+            mark_color: gpui::transparent_black(),
             lift: LIFT,
             thickness: 1.,
             thumb_scale: 1.,
@@ -206,6 +215,17 @@ impl Scrubber {
         self
     }
 
+    /// Cuts the track at each fraction in `marks` with `color`, as chapters part an episode.
+    /// Only a horizontal track draws them.
+    pub fn marks(mut self, marks: impl IntoIterator<Item = f32>, color: Hsla) -> Self {
+        self.marks = marks
+            .into_iter()
+            .filter(|mark| mark.is_finite() && *mark > 0. && *mark < 1.)
+            .collect();
+        self.mark_color = color;
+        self
+    }
+
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
@@ -274,6 +294,8 @@ impl RenderOnce for Scrubber {
             value,
             bubble,
             ranges,
+            marks,
+            mark_color,
             lift,
             thickness,
             thumb_scale,
@@ -472,6 +494,16 @@ impl RenderOnce for Scrubber {
                                 .rounded_full()
                                 .bg(color)
                         }))
+                        .children(marks.into_iter().map(|mark| {
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(relative(mark))
+                                .ml(Pixels::ZERO - MARK / 2.)
+                                .w(MARK)
+                                .bg(mark_color)
+                        }))
                         .when(enabled, |this| {
                             this.child(knob(
                                 div()
@@ -498,7 +530,15 @@ impl RenderOnce for Scrubber {
                                     .flex()
                                     .justify_center()
                                     .child(
+                                        // a clock fits the bubble, and a longer label such as a
+                                        // chapter title stays on one line, cut where it would
+                                        // run too wide
                                         div()
+                                            .flex_none()
+                                            .max_w(bubble_width * BUBBLE_WIDEST)
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
                                             .px_1p5()
                                             .rounded_md()
                                             .bg(popover)

@@ -298,6 +298,8 @@ pub(crate) struct TrackSource {
     /// Whether the rows are the library's own, both shelves of it. Offline mode keeps the
     /// streaming ones to their downloads, and only a catalog shelf's rows carry hearts.
     shelved: bool,
+    /// Whether the rows are a podcast's episodes, which `EpisodeList` draws at its own height.
+    episodes: bool,
     /// The shelf the Local only or Streaming only filter keeps the library rows to.
     reach: Reach,
     album: Option<Entity<Detail>>,
@@ -394,6 +396,7 @@ impl TrackSource {
             playback,
             is_liked: None,
             shelved: false,
+            episodes: false,
             reach: Reach::default(),
             album: None,
             playlist: None,
@@ -407,6 +410,11 @@ impl TrackSource {
             playing: RefCell::new(None),
             seed: RandomState::new(),
         }
+    }
+
+    /// Marks the rows as episodes drawn by `EpisodeList`, answering whether that changed.
+    pub(crate) fn set_episodes(&mut self, episodes: bool) -> bool {
+        std::mem::replace(&mut self.episodes, episodes) != episodes
     }
 
     pub(crate) fn set_columns(&mut self, columns: &'static [ColumnSpec<TrackField>]) -> bool {
@@ -821,6 +829,10 @@ impl TrackSource {
     fn liked_button(&self, cell: &Cell<TrackField>, track: &Track, cx: &App) -> Option<AnyElement> {
         let library = self.is_liked.as_ref()?;
         let id = track.id.clone()?;
+        // an episode is not kept among the liked songs
+        if track.is_episode() {
+            return None;
+        }
         // on a saved shelf every listed track is a favorite, so the heart would say nothing
         if self.shelved && !self.catalog(Shelf::of_track(&id), cx) {
             return None;
@@ -1202,6 +1214,11 @@ impl TableSource for TrackSource {
     /// turning the artist column on or narrowing the window never resizes the rows. Compact rows
     /// keep the artists in their column and stand one line tall, except on an album page, which
     /// has no artist column and names a guest artist under the title.
+    fn row_height(&self, metrics: &Metrics) -> Option<gpui::Pixels> {
+        self.episodes
+            .then(|| crate::shared::episodes::EpisodeList::height(metrics))
+    }
+
     fn tall(&self, metrics: &Metrics) -> bool {
         metrics.stacks || self.album.is_some()
     }

@@ -13,6 +13,7 @@ mod links;
 mod lyrics;
 mod playback;
 mod playlists;
+mod podcasts;
 mod profiles;
 mod search;
 mod session;
@@ -26,9 +27,10 @@ use async_trait::async_trait;
 
 use crate::playback::Factory;
 use music::features::{
-    AccountPages, AiMarks, ArtistBios, CollectionRadio, DownloadGap, Downloads, EditorsPicks,
-    FolderEdits, IsrcLookup, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers, PlaylistFolders,
-    PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
+    AccountPages, AiMarks, ArtistBios, Chapters, CollectionRadio, DownloadGap, Downloads,
+    EditorsPicks, FolderEdits, IsrcLookup, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers,
+    PlaylistFolders, PlaylistOrder, PlaylistVisibility, PodcastCharts, PublicService, Qualities,
+    Radio, ResumePoints, ServiceIds, ShowPages,
 };
 use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
@@ -79,6 +81,10 @@ impl SpotifyProvider {
         let features = Features::default()
             .fact(ArtistBios)
             .with::<dyn Radio>(client.clone())
+            .with::<dyn Chapters>(client.clone())
+            .with::<dyn ShowPages>(client.clone())
+            .with::<dyn PodcastCharts>(client.clone())
+            .with::<dyn ResumePoints>(client.clone())
             .with::<dyn CollectionRadio>(client.clone())
             .with::<dyn NewReleases>(client.clone())
             .with::<dyn EditorsPicks>(client.clone())

@@ -36,7 +36,9 @@ const MEDIA_COUNTER: [u8; 16] = [
 
 /// Maximum CDN range size.
 const MAX_RANGE: u64 = 2 * 1024 * 1024;
-const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
+const MAX_DOWNLOAD: usize = 256 * 1024 * 1024;
+/// Long episodes may run for several hours. Individual requests stay capped at MAX_RANGE.
+const MAX_EPISODE: usize = 1024 * 1024 * 1024;
 
 /// Where Spotify serves the clear first part of an audio file by the file's id, which its own
 /// client plays from while the key is on its way. It is the file's first bytes as they read once
@@ -93,6 +95,7 @@ pub(super) struct Loaded {
 
 /// Decrypts CDN data using the keystream offset for the first byte received.
 pub(super) struct Unlocked {
+    ceiling: usize,
     /// What decrypts each chunk, or `None` for a stream whose [`Late`] source decrypts.
     cipher: Option<Cipher>,
     /// The key fetch of a stream that started from its head, which goes with the stream.
@@ -200,23 +203,25 @@ impl Fetch for Audio {
             .session
             .as_ref()
             .context("Spotify playback requires sign-in")?;
+        let ceiling = file_limit(id);
         let variant = variant(ask.quality);
         if let Some(shelf) = &self.shelf
             && let Some(kept) = shelf.find(id, variant).await
             && let Ok(facts) = serde_json::from_slice::<Facts>(&kept.facts)
         {
-            return Loaded::streaming(&facts, kept.source, Some(kept.length), None).await;
+            return Loaded::streaming(&facts, kept.source, Some(kept.length), None, ceiling).await;
         }
         let mut media = resolve_media(session, id, ask.quality).await?;
         // a download keeps the whole file anyway, and its refusals have to fail the load
         let heads =
             session.heads_allowed() && self.shelf.as_ref().is_none_or(|shelf| !shelf.is_wanted(id));
-        let (opened, head) = tokio::join!(open_file(session, &media.facts.file_id), async {
-            match heads {
-                true => head_file(&media.facts.file_id).await,
-                false => None,
-            }
-        });
+        let (opened, head) =
+            tokio::join!(open_file(session, &media.facts.file_id, ceiling), async {
+                match heads {
+                    true => head_file(&media.facts.file_id).await,
+                    false => None,
+                }
+            });
         let (response, address) = opened?;
         let total = response.total();
         if let Some(head) = head.filter(|head| {
@@ -231,7 +236,7 @@ impl Fetch for Audio {
         let facts = media.facts;
         let reach = facts.key.map(|key| {
             Reach::new("spotify", id, move |start| {
-                (address.clone(), Unlocked::at(&key, start))
+                (address.clone(), Unlocked::at(&key, start, ceiling))
             })
         });
         let source = match &self.shelf {
@@ -241,7 +246,7 @@ impl Fetch for Audio {
             }
             None => Recording::through(response),
         };
-        Loaded::streaming(&facts, source, total, reach).await
+        Loaded::streaming(&facts, source, total, reach, ceiling).await
     }
 
     async fn downloaded(&self, loaded: &Loaded) {
@@ -413,11 +418,13 @@ impl Audio {
             head: head.clone(),
             at: 0,
         };
+        let ceiling = file_limit(id);
         let stream = Stream::seeded(
             &head,
             late,
             total,
             Unlocked {
+                ceiling,
                 cipher: None,
                 _fetching: Some(fetching),
             },
@@ -427,7 +434,7 @@ impl Audio {
         let reach = Reach::new("spotify", id, move |start| {
             (
                 address.clone(),
-                Unlocked::at(&granted.key().unwrap_or_default(), start),
+                Unlocked::at(&granted.key().unwrap_or_default(), start, ceiling),
             )
         });
         log::debug!("spotify: starting {id} from its head file");
@@ -450,9 +457,10 @@ impl Loaded {
         source: impl Source,
         total: Option<u64>,
         reach: Option<Reach<Unlocked>>,
+        ceiling: usize,
     ) -> Result<Self> {
         let key = facts.key.context("Spotify gave no key for the track")?;
-        let stream = Stream::pulling(source, total, Unlocked::at(&key, 0))
+        let stream = Stream::pulling(source, total, Unlocked::at(&key, 0, ceiling))
             .primed()
             .await?;
         let mut media = Media::new(stream.reader(), total, None, facts.format)?;
@@ -663,8 +671,13 @@ async fn head_file(file_id: &str) -> Option<Bytes> {
 
 /// Resolves the track and its playable file for playback or saving.
 async fn resolve_media(session: &Session, id: &str, quality: Quality) -> Result<ResolvedMedia> {
-    let requested = format!("spotify:track:{id}");
-    let (track, wire) = metadata(session, &[requested])
+    let requested = spotifyapis::id::track_uri(id);
+    // an episode decodes as a track, since the fields playback reads share their numbers
+    let kind = match crate::podcasts::is_episode(id) {
+        true => ExtensionKind::EpisodeV4,
+        false => ExtensionKind::TrackV4,
+    };
+    let (track, wire) = metadata(session, &[requested], kind)
         .await?
         .into_iter()
         .next()
@@ -678,7 +691,7 @@ async fn resolve_media(session: &Session, id: &str, quality: Quality) -> Result<
                 .filter_map(|track| spotifyapis::id::base62(track.gid()))
                 .map(|id| format!("spotify:track:{id}"))
                 .collect();
-            metadata(session, &alternatives)
+            metadata(session, &alternatives, ExtensionKind::TrackV4)
                 .await?
                 .into_iter()
                 .find_map(|(track, wire)| {
@@ -703,8 +716,20 @@ async fn resolve_media(session: &Session, id: &str, quality: Quality) -> Result<
     })
 }
 
+/// The same whole-file limit applies at the CDN and in the playback spool.
+fn file_limit(id: &str) -> usize {
+    match crate::podcasts::is_episode(id) {
+        true => MAX_EPISODE,
+        false => MAX_DOWNLOAD,
+    }
+}
+
 /// Opens the first working signed CDN URL and returns its address.
-async fn open_file(session: &Session, file_id: &str) -> Result<(Resuming, Address)> {
+async fn open_file(
+    session: &Session,
+    file_id: &str,
+    ceiling: usize,
+) -> Result<(Resuming, Address)> {
     let http = spotifyapis::media_client()?;
     let renewal: Arc<dyn ranged::Renew> = Arc::new(Renewal {
         session: session.clone(),
@@ -723,7 +748,7 @@ async fn open_file(session: &Session, file_id: &str) -> Result<(Resuming, Addres
             continue;
         };
         anyhow::ensure!(
-            file.total().is_some_and(|total| total <= MAX_DOWNLOAD),
+            file.total().is_some_and(|total| total <= ceiling as u64),
             "Spotify track is too large"
         );
         return Ok((file, address));
@@ -735,8 +760,8 @@ async fn open_file(session: &Session, file_id: &str) -> Result<(Resuming, Addres
 async fn metadata(
     session: &Session,
     uris: &[String],
+    kind: ExtensionKind,
 ) -> Result<Vec<(TrackMessage, MetadataPayload)>> {
-    let kind = ExtensionKind::TrackV4;
     let requests: Vec<_> = uris
         .iter()
         .map(|uri| (uri.as_str(), std::slice::from_ref(&kind)))
@@ -777,10 +802,11 @@ fn vorbis(track: &TrackMessage, quality: Quality) -> Option<(i32, [u8; 20])> {
 
 impl Unlocked {
     /// Creates a decryptor at the requested file offset.
-    fn at(key: &[u8; 16], start: u64) -> Self {
+    fn at(key: &[u8; 16], start: u64, ceiling: usize) -> Self {
         let mut cipher = Cipher::new(&(*key).into(), &MEDIA_COUNTER.into());
         cipher.seek(start);
         Self {
+            ceiling,
             cipher: Some(cipher),
             _fetching: None,
         }
@@ -788,6 +814,10 @@ impl Unlocked {
 }
 
 impl Body for Unlocked {
+    fn ceiling(&self) -> usize {
+        self.ceiling
+    }
+
     fn feed(&mut self, chunk: &[u8], out: &mut Vec<u8>) {
         let at = out.len();
         out.extend_from_slice(chunk);
@@ -901,10 +931,10 @@ mod tests {
         let key = [0x34; 16];
         let bytes = [0x56; 64];
         let mut whole = Vec::new();
-        Unlocked::at(&key, 0).feed(&bytes, &mut whole);
+        Unlocked::at(&key, 0, super::MAX_DOWNLOAD).feed(&bytes, &mut whole);
 
         let mut ranged = Vec::new();
-        Unlocked::at(&key, 19).feed(&bytes[19..], &mut ranged);
+        Unlocked::at(&key, 19, super::MAX_DOWNLOAD).feed(&bytes[19..], &mut ranged);
         assert_eq!(ranged, whole[19..]);
     }
 

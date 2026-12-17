@@ -10,6 +10,7 @@ use gpui::{App, AppContext as _, Entity, Global, SharedString};
 pub enum LibraryTab {
     Songs,
     Albums,
+    Podcasts,
     Playlists,
     Artists,
 }
@@ -20,6 +21,7 @@ impl LibraryTab {
         match self {
             Self::Songs => ui::PinKind::Song.icon(),
             Self::Albums => ui::PinKind::Album.icon(),
+            Self::Podcasts => "icons/mic-vocal.svg",
             Self::Playlists => ui::PinKind::Playlist.icon(),
             Self::Artists => ui::PinKind::Artist.icon(),
         }
@@ -39,6 +41,7 @@ pub enum NavEntry {
     Search,
     Songs,
     Albums,
+    Podcasts,
     Artists,
     Playlists,
     Radio,
@@ -49,7 +52,7 @@ pub enum NavEntry {
 }
 
 impl NavEntry {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Home,
         Self::Search,
         Self::New,
@@ -58,6 +61,7 @@ impl NavEntry {
         Self::Settings,
         Self::Songs,
         Self::Albums,
+        Self::Podcasts,
         Self::Artists,
         Self::Playlists,
         Self::Radio,
@@ -71,6 +75,7 @@ impl NavEntry {
             Self::Search => "search",
             Self::Songs => "songs",
             Self::Albums => "albums",
+            Self::Podcasts => "podcasts",
             Self::Artists => "artists",
             Self::Playlists => "playlists",
             Self::Radio => "radio",
@@ -88,6 +93,7 @@ impl NavEntry {
             Self::Search => "nav-search",
             Self::Songs => "nav-songs",
             Self::Albums => "nav-albums",
+            Self::Podcasts => "nav-podcasts",
             Self::Artists => "nav-artists",
             Self::Playlists => "nav-playlists",
             Self::Radio => "nav-radio",
@@ -112,16 +118,18 @@ pub enum Screen {
     History,
     Songs,
     Albums,
+    Podcasts,
     Playlists,
     Artists,
 }
 
 impl Screen {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Home,
         Self::Search,
         Self::Songs,
         Self::Albums,
+        Self::Podcasts,
         Self::Artists,
         Self::Playlists,
         Self::History,
@@ -134,6 +142,7 @@ impl Screen {
             Self::History => "history",
             Self::Songs => "songs",
             Self::Albums => "albums",
+            Self::Podcasts => "podcasts",
             Self::Playlists => "playlists",
             Self::Artists => "artists",
         }
@@ -146,6 +155,7 @@ impl Screen {
             Self::History => "nav-history",
             Self::Songs => "nav-songs",
             Self::Albums => "nav-albums",
+            Self::Podcasts => "nav-podcasts",
             Self::Playlists => "nav-playlists",
             Self::Artists => "nav-artists",
         }
@@ -166,6 +176,7 @@ impl Screen {
             Self::History => Destination::History,
             Self::Songs => Destination::Library(LibraryTab::Songs),
             Self::Albums => Destination::Library(LibraryTab::Albums),
+            Self::Podcasts => Destination::Library(LibraryTab::Podcasts),
             Self::Playlists => Destination::Library(LibraryTab::Playlists),
             Self::Artists => Destination::Library(LibraryTab::Artists),
         }

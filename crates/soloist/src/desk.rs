@@ -43,6 +43,7 @@ const EDIT_SETTLE: Duration = Duration::from_secs(1);
 /// song is asked for by its uri instead.
 const START_PATIENCE: Duration = Duration::from_secs(8);
 
+const EPISODE_PREFIX: &str = "spotify:episode:";
 const TRACK_PREFIX: &str = "spotify:track:";
 
 /// What Soloist needs from the Spotify provider, which owns the account's Connect session.
@@ -80,7 +81,7 @@ impl Queued {
 
     /// The provider track ID, when the entry names a song.
     fn id(&self) -> Option<&str> {
-        self.uri.strip_prefix(TRACK_PREFIX)
+        id_of(&self.uri)
     }
 }
 
@@ -658,7 +659,7 @@ impl Desk {
     }
 
     fn load(&mut self, id: TrackId, at: Duration, playing: bool) {
-        let Some(uri) = id.provider().map(|id| format!("{TRACK_PREFIX}{id}")) else {
+        let Some(uri) = id.provider().map(uri_of) else {
             return self.emit(PlaybackEvent::Unavailable {
                 id: Some(id),
                 timed_out: false,
@@ -1215,7 +1216,7 @@ impl Desk {
 
     /// Maps a same-context Spotify jump to the existing Sonora occurrence.
     fn selected_occurrence(&self, want: &Want, heard: &Heard) -> Option<String> {
-        let id = heard.uri.strip_prefix(TRACK_PREFIX)?;
+        let id = id_of(&heard.uri)?;
         if let Some(uid) = &heard.uid
             && let Some((local, _, _)) = self
                 .mapped_queue(want)
@@ -1291,8 +1292,8 @@ impl Desk {
     /// from, so Sonora's queue takes it over. It plays on meanwhile and is kept once the queue
     /// loads it.
     fn hand(&mut self, heard: Heard) {
-        let Some(track) = heard.uri.strip_prefix(TRACK_PREFIX) else {
-            // an episode or an ad has no place in Sonora's queue
+        let Some(track) = id_of(&heard.uri) else {
+            // an ad has no place in Sonora's queue
             return self.ended();
         };
         log::debug!("soloist: another app started {}", heard.uri);
@@ -1653,7 +1654,7 @@ impl Desk {
     fn loose(&self) -> bool {
         self.context
             .as_deref()
-            .is_none_or(|uri| uri.is_empty() || uri.starts_with(TRACK_PREFIX))
+            .is_none_or(|uri| uri.is_empty() || id_of(uri).is_some())
     }
 
     /// Asks Soloist for its whole queue, unless a read is under way or Soloist plays nothing of
@@ -1771,7 +1772,7 @@ impl Desk {
                 .lineup
                 .upcoming
                 .first()
-                .is_some_and(|next| uri.strip_prefix(TRACK_PREFIX) == Some(next.id.as_str()))
+                .is_some_and(|next| id_of(uri) == Some(next.id.as_str()))
     }
 
     /// Hands the wanted track back as played out, so Sonora's queue picks the next one.
@@ -1827,7 +1828,7 @@ fn rebind<'a>(
 ) -> Vec<Queued> {
     tracks
         .map(|track| {
-            let uri = format!("{TRACK_PREFIX}{}", track.id);
+            let uri = uri_of(&track.id);
             let expected = bindings.get(&track.uid);
             let fits = |entry: &Queued| loose || track.queued || !entry.by_hand();
             listed
@@ -1995,6 +1996,31 @@ impl Want {
         self.duration
             .is_some_and(|duration| duration.saturating_sub(at) <= slack)
     }
+}
+
+/// Whether a track id names a song or an episode Soloist can be asked to play.
+pub(crate) fn playable(id: &str) -> bool {
+    let id = id.strip_prefix(EPISODE_PREFIX).unwrap_or(id);
+    id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+/// The URI Soloist plays a track id as. The Spotify provider names a song by its base62 id and
+/// an episode by its whole URI.
+fn uri_of(id: &str) -> String {
+    match id.starts_with(EPISODE_PREFIX) {
+        true => id.to_owned(),
+        false => format!("{TRACK_PREFIX}{id}"),
+    }
+}
+
+/// The track id of a song or episode URI, or `None` for anything else Soloist plays, such as
+/// an ad.
+fn id_of(uri: &str) -> Option<&str> {
+    if let Some(id) = uri.strip_prefix(TRACK_PREFIX) {
+        return Some(id).filter(|id| !id.is_empty());
+    }
+    let episode = uri.strip_prefix(EPISODE_PREFIX)?;
+    (!episode.is_empty()).then_some(uri)
 }
 
 #[cfg(test)]

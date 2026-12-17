@@ -361,6 +361,12 @@ pub trait TableSource: 'static {
         false
     }
 
+    /// The height of every row where the source draws its rows itself, so the keys that walk
+    /// and page the table step by its rows rather than a table row.
+    fn row_height(&self, _metrics: &Metrics) -> Option<Pixels> {
+        None
+    }
+
     /// The skeleton rows to draw while the source has no rows yet, so the page keeps the
     /// height it is about to have. A loading source fills the viewport by default, and `None`
     /// leaves the table empty while it waits.
@@ -764,7 +770,18 @@ impl<S: TableSource> TableDelegate<S> {
 
     /// How tall a row stands, a little taller once a column folded under the title or the source
     /// asks for tall rows.
+    /// How tall the head stands over the rows, none where the source draws its rows itself.
+    fn head_height(&self, metrics: Metrics) -> Pixels {
+        match self.source.row_height(&metrics) {
+            Some(_) => Pixels::ZERO,
+            None => metrics.header,
+        }
+    }
+
     fn row_height(&self, metrics: Metrics) -> Pixels {
+        if let Some(height) = self.source.row_height(&metrics) {
+            return height;
+        }
         match self.stacked() || self.source.tall(&metrics) {
             true => metrics.table_stack,
             false => metrics.table_row,
@@ -1732,7 +1749,7 @@ impl<S: TableSource> TableState<S> {
     fn page_rows(&self, ahead: Pixels, window: &Window, cx: &App) -> usize {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let seen = self.seen(snapped(metrics.header, window), ahead);
+        let seen = self.seen(snapped(self.delegate.head_height(metrics), window), ahead);
         let band = seen.end - seen.start;
 
         ((band / row).floor() as usize).saturating_sub(1).max(1)
@@ -1758,7 +1775,7 @@ impl<S: TableSource> TableState<S> {
     fn in_view(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<RangeInclusive<usize>> {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = snapped(self.delegate.head_height(metrics), window);
         let seen = self.seen(head, ahead);
         if seen.end <= seen.start {
             return None;
@@ -1818,7 +1835,7 @@ impl<S: TableSource> TableState<S> {
 
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = snapped(self.delegate.head_height(metrics), window);
         let top = head + row * self.delegate.slot_of(display) as f32;
         let ahead = self.ahead(glided, cx);
         let seen = self.seen(head, ahead);
@@ -3284,6 +3301,57 @@ pub fn table<S: TableSource>(state: &Entity<TableState<S>>) -> Table<S> {
         base: div(),
         state: state.clone(),
         stuck: Corners::default(),
+    }
+}
+
+/// Rows a screen draws itself in place of a table, still walked by the table's keys. It holds
+/// the table's focus and answers its actions, so the arrows, Enter and the paging keys reach
+/// the rows, and it brings the selected row back into view once a search is cleared. It is the
+/// named group a screen reader lands in, so the row under the caret marks itself its active
+/// descendant.
+#[derive(IntoElement)]
+pub struct TableRows<S: TableSource> {
+    state: Entity<TableState<S>>,
+    label: SharedString,
+    rows: AnyElement,
+}
+
+impl<S: TableSource> TableRows<S> {
+    pub fn new(
+        state: &Entity<TableState<S>>,
+        label: impl Into<SharedString>,
+        rows: impl IntoElement,
+    ) -> Self {
+        Self {
+            state: state.clone(),
+            label: label.into(),
+            rows: rows.into_any_element(),
+        }
+    }
+}
+
+impl<S: TableSource> RenderOnce for TableRows<S> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = self.state;
+        state.update(cx, |table, cx| table.reveal_after_clear(window, cx));
+        let focus = state.read(cx).focus.clone();
+        div()
+            .id("table-rows")
+            .role(gpui::accesskit::Role::Group)
+            .aria_label(self.label)
+            .key_context(TABLE_CONTEXT)
+            .track_focus(&focus)
+            .on_action(window.listener_for(&state, TableState::select_next))
+            .on_action(window.listener_for(&state, TableState::select_previous))
+            .on_action(window.listener_for(&state, TableState::page_down))
+            .on_action(window.listener_for(&state, TableState::page_up))
+            .on_action(window.listener_for(&state, TableState::select_first))
+            .on_action(window.listener_for(&state, TableState::select_last))
+            .on_action(window.listener_for(&state, TableState::select_all_rows))
+            .on_action(window.listener_for(&state, TableState::select_all))
+            .on_action(window.listener_for(&state, TableState::deselect))
+            .on_action(window.listener_for(&state, TableState::activate))
+            .child(self.rows)
     }
 }
 
