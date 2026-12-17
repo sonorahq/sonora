@@ -504,11 +504,14 @@ impl Chain {
             self.next = page.next_page_id;
         }
         let complete = self.next.is_empty();
-        let reporting = self.reporting.clone();
-        Ok((
-            resolved(children, complete, speech, reporting),
-            self.has_more().then_some(self),
-        ))
+        let resolved = resolved(children, complete, speech, self.reporting.clone());
+        // The sequence provider keeps naming later pages' links, wherever this batch found it.
+        if self.reporting.sequence_provider_id.is_empty()
+            && let Some(id) = resolved.sequence_provider_id.as_ref()
+        {
+            self.reporting.sequence_provider_id = id.clone();
+        }
+        Ok((resolved, self.has_more().then_some(self)))
     }
 }
 
