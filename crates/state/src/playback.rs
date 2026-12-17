@@ -1534,6 +1534,12 @@ impl Playback {
         self.placed.is_some() && self.placed.as_deref() == self.queue.read(cx).current_uid()
     }
 
+    /// The identity of the playing queue occurrence, which stays the same while the track is
+    /// retried or reloaded on another output and changes when playback moves to another one.
+    pub(crate) fn occurrence(&self, cx: &App) -> Option<String> {
+        self.queue.read(cx).current_uid().map(str::to_owned)
+    }
+
     /// Replaces the queue with `tracks` and plays the first playable one, or a random one when
     /// shuffle is on.
     pub fn start_any(

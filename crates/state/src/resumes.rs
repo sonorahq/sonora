@@ -37,17 +37,19 @@ pub struct Resumes {
     retries: usize,
     /// The wait before a failed or partial read is asked again.
     retry: Option<Task<()>>,
-    /// The episode already moved to its kept point, so it is moved once.
-    resumed: Option<String>,
+    /// The provider id and queue occurrence of the playback start already moved to its kept
+    /// point, so it is moved once and another occurrence of the same episode is decided afresh.
+    resumed: Option<(String, Option<String>)>,
     /// How many updates the playing episode has waited for its position to settle.
     waits: usize,
     /// The episode seen playing from its beginning before its point was decided, with the
     /// playback's seek count then, so a slow answer from the provider still moves it unless the
     /// listener moved it themselves meanwhile.
     top: Option<(String, u64)>,
-    /// The episode last seen, playing or still loading, with the playback's seek count when it
-    /// first came up. A seek made while it loads counts against this.
-    seen: Option<(String, u64)>,
+    /// The episode last seen, playing or still loading, with its queue occurrence and the
+    /// playback's seek count when it first came up. A seek made while it loads counts against
+    /// this.
+    seen: Option<(String, Option<String>, u64)>,
 }
 
 impl Resumes {
@@ -195,12 +197,24 @@ impl Resumes {
         let seeks = playback.seeks();
         // a position handed over from another device is the listener's, like a seek
         let placed = playback.started_where_placed(cx);
-        if self.seen.as_ref().is_none_or(|(seen, _)| *seen != id) {
-            self.seen = Some((id.clone(), seeks));
+        let occurrence = playback.occurrence(cx);
+        if self.seen.as_ref().is_none_or(|(seen, seen_occurrence, _)| {
+            *seen != id || seen_occurrence.as_deref() != occurrence.as_deref()
+        }) {
+            self.seen = Some((id.clone(), occurrence.clone(), seeks));
+            // another episode or occurrence came up, so the one decided before is decided afresh
+            self.resumed = None;
+            self.waits = 0;
+            self.top = None;
         }
-        let since = self.seen.as_ref().map_or(seeks, |(_, since)| *since);
-        if self.resumed.as_deref() != Some(id.as_str()) {
-            // another episode came up, so the one moved before is decided afresh when it returns
+        let since = self.seen.as_ref().map_or(seeks, |(_, _, since)| *since);
+        let decided = self
+            .resumed
+            .as_ref()
+            .is_some_and(|(resumed, resumed_occurrence)| {
+                *resumed == id && resumed_occurrence.as_deref() == occurrence.as_deref()
+            });
+        if !decided {
             self.resumed = None;
             if playing && at < LEAD && self.top.as_ref().is_none_or(|(top, _)| *top != id) {
                 self.top = Some((id.clone(), since));
@@ -237,11 +251,13 @@ impl Resumes {
             let top = top && !placed;
             match kept {
                 // the player already went back there itself
-                Some(kept) if at.abs_diff(kept) <= LEAD => self.resumed = Some(id.clone()),
+                Some(kept) if at.abs_diff(kept) <= LEAD => {
+                    self.resumed = Some((id.clone(), occurrence.clone()));
+                }
                 // started from the top, so it moves to where it was left
                 Some(kept) if top || (at < LEAD && !sought) => {
                     log::debug!("resumes: moving {id} to {kept:?}");
-                    self.resumed = Some(id);
+                    self.resumed = Some((id.clone(), occurrence.clone()));
                     self.waits = 0;
                     self.top = None;
                     // only the engine here, and not as the listener's seek: another device that
@@ -259,11 +275,11 @@ impl Resumes {
                     self.waits += 1;
                     return;
                 }
-                Some(_) => self.resumed = Some(id.clone()),
+                Some(_) => self.resumed = Some((id.clone(), occurrence.clone())),
                 // the provider may still have this episode's point, so keep the start from the
                 // top open for a retry unless the listener chose another position
                 None if !self.settled && self.asked && top => return,
-                None => self.resumed = Some(id.clone()),
+                None => self.resumed = Some((id.clone(), occurrence.clone())),
             }
             self.waits = 0;
             self.top = None;
