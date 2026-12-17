@@ -317,7 +317,10 @@ impl DeviceSelection {
 
     /// Chooses `id`, or the system's default when `None`, and forgets every failure, so every
     /// device is tried afresh.
-    fn choose(&mut self, id: Option<String>) {
+    /// Returns whether a change of direct device can invalidate a stream opened before this choice.
+    fn choose(&mut self, id: Option<String>) -> bool {
+        let direct_changed = self.chosen.as_deref().filter(|id| is_direct_copy(id))
+            != id.as_deref().filter(|id| is_direct_copy(id));
         #[cfg(target_os = "macos")]
         {
             self.spatial_failure = None;
@@ -326,6 +329,7 @@ impl DeviceSelection {
         self.track_rate = None;
         self.failed.clear();
         self.failing = false;
+        direct_changed
     }
 
     /// The chosen device's cpal id, without the marker a macOS or Windows device carries when it
@@ -381,15 +385,17 @@ impl DeviceSelection {
 
     /// The ids of the devices that have failed to open.
     fn failed_ids(&self) -> Vec<String> {
-        self.failed
-            .iter()
-            .map(|failure| failure.id.clone())
-            .collect()
+        let ids = self.failed.iter().map(|failure| &failure.id);
+        #[cfg(target_os = "macos")]
+        let ids = ids.chain(&self.spatial_failure);
+        ids.cloned().collect()
     }
 
     /// Forgets the failures of the devices in `gone`.
     fn forget(&mut self, gone: &[String]) {
         self.failed.retain(|failure| !gone.contains(&failure.id));
+        #[cfg(target_os = "macos")]
+        self.spatial_failure.take_if(|id| gone.contains(id));
     }
 }
 
@@ -1172,15 +1178,8 @@ pub fn open(id: Option<&str>) -> Result<Opened> {
 /// The chosen device gives way to the default while it is not connected or would not open.
 /// Every device is tried afresh.
 pub fn choose_device(id: Option<String>) {
-    #[cfg(target_os = "macos")]
-    let switching = DeviceSelection::lock()
-        .chosen
-        .as_deref()
-        .is_some_and(is_direct)
-        != id.as_deref().is_some_and(is_direct);
-    DeviceSelection::lock().choose(id);
-    #[cfg(target_os = "macos")]
-    if switching {
+    let direct_changed = DeviceSelection::lock().choose(id);
+    if cfg!(target_os = "macos") && direct_changed {
         let open = ACTIVE_DEVICE
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

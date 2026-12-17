@@ -315,6 +315,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn changing_direct_devices_retires_the_shared_stream_opened_during_selection() {
+        let mut selection = DeviceSelection::new();
+        assert!(!selection.choose(Some("coreaudio:first".into())));
+        assert!(selection.choose(Some("direct:coreaudio:first".into())));
+        assert!(selection.choose(Some("direct:coreaudio:second".into())));
+        assert!(!selection.choose(Some("direct:coreaudio:second".into())));
+        assert!(selection.choose(None));
+    }
+
+    #[test]
+    fn failed_spatial_output_allows_core_audio_and_retries_on_reconnect() {
+        let mut selection = DeviceSelection::new();
+        let id = "coreaudio:headphones";
+        selection.spatial_failure = Some(id.into());
+        assert!(!selection.has_failed(id));
+        selection.forget(&["coreaudio:speakers".into()]);
+        assert_eq!(selection.failed_ids(), [id]);
+        selection.forget(&[id.into()]);
+        assert!(selection.spatial_failure.is_none());
+    }
+
+    #[test]
     fn queued_pcm_owns_both_channels_and_counts_frames_at_the_device_rate() {
         for rate in [44_100, 48_000] {
             let format = stereo_format(rate).unwrap();
