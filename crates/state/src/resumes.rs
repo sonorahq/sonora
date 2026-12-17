@@ -30,6 +30,9 @@ pub struct Resumes {
     asked: bool,
     /// Whether the provider's points have arrived, or failed to.
     loaded: bool,
+    /// Whether the provider's points are all known, or a retry is no longer coming, so a point
+    /// it lacks is confirmed missing rather than still on its way.
+    settled: bool,
     /// How many times a failed or partial read has been asked again.
     retries: usize,
     /// The wait before a failed or partial read is asked again.
@@ -64,6 +67,7 @@ impl Resumes {
                 this.loading = None;
                 this.asked = false;
                 this.loaded = false;
+                this.settled = false;
                 this.retries = 0;
                 this.retry = None;
                 this.resumed = None;
@@ -78,6 +82,7 @@ impl Resumes {
             loading: None,
             asked: false,
             loaded: false,
+            settled: false,
             retries: 0,
             retry: None,
             resumed: None,
@@ -133,8 +138,14 @@ impl Resumes {
                 };
                 this.loaded = true;
                 match incomplete {
-                    true => this.retry_later(cx),
-                    false => this.retries = 0,
+                    true => {
+                        let retrying = this.retry_later(cx);
+                        this.settled = !retrying;
+                    }
+                    false => {
+                        this.retries = 0;
+                        this.settled = true;
+                    }
                 }
                 this.follow(cx);
                 cx.notify();
@@ -144,10 +155,10 @@ impl Resumes {
     }
 
     /// Asks again for points a failed or partial read left out, a few times at most, since the
-    /// failure may only be the network.
-    fn retry_later(&mut self, cx: &mut Context<Self>) {
+    /// failure may only be the network. Answers whether a retry was scheduled.
+    fn retry_later(&mut self, cx: &mut Context<Self>) -> bool {
         if self.retries >= RETRIES {
-            return;
+            return false;
         }
         self.retries += 1;
         self.retry = Some(cx.spawn(async move |this, cx| {
@@ -159,6 +170,7 @@ impl Resumes {
             })
             .ok();
         }));
+        true
     }
 
     /// Keeps the playing episode's point, and moves an episode that starts from its beginning
@@ -248,6 +260,9 @@ impl Resumes {
                     return;
                 }
                 Some(_) => self.resumed = Some(id.clone()),
+                // the provider may still have this episode's point, so keep the start from the
+                // top open for a retry unless the listener chose another position
+                None if !self.settled && self.asked && top => return,
                 None => self.resumed = Some(id.clone()),
             }
             self.waits = 0;
