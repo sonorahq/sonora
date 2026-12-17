@@ -2124,6 +2124,13 @@ fn playable<'a>(track_id: &str, data: &'a Value) -> Result<(String, &'a str)> {
     Ok((effective_id, token))
 }
 
+/// How a stream served as `format` is encoded, going by its level in `QUALITIES`. `None` for an
+/// upload, whose bit rate Deezer does not say.
+pub(crate) fn encoding(format: &str) -> Option<Encoding> {
+    let level = FORMATS.iter().position(|known| *known == format)?;
+    Some(QUALITIES.get(level)?.encoding)
+}
+
 /// The formats to try for a level, from its own down to the lowest.
 fn formats_from(quality: Quality) -> &'static [&'static str] {
     let first = match quality.within(QUALITIES) {
