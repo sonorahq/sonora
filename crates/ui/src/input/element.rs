@@ -1,9 +1,9 @@
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, BoxShadow, ContentMask, Context, CursorStyle, DispatchPhase, Element,
-    ElementInputHandler, Entity, GlobalElementId, InspectorElementId, LayoutId, MouseButton,
-    MouseMoveEvent, PaintQuad, Pixels, Point, ShapedLine, Style, TextRun, UnderlineStyle, Window,
-    div, fill, point, px, relative, size, svg,
+    App, Bounds, BoxShadow, ContentMask, Context, CursorStyle, DispatchPhase, Div, Element,
+    ElementInputHandler, Entity, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton,
+    MouseMoveEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
+    UnderlineStyle, Window, div, fill, point, px, relative, size, svg,
 };
 
 use i18n::t;
@@ -29,6 +29,24 @@ const FOCUS_RING: f32 = 0.25;
 const RING: f32 = 0.4;
 /// How far that ring reaches past the field.
 const RING_WIDTH: Pixels = px(2.);
+/// The room inside a field's edge before its icon, the side of its icon and the room between its
+/// icon and its text, in rems.
+const INSET: f32 = 0.75;
+const ICON: f32 = 1.;
+const GAP: f32 = 0.5;
+/// How thick a field's edge is, as `border_1` draws it.
+const EDGE: Pixels = px(1.);
+
+/// Where a compact field draws its icon and its text, from its left edge.
+#[derive(Clone, Copy, Debug)]
+pub struct FieldMarks {
+    /// Where its icon starts.
+    pub icon_start: Pixels,
+    /// The side of its icon.
+    pub icon: Pixels,
+    /// The room between its icon and its text.
+    pub gap: Pixels,
+}
 
 struct Text {
     input: Entity<Input>,
@@ -396,14 +414,7 @@ impl Render for Input {
                 (!self.masked && !self.content.is_empty()).then(|| self.content.clone()),
                 |this, value| this.aria_value(value),
             )
-            .flex()
-            .flex_1()
-            .items_center()
-            .gap_2()
-            .min_w_0()
-            .h(height)
-            .px_3()
-            .rounded(radius)
+            .map(|this| frame(this, height, radius))
             // a field tucked into a frosted menu takes the menu's own translucent row fill, since
             // a flat one would sit on the frost as a solid slab
             .map(
@@ -411,7 +422,7 @@ impl Render for Input {
                     (true, ..) => this,
                     (false, true, _, true) => this.glass(cx),
                     (false, false, true, true) => this.bg(theme.secondary_hover),
-                    _ => this.bg(theme.foreground.opacity(FILL)),
+                    _ => this.bg(Input::fill(cx)),
                 },
             )
             .when(self.blurred, |this| this.shadow_sm())
@@ -466,7 +477,7 @@ impl Render for Input {
                         .path(icons::path(path))
                         .map(|icon| match self.bare {
                             true => icon.size_5(),
-                            false => icon.size_4(),
+                            false => icon.size(gpui::rems(ICON)),
                         })
                         .flex_none()
                         .text_color(theme.muted_foreground),
@@ -509,5 +520,65 @@ impl Render for Input {
                 |this, keystroke| this.child(crate::Kbd::new(keystroke)),
             )
             .when_some(context_menu, |this, menu| this.child(menu))
+    }
+}
+
+/// Lays out `this` as a field's frame of `height`: its icon, text and extras in one row, inset
+/// from rounded ends. A still field shares it, so the two never drift apart.
+fn frame<E: Styled>(this: E, height: Pixels, radius: Pixels) -> E {
+    this.flex()
+        .flex_1()
+        .items_center()
+        .gap(gpui::rems(GAP))
+        .min_w_0()
+        .h(height)
+        .px(gpui::rems(INSET))
+        .rounded(radius)
+}
+
+impl Input {
+    /// Where a compact field with an edge draws its icon and its text, so a drawing of the field
+    /// somewhere else lines up with it to the pixel.
+    pub fn marks(cx: &App) -> FieldMarks {
+        let rem = cx.theme().font_size;
+        FieldMarks {
+            icon_start: EDGE + rem * INSET,
+            icon: rem * ICON,
+            gap: rem * GAP,
+        }
+    }
+
+    /// The fill of a field that stands on its own, rather than tucked into a menu or blurred.
+    pub fn fill(cx: &App) -> Hsla {
+        cx.theme().foreground.opacity(FILL)
+    }
+
+    /// Draws a compact field with `icon` and the hint `hint` as a working one looks while it is
+    /// empty and unfocused. It takes no input, so a bar being arranged can show its field where
+    /// it stands without the field taking the presses that drag it. It keeps the width it is given
+    /// unless its row is narrower.
+    pub fn still(icon: &str, hint: SharedString, cx: &App) -> Div {
+        let theme = cx.theme();
+        frame(div(), theme.metrics.control_small, theme.radius)
+            .flex_initial()
+            .bg(Input::fill(cx))
+            .border_1()
+            .border_color(theme.border)
+            .overflow_hidden()
+            .child(
+                svg()
+                    .path(icons::path(icon))
+                    .size(gpui::rems(ICON))
+                    .flex_none()
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_color(theme.muted_foreground)
+                    .child(hint),
+            )
     }
 }
