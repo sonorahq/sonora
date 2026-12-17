@@ -340,7 +340,8 @@ pub trait Dj: Send + Sync {
     fn speaks(&self, track: &TrackId) -> bool;
 
     /// The spoken links the DJ says before `song`, in order, in any set loaded. A set
-    /// lists songs alone, and the player puts these back in front of them.
+    /// played back carries its links already; a list of songs alone, such as the playlist page,
+    /// gets these put back in front of them.
     fn lead_in(&self, song: &TrackId) -> Vec<Track>;
 }
 
