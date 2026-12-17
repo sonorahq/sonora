@@ -434,7 +434,11 @@ fn open_window(cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     let decorations = settings.window_decorations();
     #[cfg(target_os = "macos")]
-    let traffic_lights = views::traffic_lights(settings, cx.theme().metrics.title_bar);
+    let traffic_lights = {
+        // AppKit places the buttons in screen points before the window takes its zoom.
+        let zoom = settings.interface_scale();
+        views::traffic_lights(settings, cx.theme().metrics.title_bar, zoom).map(|side| side * zoom)
+    };
     #[cfg(not(target_os = "macos"))]
     let traffic_lights = gpui::point(px(9.), px(9.));
     let look = settings.look();
@@ -469,6 +473,7 @@ fn open_window(cx: &mut App) {
             #[cfg(target_os = "linux")]
             x11_icon::install(window);
             window.set_rem_size(cx.theme().font_size);
+            window.set_zoom(Sonora::global(cx).settings.read(cx).interface_scale(), cx);
             #[cfg(target_os = "windows")]
             set_corner_preference(
                 window,
