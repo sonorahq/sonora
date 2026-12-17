@@ -1188,7 +1188,10 @@ impl Playback {
         else {
             return false;
         };
-        let shuffled = self.queue.read(cx).shuffle();
+        let shuffled = self.queue.read(cx).shuffle()
+            && tracks
+                .get(index)
+                .is_some_and(|track| ListenMode::of(Some(track)).reorders());
         let mut upcoming: Vec<_> = tracks
             .iter()
             .enumerate()
@@ -1555,7 +1558,8 @@ impl Playback {
         self.start_any(tracks, origin, cx);
     }
 
-    /// Which of `tracks` a collection opens with.
+    /// Which of `tracks` a collection opens with. Shuffle chooses only among songs, so episodes
+    /// and stations keep their listed order.
     fn opener(&self, tracks: &[Track], cx: &Context<Self>) -> Option<usize> {
         let playable = tracks
             .iter()
@@ -1563,10 +1567,21 @@ impl Playback {
             .filter(|(_, track)| track.playable && self.unreachable_reason(track, cx).is_none())
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
-        match self.queue.read(cx).shuffle() {
-            true => fastrand::choice(&playable).copied(),
-            false => playable.first().copied(),
+        if self.queue.read(cx).shuffle() {
+            let songs = playable
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    tracks
+                        .get(index)
+                        .is_some_and(|track| ListenMode::of(Some(track)).reorders())
+                })
+                .collect::<Vec<_>>();
+            if !songs.is_empty() {
+                return fastrand::choice(&songs).copied();
+            }
         }
+        playable.first().copied()
     }
 
     /// Plays `seed` now and fills the queue behind it with its radio once that arrives.

@@ -532,7 +532,9 @@ impl<O: Clone + PartialEq> Order<O> {
             return;
         }
         self.shuffle = on;
-        if self.current.is_some() || self.past.is_empty() {
+        let listening =
+            crate::live::ListenMode::of(self.current.as_ref().map(|entry| entry.track.as_ref()));
+        if (self.current.is_some() || self.past.is_empty()) && listening.reorders() {
             self.reorder();
         }
         self.changed();
@@ -1031,7 +1033,9 @@ impl<O: Clone + PartialEq> Order<O> {
         let mut past = source;
         self.upcoming = past.split_off(split).into();
         self.suggested += 1;
-        if self.shuffle {
+        let listening =
+            crate::live::ListenMode::of(self.current.as_ref().map(|entry| entry.track.as_ref()));
+        if self.shuffle && listening.reorders() {
             self.reorder();
             past.clear();
         }
@@ -1455,10 +1459,13 @@ impl<O: Clone + PartialEq> Order<O> {
 
     /// Moves on to the next song and answers it, or nothing when the queue has run out.
     pub fn advance(&mut self) -> Option<Track> {
+        let before =
+            crate::live::ListenMode::of(self.current.as_ref().map(|entry| entry.track.as_ref()));
         let next = self.upcoming.pop_front()?;
         if let Some(played) = self.current.replace(next) {
             self.past.push(played);
         }
+        self.settle(before);
         self.changed();
         self.current().cloned()
     }
@@ -1496,6 +1503,8 @@ impl<O: Clone + PartialEq> Order<O> {
     /// Selects a song in play order. Replaying history queues the interrupted songs first;
     /// selecting the collection preserves manual additions, while selecting a suggestion skips them.
     pub fn select(&mut self, position: QueuePosition) -> Option<Track> {
+        let before =
+            crate::live::ListenMode::of(self.current.as_ref().map(|entry| entry.track.as_ref()));
         match position {
             QueuePosition::Past(index) => {
                 if !select_past(&mut self.past, &mut self.current, &mut self.upcoming, index) {
@@ -1514,8 +1523,47 @@ impl<O: Clone + PartialEq> Order<O> {
             }
             _ => return None,
         }
+        self.settle(before);
         self.changed();
         self.current().cloned()
+    }
+
+    /// Restores the collection order while an episode plays and shuffles the songs again once a
+    /// song follows, keeping the shuffle setting for them.
+    fn settle(&mut self, before: crate::live::ListenMode) {
+        let after =
+            crate::live::ListenMode::of(self.current.as_ref().map(|entry| entry.track.as_ref()));
+        if !self.shuffle || before.reorders() == after.reorders() {
+            return;
+        }
+        let slots = self
+            .upcoming
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.kind == QueueKind::Context)
+            .map(|(at, _)| at)
+            .collect::<Vec<_>>();
+        let mut context = self
+            .upcoming
+            .iter()
+            .filter(|entry| entry.kind == QueueKind::Context)
+            .cloned()
+            .collect::<Vec<_>>();
+        match after.reorders() {
+            true => fastrand::shuffle(&mut context),
+            false => {
+                let source = &self.source;
+                context.sort_by_key(|entry| {
+                    source
+                        .iter()
+                        .position(|known| known.uid == entry.uid)
+                        .unwrap_or(usize::MAX)
+                });
+            }
+        }
+        for (slot, entry) in slots.into_iter().zip(context) {
+            self.upcoming[slot] = entry;
+        }
     }
 }
 
@@ -2211,5 +2259,67 @@ mod tests {
         order.rewind();
 
         assert_eq!(held(&order), ["0", "1", "2", "3", "4", "5"]);
+    }
+
+    fn episode(id: &str) -> Track {
+        Track {
+            meta: music::TrackMeta {
+                episode: true,
+                ..Default::default()
+            }
+            .into(),
+            ..track(id)
+        }
+    }
+
+    #[test]
+    fn an_episode_reached_in_a_shuffled_queue_plays_the_collection_in_order() {
+        let mut order = Order::<()>::new(true);
+        let tracks = vec![
+            track("s0"),
+            episode("e1"),
+            track("s1"),
+            episode("e2"),
+            track("s2"),
+        ];
+        order.start(tracks, 0, None);
+        let entries = ["e1", "e2", "s2", "s1"].map(|name| {
+            order
+                .source
+                .iter()
+                .find(|entry| entry.track.name == name)
+                .cloned()
+                .expect("the collection holds every track")
+        });
+        order.upcoming = entries.into_iter().collect();
+
+        order.advance();
+
+        let names: Vec<_> = order.upcoming().map(|track| track.name.as_str()).collect();
+        assert_eq!(names, ["s1", "e2", "s2"]);
+    }
+
+    #[test]
+    fn shuffle_waits_while_an_episode_plays() {
+        let mut order = Order::<()>::new(false);
+        let tracks = vec![
+            episode("e1"),
+            episode("e2"),
+            track("s1"),
+            track("s2"),
+            track("s3"),
+        ];
+        order.start(tracks, 0, None);
+
+        order.set_shuffle(true);
+        let names: Vec<_> = order.upcoming().map(|track| track.name.as_str()).collect();
+        assert_eq!(names, ["e2", "s1", "s2", "s3"]);
+
+        order.advance();
+        order.advance();
+        assert!(order.shuffle());
+        let mut names: Vec<_> = order.upcoming().map(|track| track.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, ["s2", "s3"]);
     }
 }
