@@ -95,6 +95,9 @@ impl SidebarLeft {
         // a Comments item placed here shows while a song can carry them
         let comments = Sonora::global(cx).comments.clone();
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+        // a Chapters item placed here shows once the playing episode's chapters arrive
+        let chapters = Sonora::global(cx).chapters.clone();
+        cx.observe(&chapters, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();

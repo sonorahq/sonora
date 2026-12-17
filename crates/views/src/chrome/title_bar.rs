@@ -143,6 +143,9 @@ impl TitleBar {
         // and Comments while a song can carry them
         cx.observe(&Sonora::global(cx).comments.clone(), |_, _, cx| cx.notify())
             .detach();
+        // and Chapters once the playing episode's chapters arrive
+        cx.observe(&Sonora::global(cx).chapters.clone(), |_, _, cx| cx.notify())
+            .detach();
         Self {
             navigation,
             settings,
