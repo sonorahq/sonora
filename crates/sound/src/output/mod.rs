@@ -783,6 +783,12 @@ impl Device {
     /// How long the stream takes to play out everything it may hold.
     fn drain(&self) -> Duration {
         let frames = f64::from(self.info.buffer * DRAIN_BUFFERS);
+        #[cfg(target_os = "macos")]
+        let frames = match &self.stream {
+            Stream::Spatial(_) => frames
+                .max(output_spatial::queued_frames(self.info.format.rate, self.info.buffer) as f64),
+            _ => frames,
+        };
         Duration::from_secs_f64(frames / f64::from(self.info.format.rate.max(1)))
     }
 

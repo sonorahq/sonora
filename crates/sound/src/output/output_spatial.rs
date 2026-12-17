@@ -155,23 +155,21 @@ impl Renderer {
         }
     }
 
-    /// Feeds two buffers ahead of the audio clock so pauses and seeks stay responsive.
+    /// Keeps enough PCM queued for Bluetooth latency even at the smallest hardware buffer size.
     fn run(&self, mut source: MixerSource, frames: u32, commands: Receiver<Command>) -> Result<()> {
         let mut samples = vec![0.0; frames as usize * 2];
+        let target = queued_frames(self.rate as u32, frames);
         let frames = i64::from(frames);
+        let refill = target - frames;
         loop {
             match commands.recv() {
                 Ok(Command::Play) => {}
                 Ok(Command::Pause) => continue,
                 _ => return Ok(()),
             }
-            autoreleasepool(|_| -> Result<()> {
-                self.enqueue(&mut source, &mut samples, 0)?;
-                self.enqueue(&mut source, &mut samples, frames)?;
-                unsafe { self.clock.setRate_time(1.0, CMTime::new(0, self.rate)) };
-                Ok(())
-            })?;
-            let mut next = frames * 2;
+            self.prime(&mut source, &mut samples, target)?;
+            let mut next = target;
+            let mut restarting = false;
             let mut progress = Instant::now();
             loop {
                 let now = unsafe {
@@ -188,14 +186,23 @@ impl Renderer {
                     progress.elapsed() < Duration::from_secs(3),
                     "audio renderer stalled"
                 );
-                if next - now <= frames && unsafe { self.audio.isReadyForMoreMediaData() } {
-                    next = next.max(now);
-                    autoreleasepool(|_| self.enqueue(&mut source, &mut samples, next))?;
-                    next += frames;
-                    progress = Instant::now();
+                if next < now {
+                    ensure!(!restarting, "audio clock kept skipping past queued audio");
+                    restarting = true;
+                    log::debug!("output: refilling after a late Bluetooth buffer");
+                    self.reset();
+                    self.prime(&mut source, &mut samples, target)?;
+                    next = target;
+                } else {
+                    while next - now <= refill && unsafe { self.audio.isReadyForMoreMediaData() } {
+                        autoreleasepool(|_| self.enqueue(&mut source, &mut samples, next))?;
+                        next += frames;
+                        restarting = false;
+                        progress = Instant::now();
+                    }
                 }
                 let wait = Duration::from_secs_f64(
-                    (next - now - frames).clamp(0, frames) as f64 / f64::from(self.rate),
+                    (next - now - refill).clamp(0, frames) as f64 / f64::from(self.rate),
                 );
                 match commands.recv_timeout(wait.max(Duration::from_millis(1))) {
                     Ok(Command::Play) | Err(RecvTimeoutError::Timeout) => {}
@@ -205,6 +212,15 @@ impl Renderer {
             }
             self.reset();
         }
+    }
+
+    /// Starts the clock only once consecutive audio packets cover the entire preroll.
+    fn prime(&self, source: &mut MixerSource, samples: &mut [f32], target: i64) -> Result<()> {
+        for first in (0..target).step_by(samples.len() / 2) {
+            autoreleasepool(|_| self.enqueue(source, samples, first))?;
+        }
+        unsafe { self.clock.setRate_time(1.0, CMTime::new(0, self.rate)) };
+        Ok(())
     }
 
     /// A mixer without a playing source yields silence until the next source joins.
@@ -230,6 +246,12 @@ impl Drop for Renderer {
     fn drop(&mut self) {
         self.reset();
     }
+}
+
+/// Keeps 200 ms ahead of the presentation clock plus one whole buffer for the next refill.
+pub(super) fn queued_frames(rate: u32, frames: u32) -> i64 {
+    let reserve = rate.div_ceil(5).next_multiple_of(frames);
+    i64::from(reserve) + i64::from(frames)
 }
 
 /// Describes a stereo frame as two packed, native-endian 32-bit floats.
@@ -334,6 +356,19 @@ mod tests {
         assert_eq!(selection.failed_ids(), [id]);
         selection.forget(&[id.into()]);
         assert!(selection.spatial_failure.is_none());
+    }
+
+    #[test]
+    fn bluetooth_reserve_survives_a_slow_refill_at_every_buffer_size() {
+        for rate in [44_100, 48_000] {
+            for frames in super::super::BUFFERS {
+                let queued = queued_frames(rate, frames);
+                let remaining = queued - i64::from(frames) - i64::from(rate) * 150 / 1000;
+                assert!(remaining >= i64::from(rate) / 20);
+                assert_eq!(queued % i64::from(frames), 0);
+                assert!(queued < i64::from(rate) / 2);
+            }
+        }
     }
 
     #[test]
