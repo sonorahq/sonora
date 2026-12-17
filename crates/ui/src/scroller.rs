@@ -49,6 +49,8 @@ pub struct Scroller {
     keep: Option<usize>,
     /// The key each direct child anchors its hold by, when it is not the child's position.
     keys: Option<Vec<usize>>,
+    /// Chrome laid over the region where it stands rather than scrolled with the content.
+    overlay: Option<AnyElement>,
 }
 
 impl Scroller {
@@ -73,6 +75,7 @@ impl Scroller {
             reflowed: false,
             keep: None,
             keys: None,
+            overlay: None,
         }
     }
 
@@ -190,6 +193,15 @@ impl Scroller {
         self.fade_bottom = height.max(Pixels::ZERO);
         self
     }
+
+    /// Lays `overlay` over the content and under the scrollbar, in the region's own place rather
+    /// than the content's, for chrome pinned over what scrolls by. It stays out of the content,
+    /// so it neither counts toward the scroll range nor takes a child's place in a hold. It
+    /// positions itself absolutely and is clipped to the region.
+    pub fn overlay(mut self, overlay: impl IntoElement) -> Self {
+        self.overlay = Some(overlay.into_any_element());
+        self
+    }
 }
 
 impl Styled for Scroller {
@@ -231,6 +243,7 @@ impl RenderOnce for Scroller {
             reflowed,
             keep,
             keys,
+            overlay,
         } = self;
         let hold = hold.filter(|_| owns_scroll);
         let key = |place: usize| match &keys {
@@ -347,6 +360,9 @@ impl RenderOnce for Scroller {
                         |this| this.fade_edges(fade_top_end, fade_bottom_end),
                     )
                     .child(surface),
+            )
+            .children(
+                overlay.map(|overlay| div().absolute().inset_0().overflow_hidden().child(overlay)),
             )
             .child(bar)
     }

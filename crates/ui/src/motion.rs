@@ -315,6 +315,13 @@ pub fn ease_in_out_expo(progress: f32) -> f32 {
     cubic_bezier(progress.clamp(0., 1.), 0.87, 0., 0.13, 1.)
 }
 
+/// The Hermite S-curve, which starts and lands at rest and never overshoots. Motion that follows
+/// the scroll frame by frame eases through it, since it costs a few multiplications.
+pub fn smoothstep(progress: f32) -> f32 {
+    let progress = progress.clamp(0., 1.);
+    progress * progress * (3. - 2. * progress)
+}
+
 fn cubic_bezier(progress: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     if progress == 0. || progress == 1. {
         return progress;

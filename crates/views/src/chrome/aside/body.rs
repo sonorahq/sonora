@@ -8,6 +8,7 @@ use gpui::prelude::*;
 
 use gpui::{Context, Pixels, Point, SharedString, WeakEntity, Window};
 
+use super::interlude::Interlude;
 use super::rows::RowLook;
 use super::sheet::{LyricsSheet, Touch};
 
@@ -50,10 +51,8 @@ pub(super) struct ScrollerLook {
     pub(super) bar_clearance: Pixels,
     pub(super) gap: Pixels,
     pub(super) padding: Pixels,
-    /// The verse size, which the faded edges and the resolve are measured by.
+    /// The verse size, which the faded edges are measured by.
     pub(super) verse: Pixels,
-    /// The take of the answer the sheet is coming in on, while it does.
-    pub(super) resolving: Option<u64>,
 }
 
 /// One row of a synced sheet.
@@ -61,29 +60,34 @@ pub(super) struct ScrollerLook {
 pub(super) enum Item {
     /// A row far off screen, which only takes its height.
     Spare(Pixels),
-    /// The melody break before a line.
+    /// The melody break before a line, while its dots show.
     Break(BreakItem),
+    /// A melody break that is not playing, which takes no room.
+    Folded,
     /// A synced line, boxed since it is by far the largest row.
     Verse(Box<VerseItem>),
     /// The credit under the lines.
     Credit(CreditItem),
 }
 
-/// The melody break before the line `index`, standing at `row` of the sheet.
+/// The melody break before the line `index`, standing at `row` of the sheet while its dots show.
 #[derive(Clone, PartialEq)]
 pub(super) struct BreakItem {
     pub(super) index: usize,
     pub(super) row: usize,
     /// Where the break starts in the song, which a click on it seeks to.
     pub(super) at: Duration,
-    /// How far the break has played, from 0 to 1.
-    pub(super) progress: f32,
-    /// Whether the line after it has started.
-    pub(super) past: bool,
+    /// The dots, as the song stands in the break or left it.
+    pub(super) interlude: Interlude,
+    /// How tall the dots' room stands as it opens and closes.
+    pub(super) room: Pixels,
+    /// How much of the gap under the row is still shut, which the row gives back below it.
+    pub(super) shut: Pixels,
+    /// Whether the sheet reads from the right, which puts the dots against that edge.
+    pub(super) mirrored: bool,
+    /// Whether the dots glow where sung words do.
+    pub(super) glow: bool,
     pub(super) touch: Touch,
-    /// Whether the break is the one playing.
-    pub(super) breaking: bool,
-    pub(super) softness: f32,
     pub(super) translation: Pixels,
 }
 

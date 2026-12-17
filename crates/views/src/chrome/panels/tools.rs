@@ -8,10 +8,20 @@ use input::{
     TogglePowerbar, ToggleQueue,
 };
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
-use state::{Item, SideTab, Sonora};
+use state::{Item, SideTab, Slot, Sonora};
 
 use crate::chrome::SidebarRight;
 use crate::shared::nav::{any_stations, entry_offered};
+
+/// How an item draws in a slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// The button every slot draws its items as, in the slot's own variant.
+    Button,
+    /// A field showing the Fluent key `hint` until something is typed in it. The bar that holds
+    /// it draws the working field and arranging draws it still, at the same size.
+    Field { hint: &'static str },
+}
 
 /// One kind of item a bar can hold. A page item only names its page and the rest follows from
 /// it, while an item that does something else says what a press does and when it is lit.
@@ -54,6 +64,12 @@ pub(crate) trait Tool {
     /// and an item with state of its own is drawn by its bar.
     fn pressable(&self) -> bool {
         true
+    }
+
+    /// How the item draws in `slot`. An item that looks other than the slot's own buttons there
+    /// says so here, and the bars, their tiles and the drag that arranges them all follow it.
+    fn look(&self, _slot: Slot) -> Look {
+        Look::Button
     }
 
     /// What a press does. A page item opens its page.
@@ -111,7 +127,8 @@ impl Tool for Home {
     }
 }
 
-/// The search page, which opens with its field focused.
+/// The search page, which opens with its field focused. In the middle of the title bar it is the
+/// search field itself.
 struct Search;
 
 impl Tool for Search {
@@ -129,6 +146,15 @@ impl Tool for Search {
 
     fn press(&self, window: &mut Window, cx: &mut App) {
         window.dispatch_action(Box::new(OpenSearch), cx);
+    }
+
+    fn look(&self, slot: Slot) -> Look {
+        match slot {
+            Slot::TitleCenter => Look::Field {
+                hint: "search-placeholder",
+            },
+            _ => Look::Button,
+        }
     }
 }
 

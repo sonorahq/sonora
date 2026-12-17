@@ -9,6 +9,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Search, follow and play Spotify podcasts from their own library page.
+- Jump between podcast chapters and skip 15 seconds back or forward.
+- Discover top and trending podcasts and read show and episode descriptions.
+- Read along with podcast episodes through their word-synced transcripts.
+- Pick up podcast episodes where you left off, with the time left shown.
+- Search, save and play YouTube Music podcasts, with chapters for any video.
+- Search, follow and play Apple Podcasts shows, and see their top charts.
+
+### Changed
+
+- Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.
+
+### Fixed
+
+- Better lyrics arriving mid-song fade in only the lines they change.
+
+## [0.54.0] - 2026-12-15
+
+### Added
+
+- Join a Session whatever streaming service you and the others listen on.
+- Copy link on a song, album or artist offers a Sonora link that opens on any service, through sono.rs.
 - Settings → Appearance has a Background image. Pick a picture or an animated GIF and it shows behind the whole app, and Opacity sets how much of it shows.
 - Show or hide the sidebar with Cmd+B, or Ctrl+B on Linux and Windows.
 - Jump to Home, Recents, your library pages and Radio with keyboard shortcuts.
@@ -33,13 +55,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Long comments fold to four lines until you choose Read more.
 - Repost a SoundCloud song from its menu or its page.
 - View account in the account menu opens your Spotify or SoundCloud profile.
-- Search, follow and play Spotify podcasts from their own library page.
-- Jump between podcast chapters and skip 15 seconds back or forward.
-- Discover top and trending podcasts and read show and episode descriptions.
-- Read along with podcast episodes through their word-synced transcripts.
-- Pick up podcast episodes where you left off, with the time left shown.
-- Search, save and play YouTube Music podcasts, with chapters for any video.
-- Search, follow and play Apple Podcasts shows, and see their top charts.
 - Find word-synced lyrics from Unison, the community lyrics database.
 - History keeps the songs you played on SoundCloud elsewhere.
 - The player's song title opens a SoundCloud song's own page.
@@ -48,6 +63,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sonora updates Soloist to the build Spotify publishes when it starts.
 - Select several songs in the queue, with Ctrl and Shift, and move them together.
 - Drag several songs at once to a new place in a playlist or the queue.
+- Deezer tracks show their bit depth or bit rate in the signal path.
+- Place buttons in the middle of the title bar, where Search becomes a field to type in.
+- Show compact headers when scrolling down in playlist, albums, and artist pages.
+- Switch between your YouTube channels and Google accounts from Settings or the account menu.
 
 ### Changed
 
@@ -83,6 +102,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Dragging several selected songs onto a playlist or the queue takes all of them.
 - Sidebars open and close at the chosen animation speed.
 - The window has rounded corners on GNOME, which draws no frame of its own.
+- Vowel marks and conjuncts in Hindi and other Indic scripts stay whole on the sung lyrics line.
+- Sung lyrics keep cursive and top-bar scripts (such as Hindi, Bengali, Punjabi and Arabic in mixed lines) shaped whole as words swell.
+- Romanized lyrics no longer show detached virama or diacritic marks.
 - Letters like "fi" and "fl" no longer overlap on the sung lyrics line.
 - A name written with reversed text no longer flips the line it is in.
 - Search suggestions no longer offer artists whose page opens nothing.
@@ -99,6 +121,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Comment, like and play counts write their fraction the way your language does, as in 2,7K in German.
 - With Soloist, Spotify Connect shows recently played tracks from Sonora, and jumping within the queue keeps the current playlist and queue intact.
 - Queue history removals no longer scroll back to the playing song.
+- A reshuffled queue no longer lists songs twice after a restart.
+- The Korean, Indonesian and Persian translations are complete again.
 
 ## [0.53.0] - 2026-12-08
 
@@ -129,7 +153,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Listens sent to ListenBrainz from a streaming service name the service and link to the song on it, and every listen carries the credited artists, the track and disc number and the MusicBrainz release group and track when they are known.
 - Opening an M3U or M3U8 playlist file plays the music files it lists, and dropping one on the queue queues them all. Sonora shows up in Open With for playlist files as well. Dropping a folder on the queue adds all the music files directly inside it.
 - `"scrobble_percent"` in settings.json sets how much of a song has to play before it scrobbles, from 50 to 100, and `"scrobble_four_minutes": false` stops four minutes of listening from scrobbling a long song early.
-- Join a Session whatever streaming service you and the others listen on.
 
 ### Changed
 
@@ -3263,7 +3286,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.53.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/sonorahq/sonora/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/sonorahq/sonora/compare/v0.51.1...v0.52.0
 [0.51.1]: https://github.com/sonorahq/sonora/compare/v0.51.0...v0.51.1

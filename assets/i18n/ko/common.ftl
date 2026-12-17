@@ -93,6 +93,7 @@ toolbar-menu = 도구 모음
 toolbar-sidebar = 사이드바
 toolbar-sidebar-right = 가사 및 재생 목록
 panels-slot-title-start = 제목 표시줄(시작)
+panels-slot-title-center = 제목 표시줄(중앙)
 panels-slot-title-end = 제목 표시줄(끝)
 panels-slot-sidebar = 사이드바
 panels-slot-library = 사이드바 라이브러리

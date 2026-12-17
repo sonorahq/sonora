@@ -514,7 +514,7 @@ impl DetailView {
         TableMemory::of(&key).restore(&self.settings, &self.table, cx);
     }
 
-    fn header(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+    fn header(&self, window: &Window, cx: &Context<Self>) -> PageHero {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let header = self.detail.read(cx).header();
@@ -621,15 +621,6 @@ impl DetailView {
                 .left()
                 .menu(menu.lead(folded))
         });
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(ACTION_GAP)
-            .child(play)
-            .children(shuffle)
-            .children(library)
-            .children(download)
-            .children(overflow);
 
         let cover = header.and_then(|header| header.cover.clone());
         let detail = self.detail.read(cx);
@@ -666,7 +657,11 @@ impl DetailView {
             .when_some(view_cover, |hero, on_cover| hero.on_cover_click(on_cover))
             .eyebrow(eyebrow)
             .meta(strip)
-            .actions(actions)
+            .action(play)
+            .actions(shuffle)
+            .actions(library)
+            .actions(download)
+            .actions(overflow)
             .drag_start(move |event, window, cx| {
                 window.prevent_default();
                 view.update(cx, |this, cx| {
@@ -675,7 +670,6 @@ impl DetailView {
                 })
                 .ok();
             })
-            .into_any_element()
     }
 
     /// Opens the album's or the playlist's `large` cover in the viewer.
@@ -950,7 +944,7 @@ impl Render for DetailView {
         });
 
         let rails = self.recommended(cx);
-        let stage = self.stage(window, cx);
+        let stage = self.stage(cx);
         let release_at = self
             .detail
             .read(cx)
@@ -977,7 +971,7 @@ impl Render for DetailView {
                     .hold()
                     .pt(inset)
                     .pb(inset)
-                    .child(stage)
+                    .sticky_header(stage, self.header(window, cx), window, cx)
                     // The countdown keeps its place while it is away, so the table stays the
                     // page's third child and its rows are measured from the same child each frame.
                     .child(
@@ -1023,11 +1017,11 @@ impl DetailView {
     /// The hero with its cover washed down to its colours behind it. The banner's room is kept
     /// while the header loads, so the skeleton stands where the hero will, and a header with no
     /// cover goes without.
-    fn stage(&self, window: &Window, cx: &Context<Self>) -> Stage {
+    fn stage(&self, cx: &Context<Self>) -> Stage {
         let header = self.detail.read(cx).header();
         let cover = header.map(|header| header.cover.clone());
         let preview = header.and_then(|header| header.cover_preview.clone());
-        Stage::new(self.header(window, cx), &self.scrollbar).map(|stage| match cover {
+        Stage::backdrop(&self.scrollbar).map(|stage| match cover {
             Some(None) => stage,
             cover => stage.cover(cover.flatten(), preview),
         })
