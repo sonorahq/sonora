@@ -2468,6 +2468,15 @@ impl Playback {
             .filter(|dj| dj.is_dj(origin.id.as_str()))
     }
 
+    /// Whether `id` is one of the DJ's spoken links rather than a song.
+    pub fn speaks(&self, id: &TrackId, cx: &App) -> bool {
+        self.session
+            .read(cx)
+            .features_of(Shelf::of_track(id))
+            .get::<dyn Dj>()
+            .is_some_and(|dj| dj.speaks(id))
+    }
+
     /// Whether this app is playing one of the DJ's spoken links, during which the listener
     /// cannot pause, seek, go back or change the sound, only skip ahead or ask for another
     /// section.
@@ -2540,6 +2549,12 @@ impl Playback {
                 .position(|track| track.id.as_ref().is_some_and(|id| dj.opens_section(id))),
         };
         let Some(index) = opener else {
+            if remote.is_none() && self.station.is_none() {
+                let Some(origin) = self.origin(cx).cloned() else {
+                    return;
+                };
+                return self.play_origin(self.named(origin, cx), cx);
+            }
             return self.next(cx);
         };
         match remote {
@@ -2819,7 +2834,7 @@ impl Playback {
         let Some(id) = seed.id.clone() else {
             return self.forget_similar(cx);
         };
-        if ListenMode::of_id(Some(&id)).live() || !self.stations(&id, cx) {
+        if self.speaks(&id, cx) || ListenMode::of_id(Some(&id)).live() || !self.stations(&id, cx) {
             return self.forget_similar(cx);
         }
         if self.seeded.as_ref() == Some(&id) {
