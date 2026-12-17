@@ -224,15 +224,18 @@ fn rich(biography: &str) -> (SharedString, Vec<Range<usize>>) {
 /// A biography with its `<i>` titles drawn slanted, in the style around it.
 fn bio_text(biography: &str) -> StyledText {
     let (plain, italics) = rich(biography);
-    StyledText::new(plain).with_highlights(italics.into_iter().map(|range| {
-        (
-            range,
-            HighlightStyle {
-                font_style: Some(FontStyle::Italic),
-                ..Default::default()
-            },
-        )
-    }))
+    StyledText::new(plain).with_highlights(italics.into_iter().map(highlight))
+}
+
+/// The highlight that draws the byte `range` of an editorial text slanted.
+fn highlight(range: Range<usize>) -> (Range<usize>, HighlightStyle) {
+    (
+        range,
+        HighlightStyle {
+            font_style: Some(FontStyle::Italic),
+            ..Default::default()
+        },
+    )
 }
 
 /// What a podcast's page tells above its episodes: its rating, its topics and the publisher's
@@ -254,16 +257,25 @@ impl RenderOnce for AboutShow {
         let theme = *cx.theme();
         let open = window.use_keyed_state((ElementId::from(self.id), "open"), cx, |_, _| false);
         let opened = *open.read(cx);
-        let description = SharedString::from(self.about.description);
+        let music::ShowAbout {
+            description,
+            italics,
+            rating,
+            ratings,
+            topics,
+        } = self.about;
+        let description = SharedString::from(description);
+        let styled = StyledText::new(description.clone())
+            .with_highlights(italics.into_iter().map(highlight));
         let long = !description.is_empty() && wrapped_lines(&description, window, cx) > LINES;
         // the locale's message writes the decimal mark, so the average goes in as its digits
-        let rating = self.about.rating.map(|average| {
+        let rating = rating.map(|average| {
             let tenths = (average * 10.).round() as u32;
             t!(
                 "show-rating",
                 whole = tenths / 10,
                 tenth = tenths % 10,
-                count = self.about.ratings
+                count = ratings
             )
         });
 
@@ -274,7 +286,7 @@ impl RenderOnce for AboutShow {
             .flex()
             .flex_col()
             .gap_3()
-            .when(rating.is_some() || !self.about.topics.is_empty(), |this| {
+            .when(rating.is_some() || !topics.is_empty(), |this| {
                 this.child(
                     div()
                         .flex()
@@ -284,20 +296,18 @@ impl RenderOnce for AboutShow {
                         .when_some(rating, |this, rating| {
                             this.child(Label::new(rating).text_color(theme.foreground))
                         })
-                        .children(self.about.topics.into_iter().enumerate().map(
-                            |(index, topic)| {
-                                div()
-                                    .id(("show-topic", index))
-                                    .role(Role::Label)
-                                    .aria_label(SharedString::from(topic.clone()))
-                                    .px_3()
-                                    .py_1()
-                                    .rounded_full()
-                                    .bg(theme.secondary)
-                                    .text_size(theme.text(ui::Text::Small))
-                                    .child(topic)
-                            },
-                        )),
+                        .children(topics.into_iter().enumerate().map(|(index, topic)| {
+                            div()
+                                .id(("show-topic", index))
+                                .role(Role::Label)
+                                .aria_label(SharedString::from(topic.clone()))
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .bg(theme.secondary)
+                                .text_size(theme.text(ui::Text::Small))
+                                .child(topic)
+                        })),
                 )
             })
             .when(!description.is_empty(), |this| {
@@ -311,7 +321,7 @@ impl RenderOnce for AboutShow {
                         .when(!opened, |this| {
                             this.overflow_hidden().line_clamp(LINES).text_ellipsis()
                         })
-                        .child(description),
+                        .child(styled),
                 )
                 .when(long, |this| {
                     this.child(

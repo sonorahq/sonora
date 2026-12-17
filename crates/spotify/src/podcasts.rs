@@ -175,12 +175,14 @@ pub(super) async fn about(session: &Session, uri: &str) -> Result<ShowAbout> {
         .and_then(|rating| rating.rating);
     let topics: Option<PodcastTopics> =
         take(ExtensionKind::PodcastTopics).and_then(|data| data.decode().ok());
+    let (description, italics) = show
+        .and_then(|show| show.description)
+        .as_deref()
+        .map(music::escape::editorial_marked)
+        .unwrap_or_default();
     Ok(ShowAbout {
-        description: show
-            .and_then(|show| show.description)
-            .as_deref()
-            .map(music::escape::editorial_text)
-            .unwrap_or_default(),
+        description,
+        italics,
         rating: rating
             .as_ref()
             .and_then(|rating| rating.average)

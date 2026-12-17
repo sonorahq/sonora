@@ -5,6 +5,7 @@
 //! A show and an episode carry catalog ids that look like any album or song's, so the ids
 //! Sonora keeps for them are marked with the kind Apple gives them.
 
+use std::ops::Range;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
@@ -112,8 +113,10 @@ pub async fn about(client: &AppleClient, id: &str) -> Result<ShowAbout> {
         .await?;
     let read: Value = serde_json::from_str(&body).context("cannot read the apple show")?;
     let attributes = &read["data"][0]["attributes"];
+    let (description, italics) = rich_description(attributes).unwrap_or_default();
     Ok(ShowAbout {
-        description: description(attributes).unwrap_or_default(),
+        description,
+        italics,
         topics: strings(&attributes["genreNames"]),
         ..ShowAbout::default()
     })
@@ -397,12 +400,17 @@ fn duration(attributes: &Value) -> Option<Duration> {
 
 /// Prefer the full description when it has text after removing editorial markup.
 fn description(attributes: &Value) -> Option<String> {
+    rich_description(attributes).map(|(description, _)| description)
+}
+
+/// The preferred description with the byte ranges its `<i>` markup asks to draw italic.
+fn rich_description(attributes: &Value) -> Option<(String, Vec<Range<usize>>)> {
     let description = &attributes["description"];
     ["standard", "short"]
         .into_iter()
         .filter_map(|kind| description[kind].as_str())
-        .map(escape::editorial_text)
-        .find(|text| !text.is_empty())
+        .map(escape::editorial_marked)
+        .find(|(text, _)| !text.is_empty())
 }
 
 fn strings(value: &Value) -> Vec<String> {

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::hash::Hash;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1028,6 +1029,8 @@ pub struct PodcastChart {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShowAbout {
     pub description: String,
+    /// Byte ranges of `description` drawn in italics, in ascending order.
+    pub italics: Vec<Range<usize>>,
     /// The average of the listeners' star ratings, out of five, when the service shows one.
     pub rating: Option<f32>,
     /// How many listeners rated it.

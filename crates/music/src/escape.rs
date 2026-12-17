@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::ops::Range;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
@@ -72,12 +73,18 @@ fn character(name: &str) -> Option<char> {
     })
 }
 
-/// Keep paragraph boundaries and decode entities after tags so escaped text stays literal.
-pub fn editorial_text(text: &str) -> String {
+/// Editorial markup as plain text, with the byte ranges of the text that was in `<i>` italics.
+/// Keeps paragraph boundaries and decodes entities after tags so escaped text stays literal.
+pub fn editorial_marked(text: &str) -> (String, Vec<Range<usize>>) {
     let mut plain = String::with_capacity(text.len());
+    let mut italics = Vec::new();
+    let mut italic = None;
     let mut start = None;
     let mut quote = None;
     let mut kept = 0;
+    let flush = |plain: &mut String, kept: usize, open: usize| {
+        plain.push_str(&unescape(&text[kept..open]));
+    };
     for (at, ch) in text.char_indices() {
         if let Some(delimiter) = quote {
             if ch == delimiter {
@@ -91,19 +98,36 @@ pub fn editorial_text(text: &str) -> String {
             '>' => {
                 let Some(open) = start.take() else { continue };
                 let tag = &text[open + 1..at];
+                let closing = tag.starts_with('/');
                 let tag = tag.strip_prefix('/').unwrap_or(tag);
                 let name = tag
                     .split_once(char::is_whitespace)
                     .map_or(tag, |(name, _)| name);
                 let name = name.strip_suffix('/').unwrap_or(name);
-                let block = match name.to_ascii_lowercase().as_str() {
+                let lower = name.to_ascii_lowercase();
+                let block = match lower.as_str() {
+                    "i" => {
+                        flush(&mut plain, kept, open);
+                        kept = at + 1;
+                        match closing {
+                            true => {
+                                if let Some(start) = italic.take()
+                                    && start < plain.len()
+                                {
+                                    italics.push(start..plain.len());
+                                }
+                            }
+                            false => italic = Some(plain.len()),
+                        }
+                        continue;
+                    }
                     "br" | "p" | "li" | "div" | "ul" | "ol" | "blockquote" | "hr" | "h1" | "h2"
                     | "h3" | "h4" | "h5" | "h6" => true,
-                    "a" | "span" | "b" | "strong" | "em" | "i" | "u" | "s" | "small" | "sub"
-                    | "sup" | "code" | "img" => false,
+                    "a" | "span" | "b" | "strong" | "em" | "u" | "s" | "small" | "sub" | "sup"
+                    | "code" | "img" => false,
                     _ => continue,
                 };
-                plain.push_str(&text[kept..open]);
+                flush(&mut plain, kept, open);
                 if block && !plain.ends_with('\n') {
                     plain.push('\n');
                 }
@@ -112,8 +136,27 @@ pub fn editorial_text(text: &str) -> String {
             _ => {}
         }
     }
-    plain.push_str(&text[kept..]);
-    unescape(&plain).trim().to_owned()
+    flush(&mut plain, kept, text.len());
+    let trimmed = plain.trim();
+    if trimmed.len() != plain.len() {
+        let from = plain.len() - plain.trim_start().len();
+        let to = from + trimmed.len();
+        let ranges = italics
+            .into_iter()
+            .filter_map(|range| {
+                let start = range.start.max(from);
+                let end = range.end.min(to);
+                (start < end).then(|| (start - from)..(end - from))
+            })
+            .collect();
+        return (trimmed.to_owned(), ranges);
+    }
+    (plain, italics)
+}
+
+/// Editorial markup as plain text, with paragraph boundaries as newlines and entities decoded.
+pub fn editorial_text(text: &str) -> String {
+    editorial_marked(text).0
 }
 
 #[cfg(test)]
@@ -132,5 +175,12 @@ mod tests {
             editorial_text("<<<b>text</b> <unfinished"),
             "<<text <unfinished"
         );
+    }
+
+    #[test]
+    fn italic_ranges_follow_decoded_and_trimmed_text() {
+        let (text, italics) = editorial_marked("<p>  Intro &amp; <i>Body &amp; more</i></p>");
+        assert_eq!(text, "Intro & Body & more");
+        assert_eq!(&text[italics[0].clone()], "Body & more");
     }
 }
