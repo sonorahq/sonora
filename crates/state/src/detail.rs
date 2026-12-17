@@ -882,6 +882,7 @@ impl Detail {
                     Opening::Read(whole) => {
                         this.loading = false;
                         this.adopt(Loaded::Playlist(Arc::new(whole)), cx);
+                        this.load_mix(id, cx);
                         cx.notify();
                     }
                     Opening::Unread => this.fetch(Collection::Playlist, id, false, catalog, cx),
@@ -898,9 +899,10 @@ impl Detail {
         self.loading = false;
         self.stale = true;
         cx.notify();
+        let request_id = id.clone();
         let request = self
             .io
-            .spawn(async move { catalog.renew_playlist(&id).await });
+            .spawn(async move { catalog.renew_playlist(&request_id).await });
         self.request = Some(request.abort_handle());
         self.task = Some(cx.spawn(async move |this, cx| {
             let loaded = join(request).await;
@@ -910,6 +912,7 @@ impl Detail {
                     Ok(detail) => {
                         this.stale = false;
                         this.adopt(Loaded::Playlist(Arc::new(detail)), cx);
+                        this.load_mix(id, cx);
                     }
                     Err(reason) => log::warn!("detail: cannot load the playlist again: {reason}"),
                 }
