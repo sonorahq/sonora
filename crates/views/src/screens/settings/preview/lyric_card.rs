@@ -30,12 +30,13 @@ pub(in crate::screens::settings) struct LyricCardPreview {
     shown: Option<Shown>,
 }
 
-/// The song and lyrics setting that decide what the preview loads.
+/// The song and lyrics settings that decide what the preview loads.
 #[derive(PartialEq)]
 struct Subject {
     sample: Sample,
     url: Option<String>,
     lyrics_enabled: bool,
+    providers: Vec<String>,
 }
 
 /// The exact render inputs that can change while the song stays on screen.
@@ -196,12 +197,15 @@ impl LyricCardPreview {
 impl Render for LyricCardPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sample = self.stage.sample(cx);
-        let lyrics_enabled = Sonora::global(cx).settings.read(cx).lyrics_enabled();
+        let settings = Sonora::global(cx).settings.read(cx);
+        let lyrics_enabled = settings.lyrics_enabled();
+        let providers = settings.lyrics_providers().to_vec();
         self.follow(
             Subject {
                 url: sample.large_cover(cx),
                 sample: sample.clone(),
                 lyrics_enabled,
+                providers,
             },
             cx,
         );
