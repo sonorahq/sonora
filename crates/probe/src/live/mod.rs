@@ -1,5 +1,6 @@
 mod add_album;
 mod follow_artist;
+mod personal_stations;
 mod playlist_cover;
 mod playlist_ownership;
 mod playlist_privacy;

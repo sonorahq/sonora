@@ -25,6 +25,8 @@ const BLEND_SEEDS: usize = 24;
 /// Where a station goes on from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
+    /// The provider keeps its own position and continues from the station id alone.
+    Personal,
     /// The continuation the provider handed out with the last stretch.
     Provider(String),
     /// A radio Sonora blends from a collection: every seed song, none of which is ever played as
@@ -37,7 +39,7 @@ impl Next {
     pub fn provider(&self) -> Option<&str> {
         match self {
             Self::Provider(token) => Some(token),
-            Self::Blend { .. } => None,
+            Self::Personal | Self::Blend { .. } => None,
         }
     }
 }
@@ -84,6 +86,7 @@ pub async fn collection_radio(
     from: Option<&Next>,
 ) -> Result<(Vec<Track>, Option<Next>)> {
     match from {
+        Some(Next::Personal) => anyhow::bail!("a personal station cannot continue a collection"),
         Some(Next::Blend { seeds, at }) => return blend(radio, seeds.clone(), *at).await,
         Some(Next::Provider(token)) => {
             let (tracks, next) = native

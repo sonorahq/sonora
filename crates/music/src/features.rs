@@ -67,6 +67,13 @@ impl Features {
     }
 }
 
+/// Stations that the provider curates for the listener, independent of a seed song.
+#[async_trait]
+pub trait PersonalStations: Send + Sync {
+    /// Requests the next batch of songs. Each call advances this station on the provider.
+    async fn station_page(&self, id: &str) -> Result<Vec<Track>>;
+}
+
 /// A track can seed a station, which is what fills the queue behind it.
 #[async_trait]
 pub trait Radio: Send + Sync {
@@ -497,6 +504,7 @@ pub struct ArtistBios;
 /// put on, as with uploads to SoundCloud.
 pub struct TrackOpensDetails;
 
+impl Feature for dyn PersonalStations {}
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}

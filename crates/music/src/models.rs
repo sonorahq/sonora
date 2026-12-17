@@ -816,6 +816,14 @@ pub struct Genre {
     pub cover: Option<String>,
 }
 
+/// A track-based station the provider continues by id as the queue runs low.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonalStation {
+    pub id: ItemId,
+    pub name: String,
+    pub cover: Option<String>,
+}
+
 /// One card of a browse shelf. A provider's home and genre pages mix whatever the shelf holds,
 /// so a track or an artist sits beside albums and playlists in the same row.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -825,6 +833,7 @@ pub enum GenreItem {
     Genre(Genre),
     Track(Track),
     Artist(SavedArtist),
+    Station(PersonalStation),
 }
 
 /// A page a shelf is the first row of, which the shelf's heading opens.

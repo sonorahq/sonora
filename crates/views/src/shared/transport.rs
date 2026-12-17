@@ -193,7 +193,7 @@ fn toggle(
 fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let theme = *cx.theme();
     let on = playback.read(cx).shown_shuffle(cx);
-    let live = playback.read(cx).shown_listen_mode(cx).live();
+    let can_shuffle = playback.read(cx).can_shuffle(cx);
     let playback = playback.clone();
 
     Button::new("shuffle")
@@ -208,7 +208,7 @@ fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
             true => theme.primary,
             false => theme.muted_foreground,
         })
-        .disabled(live)
+        .disabled(!can_shuffle)
         .on_click(move |_, _, cx| {
             playback.update(cx, |playback, cx| playback.toggle_shuffle(cx));
         })

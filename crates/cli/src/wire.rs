@@ -305,6 +305,7 @@ pub enum OriginKind {
     Artist,
     /// The radio of the track the id names.
     Radio,
+    Station,
     /// The radio of the album the id names.
     AlbumRadio,
     /// The radio of the playlist the id names.

@@ -21,8 +21,8 @@ use async_trait::async_trait;
 use engine::Loudness;
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use music::features::{
-    EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, Pins, PlaylistFolders,
-    PlaylistOrder, PlaylistVisibility, Radio, ShelfPages,
+    EditableLibrary, EditorsPicks, FolderEdits, IsrcLookup, NewReleases, PersonalStations, Pins,
+    PlaylistFolders, PlaylistOrder, PlaylistVisibility, Radio, ShelfPages,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Filed, Found,
@@ -655,6 +655,7 @@ impl AppleClient {
                 Some("playlists") | Some("library-playlists") => {
                     wire::playlist(row).map(GenreItem::Playlist)
                 }
+                Some("stations") => wire::personal_station(row).map(GenreItem::Station),
                 _ => None,
             })
             .collect())
@@ -1395,10 +1396,16 @@ impl AppleClient {
             )
             .await?;
         let answered: wire::Answer = wire::answer(&body);
+        let mut seen = HashSet::new();
         Ok(answered
             .data
             .iter()
-            .filter_map(|row| wire::song(row, &self.root_genre))
+            .filter(|row| row.kind.as_str() == Some("songs"))
+            .filter_map(|row| {
+                let id = row.id.as_str()?;
+                let track = wire::song(row, &self.root_genre)?;
+                (track.playable && !id.is_empty() && seen.insert(id)).then_some(track)
+            })
             .collect())
     }
 
@@ -2562,7 +2569,12 @@ impl MusicApi for AppleClient {
                 log_left_out(&title, group.relationships.contents.rows(), |kind| {
                     matches!(
                         kind,
-                        "playlists" | "library-playlists" | "albums" | "library-albums" | "artists"
+                        "playlists"
+                            | "library-playlists"
+                            | "albums"
+                            | "library-albums"
+                            | "artists"
+                            | "stations"
                     )
                 });
                 let items = group_items(group);
@@ -2785,6 +2797,13 @@ impl Radio for AppleClient {
         });
         log::debug!("apple: station {station} gave {} tracks", tracks.len());
         Ok((tracks, None))
+    }
+}
+
+#[async_trait]
+impl PersonalStations for AppleClient {
+    async fn station_page(&self, id: &str) -> Result<Vec<Track>> {
+        self.station_tracks(id).await
     }
 }
 
@@ -3263,6 +3282,7 @@ fn group_items(group: &Resource) -> Vec<GenreItem> {
             Some("albums") => wire::album(row).map(GenreItem::Album),
             Some("library-albums") => wire::library_album(row).map(GenreItem::Album),
             Some("artists") => wire::saved_artist(row).map(GenreItem::Artist),
+            Some("stations") => wire::personal_station(row).map(GenreItem::Station),
             _ => None,
         })
         .collect()
@@ -3314,6 +3334,61 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
+
+    #[tokio::test]
+    async fn recommendation_and_recent_shelves_keep_only_track_stations() {
+        let rows = r#"{"data":[
+            {"type":"stations","id":"card","attributes":{"isLive":false,"name":"Découvertes",
+                "artwork":{"url":"https://example.org/{w}x{h}.jpg"},
+                "playParams":{"id":"station/a","kind":"radioStation","format":"tracks"}}},
+            {"type":"stations","id":"live","attributes":{"isLive":true,"name":"Live",
+                "playParams":{"kind":"radioStation","format":"tracks"}}},
+            {"type":"stations","id":"stream","attributes":{"isLive":false,"name":"Stream",
+                "playParams":{"kind":"radioStation","format":"stream"}}},
+            {"type":"stations","id":"unavailable","attributes":{"name":"Unavailable"}}
+        ]}"#;
+        let body = format!(r#"{{"data":[{{"relationships":{{"contents":{rows}}}}}]}}"#);
+        let answer: wire::Answer = wire::answer(&body);
+        let stub = Stub::start(vec![(200, rows)]).await;
+        let recent = stub.client().recent_items().await.unwrap();
+        for items in [group_items(&answer.data[0]), recent] {
+            let [GenreItem::Station(station)] = items.as_slice() else {
+                panic!("expected one station");
+            };
+            assert_eq!(station.id.as_str(), "station/a");
+            assert_eq!(station.name, "Découvertes");
+            assert_eq!(
+                station.cover.as_deref(),
+                Some("https://example.org/600x600.jpg")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn station_pages_advance_without_seeding_and_skip_unplayable_rows() {
+        let first = r#"{"data":[
+            {"type":"music-videos","id":"video","attributes":{"name":"Video","playParams":{}}},
+            {"type":"songs","id":"a","attributes":{"name":"Unavailable","playParams":null}},
+            {"type":"songs","id":"a","attributes":{"name":"First","playParams":{}}},
+            {"type":"songs","id":"a","attributes":{"name":"Repeat","playParams":{}}},
+            {"type":"songs","id":"","attributes":{"name":"Missing","playParams":{}}}
+        ]}"#;
+        let next = r#"{"data":[
+            {"type":"songs","id":"b","attributes":{"name":"Next","playParams":{}}}
+        ]}"#;
+        let stub = Stub::start(vec![(200, first), (200, next)]).await;
+        let client = stub.client();
+        let id = "station/a";
+        let tracks = client.station_page(id).await.unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].provider_id(), Some("a"));
+        let tracks = client.station_page(id).await.unwrap();
+        assert_eq!(tracks[0].provider_id(), Some("b"));
+        let asked = stub.asked();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0], asked[1]);
+        assert!(asked[0].starts_with("POST /me/stations/next-tracks/station%2Fa?"));
+    }
 
     #[test]
     fn a_continuation_link_names_its_path_and_first_row() {

@@ -10,7 +10,7 @@ use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Ta
 use logic::live::ListenMode;
 use logic::station::{self, unheard};
 use music::connect::{self, Command, Repeat};
-use music::features::{AiMarks, CollectionRadio, Radio};
+use music::features::{AiMarks, CollectionRadio, PersonalStations, Radio};
 use music::vault::Vault;
 use music::{
     Analyzer, Ask, Contributor, Features, ItemId, Meter, MusicApi, PlaybackConfig,
@@ -411,6 +411,7 @@ pub enum Whence {
     Artist,
     /// The radio of a track, whose id the origin carries.
     Radio,
+    Station,
     /// The radio of a whole album, playlist or artist, whose id the origin carries.
     #[serde(rename = "collection-radio")]
     CollectionRadio(RadioSeed),
@@ -450,6 +451,10 @@ impl Origin {
 
     pub fn artist(id: ItemId) -> Self {
         Self::of(Whence::Artist, id)
+    }
+
+    pub fn station(id: ItemId) -> Self {
+        Self::of(Whence::Station, id)
     }
 
     /// The radio `seed` starts. A station seeds none, and comes back with an empty id.
@@ -508,8 +513,9 @@ impl Origin {
             Whence::CollectionRadio(_) if !features.has::<dyn Radio>() => {
                 anyhow::bail!("the provider seeds no radio")
             }
-            Whence::Radio | Whence::CollectionRadio(_) => {
-                let (mut tracks, next) = self.station(client, features, None, skip_ai).await?;
+            Whence::Station | Whence::Radio | Whence::CollectionRadio(_) => {
+                let (mut tracks, next) =
+                    self.station_tracks(client, features, None, skip_ai).await?;
                 tracks.retain(|track| track.playable);
                 return Ok((tracks, next));
             }
@@ -522,7 +528,7 @@ impl Origin {
     /// `from`. Only a radio is a station. `features` decide whether a collection's radio comes
     /// from the provider or is blended from track radios. With `skip_ai` the songs the provider
     /// marks as made by AI are left out before any of them can start playing.
-    async fn station(
+    async fn station_tracks(
         &self,
         client: &dyn MusicApi,
         features: &Features,
@@ -530,19 +536,19 @@ impl Origin {
         skip_ai: bool,
     ) -> Result<(Vec<Track>, Option<station::Next>)> {
         let (mut tracks, mut next) = self.stretch(client, features, from).await?;
-        if !skip_ai {
-            return Ok((tracks, next));
-        }
-        let Some(marks) = features.get::<dyn AiMarks>() else {
-            return Ok((tracks, next));
+        let marks = skip_ai.then(|| features.get::<dyn AiMarks>()).flatten();
+        let retries = match (marks.is_some(), self.whence, from) {
+            (true, _, _) => MARKED_STRETCHES,
+            (false, Whence::Station, None) => usize::from(station::DRY_LIMIT - 1),
+            _ => return Ok((tracks, next)),
         };
-        crate::ai_filter::drop_marked(Some(marks.clone()), &mut tracks).await;
-        for _ in 0..MARKED_STRETCHES {
+        crate::ai_filter::drop_marked(marks.clone(), &mut tracks).await;
+        for _ in 0..retries {
             let Some(from) = next.clone().filter(|_| tracks.is_empty()) else {
                 break;
             };
             (tracks, next) = self.stretch(client, features, Some(&from)).await?;
-            crate::ai_filter::drop_marked(Some(marks.clone()), &mut tracks).await;
+            crate::ai_filter::drop_marked(marks.clone(), &mut tracks).await;
         }
         Ok((tracks, next))
     }
@@ -553,6 +559,13 @@ impl Origin {
         features: &Features,
         from: Option<&station::Next>,
     ) -> Result<(Vec<Track>, Option<station::Next>)> {
+        if self.whence == Whence::Station {
+            let stations = features
+                .get::<dyn PersonalStations>()
+                .context("the provider has no personal stations")?;
+            let tracks = stations.station_page(self.id.as_str()).await?;
+            return Ok((tracks, Some(station::Next::Personal)));
+        }
         let radio = features
             .get::<dyn Radio>()
             .context("the provider seeds no radio")?;
@@ -1184,7 +1197,7 @@ impl Playback {
         else {
             return false;
         };
-        let shuffled = self.queue.read(cx).shuffle();
+        let shuffled = self.queue.read(cx).shuffle_for(origin);
         let mut upcoming: Vec<_> = tracks
             .iter()
             .enumerate()
@@ -1519,7 +1532,9 @@ impl Playback {
         origin: Option<Origin>,
         cx: &mut Context<Self>,
     ) {
-        let index = self.opener(&tracks, cx).unwrap_or_default();
+        let index = self
+            .opener(&tracks, origin.as_ref(), cx)
+            .unwrap_or_default();
         self.start(tracks, index, origin, cx);
     }
 
@@ -1536,14 +1551,19 @@ impl Playback {
     }
 
     /// Which of `tracks` a collection opens with.
-    fn opener(&self, tracks: &[Track], cx: &Context<Self>) -> Option<usize> {
+    fn opener(
+        &self,
+        tracks: &[Track],
+        origin: Option<&Origin>,
+        cx: &Context<Self>,
+    ) -> Option<usize> {
         let playable = tracks
             .iter()
             .enumerate()
             .filter(|(_, track)| track.playable && self.unreachable_reason(track, cx).is_none())
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
-        match self.queue.read(cx).shuffle() {
+        match self.queue.read(cx).shuffle_for(origin) {
             true => fastrand::choice(&playable).copied(),
             false => playable.first().copied(),
         }
@@ -2077,7 +2097,7 @@ impl Playback {
     /// press starts it at once. One collection is kept at a time. Asking again for the one held
     /// or the one playing does nothing.
     pub fn warm_origin(&mut self, origin: &Origin, cx: &mut Context<Self>) {
-        if !origin.fetched() {
+        if !origin.fetched() || origin.whence == Whence::Station {
             return;
         }
         if self.origin(cx) == Some(origin) || self.awaits(origin) {
@@ -2184,9 +2204,10 @@ impl Playback {
                 }
                 self.arrive(origin, tracks, next, shuffled, cx);
             }
+            (Ok(_), None) if origin.whence == Whence::Station => {}
             (Ok((tracks, next)), None) => {
-                if !self.queue.read(cx).shuffle()
-                    && let Some(index) = self.opener(&tracks, cx)
+                if !self.queue.read(cx).shuffle_for(Some(&origin))
+                    && let Some(index) = self.opener(&tracks, Some(&origin), cx)
                 {
                     self.preload(&tracks[index]);
                 }
@@ -2244,11 +2265,11 @@ impl Playback {
             self.state = PlaybackState::Idle;
             cx.notify();
         }
-        if shuffled && !tracks.is_empty() {
+        if shuffled && origin.whence != Whence::Station && !tracks.is_empty() {
             self.queue
                 .update(cx, |queue, cx| queue.set_shuffle(true, cx));
         }
-        let index = self.opener(&tracks, cx).unwrap_or_default();
+        let index = self.opener(&tracks, Some(&origin), cx).unwrap_or_default();
         let station = next.map(|next| Station::of(origin.clone(), next));
         if self.begin(tracks, index, Some(origin), cx) {
             self.station = station;
@@ -2502,6 +2523,10 @@ impl Playback {
     /// the queue would never loop back to its start with suggestions after it.
     pub fn suggestions_allowed(&self) -> bool {
         self.repeat != Repeat::All
+            && self
+                .station
+                .as_ref()
+                .is_none_or(|station| station.origin.whence != Whence::Station)
     }
 
     /// Whether similar tracks follow the queue right now, which takes radio on and a repeat that
@@ -2547,6 +2572,9 @@ impl Playback {
         let Some(station) = self.station.clone() else {
             return;
         };
+        if station.origin.whence == Whence::Station && self.intent == Intent::Pause {
+            return;
+        }
         let Some(client) = self.client_for(station.origin.shelf(), cx) else {
             return;
         };
@@ -2559,7 +2587,7 @@ impl Playback {
         self.topping = Some(Io::global(cx).load(
             async move {
                 let (mut tracks, next) = seed
-                    .station(&*client, &features, Some(&token), skip_ai)
+                    .station_tracks(&*client, &features, Some(&token), skip_ai)
                     .await?;
                 unheard(&mut tracks, &heard);
                 anyhow::Ok((tracks, next))
@@ -2580,7 +2608,10 @@ impl Playback {
                             queue.extend_context(tracks, station.origin.clone(), cx)
                         });
                         if idle && this.queue.read(cx).has_next() {
-                            this.follow_queue(Start::Segue, cx);
+                            match (station.origin.whence, this.intent) {
+                                (Whence::Station, Intent::Pause) => this.hold_next(cx),
+                                _ => this.follow_queue(Start::Segue, cx),
+                            }
                         }
                     }
                     Err(error) => {
@@ -2747,12 +2778,23 @@ impl Playback {
         })
     }
 
+    /// A personal station keeps the provider's order while other queues keep their shuffle setting.
+    pub fn can_shuffle(&self, cx: &App) -> bool {
+        self.shown_listen_mode(cx).reorders()
+            && (self.steered(cx).is_some()
+                || self
+                    .queue
+                    .read(cx)
+                    .context_origin()
+                    .is_none_or(|origin| origin.whence != Whence::Station))
+    }
+
     /// Turns shuffle on or off, on the other device when one has playback.
     pub fn set_shuffle(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.steer(|_| Command::Shuffle(on), cx) {
             return;
         }
-        if !self.listen_mode().reorders() {
+        if !self.can_shuffle(cx) {
             return;
         }
         self.queue.update(cx, |queue, cx| queue.set_shuffle(on, cx));
@@ -3095,6 +3137,7 @@ impl Playback {
         }
         self.intent = Intent::Play;
         self.pressed = Some(Instant::now());
+        self.continue_station(cx);
         if let Some(at) = self.resume_at {
             if !self.resume_ready {
                 return self.reload_and_seek(at, cx);
@@ -3193,6 +3236,11 @@ impl Playback {
         self.position = at;
         self.clock.reset(at, false);
         self.stored = at;
+        if let Some(origin) = self.queue.read(cx).context_origin()
+            && origin.whence == Whence::Station
+        {
+            self.station = Some(Station::of(origin.clone(), station::Next::Personal));
+        }
         self.resume_at = Some(at);
         self.prepare_resume(cx);
     }
@@ -3213,7 +3261,26 @@ impl Playback {
             .update(cx, |settings, cx| settings.set_resume_position(seconds, cx));
     }
 
+    /// Cancels a station press before its first songs arrive, leaving the current queue intact.
+    fn cancel_station_start(&mut self, cx: &mut Context<Self>) {
+        if self.fetch.is_none()
+            || self
+                .sought
+                .as_ref()
+                .is_none_or(|(origin, _)| origin.whence != Whence::Station)
+        {
+            return;
+        }
+        self.fetch = None;
+        self.sought = None;
+        if self.is_loading() && self.track.is_none() {
+            self.state = PlaybackState::Idle;
+        }
+        cx.notify();
+    }
+
     pub fn pause(&mut self, cx: &mut Context<Self>) {
+        self.cancel_station_start(cx);
         if self.steer_playing(false, cx) {
             return;
         }
@@ -3357,6 +3424,9 @@ impl Playback {
     /// The play button of a collection page: pauses or resumes when the queue came from it,
     /// starts it otherwise.
     pub fn toggle_origin(&mut self, origin: &Origin, cx: &mut Context<Self>) {
+        if origin.whence == Whence::Station && self.awaits(origin) {
+            return self.cancel_station_start(cx);
+        }
         match self.playing_from(origin, cx) {
             Some(_) => self.toggle_play(cx),
             None => self.play_origin(origin.clone(), cx),

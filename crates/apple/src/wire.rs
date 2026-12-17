@@ -21,8 +21,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use music::{
-    Album, Artist, ArtistProfile, ArtistRef, ItemId, PinTarget, PinTargetKind, Playlist,
-    ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UpcomingRelease, calendar,
+    Album, Artist, ArtistProfile, ArtistRef, ItemId, PersonalStation, PinTarget, PinTargetKind,
+    Playlist, ReleaseType, SavedArtist, Track, TrackId, TrackMeta, UpcomingRelease, calendar,
 };
 use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
@@ -202,6 +202,7 @@ pub struct Attributes<'a> {
     pub disc_number: Leaf<'a>,
     pub track_count: Leaf<'a>,
     pub is_single: Leaf<'a>,
+    pub is_live: Leaf<'a>,
     pub is_compilation: Leaf<'a>,
     /// Whether an album is announced but not out yet, which Apple sends as a pre-release.
     pub is_prerelease: Leaf<'a>,
@@ -240,6 +241,8 @@ pub struct Attributes<'a> {
 #[serde(default, rename_all = "camelCase", bound(deserialize = "'de: 'a"))]
 pub struct PlayParams<'a> {
     pub id: Leaf<'a>,
+    pub kind: Leaf<'a>,
+    pub format: Leaf<'a>,
     pub catalog_id: Leaf<'a>,
     /// The catalog song a library row plays as now. It differs from `catalog_id` when Apple
     /// pulled the old id and delivered the song again under a new one.
@@ -921,6 +924,23 @@ pub fn artist_refs(value: &Resource, attributes: &Attributes) -> Vec<ArtistRef> 
 pub fn song(value: &Resource, root: &str) -> Option<Track> {
     let id = value.id.as_str()?;
     song_as(value, id.to_owned(), root)
+}
+
+/// A station that serves individual songs to the queue. Live broadcasts need a stream player.
+pub fn personal_station(row: &Resource) -> Option<PersonalStation> {
+    let attributes = row.attributes.as_ref()?;
+    let params = attributes.play_params.as_ref()?;
+    if attributes.is_live.as_bool() == Some(true)
+        || params.kind.as_str() != Some("radioStation")
+        || params.format.as_str() != Some("tracks")
+    {
+        return None;
+    }
+    Some(PersonalStation {
+        id: ItemId::provider(text(&params.id).or_else(|| text(&row.id))?),
+        name: text(&attributes.name)?,
+        cover: artwork(attributes, ART),
+    })
 }
 
 /// One row of a playlist: a library song on the listener's own playlists, a catalog song on

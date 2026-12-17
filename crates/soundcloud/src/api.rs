@@ -1561,6 +1561,7 @@ fn card_id(item: &GenreItem) -> String {
         GenreItem::Genre(genre) => format!("genre:{}", genre.id),
         GenreItem::Track(track) => format!("track:{}", track.provider_id().unwrap_or_default()),
         GenreItem::Artist(artist) => format!("artist:{}", artist.id),
+        GenreItem::Station(station) => format!("station:{}", station.id),
     }
 }
 

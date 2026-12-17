@@ -1224,6 +1224,7 @@ fn wire_origin(origin: &Origin) -> wire::Origin {
         Whence::Playlist => wire::OriginKind::Playlist,
         Whence::Artist => wire::OriginKind::Artist,
         Whence::Radio => wire::OriginKind::Radio,
+        Whence::Station => wire::OriginKind::Station,
         Whence::CollectionRadio(RadioSeed::Album) => wire::OriginKind::AlbumRadio,
         Whence::CollectionRadio(RadioSeed::Playlist) => wire::OriginKind::PlaylistRadio,
         Whence::CollectionRadio(RadioSeed::Artist) => wire::OriginKind::ArtistRadio,

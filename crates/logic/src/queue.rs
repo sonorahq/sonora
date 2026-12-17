@@ -501,6 +501,7 @@ pub struct Order<O> {
     /// Derived runs are rebuilt on edits, so playback-clock redraws never scan the playlist.
     pub sections: QueueSections,
     shuffle: bool,
+    fixed_order: fn(&O) -> bool,
     revision: u64,
     /// Counts the times the suggestions were replaced or dropped.
     suggested: u64,
@@ -516,13 +517,25 @@ impl<O: Clone + PartialEq> Order<O> {
             source: Vec::new(),
             sections: QueueSections::new(0, false, []),
             shuffle,
+            fixed_order: |_| false,
             revision: 0,
             suggested: 0,
         }
     }
 
+    /// Keeps the provider's order for selected origins without changing the listener's preference.
+    pub fn with_fixed_order(mut self, fixed: fn(&O) -> bool) -> Self {
+        self.fixed_order = fixed;
+        self
+    }
+
+    /// Whether a collection about to start should open at a random song.
+    pub fn shuffle_for(&self, origin: Option<&O>) -> bool {
+        self.shuffle && !origin.is_some_and(self.fixed_order)
+    }
+
     pub fn shuffle(&self) -> bool {
-        self.shuffle
+        self.shuffle_for(self.context_origin())
     }
 
     /// Turns shuffle on or off and reorders what is ahead. A finished queue keeps its history as
@@ -532,7 +545,9 @@ impl<O: Clone + PartialEq> Order<O> {
             return;
         }
         self.shuffle = on;
-        if self.current.is_some() || self.past.is_empty() {
+        if (self.current.is_some() || self.past.is_empty())
+            && !self.context_origin().is_some_and(self.fixed_order)
+        {
             self.reorder();
         }
         self.changed();
@@ -1011,7 +1026,7 @@ impl<O: Clone + PartialEq> Order<O> {
         self.current = past.pop();
         let listening =
             crate::live::ListenMode::of(self.current.as_ref().map(|entry| entry.track.as_ref()));
-        if self.shuffle && listening.reorders() {
+        if self.shuffle() && listening.reorders() {
             self.reorder();
             past.clear();
         }
@@ -1031,7 +1046,7 @@ impl<O: Clone + PartialEq> Order<O> {
         let mut past = source;
         self.upcoming = past.split_off(split).into();
         self.suggested += 1;
-        if self.shuffle {
+        if self.shuffle() {
             self.reorder();
             past.clear();
         }
@@ -1643,7 +1658,7 @@ mod tests {
         }
     }
 
-    fn ids(entries: &VecDeque<Entry<()>>) -> Vec<String> {
+    fn ids<O>(entries: &VecDeque<Entry<O>>) -> Vec<String> {
         entries
             .iter()
             .map(|entry| entry.track.name.clone())
@@ -1652,6 +1667,21 @@ mod tests {
 
     fn listing(count: usize) -> Vec<Entry<()>> {
         (0..count).map(|index| entry(&index.to_string())).collect()
+    }
+
+    #[test]
+    fn fixed_order_survives_refills_and_leaves_shuffle_on_for_other_collections() {
+        let mut order = Order::new(true).with_fixed_order(|origin| *origin == "station");
+        assert!(!order.shuffle_for(Some(&"station")));
+        order.start(vec![track("a"), track("b"), track("c")], 0, Some("station"));
+        order.extend_context(vec![track("d"), track("e")], "station");
+        assert!(!order.shuffle());
+        assert_eq!(ids(&order.upcoming), ["b", "c", "d", "e"]);
+        order.rewind();
+        assert_eq!(ids(&order.upcoming), ["b", "c", "d", "e"]);
+        assert!(order.shuffle_for(Some(&"album")));
+        order.start(vec![track("x")], 0, Some("album"));
+        assert!(order.shuffle());
     }
 
     #[test]

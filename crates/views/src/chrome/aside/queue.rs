@@ -861,6 +861,7 @@ impl QueuePanel {
             Whence::Playlist => Destination::Playlist(id),
             Whence::Artist => Destination::Artist(id),
             Whence::Radio => Destination::Song(id),
+            Whence::Station => Destination::Home,
             Whence::CollectionRadio(RadioSeed::Album) => Destination::Album(id),
             Whence::CollectionRadio(RadioSeed::Playlist) => Destination::Playlist(id),
             Whence::CollectionRadio(RadioSeed::Artist) => Destination::Artist(id),
@@ -875,7 +876,9 @@ impl QueuePanel {
             Whence::Radio | Whence::CollectionRadio(_) => {
                 t!("queue-from-radio", name = origin.name.as_deref()?)
             }
-            Whence::Album | Whence::Playlist | Whence::Artist => origin.name.clone()?,
+            Whence::Album | Whence::Playlist | Whence::Artist | Whence::Station => {
+                origin.name.clone()?
+            }
         };
 
         Some((name, place))

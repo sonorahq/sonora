@@ -68,7 +68,7 @@ impl Item {
             GenreItem::Playlist(playlist) => Some(Self::Playlist(playlist.clone())),
             GenreItem::Artist(artist) => Some(Self::Artist(artist.clone())),
             GenreItem::Track(track) => Some(Self::Track(track.clone())),
-            GenreItem::Genre(_) => None,
+            GenreItem::Genre(_) | GenreItem::Station(_) => None,
         }
     }
 

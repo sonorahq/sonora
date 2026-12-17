@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ElementId, Entity, FontWeight, SharedString, div};
+use gpui::{App, ClickEvent, ElementId, Entity, FontWeight, SharedString, Window, div};
 use i18n::t;
 use music::{
     Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Track,
@@ -233,6 +233,25 @@ pub(crate) fn item_card(
             .meta(ui::ClippedText::new("meta", playlist_meta(playlist))),
         GenreItem::Artist(artist) => artist_card(id, artist, playback, cx),
         GenreItem::Genre(genre) => genre_card(id, genre),
+        GenreItem::Station(station) => {
+            let origin = Origin::station(station.id.clone()).named(station.name.clone());
+            let playing = playback.read(cx).engaged(&origin, cx);
+            let playback = playback.clone();
+            let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                playback.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+            };
+            let kind = t!("kind-station");
+
+            Card::new(id, SharedString::from(station.name.clone()))
+                .description(kind.clone())
+                .cover(station.cover.clone())
+                .fallback("icons/radio.svg")
+                .weight(FontWeight::SEMIBOLD)
+                .hint()
+                .meta(kind)
+                .play(playing, toggle.clone())
+                .press(toggle)
+        }
         GenreItem::Track(track) => {
             let theme = *cx.theme();
             let (current, playing) = track_status(track, playback, cx);

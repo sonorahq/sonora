@@ -7,7 +7,7 @@ use logic::queue::{Order, Removed};
 use music::connect::QueuedTrack;
 use music::{Track, TrackId};
 
-use crate::{AppSettings, Origin, Outcome, Session, SessionEvent, Toast, Toasts};
+use crate::{AppSettings, Origin, Outcome, Session, SessionEvent, Toast, Toasts, Whence};
 
 mod view;
 pub use logic::queue::{QueueKind, QueuePlacement, QueuePosition, QueueSections, QueueSlot, Stub};
@@ -80,7 +80,8 @@ impl Queue {
         let shuffle = settings.read(cx).shuffle();
 
         Self {
-            order: Order::new(shuffle),
+            order: Order::new(shuffle)
+                .with_fixed_order(|origin: &Origin| origin.whence == Whence::Station),
             removed: None,
             session,
             settings,
@@ -121,7 +122,7 @@ impl Queue {
     }
 
     pub fn set_shuffle(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.order.shuffle() == on {
+        if self.settings.read(cx).shuffle() == on {
             return;
         }
         self.settings
