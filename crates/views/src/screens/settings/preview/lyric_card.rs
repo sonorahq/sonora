@@ -37,7 +37,8 @@ struct Subject {
     url: Option<String>,
     lyrics_enabled: bool,
     providers: Vec<String>,
-    lyrics_for_local_files: bool,
+    /// Only a local file's lyrics depend on whether its metadata may go online.
+    local_online: bool,
 }
 
 /// The exact render inputs that can change while the song stays on screen.
@@ -201,14 +202,15 @@ impl Render for LyricCardPreview {
         let settings = Sonora::global(cx).settings.read(cx);
         let lyrics_enabled = settings.lyrics_enabled();
         let providers = settings.lyrics_providers().to_vec();
-        let lyrics_for_local_files = settings.lyrics_for_local_files();
+        let local_online =
+            sample.id.as_ref().is_some_and(|id| id.is_local()) && settings.lyrics_for_local_files();
         self.follow(
             Subject {
                 url: sample.large_cover(cx),
                 sample: sample.clone(),
                 lyrics_enabled,
                 providers,
-                lyrics_for_local_files,
+                local_online,
             },
             cx,
         );
