@@ -379,7 +379,7 @@ impl Root {
         let fullscreen = cx.new(|cx| FullscreenView::new(playback.clone(), queue.clone(), cx));
         let ambient = cx.new(Ambient::new);
 
-        let title_bar = cx.new(TitleBar::new);
+        let title_bar = cx.new(|cx| TitleBar::new(search.clone(), cx));
         cx.subscribe(&title_bar, |this, _, event, cx| match event {
             TitleBarEvent::ToggleSidebarRight => this
                 .shells

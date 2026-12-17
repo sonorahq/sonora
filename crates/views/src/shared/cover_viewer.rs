@@ -482,7 +482,7 @@ impl Render for CoverViewer {
             open.fresh = false;
             let side = stage.fit * open.zoom;
             let from = match side > Pixels::ZERO {
-                true => cx.theme().metrics.cover / side,
+                true => PageHero::drawn_cover(cx).side / side,
                 false => 1.,
             };
             self.flight.set(Zoom {
@@ -532,9 +532,10 @@ impl Render for CoverViewer {
         // so the cache can reuse it across frames.
         let sample = stage.fit * sampled_zoom(drawn.max(zoom));
         let origin = stage.center + pan - point(side / 2., side / 2.);
+        let cover = PageHero::drawn_cover(cx);
         let page = match open.round {
-            true => theme.metrics.cover / 2.,
-            false => PageHero::cover_radius(&theme),
+            true => cover.side / 2.,
+            false => cover.radius,
         };
         let radius = match (open.landed, closing) {
             (true, false) => theme.radius,
