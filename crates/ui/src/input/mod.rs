@@ -11,6 +11,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod element;
 
+pub use element::FieldMarks;
+
 actions!(
     input,
     [
@@ -398,6 +400,14 @@ impl Input {
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
+    }
+
+    /// Switches between the normal field height and the height of a compact control.
+    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        if self.compact != compact {
+            self.compact = compact;
+            cx.notify();
+        }
     }
 
     pub fn tucked(mut self) -> Self {
