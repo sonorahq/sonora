@@ -13,7 +13,7 @@ use ui::{ActiveTheme as _, Artwork, Button, TabBar, Text};
 
 use crate::chrome::{Aside, Released, Timeline};
 use crate::root::ui_font;
-use crate::shared::transport::{next, previous, toggle};
+use crate::shared::transport::{next, previous, toggle, waiting};
 use crate::shared::volume::{RisingVolume, VolumeHost, rising_volume};
 
 const REST: Duration = Duration::from_secs(2);
@@ -312,6 +312,7 @@ impl MiniPlayer {
     }
 
     fn controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let waiting = waiting(cx);
         div()
             .flex()
             .flex_none()
@@ -319,9 +320,9 @@ impl MiniPlayer {
             .justify_center()
             .gap_3()
             .p_2()
-            .child(previous(&self.playback, false, cx))
-            .child(toggle(&self.playback, false, false, cx))
-            .child(next(&self.playback, false, cx))
+            .child(previous(&self.playback, false, waiting.as_ref(), cx))
+            .child(toggle(&self.playback, false, false, waiting.as_ref(), cx))
+            .child(next(&self.playback, false, waiting.as_ref(), cx))
             .child(rising_volume(&self.volume, &self.playback, false, cx))
     }
 }

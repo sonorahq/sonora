@@ -193,7 +193,7 @@ pub(crate) async fn releases_since(
                     .iter()
                     .filter_map(|uri| known.get(uri).cloned())
                     .collect(),
-                top_tracks: Vec::new(),
+                ..ArtistCatalogue::default()
             };
             Ok((catalogue, feed.older))
         })
@@ -277,6 +277,7 @@ fn catalogue_from(
         albums: sorted(releases),
         appears_on: sorted(appearances),
         top_tracks,
+        ..ArtistCatalogue::default()
     }
 }
 

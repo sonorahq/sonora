@@ -50,7 +50,7 @@ impl Autostart {
     }
 
     /// Hands the setting to the system when it differs from the last value handed over. Nothing
-    /// changes while `settings.json` is broken, since the default would remove an entry the user
+    /// changes while `settings.toml` is broken, since the default would remove an entry the user
     /// turned on.
     fn apply(&mut self, cx: &mut Context<Self>) {
         let settings = self.settings.read(cx);

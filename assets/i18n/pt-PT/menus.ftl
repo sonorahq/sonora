@@ -20,7 +20,6 @@ menu-downloading = A transferir. Clique para parar
 menu-start-radio = Iniciar rádio
 menu-go-to-album = Ir para o álbum
 menu-go-to-artist = Ir para o artista
-menu-go-to-playlist = Ir para a playlist
 menu-view-details = Ver detalhes
 menu-copy-link = Copiar ligação
 menu-select-all = Selecionar tudo

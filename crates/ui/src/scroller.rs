@@ -47,6 +47,10 @@ pub struct Scroller {
     reflowed: bool,
     /// The child held where it stands on screen in place of what is at the top.
     keep: Option<usize>,
+    /// The key each direct child anchors its hold by, when it is not the child's position.
+    keys: Option<Vec<usize>>,
+    /// Chrome laid over the region where it stands rather than scrolled with the content.
+    overlay: Option<AnyElement>,
 }
 
 impl Scroller {
@@ -70,6 +74,8 @@ impl Scroller {
             hold: None,
             reflowed: false,
             keep: None,
+            keys: None,
+            overlay: None,
         }
     }
 
@@ -98,6 +104,15 @@ impl Scroller {
     /// top, when a held region reflows. Lyrics keep the line being sung in view this way.
     pub fn keep(mut self, place: Option<usize>) -> Self {
         self.keep = place;
+        self
+    }
+
+    /// Anchors each direct child of a held region by the key at its position rather than by the
+    /// position itself, for content that stands one child for several items, such as a spacer
+    /// for a run of rows off screen. `keep` then names a key. Keys stay the same across frames
+    /// and differ between children.
+    pub fn keys(mut self, keys: Vec<usize>) -> Self {
+        self.keys = Some(keys);
         self
     }
 
@@ -178,6 +193,15 @@ impl Scroller {
         self.fade_bottom = height.max(Pixels::ZERO);
         self
     }
+
+    /// Lays `overlay` over the content and under the scrollbar, in the region's own place rather
+    /// than the content's, for chrome pinned over what scrolls by. It stays out of the content,
+    /// so it neither counts toward the scroll range nor takes a child's place in a hold. It
+    /// positions itself absolutely and is clipped to the region.
+    pub fn overlay(mut self, overlay: impl IntoElement) -> Self {
+        self.overlay = Some(overlay.into_any_element());
+        self
+    }
 }
 
 impl Styled for Scroller {
@@ -218,13 +242,19 @@ impl RenderOnce for Scroller {
             hold,
             reflowed,
             keep,
+            keys,
+            overlay,
         } = self;
         let hold = hold.filter(|_| owns_scroll);
+        let key = |place: usize| match &keys {
+            Some(keys) => keys.get(place).copied().unwrap_or(place),
+            None => place,
+        };
         let children: Vec<AnyElement> = match hold {
             Some(_) => children
                 .into_iter()
                 .enumerate()
-                .map(|(place, child)| held(child_key(place), child).into_any_element())
+                .map(|(place, child)| held(child_key(key(place)), child).into_any_element())
                 .collect(),
             None => children,
         };
@@ -237,10 +267,10 @@ impl RenderOnce for Scroller {
             }
         });
         let scroll = bar.read(cx).scroll().clone();
-        // The offset runs negative as the content moves up, so it sits between minus the furthest
-        // it can go and zero. Half a pixel of slack keeps a rounded offset from fading an end.
+        // Read from the bar, which follows a self-scrolling `list` as well as a scrolled area.
+        // Half a pixel of slack keeps a rounded offset from fading an end.
         let (above, below, scrolled, remaining) = {
-            let (at, end) = (-scroll.offset().y, scroll.max_offset().y);
+            let (at, end) = (bar.read(cx).offset(), bar.read(cx).hidden());
             (
                 at > px(0.5),
                 end - at > px(0.5),
@@ -330,6 +360,9 @@ impl RenderOnce for Scroller {
                         |this| this.fade_edges(fade_top_end, fade_bottom_end),
                     )
                     .child(surface),
+            )
+            .children(
+                overlay.map(|overlay| div().absolute().inset_0().overflow_hidden().child(overlay)),
             )
             .child(bar)
     }

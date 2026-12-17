@@ -19,6 +19,7 @@ use crate::shared::album_grid::CardGrid;
 use crate::shared::cards;
 use crate::shared::hero::{HeroMetaStrip, PageHero};
 use crate::shared::page::Page;
+use crate::shared::stage::Stage;
 use crate::shared::trouble;
 
 /// How many rows of placeholder cards stand in for the feed while nothing has landed.
@@ -101,6 +102,7 @@ impl ReleasesView {
         PageHero::new("releases-hero", t!("nav-releases"))
             .fallback("icons/bell.svg")
             .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
             .when(releases.state() != ReleasesState::Unsupported, |hero| {
                 hero.eyebrow(t!("releases-eyebrow")).meta(strip)
             })
@@ -184,8 +186,8 @@ impl ReleasesView {
     }
 
     /// Placeholder cards for a feed that has nothing to show yet.
-    fn pending(&self, window: &Window) -> AnyElement {
-        let grid = CardGrid::layout(self.width.get(), window);
+    fn pending(&self, window: &Window, cx: &App) -> AnyElement {
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         div()
             .flex()
             .flex_col()
@@ -210,7 +212,7 @@ impl ReleasesView {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
         let columns = grid.columns.max(1);
         let card = grid.card;
         let tile = Card::tile_height(card, window, cx);
@@ -289,21 +291,22 @@ impl Render for ReleasesView {
         let shown = groups.len();
         let count = groups.iter().map(|group| group.releases.len()).sum();
         let body = match (shown, loading) {
-            (0, true) => Some(self.pending(window)),
+            (0, true) => Some(self.pending(window, cx)),
             (0, false) => None,
             _ => Some(self.feed(releases, groups, window, cx)),
         };
         let note = self.note(shown, cx);
 
         Page::new("releases-page", &self.scrollbar)
-            .side(pad)
             .py(pad)
+            .child(Stage::new(self.header(count, cx), &self.scrollbar).accent())
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .child(self.header(count, cx))
+                    .pt_6()
+                    .px(pad)
                     .when(supported, |content| content.child(self.filters(cx)))
                     .children(note)
                     .children(body)

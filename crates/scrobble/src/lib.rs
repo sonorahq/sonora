@@ -237,7 +237,7 @@ pub enum Secret {
 
 /// A linked scrobbling account, both as `Service::connect` returns it and as [`store`] keeps it.
 /// `session` is whatever authenticates a later submission, so an empty one means the account is
-/// not linked. Whether listens go to it is a preference that `settings.json` keeps.
+/// not linked. Whether listens go to it is a preference that `settings.toml` keeps.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Account {
@@ -269,7 +269,7 @@ impl Account {
 /// A scrobbling service: how it is linked, and how a linked account submits listens.
 #[async_trait]
 pub trait Service: Send + Sync {
-    /// The slug that keys the account in `settings.json` and names the i18n keys of its row.
+    /// The slug that keys the account in `settings.toml` and names the i18n keys of its row.
     fn id(&self) -> &'static str;
 
     /// What the settings row has to collect before `connect` can run.

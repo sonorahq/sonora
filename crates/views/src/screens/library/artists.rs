@@ -11,7 +11,7 @@ use music::ItemId;
 use music::SavedArtist;
 use state::{Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora};
 use ui::rank::{ESSENTIAL, HANDY};
-use ui::{Cell, ColumnSpec, Menu, Pin, Sort, TableSource, Width};
+use ui::{Cell, ColumnSpec, Menu, Pin, Sort, SubmenuState, TableSource, Width};
 
 use crate::shared::blend::{self, Joined, Reach};
 use crate::shared::cells::{ArtworkCell, DATE, IndexCell, NUMBER, TextCell};
@@ -90,6 +90,8 @@ pub(super) struct ArtistSource {
     /// Keys the Random sort, so the shuffle holds still until the page is opened again or
     /// refreshed.
     seed: RandomState,
+    /// The Copy link submenu of an artist's menu.
+    links: SubmenuState,
 }
 
 /// The artists there is downloaded music of, worked out again only when the library's songs or the
@@ -108,6 +110,7 @@ impl ArtistSource {
             reach: Reach::default(),
             heard: RefCell::new(None),
             seed: RandomState::new(),
+            links: SubmenuState::default(),
         }
     }
 
@@ -255,11 +258,16 @@ impl TableSource for ArtistSource {
             self.at(*rows.first()?, cx)?,
             self.playback.clone(),
             false,
+            self.links.clone(),
             cx,
         ))
     }
 
-    fn populated(&self, field: ArtistField, cx: &App) -> bool {
+    fn context_menu_will_open(&self, _rows: &[usize], _cx: &App) {
+        self.links.reset();
+    }
+
+    fn populated(&self, field: ArtistField, _rows: &[usize], cx: &App) -> bool {
         match field {
             ArtistField::LikedAt => self.library.read(cx).dates_likes(LibraryPart::Artists),
             ArtistField::Random => false,
@@ -267,8 +275,8 @@ impl TableSource for ArtistSource {
         }
     }
 
-    fn sorts_by(&self, field: ArtistField, cx: &App) -> bool {
-        field == ArtistField::Random || self.populated(field, cx)
+    fn sorts_by(&self, field: ArtistField, populated: bool, _cx: &App) -> bool {
+        field == ArtistField::Random || populated
     }
 
     fn directed(&self, field: ArtistField) -> bool {

@@ -26,6 +26,7 @@ use router::Destination;
 use state::{Item, Slot, Sonora, Variant};
 use ui::{ActiveTheme as _, Button, Flight, Springs, Sprung, Text};
 
+pub(crate) use self::tools::Look;
 use self::tools::tool;
 use crate::shared::nav::{nav_icon, nav_row};
 
@@ -35,10 +36,14 @@ const SHRINK: SpringConfig = ui::spring(0.38, 0.);
 /// pose's parts.
 const CARD: SpringConfig = ui::spring(0.22, 0.);
 const CARD_PARTS: usize = 6;
+/// Where a pose keeps how far its words are its field's hint, among its parts.
+const HINT_PART: usize = 12;
+/// How a field turns into a button or a card and back, and how a slot opens for it or closes
+/// behind it. It travels much further than a button does, so it takes longer, and every part of
+/// it moves on this one spring so its shape, ink and words change together.
+const FIELD_MOTION: SpringConfig = Springs::FLIGHT;
 /// The smallest a layer may scale an icon, which a layer needs above zero.
 const MIN_SCALE: f32 = 0.01;
-/// How far off a whole pixel a moving item may be and still draw on it.
-const NEAR: f32 = 0.05;
 /// How faint a flying item's card is when it shows as its tile's button instead of its own
 /// figure.
 const BARE: f32 = 0.02;
@@ -88,6 +93,8 @@ const EDGE_REACH: Pixels = px(1.);
 const CHIP: f32 = 1.5;
 /// Where the pointer holds that card, as shares of its width and height.
 const CHIP_HOLD: (f32, f32) = (0.5, 0.5);
+/// How wide a field in a bar is, in field heights.
+const FIELD_SPAN: f32 = 12.;
 /// The room every bar sets between its items, in rems.
 const SPACING: f32 = 0.25;
 /// How long a held item keeps a stacking slot's row shape after leaving it, so passing across the
@@ -116,9 +123,6 @@ const BELOW_RAMP: f32 = 0.35;
 const LABEL_SPAN: Pixels = px(400.);
 /// Smallest deviation from unity that still wraps an icon in a scaled layer.
 const SCALE_NEAR: f32 = 1e-3;
-/// Sub-thousandth device-pixel bias toward zero so float residuals in `frac + (whole - frac)`
-/// never tip a half-pixel `round_half_toward_zero` tie onto the next device pixel.
-const ROUND_BIAS: f32 = 1e-3;
 
 /// A held item as it is let go: the item, where it came from and where it was aimed.
 type LetGo = (Item, Option<(Slot, usize)>, Option<(Slot, usize)>);
@@ -139,9 +143,6 @@ pub(crate) struct Arranging {
     /// A just-dropped tile whose gap was still opening on release, kept growing smoothly to 1 so
     /// a quick drop never snaps its slot open in one frame.
     opening: RefCell<[Option<Opening>; Slot::ALL.len()]>,
-    /// Subpixel fraction left over from each slot's snapped animated gap this frame, so sibling
-    /// items, the slot outline and sections underneath glide smoothly together.
-    carry: Cell<[Pixels; Slot::ALL.len()]>,
     /// Where the held item drew last, in the window, with its pose, surface tint and velocity.
     drawn: Cell<Option<Drawn>>,
     /// How the held item's shape was moving as it drew last, so a flight carries the motion on
@@ -157,6 +158,8 @@ pub(crate) struct Arranging {
     /// How strongly each slot's outline shows, by slot: fully while the held item would land in
     /// it, and not at all otherwise.
     aimed: RefCell<[Sprung; Slot::ALL.len()]>,
+    /// How far each slot keeps a ring around a field it holds, by slot.
+    rings: RefCell<[Sprung; Slot::ALL.len()]>,
     /// The order each slot drew its items and hole in last frame, a hole or landing tile as `None`.
     orders: RefCell<[Vec<Option<Item>>; Slot::ALL.len()]>,
     /// Whether each slot's order changed this frame. Its items fly only then, since a hole
@@ -234,6 +237,12 @@ struct Reveal(RefCell<Sprung>);
 
 impl Global for Reveal {}
 
+/// The width the title bar's centre slot lays out its items in, as its frame found it last.
+#[derive(Default)]
+struct CentreRoom(Cell<Option<Pixels>>);
+
+impl Global for CentreRoom {}
+
 impl Global for Installed {}
 
 /// An item on its way into a slot or back onto the customize page.
@@ -244,13 +253,15 @@ pub(crate) struct DraggedItem {
 }
 
 /// How an item draws while it is arranged: its icon alone, its icon with its name beside it, a
-/// tile on the customize page with its name below, or the card it is held as.
+/// tile on the customize page with its name below, the card it is held as, or a field with its
+/// icon at the start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shape {
     Icon,
     Row,
     Tile,
     Chip,
+    Field,
 }
 
 /// Where everything of a [`figure`] stands: its size and corner, its icon's size and centre, and
@@ -273,11 +284,13 @@ pub(crate) struct Pose {
     /// How far it is drawn in the full ink of a card or a bar's button rather than the muted ink
     /// of a sidebar row.
     bright: f32,
+    /// How far the words beside its icon are its field's hint rather than its name.
+    hint: f32,
 }
 
 /// A pose that springs from one shape to the next.
 #[derive(Clone, Copy)]
-struct Morph([Sprung; 12]);
+struct Morph([Sprung; 13]);
 
 /// The view gpui draws at the pointer while an item is dragged. It draws nothing: the customize
 /// page draws the held item over the whole window instead, since gpui composites the bars'
@@ -349,13 +362,13 @@ impl Arranging {
                     held: None,
                     gaps: Rc::default(),
                     opening: RefCell::default(),
-                    carry: Cell::new([Pixels::ZERO; Slot::ALL.len()]),
                     drawn: Cell::new(None),
                     momentum: Cell::new(None),
                     landing: Rc::default(),
                     lift: RefCell::new(None),
                     outlines: RefCell::new([Sprung::at(1.); Slot::ALL.len()]),
                     aimed: RefCell::new([Sprung::at(0.); Slot::ALL.len()]),
+                    rings: RefCell::new([Sprung::at(0.); Slot::ALL.len()]),
                     orders: RefCell::default(),
                     reordered: Cell::new([true; Slot::ALL.len()]),
                 }
@@ -513,7 +526,12 @@ impl Arranging {
     }
 
     /// Opens a closing gap within `bounds` at `at` in `slot`, for an item about to leave it.
-    fn vacate(slot: Slot, variant: Variant, at: usize, bounds: Bounds<Pixels>, cx: &mut App) {
+    fn vacate(
+        (slot, variant, shape): (Slot, Variant, Shape),
+        at: usize,
+        bounds: Bounds<Pixels>,
+        cx: &mut App,
+    ) {
         let Some(gaps) = Self::gaps(cx) else {
             return;
         };
@@ -523,7 +541,7 @@ impl Arranging {
             measured: true,
             at,
             closing: true,
-            shape: Shape::of(variant),
+            shape,
             variant,
             slot,
         });
@@ -576,6 +594,7 @@ impl Shape {
                 lift: 0.,
                 solid: 0.,
                 bright: 0.,
+                hint: 0.,
             },
             Self::Row => Pose {
                 size,
@@ -588,6 +607,7 @@ impl Shape {
                 lift: 0.,
                 solid: 0.,
                 bright: 0.,
+                hint: 0.,
             },
             Self::Tile => Pose {
                 size,
@@ -600,6 +620,7 @@ impl Shape {
                 lift: 0.,
                 solid: 1.,
                 bright: 1.,
+                hint: 0.,
             },
             Self::Chip => Pose {
                 size,
@@ -612,13 +633,30 @@ impl Shape {
                 lift: 1.,
                 solid: 1.,
                 bright: 1.,
+                hint: 0.,
             },
+            Self::Field => {
+                let marks = ui::Input::marks(cx);
+                Pose {
+                    size,
+                    radius: cx.theme().radius,
+                    icon: marks.icon,
+                    centre: point(marks.icon_start + marks.icon / 2., middle),
+                    beside: 1.,
+                    below: 0.,
+                    fill: 1.,
+                    lift: 0.,
+                    solid: 1.,
+                    bright: 0.,
+                    hint: 1.,
+                }
+            }
         }
     }
 }
 
 impl Pose {
-    fn parts(self) -> [f32; 12] {
+    fn parts(self) -> [f32; 13] {
         [
             self.size.width.into(),
             self.size.height.into(),
@@ -632,6 +670,7 @@ impl Pose {
             self.lift,
             self.solid,
             self.bright,
+            self.hint,
         ]
     }
 
@@ -649,7 +688,8 @@ impl Pose {
             lift,
             solid,
             bright,
-        ]: [f32; 12],
+            hint,
+        ]: [f32; 13],
     ) -> Self {
         Self {
             size: size(px(width), px(height)),
@@ -662,6 +702,7 @@ impl Pose {
             lift,
             solid,
             bright,
+            hint,
         }
     }
 
@@ -675,8 +716,10 @@ impl Morph {
         Self(pose.parts().map(Sprung::at))
     }
 
-    /// Steps every part towards `pose` on `config` and answers the pose drawn now.
+    /// Steps every part towards `pose` on `config` and answers the pose drawn now. A field, or
+    /// anything turning into one or out of one, moves every part on [`FIELD_MOTION`] instead.
     fn follow(&mut self, pose: Pose, config: SpringConfig, window: &Window, cx: &App) -> Pose {
+        let fielding = self.fielding(pose);
         let target = pose.parts();
         let mut now = target;
         // Its name, card and shadow come and go quicker than the shape changes, so a held item
@@ -688,13 +731,35 @@ impl Morph {
             .zip(now.iter_mut())
             .enumerate()
         {
-            let config = match part >= CARD_PARTS {
-                true => CARD,
-                false => config,
+            let config = match (fielding, part >= CARD_PARTS) {
+                (true, _) => FIELD_MOTION,
+                (false, true) => CARD,
+                (false, false) => config,
             };
             *now = spring.follow(target, config, MORPH_REST, window, cx);
         }
         Pose::from_parts(now)
+    }
+
+    /// Whether the pose is a field or on its way to or from one, heading for `pose`.
+    fn fielding(&self, pose: Pose) -> bool {
+        pose.hint > 0. || self.0[HINT_PART].position() > MORPH_REST
+    }
+
+    /// Keeps `pose`, as `follow` drew it, at least as long as `size` along `slot`, carrying the
+    /// spring with it, and answers the pose with how much longer it grew. An item standing in a
+    /// hole that is still opening then grows exactly as fast as the hole rather than trailing it.
+    fn at_least(&mut self, pose: Pose, slot: Slot, size: Size<Pixels>) -> (Pose, f32) {
+        let part = usize::from(slot.stacks());
+        let floor = f32::from(axis_size(slot, size));
+        let grown = (floor - self.0[part].position()).max(0.);
+        self.0[part].shift(grown);
+        let mut pose = pose;
+        match slot.stacks() {
+            true => pose.size.height += px(grown),
+            false => pose.size.width += px(grown),
+        }
+        (pose, grown)
     }
 }
 
@@ -704,11 +769,12 @@ impl Tint {
         Self([Sprung::at(rgba.r), Sprung::at(rgba.g), Sprung::at(rgba.b)])
     }
 
-    fn follow(&mut self, target: Hsla, window: &Window, cx: &App) -> Hsla {
+    /// Steps the colour towards `target` on `config` and answers the colour drawn now.
+    fn follow(&mut self, target: Hsla, config: SpringConfig, window: &Window, cx: &App) -> Hsla {
         let target = Rgba::from(target);
-        let r = self.0[0].follow(target.r, CARD, TINT_REST, window, cx);
-        let g = self.0[1].follow(target.g, CARD, TINT_REST, window, cx);
-        let b = self.0[2].follow(target.b, CARD, TINT_REST, window, cx);
+        let r = self.0[0].follow(target.r, config, TINT_REST, window, cx);
+        let g = self.0[1].follow(target.g, config, TINT_REST, window, cx);
+        let b = self.0[2].follow(target.b, config, TINT_REST, window, cx);
         Rgba { r, g, b, a: 1. }.into()
     }
 
@@ -824,7 +890,7 @@ impl Lift {
                         },
                         ..gap
                             .shape
-                            .pose(gap.bounds.size, cx)
+                            .pose(held_size(gap, window, cx), cx)
                             .inked(ink(self.item, gap.slot, cx))
                     },
                     Some(gap.slot),
@@ -846,8 +912,20 @@ impl Lift {
                 (Shape::Chip.pose(size(side, side), cx), CHIP_HOLD, card(cx))
             }
         };
+        let tinting = match self.morph.fielding(target) {
+            true => FIELD_MOTION,
+            false => CARD,
+        };
         let pose = self.morph.follow(target, SHRINK, window, cx);
-        let fill_colour = self.tint.follow(target_tint, window, cx);
+        let pose = match over {
+            Some(gap) => {
+                self.morph
+                    .at_least(pose, gap.slot, held_size(gap, window, cx))
+                    .0
+            }
+            None => pose,
+        };
+        let fill_colour = self.tint.follow(target_tint, tinting, window, cx);
         let hx = self.hold[0].follow(hold.0, SHRINK, MORPH_REST, window, cx);
         let hy = self.hold[1].follow(hold.1, SHRINK, MORPH_REST, window, cx);
 
@@ -855,8 +933,8 @@ impl Lift {
         let free_x = f32::from(mouse.x - pose.size.width * hx);
         let free_y = f32::from((mouse.y - pose.size.height * hy).max(Pixels::ZERO));
         let now_size = [f32::from(pose.size.width), f32::from(pose.size.height)];
-        let same_bar =
-            over.is_some_and(|gap| !gap.slot.stacks() && self.anchored_slot == Some(gap.slot));
+        let in_bar = over.is_some_and(|gap| !gap.slot.stacks());
+        let same_bar = in_bar && over.is_some_and(|gap| self.anchored_slot == Some(gap.slot));
         let (targets, follow, springs) = match over {
             Some(gap) if !gap.slot.stacks() => {
                 let centre = gap.bounds.center();
@@ -874,7 +952,7 @@ impl Lift {
                 )
             }
             Some(gap) => (
-                [f32::from(window.pixel_snap(gap.bounds.origin.x)), free_y],
+                [f32::from(gap.bounds.origin.x), free_y],
                 [false, true],
                 [SHRINK, SHRINK],
             ),
@@ -891,7 +969,9 @@ impl Lift {
                         springs_at[axis].shift(targets[axis] - self.prev_target[axis]);
                     } else if follow[axis] {
                         springs_at[axis].shift(dm[axis]);
-                    } else if same_bar {
+                    } else if in_bar {
+                        // It grows and shrinks about its own middle, so only a move of the hole
+                        // moves it.
                         springs_at[axis].shift(-(now_size[axis] - self.prev_size[axis]) * 0.5);
                     }
                     pos[axis] = springs_at[axis].follow(
@@ -928,9 +1008,6 @@ impl Lift {
             arranging.momentum.set(Some(self.morph));
         }
         let dim = resting_dim(self.item, pose.solid, window, cx);
-        let settled = self.morph.0.iter().all(Sprung::resting)
-            && self.tint.resting()
-            && self.at.is_some_and(|at| at.iter().all(Sprung::resting));
         Overlay {
             item: self.item,
             pose,
@@ -939,7 +1016,6 @@ impl Lift {
             opacity: dim,
             content: 1.,
             button: None,
-            settled,
             priority: 2,
         }
         .draw(window, cx)
@@ -1003,7 +1079,6 @@ pub(crate) fn animate(window: &Window, cx: &App) {
     {
         this.landing.borrow_mut().take();
         *this.opening.borrow_mut() = Default::default();
-        this.carry.set([Pixels::ZERO; Slot::ALL.len()]);
     }
     let moving = Arranging::read(cx).is_some_and(|this| {
         this.landing.borrow().is_some()
@@ -1017,15 +1092,6 @@ pub(crate) fn animate(window: &Window, cx: &App) {
     if arranging(cx) && (cx.has_active_drag() || moving) {
         window.request_animation_frame();
     }
-}
-
-/// The subpixel remainder of `slot`'s animated gap on the current frame, for elements placed right
-/// after the slot so they glide in step with its outline and tiles.
-pub(crate) fn carry(slot: Slot, cx: &App) -> Pixels {
-    if !tiled(cx) {
-        return Pixels::ZERO;
-    }
-    Arranging::read(cx).map_or(Pixels::ZERO, |this| this.carry.get()[slot as usize])
 }
 
 /// The items `slot` holds now.
@@ -1046,6 +1112,85 @@ pub(crate) fn label(item: Item) -> &'static str {
 /// The icon standing for `item`.
 fn icon(item: Item) -> &'static str {
     tool(item).icon()
+}
+
+/// How `item` draws in `slot`.
+pub(crate) fn look(item: Item, slot: Slot) -> Look {
+    tool(item).look(slot)
+}
+
+/// How wide a bar draws a field, at most. A narrow bar gives it less.
+pub(crate) fn field_width(cx: &App) -> Pixels {
+    cx.theme().metrics.field * FIELD_SPAN
+}
+
+/// The room a slot leaves around a field it holds while the bars are arranged: as much as there
+/// is between the field and the slot's edge above and below it.
+fn field_ring(slot: Slot, window: &Window, cx: &App) -> Pixels {
+    ((item_size(slot, window, cx).height - cx.theme().metrics.control_small) / 2.).max(Pixels::ZERO)
+}
+
+/// Notes `room`, the width the title bar's centre slot lays out its items in, so a field drawn
+/// there while the bars are arranged takes no more than the working field does, less the ring the
+/// slot keeps around it. A change asks for another frame while they are arranged, since the field
+/// already drew with the old width.
+pub(crate) fn centre_room(room: Pixels, window: &mut Window, cx: &mut App) {
+    let room = room - field_ring(Slot::TitleCenter, window, cx) * 2.;
+    let changed = cx.default_global::<CentreRoom>().0.replace(Some(room)) != Some(room);
+    if changed && tiled(cx) {
+        window.refresh();
+    }
+}
+
+/// How far the ground of the title bar's centre slot reaches past it on either side right now,
+/// as the ring it keeps around a field eases in and out. The title bar keeps that much room
+/// beside the slot, so the ring never runs over its neighbours.
+pub(crate) fn centre_inset(window: &Window, cx: &App) -> Pixels {
+    let ringed = Arranging::read(cx).map_or(0., |this| {
+        this.rings.borrow()[Slot::TitleCenter as usize].position()
+    });
+    field_ring(Slot::TitleCenter, window, cx) * ringed * revealed(cx)
+}
+
+/// How wide a field draws in `slot` while the bars are arranged: as wide as a bar draws one, or
+/// as the title bar's centre slot has room for.
+fn field_width_in(slot: Slot, cx: &App) -> Pixels {
+    let room = match slot {
+        Slot::TitleCenter => cx.try_global::<CentreRoom>().and_then(|room| room.0.get()),
+        _ => None,
+    };
+    room.map_or_else(|| field_width(cx), |room| field_width(cx).min(room))
+}
+
+/// The hint `item` shows where it draws as a field, or `None` when it is a button everywhere.
+fn hint_of(item: Item) -> Option<SharedString> {
+    Slot::ALL
+        .into_iter()
+        .find_map(|slot| match look(item, slot) {
+            Look::Field { hint } => Some(i18n::lookup(hint, None)),
+            Look::Button => None,
+        })
+}
+
+/// The shape `item` takes while it is arranged in `slot` drawn as `variant`.
+fn shape_in(item: Item, slot: Slot, variant: Variant) -> Shape {
+    match look(item, slot) {
+        Look::Button => Shape::of(variant),
+        Look::Field { .. } => Shape::Field,
+    }
+}
+
+/// The still field `item` draws in `slot` while the bars are arranged, or `None` when it is a
+/// button there.
+fn still(item: Item, slot: Slot, cx: &App) -> Option<AnyElement> {
+    let Look::Field { hint } = look(item, slot) else {
+        return None;
+    };
+    Some(
+        ui::Input::still(icon(item), i18n::lookup(hint, None), cx)
+            .w(field_width_in(slot, cx))
+            .into_any_element(),
+    )
 }
 
 /// Whether `item` has anything to show now.
@@ -1119,8 +1264,12 @@ fn on(item: Item, cx: &App) -> Option<bool> {
 }
 
 /// How far `item` draws in full ink in `slot` rather than muted, just as its button there does:
-/// in full when it is on show or along a bar with nothing to show, and muted otherwise.
+/// in full when it is on show or along a bar with nothing to show, and muted otherwise. A field
+/// keeps the muted ink of its hint.
 fn ink(item: Item, slot: Slot, cx: &App) -> f32 {
+    if let Look::Field { .. } = look(item, slot) {
+        return 0.;
+    }
     match (on(item, cx), slot.stacks()) {
         (Some(true), _) | (None, false) => 1.,
         _ => 0.,
@@ -1200,7 +1349,8 @@ pub(crate) fn lay_out(
 pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) -> Stateful<Div> {
     let theme = *cx.theme();
     let open = Arranging::held(cx).is_none_or(|(item, _)| item.fits(slot));
-    let end = spots(slot, cx)
+    let spots = spots(slot, cx);
+    let end = spots
         .iter()
         .filter(|spot| matches!(spot, Spot::Item { .. }))
         .count();
@@ -1225,43 +1375,42 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
     let safe = theme.metrics.pad * SAFE;
     let bar_inside = theme.metrics.pad * BAR_INSIDE;
     let bar_near = theme.metrics.pad * BAR_NEAR;
-    // The ground lies right under its items with their own corners, so it keeps clear of the
-    // window's edges and never moves what it holds.
-    let snap = |value: Pixels| window.pixel_snap(value);
-    let radius = theme.radius;
-    let own = carry(slot, cx);
-    let above = match slot {
-        Slot::Library => carry(Slot::Sidebar, cx),
-        _ => Pixels::ZERO,
-    };
-    let smooth_edge = own != Pixels::ZERO || above != Pixels::ZERO;
+    let item = item_size(slot, window, cx);
+    // A field is shorter than the slot's buttons, so a slot holding one reaches its ground as
+    // far beside it as above and below, and rounds it about the field's own corners. The ring
+    // eases in and out as the field comes and goes. It lies outside the slot rather than
+    // padding it, so the field keeps its place in layout while the ring grows.
+    let fielded = !slot.stacks()
+        && spots.iter().any(|spot| match *spot {
+            Spot::Item { item, .. } | Spot::Gap(Some(item)) => {
+                matches!(look(item, slot), Look::Field { .. })
+            }
+            Spot::Gap(None) => false,
+        });
+    let ringed = Arranging::read(cx).map_or(0., |this| {
+        let target = match fielded {
+            true => 1.,
+            false => 0.,
+        };
+        let mut rings = this.rings.borrow_mut();
+        let spring = &mut rings[slot as usize];
+        if shown <= 0. {
+            spring.jump(target);
+        }
+        spring.follow(target, FIELD_MOTION, MORPH_REST, window, cx)
+    });
+    let ring = field_ring(slot, window, cx) * ringed;
+    let radius = theme.radius + ring;
+    let beside = ring * shown;
     // The ground and its outline lie over the slot rather than around it, so they never move
     // what they hold. The outline is a solid line, since dashes laid out afresh as the slot
-    // grows shimmer along it. While a gap opens or closes, the moving edge leaves the pixel grid
-    // so it glides by fractions.
+    // grows shimmer along it.
     let outline = div()
         .absolute()
-        .map(|this| match (slot.stacks(), trailing(slot), smooth_edge) {
-            (_, _, false) => this.inset_0(),
-            (true, _, true) => this
-                .left_0()
-                .right_0()
-                .top(above)
-                .bottom(-(above + own))
-                .pixel_snap(false),
-            (false, true, true) => this
-                .top_0()
-                .bottom_0()
-                .right_0()
-                .left(-own)
-                .pixel_snap_x(false),
-            (false, false, true) => this
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .right(-own)
-                .pixel_snap_x(false),
-        })
+        .top_0()
+        .bottom_0()
+        .left(-beside)
+        .right(-beside)
         .rounded(radius)
         .bg(theme.foreground.opacity(GROUND * shown * outlined));
     // Its edge is dotted while the slot can take the held item and turns solid in the accent
@@ -1273,10 +1422,6 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
             .bottom(-EDGE_REACH)
             .left(-EDGE_REACH)
             .right(-EDGE_REACH)
-            .when(smooth_edge, |this| match slot.stacks() {
-                true => this.pixel_snap(false),
-                false => this.pixel_snap_x(false),
-            })
             .rounded(radius + EDGE_REACH)
             .border_1()
             .border_color(colour)
@@ -1295,8 +1440,7 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         ));
     // An empty slot is already as large as one item, so the first one dropped in fills it
     // without the slot growing.
-    let one = |side: Pixels| snap(side * shown);
-    let item = item_size(slot, window, cx);
+    let one = |side: Pixels| side * shown;
 
     base.role(Role::List)
         .aria_label(i18n::lookup(slot.key(), None))
@@ -1413,39 +1557,21 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
     }
     let room = spacing(window);
     let alone = count == 1;
-    let right_anchored = trailing(slot);
-    let above = match slot {
-        Slot::Library => carry(Slot::Sidebar, cx),
-        _ => Pixels::ZERO,
-    };
-    let min_inner = match slot.stacks() {
-        true => item_size(slot, window, cx).height,
-        false => item_size(slot, window, cx).width,
-    };
-    let other_extent: Pixels = spots
-        .iter()
-        .enumerate()
-        .filter_map(|(index, spot)| match spot {
-            Spot::Item { item, .. } => Some((index, *item)),
-            Spot::Gap(_) => None,
-        })
-        .map(|(_, item)| expected_extent(item, slot, window, cx))
-        .sum::<Pixels>()
-        + room * count.saturating_sub(2) as f32;
 
     // Step whichever single animated hole or post-drop opening `slot` currently holds so we know
-    // its snapped layout span and subpixel remainder before drawing sibling tiles.
+    // its span before drawing the tiles beside it.
     let gap_place = spots.iter().position(|spot| matches!(spot, Spot::Gap(_)));
     let opening = match (gap_place, Arranging::read(cx)) {
         (None, Some(this)) => {
             let mut all = this.opening.borrow_mut();
             let entry = &mut all[slot as usize];
             if let Some(op) = entry.as_mut() {
-                if op.at < count && !alone && matches!(spots[op.at], Spot::Item { .. }) {
-                    let open = op
-                        .open
-                        .follow(1., Springs::REORDER, GAP_REST, window, cx)
-                        .max(0.);
+                if let Some(Spot::Item { item, .. }) = spots.get(op.at) {
+                    let config = match shape_in(*item, slot, variant) {
+                        Shape::Field => FIELD_MOTION,
+                        _ => Springs::REORDER,
+                    };
+                    let open = op.open.follow(1., config, GAP_REST, window, cx).max(0.);
                     let size = op.size;
                     let at = op.at;
                     let resting = op.open.resting();
@@ -1474,56 +1600,35 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
             step_gap(slot, variant, held, place, alone, window, cx),
         ))
     });
-    let active_span = match (gap_step, opening) {
-        (Some((place, (open, full, resting))), _) => {
-            let unit = axis_size(slot, full);
-            let (whole, frac) = match (alone, resting) {
-                (true, _) => (window.pixel_snap(unit), Pixels::ZERO),
-                (false, true) => (window.pixel_snap((unit + room) * open), Pixels::ZERO),
-                (false, false) => split_span((unit + room) * open, other_extent, min_inner, window),
-            };
-            Some((place, whole, frac, full, resting))
+    // A slot alone with its gap or opening grows from an empty slot's size, so an item of another
+    // size fills it or leaves it without a step.
+    let empty = axis_size(slot, item_size(slot, window, cx));
+    let span = |open: f32, full: Size<Pixels>| {
+        let unit = axis_size(slot, full);
+        match alone {
+            true => empty + (unit - empty) * open,
+            false => (unit + room) * open,
         }
-        (None, Some((place, open, full))) => {
-            let unit = axis_size(slot, full);
-            let base = other_extent - unit;
-            let (whole, frac) = split_span((unit + room) * open, base, min_inner, window);
-            Some((place, whole, frac, full, false))
+    };
+    let active_span = match (gap_step, opening) {
+        (Some((place, (open, full, _))), _) | (None, Some((place, open, full))) => {
+            Some((place, span(open, full), full))
         }
         (None, None) => None,
     };
-    let slot_frac = active_span.map_or(Pixels::ZERO, |(_, _, frac, _, _)| frac);
-    if let Some(this) = Arranging::read(cx) {
-        let mut all = this.carry.get();
-        all[slot as usize] = slot_frac;
-        this.carry.set(all);
-    }
 
     // The slot spaces its items with margins rather than a gap, splitting `whole` once across the
-    // hole and its adjacent margin so both never round up independently in the same frame.
+    // hole and the margin beside it.
     let mut lead = room;
     let mut drawn = Vec::with_capacity(count);
     for (place, spot) in spots.into_iter().enumerate() {
-        let sibling_shift = match active_span {
-            Some((at, _, frac, _, _)) if frac != Pixels::ZERO => {
-                match (slot.stacks(), right_anchored) {
-                    (true, _) if place > at => point(Pixels::ZERO, above + frac),
-                    (true, _) => point(Pixels::ZERO, above),
-                    (false, true) if place < at => point(-frac, Pixels::ZERO),
-                    (false, false) if place > at => point(frac, Pixels::ZERO),
-                    _ => Point::default(),
-                }
-            }
-            _ => match slot.stacks() && above != Pixels::ZERO {
-                true => point(Pixels::ZERO, above),
-                false => Point::default(),
-            },
-        };
+        // A field gives up width to its neighbours in a narrow bar, as the working field does.
+        let shrinks = matches!(spot, Spot::Item { item, .. } if shape_in(item, slot, variant) == Shape::Field);
         let (element, margin) = match spot {
             Spot::Gap(held) => {
-                let (_, whole, frac, full, _) = active_span.expect("gap step exists");
+                let (_, whole, full) = active_span.expect("gap step exists");
                 let (size_along, margin) = match (alone, place) {
-                    (true, _) => (window.pixel_snap(axis_size(slot, full)), Pixels::ZERO),
+                    (true, _) => (whole, Pixels::ZERO),
                     (false, 0) => {
                         let after = whole.min(room);
                         lead = after;
@@ -1534,7 +1639,7 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
                         (whole - before, before)
                     }
                 };
-                let element = gap_element(slot, variant, held, full, size_along, frac, cx);
+                let element = gap_element(slot, variant, held, full, size_along, cx);
                 (element, margin)
             }
             Spot::Item { item, index, rest } => {
@@ -1544,19 +1649,19 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
                     (slot, variant),
                     (index, rest),
                     (place, count),
-                    sibling_shift,
                     window,
                     cx,
                 );
                 if is_opening {
-                    let (_, whole, frac, full, _) = active_span.expect("opening step exists");
-                    let (size_along, margin) = match place {
-                        0 => {
+                    let (_, whole, full) = active_span.expect("opening step exists");
+                    let (size_along, margin) = match (alone, place) {
+                        (true, _) => (whole, Pixels::ZERO),
+                        (false, 0) => {
                             let after = whole.min(room);
                             lead = after;
                             (whole - after, Pixels::ZERO)
                         }
-                        _ => {
+                        (false, _) => {
                             let before = whole.min(room);
                             (whole - before, before)
                         }
@@ -1565,8 +1670,9 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
                         item,
                         (slot, variant),
                         full,
-                        (size_along, frac),
+                        size_along,
                         element,
+                        window,
                         cx,
                     );
                     (wrapped, margin)
@@ -1583,9 +1689,10 @@ pub(crate) fn tiles(slot: Slot, variant: Variant, window: &Window, cx: &App) -> 
         drawn.push(
             div()
                 .flex()
-                .map(|this| match slot.stacks() {
-                    true => this.w_full().mt(margin),
-                    false => this.flex_none().ml(margin),
+                .map(|this| match (slot.stacks(), shrinks) {
+                    (true, _) => this.w_full().mt(margin),
+                    (false, true) => this.min_w_0().ml(margin),
+                    (false, false) => this.flex_none().ml(margin),
                 })
                 .child(element)
                 .into_any_element(),
@@ -1603,7 +1710,6 @@ fn tile(
     (slot, variant): (Slot, Variant),
     (index, rest): (usize, usize),
     (place, count): (usize, usize),
-    shift: Point<Pixels>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -1611,15 +1717,19 @@ fn tile(
     let key = format!("{}-{}-{index}", slot.id(), item.id());
     let resting = !present(item, window, cx);
     let name = i18n::lookup(label(item), None);
-    let shape = Shape::of(variant);
+    let shape = shape_in(item, slot, variant);
     let measured = Rc::new(Cell::new(Bounds::default()));
     let reach = spacing(window);
     // An item flying into its place hides its tile until it lands, without taking it out of
     // reach, so it can be picked up again mid-flight.
     let lands = landing_at(item, slot, index, cx);
+    // Once the customize page has closed, the tiles only ease back into buttons, so they can be
+    // neither picked up nor taken out of their slot.
+    let arranged = arranging(cx);
 
-    let look = match item {
-        Item::Separator => rule(slot, cx).into_any_element(),
+    let look = match (item, still(item, slot, cx)) {
+        (Item::Separator, _) => rule(slot, cx).into_any_element(),
+        (_, Some(field)) => field,
         _ => lit(
             item,
             slot,
@@ -1643,29 +1753,29 @@ fn tile(
         .flex()
         .items_center()
         .when(slot.stacks(), |this| this.w_full())
+        .when(shape == Shape::Field, |this| this.min_w_0())
         // A rail's icon stands in the middle of its row, as it does outside arranging.
         .when(slot.stacks() && variant == Variant::Compact, |this| {
             this.justify_center()
         })
-        .cursor_grab()
         .child(look)
         .child(measure(measured.clone()))
         .children(landing_spot(item, shape, Some((slot, variant, index)), cx))
-        .on_drag(
-            DraggedItem {
-                item,
-                from: Some((slot, index)),
-            },
-            {
-                let measured = measured.clone();
+        .when(arranged, |this| {
+            let measured = measured.clone();
+            this.cursor_grab().on_drag(
+                DraggedItem {
+                    item,
+                    from: Some((slot, index)),
+                },
                 move |dragged, grab, window, cx| {
                     let bounds = measured.get();
                     Arranging::hold(dragged.item, dragged.from, (bounds, shape, variant), cx);
                     Arranging::lift(Lift::new(dragged, grab, bounds, shape, window, cx), cx);
                     cx.new(|_| Lifted)
-                }
-            },
-        )
+                },
+            )
+        })
         .on_drag_move(move |event: &DragMoveEvent<DraggedItem>, _, cx| {
             let (bounds, position) = (event.bounds, event.event.position);
             // A tile also answers for the room between it and the next, so a pointer resting
@@ -1714,7 +1824,7 @@ fn tile(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
             let bounds = measured.get();
-            Arranging::vacate(slot, variant, rest, bounds, cx);
+            Arranging::vacate((slot, variant, shape), rest, bounds, cx);
             if !item.repeats() {
                 let pose = snap_icon_centre(
                     Pose {
@@ -1728,12 +1838,8 @@ fn tile(
                     window,
                     cx,
                 );
-                let from = point(
-                    window.pixel_snap(bounds.origin.x),
-                    window.pixel_snap(bounds.origin.y),
-                );
                 let tint = Tint::at(slot_tint(item, slot, false, window, cx));
-                Arranging::fly(item, (pose, from, tint, [0., 0.]), None, None, cx);
+                Arranging::fly(item, (pose, bounds.origin, tint, [0., 0.]), None, None, cx);
                 Arranging::face(slot, variant, cx);
             }
             remove(slot, index, cx);
@@ -1761,15 +1867,16 @@ fn tile(
         .relative()
         .flex()
         .items_center()
-        .map(|this| match slot.stacks() {
-            true => this.w_full(),
-            false => this.flex_none(),
+        .map(|this| match (slot.stacks(), shape) {
+            (true, _) => this.w_full(),
+            (false, Shape::Field) => this.min_w_0(),
+            (false, _) => this.flex_none(),
         })
         // The bar behind a tile moves the window or opens its own menus on a press.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .when(resting, |this| this.opacity(RESTING))
         .child(body)
-        .child(corner);
+        .when(arranged, |this| this.child(corner));
     // A tile keeps its flight by item, so it slides wherever the hole pushes it. A separator
     // can stand in a slot more than once, so it goes by its place.
     let id = match item.repeats() {
@@ -1782,7 +1889,6 @@ fn tile(
     Flight::new(ElementId::Name(format!("panel-flight-{id}").into()), tile)
         .unscaled()
         .follows(lands.is_none() && reordered)
-        .shift(shift)
         .spring(Springs::REORDER)
         .reach(BADGE)
         .into_any_element()
@@ -1806,10 +1912,14 @@ fn step_gap(
         || item_size(slot, window, cx),
         |item| expected_size(item, slot, window, cx),
     );
+    let shape = held.map_or_else(|| Shape::of(variant), |item| shape_in(item, slot, variant));
     let mut all = gaps.borrow_mut();
     let entry = &mut all[slot as usize];
+    // An empty slot is as large as one button already, so a button fills it at once, while an item
+    // of another size opens it from there.
+    let fills = alone && held.is_some() && guess == item_size(slot, window, cx);
     let kept = entry.get_or_insert(Gap {
-        open: Sprung::at(match alone && held.is_some() {
+        open: Sprung::at(match fills {
             true => 1.,
             false => 0.,
         }),
@@ -1817,23 +1927,27 @@ fn step_gap(
         measured: false,
         at,
         closing: false,
-        shape: Shape::of(variant),
+        shape,
         variant,
         slot,
     });
     kept.at = at;
-    kept.shape = Shape::of(variant);
+    kept.shape = shape;
     kept.variant = variant;
-    if alone && held.is_some() {
+    if fills {
         kept.open.jump(1.);
     }
     let target = match held {
         Some(_) => 1.,
         None => 0.,
     };
+    let config = match kept.shape {
+        Shape::Field => FIELD_MOTION,
+        _ => Springs::REORDER,
+    };
     let open = kept
         .open
-        .follow(target, Springs::REORDER, GAP_REST, window, cx)
+        .follow(target, config, GAP_REST, window, cx)
         .max(0.);
     let full = kept.bounds.size;
     let resting = kept.open.resting();
@@ -1843,23 +1957,23 @@ fn step_gap(
     (open, full, resting)
 }
 
-/// Builds the empty hole element for `slot` at snapped extent `size_along`, keeping the recorded
-/// hole bounds centred on the painted animated gap so an entering bar icon never drifts off-centre.
+/// Builds the empty hole element for `slot` at extent `size_along`, keeping the recorded hole
+/// bounds centred on the painted animated gap so an entering bar icon never drifts off-centre.
 fn gap_element(
     slot: Slot,
     variant: Variant,
     held: Option<Item>,
     full: Size<Pixels>,
     size_along: Pixels,
-    frac: Pixels,
     cx: &App,
 ) -> AnyElement {
     let Some(gaps) = Arranging::gaps(cx) else {
         return div().into_any_element();
     };
     let look = held.map(|item| {
-        let look = match item {
-            Item::Separator => rule(slot, cx).into_any_element(),
+        let look = match (item, still(item, slot, cx)) {
+            (Item::Separator, _) => rule(slot, cx).into_any_element(),
+            (_, Some(field)) => field,
             _ => face(item, slot, variant, "panel-hole-face".into(), cx)
                 .when(slot.stacks() && variant == Variant::Full, |button| {
                     button.w_full()
@@ -1895,12 +2009,11 @@ fn gap_element(
     });
     let track = held.map(|_| {
         let gaps = gaps.clone();
-        let right_anchored = trailing(slot);
         canvas(
             move |bounds, _, _| {
                 if let Some(kept) = gaps.borrow_mut()[slot as usize].as_mut() {
                     let full = kept.bounds.size;
-                    let origin = centered_hole_origin(bounds, full, slot, right_anchored, frac);
+                    let origin = centered_hole_origin(bounds, full, slot);
                     kept.bounds = Bounds::new(origin, full);
                     kept.measured = true;
                 }
@@ -1930,14 +2043,16 @@ fn opening_element(
     item: Item,
     (slot, variant): (Slot, Variant),
     full: Size<Pixels>,
-    (size_along, frac): (Pixels, Pixels),
+    size_along: Pixels,
     tile: AnyElement,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
     let landing = Arranging::read(cx).map(|this| this.landing.clone());
-    let shape = Shape::of(variant);
+    let shape = shape_in(item, slot, variant);
     let bright = ink(item, slot, cx);
-    let right_anchored = trailing(slot);
+    let button = item_size(slot, window, cx);
+    let drawn = opened(slot, full, size_along, button);
     let track = landing.map(|landing| {
         canvas(
             move |bounds, _, _| {
@@ -1946,9 +2061,9 @@ fn opening_element(
                 {
                     let full = match slot.stacks() {
                         true => size(bounds.size.width, full.height),
-                        false => full,
+                        false => opened(slot, full, bounds.size.width, button),
                     };
-                    let origin = centered_hole_origin(bounds, full, slot, right_anchored, frac);
+                    let origin = centered_hole_origin(bounds, full, slot);
                     landing.to = Some((Bounds::new(origin, full), shape, Some(bright)));
                     landing.face = Some((slot, variant));
                 }
@@ -1971,7 +2086,10 @@ fn opening_element(
                 .absolute()
                 .top_0()
                 .left_0()
-                .when(slot.stacks(), |this| this.w_full())
+                .map(|this| match slot.stacks() {
+                    true => this.w_full(),
+                    false => this.flex().w(drawn.width),
+                })
                 .when(item.repeats(), |this| this.invisible())
                 .child(tile),
         )
@@ -1979,58 +2097,15 @@ fn opening_element(
         .into_any_element()
 }
 
-/// Computes the window origin of a full-size item centred on an animated gap box `bounds`,
-/// accounting for the subpixel remainder `frac` on the slot's moving edge.
-fn centered_hole_origin(
-    bounds: Bounds<Pixels>,
-    full: Size<Pixels>,
-    slot: Slot,
-    right_anchored: bool,
-    frac: Pixels,
-) -> Point<Pixels> {
+/// The window origin of a full-size item centred on an animated gap box `bounds`.
+fn centered_hole_origin(bounds: Bounds<Pixels>, full: Size<Pixels>, slot: Slot) -> Point<Pixels> {
     match slot.stacks() {
-        true => point(
-            bounds.origin.x,
-            bounds.center().y + frac / 2. - full.height / 2.,
+        true => point(bounds.origin.x, bounds.center().y - full.height / 2.),
+        false => point(
+            bounds.center().x - full.width / 2.,
+            bounds.center().y - full.height / 2.,
         ),
-        false => {
-            let cx = match right_anchored {
-                true => bounds.center().x - frac / 2.,
-                false => bounds.center().x + frac / 2.,
-            };
-            point(cx - full.width / 2., bounds.center().y - full.height / 2.)
-        }
     }
-}
-
-/// Splits a slot's continuous animated `total` gap span into its snapped layout extent and the
-/// subpixel remainder that actually moves the slot past `min_inner`.
-fn split_span(
-    total: Pixels,
-    other_extent: Pixels,
-    min_inner: Pixels,
-    window: &Window,
-) -> (Pixels, Pixels) {
-    let whole = window.pixel_snap(total).max(Pixels::ZERO);
-    let raw = total - whole;
-    let active = other_extent + total;
-    let frac = if active <= min_inner {
-        Pixels::ZERO
-    } else if other_extent + whole <= min_inner {
-        active - min_inner
-    } else {
-        raw
-    };
-    let frac = match near_px(frac, window) {
-        true => Pixels::ZERO,
-        false => frac,
-    };
-    (whole, frac)
-}
-
-/// Whether `slot` grows leftward from a fixed trailing edge.
-fn trailing(slot: Slot) -> bool {
-    matches!(slot, Slot::TitleEnd | Slot::Player)
 }
 
 fn axis_size(slot: Slot, value: Size<Pixels>) -> Pixels {
@@ -2040,6 +2115,29 @@ fn axis_size(slot: Slot, value: Size<Pixels>) -> Pixels {
     }
 }
 
+/// How large an item stands in a hole of `slot` that is `full` once open while it spans `along`,
+/// given the size of the slot's buttons. A button keeps its whole size, while a larger item such
+/// as a field grows with its hole from a button's size, so it never stands wider than the room
+/// the bar has made for it.
+fn opened(slot: Slot, full: Size<Pixels>, along: Pixels, button: Size<Pixels>) -> Size<Pixels> {
+    let unit = axis_size(slot, full);
+    let along = along.max(axis_size(slot, button)).min(unit);
+    match slot.stacks() {
+        true => size(full.width, along),
+        false => size(along, full.height),
+    }
+}
+
+/// How large the held item draws over `gap`: as large as the hole has opened, as a slot alone
+/// with its hole spans it.
+fn held_size(gap: Gap, window: &Window, cx: &App) -> Size<Pixels> {
+    let button = item_size(gap.slot, window, cx);
+    let unit = axis_size(gap.slot, gap.bounds.size);
+    let empty = axis_size(gap.slot, button);
+    let along = empty + (unit - empty) * gap.open.position().clamp(0., 1.);
+    opened(gap.slot, gap.bounds.size, along, button)
+}
+
 fn expected_size(item: Item, slot: Slot, window: &Window, cx: &App) -> Size<Pixels> {
     let theme = cx.theme();
     match (item, slot.stacks()) {
@@ -2047,12 +2145,11 @@ fn expected_size(item: Item, slot: Slot, window: &Window, cx: &App) -> Size<Pixe
         (Item::Separator, false) => {
             size(window.rem_size() * 0.5 + RULE, theme.metrics.control_small)
         }
+        _ if matches!(look(item, slot), Look::Field { .. }) => {
+            size(field_width_in(slot, cx), theme.metrics.control_small)
+        }
         _ => item_size(slot, window, cx),
     }
-}
-
-fn expected_extent(item: Item, slot: Slot, window: &Window, cx: &App) -> Pixels {
-    axis_size(slot, expected_size(item, slot, window, cx))
 }
 
 /// The room every bar sets between its items, a whole number of device pixels, so a slot that
@@ -2077,49 +2174,14 @@ struct Overlay {
     opacity: f32,
     content: f32,
     button: Option<Div>,
-    settled: bool,
     priority: usize,
 }
 
 impl Overlay {
     fn draw(self, window: &Window, cx: &App) -> AnyElement {
-        let whole = window.pixel_snap_point(self.origin);
-        let raw_frac = self.origin - whole;
-        let snapped_size = size(
-            window.pixel_snap(self.pose.size.width),
-            window.pixel_snap(self.pose.size.height),
-        );
-        let on_grid = self.settled
-            && near_px(raw_frac.x, window)
-            && near_px(raw_frac.y, window)
-            && near_px(self.pose.size.width - snapped_size.width, window)
-            && near_px(self.pose.size.height - snapped_size.height, window);
-        let frac = match on_grid {
-            true => Point::default(),
-            false => raw_frac,
-        };
-        let pose = match on_grid {
-            true => Pose {
-                size: snapped_size,
-                ..self.pose
-            },
-            false => self.pose,
-        };
-        let inner = figure_at(
-            self.item,
-            pose,
-            self.fill,
-            self.content,
-            Some((frac, on_grid, window)),
-            cx,
-        );
+        let pose = self.pose;
         let shadow = (pose.lift > SCALE_NEAR).then(|| {
-            let mut drop = div()
-                .flex_none()
-                .w(pose.size.width)
-                .h(pose.size.height)
-                .rounded(pose.radius)
-                .shadow_lg();
+            let mut drop = div().absolute().inset_0().rounded(pose.radius).shadow_lg();
             if let Some(shadows) = drop.style().box_shadow.as_mut() {
                 for shadow in shadows.iter_mut() {
                     shadow.color = shadow.color.opacity(pose.lift);
@@ -2127,72 +2189,34 @@ impl Overlay {
             }
             drop
         });
-        let scale = window.scale_factor();
-        let pad = px(1. / scale);
-        let ceil_px = |value: Pixels| px((f32::from(value) * scale).ceil().max(1.) / scale);
-        let (pin, body) = match on_grid {
-            true => (
-                whole,
-                div()
-                    .flex_none()
-                    .relative()
-                    .w(pose.size.width)
-                    .h(pose.size.height)
-                    .rounded(pose.radius)
-                    .children(shadow.map(|drop| drop.absolute().inset_0()))
-                    .child(inner.clip_corners())
-                    .children(self.button),
-            ),
-            // Pad the layer wrapper by one device pixel on every side on exact device-pixel bounds
-            // so gpui's integer-truncated layer scissor never clips a fractional card's trailing
-            // border or anti-aliased edge while still compositing above sibling flight layers.
-            false => {
-                let outer_w = ceil_px(pose.size.width) + pad * 2.;
-                let outer_h = ceil_px(pose.size.height) + pad * 2.;
-                let card = div()
-                    .flex_none()
-                    .relative()
-                    .w(pose.size.width)
-                    .h(pose.size.height)
-                    .rounded(pose.radius)
-                    .child(inner)
-                    .children(self.button);
-                let wrapper = div()
-                    .relative()
-                    .w(outer_w)
-                    .h(outer_h)
-                    .pixel_snap(false)
-                    .children(
-                        shadow.map(|drop| drop.absolute().left(pad + frac.x).top(pad + frac.y)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(pad)
-                            .clip_corners()
-                            .child(card.absolute().left(pad + frac.x).top(pad + frac.y)),
-                    );
-                (point(whole.x - pad, whole.y - pad), wrapper)
-            }
-        };
-        let body = match self.opacity < 1. {
-            true => body.opacity(self.opacity.clamp(0., 1.)),
-            false => body,
-        };
+        let body = div()
+            .absolute()
+            .left(self.origin.x)
+            .top(self.origin.y)
+            .w(pose.size.width)
+            .h(pose.size.height)
+            .rounded(pose.radius)
+            .when(self.opacity < 1., |this| {
+                this.opacity(self.opacity.clamp(0., 1.))
+            })
+            .children(shadow)
+            .child(figure_at(self.item, pose, self.fill, self.content, cx).clip_corners())
+            .children(self.button);
         deferred(WindowPin {
-            position: pin,
-            child: body.into_any_element(),
+            child: div()
+                .w(window.viewport_size().width)
+                .h(window.viewport_size().height)
+                .child(body)
+                .into_any_element(),
         })
         .with_priority(self.priority)
         .into_any_element()
     }
 }
 
-/// Lays out and prepaints `child` as its own root at an exact window origin `position`, keeping
-/// its unrounded taffy origin at `(0, 0)` regardless of parent alignment or display scale.
+/// Lays out and prepaints `child` as its own root at the window's origin, so what it places
+/// inside it lands where it says in the window whatever its parent's alignment.
 struct WindowPin {
-    position: Point<Pixels>,
     child: AnyElement,
 }
 
@@ -2232,7 +2256,7 @@ impl Element for WindowPin {
         cx: &mut App,
     ) -> Self::PrepaintState {
         self.child
-            .prepaint_as_root(self.position, AvailableSpace::min_size(), window, cx);
+            .prepaint_as_root(Point::default(), AvailableSpace::min_size(), window, cx);
     }
 
     fn paint(
@@ -2258,20 +2282,11 @@ pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
         card(cx),
         pose.solid,
     );
-    figure_at(item, pose, tint, content, None, cx)
+    figure_at(item, pose, tint, content, cx)
 }
 
-/// Builds the card, icon and labels for `item` at `pose`. When `placed` is `Some((frac, on_grid,
-/// window))`, inner icons and text snap to device pixels relative to `frac` and take one subpixel
-/// layer translation so resizing never jitters text or double-resamples layers.
-fn figure_at(
-    item: Item,
-    pose: Pose,
-    tint: Hsla,
-    content: f32,
-    placed: Option<(Point<Pixels>, bool, &Window)>,
-    cx: &App,
-) -> Div {
+/// Builds the card, icon and labels for `item` at `pose`, its card filled with `tint`.
+fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div {
     let theme = *cx.theme();
     let name = i18n::lookup(label(item), None);
     let Pose {
@@ -2284,6 +2299,7 @@ fn figure_at(
         fill,
         solid,
         bright,
+        hint,
         ..
     } = pose;
     let ink = ui::mix(theme.muted_foreground, theme.foreground, bright);
@@ -2297,20 +2313,29 @@ fn figure_at(
     let room_fit = ((extra - f32::from(theme.metrics.control * BESIDE_OFFSET))
         / f32::from(theme.metrics.control * BESIDE_RAMP))
     .clamp(0., 1.);
+    // A field's hint takes over from the name beside it rather than showing through it: the name
+    // goes in the first half of the change and the hint comes in the second. A chip turning into
+    // a field gains its words and its hint together, so it never shows its name on the way.
+    let named = (beside - hint).min(1. - 2. * hint).clamp(0., 1.);
+    let hinted = beside.min(2. * hint - 1.).clamp(0., 1.);
     let beside = beside * room_fit * room_fit;
     let tile_w = f32::from(tile_size(cx).width);
     let below_fit =
         ((f32::from(size.width) - tile_w * BELOW_OFFSET) / (tile_w * BELOW_RAMP)).clamp(0., 1.);
     let below = below * below * below_fit;
     let tile_icon = theme.text(Text::Title).round();
-    let base = match side < (ICON + tile_icon) / 2. {
-        true => ICON,
-        false => tile_icon,
+    // A field draws its own icon size, which follows the text size, so at rest it is the very
+    // icon the field draws rather than a scaled one.
+    let marks = ui::Input::marks(cx);
+    let row_gap = theme.font_size * ROW_GAP;
+    let base = match (side < (ICON + tile_icon) / 2., hint > 0.5) {
+        (true, true) => marks.icon,
+        (true, false) => ICON,
+        (false, _) => tile_icon,
     };
     let icon_scale = (side / base).max(MIN_SCALE);
     let icon_scaled = (icon_scale - 1.).abs() > SCALE_NEAR;
-    let (icon_pos, icon_part) = place_part(centre - point(base / 2., base / 2.), placed);
-    let on_grid = placed.is_none_or(|(_, grid, _)| grid);
+    let icon_at = centre - point(base / 2., base / 2.);
 
     div()
         .relative()
@@ -2331,12 +2356,12 @@ fn figure_at(
                 .border_1()
                 .border_color(theme.border.opacity(fill * solid)),
         )
-        .child(placed_box(
-            icon_pos,
-            icon_part,
-            (base, Some(base)),
-            on_grid,
+        .child(
             div()
+                .absolute()
+                .left(icon_at.x)
+                .top(icon_at.y)
+                .size(base)
                 .when(icon_scaled, |this| this.layer_scale(icon_scale))
                 .child(
                     svg()
@@ -2348,7 +2373,7 @@ fn figure_at(
                             _ => content,
                         }),
                 ),
-        ))
+        )
         // A separator off its card is the rule it draws in a slot: level across a wide one,
         // upright in a narrow one. Its icon and its rule take turns, so it never shows as two.
         .when(item == Item::Separator && fill < 1., |this| {
@@ -2378,7 +2403,7 @@ fn figure_at(
         // or re-centres the glyphs.
         .when(beside > 0. && item != Item::Separator, |this| {
             let line = theme.metrics.control;
-            let (pos, part) = place_part(point(after, centre.y - line / 2.), placed);
+            let words = (hint > 0.).then(|| hint_of(item)).flatten();
             this.child(
                 div()
                     .absolute()
@@ -2387,35 +2412,43 @@ fn figure_at(
                     .left_0()
                     .right(ROW_INSET)
                     .overflow_hidden()
-                    .child(placed_box(
-                        pos,
-                        part,
-                        (LABEL_SPAN, Some(line)),
-                        on_grid,
+                    .child(
                         div()
-                            .pl(gpui::rems(ROW_GAP))
+                            .absolute()
+                            .left(after)
+                            .top(centre.y - line / 2.)
+                            .w(LABEL_SPAN)
+                            .h(line)
+                            .pl(row_gap + (marks.gap - row_gap) * hint)
                             .flex()
                             .items_center()
-                            .opacity(beside * content)
-                            .child(div().whitespace_nowrap().child(name.clone())),
-                    )),
+                            .opacity(room_fit * room_fit * content)
+                            .child(
+                                div()
+                                    .relative()
+                                    .whitespace_nowrap()
+                                    .child(div().opacity(named).child(name.clone()))
+                                    .children(words.map(|words| {
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .opacity(hinted)
+                                            .child(words)
+                                    })),
+                            ),
+                    ),
             )
         })
         .when(below > 0., |this| {
             let tile = tile_size(cx);
             let caption_top = (tile.height * TILE_CAPTION).round();
-            let target_y = match placed {
-                Some((_, _, window)) => window.pixel_snap(caption_top),
-                None => caption_top,
-            };
-            let caption_y = target_y * (size.height / tile.height);
-            let (pos, part) = place_part(point((size.width - tile.width) / 2., caption_y), placed);
-            this.child(placed_box(
-                pos,
-                part,
-                (tile.width, None),
-                on_grid,
+            this.child(
                 div()
+                    .absolute()
+                    .left((size.width - tile.width) / 2.)
+                    .top(caption_top * (size.height / tile.height))
+                    .w(tile.width)
                     .px(theme.metrics.pad)
                     .text_center()
                     .text_size(theme.text(Text::Label))
@@ -2423,66 +2456,19 @@ fn figure_at(
                     .opacity(below * content)
                     .truncate()
                     .child(name),
-            ))
+            )
         })
 }
 
-/// Places `inner` at unrounded local `pos` inside an off-grid card so `at + pos` lands on an
-/// exact device pixel before `inner` re-enters pixel snapping and applies its single subpixel
-/// translation `part`. Putting `pixel_snap(true)` on the same node as `left`/`top` would
-/// pre-round `pos` before adding `at`, shifting the child by a pixel whenever `at` crosses half
-/// a pixel.
-fn placed_box(
-    pos: Point<Pixels>,
-    part: Point<Pixels>,
-    (width, height): (Pixels, Option<Pixels>),
-    on_grid: bool,
-    inner: Div,
-) -> Div {
-    let inner = inner
-        .w_full()
-        .when_some(height, |this, height| this.h(height))
-        .when(!on_grid, |this| this.pixel_snap(true))
-        .when(part != Point::default(), |this| this.layer_translate(part));
-    div()
-        .absolute()
-        .left(pos.x)
-        .top(pos.y)
-        .w(width)
-        .when_some(height, |this, height| this.h(height))
-        .child(inner)
-}
-
-/// Computes `(local_offset, layer_fraction)` for a child inside a figure positioned at fractional
-/// device-pixel offset `frac` from a whole-device-pixel root origin, so its layout lands on an
-/// exact device pixel and its single layer translation supplies the subpixel remainder.
-fn place_part(
-    local: Point<Pixels>,
-    placed: Option<(Point<Pixels>, bool, &Window)>,
-) -> (Point<Pixels>, Point<Pixels>) {
-    let Some((frac, on_grid, window)) = placed else {
-        return (point(local.x.round(), local.y.round()), Point::default());
-    };
-    if on_grid {
-        return (window.pixel_snap_point(local), Point::default());
-    }
-    let (whole, part) = snap_split(frac + local, window);
-    let bias = px(ROUND_BIAS / window.scale_factor());
-    (
-        point(whole.x - frac.x - bias, whole.y - frac.y - bias),
-        part,
-    )
-}
-
-/// Aligns `pose.centre` so its icon top-left lands on the device pixel taffy picks for the
-/// matching static button or tile, avoiding a subpixel step on handover at fractional scales.
-/// Title bar buttons sit inside an odd-parity bordered bar, so their icon's vertical snap uses
-/// the bar's unrounded centre rather than the button's already-snapped top edge.
+/// Aligns `pose.centre` so its icon top-left lands on the device pixel layout picks for the
+/// matching static button or tile, so the handover between them never steps a pixel at
+/// fractional scales. A title bar button sits inside an odd-parity bordered bar, so its icon
+/// follows the bar's unrounded centre rather than the button's rounded top edge.
 fn snap_icon_centre(mut pose: Pose, slot: Option<Slot>, window: &Window, cx: &App) -> Pose {
     let half = pose.icon / 2.;
     let icon_x = window.pixel_snap(pose.centre.x - half);
     let icon_y = match slot {
-        Some(Slot::TitleStart | Slot::TitleEnd) => {
+        Some(Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd) => {
             let scale = window.scale_factor();
             let bar = (f32::from(cx.theme().metrics.title_bar) * scale).round() as i32;
             let border = (f32::from(window.pixel_snap(RULE)) * scale).round().max(1.) as i32;
@@ -2552,15 +2538,34 @@ fn slot_ground(slot: Slot, window: &Window, cx: &App) -> Hsla {
     }
 }
 
+/// The opaque ground under `slot` while the bars are arranged: the bar's own, with the slot's
+/// faint ground over it as far as that shows now.
+fn well_ground(slot: Slot, window: &Window, cx: &App) -> Hsla {
+    let outlined = Arranging::read(cx).map_or(0., |this| {
+        this.outlines.borrow()[slot as usize]
+            .position()
+            .clamp(0., 1.)
+    });
+    let shown = revealed(cx) * outlined;
+    composite(
+        slot_ground(slot, window, cx),
+        cx.theme().foreground.opacity(GROUND * shown),
+    )
+}
+
 /// The opaque button fill of `item` in `slot` under hover or active press, matching `Button`'s
 /// own composite over the bar so pickup and landing never flash a different shade.
+/// A field takes its own fill instead, pressed or not.
 fn slot_tint(item: Item, slot: Slot, pressed: bool, window: &Window, cx: &App) -> Hsla {
     let theme = cx.theme();
+    if let Look::Field { .. } = look(item, slot) {
+        return composite(well_ground(slot, window, cx), ui::Input::fill(cx));
+    }
     let active = on(item, cx) == Some(true);
     let tint = match (slot, active || pressed) {
         (Slot::Player, true) => theme.secondary_active,
         (Slot::Player, false) => theme.secondary_hover,
-        (Slot::TitleStart | Slot::TitleEnd, _) => theme.sidebar_accent,
+        (Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd, _) => theme.sidebar_accent,
         (_, true) => theme.sidebar_accent,
         (_, false) => theme.table_hover,
     };
@@ -2573,21 +2578,6 @@ fn resting_dim(item: Item, solid: f32, window: &Window, cx: &App) -> f32 {
     match !present(item, window, cx) {
         true => RESTING + (1. - RESTING) * solid.clamp(0., 1.),
         false => 1.,
-    }
-}
-
-/// Whether `delta` is small enough in device pixels to snap cleanly to zero.
-fn near_px(delta: Pixels, window: &Window) -> bool {
-    f32::from(delta).abs() * window.scale_factor() < NEAR
-}
-
-/// `at` split into the nearest device pixel and the subpixel remainder past it.
-fn snap_split(at: Point<Pixels>, window: &Window) -> (Point<Pixels>, Point<Pixels>) {
-    let whole = window.pixel_snap_point(at);
-    let part = at - whole;
-    match near_px(part.x, window) && near_px(part.y, window) {
-        true => (whole, Point::default()),
-        false => (whole, part),
     }
 }
 
@@ -2704,7 +2694,9 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
                 (Shape::Chip, _) => (shape.pose(bounds.size, cx), card(cx)),
                 (_, Some((target_slot, _))) => {
                     let active = on(item, cx) == Some(true);
-                    let keep_fill = item != Item::Separator && (active || hovered);
+                    // A field keeps its fill and edge at rest, where a button sheds them.
+                    let keep_fill =
+                        item != Item::Separator && (active || hovered || shape == Shape::Field);
                     let base = shape.pose(bounds.size, cx);
                     let base = bright.map_or(base, |bright| base.inked(bright));
                     (
@@ -2733,15 +2725,26 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
                     )
                 }
             };
-            let pose = landing.morph.follow(target_pose, LAND, window, cx);
-            let fill_colour = landing.tint.follow(target_tint, window, cx);
-            // A tile draws on whole device pixels once its slot stops opening, so land on that
-            // exact pixel while tracking the centred fractional hole while the slot opens.
-            let to = match slot_opening {
-                true => bounds.origin,
-                false => window.pixel_snap_point(bounds.origin),
+            let tinting = match landing.morph.fielding(target_pose) {
+                true => FIELD_MOTION,
+                false => CARD,
             };
+            let pose = landing.morph.follow(target_pose, LAND, window, cx);
+            // Into a slot still opening for it, it grows as fast as the slot does and stays
+            // centred in it.
+            let (pose, grown) = match face {
+                Some((target_slot, _)) if slot_opening => {
+                    landing.morph.at_least(pose, target_slot, bounds.size)
+                }
+                _ => (pose, 0.),
+            };
+            let fill_colour = landing.tint.follow(target_tint, tinting, window, cx);
+            let to = bounds.origin;
             let [x, y] = &mut landing.at;
+            match face.is_some_and(|(target_slot, _)| target_slot.stacks()) {
+                true => y.shift(-grown / 2.),
+                false => x.shift(-grown / 2.),
+            }
             let x = x.follow(f32::from(to.x), LAND, MORPH_REST, window, cx);
             let y = y.follow(f32::from(to.y), LAND, MORPH_REST, window, cx);
             (pose, fill_colour, point(px(x), px(y)))
@@ -2832,7 +2835,6 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
             opacity: shown,
             content,
             button,
-            settled: morph_settled && landing.at.iter().all(Sprung::resting),
             priority: 1,
         }
         .draw(window, cx),
@@ -2904,7 +2906,10 @@ fn release(window: &Window, cx: &mut App) {
     if item.repeats() {
         Arranging::place(slot, placed_at, cx);
     }
-    if other_count > 0
+    // A button dropped alone into a slot already fills it, while anything else keeps opening it
+    // from the empty slot's size.
+    let alone_fills = expected_size(item, slot, window, cx) == item_size(slot, window, cx);
+    if (other_count > 0 || !alone_fills)
         && let Some(this) = Arranging::read(cx)
     {
         let open = aimed_gap.map_or_else(|| Sprung::at(0.), |gap| gap.open);

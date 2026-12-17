@@ -9,8 +9,6 @@
   ·
   <a href="https://sonorahq.org/docs">Docs</a>
   ·
-  <a href="https://sonorahq.org/docs/roadmap">Roadmap</a>
-  ·
   <a href="https://sonorahq.org/faq">FAQ</a>
 </p>
 
@@ -148,8 +146,8 @@ Configuration with NixOS or Home Manager is provided by the module under `progra
   programs.sonora = {
     enable = true;
     settings = {
-      provider = "youtube";
-      gapless = true;
+      general.provider = "youtube";
+      playback.gapless = true;
       appearance.theme = "dark";
     };
   };
@@ -197,26 +195,27 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1595/1595 | 100% |
-| Deutsch (`de`) | 1437/1595 | 90% |
-| Español (`es`) | 1479/1595 | 93% |
-| Català (`ca`) | 1448/1595 | 91% |
-| Français (`fr`) | 1415/1595 | 89% |
-| Italiano (`it`) | 1415/1595 | 89% |
-| Bahasa Indonesia (`id`) | 1469/1595 | 92% |
-| 日本語 (`ja`) | 1415/1595 | 89% |
-| 한국어 (`ko`) | 1578/1595 | 99% |
-| Русский (`ru`) | 1438/1595 | 90% |
-| Українська (`uk`) | 1434/1595 | 90% |
-| Polski (`pl`) | 1415/1595 | 89% |
-| Čeština (`cs`) | 1516/1595 | 95% |
-| Português (Brasil) (`pt-BR`) | 1415/1595 | 89% |
-| Português (Portugal) (`pt-PT`) | 1415/1595 | 89% |
-| 简体中文 (`zh-CN`) | 1415/1595 | 89% |
-| Türkçe (`tr`) | 1415/1595 | 89% |
-| Shqip (`sq`) | 1415/1595 | 89% |
-| Tiếng Việt (`vi`) | 1415/1595 | 89% |
-| فارسی (`fa`) | 1512/1595 | 95% |
+| English (`en-US`) | 1694/1694 | 100% |
+| Deutsch (`de`) | 1428/1694 | 84% |
+| Español (`es`) | 1674/1694 | 99% |
+| Català (`ca`) | 1435/1694 | 85% |
+| Français (`fr`) | 1402/1694 | 83% |
+| Italiano (`it`) | 1402/1694 | 83% |
+| Bahasa Indonesia (`id`) | 1688/1694 | 100% |
+| 日本語 (`ja`) | 1402/1694 | 83% |
+| 한국어 (`ko`) | 1694/1694 | 100% |
+| Русский (`ru`) | 1479/1694 | 87% |
+| Українська (`uk`) | 1421/1694 | 84% |
+| Polski (`pl`) | 1402/1694 | 83% |
+| Čeština (`cs`) | 1503/1694 | 89% |
+| Português (Brasil) (`pt-BR`) | 1402/1694 | 83% |
+| Português (Portugal) (`pt-PT`) | 1402/1694 | 83% |
+| 简体中文 (`zh-CN`) | 1402/1694 | 83% |
+| 繁體中文 (`zh-TW`) | 1673/1694 | 99% |
+| Türkçe (`tr`) | 1694/1694 | 100% |
+| Shqip (`sq`) | 1402/1694 | 83% |
+| Tiếng Việt (`vi`) | 1402/1694 | 83% |
+| فارسی (`fa`) | 1688/1694 | 100% |
 
 <!-- i18n:end -->
 

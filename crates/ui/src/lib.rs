@@ -69,6 +69,7 @@ mod vacancy;
 mod veil;
 mod view;
 mod visualizer;
+mod wallpaper;
 mod waves;
 
 pub use arrow_ring::ArrowRing;
@@ -85,7 +86,7 @@ pub use controls::WindowControls;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub use controls::WindowFrame;
 pub use deck::Deck;
-pub use drag::{Edge, Ghost, drop_gap, drop_into, drop_marker, grip};
+pub use drag::{Edge, Ghost, drop_gap, drop_into, drop_marker, grip, picked_gap_sits};
 pub use dropdown::Dropdown;
 pub use filters::{
     Filter, FilterChange, FlagAxis, RangeAxis, RangeScrubber, RangeState, SortAxis, Unit,
@@ -100,9 +101,10 @@ pub use info_card::{Fact, InfoCard};
 pub use inline_links::{InlineLink, InlineLinks};
 pub use input::{
     Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd, DeleteWord,
-    Dismiss, End, FocusAfterFrame, FocusFallback, Home, INPUT_CONTEXT, Input, Left, Paste, Right,
-    SelectAll, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft, SelectWordRight,
-    ShowCharacterPalette, Space, WordLeft, WordRight, refresh_primary_paste, single_line,
+    Dismiss, End, FieldMarks, FocusAfterFrame, FocusFallback, Home, INPUT_CONTEXT, Input, Left,
+    Paste, Right, SelectAll, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft,
+    SelectWordRight, ShowCharacterPalette, Space, WordLeft, WordRight, refresh_primary_paste,
+    single_line,
 };
 pub use kbd::Kbd;
 pub use label::{Faint, Label, SpokenLabel, Tails};
@@ -118,7 +120,7 @@ pub use motion::{
     Entrance, Fading, Glow, Glowed, Glowing, HoverFade, Motion, Motioned, PRESS_SCALE,
     PRESS_SCALE_CARD, Pace, Pressing, Rising, Springs, Sprung, Stillness, Veiled, css_ease,
     css_ease_out, dim_span, ease_in_out_cubic, ease_in_out_expo, ease_out_cubic, ease_out_expo,
-    ease_out_quad, entrance_span, glow_fill, mix, paced, spring,
+    ease_out_quad, entrance_span, glow_fill, mix, paced, smoothstep, spring,
 };
 pub use notice::Notice;
 pub use option_card::OptionCard;
@@ -149,16 +151,16 @@ pub use swipe::Swipe;
 pub use switch::Switch;
 pub use table::{
     Activate, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp, PageDown,
-    PageUp, Pending, ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectAllRows, SelectFirst,
-    SelectLast, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table, TableDelegate,
-    TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing, rank,
-    show_listing, shown_listing, table,
+    PageUp, Pending, Playing, ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectAllRows,
+    SelectFirst, SelectLast, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table,
+    TableDelegate, TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing,
+    rank, show_listing, shown_listing, table,
 };
 pub use tabs::{TabBar, Tabs};
 pub use theme::{
     ActiveTheme, BACKDROP_TRANSPARENCY, COMPOSITOR_OPACITY, CoverFill, Look, MAX_FONT,
     MAX_LYRICS_SCALE, MAX_TRANSPARENCY, MIN_FONT, MIN_LYRICS_SCALE, Theme, ThemeKind,
-    ThemeOverrides, WindowBlur, backdrop,
+    ThemeOverrides, WindowBlur, backdrop, contrast,
 };
 pub use themed::Themed;
 pub use time::{clock, runtime, tabular};
@@ -170,4 +172,5 @@ pub use vacancy::Vacancy;
 pub use veil::{VeilEdge, VeilRamp, effects, veil};
 pub use view::Mode;
 pub use visualizer::{Levels, Visualizer, VisualizerStyle};
+pub use wallpaper::{Backed, WALLPAPER_TRANSPARENCY, wallpaper};
 pub use waves::Waves;

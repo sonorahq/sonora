@@ -4,12 +4,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::actions;
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, Global,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ShapedLine,
-    SharedString, UTF16Selection, Window, point, px,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString,
+    UTF16Selection, Window, point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 mod element;
+
+pub use element::FieldMarks;
 
 actions!(
     input,
@@ -333,6 +335,8 @@ pub struct Input {
     invalid: bool,
     /// The Fluent key of the muted unit drawn after the text inside the field.
     suffix: Option<SharedString>,
+    /// Text drawn muted at the field's end, after the text, that changes on its own.
+    trailing: Option<SharedString>,
     /// The keystroke that focuses the field, drawn as keys at its end while it is empty.
     shortcut: Option<SharedString>,
     content: SharedString,
@@ -371,6 +375,7 @@ impl Input {
             end: false,
             invalid: false,
             suffix: None,
+            trailing: None,
             shortcut: None,
             content: SharedString::default(),
             selected_range: 0..0,
@@ -395,6 +400,14 @@ impl Input {
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
+    }
+
+    /// Switches between the normal field height and the height of a compact control.
+    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        if self.compact != compact {
+            self.compact = compact;
+            cx.notify();
+        }
     }
 
     pub fn tucked(mut self) -> Self {
@@ -452,6 +465,15 @@ impl Input {
     pub fn set_suffix(&mut self, key: Option<SharedString>, cx: &mut Context<Self>) {
         if self.suffix != key {
             self.suffix = key;
+            cx.notify();
+        }
+    }
+
+    /// Draws `text` muted at the field's end, after the text, in even digits: a value that
+    /// changes on its own, such as the moment a comment lands at. It redraws only when it differs.
+    pub fn set_trailing(&mut self, text: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.trailing != text {
+            self.trailing = text;
             cx.notify();
         }
     }
@@ -874,11 +896,14 @@ impl Input {
         cx.notify();
     }
 
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Extends a drag selection to the text under `position`, which may lie outside the field.
+    /// Past either edge it reaches into the text scrolled out of sight there, and the caret then
+    /// scrolls that text into view, so every move beyond the edge reveals more of it.
+    fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if !self.selecting {
             return;
         }
-        let offset = self.offset_for(event.position);
+        let offset = self.offset_for(position);
         match self.selected_word.clone() {
             Some(anchor) => self.select_words(anchor, offset, cx),
             None => self.select_to(offset, cx),
@@ -890,13 +915,12 @@ impl Input {
         self.selected_word = None;
     }
 
+    /// The text offset nearest to `position`. A point left of the line takes its visual start,
+    /// which is the logical end of right-to-left text.
     fn offset_for(&self, position: Point<Pixels>) -> usize {
         let Some((bounds, line)) = self.last_bounds.as_ref().zip(self.last_layout.as_ref()) else {
             return 0;
         };
-        if position.x < bounds.left() {
-            return 0;
-        }
         let offset = line.closest_index_for_x(position.x - bounds.left());
         match self.masked && !self.content.is_empty() {
             true => content_at(&self.content, offset),

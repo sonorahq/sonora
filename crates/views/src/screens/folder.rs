@@ -96,7 +96,7 @@ impl FolderView {
             .eyebrow(t!("kind-folder"))
             .pin(Some(pin))
             .meta(strip.text(cards::holding(folder)))
-            .actions(self.shuffle_button(Shelf::of(&folder.id), inside, cx))
+            .action(self.shuffle_button(Shelf::of(&folder.id), inside, cx))
             .into_any_element()
     }
 
@@ -143,7 +143,7 @@ impl FolderView {
             })
             .collect();
         let total = folders.len() + playlists.len();
-        let grid = CardGrid::layout(self.width.get(), window);
+        let grid = CardGrid::layout(self.width.get(), window, cx);
 
         let mut cards = Vec::with_capacity(total);
         for inner in folders {

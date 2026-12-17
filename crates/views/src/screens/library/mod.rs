@@ -36,6 +36,7 @@ use crate::shared::blend::{self, Joined};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
+use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{
     PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks,
@@ -685,7 +686,7 @@ impl LibraryView {
         cx.notify();
     }
 
-    fn header(&self, cx: &Context<Self>) -> AnyElement {
+    fn header(&self, cx: &Context<Self>) -> PageHero {
         let state = self.tracks().read(cx);
         let delegate = state.delegate();
         let kept = delegate.kept();
@@ -737,24 +738,19 @@ impl LibraryView {
         PageHero::new("library-hero", title)
             .fallback(icon)
             .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(eyebrow)
             .meta(strip)
-            .actions(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(HeroPlayButton::listed(
-                        "play-library",
-                        self.tracks(),
-                        self.playback.clone(),
-                    ))
-                    .child(HeroPlayButton::shuffle_listed(
-                        "shuffle-library",
-                        self.tracks(),
-                        self.playback.clone(),
-                    )),
-            )
+            .action(HeroPlayButton::listed(
+                "play-library",
+                self.tracks(),
+                self.playback.clone(),
+            ))
+            .action(HeroPlayButton::shuffle_listed(
+                "shuffle-library",
+                self.tracks(),
+                self.playback.clone(),
+            ))
             .when(liked, |hero| {
                 let view = cx.entity().downgrade();
                 hero.pin(Some(Pin::liked()))
@@ -767,7 +763,6 @@ impl LibraryView {
                         .ok();
                     })
             })
-            .into_any_element()
     }
 
     fn play(&mut self, display: usize, cx: &mut Context<Self>) {
@@ -934,7 +929,7 @@ impl LibraryView {
     fn pending_cards(&self, window: &Window, cx: &App) -> AnyElement {
         let inset = cx.theme().metrics.inset;
         let room = Page::framed_width(window, cx);
-        let layout = CardGrid::layout(room, window);
+        let layout = CardGrid::layout(room, window, cx);
         let gap = deck_gap(window);
         let tile = Card::tile_height(layout.card, window, cx);
         let rows = (window.viewport_size().height / (tile + gap))
@@ -966,7 +961,7 @@ impl LibraryView {
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
         let room = Page::framed_width(window, cx);
-        let layout = CardGrid::layout(room, window);
+        let layout = CardGrid::layout(room, window, cx);
         let columns = layout.columns;
         let card = layout.card;
 
@@ -1309,7 +1304,12 @@ impl Render for LibraryView {
                     .when(header || Page::framed(window, cx), |page| page.pt(inset))
                     .pb(inset)
                     .when(header, |page| {
-                        page.child(div().px(inset).child(self.header(cx)))
+                        page.sticky_header(
+                            Stage::backdrop(&self.scrollbar).accent(),
+                            self.header(cx),
+                            window,
+                            cx,
+                        )
                     });
                 match section {
                     Section::Songs => page.table(&self.songs),

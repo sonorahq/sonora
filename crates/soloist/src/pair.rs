@@ -1,12 +1,10 @@
 //! Pairs Soloist with the account Sonora uses, or through Spotify Connect on the local network
 //! when that cannot be done.
 
-use std::convert::Infallible;
 use std::ffi::OsStr;
 use std::mem::DropGuard;
 use std::path::Path;
 use std::process::ExitStatus;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -80,9 +78,7 @@ pub async fn pair(
     let mut listening = Some(listening);
     let (found, port) = oneshot::channel();
     let mut found = Some(found);
-    // Soloist can log the stored sign-in before its answer to the offer arrives, so whichever
-    // of the two comes second wakes `stored`.
-    let (offered, seen) = (AtomicBool::new(false), AtomicBool::new(false));
+    // The notification keeps its permit if the daemon stores credentials before the offer returns.
     let stored = Notify::new();
     let own = async {
         let signed = match (port.await, account.as_deref(), signer) {
@@ -92,19 +88,17 @@ pub async fn pair(
         match signed {
             Ok(()) => {
                 log::info!("soloist: signed in as the account sonora uses");
-                offered.store(true, Ordering::SeqCst);
-                if seen.load(Ordering::SeqCst) {
-                    stored.notify_one();
-                }
+                stored.notified().await;
+                Ended::Stored
             }
             Err(error) => {
                 log::warn!(
                     "soloist: cannot sign in on its own, waiting for a spotify app: {error:#}"
                 );
                 manual.send(()).ok();
+                std::future::pending().await
             }
         }
-        std::future::pending::<Infallible>().await
     };
     let watched = tokio::time::timeout(PATIENCE, async {
         tokio::select! {
@@ -118,14 +112,10 @@ pub async fn pair(
                     }
                 }
                 if line.contains(STORED) {
-                    seen.store(true, Ordering::SeqCst);
-                    if offered.load(Ordering::SeqCst) {
-                        stored.notify_one();
-                    }
+                    stored.notify_one();
                 }
             }) => Ended::Exited(ended),
-            () = stored.notified() => Ended::Stored,
-            never = own => match never {},
+            ended = own => ended,
         }
     })
     .await;

@@ -153,6 +153,7 @@ fn main() -> ExitCode {
             Arc::new(jellyfin::JellyfinProvider::new()),
             Arc::new(plex::PlexProvider::new()),
             Arc::new(subsonic::SubsonicProvider::new()),
+            Arc::new(soundcloud::SoundCloudProvider::new()),
         ];
         let local_provider: Arc<dyn music::MusicProvider> = Arc::new(local::LocalProvider::new(
             dirs::cache_dir()
@@ -170,6 +171,7 @@ fn main() -> ExitCode {
             Arc::new(spotify.lyrics()),
             Arc::new(youtube::YouTubeLyrics::new()),
             Arc::new(lyric_sources::lrcred::LrcRed::new(lyrics_http.clone())),
+            Arc::new(lyric_sources::unison::Unison::new(lyrics_http.clone())),
             Arc::new(lyric_sources::lrclib::LrcLib::new(lyrics_http.clone())),
             Arc::new(lyric_sources::kugou::Kugou::new(lyrics_http.clone())),
             Arc::new(lyric_sources::netease::NetEase::new(lyrics_http)),
@@ -535,11 +537,12 @@ fn open_mini_player(cx: &mut App) {
             cx.new(|cx| MiniPlayer::new(window, cx))
         },
     );
-    match result {
+    cx.spawn(async move |cx| match result.await {
         // The main window is still handling the button click and cannot be updated yet.
-        Ok(_) => cx.defer(dismiss_main_window),
+        Ok(_) => cx.update(|cx| cx.defer(dismiss_main_window)),
         Err(error) => log::error!("window: cannot open mini player: {error:#}"),
-    }
+    })
+    .detach();
 }
 
 fn open_window(cx: &mut App) {
@@ -575,9 +578,11 @@ fn open_window(cx: &mut App) {
     #[cfg(not(target_os = "macos"))]
     let traffic_lights = gpui::point(px(9.), px(9.));
     let look = settings.look();
-    let background = ui::backdrop(look.blur_window, look.transparent);
+    // A background image covers the window, so it opens opaque to the desktop.
+    let backed = settings.background_image().is_some();
+    let background = ui::backdrop(look.blur_window, look.transparent && !backed);
 
-    cx.open_window(
+    let opening = cx.open_window(
         WindowOptions {
             window_bounds: Some(placement),
             display_id,
@@ -621,8 +626,10 @@ fn open_window(cx: &mut App) {
             state::remember_window(window, cx);
             cx.new(|cx| Root::new(session, library, playback, queue, window, cx))
         },
-    )
-    .expect("failed to open window");
+    );
+    // gpui opens the window on the app's next turn, and Sonora cannot run without it.
+    cx.spawn(async move |_| opening.await.expect("failed to open window"))
+        .detach();
 }
 
 // DWM only offers two rounded presets (no arbitrary radius), so the four `Rounding` choices

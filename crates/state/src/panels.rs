@@ -2,16 +2,18 @@
 //!
 //! Each bar has one or more [`Slot`]s, and every slot holds an ordered list of [`Item`]s. An item
 //! stands in at most one slot, except the separator, which can repeat. An item in no slot waits
-//! on the customize page. [`Panels`] is the whole arrangement, which `settings.json` keeps by id.
+//! on the customize page. [`Panels`] is the whole arrangement, which `settings.toml` keeps by id.
 
 use std::collections::BTreeMap;
 
 /// A place in a bar that holds items. The slots of one bar sit at fixed spots, so the title bar
-/// keeps one run of items after the sidebar toggle and one before the page's own controls.
+/// keeps one run of items after the sidebar toggle, one in the center and one by the account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {
     /// The title bar's run after the sidebar toggle.
     TitleStart,
+    /// The title bar's centered run of items.
+    TitleCenter,
     /// The title bar's run before the current page's controls.
     TitleEnd,
     /// The sidebar's rows above the library heading.
@@ -56,6 +58,8 @@ pub enum Item {
     Queue,
     /// The right panel's list of who listens along in a Sonora Session.
     Members,
+    /// The right panel's comments on the song playing.
+    Comments,
     Sessions,
     /// The quick search over pages, songs and actions.
     QuickSearch,
@@ -69,12 +73,13 @@ pub struct Panels {
     slots: [Vec<Item>; Slot::ALL.len()],
 }
 
-/// [`Panels`] as `settings.json` keeps it: item ids by slot id.
+/// [`Panels`] as `settings.toml` keeps it: item ids by slot id.
 pub(crate) type StoredPanels = BTreeMap<String, Vec<String>>;
 
 impl Slot {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::TitleStart,
+        Self::TitleCenter,
         Self::TitleEnd,
         Self::Sidebar,
         Self::Library,
@@ -85,6 +90,7 @@ impl Slot {
     pub fn id(self) -> &'static str {
         match self {
             Self::TitleStart => "title-start",
+            Self::TitleCenter => "title-center",
             Self::TitleEnd => "title-end",
             Self::Sidebar => "sidebar",
             Self::Library => "library",
@@ -96,6 +102,7 @@ impl Slot {
     pub fn key(self) -> &'static str {
         match self {
             Self::TitleStart => "panels-slot-title-start",
+            Self::TitleCenter => "panels-slot-title-center",
             Self::TitleEnd => "panels-slot-title-end",
             Self::Sidebar => "panels-slot-sidebar",
             Self::Library => "panels-slot-library",
@@ -119,7 +126,7 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Home,
         Self::Search,
         Self::Picks,
@@ -140,6 +147,7 @@ impl Item {
         Self::Lyrics,
         Self::Queue,
         Self::Members,
+        Self::Comments,
         Self::Sessions,
         Self::QuickSearch,
         Self::Separator,
@@ -169,6 +177,7 @@ impl Item {
             Self::Lyrics => "lyrics",
             Self::Queue => "queue",
             Self::Members => "members",
+            Self::Comments => "comments",
             Self::Sessions => "sessions",
             Self::QuickSearch => "quick-search",
             Self::Separator => "separator",
@@ -184,7 +193,7 @@ impl Item {
     /// row of equal buttons has no room for a rule.
     pub fn fits(self, slot: Slot) -> bool {
         match self {
-            Self::Refresh => matches!(slot, Slot::TitleStart | Slot::TitleEnd),
+            Self::Refresh => matches!(slot, Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd),
             // The player bar keeps a fullscreen button of its own.
             Self::Fullscreen => slot != Slot::Player,
             Self::Sessions => slot == Slot::Player,
@@ -206,9 +215,10 @@ impl Default for Panels {
             slots: [
                 vec![Back, Forward, Refresh],
                 Vec::new(),
+                Vec::new(),
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Sessions, MiniPlayer, Lyrics, Queue],
+                vec![Sessions, MiniPlayer, Comments, Lyrics, Queue],
             ],
         }
     }

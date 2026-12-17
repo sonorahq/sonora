@@ -20,6 +20,8 @@ use ui::{
 };
 
 use crate::shared::copy_text;
+use crate::shared::marks::ProviderMark;
+use crate::shared::overlay::Overlay;
 
 /// The side of the Jam's QR code. It does not scale with the theme, since a code has to stay a
 /// size a camera can read.
@@ -54,6 +56,18 @@ const INITIAL_COLOR: u32 = 0xffffff;
 const STAMP: f32 = 0.5;
 const STAMP_REACH: f32 = 0.2;
 const STAMP_RING: Pixels = px(1.5);
+/// How wide the mark of a member's provider stands on their face's bottom right corner, as a
+/// part of the face, how far past the corner it reaches, as a part of the mark, the ring in the
+/// surface's colour around its disc, and how much of the disc the logo inside it takes.
+const MARK: f32 = 0.55;
+const MARK_REACH: f32 = 0.15;
+const MARK_RING: Pixels = px(1.5);
+const MARK_LOGO: f32 = 0.55;
+/// The logo on a brand disc, white like the badge on the Discord status. The light disc of a
+/// provider without a colour of its own takes the surface's colour, opaque even on a see-through
+/// window.
+const MARK_GLYPH: u32 = 0xffffff;
+const MARK_LIGHT: f32 = 0.7;
 
 /// Asks whether to join the Jam a pasted link names. It shows for as long as `Devices` holds an
 /// invite, wherever the listener is in the app, and either answer hands the invite back.
@@ -80,6 +94,12 @@ impl JamInvite {
     fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.release(window, cx);
         self.devices.update(cx, |devices, cx| devices.accept(cx));
+    }
+}
+
+impl Overlay for JamInvite {
+    fn open(&self, _: &Window, cx: &App) -> bool {
+        self.devices.read(cx).invite().is_some()
     }
 }
 
@@ -173,6 +193,12 @@ impl JamJoin {
     }
 }
 
+impl Overlay for JamJoin {
+    fn open(&self, _: &Window, cx: &App) -> bool {
+        self.devices.read(cx).join_shown()
+    }
+}
+
 impl Render for JamJoin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.devices.read(cx).join_shown() {
@@ -259,6 +285,12 @@ impl JamCode {
         self.focus.release(window, cx);
         self.devices
             .update(cx, |devices, cx| devices.show_code(false, cx));
+    }
+}
+
+impl Overlay for JamCode {
+    fn open(&self, _: &Window, cx: &App) -> bool {
+        self.devices.read(cx).code_shown()
     }
 }
 
@@ -374,6 +406,46 @@ pub(crate) fn stamp(
         .link(Destination::User(added.id.clone().into()))
         .tip_label(name, Perch::Above)
         .child(adder_face(added, face))
+        .into_any_element()
+}
+
+/// The mark of the provider `slug` on the bottom right corner of a face `face` wide: its logo
+/// on a disc of its brand colour, in a ring of `ring`, the surface's colour, so it stands apart
+/// from the picture. The face's box has to be `relative`.
+pub(crate) fn mark(slug: &str, face: Pixels, ring: Hsla, window: &Window, cx: &App) -> AnyElement {
+    let mark = ProviderMark::of(slug);
+    let outer = ui::snapped(face * MARK, window);
+    let ring_width = ui::snapped(MARK_RING, window);
+    let disc = outer - ring_width * 2.;
+    let reach = -ui::snapped(outer * MARK_REACH, window);
+    let brand = mark.disc(cx);
+    let glyph = match brand.l > MARK_LIGHT {
+        true => Hsla { a: 1., ..ring },
+        false => rgb(MARK_GLYPH).into(),
+    };
+    div()
+        .absolute()
+        .right(reach)
+        .bottom(reach)
+        .size(outer)
+        .p(ring_width)
+        .rounded_full()
+        .bg(ring)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(disc)
+                .rounded_full()
+                .bg(brand)
+                .child(
+                    svg()
+                        .path(icons::path(mark.logo()))
+                        .size(disc * MARK_LOGO)
+                        .text_color(glyph),
+                ),
+        )
         .into_any_element()
 }
 

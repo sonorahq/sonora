@@ -64,7 +64,7 @@
                   pkgs.pipewire
                   pkgs.libpulseaudio
                 ]
-              } --argv0 "$1" "$@"
+              } "$@"
           '';
         };
 
@@ -126,7 +126,6 @@
             else
               [ ];
 
-          inherit (pkgs.stdenv.hostPlatform) system;
           rustToolchain = pkgs.rust-bin.stable.${toolchainChannel}.minimal;
 
           # WebKit plays a page's media through GStreamer and aborts its web process when no
@@ -144,15 +143,15 @@
           # WebKit reads its font settings from org.gnome.desktop.interface, and a session without
           # GNOME lists no schema for it. The defaults it falls back on mismeasure text, which on
           # Google's sign-in page collapsed the whole layout into one narrow column.
-          gsettingsSchemas = lib.concatMapStringsSep ":" (
-            package: "${package}/share/gsettings-schemas/${package.name}"
-          ) (
-            with pkgs;
-            [
-              gsettings-desktop-schemas
-              gtk3
-            ]
-          );
+          gsettingsSchemas =
+            lib.concatMapStringsSep ":" (package: "${package}/share/gsettings-schemas/${package.name}")
+              (
+                with pkgs;
+                [
+                  gsettings-desktop-schemas
+                  gtk3
+                ]
+              );
 
           alsaPluginDirectory = pkgs.symlinkJoin {
             name = "sonora-alsa-plugins";
@@ -184,8 +183,9 @@
           src = cargoSource ./.;
           cargoVersion = (lib.importTOML "${src}/Cargo.toml").workspace.package.version;
 
-          # gpui_apple's build script reads gpui's sources from `../gpui`, but a vendored git crate sits
-          # in `<name>-<version>`, so on macOS the path is pointed at the vendored gpui instead.
+          # gpui_platform_apple's build script reads gpui's sources from `../gpui`, but a vendored git
+          # crate sits in `<name>-<version>`, so on macOS the path is pointed at the vendored gpui
+          # instead.
           cargoVendorDir = craneLib.vendorCargoDeps {
             inherit src;
             overrideVendorGitCheckout =
@@ -196,7 +196,7 @@
               if pkgs.stdenv.hostPlatform.isDarwin && gpui != null then
                 drv.overrideAttrs (_: {
                   postPatch = ''
-                    substituteInPlace crates/gpui_apple/build.rs \
+                    substituteInPlace crates/gpui_platform_apple/build.rs \
                       --replace-fail '"../gpui"' '"../gpui-${gpui.version}"'
                   '';
                 })
@@ -227,7 +227,6 @@
                 pkg-config
                 (lib.optionals stdenv.hostPlatform.isLinux [
                   makeWrapper
-                  mold
                 ])
               ];
             buildInputs =
@@ -401,15 +400,13 @@
         in
         {
           default = pkgs.mkShell {
-            nativeBuildInputs =
-              (with pkgs; [
-                pkg-config
-                cmake
-                rustToolchain
-                sccache
-                dioxus-cli
-              ])
-              ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.mold ];
+            nativeBuildInputs = with pkgs; [
+              pkg-config
+              cmake
+              rustToolchain
+              sccache
+              dioxus-cli
+            ];
 
             buildInputs = runtimeLibraries;
 
@@ -451,8 +448,8 @@
                   )
                 }''${GST_PLUGIN_SYSTEM_PATH_1_0:+:$GST_PLUGIN_SYSTEM_PATH_1_0}"
               ''
-              # gpui_apple compiles its shaders with `xcrun -sdk macosx metal` at build
-              # time. The Nix Apple SDK has no Metal toolchain, so hand xcrun back to the
+              # gpui_platform_apple compiles its shaders with `xcrun -sdk macosx metal` at
+              # build time. The Nix Apple SDK has no Metal toolchain, so hand xcrun back to the
               # installed Xcode. Clang follows DEVELOPER_DIR too and then reads Xcode's C
               # headers beside the Nix libc++, which breaks any C++ a build script compiles,
               # so C++ compiles are pinned to the Nix SDK through CXXFLAGS. Only compiles: the

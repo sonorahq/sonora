@@ -3,6 +3,7 @@ use gpui::{App, ElementId, Hsla, Pixels, div, px};
 
 use crate::motion::Fading as _;
 use crate::theme::ActiveTheme as _;
+use crate::wallpaper::Backed;
 
 /// How much of the popover colour a glass control keeps over what it blurs.
 pub const GLASS_FILL: f32 = 0.2;
@@ -65,13 +66,40 @@ pub trait Glass: Styled + Sized {
     /// opacity. On a see-through window the bar then hides most of what scrolls under it, and
     /// over the page's own ground lets the desktop through as much as the page does. Artwork
     /// under it hides the desktop itself, and the bar keeps a little of that density there, as
-    /// glass would. The caller asks `blurring` first, since without the blur the text would sit
-    /// on the bare page.
+    /// glass would. A window with an image behind it is opaque, so there the bar lets the image
+    /// under it through by the share the desktop would have had. That lets more of the page
+    /// under the bar through as well, and the saturation tuned for the thick fill is eased by
+    /// as much, or covers passing under the bar would glow twice as hard. The caller asks
+    /// `blurring` first, since without the blur the text would sit on the bare page.
     fn bar_surface(self, cx: &App) -> Self {
         let theme = cx.theme();
+        let (tint, fill, saturation) = match Backed::get(cx) {
+            true => {
+                let fill = BAR_FILL * theme.opacity;
+                let kept = (1. - BAR_FILL) / (1. - fill);
+                (theme.popover, fill, 1. + (BAR_SATURATION - 1.) * kept)
+            }
+            false => (
+                theme.popover.opacity(theme.opacity),
+                BAR_FILL,
+                BAR_SATURATION,
+            ),
+        };
         self.backdrop_blur(BAR_BLUR)
-            .backdrop_saturate(BAR_SATURATION)
-            .backdrop_tint(theme.popover.opacity(theme.opacity), BAR_FILL)
+            .backdrop_saturate(saturation)
+            .backdrop_tint(tint, fill)
+    }
+
+    /// Styles chrome pinned over a page's scrolling content, a table's head or a page's compact
+    /// header. An opaque window takes a context menu's material, and a see-through one the
+    /// player bar's, since the menu's would read solid there. The caller asks `blurring` first.
+    /// Chrome that fades in fades its opacity rather than the blur's width: the renderer steps
+    /// between blur passes as a width grows, while the opacity mixes one blurred copy in evenly.
+    fn pinned_glass(self, cx: &App) -> Self {
+        match cx.theme().transparent {
+            true => self.bar_surface(cx),
+            false => self.popover_surface(cx),
+        }
     }
 
     /// Blurs what is behind the element by the glass width and nothing more, for a hover fill
