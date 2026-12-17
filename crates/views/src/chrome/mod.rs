@@ -19,6 +19,7 @@ mod title_bar;
 mod toasts;
 mod toolbar;
 pub(crate) mod tools;
+mod transition_editor;
 pub(crate) mod wallpaper;
 
 pub(crate) use aside::{Aside, PerchMoved, VerseLook, verse, verse_gap, verse_sizes};
@@ -42,6 +43,7 @@ pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
 pub(crate) use toasts::Footing;
 pub use toasts::ToastStack;
 pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
+pub(crate) use transition_editor::TransitionEditorView;
 pub(crate) use wallpaper::Wallpaper;
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

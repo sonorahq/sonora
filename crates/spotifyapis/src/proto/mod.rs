@@ -8,6 +8,7 @@ use reqwest::header::{self, HeaderMap, HeaderValue};
 use serde::{Deserialize, Deserializer};
 
 pub(super) mod access_point;
+pub mod automix;
 pub mod browsita;
 pub mod casita;
 pub mod collection;

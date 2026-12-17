@@ -1,8 +1,9 @@
-//! Playlist v2 mutations, cover registration, and Dealer notifications.
+//! Playlist v2 reads, mutations, cover registration, and Dealer notifications.
 
 use anyhow::Result;
 use bytes::Bytes;
 use prost::Message as _;
+use reqwest::header::HeaderValue;
 
 use super::{component, dealer_headers};
 use crate::{Session, http};
@@ -13,6 +14,28 @@ const PLAYLIST_ENDPOINT: &str = "/playlist/v2/playlist";
 const USER_ENDPOINT: &str = "/playlist/v2/user";
 const SOURCE_CLIENT: i32 = 2;
 const PICTURE_ATTRIBUTE: i32 = 3;
+
+/// One playlist revision and its items as seen through the mix lens.
+#[derive(prost::Message)]
+pub struct SelectedListContent {
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub revision: Option<Bytes>,
+    #[prost(message, optional, tag = "3")]
+    pub attributes: Option<ListAttributes>,
+    #[prost(message, optional, tag = "5")]
+    pub contents: Option<ListItems>,
+}
+
+/// A playlist's items in the provider's original order.
+#[derive(prost::Message)]
+pub struct ListItems {
+    // #[prost(int32, tag = "1")]
+    // pub pos: i32,
+    // #[prost(bool, tag = "2")]
+    // pub truncated: bool,
+    #[prost(message, repeated, tag = "3")]
+    pub items: Vec<Item>,
+}
 
 /// Identifies the JPEG staged by Spotify's image upload service.
 #[derive(prost::Message)]
@@ -34,6 +57,40 @@ pub struct Item {
     pub uri: String,
     #[prost(message, optional, tag = "2")]
     pub attributes: Option<ItemAttributes>,
+}
+
+/// Signals sent to a playlist, such as a new transition between two of its items.
+#[derive(prost::Message)]
+pub struct ListSignals {
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub base_revision: Option<Bytes>,
+    #[prost(message, repeated, tag = "2")]
+    pub emitted_signals: Vec<Signal>,
+    // bool want_content_on_error = 3;
+}
+
+/// One signal, named by its identifier, with the item it is about and its own payload.
+#[derive(prost::Message)]
+pub struct Signal {
+    #[prost(string, tag = "1")]
+    pub identifier: String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub data: Vec<u8>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub client_payload: Vec<u8>,
+    // string instance_id = 4;
+}
+
+/// What a signal is about, encoded into `Signal::data`.
+#[derive(prost::Message)]
+pub struct SignalData {
+    #[prost(string, tag = "1")]
+    pub lens_identifier: String,
+    #[prost(string, tag = "2")]
+    pub uri: String,
+    #[prost(bytes = "vec", tag = "3")]
+    pub item_id: Vec<u8>,
+    // bytes additional_data = 4;
 }
 
 #[derive(prost::Message)]
@@ -102,8 +159,8 @@ pub struct ItemAttributes {
     pub public: Option<bool>,
     #[prost(message, repeated, tag = "11")]
     pub format_attributes: Vec<FormatListAttribute>,
-    // #[prost(bytes, optional, tag = "12")]
-    // pub item_id: Option<Vec<u8>>,
+    #[prost(bytes = "vec", optional, tag = "12")]
+    pub item_id: Option<Vec<u8>>,
     // #[prost(message, optional, tag = "13")]
     // pub source_lens: Option<Lens>,
     // #[prost(message, repeated, tag = "14")]
@@ -406,6 +463,28 @@ pub struct Capabilities {
 }
 
 impl Session {
+    /// Reads playlist attributes and item recipes through the mix lens. Spotify answers with
+    /// every item at once: a playlist of over a thousand songs came back whole.
+    pub async fn playlist_mix(&self, id: &str) -> Result<SelectedListContent> {
+        let path = format!("{}/{}", PLAYLIST_ENDPOINT, component(id));
+        let mut headers = http::proto_headers(http::PROTOBUF);
+        headers.insert("spotify-apply-lenses", HeaderValue::from_static("mix"));
+        http::get(self, &path, headers).await
+    }
+
+    /// Sends signals to a playlist and returns Spotify's raw answer.
+    pub async fn playlist_signals(
+        &self,
+        id: &str,
+        signals: &ListSignals,
+        connection_id: &str,
+    ) -> Result<Bytes> {
+        let path = format!("{}/{}/signals", PLAYLIST_ENDPOINT, component(id));
+        let mut headers = dealer_headers(connection_id)?;
+        headers.insert("spotify-apply-lenses", HeaderValue::from_static("mix"));
+        http::post_proto(self, &path, http::PROTOBUF, headers, signals).await
+    }
+
     /// Creates a playlist from the supplied changes.
     pub async fn create_playlist(
         &self,

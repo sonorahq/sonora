@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Create and edit the transitions of a mixed Spotify playlist.
+- Mixed Spotify playlists now play with their transitions.
+- See which Spotify playlists have Mix enabled and which transitions go between their songs.
+
 ### Changed
 
 - Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.

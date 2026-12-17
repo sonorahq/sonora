@@ -7497,6 +7497,7 @@ dependencies = [
  "music",
  "open",
  "percent-encoding",
+ "prost",
  "reqwest 0.13.5",
  "ring",
  "rodio",
