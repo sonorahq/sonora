@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Better lyrics arriving mid-song fade in only the lines they change.
+- Emoji show up on Fedora 43 and newer instead of blank space.
 
 ## [0.54.0] - 2026-12-15
 
