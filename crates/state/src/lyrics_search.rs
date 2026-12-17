@@ -7,6 +7,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use logic::lyrics::{match_recording, merge_matches, track_by_isrc};
+use music::features::PagedSearch;
 use music::{LyricMatch, LyricsSearchSource, MatchKey, Throttled, Track, TrackId};
 use tokio::task::AbortHandle;
 
@@ -239,6 +240,9 @@ impl LyricsSearch {
         let library = Sonora::global(cx).library.read(cx);
         let client = session.browsing_client();
         let local = session.local_client();
+        let paged = session
+            .features_of(Shelf::Streaming)
+            .get::<dyn PagedSearch>();
         let local_only = session.primary_shelf() == Shelf::Local;
         let streaming = !local_only && client.is_some();
         let local_ready = library.stocked(Shelf::Local)
@@ -322,6 +326,14 @@ impl LyricsSearch {
                 }
                 // some catalogues, Jellyfin's among them, match the text against titles alone,
                 // so title and artist together find nothing there
+                if let Some(search) = paged {
+                    let mut tracks = Vec::new();
+                    let mut pages = search.search_tracks(&recording.title).await?;
+                    while let Some(page) = pages.recv().await {
+                        tracks.extend(page?.items);
+                    }
+                    return Ok(match_recording(&recording, &tracks).cloned());
+                }
                 let tracks = client.search(&recording.title).await?;
                 Ok(match_recording(&recording, &tracks).cloned())
             },

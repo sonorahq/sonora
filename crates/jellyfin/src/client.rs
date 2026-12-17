@@ -10,7 +10,9 @@ use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::escape;
-use music::features::{CollectionRadio, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio};
+use music::features::{
+    CollectionRadio, PagedSearch, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
+};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Codec, CoverSize,
     Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi,
@@ -1480,6 +1482,18 @@ impl MusicApi for JellyfinClient {
 }
 
 #[async_trait]
+impl PagedSearch for JellyfinClient {
+    /// Jellyfin matches the search text against titles alone, so a common title can fill the
+    /// first page; every matching song is read a page at a time.
+    async fn search_tracks(&self, query: &str) -> Result<Pages<Track>> {
+        Ok(self.pages(
+            Query::kind("Audio").with("SearchTerm", query),
+            |covers, item| Some(covers.track(item)),
+        ))
+    }
+}
+
+#[async_trait]
 impl Radio for JellyfinClient {
     /// Jellyfin's instant mix: songs that share the seed's genres, artists and album. It comes
     /// in one list, so there is never a continuation.
@@ -2150,6 +2164,43 @@ mod tests {
                 .any(|seen| seen.query["IncludeItemTypes"] == "Playlist"
                     && seen.query["SearchTerm"] == "road")
         );
+    }
+
+    #[tokio::test]
+    async fn paged_search_reaches_matches_past_the_first_page() {
+        crypto();
+        let total = LIBRARY_PAGE + 1;
+        let mock = Mock::start(move |seen| {
+            let start: usize = seen.query["StartIndex"].parse().unwrap();
+            let limit: usize = seen.query["Limit"].parse().unwrap();
+            let count = (total - start).min(limit);
+            let page: Vec<_> = (start..start + count)
+                .map(|index| {
+                    serde_json::json!({
+                        "Id": format!("t{index}"),
+                        "Name": format!("Song {index}"),
+                        "Type": "Audio",
+                    })
+                })
+                .collect();
+            (200, items(serde_json::Value::Array(page), total))
+        })
+        .await;
+
+        let mut tracks = Vec::new();
+        let mut pages = mock.client().search_tracks("Song").await.unwrap();
+        while let Some(page) = pages.recv().await {
+            tracks.extend(page.unwrap().items);
+        }
+
+        assert_eq!(tracks.len(), total);
+        assert_eq!(tracks[SEARCH_TRACKS].name, format!("Song {SEARCH_TRACKS}"));
+        assert_eq!(tracks[LIBRARY_PAGE].name, format!("Song {LIBRARY_PAGE}"));
+        let seen = mock.seen();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].query["SearchTerm"], "Song");
+        assert_eq!(seen[0].query["Limit"], LIBRARY_PAGE.to_string());
+        assert_eq!(seen[1].query["StartIndex"], LIBRARY_PAGE.to_string());
     }
 
     #[tokio::test]
