@@ -378,7 +378,11 @@ pub(super) async fn resume_points(session: &Session) -> Result<music::features::
             };
             found.insert(state.uri, progress);
         }
-        if page.next_page_token.is_empty() || !seen.insert(page.next_page_token.clone()) {
+        if page.next_page_token.is_empty() {
+            break;
+        }
+        if !seen.insert(page.next_page_token.clone()) {
+            complete = false;
             break;
         }
         token = page.next_page_token;
