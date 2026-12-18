@@ -12,28 +12,36 @@ pub(crate) const SHEET_EDGE: Pixels = gpui::px(1.);
 /// How many straight pieces the cut outside a corner's curve is made of.
 const SEGMENTS: usize = 16;
 
-/// Draws the page's frame as a sheet lying on the chrome: an edge with rounded corners wherever
-/// it meets the chrome and the chrome's colour outside each rounded corner, so whatever the page
-/// paints there is cut along the curve. Lay it over the page as its last child, filling it. It
+/// Paints the chrome's colour outside each rounded corner of the sheet, so whatever the page
+/// paints there is cut along the curve. Lay it over the page's content but under anything that
+/// blurs its backdrop, such as a header's veil, which would otherwise read the unpainted window
+/// past the curve and let a see-through window show through inside it. It fills the page and
 /// takes its shape from `Chrome::sheet_shape` rather than the published sheet, so it can follow a
 /// sliding sidebar frame by frame.
-pub(crate) fn sheet_frame(
+pub(crate) fn sheet_cuts(corners: Corners<Pixels>, cx: &App) -> impl IntoElement {
+    let backing = cx.theme().sidebar;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| cut_corners(bounds, corners, backing, window),
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Draws the sheet's edge, rounded wherever it meets the chrome. Lay it over the page as its
+/// last child, filling it, with the same shape as its `sheet_cuts`.
+pub(crate) fn sheet_edge(
     corners: Corners<Pixels>,
     edges: Edges<Pixels>,
     cx: &App,
 ) -> impl IntoElement {
-    let theme = cx.theme();
-    let edge = theme.sidebar_border;
-    let backing = theme.sidebar;
+    let edge = cx.theme().sidebar_border;
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| paint(bounds, corners, edges, edge, backing, window),
+        move |bounds, _, window, _| paint_edge(bounds, corners, edges, edge, window),
     )
     .absolute()
-    .top_0()
-    .left_0()
-    .right_0()
-    .bottom_0()
+    .inset_0()
 }
 
 /// The corners a page's own fill takes where it meets the sheet's top corners: the sheet's
@@ -47,12 +55,10 @@ pub(crate) fn inner_corners(cx: &App) -> Corners<Pixels> {
     }
 }
 
-/// Cuts each rounded corner with `backing`, then draws the edge.
-fn paint(
+/// Fills what lies outside the curve of each rounded corner with `backing`.
+fn cut_corners(
     bounds: Bounds<Pixels>,
     corners: Corners<Pixels>,
-    edges: Edges<Pixels>,
-    edge: Hsla,
     backing: Hsla,
     window: &mut Window,
 ) {
@@ -66,6 +72,15 @@ fn paint(
             cut(corner, toward, radius, backing, window);
         }
     }
+}
+
+fn paint_edge(
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    edges: Edges<Pixels>,
+    edge: Hsla,
+    window: &mut Window,
+) {
     window.paint_quad(quad(
         bounds,
         corners,
