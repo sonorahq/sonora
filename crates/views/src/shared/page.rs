@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -69,6 +70,23 @@ struct Sticky {
     /// How far below the page's top padding the hero's cover stands at rest.
     rise: Pixels,
     heights: FoldHeights,
+}
+
+impl Sticky {
+    /// The scroll offsets across which the pinned hero folds, which a scroll never stops
+    /// between, so the hero always rests open or compact. Reduced motion folds it in one step and
+    /// needs none.
+    fn folding(&self, lead: Pixels, cx: &App) -> Option<Range<Pixels>> {
+        if cx.reduce_motion() {
+            return None;
+        }
+        let resting = self.heights.resting(lead + self.rise);
+        Some(Fold::span(
+            resting.start,
+            resting.height,
+            self.heights.compact,
+        ))
+    }
 }
 
 impl Page {
@@ -287,6 +305,7 @@ impl RenderOnce for Page {
             self.bar.read(cx).quantize(window);
         }
         let fold = sticky.as_ref().map(|sticky| self.fold(sticky, lead, cx));
+        let folding = sticky.as_ref().and_then(|sticky| sticky.folding(lead, cx));
         // A glide springs the page between frames of its own, and the hero follows each.
         if fold.is_some() && self.bar.read(cx).presentation().y != Pixels::ZERO {
             window.request_animation_frame();
@@ -353,6 +372,7 @@ impl RenderOnce for Page {
             .bottom_inset(Chrome::track_bottom(cx))
             .top_inset(top)
             .children(parts)
+            .when_some(folding, Scroller::snap_past)
             .when_some(hero, Scroller::overlay);
 
         sides.pad(scroller)
