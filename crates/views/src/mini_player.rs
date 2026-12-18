@@ -1,22 +1,34 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, AvailableSpace, Context, Div, Entity, FocusHandle, MouseButton, MouseMoveEvent, Pixels,
-    Render, Task, Window, WindowControlArea, canvas, div, point, size,
+    App, Bounds, Context, Div, Entity, EntityId, FocusHandle, KeyDownEvent, MouseButton,
+    MouseMoveEvent, Pixels, Render, SharedString, Stateful, Task, Window, WindowControlArea,
+    canvas, div, point, px,
 };
 use i18n::t;
-use input::{CloseWindow, ShowMainWindow, WORKSPACE_CONTEXT};
+use input::{CloseWindow, ShowMainWindow, ShowMembers, WORKSPACE_CONTEXT};
 use state::{Cover, Playback, SideTab, Sonora};
-use ui::{ActiveTheme as _, Artwork, Button, TabBar, Text};
+use ui::{ActiveTheme as _, Artwork, Button, Entrance, Springs, Sprung, TabBar, Text, Veiled as _};
 
-use crate::chrome::{Aside, Released, Timeline};
+use crate::chrome::{Aside, PlayerBar, Released, SessionsButton, Timeline};
 use crate::root::ui_font;
-use crate::shared::transport::{next, previous, toggle, waiting};
+use crate::shared;
+use crate::shared::transport::{LikeButton, Transport};
 use crate::shared::volume::{RisingVolume, VolumeHost, rising_volume};
 
 const REST: Duration = Duration::from_secs(2);
+/// How far the header rises and the controls sink as they fall asleep.
+const SINK: f32 = 16.;
+/// How hard the header and the controls blur on their way to sleep, and the least blur worth a
+/// layer of its own.
+const DOZE_BLUR: Pixels = px(6.);
+const DOZE_BLUR_LEAST: Pixels = px(0.05);
+/// How close a spring has to come to its target to count as landed.
+const SPRING_REST: f32 = 0.001;
 
 /// A separate view of the shared player with its own lyrics scroll position.
 pub struct MiniPlayer {
@@ -26,7 +38,24 @@ pub struct MiniPlayer {
     panel: Option<SideTab>,
     timeline: Entity<Timeline>,
     volume: RisingVolume,
+    /// The Sessions picker under the elapsed clock.
+    sessions: Entity<SessionsButton>,
+    /// Whether the controls are going to sleep. The cover then fills the window, while a panel
+    /// keeps the header and takes the room the controls leave.
     settled: bool,
+    /// How far the controls have gone to sleep, from 0 awake to 1 asleep.
+    idle: Sprung,
+    /// The entrance of the tab just switched to, the one a page makes in the main window.
+    entrance: Option<Entrance>,
+    /// Where the window's own root and the space between the header and the controls last
+    /// drew, which the cover grows between.
+    root_bounds: Rc<Cell<Bounds<Pixels>>>,
+    stage_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// How tall the tab bar and the controls stand awake, which a panel takes over as they
+    /// sleep.
+    dock: Rc<Cell<Pixels>>,
+    /// Whether a Session or Jam dialog was asked for, which only the main window draws.
+    dialog: bool,
     rest: Option<Task<()>>,
     focus: FocusHandle,
     grabbed: bool,
@@ -52,6 +81,8 @@ impl MiniPlayer {
         let cover = sonora.cover.clone();
         let settings = sonora.settings.clone();
         let devices = sonora.devices.clone();
+        let listening = sonora.listening.clone();
+        let library = sonora.library.clone();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&settings, |this, settings, cx| {
@@ -61,7 +92,12 @@ impl MiniPlayer {
             cx.notify();
         })
         .detach();
-        cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        cx.observe(&devices, |this, _, cx| this.follow_dialogs(cx))
+            .detach();
+        cx.observe(&listening, |this, _, cx| this.follow_dialogs(cx))
+            .detach();
+        // The heart follows the library.
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
         // Only the main window draws a destination, so a link followed here brings it back.
         cx.subscribe(
             &router::trail(cx),
@@ -71,8 +107,11 @@ impl MiniPlayer {
         )
         .detach();
         cx.observe(&cover, |_, _, cx| cx.notify()).detach();
-        let aside =
-            cx.new(|cx| Aside::new(queue.clone(), playback.clone(), SideTab::Lyrics, false, cx));
+        let aside = cx.new(|cx| {
+            let mut aside = Aside::new(queue.clone(), playback.clone(), SideTab::Lyrics, false, cx);
+            aside.clear_corner(false, cx);
+            aside
+        });
         let timeline = cx.new(|cx| Timeline::new(playback.clone(), cx));
         cx.subscribe(&timeline, |this, _, _: &Released, cx| this.wake(cx))
             .detach();
@@ -85,16 +124,25 @@ impl MiniPlayer {
             panel: None,
             timeline,
             volume: RisingVolume::new("mini-volume"),
+            sessions: cx.new(SessionsButton::new),
             settled: false,
+            idle: Sprung::at(0.),
+            entrance: None,
+            root_bounds: Rc::default(),
+            stage_bounds: Rc::default(),
+            dock: Rc::default(),
+            dialog: false,
             rest: None,
             focus,
             grabbed: false,
         };
+        player.dialog = player.dialog_asked(cx);
         player.wake(cx);
         player
     }
 
-    /// Restarts the artwork's idle delay. An active scrubber or volume popup keeps controls up.
+    /// Restarts the idle delay after which the controls go to sleep on every tab. An active
+    /// scrubber, volume slider, Sessions menu or window drag holds them until it lets go.
     fn wake(&mut self, cx: &mut Context<Self>) {
         if self.settled {
             self.settled = false;
@@ -104,17 +152,106 @@ impl MiniPlayer {
             cx.background_executor().timer(REST).await;
             this.update(cx, |this, cx| {
                 this.rest = None;
-                if this.panel.is_none()
-                    && !this.timeline.read(cx).dragging()
-                    && !this.grabbed
-                    && !this.volume.open()
-                {
-                    this.settled = true;
-                    cx.notify();
+                match this.busy(cx) {
+                    true => this.wake(cx),
+                    false => {
+                        this.settled = true;
+                        cx.notify();
+                    }
                 }
             })
             .ok();
         }));
+    }
+
+    /// Whether something the pointer holds keeps the controls awake.
+    fn busy(&self, cx: &App) -> bool {
+        self.timeline.read(cx).dragging()
+            || self.grabbed
+            || self.volume.open()
+            || self.sessions.read(cx).open()
+    }
+
+    /// Whether a Session or Jam code or join dialog is up.
+    fn dialog_asked(&self, cx: &App) -> bool {
+        let sonora = Sonora::global(cx);
+        let devices = sonora.devices.read(cx);
+        let listening = sonora.listening.read(cx);
+        devices.code_shown()
+            || devices.join_shown()
+            || listening.code_shown()
+            || listening.join_shown()
+    }
+
+    /// Brings the main window back once the Sessions menu asks for a dialog, since only the main
+    /// window draws them.
+    fn follow_dialogs(&mut self, cx: &mut Context<Self>) {
+        let asked = self.dialog_asked(cx);
+        if asked && !self.dialog {
+            cx.dispatch_action(&ShowMainWindow);
+        }
+        self.dialog = asked;
+        cx.notify();
+    }
+
+    /// Switches to `panel`, or to the cover for `None`, which comes in the way a page does.
+    fn show(&mut self, panel: Option<SideTab>, cx: &mut Context<Self>) {
+        if panel != self.panel {
+            self.entrance = (!cx.reduce_motion()).then(Entrance::start);
+        }
+        self.panel = panel;
+        if let Some(tab) = panel {
+            self.aside.update(cx, |aside, cx| aside.show(tab, cx));
+        }
+        self.wake(cx);
+        cx.notify();
+    }
+
+    /// How much of the tab just shown is still hidden, from 1 as the switch starts to 0 once it
+    /// ends.
+    fn hidden(&mut self, window: &mut Window, cx: &App) -> f32 {
+        if cx.reduce_motion() {
+            self.entrance = None;
+        }
+        let Some(entrance) = self.entrance else {
+            return 0.;
+        };
+        match entrance.running() {
+            true => window.request_animation_frame(),
+            false => self.entrance = None,
+        }
+        entrance.hidden()
+    }
+
+    /// Makes `element` a handle the window is dragged by, which a press on it starts.
+    fn grip(&self, element: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        element
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.grabbed = true),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.grabbed = false;
+                    this.wake(cx);
+                }),
+            )
+            .on_mouse_down_out(cx.listener(|this, _, _, _| this.grabbed = false))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.grabbed = false;
+                    this.wake(cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
+                if this.grabbed {
+                    this.grabbed = false;
+                    window.start_window_move();
+                }
+            }))
     }
 
     fn track_details(&self, cx: &App) -> Div {
@@ -127,7 +264,6 @@ impl MiniPlayer {
         div()
             .flex()
             .flex_col()
-            .flex_1()
             .min_w_0()
             .child(div().truncate().child(title))
             .when_some(track, |this, track| {
@@ -136,13 +272,17 @@ impl MiniPlayer {
                         .truncate()
                         .text_size(theme.text(Text::Small))
                         .text_color(theme.muted_foreground)
-                        .child(gpui::SharedString::from(track.artists)),
+                        .child(SharedString::from(track.artists)),
                 )
             })
     }
 
+    /// The title and artist with the heart right after them, as the fullscreen player has it,
+    /// and the close button, which brings the main window back. The rest of the row drags the
+    /// window. The heart keeps its room even for a station.
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
+        let track = self.playback.read(cx).shown_track(cx);
         div()
             .flex()
             .flex_none()
@@ -150,59 +290,28 @@ impl MiniPlayer {
             .gap_1()
             .p_2()
             .child(
-                div()
-                    .id("mini-drag")
-                    .role(Role::Group)
-                    .aria_label(t!("mini-player-title"))
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h(theme.metrics.control_small)
-                    .items_center()
-                    .gap_2()
-                    .window_control_area(WindowControlArea::Drag)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.grabbed = true),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.grabbed = false;
-                            this.wake(cx);
-                        }),
-                    )
-                    .on_mouse_down_out(cx.listener(|this, _, _, _| this.grabbed = false))
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.grabbed = false;
-                            this.wake(cx);
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, _| {
-                        if this.grabbed {
-                            this.grabbed = false;
-                            window.start_window_move();
-                        }
-                    }))
-                    .child(self.track_details(cx)),
+                self.grip(
+                    div()
+                        .id("mini-drag")
+                        .role(Role::Group)
+                        .aria_label(t!("mini-player-title"))
+                        .flex()
+                        .min_w_0()
+                        .min_h(theme.metrics.control_small)
+                        .items_center()
+                        .child(self.track_details(cx)),
+                    cx,
+                ),
             )
-            .child(
-                Button::new("mini-main")
-                    .ghost()
-                    .small()
-                    .icon("icons/maximize.svg")
-                    .tooltip("mini-player-main")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowMainWindow), cx)),
-            )
+            .child(LikeButton::new(track.as_ref(), &self.playback, cx))
+            .child(self.grip(div().id("mini-drag-rest").flex_1().self_stretch(), cx))
             .child(
                 Button::new("mini-close")
                     .ghost()
                     .small()
                     .icon("icons/x.svg")
                     .tooltip("app-close-window")
-                    .on_click(|_, window, _| window.remove_window()),
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowMainWindow), cx)),
             )
     }
 
@@ -222,14 +331,7 @@ impl MiniPlayer {
                     true => theme.foreground,
                     false => theme.muted_foreground,
                 })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.panel = panel;
-                    if let Some(tab) = panel {
-                        this.aside.update(cx, |aside, cx| aside.show(tab, cx));
-                    }
-                    this.wake(cx);
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.show(panel, cx)))
         };
         div().flex().flex_none().justify_center().p_2().child(
             TabBar::new("mini-modes")
@@ -264,91 +366,163 @@ impl MiniPlayer {
         )
     }
 
-    /// Uses the same large cover as Now Playing while preserving embedded local artwork.
-    fn artwork(&self, fill: bool, cx: &App) -> impl IntoElement {
-        let theme = *cx.theme();
-        let cover = self.playback.read(cx).shown_track(cx).and_then(|track| {
-            let local = track.id.as_ref().is_some_and(music::TrackId::is_local)
-                || track
-                    .cover
-                    .as_deref()
-                    .is_some_and(|url| url.starts_with("file://"));
-            match local {
-                true => track.cover,
-                false => track
-                    .album_id
-                    .as_ref()
-                    .and_then(|album| self.cover.read(cx).large_for(album))
-                    .map(Into::into)
-                    .or(track.cover),
-            }
-        });
-        canvas(
-            move |bounds, window, cx| {
-                let side = match fill {
-                    true => bounds.size.width.max(bounds.size.height),
-                    false => (bounds.size.width.min(bounds.size.height) - theme.metrics.pad * 2.)
-                        .max(Pixels::ZERO),
-                };
-                let mut artwork = Artwork::new(cover)
-                    .size(side)
-                    .flex_none()
-                    .when(fill, |this| this.corner_radius(Pixels::ZERO))
-                    .into_any_element();
-                artwork.layout_as_root(
-                    size(
-                        AvailableSpace::Definite(side),
-                        AvailableSpace::Definite(side),
-                    ),
-                    window,
-                    cx,
-                );
-                artwork.prepaint_at(
-                    bounds.origin
-                        + point(
-                            (bounds.size.width - side) / 2.,
-                            (bounds.size.height - side) / 2.,
-                        ),
-                    window,
-                    cx,
-                );
-                artwork
-            },
-            |_, mut artwork, window, cx| artwork.paint(window, cx),
-        )
-        .size_full()
+    /// The same large cover as Now Playing, preserving embedded local artwork.
+    fn cover_url(&self, cx: &App) -> Option<SharedString> {
+        let track = self.playback.read(cx).shown_track(cx)?;
+        let local = track.id.as_ref().is_some_and(music::TrackId::is_local)
+            || track
+                .cover
+                .as_deref()
+                .is_some_and(|url| url.starts_with("file://"));
+        let url = match local {
+            true => track.cover,
+            false => track
+                .album_id
+                .as_ref()
+                .and_then(|album| self.cover.read(cx).large_for(album))
+                .map(Into::into)
+                .or(track.cover),
+        };
+        url.map(Into::into)
     }
 
-    fn controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let waiting = waiting(cx);
+    /// The cover, `grown` of the way from its square framed between the header and the controls
+    /// to a square that fills the whole window, which it covers once the controls sleep. It
+    /// stands under the rest of the player and moves through layout. `None` until the window has
+    /// been measured once.
+    fn artwork(&self, grown: f32, cx: &App) -> Option<Div> {
+        let theme = *cx.theme();
+        let root = self.root_bounds.get();
+        let stage = self.stage_bounds.get();
+        if stage.size.width <= Pixels::ZERO || stage.size.height <= Pixels::ZERO {
+            return None;
+        }
+        let framed =
+            (stage.size.width.min(stage.size.height) - theme.metrics.pad * 2.).max(Pixels::ZERO);
+        let framed_at = stage.origin - root.origin
+            + point(
+                (stage.size.width - framed) / 2.,
+                (stage.size.height - framed) / 2.,
+            );
+        let fill = root.size.width.max(root.size.height);
+        let fill_at = point(
+            (root.size.width - fill) / 2.,
+            (root.size.height - fill) / 2.,
+        );
+        let side = framed + (fill - framed) * grown;
+        let at = framed_at + (fill_at - framed_at) * grown;
+        Some(
+            div().absolute().left(at.x).top(at.y).size(side).child(
+                Artwork::new(self.cover_url(cx))
+                    .size(side)
+                    .flex_none()
+                    // One decode at the size it fills, so growing never loads it afresh.
+                    .sampled_at(fill)
+                    .corner_radius(Artwork::rounding(cx) * (1. - grown)),
+            ),
+        )
+    }
+
+    /// The seek bar over the transport, with the Sessions button under the elapsed clock and the
+    /// volume under the end clock, each centred on its clock's text, so the play button stays in
+    /// the middle whatever stands beside it.
+    fn controls(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let (start, end) = self.timeline.read(cx).slots(window, cx);
         div()
             .flex()
+            .flex_col()
             .flex_none()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_2()
-            .child(previous(&self.playback, false, waiting.as_ref(), cx))
-            .child(toggle(&self.playback, false, false, waiting.as_ref(), cx))
-            .child(next(&self.playback, false, waiting.as_ref(), cx))
-            .child(rising_volume(&self.volume, &self.playback, false, cx))
+            .gap_2()
+            .px_3()
+            .pb_3()
+            .child(self.timeline.clone())
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .w_full()
+                    .justify_center()
+                    .child(Transport::new(&self.playback))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(start)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(PlayerBar::tools_like(self.sessions.clone(), cx)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(end)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(rising_volume(&self.volume, &self.playback, false, cx)),
+                    ),
+            )
     }
 }
 
 impl Render for MiniPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        let me = cx.entity_id();
         window.set_rem_size(theme.font_size);
         let font = ui_font(
             Sonora::global(cx).settings.read(cx).font(),
             i18n::language() == i18n::Language::Persian,
         );
-        let artwork_only = self.panel.is_none() && self.settled;
-        // The aside is untitled here, so its follow and return buttons are ours to draw.
+        let target = match self.settled {
+            true => 1.,
+            false => 0.,
+        };
+        let idle = self
+            .idle
+            .follow(target, Springs::RESPONSIVE, SPRING_REST, window, cx)
+            .clamp(0., 1.);
+        let hidden = self.hidden(window, cx);
+        // A panel keeps the header awake and takes the room the controls leave as they sleep,
+        // while the cover grows over all of it.
+        let header_idle = match self.panel {
+            Some(_) => 0.,
+            None => idle,
+        };
+        let dock_room = match (self.panel, idle > 0.) {
+            (Some(_), true) => Some(self.dock.get() * (1. - idle)),
+            _ => None,
+        };
+        // The aside is untitled here, so its follow and return buttons are ours to draw, low
+        // over the panel's foot.
         let perch = match self.panel.is_some() {
             true => self.aside.update(cx, |aside, cx| aside.perch(window, cx)),
             false => None,
+        }
+        .map(|perch| perch.bottom(theme.metrics.pad));
+        let artwork = match self.panel {
+            None => self.artwork(idle, cx).map(|cover| cover.entering(hidden)),
+            Some(_) => None,
         };
+        let panel = self.panel.map(|_| {
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .entering(hidden)
+                .child(self.aside.clone())
+        });
+        let root_bounds = self.root_bounds.clone();
+        let stage_bounds = self.stage_bounds.clone();
+        let dock = self.dock.clone();
         let root = div()
             .id("mini-player")
             .role(Role::Window)
@@ -364,7 +538,15 @@ impl Render for MiniPlayer {
             .text_size(theme.font_size)
             .key_context(WORKSPACE_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            // Closing the mini player brings the main window back, from the button, the close
+            // shortcut or Escape alike.
+            .on_action(|_: &CloseWindow, window, cx| {
+                window.dispatch_action(Box::new(ShowMainWindow), cx)
+            })
+            // The Members panel lives in the main window.
+            .on_action(|_: &ShowMembers, window, cx| {
+                window.dispatch_action(Box::new(ShowMainWindow), cx)
+            })
             .on_hover(cx.listener(|this, hovering: &bool, _, cx| {
                 if !hovering {
                     this.timeline.update(cx, |timeline, cx| timeline.leave(cx));
@@ -376,29 +558,103 @@ impl Render for MiniPlayer {
                     .update(cx, |timeline, cx| timeline.hover(event.position, cx));
                 this.wake(cx);
             }))
-            .on_key_down(cx.listener(|this, _, _, cx| this.wake(cx)))
-            .when(artwork_only, |this| this.child(self.artwork(true, cx)))
-            .when(!artwork_only, |this| {
-                this.child(self.header(cx))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    window.dispatch_action(Box::new(ShowMainWindow), cx);
+                    return;
+                }
+                this.wake(cx);
+            }))
+            .child(
+                canvas(
+                    move |bounds, window, _| keep(&root_bounds, bounds, me, window),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .children(artwork)
+            .child(dozing(self.header(cx), header_idle, -1.))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
                     .child(
+                        canvas(
+                            move |bounds, window, _| keep(&stage_bounds, bounds, me, window),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .children(panel)
+                    .children(perch),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .when_some(dock_room, |this, room| this.max_h(room).overflow_hidden())
+                    .child(dozing(
                         div()
                             .relative()
                             .flex()
-                            .flex_1()
-                            .min_h_0()
-                            .min_w_0()
-                            .when(self.panel.is_some(), |this| this.child(self.aside.clone()))
-                            .children(perch)
-                            .when(self.panel.is_none(), |this| {
-                                this.child(self.artwork(false, cx))
-                            }),
-                    )
-                    .child(self.modes(cx))
-                    .child(div().px_3().child(self.timeline.clone()))
-                    .child(self.controls(cx))
-            });
+                            .flex_col()
+                            .flex_none()
+                            .child(
+                                canvas(
+                                    move |bounds, window, _| {
+                                        keep(&dock, bounds.size.height, me, window)
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .child(self.modes(cx))
+                            .child(self.controls(window, cx)),
+                        idle,
+                        1.,
+                    )),
+            );
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let root = root.child(ui::WindowFrame::new());
         root
+    }
+}
+
+/// Moves `element` `by` of the way to sleep, from 0 awake to 1 asleep: it drifts toward
+/// `toward`, -1 for up and 1 for down, fades and blurs, and is out of the pointer's way once
+/// it is all the way. Awake it takes no style at all, so it rounds the same as without one.
+fn dozing<E: Styled + FluentBuilder>(element: E, by: f32, toward: f32) -> E {
+    if by <= 0. {
+        return element;
+    }
+    let blur = DOZE_BLUR * by;
+    element
+        .relative()
+        .top(px(SINK) * by * toward)
+        .opacity(1. - by)
+        .when(
+            blur > DOZE_BLUR_LEAST && by < 1. && shared::effects(),
+            |this| this.blur(blur),
+        )
+        .when(by >= 1., |this| this.invisible())
+}
+
+/// Keeps `value` in `cell` and renders `owner` next frame when it moved, since the player reads
+/// these cells as it renders, a frame after they were measured.
+fn keep<T: Copy + PartialEq + 'static>(
+    cell: &Cell<T>,
+    value: T,
+    owner: EntityId,
+    window: &mut Window,
+) {
+    if cell.replace(value) != value {
+        window.on_next_frame(move |_, cx| cx.notify(owner));
     }
 }
