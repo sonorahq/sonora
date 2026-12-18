@@ -1488,7 +1488,7 @@ dependencies = [
 [[package]]
 name = "cpal"
 version = "0.18.2"
-source = "git+https://github.com/sonorahq/cpal?rev=7c1269894ff91557fd51f20af051797578e035b3#7c1269894ff91557fd51f20af051797578e035b3"
+source = "git+https://github.com/sonorahq/cpal?rev=d21e44efd9a99c420d57faf3e089be729a1d33fa#d21e44efd9a99c420d57faf3e089be729a1d33fa"
 dependencies = [
  "alsa",
  "alsa-sys",
