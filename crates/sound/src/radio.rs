@@ -18,8 +18,7 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest::{Response, Url};
 use tokio::sync::watch;
 
-use crate::aac::Aac;
-use crate::decode::{Decoded, Media};
+use crate::decode::{self, Decoded, Media};
 use crate::stream::{Body, Stream};
 
 /// How much of a station's stream has to arrive before it plays. A station sends audio about as
@@ -133,8 +132,7 @@ impl Tuned {
     /// A decoder over the stream from the oldest audio it keeps. It cannot seek, since what it
     /// would seek into has not been broadcast yet.
     pub fn decode(&self) -> Result<Decoded> {
-        let mut builder = rodio::Decoder::builder()
-            .with_symphonia_decoder::<Aac>()
+        let mut builder = decode::builder()
             .with_data(Media::new(self.stream.reader()))
             .with_seekable(false);
         if let Some(kind) = self.kind.as_deref() {

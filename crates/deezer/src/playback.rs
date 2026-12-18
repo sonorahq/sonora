@@ -20,7 +20,7 @@ use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use reqwest::header::HeaderMap;
 use rodio::Source as _;
 use serde::{Deserialize, Serialize};
-use sound::decode::{Decoded, Media};
+use sound::decode::{self, Decoded, Media};
 use sound::ranged::{self, Address, Reach};
 
 use crate::client::{self, DeezerClient, Opened};
@@ -245,7 +245,7 @@ impl Fetch for Deezer {
         let (mut decoder, start, seek) = match entered {
             Some((decoder, start)) => (decoder, start, false),
             None => {
-                let mut builder = rodio::Decoder::builder()
+                let mut builder = decode::builder()
                     .with_data(Media::new(loaded.stream.reader()))
                     .with_seekable(true);
                 if let Some(total) = loaded.stream.total() {

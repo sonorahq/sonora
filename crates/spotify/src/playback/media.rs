@@ -24,7 +24,7 @@ use engine::{self, Fetch, Loudness};
 use music::Quality;
 use music::vault::{Recording, Shelf};
 use music::{Ask, Encoding, PlaybackFactory, TrackId};
-use sound::decode::{Decoded, Media as Decodable};
+use sound::decode::{self, Decoded, Media as Decodable};
 use sound::ranged::{self, Address, Reach, Resuming, Span};
 use sound::stream::{Body, Source, Stream};
 
@@ -310,8 +310,7 @@ impl Fetch for Audio {
             })
         });
         media.seek(SeekFrom::Start(0)).ok()?;
-        let mut builder = rodio::Decoder::builder()
-            .with_symphonia_decoder::<sound::aac::Aac>()
+        let mut builder = decode::builder()
             .with_data(Decodable::new(BufReader::new(media)))
             .with_seekable(len.is_some())
             .with_gapless(true);
