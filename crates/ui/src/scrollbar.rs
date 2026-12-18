@@ -480,9 +480,10 @@ impl Scrollbar {
     /// is carried along by it rather than stopping it.
     pub fn heard(&mut self, event: &ScrollEvent, window: &mut Window) {
         let delta = event.delta.pixel_delta(window.line_height()).y;
+        let carried = event.delta.precise() && self.snapping && self.glide.gliding();
         let landing = match event.delta.precise() {
             true => {
-                if !(self.snapping && self.glide.gliding()) {
+                if !carried {
                     self.stirred();
                 }
                 self.offset()
@@ -492,8 +493,12 @@ impl Scrollbar {
                 -self.goal()
             }
         };
-        if delta != Pixels::ZERO {
-            self.snap_through(landing, delta < Pixels::ZERO, window);
+        if delta == Pixels::ZERO {
+            return;
+        }
+        // Fingers that leave the band take the scroll back from the glide.
+        if !self.snap_through(landing, delta < Pixels::ZERO, window) && carried {
+            self.stirred();
         }
     }
 
@@ -1004,7 +1009,7 @@ impl Render for Scrollbar {
                             let scrolled = base + moved * (hidden / travel);
                             let clamped = scrolled.clamp(Pixels::ZERO, hidden);
                             let was = event.drag(cx).last.replace(clamped);
-                            if clamped != was && this.snap_through(clamped, clamped > was, window) {
+                            if clamped == was || this.snap_through(clamped, clamped > was, window) {
                                 return;
                             }
                             drag.set_offset(clamped);
