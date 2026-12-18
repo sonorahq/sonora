@@ -203,6 +203,9 @@ pub struct Scrollbar {
     snap_band: Option<Range<Pixels>>,
     /// Whether the glide under way is one that carries a scroll through the snap band.
     snapping: bool,
+    /// Where the region stood when the bar last checked it against the snap band, which tells
+    /// the way it has moved since.
+    checked: Pixels,
 }
 
 impl Scrollbar {
@@ -234,6 +237,7 @@ impl Scrollbar {
             remainder: Slot::new(Pixels::ZERO),
             snap_band: None,
             snapping: false,
+            checked: Pixels::ZERO,
         }
     }
 
@@ -467,9 +471,9 @@ impl Scrollbar {
         }
     }
 
-    /// Keeps the reader's scroll out of the offsets of `band`. A wheel, touchpad or scrollbar
-    /// scroll that would land inside it glides on through to the end it was heading for, in the
-    /// same motion.
+    /// Keeps the region from standing inside the offsets of `band`. A scroll that would land
+    /// inside it, by whatever input, glides on through to the end it was heading for, in the same
+    /// motion. A region that cannot scroll as far as the band's end may rest at its foot.
     pub fn snap_past(&mut self, band: Option<Range<Pixels>>) {
         self.snap_band = band;
     }
@@ -508,6 +512,8 @@ impl Scrollbar {
         let Some(band) = self.snap_band.clone() else {
             return false;
         };
+        // A region too short to scroll through the whole band rests at its foot.
+        let band = band.start..band.end.min(self.hidden());
         let Some(goal) = snapped_past(to, band, down, window.scale_factor()) else {
             return false;
         };
@@ -516,6 +522,25 @@ impl Scrollbar {
         // The glide is the reader's own scroll carried on, so the bar shows for it as for any.
         self.following = false;
         true
+    }
+
+    /// Carries a region that came to stand inside the snap band by any way at all, a
+    /// middle-button auto-scroll, a jump or a resize among them, on to the end it was moving
+    /// toward, or to the nearer end when it did not move. A glide under way lands first.
+    fn keep_out_of_band(&mut self, window: &mut Window) {
+        let offset = self.offset();
+        let was = std::mem::replace(&mut self.checked, offset);
+        let Some(band) = self.snap_band.clone() else {
+            return;
+        };
+        if self.glide.gliding() {
+            return;
+        }
+        let down = match offset == was {
+            true => offset - band.start > band.end - offset,
+            false => offset > was,
+        };
+        self.snap_through(offset, down, window);
     }
 
     /// How far down the region is scrolled, whichever kind of scrolling it does.
@@ -620,6 +645,12 @@ impl Scrollbar {
         let now = Instant::now();
         let elapsed = now.duration_since(middle.last).as_secs_f32().clamp(0., 0.1);
         middle.last = now;
+        // A glide carrying the region through the snap band runs its course first.
+        if self.snapping && self.glide.gliding() {
+            self.middle_scroll = Some(middle);
+            self.schedule_middle_scroll(window, cx);
+            return;
+        }
 
         let distance = middle.current - middle.origin.y;
         let direction = distance.signum();
@@ -814,6 +845,7 @@ impl MiddleScroll {
 impl Render for Scrollbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.revive(window);
+        self.keep_out_of_band(window);
         let target = self.target();
         let viewport = target.viewport();
         let hidden = self.maximum.unwrap_or_else(|| target.hidden());
