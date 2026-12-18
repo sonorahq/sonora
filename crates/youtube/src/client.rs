@@ -8,8 +8,8 @@ use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::features::{
-    CollectionRadio, Comments, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
-    SkipSegments, SongPages,
+    CollectionRadio, Comments, NewReleases, PlaylistCovers, PlaylistOrder, PlaylistVisibility,
+    Radio, SkipSegments, SongPages,
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Feed,
@@ -22,11 +22,14 @@ use ytmusic::dedup;
 use ytmusic::library::LIKED_SONGS;
 
 use crate::sponsorblock::SponsorBlock;
-use crate::{genres, radio, search, subscriptions, wire};
+use crate::{genres, radio, releases, search, subscriptions, wire};
 
 const PORTRAIT_LIMIT: usize = 24;
 /// Limits concurrent album reads while building an artist's queue.
 const ALBUM_READS: usize = 4;
+/// How many followed artists the releases feed reads at once. Each reads a discography and
+/// a song page per recent release, and Google answers a burst by blocking the network.
+const RELEASES_AT_ONCE: usize = 2;
 /// YouTube documents no limit for a playlist thumbnail, so this stays near what its own upload
 /// sends.
 const COVER_LIMITS: CoverLimits = CoverLimits {
@@ -633,6 +636,27 @@ impl SongPages for YouTubeClient {
             Err(_) => log::debug!("youtube: the watch panel of a song took too long"),
         }
         Ok(track)
+    }
+}
+
+#[async_trait]
+impl NewReleases for YouTubeClient {
+    /// YouTube Music lists no appearances on other artists' releases, only playlists they are
+    /// featured on, so `appearances` reads nothing.
+    async fn releases_since(
+        &self,
+        artist_ids: &[String],
+        since: jiff::civil::Date,
+        _appearances: bool,
+    ) -> Result<Vec<Result<(ArtistCatalogue, bool)>>> {
+        let reads: Vec<_> = artist_ids
+            .iter()
+            .map(|id| releases::since(&self.api, id, since))
+            .collect();
+        Ok(stream::iter(reads)
+            .buffered(RELEASES_AT_ONCE)
+            .collect()
+            .await)
     }
 }
 

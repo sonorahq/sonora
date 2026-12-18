@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Play Apple Music stations, which keep going for as long as you listen.
 - Scale the whole interface, icons included, in Settings → Appearance.
+- See new releases from artists you follow on YouTube Music.
 
 ### Changed
 
