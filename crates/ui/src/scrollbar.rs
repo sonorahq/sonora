@@ -382,7 +382,7 @@ impl Scrollbar {
     /// no smoothing, but it is still theirs, and anything following the view has
     /// to know to stop.
     pub fn stirred(&mut self) {
-        self.snapping = false;
+        self.taken_over();
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
@@ -392,8 +392,17 @@ impl Scrollbar {
         self.nudges = self.nudges.wrapping_add(1);
     }
 
-    pub fn nudge(&mut self, window: &mut Window) {
+    /// Lets go of whatever carried the region through the snap band, since another scroll took
+    /// it over.
+    fn taken_over(&mut self) {
         self.snapping = false;
+        if let Some(middle) = self.middle_scroll.as_mut() {
+            middle.crossing = None;
+        }
+    }
+
+    pub fn nudge(&mut self, window: &mut Window) {
+        self.taken_over();
         self.following = false;
         self.nudges = self.nudges.wrapping_add(1);
         match &self.list {
@@ -403,7 +412,7 @@ impl Scrollbar {
     }
 
     pub fn aim(&mut self, to: Pixels, window: &mut Window) {
-        self.snapping = false;
+        self.taken_over();
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.aim(list, point(Pixels::ZERO, to), window),
@@ -413,7 +422,7 @@ impl Scrollbar {
     }
 
     pub fn place(&mut self, at: Pixels) {
-        self.snapping = false;
+        self.taken_over();
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.jump(list, point(Pixels::ZERO, at)),
@@ -690,8 +699,14 @@ impl Scrollbar {
             }
             false => 0.,
         };
+        let target = self.target();
+        let hidden = self.maximum.unwrap_or_else(|| target.hidden());
+        let band = self
+            .snap_band
+            .clone()
+            .map(|band| band.start..band.end.min(hidden));
         // Inside the snap band the scroll keeps the way and at least the speed it came in with.
-        let velocity = match middle.crossing {
+        let velocity = match middle.crossing.filter(|_| band.is_some()) {
             Some(crossing)
                 if speed.signum() != crossing.signum() || speed.abs() < crossing.abs() =>
             {
@@ -704,13 +719,17 @@ impl Scrollbar {
             return;
         }
 
-        let target = self.target();
-        let hidden = self.maximum.unwrap_or_else(|| target.hidden());
-        let offset = (target.offset() + px(velocity * elapsed)).clamp(Pixels::ZERO, hidden);
-        middle.crossing = self
-            .snap_band
-            .clone()
-            .map(|band| band.start..band.end.min(hidden))
+        let mut offset = (target.offset() + px(velocity * elapsed)).clamp(Pixels::ZERO, hidden);
+        // The crossing carries the region only to the band's end, and the pointer's own speed
+        // takes it on from there.
+        if let Some(band) = band.as_ref().filter(|_| velocity != speed) {
+            let scale = window.scale_factor();
+            offset = match velocity > 0. {
+                true => offset.min(px((band.end.as_f32() * scale).ceil() / scale)),
+                false => offset.max(px((band.start.as_f32() * scale).floor() / scale)),
+            };
+        }
+        middle.crossing = band
             // The whole band counts here, not just past the slack, so the crossing holds from
             // the first frame inside it even when quantizing moves the offset a fraction on.
             .filter(|band| offset > band.start && offset < band.end)
