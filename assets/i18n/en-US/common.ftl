@@ -98,7 +98,6 @@ panels-slot-title-end = Title bar, end
 panels-slot-sidebar = Sidebar
 panels-slot-library = Sidebar library
 panels-slot-player = Player bar
-panels-slot-player-end = Player bar, end
 library-liked-songs = Favorites
 library-no-songs = No favorites yet
 library-no-albums = No saved albums yet

@@ -38,8 +38,6 @@ const KEPT_COVERS: usize = 32;
 const COVER_TIMEOUT: Duration = Duration::from_secs(20);
 
 struct Attached {
-    /// The window the Windows controls hang off, so a new main or mini window takes them over.
-    hwnd: Option<usize>,
     _remote: Entity<Remote>,
 }
 
@@ -67,13 +65,8 @@ enum Command {
 /// Publishes what plays to the system media controls and carries their requests back. The
 /// window handle is only read on Windows, where the controls hang off the window.
 pub fn attach(hwnd: Option<*mut c_void>, cx: &mut App) {
-    let window = hwnd.map(|hwnd| hwnd as usize);
-    if let Some(attached) = cx.try_global::<Attached>() {
-        if !cfg!(windows) || attached.hwnd == window {
-            return;
-        }
-        // The old controls hang off a window that is closing, so new ones replace them.
-        cx.remove_global::<Attached>();
+    if cx.has_global::<Attached>() {
+        return;
     }
     let (sender, receiver) = mpsc::unbounded_channel();
     let controls = match Controls::new(hwnd, sender, cx) {
@@ -90,10 +83,7 @@ pub fn attach(hwnd: Option<*mut c_void>, cx: &mut App) {
     let io = Io::global(cx);
     let remote = cx.new(|cx| Remote::new(controls, receiver, playback, queue, cover, io, cx));
     remote.update(cx, |remote, cx| remote.publish(cx));
-    cx.set_global(Attached {
-        hwnd: window,
-        _remote: remote,
-    });
+    cx.set_global(Attached { _remote: remote });
 }
 
 pub struct Remote {

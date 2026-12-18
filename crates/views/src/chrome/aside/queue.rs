@@ -1078,7 +1078,6 @@ impl Render for QueuePanel {
             .child(
                 PanelHeader::new("queue-title")
                     .titled(self.panel.titled)
-                    .corner(self.panel.corner)
                     .when_some(controls, PanelHeader::controls),
             )
             .child(

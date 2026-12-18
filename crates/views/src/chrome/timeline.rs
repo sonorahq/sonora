@@ -6,11 +6,11 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     App, Context, Entity, EventEmitter, Global, MouseUpEvent, Pixels, Point, Render, SharedString,
-    TextRun, Window, canvas, div,
+    Window, canvas, div,
 };
 use i18n::t;
 use state::{AppSettings, Playback, Sonora};
-use ui::{Label, Scrubber, ScrubberState, clock, snapped, tabular};
+use ui::{Label, Scrubber, ScrubberState, clock, tabular};
 
 use crate::chrome::player_bar::LINE_DROP;
 use crate::shared::seek::{SeekTime, clock_ems, fraction, moved};
@@ -142,23 +142,6 @@ impl Timeline {
     /// Whether a drag on the seek bar is going on.
     pub fn dragging(&self) -> bool {
         self.pending.is_some()
-    }
-
-    /// How wide a slot under each clock of the full seek bar is, from the bar's edge to twice the
-    /// middle of the clock's text, so a button centred in it stands under that clock. The elapsed
-    /// clock's slot comes first and the end clock's second.
-    pub(crate) fn slots(&self, window: &Window, cx: &App) -> (Pixels, Pixels) {
-        let size = cx.theme().text(ui::Text::Tiny);
-        let playback = self.playback.read(cx);
-        let streaming = playback.shown_listen_mode(cx).live();
-        let (elapsed, total) = playback.shown_time(cx);
-        let time_left = self.settings.read(cx).player_bar_time_left();
-        let time = SeekTime::of(elapsed, total, self.pending, streaming, time_left);
-        let label = size * clock_ems(total, time_left);
-        let slot = |text: SharedString| {
-            snapped((label - clock_width(text, size, window) / 2.) * 2., window)
-        };
-        (slot(time.elapsed), slot(time.end.text))
     }
 
     /// Follows the pointer over the player bar, which shows the bubble while it is over the
@@ -380,22 +363,4 @@ impl Render for Timeline {
                 .inset_0(),
             )
     }
-}
-
-/// How wide `text` sets at `size` in the tabular figures the clocks use.
-fn clock_width(text: SharedString, size: Pixels, window: &Window) -> Pixels {
-    let mut font = window.text_style().font();
-    font.features = tabular();
-    let run = TextRun {
-        len: text.len(),
-        font,
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_line(text, size, &[run], None)
-        .width
 }

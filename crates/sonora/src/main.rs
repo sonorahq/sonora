@@ -29,7 +29,7 @@ use std::time::Duration;
 use cli::commands::CommandType;
 use gpui::{
     App, AppContext as _, Bounds, Pixels, QuitMode, Size, TitlebarOptions, WindowBounds,
-    WindowKind, WindowOptions, point, px, size,
+    WindowOptions, px, size,
 };
 use music::link::Linked;
 use music::{ItemId, LyricsProvider};
@@ -37,7 +37,7 @@ use router::{Destination, Screen};
 use state::{Opened, Origin, Outcome, Sonora, Toasts};
 use ui::ActiveTheme as _;
 use ui::ThemeKind;
-use views::{MiniPlayer, Root};
+use views::Root;
 
 const LEAST_SIZE: Size<Pixels> = size(px(480.), px(400.));
 const FIRST_SIZE: Size<Pixels> = size(px(920.), px(640.));
@@ -226,7 +226,7 @@ fn main() -> ExitCode {
         gestures::install(cx);
         memory::watch(cx);
 
-        open_window(cx).detach();
+        open_window(cx);
         let session = Sonora::global(cx).session.clone();
         session.update(cx, |session, cx| session.restore(cx));
 
@@ -348,11 +348,7 @@ fn destination(linked: &Linked) -> Option<Destination> {
 }
 
 fn show_window(cx: &mut App) {
-    match cx
-        .windows()
-        .into_iter()
-        .find(|window| window.downcast::<Root>().is_some())
-    {
+    match cx.windows().first() {
         Some(window) => {
             window
                 .update(cx, |_, window, _| window.activate_window())
@@ -360,32 +356,10 @@ fn show_window(cx: &mut App) {
         }
         None => {
             dock::show(true);
-            let opening = open_window(cx);
-            // Closing the mini player first would leave no window, which quits Sonora.
-            cx.spawn(async move |cx| {
-                opening.await;
-                cx.update(close_mini_player);
-            })
-            .detach();
-            cx.activate(true);
-            return;
+            open_window(cx);
         }
     }
-    // The mini player may still be handling the expand click, so close it after its update.
-    cx.defer(close_mini_player);
     cx.activate(true);
-}
-
-fn close_mini_player(cx: &mut App) {
-    for window in cx
-        .windows()
-        .into_iter()
-        .filter(|window| window.downcast::<MiniPlayer>().is_some())
-    {
-        window
-            .update(cx, |_, window, _| window.remove_window())
-            .ok();
-    }
 }
 
 /// What a tray click does to the main window.
@@ -397,8 +371,9 @@ enum WindowAction {
 
 /// Shows the window when it is hidden, minimized or closed, and hides it when it is visible.
 fn toggle_window(cx: &mut App) {
-    // The mini player is not the main window, so a tray click alone still brings Root back.
-    let visible = main_window(cx)
+    let visible = cx
+        .windows()
+        .first()
         .and_then(|window| window.update(cx, |_, window, _| window.is_visible()).ok());
     match window_action(visible) {
         WindowAction::Show => reveal_window(visible, cx),
@@ -423,17 +398,11 @@ fn hide_window(cx: &mut App) {
 
 #[cfg(not(target_os = "linux"))]
 fn hide_window(cx: &mut App) {
-    if let Some(window) = main_window(cx) {
+    if let Some(window) = cx.windows().first() {
         window
             .update(cx, |_, window, _| window.minimize_window())
             .ok();
     }
-}
-
-fn main_window(cx: &App) -> Option<gpui::AnyWindowHandle> {
-    cx.windows()
-        .into_iter()
-        .find(|window| window.downcast::<Root>().is_some())
 }
 
 /// Picks the action from whether the window is visible, `None` when there is no window.
@@ -444,133 +413,7 @@ fn window_action(visible: Option<bool>) -> WindowAction {
     }
 }
 
-/// Drops the main view after the mini player opens. Shared playback and navigation stay alive,
-/// using the same window lifecycle as closing to the tray.
-fn dismiss_main_window(cx: &mut App) {
-    for window in cx
-        .windows()
-        .into_iter()
-        .filter(|window| window.downcast::<Root>().is_some())
-    {
-        window
-            .update(cx, |_, window, _| window.remove_window())
-            .ok();
-    }
-}
-
-/// Shows the mini player, creating it without another remote-control bridge or changing the
-/// main window's saved placement.
-fn open_mini_player(cx: &mut App) {
-    if let Some(window) = cx
-        .windows()
-        .into_iter()
-        .find(|window| window.downcast::<MiniPlayer>().is_some())
-    {
-        window
-            .update(cx, |_, window, _| window.activate_window())
-            .ok();
-        cx.defer(dismiss_main_window);
-        return;
-    }
-    let display = cx
-        .active_window()
-        .and_then(|handle| {
-            handle
-                .update(cx, |_, window, cx| window.display(cx))
-                .ok()
-                .flatten()
-        })
-        .or_else(|| cx.primary_display());
-    let theme = *cx.theme();
-    let size = size(theme.metrics.cover * 2.2, theme.metrics.cover * 2.3);
-    let bounds = display.as_ref().map_or_else(
-        || Bounds::centered(None, size, cx),
-        |display| {
-            let area = display.visible_bounds();
-            let size = gpui::size(
-                size.width.min(area.size.width),
-                size.height.min(area.size.height),
-            );
-            let right = (area.right() - size.width - theme.metrics.pad).max(area.origin.x);
-            let top = (area.origin.y + theme.metrics.pad).min(area.bottom() - size.height);
-            Bounds::new(point(right, top), size)
-        },
-    );
-    let least = gpui::size(theme.metrics.cover * 2., theme.metrics.cover * 2.);
-    let (placement, display_id) = state::mini_player_placement(least, cx)
-        .map(|(placement, display)| (placement, Some(display)))
-        .unwrap_or_else(|| {
-            (
-                WindowBounds::Windowed(bounds),
-                display.map(|display| display.id()),
-            )
-        });
-    let result = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(placement),
-            display_id,
-            kind: WindowKind::Floating,
-            titlebar: Some(TitlebarOptions {
-                title: Some(i18n::t!("mini-player-title")),
-                appears_transparent: true,
-                // The mini player's header supplies its own close button.
-                traffic_light_position: Some(point(-theme.metrics.cover * 2., Pixels::ZERO)),
-            }),
-            is_movable: true,
-            is_resizable: true,
-            is_minimizable: false,
-            app_owns_titlebar_drag: true,
-            window_min_size: Some(least),
-            inactive_frame_interval: Sonora::global(cx).settings.read(cx).battery_saver(),
-            app_id: Some(assets::app_id().into()),
-            ..Default::default()
-        },
-        |window, cx| {
-            #[cfg(target_os = "windows")]
-            {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{
-                    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
-                };
-                set_corner_preference(
-                    window,
-                    Sonora::global(cx).settings.read(cx).window_rounding(),
-                );
-                if let Some(handle) = platform_handle(window) {
-                    // GPUI's floating kind does not set the Windows topmost style.
-                    let pinned = unsafe {
-                        SetWindowPos(
-                            handle,
-                            HWND_TOPMOST,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                        )
-                    };
-                    if pinned == 0 {
-                        log::warn!(
-                            "window: cannot keep mini player on top: {}",
-                            std::io::Error::last_os_error()
-                        );
-                    }
-                }
-            }
-            state::attach_remote(platform_handle(window), cx);
-            state::remember_mini_player(window, cx);
-            cx.new(|cx| MiniPlayer::new(window, cx))
-        },
-    );
-    cx.spawn(async move |cx| match result.await {
-        // The main window is still handling the button click and cannot be updated yet.
-        Ok(_) => cx.update(|cx| cx.defer(dismiss_main_window)),
-        Err(error) => log::error!("window: cannot open mini player: {error:#}"),
-    })
-    .detach();
-}
-
-/// Opens the main window, resolving once it exists.
-fn open_window(cx: &mut App) -> gpui::Task<()> {
+fn open_window(cx: &mut App) {
     let Sonora {
         session,
         library,
@@ -658,9 +501,8 @@ fn open_window(cx: &mut App) -> gpui::Task<()> {
         },
     );
     // gpui opens the window on the app's next turn, and Sonora cannot run without it.
-    cx.spawn(async move |_| {
-        opening.await.expect("failed to open window");
-    })
+    cx.spawn(async move |_| opening.await.expect("failed to open window"))
+        .detach();
 }
 
 // DWM only offers two rounded presets (no arbitrary radius), so the four `Rounding` choices

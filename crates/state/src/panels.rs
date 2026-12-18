@@ -22,8 +22,6 @@ pub enum Slot {
     Library,
     /// The player bar's buttons before the volume.
     Player,
-    /// The player bar's buttons after the volume, at its end, which draw in full ink.
-    PlayerEnd,
 }
 
 /// How an item draws: its icon alone, or its icon with its name beside it.
@@ -54,8 +52,6 @@ pub enum Item {
     Refresh,
     /// The button that opens the fullscreen player.
     Fullscreen,
-    /// The button that opens the always-on-top mini player.
-    MiniPlayer,
     Lyrics,
     Queue,
     /// The right panel's list of who listens along in a Sonora Session.
@@ -79,14 +75,13 @@ pub struct Panels {
 pub(crate) type StoredPanels = BTreeMap<String, Vec<String>>;
 
 impl Slot {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::TitleStart,
         Self::TitleCenter,
         Self::TitleEnd,
         Self::Sidebar,
         Self::Library,
         Self::Player,
-        Self::PlayerEnd,
     ];
 
     /// The id the slot is stored under, which element ids reuse.
@@ -98,7 +93,6 @@ impl Slot {
             Self::Sidebar => "sidebar",
             Self::Library => "library",
             Self::Player => "player",
-            Self::PlayerEnd => "player-end",
         }
     }
 
@@ -111,25 +105,7 @@ impl Slot {
             Self::Sidebar => "panels-slot-sidebar",
             Self::Library => "panels-slot-library",
             Self::Player => "panels-slot-player",
-            Self::PlayerEnd => "panels-slot-player-end",
         }
-    }
-
-    /// Whether the slot is one of the player bar's.
-    pub fn in_player_bar(self) -> bool {
-        matches!(self, Self::Player | Self::PlayerEnd)
-    }
-
-    /// Whether the slot draws every item in full ink, as bright as the fullscreen button beside
-    /// it, rather than muting what has nothing on show.
-    pub fn bright(self) -> bool {
-        self == Self::PlayerEnd
-    }
-
-    /// Whether the slot mutes every item that has nothing on show, those that open nothing to be
-    /// on show included, so the bright slot beside it stands out.
-    pub fn muted(self) -> bool {
-        self == Self::Player
     }
 
     /// Whether the slot stacks its items in a column rather than a row.
@@ -148,7 +124,7 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 23] = [
         Self::Home,
         Self::Search,
         Self::Picks,
@@ -165,7 +141,6 @@ impl Item {
         Self::Forward,
         Self::Refresh,
         Self::Fullscreen,
-        Self::MiniPlayer,
         Self::Lyrics,
         Self::Queue,
         Self::Members,
@@ -195,7 +170,6 @@ impl Item {
             Self::Forward => "forward",
             Self::Refresh => "refresh",
             Self::Fullscreen => "fullscreen",
-            Self::MiniPlayer => "mini-player",
             Self::Lyrics => "lyrics",
             Self::Queue => "queue",
             Self::Members => "members",
@@ -212,12 +186,14 @@ impl Item {
 
     /// Whether `slot` can hold the item. Refresh turns with the title bar's own state and the
     /// Sessions picker opens above the player bar, so each keeps to its bar, and the player bar's
-    /// rows of equal buttons have no room for a rule.
+    /// row of equal buttons has no room for a rule.
     pub fn fits(self, slot: Slot) -> bool {
         match self {
             Self::Refresh => matches!(slot, Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd),
-            Self::Sessions => slot.in_player_bar(),
-            Self::Separator => !slot.in_player_bar(),
+            // The player bar keeps a fullscreen button of its own.
+            Self::Fullscreen => slot != Slot::Player,
+            Self::Sessions => slot == Slot::Player,
+            Self::Separator => slot != Slot::Player,
             _ => true,
         }
     }
@@ -239,7 +215,6 @@ impl Default for Panels {
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
                 vec![Sessions, Comments, Lyrics, Queue],
-                vec![MiniPlayer, Fullscreen],
             ],
         }
     }
@@ -266,9 +241,7 @@ impl Panels {
     }
 
     /// Reads a stored arrangement leniently. An unknown id, an item in a slot that cannot hold it
-    /// and a second copy of an item that cannot repeat are all dropped. An arrangement stored
-    /// before the player bar had an end slot kept a fullscreen button there that no slot named,
-    /// so the button moves into that slot with the mini player button before it.
+    /// and a second copy of an item that cannot repeat are all dropped.
     pub(crate) fn read(stored: &StoredPanels) -> Self {
         let mut panels = Self {
             slots: Default::default(),
@@ -282,16 +255,6 @@ impl Panels {
                     panels.slot_mut(slot).push(item);
                 }
             }
-        }
-        if !stored.contains_key(Slot::PlayerEnd.id()) {
-            panels.hide(Item::Fullscreen);
-            let end = panels
-                .find(Item::MiniPlayer)
-                .is_none()
-                .then_some(Item::MiniPlayer);
-            panels
-                .slot_mut(Slot::PlayerEnd)
-                .extend(end.into_iter().chain([Item::Fullscreen]));
         }
         panels
     }
@@ -419,42 +382,5 @@ fn usual(item: Item) -> Slot {
             Item::Members => Slot::Player,
             _ => Slot::TitleEnd,
         },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn stored(slots: &[(Slot, &[Item])]) -> StoredPanels {
-        slots
-            .iter()
-            .map(|(slot, items)| {
-                let ids = items.iter().map(|item| item.id().to_owned()).collect();
-                (slot.id().to_owned(), ids)
-            })
-            .collect()
-    }
-
-    #[test]
-    fn older_arrangement_keeps_the_bar_fullscreen_button() {
-        let older = stored(&[
-            (Slot::TitleEnd, &[Item::Fullscreen]),
-            (Slot::Player, &[Item::Lyrics]),
-        ]);
-        let panels = Panels::read(&older);
-        assert_eq!(
-            panels.slot(Slot::PlayerEnd),
-            [Item::MiniPlayer, Item::Fullscreen]
-        );
-        assert!(panels.slot(Slot::TitleEnd).is_empty());
-    }
-
-    #[test]
-    fn emptied_end_slot_stays_empty() {
-        let emptied = stored(&[(Slot::Player, &[Item::Lyrics]), (Slot::PlayerEnd, &[])]);
-        let panels = Panels::read(&emptied);
-        assert!(panels.slot(Slot::PlayerEnd).is_empty());
-        assert!(!panels.holds(Item::Fullscreen));
     }
 }

@@ -39,8 +39,6 @@ actions!(
         OpenFilter,
         OpenSearch,
         OpenSettings,
-        OpenMiniPlayer,
-        ShowMainWindow,
         OpenHome,
         OpenHistory,
         OpenSongs,

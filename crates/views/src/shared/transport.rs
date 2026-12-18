@@ -104,7 +104,7 @@ impl Transport {
 /// Why the transport is off while a Session waits for a song that cannot play here, and whether
 /// moving to another song waits too. Only the listener hosting the Session can move it off such
 /// a song, so for everyone else the whole transport holds.
-pub(crate) struct Waiting {
+struct Waiting {
     said: SharedString,
     moving_on: bool,
 }
@@ -129,7 +129,7 @@ impl RenderOnce for Transport {
 
 /// What the Session is waiting for, when playback here is held for a song it plays and this
 /// service does not have.
-pub(crate) fn waiting(cx: &App) -> Option<Waiting> {
+fn waiting(cx: &App) -> Option<Waiting> {
     let listening = Sonora::global(cx).listening.read(cx);
     let (song, held) = listening.held()?;
     let name = song.as_ref();
@@ -151,7 +151,7 @@ fn waited(button: Button, waiting: Option<&Waiting>, holds: bool) -> Button {
     }
 }
 
-pub(crate) fn toggle(
+fn toggle(
     playback: &Entity<Playback>,
     big: bool,
     frosted: bool,
@@ -245,7 +245,7 @@ fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         })
 }
 
-pub(crate) fn previous(
+fn previous(
     playback: &Entity<Playback>,
     frosted: bool,
     waiting: Option<&Waiting>,
@@ -278,12 +278,7 @@ pub(crate) fn previous(
     waited(button, waiting, waiting.is_some_and(|held| held.moving_on))
 }
 
-pub(crate) fn next(
-    playback: &Entity<Playback>,
-    frosted: bool,
-    waiting: Option<&Waiting>,
-    cx: &App,
-) -> Button {
+fn next(playback: &Entity<Playback>, frosted: bool, waiting: Option<&Waiting>, cx: &App) -> Button {
     let enabled = playback.read(cx).can_next(cx);
     let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();

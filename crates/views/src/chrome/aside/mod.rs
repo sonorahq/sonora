@@ -51,9 +51,6 @@ struct PanelFrame {
     titled: bool,
     /// How far above the panel's bottom its scrollbar ends, clear of the fullscreen corner.
     bar_clearance: Pixels,
-    /// Whether the controls of an untitled panel keep clear of the window controls at the
-    /// fullscreen player's top right.
-    corner: bool,
     /// Whether the panel is drawn anywhere. A hidden one leaves what it shows alone, and draws
     /// once as it shows again to catch up with it.
     visible: bool,
@@ -78,8 +75,6 @@ struct PanelHeader {
     /// The Fluent key of the title, resolved only when the title is drawn.
     title: &'static str,
     titled: bool,
-    /// Whether the controls of an untitled header keep clear of the corner button.
-    corner: bool,
     controls: Option<AnyElement>,
 }
 
@@ -117,12 +112,6 @@ impl Aside {
         self.shown = shown;
         self.show_tab(cx);
         cx.notify();
-    }
-
-    /// Says whether the controls of the untitled panel keep clear of the fullscreen player's
-    /// top right corner, which a panel in a window of its own has no need to.
-    pub(crate) fn clear_corner(&mut self, corner: bool, cx: &mut Context<Self>) {
-        self.reframe(cx, |frame, _| frame.set_corner(corner));
     }
 
     /// Ends the panel's scrollbars `clearance` above its bottom, so they stop short of a control
@@ -200,7 +189,6 @@ impl PanelFrame {
         Self {
             titled,
             bar_clearance: Pixels::ZERO,
-            corner: !titled,
             visible,
             remeasure: Rc::default(),
         }
@@ -232,16 +220,6 @@ impl PanelFrame {
             return false;
         }
         self.bar_clearance = clearance;
-        true
-    }
-
-    /// Keeps the untitled header's controls clear of the corner or not, and answers whether that
-    /// moved them.
-    fn set_corner(&mut self, corner: bool) -> bool {
-        if self.corner == corner {
-            return false;
-        }
-        self.corner = corner;
         true
     }
 
@@ -292,7 +270,6 @@ impl PanelHeader {
         Self {
             title,
             titled: true,
-            corner: false,
             controls: None,
         }
     }
@@ -300,11 +277,6 @@ impl PanelHeader {
     /// Leaves the title out unless `titled`, for the panel the fullscreen player shows.
     fn titled(mut self, titled: bool) -> Self {
         self.titled = titled;
-        self
-    }
-
-    fn corner(mut self, corner: bool) -> Self {
-        self.corner = corner;
         self
     }
 
@@ -332,8 +304,7 @@ impl RenderOnce for PanelHeader {
                 this.child(Label::new(i18n::lookup(self.title, None)).eyebrow())
             })
             .when(!self.titled, |this| {
-                this.justify_end()
-                    .when(self.corner, |this| this.pr(theme.metrics.control + px(8.)))
+                this.justify_end().pr(theme.metrics.control + px(8.))
             })
             .children(self.controls)
     }

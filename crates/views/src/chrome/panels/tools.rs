@@ -4,8 +4,8 @@
 
 use gpui::{App, Window};
 use input::{
-    OpenMiniPlayer, OpenSearch, ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics,
-    TogglePowerbar, ToggleQueue,
+    OpenSearch, ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
+    ToggleQueue,
 };
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
 use state::{Item, SideTab, Slot, Sonora};
@@ -60,13 +60,6 @@ pub(crate) trait Tool {
         true
     }
 
-    /// Whether the item stays beside the leave button while the fullscreen player covers the
-    /// bar's end slot. The right panel's tabs and the Sessions picker have places of their own
-    /// there.
-    fn follows_fullscreen(&self) -> bool {
-        true
-    }
-
     /// Whether the bars draw the working item through [`Tool::press`]. A separator is a rule,
     /// and an item with state of its own is drawn by its bar.
     fn pressable(&self) -> bool {
@@ -106,7 +99,6 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Forward => &Forward,
         Item::Refresh => &Refresh,
         Item::Fullscreen => &Fullscreen,
-        Item::MiniPlayer => &MiniPlayer,
         Item::Lyrics => &Side(SideTab::Lyrics),
         Item::Queue => &Side(SideTab::Queue),
         Item::Members => &Side(SideTab::Members),
@@ -380,23 +372,6 @@ impl Tool for Fullscreen {
     }
 }
 
-/// Opens the always-on-top mini player window.
-struct MiniPlayer;
-
-impl Tool for MiniPlayer {
-    fn label(&self) -> &'static str {
-        "mini-player-new"
-    }
-
-    fn icon(&self) -> &'static str {
-        "icons/external-link.svg"
-    }
-
-    fn press(&self, window: &mut Window, cx: &mut App) {
-        window.dispatch_action(Box::new(OpenMiniPlayer), cx);
-    }
-}
-
 /// A tab of the right panel, shown only while the window has room for the panel.
 struct Side(SideTab);
 
@@ -436,10 +411,6 @@ impl Tool for Side {
         Some(settings.sidebar_right_open() && settings.sidebar_right_tab() == self.0)
     }
 
-    fn follows_fullscreen(&self) -> bool {
-        false
-    }
-
     fn press(&self, window: &mut Window, cx: &mut App) {
         match self.0 {
             SideTab::Lyrics => window.dispatch_action(Box::new(ToggleLyrics), cx),
@@ -466,10 +437,6 @@ impl Tool for Sessions {
     fn present(&self, _window: &Window, cx: &App) -> bool {
         let sonora = Sonora::global(cx);
         sonora.devices.read(cx).available() || sonora.listening.read(cx).available(cx)
-    }
-
-    fn follows_fullscreen(&self) -> bool {
-        false
     }
 
     fn on(&self, cx: &App) -> Option<bool> {
