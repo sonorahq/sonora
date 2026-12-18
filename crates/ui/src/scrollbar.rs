@@ -373,6 +373,7 @@ impl Scrollbar {
     /// no smoothing, but it is still theirs, and anything following the view has
     /// to know to stop.
     pub fn stirred(&mut self) {
+        self.settling = None;
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
@@ -392,6 +393,7 @@ impl Scrollbar {
     }
 
     pub fn aim(&mut self, to: Pixels, window: &mut Window) {
+        self.settling = None;
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.aim(list, point(Pixels::ZERO, to), window),
@@ -401,6 +403,7 @@ impl Scrollbar {
     }
 
     pub fn place(&mut self, at: Pixels) {
+        self.settling = None;
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.jump(list, point(Pixels::ZERO, at)),
@@ -472,6 +475,10 @@ impl Scrollbar {
     /// wheel or touchpad lets go inside it, the region glides on to the end the reader was
     /// heading for. A scrollbar drag stops wherever it is let go.
     pub fn snap_past(&mut self, band: Option<Range<Pixels>>) {
+        if band.is_none() {
+            self.touching = false;
+            self.settling = None;
+        }
         self.snap_band = band;
     }
 
@@ -482,6 +489,8 @@ impl Scrollbar {
             return;
         }
         match event.touch_phase {
+            // A wheel has no fingers to lift, so a touch whose end went elsewhere is over.
+            _ if !event.delta.precise() => self.touching = false,
             TouchPhase::Started => self.touching = true,
             TouchPhase::Ended | TouchPhase::Cancelled => self.touching = false,
             TouchPhase::Moved => {}
@@ -736,6 +745,7 @@ impl Scrollbar {
     }
 
     fn moved(&mut self, offset: Pixels, cx: &mut Context<Self>) {
+        self.settling = None;
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
