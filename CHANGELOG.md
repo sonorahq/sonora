@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Play Apple Music stations, which keep going for as long as you listen.
+- Scale the whole interface, icons included, in Settings → Appearance.
+- See new releases from artists you follow on YouTube Music.
+- Turn on Spatialize Stereo for Sonora in Control Center on macOS.
+
 ### Changed
 
 - Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.
@@ -14,6 +21,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Better lyrics arriving mid-song fade in only the lines they change.
+- Emoji show up on Fedora 43 and newer instead of blank space.
+- Picking a Spotify Connect speaker after a long pause no longer spins forever.
+- Opus files play at their intended volume instead of too loud and clipping.
+- Navidrome playlists sort by when songs joined the playlist, not the library.
 
 ## [0.54.0] - 2026-12-15
 

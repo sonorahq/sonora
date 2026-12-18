@@ -296,12 +296,14 @@ impl Pins {
     pub fn slug_of(&self, pin: &Pin, cx: &App) -> Option<&'static str> {
         let session = self.session.read(cx);
         match pin.kind {
-            PinKind::Station => Some(STATIONS),
+            PinKind::Radio => Some(STATIONS),
             PinKind::Song => session.track_slug(&pinned_track(pin)),
             PinKind::Liked => session.streaming_slug(),
-            PinKind::Playlist | PinKind::Folder | PinKind::Album | PinKind::Artist => {
-                session.slug_for(&pinned_item(pin))
-            }
+            PinKind::Playlist
+            | PinKind::Folder
+            | PinKind::Album
+            | PinKind::Artist
+            | PinKind::Station => session.slug_for(&pinned_item(pin)),
         }
     }
 
@@ -425,7 +427,7 @@ impl Pins {
     /// Carries the pin of the station `was`, an id, over to the station as it is `now`, in the
     /// same slot, or takes it down when `now` is `None`. Nothing happens when it is not pinned.
     pub fn restation(&mut self, was: &str, now: Option<&Track>, cx: &mut Context<Self>) {
-        let old = Pin::new(PinKind::Station, was, "");
+        let old = Pin::new(PinKind::Radio, was, "");
         let Some(parted) = self.part(STATIONS, &old, cx) else {
             return;
         };
@@ -601,7 +603,7 @@ impl Pins {
 /// song was laid over it, since a pin taken from the player carries the song the station played
 /// then. Any other pin comes back as it was.
 fn listed_station(pin: Pin, cx: &App) -> Pin {
-    if pin.kind != PinKind::Station {
+    if pin.kind != PinKind::Radio {
         return pin;
     }
     let sonora = crate::Sonora::global(cx);
@@ -626,7 +628,7 @@ fn listed_station(pin: Pin, cx: &App) -> Pin {
 pub fn station_pin(track: &Track) -> Option<Pin> {
     let id = track.id.as_ref().filter(|id| id.is_station())?.to_string();
     Some(
-        Pin::new(PinKind::Station, id, track.name.clone())
+        Pin::new(PinKind::Radio, id, track.name.clone())
             .cover(track.cover.as_deref().map(str::to_owned)),
     )
 }
@@ -653,7 +655,7 @@ fn refresh(pin: &mut Pin, shelved: &[Pin]) {
 fn target(pin: &Pin) -> Option<Target> {
     let id = pin.id.clone().into();
     Some(match pin.kind {
-        PinKind::Liked | PinKind::Station | PinKind::Folder => return None,
+        PinKind::Liked | PinKind::Radio | PinKind::Station | PinKind::Folder => return None,
         PinKind::Playlist => Target::Playlist(id),
         PinKind::Album => Target::Album(id),
         PinKind::Artist => Target::Artist(id),
@@ -670,6 +672,7 @@ fn rank(kind: PinKind) -> u8 {
         PinKind::Artist => 4,
         PinKind::Song => 5,
         PinKind::Station => 6,
+        PinKind::Radio => 7,
     }
 }
 
@@ -686,7 +689,7 @@ fn pin_of(item: &PinTarget) -> Option<Pin> {
     Some(Pin::new(kind, item.id.to_string(), item.name.clone()).cover(item.cover.clone()))
 }
 
-/// The album, artist or playlist a stored pin stands for. The settings keep a pin's id as text,
+/// The album, artist, playlist or provider's station a stored pin stands for. The settings keep a pin's id as text,
 /// so this and [`pinned_track`] are where that text is read back.
 pub fn pinned_item(pin: &Pin) -> ItemId {
     ItemId::read(pin.id.as_str())
@@ -698,14 +701,14 @@ pub fn pinned_track(pin: &Pin) -> TrackId {
 }
 
 /// The provider's kind for a pin, or `None` for a song, a station or a folder, which no
-/// provider pins.
+/// provider pins. Apple keeps no stations in the library its pins come from.
 fn target_kind(kind: PinKind) -> Option<PinTargetKind> {
     match kind {
         PinKind::Playlist => Some(PinTargetKind::Playlist),
         PinKind::Album => Some(PinTargetKind::Album),
         PinKind::Artist => Some(PinTargetKind::Artist),
         PinKind::Liked => Some(PinTargetKind::LikedSongs),
-        PinKind::Song | PinKind::Station | PinKind::Folder => None,
+        PinKind::Song | PinKind::Radio | PinKind::Station | PinKind::Folder => None,
     }
 }
 

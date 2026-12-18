@@ -613,14 +613,16 @@ impl SidebarLeft {
         let accent = theme.sidebar_accent;
         let destination = Destination::from(&pin);
         // A station has no page of its own, so its row tunes in rather than opening one
-        let station = (pin.kind == PinKind::Station).then(|| Track {
+        let station = (pin.kind == PinKind::Radio).then(|| Track {
             id: Some(state::pinned_track(&pin)),
             name: pin.title.clone(),
             cover: pin.cover.as_deref().map(Into::into),
             playable: true,
             ..Track::default()
         });
-        let active = station.is_none() && destination == self.trail.read(cx).current();
+        // and a provider's station has none either, so its row plays it
+        let starts = pin.kind == PinKind::Station;
+        let active = station.is_none() && !starts && destination == self.trail.read(cx).current();
         let opened = pin.clone();
         let target = pin.clone();
         let aimed = self.drop_into.as_ref() == Some(&pin);
@@ -644,6 +646,7 @@ impl SidebarLeft {
         let warmed = origin.clone();
         let live = station.is_some();
         let (started, pressed) = (station.clone(), station);
+        let played = origin.clone().filter(|_| starts);
 
         let folded = self.folded();
         let key = format!("{}-{}", pin.kind.key(), pin.id);
@@ -694,7 +697,12 @@ impl SidebarLeft {
                         .playback
                         .update(cx, |playback, cx| playback.toggle_play(cx)),
                     Some(track) => tune_all(track, cx),
-                    None => navigate(destination.clone(), cx),
+                    None => match &played {
+                        Some(origin) => this
+                            .playback
+                            .update(cx, |playback, cx| playback.toggle_origin(origin, cx)),
+                        None => navigate(destination.clone(), cx),
+                    },
                 }
             }))
             .menu(cx.listener(move |this, event: &MouseDownEvent, _, cx| {

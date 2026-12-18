@@ -96,6 +96,8 @@ enum Slot {
     CommunityThemes,
     Icons,
     Corners,
+    /// How large the whole interface draws, as a stepper of percents.
+    Scale,
     /// The typeface and the text size, chosen in one row.
     Font,
     /// The image laid behind the whole window: its file's name, and the buttons that pick
@@ -1174,6 +1176,7 @@ impl SettingsView {
                 )
                 .into(),
             ),
+            Slot::Scale => (t!("settings-scale"), t!("settings-scale-detail")),
             Slot::Motion => (t!("settings-motion"), t!("settings-motion-detail")),
             Slot::Pace => (t!("settings-pace"), t!("settings-pace-detail")),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -1417,6 +1420,7 @@ impl SettingsView {
             Slot::FullscreenLyricsSize => self.fullscreen_lyrics_size_row(cx),
             Slot::BlurLyrics => self.blur_lyrics_row(cx),
             Slot::ScrollPlainLyrics => self.scroll_plain_lyrics_row(cx),
+            Slot::Scale => self.scale_row(cx),
             Slot::Font => self.font_row(cx),
             Slot::Motion => self.motion_row(cx),
             Slot::Pace => self.pace_row(cx),

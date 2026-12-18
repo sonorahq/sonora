@@ -642,18 +642,9 @@ impl Devices {
             // Soloist plays for this app, or nothing plays. A transfer from Soloist would carry
             // only what Soloist holds, so the device starts this app's queue and this app pauses.
             Mode::Observe if self.elsewhere().is_none() => {
-                if let Some(mut state) = self.snapshot(cx) {
-                    // the device knows the song by its uri alone, and a song queued by hand has
-                    // no place in the collection, so it starts on its own
-                    if let Some(track) = &mut state.track {
-                        track.uid.clear();
-                        if track.queued {
-                            state.context = None;
-                            state.index = None;
-                        }
-                    }
+                if let Some(state) = self.snapshot(cx) {
                     let start = Start {
-                        state: Arc::new(state),
+                        state: Arc::new(state.handed_over()),
                         preserve_queue: true,
                         restart: true,
                     };

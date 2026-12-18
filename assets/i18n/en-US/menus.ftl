@@ -43,6 +43,7 @@ menu-make-playlist-private = Make private
 menu-play-artist = Play artist
 menu-play-album = Play album
 menu-play-playlist = Play playlist
+menu-play-station = Play station
 
 # playlist editor
 menu-copy-link-none = This has no link to share

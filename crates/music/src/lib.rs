@@ -52,8 +52,8 @@ pub use models::{
     ImportedPlaylist, Lyrics, LyricsAttribution, LyricsHit, LyricsLane, LyricsLine, LyricsQuery,
     LyricsSubmitter, LyricsWord, Meta, Mixed, OutlineEntry, PinOutcome, PinTarget, PinTargetKind,
     Playlist, PlaylistDetail, PlaylistFolder, Plays, RadioStation, ReleaseType, RomanizedText,
-    SavedArtist, ScanDepth, ScanReport, SectionLink, SkipSegment, StationDraft, Track, TrackKey,
-    TrackMeta, TrackNotes, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice,
+    SavedArtist, ScanDepth, ScanReport, SectionLink, SkipSegment, Station, StationDraft, Track,
+    TrackKey, TrackMeta, TrackNotes, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice,
     WritingSystem, share_text,
 };
 pub use redact::redact;
@@ -126,6 +126,14 @@ pub enum MediaKind {
     Album,
     Artist,
     Playlist,
+}
+
+/// The collection a play is reported from, for a provider that counts plays per collection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayedFrom<'a> {
+    Playlist(&'a str),
+    /// A station of the provider's own, which [`features::Stations`] plays.
+    Station(&'a str),
 }
 
 /// What `MusicApi::report` tells the provider's server about the current track.
@@ -351,9 +359,9 @@ pub trait MusicApi: Send + Sync {
     }
 
     /// Tells the provider a track has started playing, so the play counts on the provider's
-    /// own side. `playlist_id` names the playlist it came from, when there is one. A provider
-    /// that keeps no history keeps the default and makes no request.
-    async fn report_play(&self, _track_id: &str, _playlist_id: Option<&str>) -> Result<()> {
+    /// own side. `from` names the playlist or station it came from, when there is one. A
+    /// provider that keeps no history keeps the default and makes no request.
+    async fn report_play(&self, _track_id: &str, _from: Option<PlayedFrom<'_>>) -> Result<()> {
         Ok(())
     }
 

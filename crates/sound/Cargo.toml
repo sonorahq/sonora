@@ -36,6 +36,7 @@ rusty_aac.workspace = true
 rustfft.workspace = true
 serde.workspace = true
 symphonia.workspace = true
+symphonia-adapter-libopus.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 

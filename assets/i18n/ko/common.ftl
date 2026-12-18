@@ -215,6 +215,7 @@ kind-album = 앨범
 kind-playlist = 플레이리스트
 kind-folder = 폴더
 kind-station = 라디오 방송국
+kind-provider-station = 방송국
 
 # song languages
 language-ar = 아랍어

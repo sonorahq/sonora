@@ -10,8 +10,9 @@ use i18n::t;
 use router::{Destination, navigate};
 use state::{Outcome, SYSTEM_FONT, Toasts};
 use ui::{
-    ActiveTheme as _, Button, Label, Look, MAX_FONT, MAX_TRANSPARENCY, MIN_FONT, MenuItem,
-    OptionCard, Pace, Picker, Rounding, RowSize, Scrubber, Stillness, Switch, Theme, ThemeKind,
+    ActiveTheme as _, Button, Label, Look, MAX_FONT, MAX_SCALE, MAX_TRANSPARENCY, MIN_FONT,
+    MIN_SCALE, MenuItem, OptionCard, Pace, Picker, Rounding, RowSize, SCALE_STEP, Scrubber,
+    Stillness, Switch, Theme, ThemeKind,
 };
 
 use super::Row;
@@ -46,6 +47,7 @@ impl SettingsView {
             Group::new("settings-icons").cards(Slot::Icons),
             Group::new("settings-corners").cards(Slot::Corners),
             Group::new("settings-group-interface").rows([
+                Slot::Scale,
                 Slot::Font,
                 Slot::RowSize,
                 Slot::Motion,
@@ -297,6 +299,43 @@ impl SettingsView {
                 .children(window.into_iter().chain([interface])),
         )
         .into_any_element()
+    }
+
+    /// How large the whole interface draws, stepped by a tenth of the display's own scale.
+    pub(super) fn scale_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let scale = self.settings.read(cx).interface_scale();
+        let step = |delta: f32| {
+            let wanted = (scale + delta).clamp(MIN_SCALE, MAX_SCALE);
+            (wanted != scale).then_some(wanted)
+        };
+
+        let stepper = Stepper::new(
+            Label::new(percent(scale))
+                .steady([percent(MIN_SCALE), percent(MAX_SCALE)])
+                .spoken("settings-scale-value"),
+            [
+                (
+                    "scale-smaller",
+                    t!("settings-scale-smaller"),
+                    step(-SCALE_STEP),
+                ),
+                (
+                    "scale-larger",
+                    t!("settings-scale-larger"),
+                    step(SCALE_STEP),
+                ),
+            ],
+        )
+        .group("settings-scale", t!("settings-scale"))
+        .on_step(cx.listener(move |this, wanted: &f32, window, cx| {
+            let scale = *wanted;
+            this.settings
+                .update(cx, |settings, cx| settings.set_interface_scale(scale, cx));
+            window.set_zoom(this.settings.read(cx).interface_scale(), cx);
+            cx.notify();
+        }));
+
+        Row::new(t!("settings-scale"), stepper).into_any_element()
     }
 
     /// The text in one row: the size's stepper, then the typeface's picker.
@@ -823,6 +862,11 @@ fn centred(content: impl IntoElement) -> Div {
         .items_center()
         .justify_center()
         .child(content)
+}
+
+/// An interface scale as the percent its stepper shows.
+fn percent(scale: f32) -> SharedString {
+    t!("unit-percent", value = (scale * 100.).round() as i64)
 }
 
 /// A font size as the pixels its stepper shows.

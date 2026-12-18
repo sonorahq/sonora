@@ -75,8 +75,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "469cee3ae1d5b6156f77a36ec01c3a60b94b6997" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "469cee3ae1d5b6156f77a36ec01c3a60b94b6997", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "db57a0a9606b454484316940813be1b80ab10b35" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "db57a0a9606b454484316940813be1b80ab10b35", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -233,6 +233,8 @@ symphonia = { version = "0.6.1", default-features = false, features = [
     "ogg",
     "isomp4",
 ] }
+# The decoder rodio's `symphonia-libopus` feature brings, named so `sound::opus` can wrap it.
+symphonia-adapter-libopus = "0.3"
 tempfile = "3.27"
 toml_edit = "0.25"
 tray-icon = { version = "0.28", default-features = false }
@@ -291,8 +293,8 @@ symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "
 rodio = { git = "https://github.com/sonorahq/rodio", rev = "aae5ad20127b258f293c1a073d3692bfa81c52ac" }
 # cpal 0.18.2 plus RustAudio/cpal#1409, which lets the PulseAudio host name the application and
 # its streams instead of `cpal-pulseaudio-<pid>`, so Discord's screen share and volume mixers see
-# Sonora.
-cpal = { git = "https://github.com/sonorahq/cpal", rev = "a37ee787063ba91ba78d3c5edd54b5a1fc44036d" }
+# Sonora, and an AVFoundation output on macOS, which Spatialize Stereo needs.
+cpal = { git = "https://github.com/sonorahq/cpal", rev = "d21e44efd9a99c420d57faf3e089be729a1d33fa" }
 opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "addaa7a4a17b796cc3b6d4bcdea2aa9559d6132c" }
 
 [workspace.lints.clippy]

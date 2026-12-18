@@ -18,8 +18,7 @@ use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
 use music::{Ask, Encoding, PlaybackFactory, TrackId, Transcode};
 use serde::{Deserialize, Serialize};
-use sound::aac::Aac;
-use sound::decode::{Decoded, Media};
+use sound::decode::{self, Decoded, Media};
 use sound::mp4::{Input, Prepared, Remote};
 use sound::ranged;
 use sound::stream::{Plain, Stream};
@@ -250,9 +249,8 @@ impl Fetch for Jellyfin {
     fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
         let id = track.provider()?;
         let total = loaded.stream.total();
-        let mut builder = rodio::Decoder::builder()
-            .with_symphonia_decoder::<Aac>()
-            .with_data(Media::new(loaded.prepared.reader(&loaded.stream)));
+        let mut builder =
+            decode::builder().with_data(Media::new(loaded.prepared.reader(&loaded.stream)));
         if let Some(total) = total {
             builder = builder.with_byte_len(total);
         }

@@ -362,7 +362,7 @@ impl Powerbar {
     /// Whether `hit` is what plays right now, which turns its play button into pause.
     fn playing(&self, hit: &Hit, cx: &App) -> bool {
         match hit {
-            Hit::Song(_) | Hit::Station(_) => {
+            Hit::Song(_) | Hit::Radio(_) => {
                 self.current(hit) && self.playback_status.1 == Some(true)
             }
             _ => hit
@@ -504,7 +504,7 @@ impl Powerbar {
         let target = self.target();
         let song = matches!(target, Some(Hit::Song(_)));
         let enter = match target {
-            Some(Hit::Song(_) | Hit::Station(_)) => t!("common-play"),
+            Some(Hit::Song(_) | Hit::Radio(_) | Hit::Station(_)) => t!("common-play"),
             Some(_) => t!("powerbar-open"),
             None => t!("search-submit"),
         };

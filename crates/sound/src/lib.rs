@@ -12,6 +12,7 @@ pub mod audio;
 pub mod decode;
 pub mod equalizer;
 pub mod mp4;
+pub mod opus;
 pub mod output;
 pub mod radio;
 pub mod ranged;
