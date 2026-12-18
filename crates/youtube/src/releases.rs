@@ -14,7 +14,8 @@ const RELEASED_ON: &str = "Released on:";
 /// One artist's releases from `since` onwards, and whether older ones exist. YouTube Music
 /// gives a release its year alone, so each release from the year of `since` on is dated by the
 /// description of its first song, newest first, until one turns out older than `since`. A
-/// release whose song names no day keeps its year, which the feed leaves out.
+/// release whose song names no day, or a day in another year than the release's own, keeps its
+/// year, which the feed leaves out.
 pub async fn since(api: &YtMusic, artist_id: &str, since: Date) -> Result<(ArtistCatalogue, bool)> {
     let discography = api
         .discography(artist_id)
@@ -31,13 +32,14 @@ pub async fn since(api: &YtMusic, artist_id: &str, since: Date) -> Result<(Artis
         if year == 0 {
             continue;
         }
-        if older || year < first_year {
+        if year < first_year {
             older = true;
-            continue;
+            break;
         }
         let mut album = wire::album(release);
         if let Some(playlist) = playlist
             && let Some(day) = released_on(api, &playlist).await?
+            && day.year() == year as u32
         {
             album.release_date = Some(day);
         }
@@ -47,7 +49,7 @@ pub async fn since(api: &YtMusic, artist_id: &str, since: Date) -> Result<(Artis
             .is_some_and(|day| day < since)
         {
             older = true;
-            continue;
+            break;
         }
         albums.push(album);
     }
