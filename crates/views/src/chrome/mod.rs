@@ -30,7 +30,7 @@ pub(crate) use output_picker::OutputPicker;
 pub(crate) use player_bar::{BarParts, COVER_GAP, Held, PlayerBar, Volume};
 pub(crate) use session::{SessionCode, SessionJoin};
 pub(crate) use sessions_button::SessionsButton;
-pub(crate) use sheet::{SHEET_EDGE, inner_corners, sheet_frame};
+pub(crate) use sheet::{SHEET_EDGE, inner_corners, sheet_cuts, sheet_edge};
 pub(crate) use sidebar_left::SidebarLeft;
 pub(crate) use sidebar_right::SidebarRight;
 pub(crate) use swipe_cue::SwipeCue;
