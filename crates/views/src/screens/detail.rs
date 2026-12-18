@@ -79,11 +79,12 @@ impl Tracks for DetailTracks {
         )
     }
 
-    /// Your own playlist's songs come in the order its provider says. Anyone else's playlist is
-    /// in its curator's order, and an album's never by when they were added.
+    /// The songs of a playlist the listener fills by hand come in the order its provider says.
+    /// Anyone else's playlist is in its curator's order, a smart playlist in its rules' order,
+    /// and an album's never by when they were added.
     fn arrival(&self, cx: &App) -> Option<Arrival> {
         let detail = self.0.read(cx);
-        if detail.kind() != Some(Collection::Playlist) || !detail.playlist()?.owned {
+        if detail.kind() != Some(Collection::Playlist) || !detail.playlist()?.takes_tracks() {
             return None;
         }
         let shelf = Shelf::of(detail.id()?);

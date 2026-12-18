@@ -10,9 +10,12 @@ use std::io::{self, IoSliceMut, Read, Seek, SeekFrom};
 use std::time::Duration;
 
 use rodio::Source;
+use rodio::decoder::DecoderBuilder;
 use rodio::source::SeekError;
 
+use crate::aac::Aac;
 use crate::audio::Trimmed;
+use crate::opus::Opus;
 
 /// A provider's reader, put behind one type so the decoder over it is the same type for every
 /// provider. Every read and seek goes straight through to the reader.
@@ -63,6 +66,14 @@ impl Seek for Media {
     fn seek_relative(&mut self, offset: i64) -> io::Result<()> {
         self.0.seek_relative(offset)
     }
+}
+
+/// A rodio decoder builder with Sonora's own AAC and Opus decoders in place of the ones rodio
+/// brings. Every track a provider decodes is opened through it.
+pub fn builder() -> DecoderBuilder<Media> {
+    rodio::Decoder::builder()
+        .with_symphonia_decoder::<Aac>()
+        .with_symphonia_decoder::<Opus>()
 }
 
 /// A track's decoder as the engine plays it: every sample the decoder yields, or the part of

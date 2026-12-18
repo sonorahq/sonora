@@ -10,18 +10,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Share likes and unlikes with ListenBrainz, Last.fm and Libre.fm.
+
+## [0.55.0] - 2026-12-18
+
+### Added
+
+- Control music in an always-on-top mini player with artwork, lyrics, queue and a remembered window position.
 - Play Apple Music stations, which keep going for as long as you listen.
 - Scale the whole interface, icons included, in Settings → Appearance.
+- See new releases from artists you follow on YouTube Music.
+- Turn on Spatialize Stereo for Sonora in Control Center on macOS.
 
 ### Changed
 
 - Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.
+- The account menu is only as wide as its rows, with no gap before a submenu's arrow.
 
 ### Fixed
 
 - Better lyrics arriving mid-song fade in only the lines they change.
 - Emoji show up on Fedora 43 and newer instead of blank space.
 - Picking a Spotify Connect speaker after a long pause no longer spins forever.
+- Opus files play at their intended volume instead of too loud and clipping.
+- Navidrome playlists sort by when songs joined the playlist, not the library.
+- Scrolling past an album or playlist header never leaves it stuck half folded.
+- The desktop no longer shows through the top corners of Settings on a see-through window.
+- Finishing a sign-in on Windows no longer drops a click or key press.
+- The Korean and Turkish translations are complete again.
 
 ## [0.54.0] - 2026-12-15
 
@@ -126,6 +141,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Place buttons beside the fullscreen button, which you can now move too.
 - Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
 - With Apple Music and Spotify, an Editors' Picks shelf on Home opens a page of what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top. Add the page to the sidebar from Customize panels.
 - A New Releases shelf on Home shows the latest from the artists you follow and opens the full list from its title.
@@ -3284,7 +3300,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.54.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.0...HEAD
+[0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/sonorahq/sonora/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/sonorahq/sonora/compare/v0.51.1...v0.52.0

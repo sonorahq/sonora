@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, Pixels, StyleRefinement, Window, div, point};
 use music::features::BannerShape;
@@ -237,6 +239,11 @@ impl Fold {
             top: covered - height,
             covered,
         }
+    }
+
+    /// The scroll offsets across which a hero that `at` describes folds, from at rest to compact.
+    pub(crate) fn span(start: Pixels, expanded: Pixels, compact: Pixels) -> Range<Pixels> {
+        start..start + (expanded - compact).max(Pixels::ZERO)
     }
 }
 

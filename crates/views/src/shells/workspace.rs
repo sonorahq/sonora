@@ -17,7 +17,7 @@ use ui::{
 
 use crate::chrome::{
     AppNotice, Chrome, Footing, Held, PlayerBar, SidebarLeft, SidebarRight, SwipeCue,
-    TitleBarOptions, foot_fade, sheet_frame,
+    TitleBarOptions, foot_fade, sheet_cuts, sheet_edge,
 };
 use crate::shells::Shell;
 
@@ -539,7 +539,7 @@ impl Render for Workspace {
                             .min_h_0()
                             .ml(overlay_width)
                             // The page lies on the chrome as a sheet. Its fill stops at the
-                            // curve of each rounded corner, where the sheet's frame lays the
+                            // curve of each rounded corner, where the sheet's cuts lay the
                             // chrome's colour instead.
                             .bg(theme.background)
                             .rounded_tl(corners.top_left)
@@ -590,6 +590,10 @@ impl Render for Workspace {
                                                 .opacity(scrim),
                                         )
                                     })
+                                    // The corners are cut before the header, whose veil blurs
+                                    // what lies under it and would read the window unpainted
+                                    // past their curve.
+                                    .child(sheet_cuts(corners, cx))
                                     // The header comes last, so it paints over the page and
                                     // the scrim, and spans the same width the page does
                                     // beneath an overlaid sidebar.
@@ -618,7 +622,7 @@ impl Render for Workspace {
                                 ))
                             })
                             .child(self.swipe_cue.clone())
-                            .child(sheet_frame(corners, edges, cx)),
+                            .child(sheet_edge(corners, edges, cx)),
                     )
                     .child(sidebar_right)
                     .when(overlay, |this| this.child(self.sidebar.clone())),

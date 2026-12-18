@@ -186,3 +186,7 @@ likers-more = Liked by { $first }, { $second } and { $others ->
     [one] one more you follow
    *[other] { $others } more you follow
 }
+
+mini-player-title = Sonora mini player
+mini-player-new = Open mini player
+mini-player-main = Show main window

@@ -31,6 +31,8 @@ The binary embeds:
 - Simple Icons brand marks — CC0 1.0, `assets/icons/common/LICENSE`
 - ListenBrainz mark — CC BY-SA 4.0 by the MetaBrainz Foundation, `assets/icons/common/LICENSE`
 - Libre.fm, Maloja and teal.fm marks — redrawn from each project's own logo, `assets/icons/common/LICENSE`
+- Widevine CDM host shim — MIT License by the kopuz contributors, `crates/widevine/shim/LICENSE`
+- Chromium CDM interface headers — BSD 3-Clause License by The Chromium Authors, `crates/widevine/shim/cdm/LICENSE`
 
 Several dependencies are covered by the Mozilla Public License 2.0 — notably the
 Symphonia decoders, `option-ext` and `priority-queue`. Symphonia is built from

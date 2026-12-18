@@ -15,6 +15,7 @@ mod lounge;
 mod lyrics;
 mod playback;
 mod radio;
+mod releases;
 mod search;
 mod segments;
 mod sponsorblock;
@@ -28,7 +29,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use music::features::{
-    AiMarks, ArtistBios, CollectionRadio, Comments, Downloads, Keeps, PlaylistArrival,
+    AiMarks, ArtistBios, CollectionRadio, Comments, Downloads, Keeps, NewReleases, PlaylistArrival,
     PlaylistCovers, PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
     SkipSegments, SongArrival, SongPages,
 };
@@ -205,6 +206,7 @@ impl YouTubeProvider {
             features: features(&client)
                 .with::<dyn PlaylistCovers>(client.clone())
                 .with::<dyn PlaylistOrder>(client.clone())
+                .with::<dyn NewReleases>(client.clone())
                 .fact(PlaylistArrival(Arrival::OldestFirst)),
             api: client,
         }
