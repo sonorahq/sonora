@@ -293,8 +293,8 @@ symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "
 rodio = { git = "https://github.com/sonorahq/rodio", rev = "aae5ad20127b258f293c1a073d3692bfa81c52ac" }
 # cpal 0.18.2 plus RustAudio/cpal#1409, which lets the PulseAudio host name the application and
 # its streams instead of `cpal-pulseaudio-<pid>`, so Discord's screen share and volume mixers see
-# Sonora.
-cpal = { git = "https://github.com/sonorahq/cpal", rev = "a37ee787063ba91ba78d3c5edd54b5a1fc44036d" }
+# Sonora, and an AVFoundation output on macOS, which Spatialize Stereo needs.
+cpal = { git = "https://github.com/sonorahq/cpal", rev = "7c1269894ff91557fd51f20af051797578e035b3" }
 opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "addaa7a4a17b796cc3b6d4bcdea2aa9559d6132c" }
 
 [workspace.lints.clippy]

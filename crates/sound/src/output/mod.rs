@@ -92,6 +92,11 @@ const RELEASE_POLL: Duration = Duration::from_millis(20);
 /// double-buffers and the sound server adds a quantum on top, so this covers both.
 const DRAIN_BUFFERS: u32 = 4;
 
+/// How long a stream that plays through AVFoundation takes at most to play out what it holds.
+/// cpal keeps the device's latency plus a margin queued and grows that after underruns, up to a
+/// second.
+const SPATIAL_DRAIN: Duration = Duration::from_secs(1);
+
 /// The device stream every output in the process mixes into.
 /// It runs at the rate the device runs at and closes when the last output on it drops.
 static ACTIVE_DEVICE: Mutex<Weak<Device>> = Mutex::new(Weak::new());
@@ -455,6 +460,9 @@ struct Device {
     /// Whether the stream holds the device exclusively, which only Windows does.
     exclusive: bool,
 
+    /// Whether the stream plays through AVFoundation, so macOS offers Spatialize Stereo for it.
+    spatial: bool,
+
     /// Which outputs play on the stream, and whether it still runs for none of them.
     activity: Mutex<Activity>,
 }
@@ -580,6 +588,7 @@ impl Device {
             open.info.id == id
                 && open.live()
                 && open.exclusive == exclusive
+                && open.spatial == wants_spatial(&id)
                 && (open.exclusive || !output_rate::moved(&device, open.info.format.rate, wanted))
         }) {
             return Ok(open);
@@ -635,6 +644,7 @@ impl Device {
                 failed,
                 stream,
                 true,
+                false,
             ));
         }
         let default = device
@@ -643,6 +653,9 @@ impl Device {
         let config = output_rate::config(&device, default, wanted);
         let frames = chosen.unwrap_or_else(|| BUFFER_FRAMES * rate_scale(config.sample_rate()));
         let rates = output_rate::rates(&device, &config);
+        let spatial = wants_spatial(&id);
+        #[cfg(target_os = "macos")]
+        let device = device.with_spatial_audio(spatial);
         let (stream, buffer) = open_stream(device, &id, &config, frames, &failed)?;
         stream.pause();
         let buffers = buffers(&config, buffer);
@@ -660,11 +673,23 @@ impl Device {
             buffers,
             sink: None,
         };
-        Ok(Self::new(info, failed, Stream::Shared(stream), false))
+        Ok(Self::new(
+            info,
+            failed,
+            Stream::Shared(stream),
+            false,
+            spatial,
+        ))
     }
 
     /// A device for a stream that has just opened, paused.
-    fn new(info: DeviceInfo, failed: Arc<AtomicBool>, stream: Stream, exclusive: bool) -> Self {
+    fn new(
+        info: DeviceInfo,
+        failed: Arc<AtomicBool>,
+        stream: Stream,
+        exclusive: bool,
+        spatial: bool,
+    ) -> Self {
         let sink = read_sink(&info.id);
         Self {
             info,
@@ -674,6 +699,7 @@ impl Device {
             sink: Mutex::new(sink),
             stream,
             exclusive,
+            spatial,
             activity: Mutex::default(),
         }
     }
@@ -765,7 +791,11 @@ impl Device {
     /// How long the stream takes to play out everything it may hold.
     fn drain(&self) -> Duration {
         let frames = f64::from(self.info.buffer * DRAIN_BUFFERS);
-        Duration::from_secs_f64(frames / f64::from(self.info.format.rate.max(1)))
+        let buffers = Duration::from_secs_f64(frames / f64::from(self.info.format.rate.max(1)));
+        match self.spatial {
+            true => buffers.max(SPATIAL_DRAIN),
+            false => buffers,
+        }
     }
 
     fn activity(&self) -> MutexGuard<'_, Activity> {
@@ -780,7 +810,8 @@ impl Device {
 
     /// Whether the stream has to reopen. That is when it reported an error, when `resolve_device`
     /// now picks another device or none at all, when it should now hold the device exclusively
-    /// or let it go, or when a shared device has switched to another sample rate.
+    /// or let it go, when it should now play through AVFoundation or stop doing so, or when a
+    /// shared device has switched to another sample rate.
     fn outdated(&self) -> bool {
         if self.failed.load(Ordering::Acquire) {
             return true;
@@ -792,6 +823,7 @@ impl Device {
         let id = self.info.id.as_str();
         cpal_ident(&device).as_deref() != Some(id)
             || self.exclusive != wants_exclusive(id)
+            || self.spatial != wants_spatial(id)
             || (!self.exclusive && output_rate::moved(&device, self.info.format.rate, wanted))
     }
 
@@ -1346,21 +1378,29 @@ fn played_directly(id: &str) -> bool {
     if cfg!(windows) {
         return false;
     }
-    let chosen = DeviceSelection::lock().chosen.clone();
-    let direct = chosen
+    direct_chosen(id)
+        && (!cfg!(target_os = "macos") || Hold::lock().hog.as_ref().map(Hog::id) == Some(id))
+}
+
+/// Whether the device chosen in settings is the direct copy of the device with cpal id `id`.
+fn direct_chosen(id: &str) -> bool {
+    DeviceSelection::lock()
+        .chosen
         .as_deref()
-        .is_some_and(|chosen| is_direct(chosen) && plain(chosen) == id);
-    direct && (!cfg!(target_os = "macos") || Hold::lock().hog.as_ref().map(Hog::id) == Some(id))
+        .is_some_and(|chosen| is_direct(chosen) && plain(chosen) == id)
 }
 
 /// Whether a stream on the device with cpal id `id` opens exclusively: on Windows, when the
 /// device chosen is its direct copy.
 fn exclusive_chosen(id: &str) -> bool {
-    cfg!(windows)
-        && DeviceSelection::lock()
-            .chosen
-            .as_deref()
-            .is_some_and(|chosen| is_direct(chosen) && plain(chosen) == id)
+    cfg!(windows) && direct_chosen(id)
+}
+
+/// Whether a stream on the device with cpal id `id` plays through AVFoundation, so macOS offers
+/// Spatialize Stereo for it: on macOS, unless the device is chosen for direct output, which
+/// Sonora plays on untouched.
+fn wants_spatial(id: &str) -> bool {
+    cfg!(target_os = "macos") && !direct_chosen(id)
 }
 
 /// Whether a stream on the device with cpal id `id` should hold it exclusively now: its direct
