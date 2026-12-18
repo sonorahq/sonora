@@ -20,6 +20,7 @@ on:
       - assets/**
       - COPYING
       - docs/THIRD-PARTY.md
+      - scripts/install-licenses.sh
       - flake.nix
       - flake.lock
       - rust-toolchain.toml

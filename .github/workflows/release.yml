@@ -245,6 +245,10 @@ jobs:
         shell: pwsh
         run: choco install innosetup --yes --no-progress
 
+      - name: stage the licences
+        shell: bash
+        run: scripts/install-licenses.sh target/licenses
+
       - name: build the Windows installer
         shell: pwsh
         env:
@@ -264,6 +268,7 @@ jobs:
           $env:SONORA_BUILD_METADATA = (Resolve-Path build.json).Path
           $env:SONORA_EXE = (Resolve-Path "dist/sonora-$env:VERSION-$env:TARGET.exe").Path
           $env:SONORA_DIST = (Resolve-Path "dist").Path
+          $env:SONORA_LICENSES = (Resolve-Path "target/licenses").Path
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "packaging/windows/sonora.iss"
 
       - name: sign the installer
@@ -354,24 +359,7 @@ jobs:
             assets/macos/Assets.car \
             Sonora.app/Contents/Resources/
 
-          cp \
-            COPYING \
-            Sonora.app/Contents/Resources/LICENSE
-
-          cp \
-            docs/THIRD-PARTY.md \
-            Sonora.app/Contents/Resources/
-
-          cp \
-            assets/fonts/LICENSE.txt \
-            Sonora.app/Contents/Resources/LICENSE.Inter
-
-          mkdir -p Sonora.app/Contents/Resources/icons
-          cp assets/icons/LICENSE Sonora.app/Contents/Resources/icons/LICENSE
-          for licence in assets/icons/*/LICENSE; do
-            pack="$(basename "$(dirname "$licence")")"
-            cp "$licence" "Sonora.app/Contents/Resources/icons/LICENSE.$pack"
-          done
+          scripts/install-licenses.sh Sonora.app/Contents/Resources
 
           sed \
             "s/@VERSION@/$NUMBER/g" \
@@ -694,15 +682,7 @@ jobs:
           # this old paired with a current driver is how an AppImage stops starting.
           rm -f AppDir/usr/lib/libvulkan.so.1*
 
-          mkdir -p AppDir/usr/share/doc/sonora/icons
-          cp COPYING AppDir/usr/share/doc/sonora/LICENSE
-          cp docs/THIRD-PARTY.md AppDir/usr/share/doc/sonora/
-          cp assets/fonts/LICENSE.txt AppDir/usr/share/doc/sonora/LICENSE.Inter
-          cp assets/icons/LICENSE AppDir/usr/share/doc/sonora/icons/LICENSE
-          for licence in assets/icons/*/LICENSE; do
-            pack="$(basename "$(dirname "$licence")")"
-            cp "$licence" "AppDir/usr/share/doc/sonora/icons/LICENSE.$pack"
-          done
+          scripts/install-licenses.sh AppDir/usr/share/doc/sonora
 
       - name: build the AppImage
         env:

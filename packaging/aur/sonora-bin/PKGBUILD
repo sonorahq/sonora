@@ -58,17 +58,5 @@ package() {
       "${pkgdir}/usr/share/icons/hicolor/${size}/apps/sonora.png"
   done
 
-  install -Dm644 COPYING "${pkgdir}/usr/share/licenses/${_pkgname}/LICENSE"
-  install -Dm644 docs/THIRD-PARTY.md "${pkgdir}/usr/share/licenses/${_pkgname}/THIRD-PARTY.md"
-  install -Dm644 assets/fonts/LICENSE.txt \
-    "${pkgdir}/usr/share/licenses/${_pkgname}/LICENSE.Inter"
-  install -Dm644 assets/icons/LICENSE \
-    "${pkgdir}/usr/share/licenses/${_pkgname}/icons/LICENSE"
-
-  for licence in assets/icons/*/LICENSE; do
-    local pack
-    pack=$(basename "$(dirname "${licence}")")
-    install -Dm644 "${licence}" \
-      "${pkgdir}/usr/share/licenses/${_pkgname}/icons/LICENSE.${pack}"
-  done
+  bash scripts/install-licenses.sh "${pkgdir}/usr/share/licenses/${_pkgname}"
 }
