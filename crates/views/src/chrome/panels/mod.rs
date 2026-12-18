@@ -1193,6 +1193,11 @@ fn still(item: Item, slot: Slot, cx: &App) -> Option<AnyElement> {
     )
 }
 
+/// Whether `item` stays beside the leave button while the fullscreen player covers the bar.
+pub(crate) fn follows_fullscreen(item: Item) -> bool {
+    tool(item).follows_fullscreen()
+}
+
 /// Whether `item` has anything to show now.
 pub(crate) fn present(item: Item, window: &Window, cx: &App) -> bool {
     tool(item).present(window, cx)
@@ -1217,19 +1222,19 @@ pub(crate) fn face(item: Item, slot: Slot, variant: Variant, id: SharedString, c
             .small()
             .icon(glyph)
             .label(i18n::lookup(key, None)),
-        (false, Variant::Compact) => match slot {
-            Slot::Player => Button::new(id).ghost().small().icon(glyph),
-            _ => Button::new(id).ghost().icon(glyph).size_8().px_0(),
+        (false, Variant::Compact) => match slot.in_player_bar() {
+            true => Button::new(id).ghost().small().icon(glyph),
+            false => Button::new(id).ghost().icon(glyph).size_8().px_0(),
         },
     };
-    let button = match (slot, variant) {
+    let button = match (slot.in_player_bar(), variant) {
         (_, Variant::Full) => button,
-        (Slot::Player, Variant::Compact) => button.tooltip_above(key),
-        (_, Variant::Compact) => button.tooltip(key),
+        (true, Variant::Compact) => button.tooltip_above(key),
+        (false, Variant::Compact) => button.tooltip(key),
     };
-    match slot {
-        Slot::Player => button,
-        _ => button
+    match slot.in_player_bar() {
+        true => button,
+        false => button
             .hover(move |style| style.bg(accent))
             .active(move |style| style.bg(accent)),
     }
@@ -1264,26 +1269,30 @@ fn on(item: Item, cx: &App) -> Option<bool> {
 }
 
 /// How far `item` draws in full ink in `slot` rather than muted, just as its button there does:
-/// in full when it is on show or along a bar with nothing to show, and muted otherwise. A field
-/// keeps the muted ink of its hint.
+/// in full when it is on show, in a bright slot or along a bar that does not mute what has
+/// nothing to show, and muted otherwise. A field keeps the muted ink of its hint.
 fn ink(item: Item, slot: Slot, cx: &App) -> f32 {
     if let Look::Field { .. } = look(item, slot) {
         return 0.;
     }
-    match (on(item, cx), slot.stacks()) {
+    if slot.bright() {
+        return 1.;
+    }
+    match (on(item, cx), slot.stacks() || slot.muted()) {
         (Some(true), _) | (None, false) => 1.,
         _ => 0.,
     }
 }
 
 /// Lights `button`, the face of `item` in `slot`, when its page or panel is on show: a row down
-/// the sidebar takes the accent and a button along a bar the selected look. Its tiles light the
-/// same, so the bars do not change as they ease out of arranging.
+/// the sidebar takes the accent and a button along a bar the selected look. A bright slot keeps
+/// its icon in full ink either way. Its tiles light the same, so the bars do not change as they
+/// ease out of arranging.
 fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
     let theme = *cx.theme();
     let tool = tool(item);
     let Some(on) = tool.on(cx) else {
-        return button;
+        return button.when(slot.muted(), |button| button.tint(theme.muted_foreground));
     };
     let button = match (slot.stacks(), tool.selects()) {
         (true, _) => button.lit(on, theme.sidebar_accent),
@@ -1291,7 +1300,7 @@ fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
         (false, false) => button,
     };
     button
-        .tint(match on {
+        .tint(match on || slot.bright() {
             true => theme.foreground,
             false => theme.muted_foreground,
         })
@@ -2490,7 +2499,7 @@ fn snap_icon_centre(mut pose: Pose, slot: Option<Slot>, window: &Window, cx: &Ap
 fn item_size(slot: Slot, window: &Window, cx: &App) -> Size<Pixels> {
     let theme = cx.theme();
     match slot {
-        Slot::Player => size(ui::SMALL_INSET * 2. + ICON, theme.metrics.control_small),
+        _ if slot.in_player_bar() => size(ui::SMALL_INSET * 2. + ICON, theme.metrics.control_small),
         _ if slot.stacks() => size(theme.metrics.control, theme.metrics.control),
         _ => {
             let side = window.rem_size() * 2.;
@@ -2521,7 +2530,7 @@ fn tile_hover_card(cx: &App) -> Hsla {
 /// The opaque ground painted behind buttons in `slot`.
 fn slot_ground(slot: Slot, window: &Window, cx: &App) -> Hsla {
     let theme = cx.theme();
-    if slot != Slot::Player {
+    if !slot.in_player_bar() {
         return theme.sidebar;
     }
     let translucent = Sonora::global(cx)
@@ -2563,8 +2572,8 @@ fn slot_tint(item: Item, slot: Slot, pressed: bool, window: &Window, cx: &App) -
     }
     let active = on(item, cx) == Some(true);
     let tint = match (slot, active || pressed) {
-        (Slot::Player, true) => theme.secondary_active,
-        (Slot::Player, false) => theme.secondary_hover,
+        (slot, true) if slot.in_player_bar() => theme.secondary_active,
+        (slot, false) if slot.in_player_bar() => theme.secondary_hover,
         (Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd, _) => theme.sidebar_accent,
         (_, true) => theme.sidebar_accent,
         (_, false) => theme.table_hover,

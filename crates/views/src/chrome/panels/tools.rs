@@ -60,6 +60,13 @@ pub(crate) trait Tool {
         true
     }
 
+    /// Whether the item stays beside the leave button while the fullscreen player covers the
+    /// bar's end slot. The right panel's tabs and the Sessions picker have places of their own
+    /// there.
+    fn follows_fullscreen(&self) -> bool {
+        true
+    }
+
     /// Whether the bars draw the working item through [`Tool::press`]. A separator is a rule,
     /// and an item with state of its own is drawn by its bar.
     fn pressable(&self) -> bool {
@@ -429,6 +436,10 @@ impl Tool for Side {
         Some(settings.sidebar_right_open() && settings.sidebar_right_tab() == self.0)
     }
 
+    fn follows_fullscreen(&self) -> bool {
+        false
+    }
+
     fn press(&self, window: &mut Window, cx: &mut App) {
         match self.0 {
             SideTab::Lyrics => window.dispatch_action(Box::new(ToggleLyrics), cx),
@@ -455,6 +466,10 @@ impl Tool for Sessions {
     fn present(&self, _window: &Window, cx: &App) -> bool {
         let sonora = Sonora::global(cx);
         sonora.devices.read(cx).available() || sonora.listening.read(cx).available(cx)
+    }
+
+    fn follows_fullscreen(&self) -> bool {
+        false
     }
 
     fn on(&self, cx: &App) -> Option<bool> {
