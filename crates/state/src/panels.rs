@@ -268,7 +268,7 @@ impl Panels {
     /// Reads a stored arrangement leniently. An unknown id, an item in a slot that cannot hold it
     /// and a second copy of an item that cannot repeat are all dropped. An arrangement stored
     /// before the player bar had an end slot kept a fullscreen button there that no slot named,
-    /// so the button moves into that slot.
+    /// so the button moves into that slot with the mini player button before it.
     pub(crate) fn read(stored: &StoredPanels) -> Self {
         let mut panels = Self {
             slots: Default::default(),
@@ -285,7 +285,13 @@ impl Panels {
         }
         if !stored.contains_key(Slot::PlayerEnd.id()) {
             panels.hide(Item::Fullscreen);
-            panels.slot_mut(Slot::PlayerEnd).push(Item::Fullscreen);
+            let end = panels
+                .find(Item::MiniPlayer)
+                .is_none()
+                .then_some(Item::MiniPlayer);
+            panels
+                .slot_mut(Slot::PlayerEnd)
+                .extend(end.into_iter().chain([Item::Fullscreen]));
         }
         panels
     }
@@ -437,7 +443,10 @@ mod tests {
             (Slot::Player, &[Item::Lyrics]),
         ]);
         let panels = Panels::read(&older);
-        assert_eq!(panels.slot(Slot::PlayerEnd), [Item::Fullscreen]);
+        assert_eq!(
+            panels.slot(Slot::PlayerEnd),
+            [Item::MiniPlayer, Item::Fullscreen]
+        );
         assert!(panels.slot(Slot::TitleEnd).is_empty());
     }
 
