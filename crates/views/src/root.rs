@@ -533,7 +533,8 @@ impl Root {
         }
         let library = Sonora::global(cx).library.clone();
         let view = cx.new(|cx| {
-            let shuffle = cx.new(|_| PlaylistShuffle::new(library.clone(), self.playback.clone()));
+            let shuffle =
+                cx.new(|cx| PlaylistShuffle::new(library.clone(), self.playback.clone(), cx));
             FolderView::new(library, self.playback.clone(), shuffle, cx)
         });
         self.screens.folder = Some(view.clone());

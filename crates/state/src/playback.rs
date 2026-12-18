@@ -327,6 +327,14 @@ pub enum PlaybackEvent {
     Paused,
     /// The engine landed a seek, playing or paused.
     Seeked,
+    /// A gathered collection finished loading. `played` is false when it had nothing that
+    /// could start, as an empty playlist does, and `shuffled` is false when a newer ordinary
+    /// press superseded the shuffle request.
+    CollectionSettled {
+        origin: Origin,
+        played: bool,
+        shuffled: bool,
+    },
 }
 
 /// A drag of the volume slider: the level it is at, and the other device that had playback
@@ -2288,6 +2296,13 @@ impl Playback {
                         self.failed(reason, cx);
                     }
                 }
+                if let Some(shuffled) = pressed {
+                    cx.emit(PlaybackEvent::CollectionSettled {
+                        origin,
+                        played: false,
+                        shuffled,
+                    });
+                }
             }
         }
     }
@@ -2312,10 +2327,17 @@ impl Playback {
         }
         let index = self.opener(&tracks, cx).unwrap_or_default();
         let station = next.map(|next| Station::of(origin.clone(), next));
-        if self.begin(tracks, index, Some(origin), cx) {
+        let started = self.begin(tracks, index, Some(origin.clone()), cx);
+        if started {
             self.station = station;
             self.note_station(cx);
         }
+        let played = started || self.playing_from(&origin, cx).is_some();
+        cx.emit(PlaybackEvent::CollectionSettled {
+            origin,
+            played,
+            shuffled,
+        });
     }
 
     /// Drops the station the queue was playing, continuation and fetch alike, once the queue
@@ -2388,13 +2410,19 @@ impl Playback {
     /// Starts the queue from a collection, keeping the continuation if it is a station. Tracks
     /// fetched ahead by `warm_origin` start it at once, and a fetch still running is waited on
     /// rather than repeated. Shows Loading only when nothing plays yet, so a failure
-    /// mid-playback is logged rather than shown.
-    fn gather(&mut self, origin: Origin, shuffled: bool, cx: &mut Context<Self>) {
+    /// mid-playback is logged rather than shown. Answers whether tracks are on their way or
+    /// already arrived.
+    fn gather(&mut self, origin: Origin, shuffled: bool, cx: &mut Context<Self>) -> bool {
         let Some(client) = self.client_for(origin.shelf(), cx) else {
-            return;
+            return false;
         };
         if self.awaits(&origin) {
-            return;
+            if let Some((sought, flag)) = self.sought.as_mut()
+                && sought == &origin
+            {
+                *flag = shuffled;
+            }
+            return true;
         }
         let serves = self.warm.as_ref().is_some_and(|warm| warm.serves(&origin));
         let loaded = serves && self.warm.as_ref().is_some_and(|warm| warm.loaded.is_some());
@@ -2402,7 +2430,8 @@ impl Playback {
         if loaded && let Some((tracks, next, _)) = self.warm.take().and_then(|warm| warm.loaded) {
             self.fetch = None;
             self.sought = None;
-            return self.arrive(origin, tracks, next, shuffled, cx);
+            self.arrive(origin, tracks, next, shuffled, cx);
+            return true;
         }
         let running = match serves {
             true => self.warm.as_mut().and_then(|warm| warm.fetch.take()),
@@ -2420,6 +2449,7 @@ impl Playback {
         });
         self.sought = Some((origin, shuffled));
         cx.notify();
+        true
     }
 
     /// Whether a next press has a track to go to. Another device that has playback decides for
@@ -3411,15 +3441,15 @@ impl Playback {
     /// Starts `origin` once its tracks are loaded. Local files are left to the library table.
     pub fn play_origin(&mut self, origin: Origin, cx: &mut Context<Self>) {
         if origin.fetched() {
-            self.gather(origin, false, cx);
+            let _ = self.gather(origin, false, cx);
         }
     }
 
     /// Turns shuffle on and plays `origin` from a random track once its tracks are loaded.
-    pub fn shuffle_origin(&mut self, origin: Origin, cx: &mut Context<Self>) {
-        if origin.fetched() {
-            self.gather(origin, true, cx);
-        }
+    /// Answers whether the request is on its way, including when the same origin was already
+    /// loading and its pending start is upgraded to shuffled.
+    pub fn shuffle_origin(&mut self, origin: Origin, cx: &mut Context<Self>) -> bool {
+        origin.fetched() && self.gather(origin, true, cx)
     }
 
     /// The play button of a collection page: pauses or resumes when the queue came from it,
@@ -4624,11 +4654,13 @@ impl Playback {
         self.engine = None;
         self.signals.retain(|(id, _)| id.plays_locally());
         self.on_air.forget_covers();
+        // The streaming press can never use the signed-out account's response, even while a
+        // local track keeps playing.
+        self.fetch = None;
+        self.sought = None;
 
         if !self.local_active() {
             self.load = None;
-            self.fetch = None;
-            self.sought = None;
             self.warm = None;
             self.enqueue = None;
             self.suggest = None;

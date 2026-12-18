@@ -270,6 +270,7 @@ impl Scrobbling {
             PlaybackEvent::StartedPlayback => this.begin(cx),
             PlaybackEvent::EndedPlayback => this.end(cx),
             PlaybackEvent::Paused | PlaybackEvent::Seeked => this.moved(cx),
+            PlaybackEvent::CollectionSettled { .. } => {}
         })
         .detach();
         cx.observe(&playback, |this, _, cx| this.tick(cx)).detach();

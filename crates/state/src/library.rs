@@ -152,6 +152,10 @@ struct Held {
     /// How the provider files the shelf's playlists into folders. Empty for a provider
     /// without folders, and until the first read of them lands.
     outline: Outline,
+    /// Whether the current outline was built from playlist names, or `None` before any outline
+    /// has been built or read. Native outlines keep this `Some(false)` when offline clears the
+    /// provider's live folder feature.
+    named_outline: Option<bool>,
     outlining: Option<Task<()>>,
     /// Folder changes the provider confirmed but may not list yet, with when each was made.
     /// Every outline read plays them over the listing until it shows them or they expire.
@@ -184,6 +188,7 @@ impl Held {
             started: None,
             again: None,
             outline: Outline::default(),
+            named_outline: None,
             outlining: None,
             unlisted: Vec::new(),
         }
@@ -2312,6 +2317,7 @@ impl Library {
         let Some(folders) = self.feature::<dyn PlaylistFolders>(shelf, cx) else {
             return;
         };
+        self.held_mut(shelf).named_outline = Some(false);
         let task = self.io.load(
             async move { folders.playlist_outline().await },
             move |this, loaded, cx| {
@@ -2342,11 +2348,16 @@ impl Library {
         if self.feature::<dyn PlaylistFolders>(shelf, cx).is_some() {
             return;
         }
+        if self.held(shelf).named_outline == Some(false) {
+            return;
+        }
         let outline = match self.settings.read(cx).slash_folders() {
             true => Outline::from_playlists(self.state(shelf).playlists()),
             false => Outline::default(),
         };
-        self.held_mut(shelf).outline = outline;
+        let held = self.held_mut(shelf);
+        held.outline = outline;
+        held.named_outline = Some(true);
     }
 
     /// Rebuilds both shelves' named folders, as when the setting for them changes.

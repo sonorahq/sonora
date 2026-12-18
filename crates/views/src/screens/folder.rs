@@ -10,12 +10,12 @@ use i18n::t;
 use music::ItemId;
 use router::{Destination, LibraryTab, navigate, replace};
 use state::{
-    AppSettings, DownloadsChanged, Folder, Library, Network, Playback, PlaylistShuffle, Shelf,
-    Sonora,
+    AppSettings, DownloadsChanged, Folder, Library, Network, Playback, PlaylistShuffle,
+    PlaylistShuffleEvent, Shelf, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Button, Card, Deck, FilterChange, Listing as _, MIN_CONTENT, Mode, PinKind,
-    Popovers, Scrollbar, TableDelegate, TableEvent, TableState, Vacancy,
+    ActiveTheme as _, Button, Card, Deck, FilterChange, Listing as _, MIN_CONTENT, Menu, MenuItem,
+    Mode, Picker, PinKind, Popovers, Scrollbar, TableDelegate, TableEvent, TableState, Vacancy,
 };
 
 use crate::chrome::tools::{self, Sliders};
@@ -69,8 +69,11 @@ impl FolderView {
     ) -> Self {
         let settings = Sonora::global(cx).settings.clone();
         let id = cx.entity_id();
-        cx.observe(&library, |this, library, cx| {
-            if this.left_if_gone(&library, cx) {
+        cx.observe(&library, |this, _, cx| {
+            this.table.update(cx, |table, _| {
+                table.delegate_mut().source_mut().invalidate()
+            });
+            if this.left_if_gone(cx) {
                 return;
             }
             this.reload(cx);
@@ -86,6 +89,12 @@ impl FolderView {
         })
         .detach();
         cx.observe(&shuffle, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&shuffle, |_, _, event, cx| match event {
+            PlaylistShuffleEvent::Opened(id) => {
+                navigate(Destination::Playlist(id.text().into()), cx);
+            }
+        })
+        .detach();
         cx.observe(&settings, |this, _, cx| {
             this.cards_dirty = true;
             cx.notify();
@@ -98,7 +107,7 @@ impl FolderView {
         .detach();
         let downloads = Sonora::global(cx).downloads.clone();
         cx.subscribe(&downloads, |this, _, _: &DownloadsChanged, cx| {
-            if this.table.narrowed(cx) {
+            if this.table.narrowed(cx) || Network::offline(cx) {
                 this.reload(cx);
             }
             cx.notify();
@@ -157,6 +166,7 @@ impl FolderView {
     pub(crate) fn open(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = routed(id);
         if self.id.as_ref() == Some(&id) {
+            self.left_if_gone(cx);
             return;
         }
         self.id = Some(id.clone());
@@ -173,6 +183,9 @@ impl FolderView {
             table.delegate_mut().clear_selection();
             table.rebuild(cx);
         });
+        if self.left_if_gone(cx) {
+            return;
+        }
         self.restore_memory(cx);
         cx.notify();
     }
@@ -185,7 +198,7 @@ impl FolderView {
     /// Returns to the playlist list when the folder on show has disappeared from the library,
     /// as when removing its last playlist makes the folder empty. A folder still on its way
     /// stays on screen while the outline loads.
-    fn left_if_gone(&mut self, library: &Entity<Library>, cx: &mut Context<Self>) -> bool {
+    fn left_if_gone(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.id.clone() else {
             return false;
         };
@@ -193,7 +206,7 @@ impl FolderView {
             return false;
         }
         let (arriving, present) = {
-            let library = library.read(cx);
+            let library = self.library.read(cx);
             (
                 library.outlining(Shelf::of(&id), cx),
                 library.outline(Shelf::of(&id)).folder(&id).is_some(),
@@ -206,15 +219,24 @@ impl FolderView {
         true
     }
 
-    fn memory_key(&self) -> String {
-        match &self.id {
-            Some(id) => format!("{VIEW}:{id}"),
-            None => VIEW.to_owned(),
-        }
+    fn memory_key(&self, cx: &App) -> String {
+        let Some(id) = &self.id else {
+            return VIEW.to_owned();
+        };
+        let owner = Sonora::global(cx)
+            .session
+            .read(cx)
+            .slug_for(id)
+            .unwrap_or_default();
+        let shelf = match Shelf::of(id).local() {
+            true => "local",
+            false => "streaming",
+        };
+        format!("{VIEW}:{shelf}:{owner}:{id}")
     }
 
     fn restore_memory(&mut self, cx: &mut Context<Self>) {
-        let key = self.memory_key();
+        let key = self.memory_key(cx);
         let sorting = TableMemory::of(&key).sorting(&self.settings, cx);
         self.table.clone().set_sorting(sorting, cx);
         self.table.filter(FilterChange::Reset, cx);
@@ -224,14 +246,17 @@ impl FolderView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.table.update(cx, |table, cx| table.rebuild(cx));
-        let key = self.memory_key();
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().source_mut().invalidate();
+            table.rebuild(cx);
+        });
+        let key = self.memory_key(cx);
         TableMemory::of(&key).restore(&self.settings, &self.table, cx);
         self.cards_dirty = true;
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {
-        let key = self.memory_key();
+        let key = self.memory_key(cx);
         let memory = TableMemory {
             layout: VIEW,
             sort: &key,
@@ -240,8 +265,17 @@ impl FolderView {
     }
 
     fn filter(&mut self, change: FilterChange, cx: &mut Context<Self>) {
+        let reset = matches!(change, FilterChange::Reset);
         self.table.filter(change, cx);
         self.persist(cx);
+        if reset {
+            // Axes unavailable right now, such as Downloaded offline, are absent from the table
+            // and would otherwise survive its store.
+            let key = self.memory_key(cx);
+            self.settings.update(cx, |settings, cx| {
+                settings.set_filters(&key, Default::default(), cx)
+            });
+        }
         self.cards_dirty = true;
         cx.notify();
     }
@@ -299,7 +333,7 @@ impl FolderView {
         if let [above @ .., _] = path.as_slice()
             && !above.is_empty()
         {
-            strip = strip.item(trail(above, cx));
+            strip = strip.fitted_item(trail(above, &self.popovers, cx));
         }
         let pin = cards::folder_pin(folder, cx);
 
@@ -329,10 +363,7 @@ impl FolderView {
                     .disabled(inside.is_empty())
                     .on_click(move |_, _, cx| {
                         let inside = inside.clone();
-                        let opened = shuffle.update(cx, |shuffle, cx| shuffle.play(inside, cx));
-                        if let Some(id) = opened {
-                            navigate(Destination::Playlist(id.text().into()), cx);
-                        }
+                        shuffle.update(cx, |shuffle, cx| shuffle.play(inside, cx));
                     }),
             )
             .into_any_element()
@@ -573,27 +604,48 @@ impl Tooled for FolderView {
     }
 }
 
-/// The folders above the one on show, outermost first, each a way back up.
-pub(crate) fn trail(path: &[&Folder], cx: &App) -> AnyElement {
+/// The folders above the one on show, outermost first, each a way back up. A deep path keeps
+/// its direct parent on the line and gathers the ancestors above it in an overflow menu, and
+/// the parent's name ellipsizes rather than pushing the metadata after it out of the hero.
+pub(crate) fn trail(path: &[&Folder], popovers: &Popovers, cx: &App) -> AnyElement {
     let theme = *cx.theme();
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(path.iter().enumerate().flat_map(|(place, step)| {
-            let opened = SharedString::from(step.id.text());
-            let name = SharedString::from(step.name.clone());
-            let link = div()
-                .id(("folder-trail", place))
-                .role(Role::Link)
-                .aria_label(name.clone())
-                .cursor_pointer()
-                .hover(move |style| style.text_color(theme.foreground))
-                .child(name)
-                .on_click(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
-                .into_any_element();
-            let slash = (place > 0).then(|| div().child("/").into_any_element());
-            slash.into_iter().chain([link])
-        }))
-        .into_any_element()
+    let Some((parent, ancestors)) = path.split_last() else {
+        return div().into_any_element();
+    };
+    let mut row = div().flex().items_center().gap_1().min_w_0();
+    if !ancestors.is_empty() {
+        let menu = Menu::new("folder-trail-menu").items(ancestors.iter().enumerate().map(
+            |(place, step)| {
+                let opened = SharedString::from(step.id.text());
+                let name = SharedString::from(step.name.clone());
+                MenuItem::new(("folder-trail-menu-item", place), name)
+                    .on_click(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
+            },
+        ));
+        row = row
+            .child(
+                div().flex_none().child(
+                    Picker::icon("folder-trail-overflow", popovers, "icons/ellipsis.svg")
+                        .tooltip("folder-trail-more")
+                        .menu(menu),
+                ),
+            )
+            .child(div().flex_none().child("/"));
+    }
+    let opened = SharedString::from(parent.id.text());
+    let name = SharedString::from(parent.name.clone());
+    let link = div()
+        .id(SharedString::from(format!("folder-trail-{}", parent.id)))
+        .role(Role::Link)
+        .aria_label(name.clone())
+        .min_w_0()
+        .truncate()
+        .focusable()
+        .tab_index(0)
+        .focus_visible(move |style| style.text_color(theme.primary))
+        .cursor_pointer()
+        .hover(move |style| style.text_color(theme.foreground))
+        .child(ui::ClippedText::new("name", name))
+        .on_click(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx));
+    row.child(link).into_any_element()
 }

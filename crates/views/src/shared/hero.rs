@@ -137,6 +137,8 @@ pub(crate) struct HeroMetaStrip {
 enum MetaItem {
     Text(SharedString),
     Element(AnyElement),
+    /// An element that may shrink to the strip's width rather than overflow it.
+    Fitted(AnyElement),
 }
 
 impl HeroMetaStrip {
@@ -151,6 +153,13 @@ impl HeroMetaStrip {
 
     pub(crate) fn item(mut self, item: impl IntoElement) -> Self {
         self.items.push(MetaItem::Element(item.into_any_element()));
+        self
+    }
+
+    /// Adds an element that may shrink to the room left on the line, for a line itself truncated
+    /// rather than pushed past the strip's edge.
+    pub(crate) fn fitted_item(mut self, item: impl IntoElement) -> Self {
+        self.items.push(MetaItem::Fitted(item.into_any_element()));
         self
     }
 
@@ -185,17 +194,19 @@ impl RenderOnce for HeroMetaStrip {
             });
 
         for (index, item) in self.items.into_iter().enumerate() {
+            let fitted = matches!(item, MetaItem::Fitted(_));
             let item = match item {
                 MetaItem::Text(text) => Label::new(text)
                     .spoken(("hero-meta", index))
                     .flex_none()
                     .into_any_element(),
-                MetaItem::Element(item) => item,
+                MetaItem::Element(item) | MetaItem::Fitted(item) => item,
             };
             strip = strip.child(
                 div()
                     .flex()
-                    .flex_none()
+                    .when(fitted, |this| this.min_w_0().flex_shrink(1.))
+                    .when(!fitted, |this| this.flex_none())
                     .items_center()
                     .gap_1()
                     .when(index > 0, |this| this.child("•"))
@@ -245,7 +256,9 @@ impl Listing {
             Self::Origin(origin) => {
                 if let Some(origin) = origin.clone() {
                     match shuffle {
-                        true => playback.shuffle_origin(origin, cx),
+                        true => {
+                            playback.shuffle_origin(origin, cx);
+                        }
                         false => playback.play_origin(origin, cx),
                     }
                 }
@@ -640,7 +653,7 @@ impl PageHero {
     }
 
     /// The heights the hero folds between when a page pins it over its top.
-    pub(super) fn fold_heights(&self, window: &Window, cx: &App) -> FoldHeights {
+    pub(crate) fn fold_heights(&self, window: &Window, cx: &App) -> FoldHeights {
         self.folding(window, cx.theme()).heights()
     }
 

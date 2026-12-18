@@ -77,7 +77,7 @@ pub use downloads::{
 };
 pub use drm::{CdmState, Drm};
 pub use equalizer::{DeviceRule, Equalizer, RuleDevice, Sound};
-pub use folder::PlaylistShuffle;
+pub use folder::{PlaylistShuffle, PlaylistShuffleEvent};
 pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;

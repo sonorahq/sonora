@@ -509,10 +509,10 @@ impl DetailView {
                 let library = Sonora::global(cx).library.clone();
                 let library = library.read(cx);
                 let path = library.outline(Shelf::of(&id)).playlist_path(&id);
-                (!path.is_empty()).then(|| super::folder::trail(&path, cx))
+                (!path.is_empty()).then(|| super::folder::trail(&path, &self.popovers, cx))
             };
             if let Some(trail) = trail {
-                strip = strip.item(trail);
+                strip = strip.fitted_item(trail);
             }
         }
         if let Some(artist) = artist {

@@ -23,7 +23,7 @@ use music::{Arrival, ItemId, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, navigate};
 use state::{
     Addition, AppSettings, DownloadsChanged, Library, LibraryPart, LibraryState, Network, Origin,
-    Playback, PlaylistShuffle, Scan, Shelf, Sonora,
+    Playback, PlaylistShuffle, PlaylistShuffleEvent, Scan, Shelf, Sonora,
 };
 use ui::{
     ActiveTheme as _, Button, Card, Deck, FilterChange, Mode, Pin, Pinnable, Popovers, Popup,
@@ -356,7 +356,13 @@ impl LibraryView {
             .detach();
 
         let current_playback = playback_status(&playback, cx);
-        let shuffle = cx.new(|_| PlaylistShuffle::new(library.clone(), playback.clone()));
+        let shuffle = cx.new(|cx| PlaylistShuffle::new(library.clone(), playback.clone(), cx));
+        cx.subscribe(&shuffle, |_, _, event, cx| match event {
+            PlaylistShuffleEvent::Opened(id) => {
+                navigate(Destination::Playlist(id.text().into()), cx);
+            }
+        })
+        .detach();
         cx.observe(&playback, |this, playback, cx| {
             if !this.playback_status.changed(&playback, cx) {
                 return;
@@ -799,10 +805,7 @@ impl LibraryView {
                 .primary()
                 .disabled(ids.is_empty())
                 .on_click(move |_, _, cx| {
-                    let opened = shuffle.update(cx, |shuffle, cx| shuffle.play(ids.clone(), cx));
-                    if let Some(id) = opened {
-                        navigate(Destination::Playlist(id.text().into()), cx);
-                    }
+                    shuffle.update(cx, |shuffle, cx| shuffle.play(ids.clone(), cx));
                 }),
         );
 
@@ -1019,16 +1022,29 @@ impl LibraryView {
         let gap = deck_gap(window);
         let tile = Card::tile_height(card, window, cx);
         let heading = head_height(window, cx);
-        let depth =
-            (scrolled(&scroll) - deck_lead(&self.card_rows, inset, window)).max(Pixels::ZERO);
+        let playlists = self.section == Section::Playlists;
+        // The hero keeps its stage's room above the deck, and both its height and the deck's
+        // row heading move the deck's start as the window reflows.
+        let stage_start = match playlists {
+            true => {
+                let hero = self.playlists_header(cx);
+                let stage = Stage::backdrop(&self.card_scrollbar).accent();
+                Some(inset + hero.fold_heights(window, cx).rest + stage.rise(window, cx))
+            }
+            false => None,
+        };
+        let old_start = stage_start.unwrap_or_else(|| deck_lead(&self.card_rows, inset, window));
+        let scrolled_y = scrolled(&scroll);
+        let depth = (scrolled_y - old_start).max(Pixels::ZERO);
 
         // Any change in a row's height counts, since a slow resize grows every row above the
         // top by less than a pixel per frame and the deck would drift by their sum.
         let repacked =
             self.card_columns != columns || self.card_tile != tile || self.card_heading != heading;
-        // A deck still at its top stays there, since only a row scrolled into needs holding.
+        // A deck still above the viewport stays there, since only a row scrolled into needs
+        // holding.
         let anchor =
-            (repacked && self.card_columns != 0 && !self.cards_dirty && depth > Pixels::ZERO)
+            (repacked && self.card_columns != 0 && !self.cards_dirty && scrolled_y >= old_start)
                 .then(|| {
                     let heights = deck_heights(&self.card_rows, self.card_tile, self.card_heading);
                     let (index, offset) = Deck::at(&heights, gap, depth);
@@ -1057,6 +1073,7 @@ impl LibraryView {
         self.card_tile = tile;
         self.card_heading = heading;
         let lead = deck_lead(&self.card_rows, inset, window);
+        let new_start = stage_start.unwrap_or(lead);
 
         let heights = deck_heights(&self.card_rows, tile, heading);
         if let Some((index, share)) =
@@ -1067,12 +1084,11 @@ impl LibraryView {
                 .copied()
                 .unwrap_or(Pixels::ZERO);
             let into = heights.get(index).copied().unwrap_or(Pixels::ZERO) * share;
-            scroll.set_offset(point(Pixels::ZERO, -(top + into + lead)));
+            scroll.set_offset(point(Pixels::ZERO, -(top + into + new_start)));
         }
 
         let rows = self.card_rows.clone();
         let section = self.section;
-        let playlists = section == Section::Playlists;
         let view = self.me.clone();
         let tiles = self.album_tiles.clone();
         let playback = self.playback.clone();
