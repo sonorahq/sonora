@@ -209,8 +209,8 @@ impl Scroller {
     }
 
     /// Keeps the reader's scroll out of the offsets of `band`, in the positive pixels
-    /// `Scrollbar::offset` reports. A wheel or touchpad scroll that would land inside it glides on
-    /// through to the end it was heading for, in the same motion.
+    /// `Scrollbar::offset` reports. A wheel, touchpad or scrollbar scroll that would land inside it
+    /// glides on through to the end it was heading for, in the same motion.
     pub fn snap_past(mut self, band: Range<Pixels>) -> Self {
         self.snap_past = Some(band);
         self
@@ -321,13 +321,7 @@ impl RenderOnce for Scroller {
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 mark_scrolling(cx);
-                gliding.update(cx, |bar, _| {
-                    match event.delta.precise() {
-                        true => bar.stirred(),
-                        false => bar.nudge(window),
-                    }
-                    bar.heard(event, window);
-                });
+                gliding.update(cx, |bar, _| bar.heard(event, window));
             })
             .children(children);
 

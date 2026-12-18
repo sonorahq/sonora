@@ -120,6 +120,8 @@ struct Grab {
     owner: EntityId,
     start: Slot<Pixels>,
     offset: Slot<Pixels>,
+    /// Where the drag last put the region, which tells the way it is heading.
+    last: Slot<Pixels>,
 }
 
 /// One middle-button auto-scroll: `origin` is where the button went down and
@@ -199,6 +201,8 @@ pub struct Scrollbar {
     /// The offsets the reader's scroll glides through rather than lands in. See
     /// [`Self::snap_past`].
     snap_band: Option<Range<Pixels>>,
+    /// Whether the glide under way is one that carries a scroll through the snap band.
+    snapping: bool,
 }
 
 impl Scrollbar {
@@ -229,6 +233,7 @@ impl Scrollbar {
             middle_scroll: None,
             remainder: Slot::new(Pixels::ZERO),
             snap_band: None,
+            snapping: false,
         }
     }
 
@@ -363,6 +368,7 @@ impl Scrollbar {
     /// no smoothing, but it is still theirs, and anything following the view has
     /// to know to stop.
     pub fn stirred(&mut self) {
+        self.snapping = false;
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
@@ -373,6 +379,7 @@ impl Scrollbar {
     }
 
     pub fn nudge(&mut self, window: &mut Window) {
+        self.snapping = false;
         self.following = false;
         self.nudges = self.nudges.wrapping_add(1);
         match &self.list {
@@ -382,6 +389,7 @@ impl Scrollbar {
     }
 
     pub fn aim(&mut self, to: Pixels, window: &mut Window) {
+        self.snapping = false;
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.aim(list, point(Pixels::ZERO, to), window),
@@ -391,6 +399,7 @@ impl Scrollbar {
     }
 
     pub fn place(&mut self, at: Pixels) {
+        self.snapping = false;
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.jump(list, point(Pixels::ZERO, at)),
@@ -458,28 +467,50 @@ impl Scrollbar {
         }
     }
 
-    /// Keeps the reader's scroll out of the offsets of `band`. A wheel or touchpad scroll that
-    /// would land inside it glides on through to the end it was heading for, in the same motion.
-    /// A scrollbar drag stops wherever it is let go.
+    /// Keeps the reader's scroll out of the offsets of `band`. A wheel, touchpad or scrollbar
+    /// scroll that would land inside it glides on through to the end it was heading for, in the
+    /// same motion.
     pub fn snap_past(&mut self, band: Option<Range<Pixels>>) {
         self.snap_band = band;
     }
 
-    /// Hears a wheel or touchpad scroll once the region has taken it. When it would land inside
-    /// the snap band, the region glides on to the band's end in the scroll's direction instead.
+    /// Takes a wheel or touchpad scroll the region has already moved by: a wheel's step glides
+    /// and a touchpad's lands as it is. When it would land inside the snap band, the region glides
+    /// on to the band's end in the scroll's direction instead. A touchpad scroll during that glide
+    /// is carried along by it rather than stopping it.
     pub fn heard(&mut self, event: &ScrollEvent, window: &mut Window) {
-        let Some(band) = self.snap_band.clone() else {
-            return;
-        };
         let delta = event.delta.pixel_delta(window.line_height()).y;
-        if delta == Pixels::ZERO {
-            return;
+        let landing = match event.delta.precise() {
+            true => {
+                if !(self.snapping && self.glide.gliding()) {
+                    self.stirred();
+                }
+                self.offset()
+            }
+            false => {
+                self.nudge(window);
+                -self.goal()
+            }
+        };
+        if delta != Pixels::ZERO {
+            self.snap_through(landing, delta < Pixels::ZERO, window);
         }
-        let landing = -self.goal();
-        let down = delta < Pixels::ZERO;
-        if let Some(goal) = snapped_past(landing, band, down, window.scale_factor()) {
-            self.aim(-goal, window);
-        }
+    }
+
+    /// Glides on to the end of the snap band the way `down` points when the reader's scroll would
+    /// land at `to` inside it. Returns whether it did, in which case `to` is never applied.
+    fn snap_through(&mut self, to: Pixels, down: bool, window: &mut Window) -> bool {
+        let Some(band) = self.snap_band.clone() else {
+            return false;
+        };
+        let Some(goal) = snapped_past(to, band, down, window.scale_factor()) else {
+            return false;
+        };
+        self.aim(-goal, window);
+        self.snapping = true;
+        // The glide is the reader's own scroll carried on, so the bar shows for it as for any.
+        self.following = false;
+        true
     }
 
     /// How far down the region is scrolled, whichever kind of scrolling it does.
@@ -691,6 +722,7 @@ impl Scrollbar {
     }
 
     fn moved(&mut self, offset: Pixels, cx: &mut Context<Self>) {
+        self.snapping = false;
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
@@ -900,7 +932,7 @@ impl Render for Scrollbar {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     let local = event.position.y
                         - jump.top()
                         - this.track_inset
@@ -909,6 +941,9 @@ impl Render for Scrollbar {
                     let fraction = (local / travel).clamp(0., 1.);
                     let offset = hidden * fraction;
                     this.stirred();
+                    if this.snap_through(offset, offset > this.offset(), window) {
+                        return;
+                    }
                     jump.set_offset(offset);
                     this.moved(offset, cx);
                 }),
@@ -949,14 +984,15 @@ impl Render for Scrollbar {
                             owner,
                             start: Slot::new(Pixels::ZERO),
                             offset: Slot::new(offset),
+                            last: Slot::new(offset),
                         },
                         |grab, _, window, cx| {
                             grab.start.set(window.mouse_position().y);
                             cx.new(|_| grab.clone())
                         },
                     )
-                    .on_drag_move(
-                        cx.listener(move |this, event: &DragMoveEvent<Grab>, _, cx| {
+                    .on_drag_move(cx.listener(
+                        move |this, event: &DragMoveEvent<Grab>, window, cx| {
                             let (start, base) = {
                                 let grab = event.drag(cx);
                                 if grab.owner != owner {
@@ -967,10 +1003,14 @@ impl Render for Scrollbar {
                             let moved = event.event.position.y - start;
                             let scrolled = base + moved * (hidden / travel);
                             let clamped = scrolled.clamp(Pixels::ZERO, hidden);
+                            let was = event.drag(cx).last.replace(clamped);
+                            if clamped != was && this.snap_through(clamped, clamped > was, window) {
+                                return;
+                            }
                             drag.set_offset(clamped);
                             this.moved(clamped, cx);
-                        }),
-                    )
+                        },
+                    ))
                     .glowed(theme.muted_foreground.opacity(ACTIVE * shown))
                     .on_hover(move |hovered, _, cx| {
                         bar.update(cx, |this, cx| {
