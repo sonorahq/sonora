@@ -37,6 +37,8 @@ use super::library::playlists::PlaylistSource;
 const VIEW: &str = "folder";
 /// Columns that stay in the folder table's right-click menu.
 const PINNED: [&str; 3] = ["cover", "title", "name"];
+/// How many folder links a trail shows before the oldest fold into its overflow menu.
+const TRAIL_LEVELS: usize = 4;
 
 /// One folder of playlists: the folders and playlists directly inside it, with the same card
 /// grid and table controls as the library's playlists page, a Shuffle over everything below it,
@@ -604,24 +606,43 @@ impl Tooled for FolderView {
     }
 }
 
-/// The folders above the one on show, outermost first, each a way back up. A deep path keeps
-/// its direct parent on the line and gathers the ancestors above it in an overflow menu, and
-/// the parent's name ellipsizes rather than pushing the metadata after it out of the hero.
+/// The folders above the one on show, outermost first, each a way back up. A deep path keeps its
+/// last four folders on the line and gathers the older ones in an overflow menu, and each name
+/// ellipsizes rather than pushing the metadata after it out of the hero.
 pub(crate) fn trail(path: &[&Folder], popovers: &Popovers, cx: &App) -> AnyElement {
     let theme = *cx.theme();
-    let Some((parent, ancestors)) = path.split_last() else {
+    let hidden = path.len().saturating_sub(TRAIL_LEVELS);
+    let (above, shown) = path.split_at(hidden);
+    if shown.is_empty() {
         return div().into_any_element();
+    }
+    let link = |step: &Folder| -> AnyElement {
+        let opened = SharedString::from(step.id.text());
+        let name = SharedString::from(step.name.clone());
+        div()
+            .id(SharedString::from(format!("folder-trail-{}", step.id)))
+            .role(Role::Link)
+            .aria_label(name.clone())
+            .min_w_0()
+            .truncate()
+            .focusable()
+            .tab_index(0)
+            .focus_visible(move |style| style.text_color(theme.primary))
+            .cursor_pointer()
+            .hover(move |style| style.text_color(theme.foreground))
+            .child(ui::ClippedText::new("name", name))
+            .on_click(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
+            .into_any_element()
     };
     let mut row = div().flex().items_center().gap_1().min_w_0();
-    if !ancestors.is_empty() {
-        let menu = Menu::new("folder-trail-menu").items(ancestors.iter().enumerate().map(
-            |(place, step)| {
+    if !above.is_empty() {
+        let menu =
+            Menu::new("folder-trail-menu").items(above.iter().enumerate().map(|(place, step)| {
                 let opened = SharedString::from(step.id.text());
                 let name = SharedString::from(step.name.clone());
                 MenuItem::new(("folder-trail-menu-item", place), name)
                     .on_click(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
-            },
-        ));
+            }));
         row = row
             .child(
                 div().flex_none().child(
@@ -632,20 +653,11 @@ pub(crate) fn trail(path: &[&Folder], popovers: &Popovers, cx: &App) -> AnyEleme
             )
             .child(div().flex_none().child("/"));
     }
-    let opened = SharedString::from(parent.id.text());
-    let name = SharedString::from(parent.name.clone());
-    let link = div()
-        .id(SharedString::from(format!("folder-trail-{}", parent.id)))
-        .role(Role::Link)
-        .aria_label(name.clone())
-        .min_w_0()
-        .truncate()
-        .focusable()
-        .tab_index(0)
-        .focus_visible(move |style| style.text_color(theme.primary))
-        .cursor_pointer()
-        .hover(move |style| style.text_color(theme.foreground))
-        .child(ui::ClippedText::new("name", name))
-        .on_click(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx));
-    row.child(link).into_any_element()
+    for (place, step) in shown.iter().enumerate() {
+        if place > 0 {
+            row = row.child(div().flex_none().child("/"));
+        }
+        row = row.child(link(step));
+    }
+    row.into_any_element()
 }
