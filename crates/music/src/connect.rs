@@ -140,6 +140,23 @@ impl Snapshot {
         })
     }
 
+    /// What another device starts from when this app hands it playback with a play command.
+    /// The device knows the song by its uri alone, and a song queued by hand has no place in the
+    /// collection, so it starts on its own.
+    pub fn handed_over(&self) -> Self {
+        let mut state = self.clone();
+        state.position = self.live_position();
+        state.stamp = None;
+        if let Some(track) = &mut state.track {
+            track.uid.clear();
+            if track.queued {
+                state.context = None;
+                state.index = None;
+            }
+        }
+        state
+    }
+
     /// Extrapolates the published clock without mutating or periodically republishing the snapshot.
     pub fn live_position(&self) -> Duration {
         let moved = match self.playing {

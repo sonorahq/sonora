@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Better lyrics arriving mid-song fade in only the lines they change.
 - Emoji show up on Fedora 43 and newer instead of blank space.
+- Picking a Spotify Connect speaker after a long pause no longer spins forever.
 
 ## [0.54.0] - 2026-12-15
 
