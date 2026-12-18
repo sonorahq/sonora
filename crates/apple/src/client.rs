@@ -2620,7 +2620,12 @@ impl MusicApi for AppleClient {
                 log_left_out(&title, group.relationships.contents.rows(), |kind| {
                     matches!(
                         kind,
-                        "playlists" | "library-playlists" | "albums" | "library-albums" | "artists"
+                        "playlists"
+                            | "library-playlists"
+                            | "albums"
+                            | "library-albums"
+                            | "artists"
+                            | "stations"
                     )
                 });
                 let items = group_items(group);

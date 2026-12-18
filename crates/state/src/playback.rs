@@ -3423,8 +3423,22 @@ impl Playback {
     }
 
     /// The play button of a collection page: pauses or resumes when the queue came from it,
-    /// starts it otherwise.
+    /// starts it otherwise. A press while another collection is still fetching drops that
+    /// press, and leaves this one playing when it already was.
     pub fn toggle_origin(&mut self, origin: &Origin, cx: &mut Context<Self>) {
+        if self.fetch.is_some()
+            && self
+                .sought
+                .as_ref()
+                .is_some_and(|(sought, _)| sought != origin)
+        {
+            self.fetch = None;
+            self.sought = None;
+            cx.notify();
+            if self.playing_from(origin, cx) == Some(true) {
+                return;
+            }
+        }
         match self.playing_from(origin, cx) {
             Some(_) => self.toggle_play(cx),
             None => self.play_origin(origin.clone(), cx),

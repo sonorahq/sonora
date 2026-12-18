@@ -880,6 +880,7 @@ fn same_hit(left: &Hit, right: &Hit) -> bool {
         (Hit::Album(left), Hit::Album(right)) => left.id == right.id,
         (Hit::Playlist(left), Hit::Playlist(right)) => left.id == right.id,
         (Hit::Radio(left), Hit::Radio(right)) => left.address == right.address,
+        (Hit::Station(left), Hit::Station(right)) => left.id == right.id,
         _ => false,
     }
 }
