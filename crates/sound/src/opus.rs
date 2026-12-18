@@ -109,13 +109,20 @@ impl RegisterableAudioDecoder for Opus {
     }
 }
 
-/// The output gain in dB an `OpusHead` asks for, a signed Q7.8 number at byte 16. `None` for a
-/// gain of zero and for anything that is not an `OpusHead`.
+/// The output gain in dB an `OpusHead` asks for, a signed Q7.8 number at byte 16. Ogg and
+/// Matroska carry RFC 7845's header, version 1, in little-endian order. MP4 carries its `dOps`
+/// box behind the same magic, version 0, in big-endian order. `None` for a gain of zero and for
+/// anything else.
 fn output_gain(head: &[u8]) -> Option<f32> {
     if !head.starts_with(b"OpusHead") {
         return None;
     }
-    let raw = i16::from_le_bytes(head.get(16..18)?.try_into().ok()?);
+    let bytes = head.get(16..18)?.try_into().ok()?;
+    let raw = match head[8] {
+        0 => i16::from_be_bytes(bytes),
+        1..=15 => i16::from_le_bytes(bytes),
+        _ => return None,
+    };
     (raw != 0).then(|| f32::from(raw) / 256.0)
 }
 
@@ -139,6 +146,14 @@ mod tests {
         assert_eq!(output_gain(&head(-4096)), Some(-16.0));
         assert_eq!(output_gain(&head(-2583)), Some(-2583.0 / 256.0));
         assert_eq!(output_gain(&head(384)), Some(1.5));
+    }
+
+    #[test]
+    fn reads_an_mp4_gain_in_big_endian_order() {
+        let mut dops = head(0);
+        dops[8] = 0;
+        dops[16..18].copy_from_slice(&(-4096i16).to_be_bytes());
+        assert_eq!(output_gain(&dops), Some(-16.0));
     }
 
     #[test]
