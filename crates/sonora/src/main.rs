@@ -31,10 +31,10 @@ use gpui::{
     App, AppContext as _, Bounds, Pixels, QuitMode, Size, TitlebarOptions, WindowBounds,
     WindowOptions, px, size,
 };
-use music::LyricsProvider;
 use music::link::Linked;
+use music::{ItemId, LyricsProvider};
 use router::{Destination, Screen};
-use state::{Opened, Outcome, Sonora, Toasts};
+use state::{Opened, Origin, Outcome, Sonora, Toasts};
 use ui::ActiveTheme as _;
 use ui::ThemeKind;
 use views::Root;
@@ -234,9 +234,17 @@ fn main() -> ExitCode {
         // that state exists to open them into. A link waits there for its provider to sign in.
         cx.subscribe(
             &Sonora::global(cx).links.clone(),
-            |_, opened: &Opened, cx| {
-                if let Some(destination) = destination(&opened.0) {
-                    router::navigate(destination, cx);
+            |_, opened: &Opened, cx| match &opened.0 {
+                // A station has no page, so its link plays it.
+                Linked::Station(id) => {
+                    let origin = Origin::station(ItemId::provider(id.as_str()));
+                    let playback = Sonora::global(cx).playback.clone();
+                    playback.update(cx, |playback, cx| playback.play_origin(origin, cx));
+                }
+                linked => {
+                    if let Some(destination) = destination(linked) {
+                        router::navigate(destination, cx);
+                    }
                 }
             },
         )
@@ -335,7 +343,7 @@ fn destination(linked: &Linked) -> Option<Destination> {
         Linked::Artist(id) => Some(Destination::Artist(id.clone().into())),
         Linked::Playlist(id) => Some(Destination::Playlist(id.clone().into())),
         Linked::User(id) => Some(Destination::User(id.clone().into())),
-        Linked::Jam(_) | Linked::Short => None,
+        Linked::Station(_) | Linked::Jam(_) | Linked::Short => None,
     }
 }
 

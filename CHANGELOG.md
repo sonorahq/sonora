@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Play Apple Music stations, which keep going for as long as you listen.
 - Scale the whole interface, icons included, in Settings → Appearance.
 
 ### Changed

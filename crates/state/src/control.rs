@@ -833,7 +833,10 @@ impl Control {
             Linked::Track(_) | Linked::Album(_) | Linked::Playlist(_) | Linked::Artist(_) => {
                 Ok(Source::Link(link, linked))
             }
-            Linked::User(_) | Linked::Jam(_) | Linked::Short => Err(Failure::Unqueueable(link)),
+            // A station has no list to queue: it is picked as it plays.
+            Linked::Station(_) | Linked::User(_) | Linked::Jam(_) | Linked::Short => {
+                Err(Failure::Unqueueable(link))
+            }
         }
     }
 
@@ -972,10 +975,11 @@ fn typed(ids: Vec<String>) -> Vec<TrackId> {
 }
 
 /// A search hit as the command line lists it, or `None` for one with no link to act on, as an
-/// artist drawn from a track that names no id or a radio station.
+/// artist drawn from a track that names no id or a radio station. A provider's station has no
+/// list a command could queue.
 fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
     let (kind, media, id, title, by, duration) = match hit {
-        Hit::Station(_) => return None,
+        Hit::Radio(_) | Hit::Station(_) => return None,
         Hit::Song(track) => (
             Kind::Song,
             MediaKind::Track,
@@ -1227,6 +1231,7 @@ fn wire_origin(origin: &Origin) -> wire::Origin {
         Whence::CollectionRadio(RadioSeed::Album) => wire::OriginKind::AlbumRadio,
         Whence::CollectionRadio(RadioSeed::Playlist) => wire::OriginKind::PlaylistRadio,
         Whence::CollectionRadio(RadioSeed::Artist) => wire::OriginKind::ArtistRadio,
+        Whence::Station => wire::OriginKind::Station,
         Whence::Saved => wire::OriginKind::Liked,
         Whence::Local => wire::OriginKind::Local,
     };
@@ -1296,7 +1301,8 @@ fn local_source(hit: Hit) -> Option<Source> {
             playlist.name,
             Linked::Playlist(playlist.id.to_string()),
         )),
-        Hit::Station(station) => Some(Source::Track(Box::new(station.track()))),
+        Hit::Radio(station) => Some(Source::Track(Box::new(station.track()))),
+        Hit::Station(_) => None,
     }
 }
 
@@ -1391,7 +1397,7 @@ async fn fetch(
                 }
             })
         }
-        Linked::User(_) | Linked::Jam(_) | Linked::Short => {
+        Linked::Station(_) | Linked::User(_) | Linked::Jam(_) | Linked::Short => {
             return Err(Missed {
                 failure: Failure::Unqueueable(link),
                 error: None,

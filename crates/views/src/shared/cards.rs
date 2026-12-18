@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ElementId, Entity, FontWeight, SharedString, div};
 use i18n::t;
 use music::{
-    Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Track,
+    Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Station, Track,
 };
 use router::{Destination, navigate};
 use state::{Folder, Origin, Peek, Playback, Sonora};
@@ -105,6 +105,36 @@ pub(crate) fn playlist_card(
             playback.clone(),
         ))
         .when_some(pin, Pinnable::pin)
+}
+
+/// A station of the provider's own. It has no page, as in the provider's own app, so a press
+/// starts it, or pauses and resumes it while it plays.
+pub(crate) fn station_card(
+    id: impl Into<ElementId>,
+    station: &Station,
+    playback: &Entity<Playback>,
+    cx: &App,
+) -> Card {
+    let origin = Origin::station(station.id.clone()).named(station.name.clone());
+    let playing = playback.read(cx).engaged(&origin, cx);
+    let (pressed, toggled) = (origin.clone(), playback.clone());
+    let kind = t!("kind-provider-station");
+
+    Card::new(id, SharedString::from(station.name.clone()))
+        .aria_description(kind.clone())
+        .cover(station.cover.clone())
+        .fallback(PinKind::Station.icon())
+        .weight(FontWeight::SEMIBOLD)
+        .meta(ui::ClippedText::new("meta", kind))
+        .map(|card| playable(card, origin, playing, playback))
+        .press(move |_, _, cx| {
+            toggled.update(cx, |playback, cx| playback.toggle_origin(&pressed, cx));
+        })
+        .menu(CardMenu::opener(
+            Item::Station(station.clone()),
+            playback.clone(),
+        ))
+        .when_some(station.pin(), Pinnable::pin)
 }
 
 /// A folder among the playlists it sits with. It wears the cover of a playlist inside it under
@@ -219,7 +249,8 @@ pub(crate) fn track_artists(
 }
 
 /// A shelf item as a card, whatever it is: an album, playlist or artist opens its page and
-/// plays from its play control, a track starts its radio, a genre opens its page.
+/// plays from its play control, a track starts its radio, a station starts, a genre opens its
+/// page.
 pub(crate) fn item_card(
     id: impl Into<ElementId>,
     item: &GenreItem,
@@ -233,6 +264,7 @@ pub(crate) fn item_card(
             .meta(ui::ClippedText::new("meta", playlist_meta(playlist))),
         GenreItem::Artist(artist) => artist_card(id, artist, playback, cx),
         GenreItem::Genre(genre) => genre_card(id, genre),
+        GenreItem::Station(station) => station_card(id, station, playback, cx),
         GenreItem::Track(track) => {
             let theme = *cx.theme();
             let (current, playing) = track_status(track, playback, cx);
