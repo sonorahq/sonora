@@ -2,19 +2,19 @@ use std::cmp::Ordering;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Entity, TextAlign};
+use gpui::{AnyElement, App, Entity, SharedString, TextAlign};
 use i18n::t;
 use music::ItemId;
 use music::Playlist;
 use state::{
-    Collection, Folder, Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf,
-    Sonora,
+    Collection, Filed, Folder, Library, LibraryPart, LibraryState, Network, Origin, Playback,
+    Shelf, Sonora,
 };
 use ui::rank::{ESSENTIAL, HANDY, NICE, SPARE};
 use ui::{Cell, ColumnSpec, Menu, Pin, PinKind, Sort, TableSource, Width};
 
 use crate::shared::blend::{self, Joined, Reach};
-use crate::shared::cards::{folder_pin, holding};
+use crate::shared::cards::folder_pin;
 use crate::shared::cells::{
     self, ArtworkCell, DATE, IndexCell, LinkCell, NUMBER, TRAILING, TextCell,
 };
@@ -24,10 +24,10 @@ use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
 
 use super::albums::stops;
-use super::{sort_folded, sort_folded_by};
+use super::sort_folded_by;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PlaylistField {
+pub(crate) enum PlaylistField {
     Index,
     Cover,
     Name,
@@ -79,12 +79,14 @@ const MODIFIED: ColumnSpec<PlaylistField> = ColumnSpec {
     ..COLUMN
 };
 
-pub(super) const COLUMNS: &[ColumnSpec<PlaylistField>] =
+pub(crate) const COLUMNS: &[ColumnSpec<PlaylistField>] =
     &[INDEX, COVER, NAME, OWNER, MODIFIED, TRACK_COUNT];
 
-pub(super) struct PlaylistSource {
+pub(crate) struct PlaylistSource {
     library: Entity<Library>,
     playback: Entity<Playback>,
+    /// The folder whose direct contents this source lists, or `None` for the whole library.
+    folder: Option<ItemId>,
     owned: bool,
     /// The span of track counts the Tracks filter keeps, or every playlist while it is unset.
     tracks_span: Option<(f32, f32)>,
@@ -97,15 +99,25 @@ pub(super) struct PlaylistSource {
 }
 
 impl PlaylistSource {
-    pub(super) fn shelved(
+    pub(crate) fn shelved(
         library: Entity<Library>,
         playback: Entity<Playback>,
         menu: ItemMenu,
+    ) -> Self {
+        Self::new(library, playback, menu, None)
+    }
+
+    fn new(
+        library: Entity<Library>,
+        playback: Entity<Playback>,
+        menu: ItemMenu,
+        folder: Option<ItemId>,
     ) -> Self {
         Self {
             library,
             playback,
             menu,
+            folder,
             owned: false,
             tracks_span: None,
             downloaded: false,
@@ -113,40 +125,114 @@ impl PlaylistSource {
         }
     }
 
+    /// Changes which folder the source lists, or `None` for the whole library.
+    pub(crate) fn set_folder(&mut self, folder: Option<ItemId>) {
+        self.folder = folder;
+    }
+
     /// Whether the page badges its local playlists, see `Reach::marks_local`.
-    pub(super) fn marks_local(&self, cx: &App) -> bool {
+    pub(crate) fn marks_local(&self, cx: &App) -> bool {
         self.reach.marks_local(self.playlists(cx).mixed())
     }
 
-    pub(super) fn at(&self, row: usize, cx: &App) -> Option<Playlist> {
+    pub(crate) fn at(&self, row: usize, cx: &App) -> Option<Playlist> {
         self.playlist(row, cx).cloned()
     }
 
     /// The folder at `row`, when the row is one.
-    pub(super) fn folder_at(&self, row: usize, cx: &App) -> Option<Folder> {
+    pub(crate) fn folder_at(&self, row: usize, cx: &App) -> Option<Folder> {
         self.folder(row, cx).cloned()
     }
 
-    /// The playlists of both shelves, the streaming ones first.
-    fn playlists<'a>(&self, cx: &'a App) -> Joined<'a, Playlist> {
-        blend::joined(self.library.read(cx), LibraryState::playlists)
+    /// The name a playlist shows in this list: its part below the folder path when built from
+    /// playlist names, and its own name otherwise.
+    pub(crate) fn title(&self, playlist: &Playlist, cx: &App) -> SharedString {
+        match &self.folder {
+            Some(folder) => SharedString::from(
+                self.library
+                    .read(cx)
+                    .outline(Shelf::of(folder))
+                    .playlist_title(playlist)
+                    .to_owned(),
+            ),
+            None => SharedString::from(playlist.name.clone()),
+        }
     }
 
-    /// The top-level folders of both shelves, the streaming ones first. They take the rows after
-    /// the playlists, so a playlist keeps its row, and a selection with it, when folders arrive.
-    fn tops<'a>(&self, cx: &'a App) -> Joined<'a, ItemId> {
+    /// The playlists listed, the streaming ones first for the whole library, or the direct
+    /// playlists inside the scoped folder.
+    fn playlists<'a>(&self, cx: &'a App) -> ListedPlaylists<'a> {
         let library = self.library.read(cx);
-        Joined::new(
-            library.outline(Shelf::Streaming).top(),
-            library.outline(Shelf::Local).top(),
-        )
+        match &self.folder {
+            None => ListedPlaylists::Shelves(blend::joined(library, LibraryState::playlists)),
+            Some(folder) => {
+                let outline = library.outline(Shelf::of(folder));
+                let direct = outline
+                    .folder(folder)
+                    .map(|folder| {
+                        folder
+                            .entries
+                            .iter()
+                            .filter_map(|entry| match entry {
+                                Filed::Playlist(id) => library.playlist(id),
+                                Filed::Folder(_) => None,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                ListedPlaylists::Folder(direct)
+            }
+        }
+    }
+
+    /// The folders listed: the top-level folders of both shelves, or the direct child folders
+    /// of the scoped folder.
+    fn folders_count(&self, cx: &App) -> usize {
+        let library = self.library.read(cx);
+        match &self.folder {
+            None => {
+                library.outline(Shelf::Streaming).top().len()
+                    + library.outline(Shelf::Local).top().len()
+            }
+            Some(folder) => library
+                .outline(Shelf::of(folder))
+                .folder(folder)
+                .map_or(0, |folder| {
+                    folder
+                        .entries
+                        .iter()
+                        .filter(|entry| matches!(entry, Filed::Folder(_)))
+                        .count()
+                }),
+        }
     }
 
     fn folder<'a>(&self, row: usize, cx: &'a App) -> Option<&'a Folder> {
-        let id = self
-            .tops(cx)
-            .get(row.checked_sub(self.playlists(cx).len())?)?;
-        self.library.read(cx).outline(Shelf::of(id)).folder(id)
+        let index = row.checked_sub(self.playlists(cx).len())?;
+        let library = self.library.read(cx);
+        match &self.folder {
+            None => {
+                let streaming = library.outline(Shelf::Streaming).top();
+                if let Some(id) = streaming.get(index) {
+                    return library.outline(Shelf::of(id)).folder(id);
+                }
+                let local = library.outline(Shelf::Local).top();
+                let id = local.get(index.checked_sub(streaming.len())?)?;
+                library.outline(Shelf::of(id)).folder(id)
+            }
+            Some(folder) => {
+                let outline = library.outline(Shelf::of(folder));
+                let holder = outline.folder(folder)?;
+                holder
+                    .entries
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        Filed::Folder(id) => outline.folder(id),
+                        Filed::Playlist(_) => None,
+                    })
+                    .nth(index)
+            }
+        }
     }
 
     fn playlist<'a>(&self, row: usize, cx: &'a App) -> Option<&'a Playlist> {
@@ -155,6 +241,7 @@ impl PlaylistSource {
 
     /// Whether `playlist` stays on the page under the filters and the `query`.
     fn keeps(&self, playlist: &Playlist, query: &str, cx: &App) -> bool {
+        let title = self.title(playlist, cx);
         (!self.owned || playlist.owned)
             && self.reach.keeps(&playlist.id)
             && self.tracks_span.is_none_or(|(low, high)| {
@@ -163,7 +250,7 @@ impl PlaylistSource {
             })
             && (!(self.downloaded || Network::downloads_only(Shelf::of(&playlist.id), cx))
                 || downloaded(&playlist.id, cx))
-            && (holds(&playlist.name, query) || holds(&playlist.owner, query))
+            && (holds(&title, query) || holds(&playlist.owner, query))
     }
 
     /// A folder stays while a playlist inside it does, however deep, or while the query names
@@ -215,8 +302,8 @@ impl PlaylistSource {
         }
     }
 
-    /// A folder's row: its picture, its name and what it holds, and nothing in the columns
-    /// only a playlist can answer.
+    /// A folder's row: its picture, its name and how many tracks all its playlists hold, and
+    /// nothing in the columns only a playlist can answer.
     fn folder_cell(&self, cell: Cell<PlaylistField>, folder: &Folder, cx: &App) -> AnyElement {
         let theme = *cx.theme();
         match cell.field {
@@ -229,10 +316,13 @@ impl PlaylistSource {
             PlaylistField::Name => TextCell::new(&cell, folder.name.clone())
                 .text_color(theme.foreground)
                 .into_any_element(),
-            PlaylistField::Owner => TextCell::new(&cell, holding(folder))
-                .text_color(theme.muted_foreground)
-                .into_any_element(),
-            PlaylistField::Index | PlaylistField::TrackCount | PlaylistField::Modified => {
+            PlaylistField::TrackCount => {
+                let tracks = self.library.read(cx).folder_tracks(&folder.id);
+                TextCell::new(&cell, format!("{tracks}"))
+                    .text_color(theme.muted_foreground)
+                    .into_any_element()
+            }
+            PlaylistField::Index | PlaylistField::Owner | PlaylistField::Modified => {
                 cell.frame().into_any_element()
             }
         }
@@ -269,18 +359,21 @@ impl TableSource for PlaylistSource {
     }
 
     fn rows(&self, cx: &App) -> usize {
-        self.tops(cx).len() + self.playlists(cx).len()
+        self.playlists(cx).len() + self.folders_count(cx)
     }
 
     /// A playlist inside a folder is listed on that folder's page instead.
     fn listed(&self, row: usize, cx: &App) -> bool {
-        self.playlist(row, cx).is_none_or(|playlist| {
-            !self
-                .library
-                .read(cx)
-                .outline(Shelf::of(&playlist.id))
-                .is_filed(&playlist.id)
-        })
+        match &self.folder {
+            Some(_) => true,
+            None => self.playlist(row, cx).is_none_or(|playlist| {
+                !self
+                    .library
+                    .read(cx)
+                    .outline(Shelf::of(&playlist.id))
+                    .is_filed(&playlist.id)
+            }),
+        }
     }
 
     fn leads(&self, row: usize, cx: &App) -> bool {
@@ -299,23 +392,39 @@ impl TableSource for PlaylistSource {
             .is_some_and(|playlist| self.keeps(playlist, query, cx))
     }
 
-    /// Only a name sort orders the folders among themselves, since they have no owner, count or
-    /// date of their own. The table puts them ahead of the playlists through `leads`.
+    /// Orders folders among themselves by name or by the tracks their playlists hold. The table
+    /// puts folders ahead of the playlists through `leads`; other fields leave their order alone.
     fn sort(&self, field: PlaylistField, direction: Sort, rows: &mut [usize], cx: &App) {
         let listed = self.playlists(cx).len();
         rows.sort_by_key(|&row| row >= listed);
         let (playlists, folders) = rows.split_at_mut(rows.partition_point(|&row| row < listed));
-        if field == PlaylistField::Name {
-            let name = |row: &usize| self.folder(*row, cx).map(|folder| folder.name.as_str());
-            sort_folded_by(folders, direction, name);
-        }
         match field {
             PlaylistField::Name => {
-                sort_folded(playlists, direction, self.playlists(cx), |p| &p.name)
+                let name = |row: &usize| self.folder(*row, cx).map(|folder| folder.name.as_str());
+                sort_folded_by(folders, direction, name);
             }
-            PlaylistField::Owner => {
-                sort_folded(playlists, direction, self.playlists(cx), |p| &p.owner)
+            PlaylistField::TrackCount => {
+                let tracks = |row: &usize| {
+                    self.folder(*row, cx)
+                        .map_or(0, |folder| self.library.read(cx).folder_tracks(&folder.id))
+                };
+                match direction {
+                    Sort::Ascending => folders.sort_by_cached_key(tracks),
+                    Sort::Descending => {
+                        folders.sort_by_cached_key(|row| std::cmp::Reverse(tracks(row)))
+                    }
+                }
             }
+            _ => {}
+        }
+        let items = self.playlists(cx);
+        match field {
+            PlaylistField::Name => sort_folded_by(playlists, direction, |row| {
+                items.get(*row).map(|playlist| playlist.name.as_str())
+            }),
+            PlaylistField::Owner => sort_folded_by(playlists, direction, |row| {
+                items.get(*row).map(|playlist| playlist.owner.as_str())
+            }),
             _ => match direction {
                 Sort::Ascending => {
                     playlists.sort_by(|&a, &b| self.compare_playlists(field, a, b, cx))
@@ -403,7 +512,10 @@ impl TableSource for PlaylistSource {
     }
 
     fn is_loading(&self, cx: &App) -> bool {
-        blend::waiting(self.library.read(cx), LibraryPart::Playlists, cx)
+        match &self.folder {
+            Some(folder) => self.library.read(cx).outlining(Shelf::of(folder), cx),
+            None => blend::waiting(self.library.read(cx), LibraryPart::Playlists, cx),
+        }
     }
 
     fn pin(&self, row: usize, cx: &App) -> Option<Pin> {
@@ -440,6 +552,7 @@ impl TableSource for PlaylistSource {
         let Some(playlist) = self.playlist(cell.row, cx) else {
             return cell.frame().into_any_element();
         };
+        let title = self.title(playlist, cx);
 
         if cell.field == PlaylistField::Index {
             return IndexCell::new(&cell)
@@ -455,7 +568,7 @@ impl TableSource for PlaylistSource {
             PlaylistField::Cover => {
                 ArtworkCell::new(&cell, playlist.cover.clone()).into_any_element()
             }
-            PlaylistField::Name => TextCell::new(&cell, playlist.name.clone())
+            PlaylistField::Name => TextCell::new(&cell, title)
                 .text_color(theme.foreground)
                 .local(self.marks_local(cx) && Shelf::of(&playlist.id).local())
                 .into_any_element(),
@@ -483,6 +596,39 @@ impl TableSource for PlaylistSource {
                 .into_any_element(),
             PlaylistField::Index => cell.frame().into_any_element(),
         }
+    }
+}
+
+/// The playlists a [`PlaylistSource`] lists, read across both shelves or directly from a folder.
+enum ListedPlaylists<'a> {
+    Shelves(Joined<'a, Playlist>),
+    Folder(Vec<&'a Playlist>),
+}
+
+impl<'a> ListedPlaylists<'a> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Shelves(playlists) => playlists.len(),
+            Self::Folder(playlists) => playlists.len(),
+        }
+    }
+
+    fn get(&self, row: usize) -> Option<&'a Playlist> {
+        match self {
+            Self::Shelves(playlists) => playlists.get(row),
+            Self::Folder(playlists) => playlists.get(row).copied(),
+        }
+    }
+
+    fn mixed(&self) -> bool {
+        match self {
+            Self::Shelves(playlists) => playlists.mixed(),
+            Self::Folder(_) => false,
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &'a Playlist> + '_ {
+        (0..self.len()).filter_map(|row| self.get(row))
     }
 }
 

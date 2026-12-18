@@ -1,108 +1,39 @@
-use std::sync::Arc;
+use gpui::{Context, Entity};
+use music::ItemId;
 
-use gpui::{Context, Entity, Task};
-use music::{ItemId, MusicApi, Track};
-use tokio::task::JoinSet;
+use crate::{Library, Origin, Playback};
 
-use crate::library::Shelf;
-use crate::session::{Session, SessionEvent};
-use crate::{Io, Playback, join};
-
-/// The Shuffle of a folder page. A folder holds playlists rather than tracks, so playing one
-/// reads every playlist inside it first, and this owns that read.
-pub struct FolderShuffle {
-    session: Entity<Session>,
+/// The Shuffle button of a playlist tree: starts a random playlist from the tree's playlists,
+/// shuffled. The playlist's tracks load through [`Playback`] like any other playlist, so nothing
+/// waits on reading every playlist first.
+pub struct PlaylistShuffle {
+    library: Entity<Library>,
     playback: Entity<Playback>,
-    io: Io,
-    gathering: Option<Task<()>>,
 }
 
-impl FolderShuffle {
-    pub fn new(
-        session: Entity<Session>,
-        playback: Entity<Playback>,
-        io: Io,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        cx.subscribe(&session, |this, _, event, cx| {
-            if matches!(event, SessionEvent::SignedOut) {
-                this.gathering = None;
-                cx.notify();
-            }
-        })
-        .detach();
-
-        Self {
-            session,
-            playback,
-            io,
-            gathering: None,
-        }
+impl PlaylistShuffle {
+    pub fn new(library: Entity<Library>, playback: Entity<Playback>) -> Self {
+        Self { library, playback }
     }
 
-    /// Whether a folder is still being read. The page's button waits on this.
-    pub fn gathering(&self) -> bool {
-        self.gathering.is_some()
-    }
-
-    /// Reads every playlist in `playlists` and starts their tracks shuffled. A playlist that
-    /// fails to load is left out rather than failing the lot, and a second press while one read
-    /// runs does nothing. Anything the listener starts before the reads finish wins over it.
-    pub fn play(&mut self, shelf: Shelf, playlists: Vec<ItemId>, cx: &mut Context<Self>) {
-        if playlists.is_empty() || self.gathering.is_some() {
-            return;
-        }
-        let Some(client) = self.session.read(cx).client_of(shelf) else {
-            return;
+    /// Starts a random playlist among `playlists`, shuffled, and answers which one it started.
+    /// Nothing happens when none of them is in the library.
+    pub fn play(&mut self, playlists: Vec<ItemId>, cx: &mut Context<Self>) -> Option<ItemId> {
+        let chosen = {
+            let library = self.library.read(cx);
+            let choices: Vec<(ItemId, String)> = playlists
+                .into_iter()
+                .filter_map(|id| {
+                    let playlist = library.playlist(&id)?;
+                    Some((id, playlist.name.clone()))
+                })
+                .collect();
+            fastrand::choice(choices)
         };
-
-        let io = self.io.clone();
-        let playback = self.playback.clone();
-        let claimed = playback.update(cx, |playback, _| playback.claim_start());
-        self.gathering = Some(cx.spawn(async move |this, cx| {
-            let tracks =
-                join(io.spawn(async move { anyhow::Ok(gather(client, playlists).await) })).await;
-
-            this.update(cx, |this, cx| {
-                this.gathering = None;
-                let moved_on = playback.read(cx).starts() != claimed;
-                match tracks {
-                    Ok(_) if moved_on => {}
-                    Ok(tracks) if tracks.is_empty() => {}
-                    Ok(tracks) => playback.update(cx, |playback, cx| {
-                        playback.shuffle_any(tracks, None, cx);
-                    }),
-                    Err(error) => log::warn!("library: cannot read a folder: {error:#}"),
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
+        let (id, name) = chosen?;
+        let origin = Origin::playlist(id.clone()).named(name);
+        self.playback
+            .update(cx, |playback, cx| playback.shuffle_origin(origin, cx));
+        Some(id)
     }
-}
-
-/// Every track of every playlist named, read at once. Their order does not matter, since what
-/// comes back is shuffled.
-async fn gather(client: Arc<dyn MusicApi>, playlists: Vec<ItemId>) -> Vec<Track> {
-    let mut reads = JoinSet::new();
-    for id in playlists {
-        let client = client.clone();
-        reads.spawn(async move {
-            let read = client.playlist_tracks(id.as_str()).await;
-            (id, read)
-        });
-    }
-
-    let mut tracks = Vec::new();
-    while let Some(read) = reads.join_next().await {
-        match read {
-            Ok((_, Ok(listed))) => tracks.extend(listed),
-            Ok((id, Err(error))) => {
-                log::warn!("library: cannot read {id:?} in a folder: {error:#}")
-            }
-            Err(error) => log::warn!("library: a folder read did not finish: {error:#}"),
-        }
-    }
-    tracks
 }

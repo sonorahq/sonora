@@ -85,6 +85,7 @@ enum Slot {
     Accounts,
     AccountsLink,
     LocalFolder,
+    SlashFolders,
     /// The row that opens the radio stations page, saying how many stations there are.
     RadioLink,
     SubsonicLibrary,
@@ -1070,6 +1071,10 @@ impl SettingsView {
                     false => SharedString::default(),
                 },
             ),
+            Slot::SlashFolders => (
+                t!("settings-slash-folders"),
+                t!("settings-slash-folders-detail"),
+            ),
             Slot::RadioLink => (
                 t!("settings-radio-stations"),
                 t!("settings-radio-stations-detail"),
@@ -1395,6 +1400,7 @@ impl SettingsView {
             Slot::Accounts => div().into_any_element(),
             Slot::AccountsLink => self.accounts_link_row(cx),
             Slot::LocalFolder => self.local_folder_row(cx),
+            Slot::SlashFolders => self.slash_folders_row(cx),
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
             Slot::Folders => self.folders(cx),
             Slot::RadioLink => self.radio_link_row(cx),

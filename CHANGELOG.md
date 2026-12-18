@@ -13,6 +13,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Scale the whole interface, icons included, in Settings → Appearance.
 - See new releases from artists you follow on YouTube Music.
 - Turn on Spatialize Stereo for Sonora in Control Center on macOS.
+- Playlists with a slash in their name group into folders.
+- Turn playlist folders from slash names on or off in Settings.
+- Folder pages offer filters, sorting and list or grid views.
+- Folder Shuffle starts a random playlist from the folder's tree.
+- Playlists list Shuffle starts a random playlist from across your library.
+- Folders show the total tracks of every playlist inside them.
+- Playlists list view has a header with playlist, folder and track totals.
+- Playlist pages link back to the folders that hold them.
 
 ### Changed
 

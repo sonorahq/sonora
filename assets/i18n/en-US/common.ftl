@@ -181,6 +181,7 @@ history-clear = Clear history
 history-clear-title = Clear listening history
 history-clear-confirm = Every play is removed from this device. This cannot be undone.
 filter-library = Filter your library
+filter-folder = Filter this folder
 filter-album = Filter album tracks
 filter-reset = Reset filters
 filter-duration = Duration

@@ -1,6 +1,6 @@
 mod albums;
 mod artists;
-mod playlists;
+pub(crate) mod playlists;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,7 +15,7 @@ use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, MouseButton, Pixels, Point, Render,
-    ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
+    ScrollHandle, SharedString, WeakEntity, Window, div, point,
 };
 use i18n::t;
 use music::features::SongArrival;
@@ -23,16 +23,19 @@ use music::{Arrival, ItemId, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, navigate};
 use state::{
     Addition, AppSettings, DownloadsChanged, Library, LibraryPart, LibraryState, Network, Origin,
-    Playback, Scan, Shelf, Sonora,
+    Playback, PlaylistShuffle, Scan, Shelf, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Label, Mode, Pin, Pinnable,
-    Popovers, Popup, Scrollbar, Sort, SortAxis, TableDelegate, TableEvent, TableSource, TableState,
-    Text, Vacancy, runtime, scrolled, snapped,
+    ActiveTheme as _, Button, Card, Deck, FilterChange, Mode, Pin, Pinnable, Popovers, Popup,
+    Scrollbar, Sort, SortAxis, TableDelegate, TableEvent, TableState, Text, Vacancy, runtime,
+    scrolled,
 };
 
 use crate::shared::album_grid::{AlbumTiles, CardGrid, TileLook};
 use crate::shared::blend::{self, Joined};
+use crate::shared::card_deck::{
+    self, DeckRow, deck_gap, deck_heights, deck_key, deck_lead, deck_row, head, head_height,
+};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
@@ -78,18 +81,6 @@ enum LibraryMenu {
     /// The hero of the songs page while it lists only the liked songs.
     Liked,
     Track(Box<Track>),
-}
-
-#[derive(Clone)]
-enum DeckRow {
-    Heading(usize),
-    Cards(Vec<(usize, usize)>),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DeckKey {
-    Heading(usize),
-    Card(usize),
 }
 
 impl Section {
@@ -230,6 +221,7 @@ pub struct LibraryView {
     settings: Entity<AppSettings>,
     playback: Entity<Playback>,
     playback_status: PlaybackStatus,
+    shuffle: Entity<PlaylistShuffle>,
     /// The listed duration is reused until the song table rebuilds its rows.
     duration: Cell<Option<(u64, Duration)>>,
     section: Section,
@@ -364,6 +356,7 @@ impl LibraryView {
             .detach();
 
         let current_playback = playback_status(&playback, cx);
+        let shuffle = cx.new(|_| PlaylistShuffle::new(library.clone(), playback.clone()));
         cx.observe(&playback, |this, playback, cx| {
             if !this.playback_status.changed(&playback, cx) {
                 return;
@@ -436,6 +429,7 @@ impl LibraryView {
             settings,
             playback,
             playback_status: current_playback,
+            shuffle,
             duration: Cell::new(None),
             section: Section::Songs,
             views,
@@ -765,6 +759,62 @@ impl LibraryView {
             })
     }
 
+    /// The hero at the top of the playlists list: how many playlists, folders and tracks the
+    /// library holds, and a Shuffle that starts a random playlist from the library.
+    fn playlists_header(&self, cx: &App) -> PageHero {
+        let library = self.library.read(cx);
+        let shelves = [Shelf::Streaming, Shelf::Local];
+        let ids: Vec<ItemId> = shelves
+            .iter()
+            .flat_map(|shelf| {
+                library
+                    .state(*shelf)
+                    .playlists()
+                    .iter()
+                    .map(|playlist| playlist.id.clone())
+            })
+            .collect();
+        let playlists = ids.len();
+        let folders: usize = shelves
+            .iter()
+            .map(|shelf| library.outline(*shelf).folders().len())
+            .sum();
+        let tracks: u32 = shelves
+            .iter()
+            .flat_map(|shelf| library.state(*shelf).playlists().iter())
+            .map(|playlist| playlist.track_count)
+            .sum();
+        let mut strip = HeroMetaStrip::new().text(t!("count-playlists", count = playlists));
+        if folders > 0 {
+            strip = strip.text(t!("count-folders", count = folders));
+        }
+        if tracks > 0 {
+            strip = strip.text(t!("count-tracks", count = tracks));
+        }
+        let shuffle = self.shuffle.clone();
+        let shuffle_button = div().flex().child(
+            Button::new("playlists-shuffle")
+                .label(t!("player-shuffle"))
+                .icon("icons/shuffle.svg")
+                .primary()
+                .disabled(ids.is_empty())
+                .on_click(move |_, _, cx| {
+                    let opened = shuffle.update(cx, |shuffle, cx| shuffle.play(ids.clone(), cx));
+                    if let Some(id) = opened {
+                        navigate(Destination::Playlist(id.text().into()), cx);
+                    }
+                }),
+        );
+
+        PageHero::new("playlists-hero", t!("nav-playlists"))
+            .fallback(LibraryTab::Playlists.icon())
+            .accent()
+            .when(Stage::shown(cx), PageHero::shadowed)
+            .eyebrow(t!("nav-library"))
+            .meta(strip)
+            .action(shuffle_button)
+    }
+
     fn play(&mut self, display: usize, cx: &mut Context<Self>) {
         self.tracks().play(display, cx);
     }
@@ -996,10 +1046,10 @@ impl LibraryView {
         }
         if self.cards_dirty {
             self.card_rows = match self.section {
-                Section::Songs => deck(&self.songs, columns, cx),
-                Section::Albums => deck(&self.albums, columns, cx),
-                Section::Playlists => deck(&self.playlists, columns, cx),
-                Section::Artists => deck(&self.artists, columns, cx),
+                Section::Songs => card_deck::deck(&self.songs, columns, cx),
+                Section::Albums => card_deck::deck(&self.albums, columns, cx),
+                Section::Playlists => card_deck::deck(&self.playlists, columns, cx),
+                Section::Artists => card_deck::deck(&self.artists, columns, cx),
             }
             .into();
             self.cards_dirty = false;
@@ -1022,80 +1072,92 @@ impl LibraryView {
 
         let rows = self.card_rows.clone();
         let section = self.section;
+        let playlists = section == Section::Playlists;
         let view = self.me.clone();
         let tiles = self.album_tiles.clone();
         let playback = self.playback.clone();
 
-        Page::new("library-cards", &self.card_scrollbar)
-            .pt(lead)
-            .pb(inset)
-            .child(
-                Deck::new("library-deck")
-                    .rows(heights)
-                    .gap(gap)
-                    .draw(move |index, _, cx| {
-                        let Some(row) = rows.get(index) else {
-                            return div().into_any_element();
-                        };
-                        let Some(view) = view.upgrade() else {
-                            return div().into_any_element();
-                        };
+        let mut page = Page::new("library-cards", &self.card_scrollbar)
+            .pt(match playlists {
+                true => inset,
+                false => lead,
+            })
+            .pb(inset);
+        if playlists {
+            page = page.hold().sticky_header(
+                Stage::backdrop(&self.card_scrollbar).accent(),
+                self.playlists_header(cx),
+                window,
+                cx,
+            );
+        }
+        page.child(
+            Deck::new("library-deck")
+                .rows(heights)
+                .gap(gap)
+                .draw(move |index, _, cx| {
+                    let Some(row) = rows.get(index) else {
+                        return div().into_any_element();
+                    };
+                    let Some(view) = view.upgrade() else {
+                        return div().into_any_element();
+                    };
 
-                        match row {
-                            DeckRow::Heading(display) => {
-                                let view = view.read(cx);
-                                let label = match section {
-                                    Section::Songs => {
-                                        view.songs.read(cx).delegate().group(*display, cx)
-                                    }
-                                    Section::Albums => {
-                                        view.albums.read(cx).delegate().group(*display, cx)
-                                    }
-                                    Section::Playlists => {
-                                        view.playlists.read(cx).delegate().group(*display, cx)
-                                    }
-                                    Section::Artists => {
-                                        view.artists.read(cx).delegate().group(*display, cx)
-                                    }
-                                };
+                    match row {
+                        DeckRow::Heading(display) => {
+                            let view = view.read(cx);
+                            let label = match section {
+                                Section::Songs => {
+                                    view.songs.read(cx).delegate().group(*display, cx)
+                                }
+                                Section::Albums => {
+                                    view.albums.read(cx).delegate().group(*display, cx)
+                                }
+                                Section::Playlists => {
+                                    view.playlists.read(cx).delegate().group(*display, cx)
+                                }
+                                Section::Artists => {
+                                    view.artists.read(cx).delegate().group(*display, cx)
+                                }
+                            };
 
-                                div()
-                                    .px(inset)
-                                    .children(label.map(|label| head(*display, label)))
-                                    .into_any_element()
-                            }
-                            DeckRow::Cards(cards) => {
-                                let row = match section {
-                                    Section::Songs => CardGrid::new(layout)
-                                        .children(cards.iter().filter_map(|&(display, row)| {
-                                            view.read(cx).track_card(display, row, card, cx)
-                                        }))
-                                        .into_any_element(),
-                                    Section::Albums => {
-                                        let looks = view.read(cx).album_looks(cards, card, cx);
-                                        tiles
-                                            .borrow_mut()
-                                            .row(layout, tile, looks, &playback, cx)
-                                            .into_any_element()
-                                    }
-                                    Section::Playlists => CardGrid::new(layout)
-                                        .children(cards.iter().filter_map(|&(display, row)| {
-                                            view.read(cx).playlist_card(display, row, card, cx)
-                                        }))
-                                        .into_any_element(),
-                                    Section::Artists => CardGrid::new(layout)
-                                        .children(cards.iter().filter_map(|&(display, row)| {
-                                            view.read(cx).artist_card(display, row, card, cx)
-                                        }))
-                                        .into_any_element(),
-                                };
-
-                                div().px(inset).child(row).into_any_element()
-                            }
+                            div()
+                                .px(inset)
+                                .children(label.map(|label| head(*display, label)))
+                                .into_any_element()
                         }
-                    }),
-            )
-            .into_any_element()
+                        DeckRow::Cards(cards) => {
+                            let row = match section {
+                                Section::Songs => CardGrid::new(layout)
+                                    .children(cards.iter().filter_map(|&(display, row)| {
+                                        view.read(cx).track_card(display, row, card, cx)
+                                    }))
+                                    .into_any_element(),
+                                Section::Albums => {
+                                    let looks = view.read(cx).album_looks(cards, card, cx);
+                                    tiles
+                                        .borrow_mut()
+                                        .row(layout, tile, looks, &playback, cx)
+                                        .into_any_element()
+                                }
+                                Section::Playlists => CardGrid::new(layout)
+                                    .children(cards.iter().filter_map(|&(display, row)| {
+                                        view.read(cx).playlist_card(display, row, card, cx)
+                                    }))
+                                    .into_any_element(),
+                                Section::Artists => CardGrid::new(layout)
+                                    .children(cards.iter().filter_map(|&(display, row)| {
+                                        view.read(cx).artist_card(display, row, card, cx)
+                                    }))
+                                    .into_any_element(),
+                            };
+
+                            div().px(inset).child(row).into_any_element()
+                        }
+                    }
+                }),
+        )
+        .into_any_element()
     }
 
     fn track_card(&self, display: usize, row: usize, card: Pixels, cx: &App) -> Option<AnyElement> {
@@ -1297,12 +1359,23 @@ impl Render for LibraryView {
                 local::unconfigured("configure-local-folder", cx).into_any_element()
             }
             (section, Mode::List) => {
-                // Only the songs have a header, and a table that opens an unframed page meets
-                // its top edge
+                // Only the songs have a sticky header, and a table that opens an unframed page
+                // meets its top edge. The playlists list opens with a page hero like a folder.
                 let header = section.listing();
+                let playlists = section == Section::Playlists;
                 let page = Page::new("library-page", &self.scrollbar)
-                    .when(header || Page::framed(window, cx), |page| page.pt(inset))
+                    .when(header || playlists || Page::framed(window, cx), |page| {
+                        page.pt(inset)
+                    })
                     .pb(inset)
+                    .when(playlists, |page| {
+                        page.hold().sticky_header(
+                            Stage::backdrop(&self.scrollbar).accent(),
+                            self.playlists_header(cx),
+                            window,
+                            cx,
+                        )
+                    })
                     .when(header, |page| {
                         page.sticky_header(
                             Stage::backdrop(&self.scrollbar).accent(),
@@ -1471,94 +1544,6 @@ impl LibraryView {
     }
 }
 
-fn deck<S: TableSource>(state: &Entity<TableState<S>>, columns: usize, cx: &App) -> Vec<DeckRow> {
-    let state = state.read(cx);
-    let delegate = state.delegate();
-    let mut rows = Vec::new();
-    let mut cards = Vec::with_capacity(columns);
-    let mut group: Option<SharedString> = None;
-
-    for display in 0..delegate.row_count() {
-        let label = delegate.group(display, cx);
-        match &label {
-            Some(text) if group.as_ref() != Some(text) => {
-                if !cards.is_empty() {
-                    rows.push(DeckRow::Cards(std::mem::take(&mut cards)));
-                }
-                rows.push(DeckRow::Heading(display));
-            }
-            _ => {}
-        }
-        group = label;
-        cards.push((display, delegate.row(display)));
-        if cards.len() == columns {
-            rows.push(DeckRow::Cards(std::mem::take(&mut cards)));
-            cards.reserve(columns);
-        }
-    }
-    if !cards.is_empty() {
-        rows.push(DeckRow::Cards(cards));
-    }
-
-    rows
-}
-
-fn deck_key(rows: &[DeckRow], item_ix: usize) -> Option<DeckKey> {
-    match rows.get(item_ix)? {
-        DeckRow::Heading(display) => Some(DeckKey::Heading(*display)),
-        DeckRow::Cards(cards) => cards.first().map(|(display, _)| DeckKey::Card(*display)),
-    }
-}
-
-fn deck_row(rows: &[DeckRow], key: DeckKey) -> Option<usize> {
-    rows.iter().position(|row| match (row, key) {
-        (DeckRow::Heading(display), DeckKey::Heading(anchor)) => *display == anchor,
-        (DeckRow::Cards(cards), DeckKey::Card(anchor)) => {
-            cards.iter().any(|(display, _)| *display == anchor)
-        }
-        _ => false,
-    })
-}
-
-fn head(display: usize, label: SharedString) -> AnyElement {
-    Label::new(label)
-        .title()
-        .heading(("library-group", display), 2)
-        .w_full()
-        .pt_2()
-        .line_height(relative(LEADING))
-        .into_any_element()
-}
-
-fn head_height(window: &Window, cx: &App) -> Pixels {
-    let title = px((cx.theme().text(Text::Title) / px(1.) * LEADING).round());
-
-    snapped(head_lead(window) + title, window)
-}
-
-/// The room a letter heading keeps above its title, which `head` pads with `pt_2`.
-fn head_lead(window: &Window) -> Pixels {
-    snapped(window.rem_size() * 0.5, window)
-}
-
-/// The room above the first row of a deck. A letter heading brings room of its own above its
-/// title, so a deck that opens on one starts that much higher and the title lines up with the
-/// cards' side inset. Pass the rows the deck draws this frame, or it stays shifted until the
-/// next redraw.
-fn deck_lead(rows: &[DeckRow], inset: Pixels, window: &Window) -> Pixels {
-    match rows.first() {
-        Some(DeckRow::Heading(_)) => (inset - head_lead(window)).max(Pixels::ZERO),
-        _ => inset,
-    }
-}
-
-fn deck_gap(window: &Window) -> Pixels {
-    snapped(window.rem_size() * 1.5, window)
-}
-
-/// Sorts `rows` by the text `pick` reads off each item, without case, in `direction`. Each text
-/// is folded once rather than in every comparison, and rows of equal text keep their order, as
-/// a comparison sort by `folded` does.
 fn sort_folded<T>(rows: &mut [usize], direction: Sort, items: Joined<'_, T>, pick: fn(&T) -> &str) {
     sort_folded_by(rows, direction, |row| items.get(*row).map(pick));
 }
@@ -1576,18 +1561,10 @@ fn sort_folded_by<'a>(
     }
 }
 
-fn deck_heights(rows: &[DeckRow], tile: Pixels, heading: Pixels) -> Vec<Pixels> {
-    rows.iter()
-        .map(|row| match row {
-            DeckRow::Heading(_) => heading,
-            DeckRow::Cards(_) => tile,
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::card_deck::DeckKey;
 
     #[test]
     fn card_anchor_follows_a_repacked_row() {

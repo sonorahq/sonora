@@ -25,7 +25,8 @@ use crate::outline::{Filed, Outline, OutlineChange};
 use crate::session::folder_name;
 use crate::snapshot::{Kind, Remembered, Snapshots};
 use crate::{
-    Io, Network, Outcome, Session, SessionEvent, SessionState, Target, Toast, Toasts, join, mosaic,
+    AppSettings, Io, Network, Outcome, Session, SessionEvent, SessionState, Target, Toast, Toasts,
+    join, mosaic,
 };
 
 const FATAL: [LibraryPart; 3] = [
@@ -1763,6 +1764,7 @@ impl gpui::EventEmitter<LibraryEvent> for Library {}
 pub struct Library {
     shelves: [Held; 2],
     session: Entity<Session>,
+    settings: Entity<AppSettings>,
     io: Io,
     playlist_task: Option<Task<()>>,
     /// Reads the streaming playlists again after one changed elsewhere, without the rest of
@@ -1822,6 +1824,7 @@ pub struct Library {
 impl Library {
     pub fn new(
         session: Entity<Session>,
+        settings: Entity<AppSettings>,
         io: Io,
         cache: storage::Cache,
         cx: &mut Context<Self>,
@@ -1919,6 +1922,11 @@ impl Library {
             }
         })
         .detach();
+        cx.observe(&settings, |this, _, cx| {
+            this.sync_named_outlines(cx);
+            cx.notify();
+        })
+        .detach();
 
         let mut library = Self {
             shelves: [
@@ -1926,6 +1934,7 @@ impl Library {
                 Held::empty(Shape::Catalog(Catalog::Fixed)),
             ],
             session,
+            settings,
             io,
             playlist_task: None,
             relisting: None,
@@ -2042,6 +2051,7 @@ impl Library {
                     artists: artists.into(),
                     problems: Vec::new(),
                 });
+                this.sync_named_outline(shelf, cx);
                 cx.notify();
             })
             .ok();
@@ -2286,6 +2296,16 @@ impl Library {
             .find_map(|playlist| self.playlist(playlist)?.cover.clone())
     }
 
+    /// How many tracks the playlists inside `folder` hold together, however deep.
+    pub fn folder_tracks(&self, id: &ItemId) -> u32 {
+        self.outline(Shelf::of(id))
+            .playlists_in(id)
+            .into_iter()
+            .filter_map(|playlist| self.playlist(playlist))
+            .map(|playlist| playlist.track_count)
+            .sum()
+    }
+
     /// Reads how the provider holding `shelf` files its playlists into folders. A provider
     /// without folders is never asked, and a failed read keeps the outline already there.
     fn read_outline(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
@@ -2313,6 +2333,26 @@ impl Library {
             cx,
         );
         self.held_mut(shelf).outlining = Some(task);
+    }
+
+    /// Builds `shelf`'s folders from the slashes in its playlist names when its provider keeps
+    /// none of its own and the setting asks for them. A provider that lists folders keeps its
+    /// own outline, and turning the setting off leaves the playlist list flat.
+    fn sync_named_outline(&mut self, shelf: Shelf, cx: &App) {
+        if self.feature::<dyn PlaylistFolders>(shelf, cx).is_some() {
+            return;
+        }
+        let outline = match self.settings.read(cx).slash_folders() {
+            true => Outline::from_playlists(self.state(shelf).playlists()),
+            false => Outline::default(),
+        };
+        self.held_mut(shelf).outline = outline;
+    }
+
+    /// Rebuilds both shelves' named folders, as when the setting for them changes.
+    fn sync_named_outlines(&mut self, cx: &App) {
+        self.sync_named_outline(Shelf::Streaming, cx);
+        self.sync_named_outline(Shelf::Local, cx);
     }
 
     /// Makes a folder called `name` inside `parent`, or at the top level of `shelf`, and moves
@@ -4945,11 +4985,13 @@ impl Library {
     }
 
     fn insert_playlist(&mut self, playlist: Playlist, cx: &mut Context<Self>) {
+        let shelf = Shelf::of(&playlist.id);
         let Some(playlists) = self.playlists_mut(&playlist.id) else {
             return;
         };
         playlists.retain(|known| known.id != playlist.id);
         playlists.push(playlist);
+        self.sync_named_outline(shelf, cx);
         cx.notify();
     }
 
@@ -4973,15 +5015,20 @@ impl Library {
             targets.retain(|target| target.kind != PinTargetKind::Playlist || target.id != *id);
         }
         cx.emit(LibraryEvent::PlaylistGone(id.to_owned()));
-        self.confirm(Shelf::of(id), OutlineChange::Forget(id.clone()));
+        let shelf = Shelf::of(id);
+        if self.feature::<dyn PlaylistFolders>(shelf, cx).is_some() {
+            self.confirm(shelf, OutlineChange::Forget(id.clone()));
+        }
         self.drop_playlist(id, cx);
     }
 
     fn drop_playlist(&mut self, id: &ItemId, cx: &mut Context<Self>) {
+        let shelf = Shelf::of(id);
         let Some(playlists) = self.playlists_mut(id) else {
             return;
         };
         playlists.retain(|playlist| playlist.id != *id);
+        self.sync_named_outline(shelf, cx);
         cx.notify();
     }
 
@@ -4995,6 +5042,7 @@ impl Library {
             amend(playlist);
             playlist.revision = None;
         }) {
+            self.sync_named_outline(Shelf::of(id), cx);
             cx.notify();
         }
     }
@@ -5587,6 +5635,7 @@ impl Library {
             });
         }
         if part == LibraryPart::Playlists {
+            self.sync_named_outline(shelf, cx);
             self.read_playlists(shelf, cx);
             if shelf == Shelf::Streaming {
                 self.build_mosaics(cx);

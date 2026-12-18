@@ -78,7 +78,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         table: "library",
-        comment: "Local folders, offline mode and the tracks kept after they play",
+        comment: "Local folders, offline mode, playlist folders from names and the tracks kept after they play",
         open: false,
     },
     Section {

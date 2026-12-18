@@ -70,6 +70,7 @@ pub const LOCAL_TRACK_PREFIX: &str = "local:";
 pub const LOCAL_ALBUM_PREFIX: &str = "local-album:";
 pub const LOCAL_ARTIST_PREFIX: &str = "local-artist:";
 pub const LOCAL_PLAYLIST_PREFIX: &str = "local-playlist:";
+pub const LOCAL_FOLDER_PREFIX: &str = "local-folder:";
 /// Browse categories derived from the genre tags of local files.
 pub const LOCAL_GENRE_PREFIX: &str = "local-genre:";
 /// What the track id of an internet radio station starts with, ahead of the address its stream
