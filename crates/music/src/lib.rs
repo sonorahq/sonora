@@ -1400,6 +1400,13 @@ pub trait MusicProvider: Send + Sync {
         self.slug()
     }
 
+    /// Whether the provider files playlists into folders of its own. This is known without a
+    /// live session, so an offline launch keeps its snapshots flat instead of deriving slash
+    /// folders for a provider that keeps native ones.
+    fn playlist_folders(&self) -> bool {
+        false
+    }
+
     /// Whether the user can keep more than one account of this provider, one per server, and
     /// switch between them.
     fn keeps_several(&self) -> bool {

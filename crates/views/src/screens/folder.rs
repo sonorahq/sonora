@@ -31,7 +31,7 @@ use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
 use crate::shared::tracks::{PlaybackStatus, playback_status};
 
-use super::library::playlists::PlaylistSource;
+use super::library::playlists::{PlaylistRow, PlaylistSource};
 
 /// The setting key for the folder view's layout and list/grid mode.
 const VIEW: &str = "folder";
@@ -56,6 +56,9 @@ pub(crate) struct FolderView {
     popovers: Popovers,
     sliders: Sliders,
     playback_status: PlaybackStatus,
+    /// The route visit on which Shuffle was pressed, so its delayed result opens only while
+    /// the listener is still on that page.
+    shuffle_visit: Option<u64>,
     cards_dirty: bool,
     card_columns: usize,
     card_rows: Rc<[DeckRow]>,
@@ -72,9 +75,6 @@ impl FolderView {
         let settings = Sonora::global(cx).settings.clone();
         let id = cx.entity_id();
         cx.observe(&library, |this, _, cx| {
-            this.table.update(cx, |table, _| {
-                table.delegate_mut().source_mut().invalidate()
-            });
             if this.left_if_gone(cx) {
                 return;
             }
@@ -91,9 +91,15 @@ impl FolderView {
         })
         .detach();
         cx.observe(&shuffle, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&shuffle, |_, _, event, cx| match event {
+        cx.subscribe(&shuffle, |this, _, event, cx| match event {
             PlaylistShuffleEvent::Opened(id) => {
-                navigate(Destination::Playlist(id.text().into()), cx);
+                let stays = this
+                    .shuffle_visit
+                    .take()
+                    .is_some_and(|visit| visit == router::trail(cx).read(cx).visit());
+                if stays {
+                    navigate(Destination::Playlist(id.text().into()), cx);
+                }
             }
         })
         .detach();
@@ -157,6 +163,7 @@ impl FolderView {
             popovers: Popovers::default(),
             sliders: Sliders::default(),
             playback_status: current_playback,
+            shuffle_visit: None,
             cards_dirty: true,
             card_columns: 0,
             card_rows: Rc::from([]),
@@ -172,6 +179,7 @@ impl FolderView {
             return;
         }
         self.id = Some(id.clone());
+        self.shuffle_visit = None;
         self.scrollbar
             .read(cx)
             .scroll()
@@ -249,7 +257,29 @@ impl FolderView {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
-            table.delegate_mut().source_mut().invalidate();
+            let delegate = table.delegate_mut();
+            let marked_rows = delegate.marked();
+            let selected_row = delegate.selected();
+            let anchor_row = delegate.anchor();
+            let (marked, selected, anchor) = {
+                let source = delegate.source_mut();
+                let marked_keys: Vec<PlaylistRow> = marked_rows
+                    .into_iter()
+                    .filter_map(|row| source.row_key(row, cx))
+                    .collect();
+                let selected_key = selected_row.and_then(|row| source.row_key(row, cx));
+                let anchor_key = anchor_row.and_then(|row| source.row_key(row, cx));
+                source.invalidate();
+                (
+                    marked_keys
+                        .iter()
+                        .filter_map(|key| source.row_of(key, cx))
+                        .collect::<Vec<_>>(),
+                    selected_key.as_ref().and_then(|key| source.row_of(key, cx)),
+                    anchor_key.as_ref().and_then(|key| source.row_of(key, cx)),
+                )
+            };
+            delegate.set_selection(marked, selected, anchor);
             table.rebuild(cx);
         });
         let key = self.memory_key(cx);
@@ -355,6 +385,7 @@ impl FolderView {
     /// folder with no playlists below it is shown.
     fn shuffle_button(&self, inside: Vec<ItemId>) -> AnyElement {
         let shuffle = self.shuffle.clone();
+        let view = self.me.clone();
         div()
             .flex()
             .child(
@@ -364,6 +395,12 @@ impl FolderView {
                     .primary()
                     .disabled(inside.is_empty())
                     .on_click(move |_, _, cx| {
+                        let visit = router::trail(cx).read(cx).visit();
+                        view.update(cx, |view, cx| {
+                            view.shuffle_visit = Some(visit);
+                            cx.notify();
+                        })
+                        .ok();
                         let inside = inside.clone();
                         shuffle.update(cx, |shuffle, cx| shuffle.play(inside, cx));
                     }),

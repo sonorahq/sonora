@@ -372,7 +372,9 @@ impl History {
             PlaybackEvent::EndedPlayback => this.active = None,
             PlaybackEvent::Paused
             | PlaybackEvent::Seeked
-            | PlaybackEvent::CollectionSettled { .. } => {}
+            | PlaybackEvent::Requested { .. }
+            | PlaybackEvent::CollectionSettled { .. }
+            | PlaybackEvent::CollectionCancelled { .. } => {}
         })
         .detach();
 

@@ -222,6 +222,9 @@ pub struct LibraryView {
     playback: Entity<Playback>,
     playback_status: PlaybackStatus,
     shuffle: Entity<PlaylistShuffle>,
+    /// The route visit on which Shuffle was pressed, so its delayed result opens only while
+    /// the listener is still on that visit.
+    shuffle_visit: Option<u64>,
     /// The listed duration is reused until the song table rebuilds its rows.
     duration: Cell<Option<(u64, Duration)>>,
     section: Section,
@@ -357,9 +360,15 @@ impl LibraryView {
 
         let current_playback = playback_status(&playback, cx);
         let shuffle = cx.new(|cx| PlaylistShuffle::new(library.clone(), playback.clone(), cx));
-        cx.subscribe(&shuffle, |_, _, event, cx| match event {
+        cx.subscribe(&shuffle, |this, _, event, cx| match event {
             PlaylistShuffleEvent::Opened(id) => {
-                navigate(Destination::Playlist(id.text().into()), cx);
+                let stays = this
+                    .shuffle_visit
+                    .take()
+                    .is_some_and(|visit| visit == router::trail(cx).read(cx).visit());
+                if stays {
+                    navigate(Destination::Playlist(id.text().into()), cx);
+                }
             }
         })
         .detach();
@@ -436,6 +445,7 @@ impl LibraryView {
             playback,
             playback_status: current_playback,
             shuffle,
+            shuffle_visit: None,
             duration: Cell::new(None),
             section: Section::Songs,
             views,
@@ -798,6 +808,7 @@ impl LibraryView {
             strip = strip.text(t!("count-tracks", count = tracks));
         }
         let shuffle = self.shuffle.clone();
+        let view = self.me.clone();
         let shuffle_button = div().flex().child(
             Button::new("playlists-shuffle")
                 .label(t!("player-shuffle"))
@@ -805,6 +816,12 @@ impl LibraryView {
                 .primary()
                 .disabled(ids.is_empty())
                 .on_click(move |_, _, cx| {
+                    let visit = router::trail(cx).read(cx).visit();
+                    view.update(cx, |view, cx| {
+                        view.shuffle_visit = Some(visit);
+                        cx.notify();
+                    })
+                    .ok();
                     shuffle.update(cx, |shuffle, cx| shuffle.play(ids.clone(), cx));
                 }),
         );

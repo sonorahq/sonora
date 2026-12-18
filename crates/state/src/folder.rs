@@ -10,16 +10,16 @@ pub enum PlaylistShuffleEvent {
     Opened(ItemId),
 }
 
-/// What a playback request waiting on the shuffling playlist settles to.
+/// What a playback event means to a shuffling attempt waiting for its candidate.
 enum Settled {
+    Requested(u64),
     Collection {
+        request: u64,
         origin: Origin,
         played: bool,
         shuffled: bool,
     },
-    Started {
-        origin: Option<Origin>,
-    },
+    Cancelled(u64),
 }
 
 /// The Shuffle button of a playlist tree: tries a random playlist from the tree's playlists
@@ -37,10 +37,14 @@ pub struct PlaylistShuffle {
 struct Attempt {
     /// The press this attempt belongs to.
     press: u64,
+    /// The latest playback request when the press landed.
+    base: u64,
     /// Candidates in the order to try them, with the next one last.
     choices: Vec<(ItemId, String)>,
     /// The playlist whose tracks are loading now.
     waiting: Option<ItemId>,
+    /// The playback request loading `waiting`.
+    request: Option<u64>,
 }
 
 impl gpui::EventEmitter<PlaylistShuffleEvent> for PlaylistShuffle {}
@@ -51,23 +55,25 @@ impl PlaylistShuffle {
         playback: Entity<Playback>,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.subscribe(&playback, |_, playback, event, cx| {
+        cx.subscribe(&playback, |_, _, event, cx| {
             let settled = match event {
+                PlaybackEvent::Requested { request } => Settled::Requested(*request),
                 PlaybackEvent::CollectionSettled {
+                    request,
                     origin,
                     played,
                     shuffled,
                 } => Settled::Collection {
+                    request: *request,
                     origin: origin.clone(),
                     played: *played,
                     shuffled: *shuffled,
                 },
-                PlaybackEvent::StartedPlayback => Settled::Started {
-                    origin: playback.read(cx).shown_origin(cx),
-                },
-                PlaybackEvent::EndedPlayback | PlaybackEvent::Paused | PlaybackEvent::Seeked => {
-                    return;
-                }
+                PlaybackEvent::CollectionCancelled { request } => Settled::Cancelled(*request),
+                PlaybackEvent::StartedPlayback
+                | PlaybackEvent::EndedPlayback
+                | PlaybackEvent::Paused
+                | PlaybackEvent::Seeked => return,
             };
             let shuffle = cx.entity();
             cx.defer(move |cx| {
@@ -99,10 +105,13 @@ impl PlaylistShuffle {
         fastrand::shuffle(&mut choices);
         self.press = self.press.wrapping_add(1);
         let press = self.press;
+        let base = self.playback.read(cx).request_id();
         self.attempt = (!choices.is_empty()).then_some(Attempt {
             press,
+            base,
             choices,
             waiting: None,
+            request: None,
         });
         if self.attempt.is_some() {
             let shuffle = cx.entity();
@@ -135,12 +144,13 @@ impl PlaylistShuffle {
                 return;
             };
             let origin = Origin::playlist(id.clone()).named(name);
-            let accepted = self
+            let request = self
                 .playback
                 .update(cx, |playback, cx| playback.shuffle_origin(origin, cx));
-            if accepted {
+            if let Some(request) = request {
                 if let Some(attempt) = self.attempt.as_mut() {
                     attempt.waiting = Some(id);
+                    attempt.request = Some(request);
                 }
                 return;
             }
@@ -149,40 +159,56 @@ impl PlaylistShuffle {
 
     /// Handles a playback event after the update that emitted it has finished.
     fn settled(&mut self, event: Settled, cx: &mut Context<Self>) {
-        let Some(attempt) = self.attempt.as_ref() else {
-            return;
-        };
-        let Some(waiting) = attempt.waiting.clone() else {
-            return;
-        };
         match event {
+            Settled::Requested(request) => {
+                let superseded =
+                    self.attempt
+                        .as_ref()
+                        .is_some_and(|attempt| match attempt.request {
+                            Some(mine) => mine != request,
+                            None => request > attempt.base,
+                        });
+                if superseded {
+                    self.attempt = None;
+                }
+            }
             Settled::Collection {
+                request,
                 origin,
                 played,
                 shuffled,
             } => {
-                if origin.whence == Whence::Playlist && origin.id == waiting {
-                    if !shuffled {
-                        // A newer ordinary press took the same collection over.
-                        self.attempt = None;
-                    } else if played {
-                        self.attempt = None;
-                        cx.emit(PlaylistShuffleEvent::Opened(waiting));
-                    } else {
-                        if let Some(attempt) = self.attempt.as_mut() {
-                            attempt.waiting = None;
-                        }
-                        self.next(cx);
-                    }
-                } else {
+                let Some(attempt) = self.attempt.as_ref() else {
+                    return;
+                };
+                let Some(waiting) = attempt.waiting.as_ref().filter(|waiting| {
+                    attempt.request == Some(request)
+                        && origin.whence == Whence::Playlist
+                        && origin.id == **waiting
+                }) else {
+                    return;
+                };
+                let waiting = waiting.clone();
+                if !shuffled {
+                    // A newer ordinary press took the same collection over.
                     self.attempt = None;
+                } else if played {
+                    self.attempt = None;
+                    cx.emit(PlaylistShuffleEvent::Opened(waiting));
+                } else {
+                    if let Some(attempt) = self.attempt.as_mut() {
+                        attempt.waiting = None;
+                        attempt.request = None;
+                    }
+                    self.next(cx);
                 }
             }
-            Settled::Started { origin } => {
-                let current = origin.as_ref().is_some_and(|origin| {
-                    origin.whence == Whence::Playlist && origin.id == waiting
-                });
-                if !current {
+            Settled::Cancelled(request) => {
+                if self
+                    .attempt
+                    .as_ref()
+                    .is_some_and(|attempt| attempt.request == Some(request))
+                {
                     self.attempt = None;
                 }
             }

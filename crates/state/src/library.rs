@@ -2345,7 +2345,9 @@ impl Library {
     /// none of its own and the setting asks for them. A provider that lists folders keeps its
     /// own outline, and turning the setting off leaves the playlist list flat.
     fn sync_named_outline(&mut self, shelf: Shelf, cx: &App) {
-        if self.feature::<dyn PlaylistFolders>(shelf, cx).is_some() {
+        if self.feature::<dyn PlaylistFolders>(shelf, cx).is_some()
+            || self.session.read(cx).native_playlist_folders(shelf)
+        {
             return;
         }
         if self.held(shelf).named_outline == Some(false) {

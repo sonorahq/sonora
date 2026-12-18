@@ -14,7 +14,7 @@ use state::{
 use ui::rank::{ESSENTIAL, HANDY, NICE, SPARE};
 use ui::{Cell, ColumnSpec, Menu, Pin, PinKind, Sort, TableSource, Width};
 
-use crate::shared::blend::{self, Joined, Reach};
+use crate::shared::blend::{self, Reach};
 use crate::shared::cards::folder_pin;
 use crate::shared::cells::{
     self, ArtworkCell, DATE, IndexCell, LinkCell, NUMBER, TRAILING, TextCell,
@@ -102,14 +102,17 @@ pub(crate) struct PlaylistSource {
     index: RefCell<Option<Rc<ScopedIndex>>>,
 }
 
-/// The rows a scoped folder lists: direct playlists first, then direct child folders.
-enum ScopedRow {
+/// One row of a [`PlaylistSource`], named by what it opens rather than its place in the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PlaylistRow {
     Playlist(ItemId),
     Folder(ItemId),
 }
 
 struct ScopedIndex {
-    rows: Vec<ScopedRow>,
+    rows: Vec<PlaylistRow>,
+    /// How many direct playlists precede the child folders among the rows.
+    playlists: usize,
 }
 
 impl PlaylistSource {
@@ -153,7 +156,94 @@ impl PlaylistSource {
 
     /// Whether the page badges its local playlists, see `Reach::marks_local`.
     pub(crate) fn marks_local(&self, cx: &App) -> bool {
-        self.reach.marks_local(self.playlists(cx).mixed())
+        self.reach.marks_local(self.mixed(cx))
+    }
+
+    /// Whether the source lists both shelves together. A scoped folder belongs to one shelf,
+    /// so checking it never has to collect its playlists.
+    fn mixed(&self, cx: &App) -> bool {
+        match &self.folder {
+            Some(_) => false,
+            None => blend::joined(self.library.read(cx), LibraryState::playlists).mixed(),
+        }
+    }
+
+    /// The playlist or folder at a source row, used to keep selection identity across a
+    /// rebuild of the folder.
+    pub(crate) fn row_key(&self, row: usize, cx: &App) -> Option<PlaylistRow> {
+        let library = self.library.read(cx);
+        match &self.folder {
+            Some(_) => self.scoped_index(cx)?.rows.get(row).cloned(),
+            None => {
+                let playlists = self.playlist_count(cx);
+                if row < playlists {
+                    return blend::joined(library, LibraryState::playlists)
+                        .get(row)
+                        .map(|playlist| PlaylistRow::Playlist(playlist.id.clone()));
+                }
+                let index = row - playlists;
+                let streaming = library.outline(Shelf::Streaming).top();
+                if let Some(id) = streaming.get(index) {
+                    return Some(PlaylistRow::Folder(id.clone()));
+                }
+                library
+                    .outline(Shelf::Local)
+                    .top()
+                    .get(index.checked_sub(streaming.len())?)
+                    .map(|id| PlaylistRow::Folder(id.clone()))
+            }
+        }
+    }
+
+    /// The source row a previously selected playlist or folder now sits at.
+    pub(crate) fn row_of(&self, key: &PlaylistRow, cx: &App) -> Option<usize> {
+        let library = self.library.read(cx);
+        match (&self.folder, key) {
+            (Some(_), key) => self
+                .scoped_index(cx)?
+                .rows
+                .iter()
+                .position(|row| row == key),
+            (None, PlaylistRow::Playlist(id)) => {
+                let streaming = library.state(Shelf::Streaming).playlists();
+                match streaming.iter().position(|playlist| playlist.id == *id) {
+                    Some(row) => Some(row),
+                    None => {
+                        let local = library.state(Shelf::Local).playlists();
+                        local
+                            .iter()
+                            .position(|playlist| playlist.id == *id)
+                            .map(|row| streaming.len() + row)
+                    }
+                }
+            }
+            (None, PlaylistRow::Folder(id)) => {
+                let playlists = self.playlist_count(cx);
+                let streaming = library.outline(Shelf::Streaming).top();
+                match streaming.iter().position(|folder| folder == id) {
+                    Some(row) => Some(playlists + row),
+                    None => {
+                        let local = library.outline(Shelf::Local).top();
+                        local
+                            .iter()
+                            .position(|folder| folder == id)
+                            .map(|row| playlists + streaming.len() + row)
+                    }
+                }
+            }
+        }
+    }
+
+    /// How many playlist rows precede the folder rows in the source's row order.
+    fn playlist_count(&self, cx: &App) -> usize {
+        let library = self.library.read(cx);
+        match &self.folder {
+            Some(_) => self.scoped_index(cx).map_or(0, |index| index.playlists),
+            None => {
+                library.state(Shelf::Streaming).playlists().len()
+                    + library.state(Shelf::Local).playlists().len()
+            }
+        }
     }
 
     pub(crate) fn at(&self, row: usize, cx: &App) -> Option<Playlist> {
@@ -195,40 +285,18 @@ impl PlaylistSource {
         let mut rows = Vec::with_capacity(entries.len());
         for entry in entries {
             if let Filed::Playlist(id) = entry {
-                rows.push(ScopedRow::Playlist(id.clone()));
+                rows.push(PlaylistRow::Playlist(id.clone()));
             }
         }
+        let playlists = rows.len();
         for entry in entries {
             if let Filed::Folder(id) = entry {
-                rows.push(ScopedRow::Folder(id.clone()));
+                rows.push(PlaylistRow::Folder(id.clone()));
             }
         }
-        let index = Rc::new(ScopedIndex { rows });
+        let index = Rc::new(ScopedIndex { rows, playlists });
         *self.index.borrow_mut() = Some(index.clone());
         Some(index)
-    }
-
-    /// The playlists listed, the streaming ones first for the whole library, or the direct
-    /// playlists inside the scoped folder.
-    fn playlists<'a>(&self, cx: &'a App) -> ListedPlaylists<'a> {
-        let library = self.library.read(cx);
-        match &self.folder {
-            None => ListedPlaylists::Shelves(blend::joined(library, LibraryState::playlists)),
-            Some(_) => ListedPlaylists::Folder(
-                self.scoped_index(cx)
-                    .map(|index| {
-                        index
-                            .rows
-                            .iter()
-                            .filter_map(|row| match row {
-                                ScopedRow::Playlist(id) => library.playlist(id),
-                                ScopedRow::Folder(_) => None,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-            ),
-        }
     }
 
     fn folder<'a>(&self, row: usize, cx: &'a App) -> Option<&'a Folder> {
@@ -236,8 +304,7 @@ impl PlaylistSource {
         match &self.folder {
             None => {
                 let streaming = library.outline(Shelf::Streaming).top();
-                let listed = library.state(Shelf::Streaming).playlists().len()
-                    + library.state(Shelf::Local).playlists().len();
+                let listed = self.playlist_count(cx);
                 let index = row.checked_sub(listed)?;
                 if let Some(id) = streaming.get(index) {
                     return library.outline(Shelf::of(id)).folder(id);
@@ -247,8 +314,8 @@ impl PlaylistSource {
                 library.outline(Shelf::of(id)).folder(id)
             }
             Some(folder) => match self.scoped_index(cx)?.rows.get(row)? {
-                ScopedRow::Folder(id) => library.outline(Shelf::of(folder)).folder(id),
-                ScopedRow::Playlist(_) => None,
+                PlaylistRow::Folder(id) => library.outline(Shelf::of(folder)).folder(id),
+                PlaylistRow::Playlist(_) => None,
             },
         }
     }
@@ -258,8 +325,8 @@ impl PlaylistSource {
         match &self.folder {
             None => blend::joined(library, LibraryState::playlists).get(row),
             Some(_) => match self.scoped_index(cx)?.rows.get(row)? {
-                ScopedRow::Playlist(id) => library.playlist(id),
-                ScopedRow::Folder(_) => None,
+                PlaylistRow::Playlist(id) => library.playlist(id),
+                PlaylistRow::Folder(_) => None,
             },
         }
     }
@@ -294,6 +361,7 @@ impl PlaylistSource {
                 playlist.track_count > 0 && count >= low - 0.5 && count <= high + 0.5
             })
             && self.available(playlist, cx)
+            && (!self.downloaded || downloaded(&playlist.id, cx))
             && (holds(&title, query) || holds(&playlist.owner, query))
     }
 
@@ -389,8 +457,7 @@ impl TableSource for PlaylistSource {
         match &self.folder {
             None => {
                 let library = self.library.read(cx);
-                library.state(Shelf::Streaming).playlists().len()
-                    + library.state(Shelf::Local).playlists().len()
+                self.playlist_count(cx)
                     + library.outline(Shelf::Streaming).top().len()
                     + library.outline(Shelf::Local).top().len()
             }
@@ -437,27 +504,39 @@ impl TableSource for PlaylistSource {
 
     /// Orders folders among themselves by name or by the tracks their playlists hold. The table
     /// puts folders ahead of the playlists through `leads`; other fields leave their order alone.
+    /// Playlist keys resolve by their source row, so an unresolved row before a resolved one
+    /// never shifts the others into the wrong group or keys them by another playlist.
     fn sort(&self, field: PlaylistField, direction: Sort, rows: &mut [usize], cx: &App) {
-        let listed = self.playlists(cx).len();
-        rows.sort_by_key(|&row| row >= listed);
-        let (playlists, folders) = rows.split_at_mut(rows.partition_point(|&row| row < listed));
-        let items = self.playlists(cx);
+        let playlist_rows = self.playlist_count(cx);
+        rows.sort_by_key(|&row| row >= playlist_rows);
+        let (playlists, folders) =
+            rows.split_at_mut(rows.partition_point(|&row| row < playlist_rows));
         match field {
             PlaylistField::Name => {
                 let folder_name =
                     |row: &usize| self.folder(*row, cx).map(|folder| folder.name.as_str());
                 sort_folded_by(folders, direction, folder_name);
-                let titles: Vec<SharedString> = items
-                    .iter()
-                    .map(|playlist| self.title(playlist, cx))
+                let titles: Vec<Option<SharedString>> = (0..playlist_rows)
+                    .map(|row| {
+                        self.playlist(row, cx)
+                            .map(|playlist| self.title(playlist, cx))
+                    })
                     .collect();
                 sort_folded_by(playlists, direction, |row| {
-                    titles.get(*row).map(|title| title.as_str())
+                    titles.get(*row).and_then(|title| title.as_deref())
                 });
             }
-            PlaylistField::Owner => sort_folded_by(playlists, direction, |row| {
-                items.get(*row).map(|playlist| playlist.owner.as_str())
-            }),
+            PlaylistField::Owner => {
+                let owners: Vec<Option<SharedString>> = (0..playlist_rows)
+                    .map(|row| {
+                        self.playlist(row, cx)
+                            .map(|playlist| SharedString::from(playlist.owner.clone()))
+                    })
+                    .collect();
+                sort_folded_by(playlists, direction, |row| {
+                    owners.get(*row).and_then(|owner| owner.as_deref())
+                });
+            }
             PlaylistField::TrackCount => {
                 let tracks = |row: &usize| {
                     self.folder(*row, cx)
@@ -469,7 +548,9 @@ impl TableSource for PlaylistSource {
                         folders.sort_by_cached_key(|row| std::cmp::Reverse(tracks(row)))
                     }
                 }
-                let counts: Vec<u32> = items.iter().map(|playlist| playlist.track_count).collect();
+                let counts: Vec<Option<u32>> = (0..playlist_rows)
+                    .map(|row| self.playlist(row, cx).map(|playlist| playlist.track_count))
+                    .collect();
                 match direction {
                     Sort::Ascending => {
                         playlists.sort_by_key(|row| counts.get(*row).copied());
@@ -480,8 +561,9 @@ impl TableSource for PlaylistSource {
                 }
             }
             PlaylistField::Modified => {
-                let stamps: Vec<Option<i64>> =
-                    items.iter().map(|playlist| playlist.modified_at).collect();
+                let stamps: Vec<Option<Option<i64>>> = (0..playlist_rows)
+                    .map(|row| self.playlist(row, cx).map(|playlist| playlist.modified_at))
+                    .collect();
                 match direction {
                     Sort::Ascending => {
                         playlists.sort_by_key(|row| stamps.get(*row).copied());
@@ -527,7 +609,7 @@ impl TableSource for PlaylistSource {
                 on: self.downloaded,
             }));
         }
-        axes.extend(self.reach.axes(self.playlists(cx).mixed()));
+        axes.extend(self.reach.axes(self.mixed(cx)));
         axes
     }
 
@@ -655,39 +737,6 @@ impl TableSource for PlaylistSource {
                 .into_any_element(),
             PlaylistField::Index => cell.frame().into_any_element(),
         }
-    }
-}
-
-/// The playlists a [`PlaylistSource`] lists, read across both shelves or directly from a folder.
-enum ListedPlaylists<'a> {
-    Shelves(Joined<'a, Playlist>),
-    Folder(Vec<&'a Playlist>),
-}
-
-impl<'a> ListedPlaylists<'a> {
-    fn len(&self) -> usize {
-        match self {
-            Self::Shelves(playlists) => playlists.len(),
-            Self::Folder(playlists) => playlists.len(),
-        }
-    }
-
-    fn get(&self, row: usize) -> Option<&'a Playlist> {
-        match self {
-            Self::Shelves(playlists) => playlists.get(row),
-            Self::Folder(playlists) => playlists.get(row).copied(),
-        }
-    }
-
-    fn mixed(&self) -> bool {
-        match self {
-            Self::Shelves(playlists) => playlists.mixed(),
-            Self::Folder(_) => false,
-        }
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &'a Playlist> + '_ {
-        (0..self.len()).filter_map(|row| self.get(row))
     }
 }
 
