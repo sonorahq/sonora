@@ -27,6 +27,7 @@ if (-not $bash) {
 }
 Push-Location $root
 try {
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue target/licenses
     & $bash scripts/install-licenses.sh target/licenses
     if ($LASTEXITCODE -ne 0) {
         throw "install-licenses.sh failed with exit code $LASTEXITCODE"
