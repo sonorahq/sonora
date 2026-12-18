@@ -216,6 +216,8 @@ pub struct Attributes<'a> {
     pub kind: Leaf<'a>,
     /// Whether a recommendation group has a page of its own that lists more than its shelf.
     pub has_see_all: Leaf<'a>,
+    /// Whether a station is a live broadcast, which plays no tracks of its own.
+    pub is_live: Leaf<'a>,
     #[serde(deserialize_with = "loose")]
     pub genre_names: Vec<Leaf<'a>>,
     /// Present whenever Apple sent play parameters, which is what makes a song streamable. Apple
@@ -246,6 +248,8 @@ pub struct PlayParams<'a> {
     pub reporting_id: Leaf<'a>,
     /// The catalog id a library playlist was shared under. A playlist never shared has none.
     pub global_id: Leaf<'a>,
+    /// The hash Apple's play reports name a station by, beside its id. Not every station has one.
+    pub station_hash: Leaf<'a>,
 }
 
 #[derive(Default, Deserialize)]
@@ -1148,6 +1152,20 @@ pub fn playlist(value: &Resource) -> Option<Playlist> {
         },
         modified_at: moment(attributes.last_modified_date.as_str()),
         read_only: false,
+    })
+}
+
+/// A station that plays tracks. A live one is a broadcast with no tracks to queue, so it is left
+/// out.
+pub fn station(value: &Resource) -> Option<music::Station> {
+    let attributes = value.attributes.as_ref()?;
+    if attributes.is_live.as_bool() == Some(true) {
+        return None;
+    }
+    Some(music::Station {
+        id: ItemId::provider(value.id.as_str()?),
+        name: text(&attributes.name)?,
+        cover: artwork(attributes, ART),
     })
 }
 

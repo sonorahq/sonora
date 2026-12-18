@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, Task};
-use music::{ArtistRef, ItemId, Plays, Track, TrackId};
+use music::{ArtistRef, ItemId, PlayedFrom, Plays, Track, TrackId};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params, params_from_iter};
 use storage::Database;
@@ -821,14 +821,18 @@ impl History {
         let Some(client) = self.session.read(cx).client() else {
             return;
         };
-        let playlist_id = self
+        let from = self
             .playback
             .read(cx)
             .origin(cx)
-            .filter(|origin| origin.whence == Whence::Playlist)
-            .map(|origin| origin.id.to_string());
+            .filter(|origin| matches!(origin.whence, Whence::Playlist | Whence::Station))
+            .map(|origin| (origin.whence, origin.id.to_string()));
         self.io.spawn(async move {
-            if let Err(error) = client.report_play(&track_id, playlist_id.as_deref()).await {
+            let from = from.as_ref().map(|(whence, id)| match whence {
+                Whence::Station => PlayedFrom::Station(id),
+                _ => PlayedFrom::Playlist(id),
+            });
+            if let Err(error) = client.report_play(&track_id, from).await {
                 log::warn!("history: cannot report the play to the provider: {error:#}");
             }
         });

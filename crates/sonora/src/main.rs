@@ -31,10 +31,10 @@ use gpui::{
     App, AppContext as _, Bounds, Pixels, QuitMode, Size, TitlebarOptions, WindowBounds,
     WindowOptions, px, size,
 };
-use music::LyricsProvider;
 use music::link::Linked;
+use music::{ItemId, LyricsProvider};
 use router::{Destination, Screen};
-use state::{Opened, Outcome, Sonora, Toasts};
+use state::{Opened, Origin, Outcome, Sonora, Toasts};
 use ui::ActiveTheme as _;
 use ui::ThemeKind;
 use views::Root;
@@ -234,9 +234,17 @@ fn main() -> ExitCode {
         // that state exists to open them into. A link waits there for its provider to sign in.
         cx.subscribe(
             &Sonora::global(cx).links.clone(),
-            |_, opened: &Opened, cx| {
-                if let Some(destination) = destination(&opened.0) {
-                    router::navigate(destination, cx);
+            |_, opened: &Opened, cx| match &opened.0 {
+                // A station has no page, so its link plays it.
+                Linked::Station(id) => {
+                    let origin = Origin::station(ItemId::provider(id.as_str()));
+                    let playback = Sonora::global(cx).playback.clone();
+                    playback.update(cx, |playback, cx| playback.play_origin(origin, cx));
+                }
+                linked => {
+                    if let Some(destination) = destination(linked) {
+                        router::navigate(destination, cx);
+                    }
                 }
             },
         )
@@ -335,7 +343,7 @@ fn destination(linked: &Linked) -> Option<Destination> {
         Linked::Artist(id) => Some(Destination::Artist(id.clone().into())),
         Linked::Playlist(id) => Some(Destination::Playlist(id.clone().into())),
         Linked::User(id) => Some(Destination::User(id.clone().into())),
-        Linked::Jam(_) | Linked::Short => None,
+        Linked::Station(_) | Linked::Jam(_) | Linked::Short => None,
     }
 }
 
@@ -434,7 +442,11 @@ fn open_window(cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     let decorations = settings.window_decorations();
     #[cfg(target_os = "macos")]
-    let traffic_lights = views::traffic_lights(settings, cx.theme().metrics.title_bar);
+    let traffic_lights = {
+        // AppKit places the buttons in screen points before the window takes its zoom.
+        let zoom = settings.interface_scale();
+        views::traffic_lights(settings, cx.theme().metrics.title_bar, zoom).map(|side| side * zoom)
+    };
     #[cfg(not(target_os = "macos"))]
     let traffic_lights = gpui::point(px(9.), px(9.));
     let look = settings.look();
@@ -469,6 +481,7 @@ fn open_window(cx: &mut App) {
             #[cfg(target_os = "linux")]
             x11_icon::install(window);
             window.set_rem_size(cx.theme().font_size);
+            window.set_zoom(Sonora::global(cx).settings.read(cx).interface_scale(), cx);
             #[cfg(target_os = "windows")]
             set_corner_preference(
                 window,

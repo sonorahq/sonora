@@ -532,6 +532,15 @@ impl RadioStation {
     }
 }
 
+/// A station a streaming provider plays without end, as Apple Music's. It lists nothing, since
+/// what it plays is picked as it plays, so it starts where anything else would open a page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Station {
+    pub id: ItemId,
+    pub name: String,
+    pub cover: Option<String>,
+}
+
 /// What the listener typed for a station they add or change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StationDraft {
@@ -830,6 +839,7 @@ pub enum GenreItem {
     Genre(Genre),
     Track(Track),
     Artist(SavedArtist),
+    Station(Station),
 }
 
 /// A page a shelf is the first row of, which the shelf's heading opens.

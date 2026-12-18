@@ -354,7 +354,11 @@ impl MusicApi for YouTubeClient {
 
     /// Records the play in the account's YouTube Music history, which is what its Recap counts.
     /// A guest session keeps no history and sends nothing.
-    async fn report_play(&self, track_id: &str, _playlist_id: Option<&str>) -> Result<()> {
+    async fn report_play(
+        &self,
+        track_id: &str,
+        _from: Option<music::PlayedFrom<'_>>,
+    ) -> Result<()> {
         self.api.record_play(track_id).await
     }
 

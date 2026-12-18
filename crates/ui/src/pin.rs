@@ -24,7 +24,12 @@ pub enum PinKind {
     Song,
     /// The listener's liked songs, which open the library's Songs page.
     Liked,
-    /// A radio station, which has no page and tunes in when opened.
+    /// A radio station, which has no page and tunes in when opened. Saved pins name it by its
+    /// old name.
+    #[serde(rename = "station")]
+    Radio,
+    /// A station of the streaming provider's own. It has no page either, and plays when opened.
+    #[serde(rename = "provider-station")]
     Station,
 }
 
@@ -43,7 +48,7 @@ impl PinKind {
             Self::Folder => "icons/folder.svg",
             Self::Song => "icons/music.svg",
             Self::Liked => "icons/heart-filled.svg",
-            Self::Station => "icons/radio.svg",
+            Self::Radio | Self::Station => "icons/radio.svg",
         }
     }
 
@@ -55,7 +60,8 @@ impl PinKind {
             Self::Folder => "kind-folder",
             Self::Song => "kind-song",
             Self::Liked => "kind-playlist",
-            Self::Station => "kind-station",
+            Self::Radio => "kind-station",
+            Self::Station => "kind-provider-station",
         }
     }
 }
@@ -347,5 +353,12 @@ mod tests {
             "an album selection drags the pressed album alone"
         );
         assert_eq!(dragged.pins().len(), 1);
+    }
+
+    #[test]
+    fn saved_radio_pins_keep_their_kind() {
+        let kind = |text: &str| serde_json::from_str::<PinKind>(text).unwrap();
+        assert_eq!(kind(r#""station""#), PinKind::Radio);
+        assert_eq!(kind(r#""provider-station""#), PinKind::Station);
     }
 }

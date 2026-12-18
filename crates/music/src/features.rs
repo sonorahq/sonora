@@ -20,7 +20,7 @@ use crate::{
     Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, Isrc, ItemId,
     MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind,
     RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
-    SmartRules, StationDraft, Track, TrackId, TrackTags,
+    SmartRules, Station, StationDraft, Track, TrackId, TrackTags,
 };
 
 /// A type that can sit in [`Features`]. Only the feature traits and facts of this module
@@ -93,6 +93,25 @@ pub trait CollectionRadio: Send + Sync {
         &self,
         seed: RadioSeed,
         id: &str,
+        from: Option<&str>,
+    ) -> Result<(Vec<Track>, Option<String>)>;
+}
+
+/// The provider plays stations of its own, which never end, as Apple Music does. A station goes
+/// on stretch by stretch for as long as it is listened to.
+#[async_trait]
+pub trait Stations: Send + Sync {
+    /// The station `station_id` names, as a link to it is opened.
+    async fn station(&self, station_id: &str) -> Result<Station>;
+
+    /// The link that shares `station_id`, or `None` for a station nobody else can open.
+    fn share_url(&self, station_id: &str) -> Option<String>;
+
+    /// The next stretch of `station_id`, from its start or from `from`, a continuation an
+    /// earlier call answered with. A station with no continuation has nothing more to play.
+    async fn stretch(
+        &self,
+        station_id: &str,
         from: Option<&str>,
     ) -> Result<(Vec<Track>, Option<String>)>;
 }
@@ -500,6 +519,7 @@ pub struct TrackOpensDetails;
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
 impl Feature for dyn NewReleases {}
+impl Feature for dyn Stations {}
 impl Feature for dyn EditorsPicks {}
 impl Feature for dyn ShelfPages {}
 impl Feature for dyn Pins {}

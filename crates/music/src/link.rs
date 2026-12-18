@@ -22,6 +22,8 @@ pub enum Linked {
     Album(String),
     Artist(String),
     Playlist(String),
+    /// A station of the provider's own, which [`crate::features::Stations`] plays.
+    Station(String),
     User(String),
     /// A group session to join, kept as the whole link since the device network reads it.
     Jam(String),

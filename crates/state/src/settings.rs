@@ -532,6 +532,9 @@ struct Appearance {
     /// How wide pages stretch on a wide window, by its id. See `PageWidth`.
     page_width: String,
     font_size: f32,
+    /// How many times larger than the display's own scale the whole interface draws, icons
+    /// and spacing included.
+    interface_scale: f32,
     /// Whether the app paints its frosted treatments. The key kept its old name, which stood
     /// for a blurred desktop behind the window, so a stored preference carries over.
     blur: bool,
@@ -992,6 +995,7 @@ impl Default for Appearance {
             row_size: RowSize::default().id().to_owned(),
             page_width: PageWidth::default().id().to_owned(),
             font_size: DEFAULT_FONT_SIZE,
+            interface_scale: 1.,
             blur: true,
             fullscreen_controls_autohide: FullscreenControlsAutohide::Automatic.id().to_owned(),
             backdrops: true,
@@ -2244,6 +2248,14 @@ impl AppSettings {
             .clamp(ui::MIN_FONT, ui::MAX_FONT)
     }
 
+    /// How many times larger than the display's own scale the window draws everything.
+    pub fn interface_scale(&self) -> f32 {
+        self.values
+            .appearance
+            .interface_scale
+            .clamp(ui::MIN_SCALE, ui::MAX_SCALE)
+    }
+
     /// Whether the window's fills are thinned to show what is behind them: the background
     /// image when there is one, the desktop otherwise.
     pub fn transparent(&self) -> bool {
@@ -3285,6 +3297,13 @@ impl AppSettings {
 
     pub fn reset_font_size(&mut self, cx: &mut Context<Self>) {
         self.set_font_size(DEFAULT_FONT_SIZE, cx);
+    }
+
+    /// Keeps `scale` to two decimals, so the file holds `1.1` rather than a float's tail.
+    pub fn set_interface_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
+        let scale = (scale.clamp(ui::MIN_SCALE, ui::MAX_SCALE) * 100.).round() / 100.;
+        self.values.appearance.interface_scale = scale;
+        self.schedule_save(cx);
     }
 
     /// Makes the window see-through to the desktop or opaque. A window with a background
