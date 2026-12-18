@@ -10063,6 +10063,7 @@ dependencies = [
  "engine",
  "fastrand",
  "futures",
+ "jiff 1.1.1",
  "log",
  "lyrics",
  "mdns-sd",
