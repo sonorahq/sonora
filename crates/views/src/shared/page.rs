@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -69,6 +70,23 @@ struct Sticky {
     /// How far below the page's top padding the hero's cover stands at rest.
     rise: Pixels,
     heights: FoldHeights,
+}
+
+impl Sticky {
+    /// The scroll offsets across which the pinned hero folds, which a scroll glides straight
+    /// through, so the hero folds or opens in one motion. Reduced motion folds it in one step and
+    /// needs none.
+    fn folding(&self, lead: Pixels, cx: &App) -> Option<Range<Pixels>> {
+        if cx.reduce_motion() {
+            return None;
+        }
+        let resting = self.heights.resting(lead + self.rise);
+        Some(Fold::span(
+            resting.start,
+            resting.height,
+            self.heights.compact,
+        ))
+    }
 }
 
 impl Page {
@@ -208,6 +226,36 @@ impl Page {
         (fold, resting.above)
     }
 
+    /// The room the page keeps under its last child so that a page which scrolls into the
+    /// hero's fold can scroll all the way through it, and the hero never has to rest half folded
+    /// at the foot of a short page. It is measured against the scroll range of the frame before.
+    fn fold_room(&self, folding: &Range<Pixels>, window: &mut Window, cx: &mut App) -> Pixels {
+        let room = window.use_keyed_state((self.id.clone(), "fold-room"), cx, |_, _| Pixels::ZERO);
+        let held = *room.read(cx);
+        let reach = self.bar.read(cx).hidden() - held;
+        let scale = window.scale_factor();
+        let pixel = px(1. / scale);
+        // Layout and the scroll range round the spacer by a fraction of a device pixel, so a
+        // room that stands keeps within a device pixel of what it measures, or it would flicker.
+        let slack = match held > Pixels::ZERO {
+            true => pixel,
+            false => Pixels::ZERO,
+        };
+        let wanted = match reach + slack > folding.start {
+            true => px(((folding.end - reach).max(Pixels::ZERO).as_f32() * scale).ceil() / scale),
+            false => Pixels::ZERO,
+        };
+        let wanted = match wanted < held && held - wanted <= pixel {
+            true => held,
+            false => wanted,
+        };
+        if wanted != held {
+            room.update(cx, |room, _| *room = wanted);
+            window.request_animation_frame();
+        }
+        wanted
+    }
+
     /// Fits the table to the page and tells it which of its rows show below the `covered` top
     /// of the viewport, which a pinned hero takes.
     fn follow_table(
@@ -287,6 +335,14 @@ impl RenderOnce for Page {
             self.bar.read(cx).quantize(window);
         }
         let fold = sticky.as_ref().map(|sticky| self.fold(sticky, lead, cx));
+        let folding = sticky.as_ref().and_then(|sticky| sticky.folding(lead, cx));
+        let room = folding
+            .as_ref()
+            .map_or(Pixels::ZERO, |folding| self.fold_room(folding, window, cx));
+        if room > Pixels::ZERO {
+            self.parts
+                .push(Part::Element(div().h(room).into_any_element()));
+        }
         // A glide springs the page between frames of its own, and the hero follows each.
         if fold.is_some() && self.bar.read(cx).presentation().y != Pixels::ZERO {
             window.request_animation_frame();
@@ -353,6 +409,7 @@ impl RenderOnce for Page {
             .bottom_inset(Chrome::track_bottom(cx))
             .top_inset(top)
             .children(parts)
+            .when_some(folding, Scroller::snap_past)
             .when_some(hero, Scroller::overlay);
 
         sides.pad(scroller)
