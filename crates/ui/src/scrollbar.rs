@@ -541,13 +541,15 @@ impl Scrollbar {
     fn keep_out_of_band(&mut self, window: &mut Window) {
         let offset = self.offset();
         let was = std::mem::replace(&mut self.checked, offset);
+        let heading = self.heading.take();
         let Some(band) = self.snap_band.clone() else {
             return;
         };
+        let band = band.start..band.end.min(self.hidden());
         if self.glide.gliding() || self.middle_scroll.is_some_and(|m| m.crossing.is_some()) {
             return;
         }
-        let down = match (self.heading.take(), offset == was) {
+        let down = match (heading, offset == was) {
             (Some(down), _) => down,
             (None, true) => offset - band.start > band.end - offset,
             (None, false) => offset > was,
@@ -672,6 +674,7 @@ impl Scrollbar {
         middle.last = now;
         // A glide carrying the region through the snap band runs its course first.
         if self.snapping && self.glide.gliding() {
+            middle.crossing = None;
             self.middle_scroll = Some(middle);
             self.schedule_middle_scroll(window, cx);
             return;
@@ -708,7 +711,9 @@ impl Scrollbar {
             .snap_band
             .clone()
             .map(|band| band.start..band.end.min(hidden))
-            .filter(|band| within(offset, band))
+            // The whole band counts here, not just past the slack, so the crossing holds from
+            // the first frame inside it even when quantizing moves the offset a fraction on.
+            .filter(|band| offset > band.start && offset < band.end)
             .map(|band| {
                 let least = (band.end - band.start).as_f32() / SNAP_CROSSING.as_secs_f32();
                 middle

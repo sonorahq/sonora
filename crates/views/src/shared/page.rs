@@ -233,9 +233,21 @@ impl Page {
         let room = window.use_keyed_state((self.id.clone(), "fold-room"), cx, |_, _| Pixels::ZERO);
         let held = *room.read(cx);
         let reach = self.bar.read(cx).hidden() - held;
-        let wanted = match reach > folding.start {
-            true => (folding.end - reach).max(Pixels::ZERO).ceil(),
+        let scale = window.scale_factor();
+        let pixel = px(1. / scale);
+        // Layout and the scroll range round the spacer by a fraction of a device pixel, so a
+        // room that stands keeps within a device pixel of what it measures, or it would flicker.
+        let slack = match held > Pixels::ZERO {
+            true => pixel,
             false => Pixels::ZERO,
+        };
+        let wanted = match reach + slack > folding.start {
+            true => px(((folding.end - reach).max(Pixels::ZERO).as_f32() * scale).ceil() / scale),
+            false => Pixels::ZERO,
+        };
+        let wanted = match wanted < held && held - wanted <= pixel {
+            true => held,
+            false => wanted,
         };
         if wanted != held {
             room.update(cx, |room, _| *room = wanted);
