@@ -53,7 +53,7 @@ pub struct Scroller {
     keys: Option<Vec<usize>>,
     /// Chrome laid over the region where it stands rather than scrolled with the content.
     overlay: Option<AnyElement>,
-    /// The offsets the reader's scroll never comes to rest between.
+    /// The offsets the reader's scroll glides through rather than lands in.
     snap_past: Option<Range<Pixels>>,
 }
 
@@ -208,9 +208,9 @@ impl Scroller {
         self
     }
 
-    /// Keeps the reader's scroll from coming to rest between the offsets of `band`, in the
-    /// positive pixels `Scrollbar::offset` reports. A wheel or touchpad scroll that stops inside
-    /// it glides on to the end it was heading for.
+    /// Keeps the reader's scroll out of the offsets of `band`, in the positive pixels
+    /// `Scrollbar::offset` reports. A wheel or touchpad scroll that would land inside it glides on
+    /// through to the end it was heading for, in the same motion.
     pub fn snap_past(mut self, band: Range<Pixels>) -> Self {
         self.snap_past = Some(band);
         self
@@ -321,12 +321,12 @@ impl RenderOnce for Scroller {
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 mark_scrolling(cx);
-                gliding.update(cx, |bar, cx| {
+                gliding.update(cx, |bar, _| {
                     match event.delta.precise() {
                         true => bar.stirred(),
                         false => bar.nudge(window),
                     }
-                    bar.heard(event, window, cx);
+                    bar.heard(event, window);
                 });
             })
             .children(children);

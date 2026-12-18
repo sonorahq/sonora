@@ -73,8 +73,8 @@ struct Sticky {
 }
 
 impl Sticky {
-    /// The scroll offsets across which the pinned hero folds, which a scroll never stops
-    /// between, so the hero always rests open or compact. Reduced motion folds it in one step and
+    /// The scroll offsets across which the pinned hero folds, which a scroll glides straight
+    /// through, so the hero folds or opens in one motion. Reduced motion folds it in one step and
     /// needs none.
     fn folding(&self, lead: Pixels, cx: &App) -> Option<Range<Pixels>> {
         if cx.reduce_motion() {

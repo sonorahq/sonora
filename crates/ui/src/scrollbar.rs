@@ -7,7 +7,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Context, DragMoveEvent, Empty, EntityId, ListState, MouseButton,
     MouseDownEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SpringConfig, Task,
-    TouchPhase, WeakEntity, Window, anchored, deferred, div, img, point, px,
+    WeakEntity, Window, anchored, deferred, div, img, point, px,
 };
 
 use crate::glide::Glide;
@@ -44,10 +44,8 @@ const ACTIVE: f32 = 0.55;
 const MIDDLE_SCROLL_DEADZONE: Pixels = px(8.);
 const MIDDLE_SCROLL_SPEED: f32 = 16.;
 const MIDDLE_SCROLL_MAX_SPEED: f32 = 200000.;
-/// How long the wheel and touchpad have to stay quiet before a scroll counts as stopped.
-const SETTLE: Duration = Duration::from_millis(150);
-/// How far inside a band the scroll may stop and still count as at its end.
-const SETTLE_SLACK: Pixels = px(0.5);
+/// How far inside a snap band a scroll may land and still count as at its end.
+const SNAP_SLACK: Pixels = px(0.5);
 /// The glyph drawn where a middle-button auto-scroll was pressed, as browsers do.
 const MIDDLE_SCROLL_MARKER: &str = "icons/scroll.svg";
 
@@ -198,14 +196,9 @@ pub struct Scrollbar {
     /// The part of the offset `quantize` rounded off, which the next frame adds back so motion
     /// smaller than a device pixel per frame still adds up.
     remainder: Slot<Pixels>,
-    /// The offsets the reader's scroll never comes to rest between. See [`Self::snap_past`].
+    /// The offsets the reader's scroll glides through rather than lands in. See
+    /// [`Self::snap_past`].
     snap_band: Option<Range<Pixels>>,
-    /// Whether fingers rest on the touchpad, which holds the scroll where they leave it.
-    touching: bool,
-    /// Whether the reader last scrolled down, which picks the end of the band a stop glides to.
-    heading_down: bool,
-    /// The wait for the wheel or touchpad to go quiet before the scroll leaves the band.
-    settling: Option<Task<()>>,
 }
 
 impl Scrollbar {
@@ -236,9 +229,6 @@ impl Scrollbar {
             middle_scroll: None,
             remainder: Slot::new(Pixels::ZERO),
             snap_band: None,
-            touching: false,
-            heading_down: false,
-            settling: None,
         }
     }
 
@@ -373,7 +363,6 @@ impl Scrollbar {
     /// no smoothing, but it is still theirs, and anything following the view has
     /// to know to stop.
     pub fn stirred(&mut self) {
-        self.settling = None;
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
@@ -393,7 +382,6 @@ impl Scrollbar {
     }
 
     pub fn aim(&mut self, to: Pixels, window: &mut Window) {
-        self.settling = None;
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.aim(list, point(Pixels::ZERO, to), window),
@@ -403,7 +391,6 @@ impl Scrollbar {
     }
 
     pub fn place(&mut self, at: Pixels) {
-        self.settling = None;
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.jump(list, point(Pixels::ZERO, at)),
@@ -471,68 +458,27 @@ impl Scrollbar {
         }
     }
 
-    /// Keeps the reader's scroll from coming to rest between the offsets of `band`. Once the
-    /// wheel or touchpad lets go inside it, the region glides on to the end the reader was
-    /// heading for. A scrollbar drag stops wherever it is let go.
+    /// Keeps the reader's scroll out of the offsets of `band`. A wheel or touchpad scroll that
+    /// would land inside it glides on through to the end it was heading for, in the same motion.
+    /// A scrollbar drag stops wherever it is let go.
     pub fn snap_past(&mut self, band: Option<Range<Pixels>>) {
-        if band.is_none() {
-            self.touching = false;
-            self.settling = None;
-        }
         self.snap_band = band;
     }
 
-    /// Hears a wheel or touchpad scroll of the region, which restarts the wait before a stop
-    /// inside the snap band glides out of it.
-    pub fn heard(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.snap_band.is_none() {
-            return;
-        }
-        match event.touch_phase {
-            // A wheel has no fingers to lift, so a touch whose end went elsewhere is over.
-            _ if !event.delta.precise() => self.touching = false,
-            TouchPhase::Started => self.touching = true,
-            TouchPhase::Ended | TouchPhase::Cancelled => self.touching = false,
-            TouchPhase::Moved => {}
-        }
-        let delta = event.delta.pixel_delta(window.line_height()).y;
-        if delta != Pixels::ZERO {
-            self.heading_down = delta < Pixels::ZERO;
-        }
-        self.settle_later(window, cx);
-    }
-
-    fn settle_later(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settling = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(SETTLE).await;
-            this.update_in(cx, |this, window, cx| this.settle(window, cx))
-                .ok();
-        }));
-    }
-
-    /// Glides a scroll that stopped inside the snap band out to the end it was heading for. A
-    /// glide still under way is waited out first, and fingers on the touchpad hold the scroll.
-    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settling = None;
-        if self.touching || self.middle_scroll.is_some() {
-            return;
-        }
-        if self.glide.gliding() {
-            self.settle_later(window, cx);
-            return;
-        }
+    /// Hears a wheel or touchpad scroll once the region has taken it. When it would land inside
+    /// the snap band, the region glides on to the band's end in the scroll's direction instead.
+    pub fn heard(&mut self, event: &ScrollEvent, window: &mut Window) {
         let Some(band) = self.snap_band.clone() else {
             return;
         };
-        let goal = settled(
-            self.offset(),
-            band,
-            self.heading_down,
-            window.scale_factor(),
-        );
-        if let Some(goal) = goal {
+        let delta = event.delta.pixel_delta(window.line_height()).y;
+        if delta == Pixels::ZERO {
+            return;
+        }
+        let landing = -self.goal();
+        let down = delta < Pixels::ZERO;
+        if let Some(goal) = snapped_past(landing, band, down, window.scale_factor()) {
             self.aim(-goal, window);
-            cx.notify();
         }
     }
 
@@ -745,7 +691,6 @@ impl Scrollbar {
     }
 
     fn moved(&mut self, offset: Pixels, cx: &mut Context<Self>) {
-        self.settling = None;
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
@@ -764,11 +709,11 @@ impl Scrollbar {
     }
 }
 
-/// Where a scroll stopped at `offset` has to glide to so it rests outside `band`, if anywhere:
-/// the band's lower end when `down`, else its upper end, each on the whole device pixel just
-/// past it so whatever follows the band stands fully at that end.
-fn settled(offset: Pixels, band: Range<Pixels>, down: bool, scale: f32) -> Option<Pixels> {
-    if offset <= band.start + SETTLE_SLACK || offset >= band.end - SETTLE_SLACK {
+/// Where a scroll landing at `offset` has to glide on to so it rests outside `band`, if
+/// anywhere: the band's lower end when `down`, else its upper end, each on the whole device pixel
+/// just past it so whatever follows the band stands fully at that end.
+fn snapped_past(offset: Pixels, band: Range<Pixels>, down: bool, scale: f32) -> Option<Pixels> {
+    if offset <= band.start + SNAP_SLACK || offset >= band.end - SNAP_SLACK {
         return None;
     }
     let goal = match down {
@@ -1099,27 +1044,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stop_inside_the_band_glides_on_the_way_it_was_going() {
+    fn a_landing_inside_the_band_glides_on_the_way_it_was_going() {
         let band = px(100.)..px(160.);
-        assert_eq!(settled(px(110.), band.clone(), true, 1.), Some(px(160.)));
-        assert_eq!(settled(px(150.), band, false, 1.), Some(px(100.)));
+        assert_eq!(
+            snapped_past(px(110.), band.clone(), true, 1.),
+            Some(px(160.))
+        );
+        assert_eq!(snapped_past(px(150.), band, false, 1.), Some(px(100.)));
         // The ends land on whole device pixels past the band, at a scale of 1.25 here.
         assert_eq!(
-            settled(px(130.), px(100.3)..px(160.3), true, 1.25),
+            snapped_past(px(130.), px(100.3)..px(160.3), true, 1.25),
             Some(px(160.8))
         );
         assert_eq!(
-            settled(px(130.), px(100.3)..px(160.3), false, 1.25),
+            snapped_past(px(130.), px(100.3)..px(160.3), false, 1.25),
             Some(px(100.))
         );
     }
 
     #[test]
-    fn a_stop_at_or_outside_the_band_stays() {
+    fn a_landing_at_or_outside_the_band_stays() {
         let band = px(100.)..px(160.);
-        assert_eq!(settled(px(40.), band.clone(), true, 1.), None);
-        assert_eq!(settled(px(100.2), band.clone(), true, 1.), None);
-        assert_eq!(settled(px(159.8), band.clone(), false, 1.), None);
-        assert_eq!(settled(px(400.), band, false, 1.), None);
+        assert_eq!(snapped_past(px(40.), band.clone(), true, 1.), None);
+        assert_eq!(snapped_past(px(100.2), band.clone(), true, 1.), None);
+        assert_eq!(snapped_past(px(159.8), band.clone(), false, 1.), None);
+        assert_eq!(snapped_past(px(400.), band, false, 1.), None);
     }
 }
