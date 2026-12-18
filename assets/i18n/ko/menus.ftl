@@ -43,6 +43,7 @@ menu-make-playlist-private = 비공개로 전환
 menu-play-artist = 아티스트 재생
 menu-play-album = 앨범 재생
 menu-play-playlist = 플레이리스트 재생
+menu-play-station = 방송국 재생
 
 # playlist editor
 menu-copy-link-none = 공유할 링크가 없습니다.
