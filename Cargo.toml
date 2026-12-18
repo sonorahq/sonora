@@ -233,6 +233,8 @@ symphonia = { version = "0.6.1", default-features = false, features = [
     "ogg",
     "isomp4",
 ] }
+# The decoder rodio's `symphonia-libopus` feature brings, named so `sound::opus` can wrap it.
+symphonia-adapter-libopus = "0.3"
 tempfile = "3.27"
 toml_edit = "0.25"
 tray-icon = { version = "0.28", default-features = false }

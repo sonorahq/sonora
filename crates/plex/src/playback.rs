@@ -13,8 +13,7 @@ use engine::{self, Fetch, Loudness};
 use music::vault::{Recording, Shelf};
 use music::{Ask, PlaybackFactory, TrackId};
 use serde::{Deserialize, Serialize};
-use sound::aac::Aac;
-use sound::decode::{Decoded, Media};
+use sound::decode::{self, Decoded, Media};
 use sound::stream::{Plain, Stream};
 
 use crate::client::{Details, PlexClient};
@@ -154,8 +153,7 @@ impl Fetch for Plex {
     fn open(&self, track: &TrackId, loaded: &Loaded, at: Duration) -> Option<Decoded> {
         let id = track.provider()?;
         let total = loaded.stream.total();
-        let mut builder = rodio::Decoder::builder()
-            .with_symphonia_decoder::<Aac>()
+        let mut builder = decode::builder()
             .with_data(Media::new(loaded.stream.reader()))
             .with_seekable(total.is_some());
         if let Some(total) = total {

@@ -19,8 +19,7 @@ use async_trait::async_trait;
 use engine::{self, Fetch, Loudness};
 use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use rodio::Source as _;
-use sound::aac::Aac;
-use sound::decode::{Decoded, Media};
+use sound::decode::{self, Decoded, Media};
 use sound::radio::{self, Tuned};
 
 use super::{tags, wire};
@@ -173,8 +172,7 @@ fn decode(path: &Path) -> Result<Decoder> {
         .with_context(|| format!("cannot read {}", path.display()))?;
     let reader = BufReader::new(Audio { file, skip });
 
-    let mut builder = rodio::Decoder::builder()
-        .with_symphonia_decoder::<Aac>()
+    let mut builder = decode::builder()
         .with_data(Media::new(reader))
         .with_seekable(true)
         .with_gapless(gapless);
