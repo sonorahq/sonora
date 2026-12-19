@@ -2022,6 +2022,8 @@ impl ServerShares for SubsonicClient {
 
 #[async_trait]
 impl RadioStations for SubsonicClient {
+    /// The server's stations. Navidrome names the image uploaded for one by `coverArt`, and an
+    /// empty one when there is none.
     async fn radio_stations(&self) -> Result<Vec<RadioStation>> {
         let stations = self
             .client
@@ -2032,6 +2034,10 @@ impl RadioStations for SubsonicClient {
         Ok(stations
             .into_iter()
             .map(|station| RadioStation {
+                server_cover: station
+                    .cover_art
+                    .filter(|art| !art.is_empty())
+                    .and_then(|art| self.cover_url(&art, COVER)),
                 id: station.id,
                 name: station.name,
                 address: station.stream_url,
@@ -2668,6 +2674,10 @@ mod tests {
             "getRandomSongs" => r#""randomSongs": {"song": []}"#.to_owned(),
             "getPlaylists" => r#""playlists": {"playlist": []}"#.to_owned(),
             "getGenres" => r#""genres": {"genre": []}"#.to_owned(),
+            // Navidrome answers an empty `coverArt` for a station with no uploaded image
+            "getInternetRadioStations" => {
+                r#""internetRadioStations": {"internetRadioStation": [{"id": "ra-1", "name": "Arrow", "streamUrl": "https://arrow.example/stream", "coverArt": "ra-ra-1_6740a1f0"}, {"id": "ra-2", "name": "Plain", "streamUrl": "https://plain.example/stream", "coverArt": ""}]}"#.to_owned()
+            }
             "getMusicFolders" => {
                 r#""musicFolders": {"musicFolder": [{"id": 9, "name": "Everything"}, {"id": 7, "name": "Classical"}]}"#.to_owned()
             }
@@ -2712,6 +2722,16 @@ mod tests {
 
     fn mentions_library(request: &str) -> bool {
         request.contains("musicFolderId=")
+    }
+
+    #[tokio::test]
+    async fn a_station_shows_the_image_the_server_keeps() {
+        let stub = Stub::start().await;
+        let stations = stub.client(None).radio_stations().await.unwrap();
+        let logo = stations[0].server_cover.as_deref().unwrap();
+        assert!(logo.contains("/rest/getCoverArt") && logo.contains("id=ra-ra-1_6740a1f0"));
+        assert_eq!(stations[0].cover, None);
+        assert_eq!(stations[1].server_cover, None);
     }
 
     /// Every browsing, searching, starring, genre and home call the scope belongs on sends it.

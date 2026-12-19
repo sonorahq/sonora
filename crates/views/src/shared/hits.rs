@@ -101,7 +101,7 @@ impl HitCard for Hit {
                 .fallback("icons/list.svg")
                 .underline(),
             Hit::Radio(station) => Card::new(("station", place), station.name.clone())
-                .cover(station.cover.clone())
+                .cover(station.artwork().map(str::to_owned))
                 .fallback("icons/radio.svg")
                 .stops()
                 .when(current, |card| card.tint(theme.primary)),

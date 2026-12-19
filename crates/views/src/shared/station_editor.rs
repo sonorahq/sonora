@@ -177,8 +177,14 @@ impl StationEditor {
         let theme = *cx.theme();
         let name_missing = self.tried && self.name.read(cx).text().trim().is_empty();
         let address_wrong = self.tried && !streamed(self.address.read(cx).text().trim());
-        let cover =
-            Some(self.cover.read(cx).text().trim().to_owned()).filter(|cover| !cover.is_empty());
+        // the server's own picture of a station shows until a logo is typed or picked
+        let server_cover = match &self.edit {
+            Some(StationEdit::Change(listed)) => listed.station.server_cover.clone(),
+            _ => None,
+        };
+        let cover = Some(self.cover.read(cx).text().trim().to_owned())
+            .filter(|cover| !cover.is_empty())
+            .or(server_cover);
 
         // The logo keeps the modal's own inset from the fields, as it does from the edges
         div()
