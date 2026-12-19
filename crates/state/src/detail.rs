@@ -25,9 +25,12 @@ use crate::{
 const RELEASE_RETRY: Duration = Duration::from_secs(30);
 /// How many times a released album is fetched again before the page settles for what it has.
 const RELEASE_TRIES: u32 = 10;
-/// How many albums one batch asks for their play counts, so a long playlist does not flood the
-/// provider.
+/// How many albums one batch asks for their play counts, and the pause after each batch, so a
+/// long playlist does not flood the provider.
 const COUNT_BATCH: usize = 8;
+const COUNT_PAUSE: Duration = Duration::from_millis(250);
+/// How long the provider is left alone after a batch of albums failed.
+const COUNT_RETRY: Duration = Duration::from_secs(60);
 /// How many songs one batch asks Last.fm for, and the pause after each batch. Last.fm allows
 /// about five calls a second on average, over five minutes.
 const LISTENS_BATCH: usize = 4;
@@ -157,10 +160,13 @@ pub struct Header {
     pub cover_preview: Option<String>,
 }
 
-/// Signals that a local album no longer has a page after the library changes
-/// or that it never existed because the opened file is not in the library.
+/// What a detail page tells its screen beyond a redraw.
 pub enum DetailEvent {
+    /// A local album no longer has a page after the library changes, or it never existed
+    /// because the opened file is not in the library.
     AlbumGone(ItemId),
+    /// Play counts of the playlist landed, which the rows draw and may be sorted by.
+    CountsChanged,
 }
 
 pub struct Detail {
@@ -1196,13 +1202,14 @@ impl Detail {
 
     /// Reads the play counts of the playlist's songs off their albums, for a provider
     /// whose playlists leave the count out. Only albums not asked yet are fetched, a few at a
-    /// time, and the counts show as each batch lands. Cheap to call on every frame.
+    /// time, and the counts show as each batch lands. Cheap to call on every frame while a run
+    /// is under way, and a walk of the rows otherwise.
     pub fn want_plays(&mut self, cx: &mut Context<Self>) {
+        if self.plays_task.is_some() || self.kind != Some(Collection::Playlist) {
+            return;
+        }
         let scan = rows_key(&self.tracks);
-        if self.plays_task.is_some()
-            || self.plays_scanned == scan
-            || self.kind != Some(Collection::Playlist)
-        {
+        if self.plays_scanned == scan {
             return;
         }
         let Some(id) = self.id.clone() else {
@@ -1225,39 +1232,57 @@ impl Detail {
         }
 
         let io = self.io.clone();
+        // A failure, such as a rate limit, puts the albums left back and holds the task for
+        // `COUNT_RETRY`, so the provider is not asked on every frame, then asks again.
         self.plays_task = Some(cx.spawn(async move |this, cx| {
-            for batch in albums.chunks(COUNT_BATCH) {
+            for (index, batch) in albums.chunks(COUNT_BATCH).enumerate() {
                 let catalog = catalog.clone();
                 let batch = batch.to_vec();
                 let read = io.spawn(async move {
-                    let albums =
-                        join_all(batch.iter().map(|album| catalog.album(album.as_str()))).await;
+                    let read = batch.iter().map(|album| catalog.album(album.as_str()));
                     let mut found = Vec::new();
-                    for album in albums {
-                        match album {
-                            Ok(album) => found.extend(album.tracks.iter().filter_map(|track| {
+                    let mut failed = Vec::new();
+                    for (album, read) in batch.iter().zip(join_all(read).await) {
+                        match read {
+                            Ok(read) => found.extend(read.tracks.iter().filter_map(|track| {
                                 Some((track.id.clone()?, track.meta.playcount?))
                             })),
-                            // the album stays asked, so it waits for the playlist to open again
-                            // rather than being asked on every frame
-                            Err(error) => log::debug!("detail: cannot read album plays: {error:#}"),
+                            Err(error) => {
+                                log::warn!("detail: cannot read album plays: {error:#}");
+                                failed.push(album.clone());
+                            }
                         }
                     }
-                    found
+                    tokio::time::sleep(COUNT_PAUSE).await;
+                    (found, failed)
                 });
-                let Ok(found) = read.await else {
+                let Ok((found, mut failed)) = read.await else {
                     return;
                 };
+                if !failed.is_empty() {
+                    let unasked = albums.get((index + 1) * COUNT_BATCH..).unwrap_or_default();
+                    failed.extend(unasked.iter().cloned());
+                }
                 let current = this.update(cx, |this, cx| {
                     let current = this.id.as_ref() == Some(&id);
                     if current {
                         this.plays.extend(found);
-                        cx.notify();
+                        if !failed.is_empty() {
+                            for album in &failed {
+                                this.plays_asked.remove(album);
+                            }
+                            this.plays_scanned = (0, 0);
+                        }
+                        cx.emit(DetailEvent::CountsChanged);
                     }
                     current
                 });
                 if !matches!(current, Ok(true)) {
                     return;
+                }
+                if !failed.is_empty() {
+                    cx.background_executor().timer(COUNT_RETRY).await;
+                    break;
                 }
             }
             this.update(cx, |this, cx| {
@@ -1270,15 +1295,14 @@ impl Detail {
 
     /// How often the listener played `track`. While a Last.fm account is linked, it is the count
     /// Last.fm gave once `want_listens` asked, plus the plays the history recorded since: Last.fm
-    /// learns of a play only once it is scrobbled, and is not asked again. Otherwise it is how
-    /// often the listening history holds the song.
+    /// learns of a play only once it is scrobbled, and is not asked again. A play that started
+    /// before the read and was scrobbled after it is missed until the playlist is read again.
+    /// Without Last.fm, it is how often the listening history holds the song.
     pub fn listens(&self, track: &TrackId, cx: &App) -> Option<u64> {
         let sonora = Sonora::global(cx);
-        let read = match sonora.scrobbling.read(cx).lastfm() {
+        let read = match sonora.scrobbling.read(cx).lastfm_account() {
             // counts of an account linked before stay hidden until `want_listens` drops them
-            Some((_, account)) if self.listens_account.as_deref() != Some(&account.name) => {
-                return None;
-            }
+            Some(account) if self.listens_account.as_deref() != Some(account) => return None,
             Some(_) => Some(*self.listens.get(track)?),
             None => None,
         };
@@ -1301,12 +1325,15 @@ impl Detail {
 
     /// Asks Last.fm how often the listener played each song of the playlist not asked yet, a
     /// few per batch, while an account is linked there. The listening history needs no
-    /// loading. Cheap to call on every frame.
+    /// loading. Cheap to call on every frame while a run is under way, and a walk of the rows
+    /// otherwise.
     pub fn want_listens(&mut self, cx: &mut Context<Self>) {
         if self.kind != Some(Collection::Playlist) {
             return;
         }
         let Some((service, account)) = Sonora::global(cx).scrobbling.read(cx).lastfm() else {
+            // an unlinked account is asked no more
+            self.listens_task = None;
             return;
         };
         if self.listens_account.as_deref() != Some(account.name.as_str()) {
@@ -1316,8 +1343,11 @@ impl Detail {
             self.listens_scanned = (0, 0);
             self.listens_task = None;
         }
+        if self.listens_task.is_some() {
+            return;
+        }
         let scan = rows_key(&self.tracks);
-        if self.listens_task.is_some() || self.listens_scanned == scan {
+        if self.listens_scanned == scan {
             return;
         }
         let Some(id) = self.id.clone() else {
@@ -1393,7 +1423,7 @@ impl Detail {
                             }
                             this.listens_scanned = (0, 0);
                         }
-                        cx.notify();
+                        cx.emit(DetailEvent::CountsChanged);
                     }
                     current
                 });

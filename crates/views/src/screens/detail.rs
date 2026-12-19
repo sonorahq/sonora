@@ -18,7 +18,7 @@ use ui::{
     Popup, SortAxis,
 };
 use ui::{
-    ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar,
+    ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar, Sorting,
     TableDelegate, TableEvent, TableState, Text, runtime,
 };
 
@@ -253,17 +253,19 @@ impl DetailView {
             .detach();
         }
 
-        if section == "album" {
-            cx.subscribe(&detail, |_, _, event, cx| {
-                let state::DetailEvent::AlbumGone(id) = event;
-                if router::trail(cx).read(cx).current()
-                    == router::Destination::Album(id.text().into())
+        cx.subscribe(&detail, |this, _, event, cx| match event {
+            state::DetailEvent::AlbumGone(id) => {
+                if this.section == "album"
+                    && router::trail(cx).read(cx).current()
+                        == router::Destination::Album(id.text().into())
                 {
                     router::replace(router::Destination::Library(router::LibraryTab::Albums), cx);
                 }
-            })
-            .detach();
-        }
+            }
+            // counts land in batches, so they keep the selection a rebuild would drop
+            state::DetailEvent::CountsChanged => this.counts_changed(cx),
+        })
+        .detach();
 
         // Progress only redraws the download button. A filtered table rebuilds when what it
         // shows may have changed, since a rebuild drops the open menu and the selection.
@@ -294,7 +296,7 @@ impl DetailView {
         let history = Sonora::global(cx).history.clone();
         cx.observe(&history, |this, _, cx| {
             this.detail.read(cx).forget_history();
-            this.own_plays_changed(cx);
+            this.counts_changed(cx);
         })
         .detach();
         let scrobbling = Sonora::global(cx).scrobbling.clone();
@@ -302,7 +304,7 @@ impl DetailView {
             let lastfm = scrobbling.read(cx).lastfm_account().map(str::to_owned);
             if this.lastfm != lastfm {
                 this.lastfm = lastfm;
-                this.own_plays_changed(cx);
+                this.counts_changed(cx);
             }
         })
         .detach();
@@ -475,10 +477,12 @@ impl DetailView {
         }
     }
 
-    /// Draws My plays again, and puts the rows back in order when they are sorted by it.
-    fn own_plays_changed(&mut self, cx: &mut Context<Self>) {
+    /// Draws the play counts again, and puts the rows back in order when they are sorted by one.
+    /// The selection stays, unlike in `rebuild`.
+    fn counts_changed(&mut self, cx: &mut Context<Self>) {
         let sorting = self.table.read(cx).delegate().sorting();
-        match sorting.is_some_and(|sorting| sorting.column == "own-plays") {
+        let by_count = |sorting: Sorting| matches!(sorting.column.as_str(), "plays" | "own-plays");
+        match sorting.is_some_and(by_count) {
             true => self.table.update(cx, |table, cx| table.rebuild(cx)),
             false => self.table.update(cx, |table, cx| table.refresh(cx)),
         }
