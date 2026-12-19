@@ -509,6 +509,7 @@ fn open_mini_player(cx: &mut App) {
         WindowOptions {
             window_bounds: Some(placement),
             display_id,
+            window_background: ui::backdrop(theme.blur_window, theme.transparent),
             kind: WindowKind::Floating,
             titlebar: Some(TitlebarOptions {
                 title: Some(i18n::t!("mini-player-title")),

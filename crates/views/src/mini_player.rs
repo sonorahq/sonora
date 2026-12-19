@@ -6,8 +6,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Div, Entity, EntityId, FocusHandle, KeyDownEvent, MouseButton,
-    MouseMoveEvent, Pixels, Render, SharedString, Stateful, Task, Window, WindowControlArea,
-    canvas, div, point, px,
+    MouseMoveEvent, Pixels, Render, SharedString, Stateful, Task, Window,
+    WindowBackgroundAppearance, WindowControlArea, canvas, div, point, px,
 };
 use i18n::t;
 use input::{CloseWindow, ShowMainWindow, ShowMembers, WORKSPACE_CONTEXT};
@@ -59,6 +59,9 @@ pub struct MiniPlayer {
     rest: Option<Task<()>>,
     focus: FocusHandle,
     grabbed: bool,
+    /// The window background last asked of the platform, which follows the look's opacity and
+    /// blur the way the main window's does.
+    background: Option<WindowBackgroundAppearance>,
 }
 
 impl VolumeHost for MiniPlayer {
@@ -135,6 +138,7 @@ impl MiniPlayer {
             rest: None,
             focus,
             grabbed: false,
+            background: None,
         };
         player.dialog = player.dialog_asked(cx);
         player.wake(cx);
@@ -476,6 +480,13 @@ impl Render for MiniPlayer {
         let theme = *cx.theme();
         let me = cx.entity_id();
         window.set_rem_size(theme.font_size);
+        // A see-through look thins the page colour, so the window has to let the desktop
+        // through rather than fill what the page leaves with the platform's own colour.
+        let appearance = ui::backdrop(theme.blur_window, theme.transparent);
+        if self.background != Some(appearance) {
+            self.background = Some(appearance);
+            window.set_background_appearance(appearance);
+        }
         let font = ui_font(
             Sonora::global(cx).settings.read(cx).font(),
             i18n::language() == i18n::Language::Persian,
