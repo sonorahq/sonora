@@ -98,6 +98,7 @@ panels-slot-title-end = 제목 표시줄(끝)
 panels-slot-sidebar = 사이드바
 panels-slot-library = 사이드바 라이브러리
 panels-slot-player = 플레이어 바
+panels-slot-player-end = 플레이어 바(끝)
 library-liked-songs = 즐겨찾기
 library-no-songs = 즐겨찾기한 곡이 아직 없습니다.
 library-no-albums = 저장된 앨범이 아직 없습니다.

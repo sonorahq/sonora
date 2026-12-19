@@ -186,3 +186,7 @@ likers-more = { $first }님, { $second }님 외 팔로우하는 { $others ->
     [one] 1명
    *[other] { $others }명
 }이 좋아함
+
+mini-player-title = Sonora 미니 플레이어
+mini-player-new = 미니 플레이어 열기
+mini-player-main = 기본 창 표시
