@@ -1,6 +1,7 @@
 //! Publishes Sonora playback and handles Spotify Connect commands and device state.
 
 mod jam;
+mod jam_queue;
 pub(super) mod sequence;
 
 pub(super) use jam::INVITE;
@@ -120,6 +121,8 @@ struct Worker {
     jam: Option<Option<Read>>,
     /// The initial Jam snapshot, which a complete Dealer update can supersede.
     jam_read: Option<BoxFuture<'static, anyhow::Result<Option<Read>>>>,
+    /// Guest additions the Jam accepted but has not shown in its shared queue yet.
+    jam_adds: Vec<jam_queue::JamAdd>,
     active_since: Option<SystemTime>,
     claimed_at: Option<Instant>,
     /// Command ID and sender echoed in the next state update.
@@ -178,6 +181,7 @@ impl Worker {
             smart_read: None,
             jam: None,
             jam_read: None,
+            jam_adds: Vec::new(),
             active_since: None,
             claimed_at: None,
             last_command: (0, String::new()),
@@ -195,6 +199,7 @@ impl Worker {
     async fn run(mut self, mut inputs: UnboundedReceiver<Input>) {
         loop {
             let put_at = self.put_at();
+            let jam_add_at = self.jam_add_deadline();
             tokio::select! {
                 input = inputs.recv() => {
                     let Some(input) = input else { break };
@@ -243,6 +248,7 @@ impl Worker {
                         self.want_put(PutStateReason::NewDevice);
                     }
                 }
+                () = wait_until(jam_add_at) => self.jam_adds_expired(),
                 () = wait_until(self.registration_retry) => self.refresh_roster().await,
                 () = wait_until(put_at) => self.flush().await,
                 () = wait_until(self.ack_at) => {
@@ -268,6 +274,7 @@ impl Worker {
             Input::Publish(now) => self.publish(now).await,
             Input::Transfer(to) => self.transfer(to).await,
             Input::Join(link) => self.join(&link).await,
+            Input::JamEnqueue(ids) => self.jam_enqueue(ids).await,
             Input::Peek(link) => self.peek(&link).await,
             Input::Start => self.start_jam().await,
             Input::Leave => self.leave().await,
@@ -527,6 +534,7 @@ impl Worker {
         self.cancel_play();
         self.active_since = None;
         self.reset_jam();
+        self.forget_jam_adds(None);
         if !self.dealer_ready() {
             return;
         }
@@ -1186,6 +1194,7 @@ impl Worker {
         Some(match command {
             Wire::Transfer { data } => {
                 let state = TransferState::from_command_data(&data).ok()?;
+                self.confirm_jam_adds(&state);
                 self.cancel_play();
                 vec![Command::Start(self.transferred(state))]
             }
