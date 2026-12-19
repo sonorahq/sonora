@@ -513,14 +513,14 @@ fn parse(mut rows: Vec<(String, String, i64, i64, Option<String>)>) -> Vec<Parse
     })
 }
 
-/// A stored row as tags, or `None` when it does not parse or comes from before tracks carried
-/// moods. Every row this build writes holds `"moods":[`, since serde writes json without
-/// spaces and a quote inside a string is escaped, so only the key itself can spell it.
+/// A stored row as tags, or `None` when it does not parse or comes from an older scan schema.
+/// Every row this build writes holds `"moods":[` and `scan_version >= wire::SCAN_VERSION`.
 fn tagged(track: &str) -> Option<Tagged> {
     if !track.contains("\"moods\":[") {
         return None;
     }
-    serde_json::from_str(track).ok()
+    let tagged: Tagged = serde_json::from_str(track).ok()?;
+    (tagged.scan_version >= super::wire::SCAN_VERSION).then_some(tagged)
 }
 
 fn parent(path: &Path) -> &Path {

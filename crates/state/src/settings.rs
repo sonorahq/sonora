@@ -782,6 +782,8 @@ struct Discord {
 struct Scrobbling {
     /// Linked scrobbling services, by slug, that the user switched off. Their link stays.
     off: BTreeSet<String>,
+    /// Services chosen by hand to receive confirmed track likes and unlikes.
+    forward_favorites: BTreeSet<String>,
     /// Providers, by slug, whose plays stay out of the linked scrobbling services. Some of them
     /// scrobble to Last.fm on their own, and with both on every listen is counted twice.
     skip_providers: BTreeSet<String>,
@@ -1159,6 +1161,7 @@ impl Default for Scrobbling {
     fn default() -> Self {
         Self {
             off: BTreeSet::new(),
+            forward_favorites: BTreeSet::new(),
             skip_providers: BTreeSet::new(),
             percent: scrobble::Threshold::default().percent,
             four_minutes: scrobble::Threshold::default().full_play,
@@ -1903,6 +1906,11 @@ impl AppSettings {
     /// Whether listens go to the scrobbling service with this slug once it is linked.
     pub fn scrobbling_on(&self, service: &str) -> bool {
         !self.values.scrobbling.off.contains(service)
+    }
+
+    /// Whether the listener opted in to sharing favorite changes with this service.
+    pub fn forwards_favorites(&self, service: &str) -> bool {
+        self.values.scrobbling.forward_favorites.contains(service)
     }
 
     /// How much of a track has to play before it is scrobbled, with the percent held within
@@ -4243,6 +4251,19 @@ mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn favorite_forwarding_requires_explicit_opt_in_per_service() {
+        let old = file::read("[scrobbling]\npercent = 75").unwrap();
+        assert!(old.scrobbling.forward_favorites.is_empty());
+        let chosen =
+            file::read("[scrobbling]\nforward_favorites = ['listenbrainz', 'lastfm']").unwrap();
+        let saved = file::write(&chosen, "").unwrap();
+        assert_eq!(
+            file::read(&saved).unwrap().scrobbling.forward_favorites,
+            BTreeSet::from(["listenbrainz".into(), "lastfm".into()])
+        );
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_after_a_restart() {

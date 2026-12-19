@@ -144,6 +144,19 @@ impl Service for AudioScrobbler {
         self.call(account, form).await.map(|_| ())
     }
 
+    async fn favorite(&self, account: &Account, play: &Play, saved: bool) -> Result<()> {
+        let method = match saved {
+            true => "track.love",
+            false => "track.unlove",
+        };
+        let form = vec![
+            ("method".to_owned(), method.to_owned()),
+            ("artist".to_owned(), play.artist.clone()),
+            ("track".to_owned(), play.title.clone()),
+        ];
+        self.call(account, form).await.map(|_| ())
+    }
+
     async fn scrobble(&self, account: &Account, plays: &[Play]) -> Result<()> {
         for batch in plays.chunks(self.batch) {
             let mut form = vec![("method".to_owned(), "track.scrobble".to_owned())];
@@ -244,12 +257,18 @@ async fn post(endpoint: &str, secret: &str, mut form: Vec<(String, String)>) -> 
     form.push(("api_sig".to_owned(), signature(&form, secret)));
     form.push(("format".to_owned(), "json".to_owned()));
 
-    let answer: Answer = super::http()
+    let response = super::http()
         .post(endpoint)
         .form(&form)
         .send()
         .await
-        .context("cannot reach the scrobbling service")?
+        .context("cannot reach the scrobbling service")?;
+    // Outages can return an HTML page. Keep the HTTP status even without a JSON answer.
+    if super::temporary_status(response.status()) {
+        response.error_for_status_ref()?;
+    }
+    let status = response.error_for_status_ref().err();
+    let answer: Answer = response
         .json()
         .await
         .context("cannot read the scrobbling answer")?;
@@ -262,7 +281,14 @@ async fn post(endpoint: &str, secret: &str, mut form: Vec<(String, String)>) -> 
         if REJECTED.contains(&code) {
             return Err(Rejected(format!("({code}) {message}")).into());
         }
+        // Operation failed, service offline, or temporarily unavailable.
+        if matches!(code, 8 | 11 | 16) {
+            return Err(super::Temporary(format!("({code}) {message}")).into());
+        }
         bail!("the scrobbling service refused the request ({code}): {message}");
+    }
+    if let Some(error) = status {
+        return Err(error.into());
     }
     Ok(answer)
 }
@@ -299,4 +325,56 @@ fn ignored(scrobbles: &serde_json::Value) -> u64 {
         .as_u64()
         .or_else(|| ignored.as_str()?.parse().ok())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{endpoint, play};
+
+    #[tokio::test]
+    async fn only_temporary_http_failures_warrant_a_retry() {
+        for (status, retry) in [("503 Service Unavailable", true), ("403 Forbidden", false)] {
+            let (url, request) = endpoint(status).await;
+            let mut service = LASTFM;
+            service.endpoint = url.leak();
+            let error = service
+                .favorite(&Account::default(), &play(None), true)
+                .await
+                .unwrap_err();
+            request.await.unwrap();
+            assert_eq!(crate::Temporary::in_error(&error), retry);
+        }
+    }
+
+    #[tokio::test]
+    async fn favorites_use_signed_unindexed_forms_on_both_services() {
+        let account = Account {
+            key: "key".into(),
+            secret: "secret".into(),
+            session: "session".into(),
+            ..Account::default()
+        };
+        for (saved, method, signature) in [
+            (true, "track.love", "3ead18d03fd3b021f712e1b1f8a85723"),
+            (false, "track.unlove", "576d4477984367bf25d57dbd32c9a867"),
+        ] {
+            for mut service in [LASTFM, LIBREFM] {
+                let (url, request) = endpoint("200 OK").await;
+                service.endpoint = url.leak();
+                service
+                    .favorite(&account, &play(None), saved)
+                    .await
+                    .unwrap();
+                let (headers, body) = request.await.unwrap();
+                assert!(headers.starts_with("POST / HTTP/1.1\r\n"));
+                assert_eq!(
+                    body,
+                    format!(
+                        "api_key=key&artist=Artist&method={method}&sk=session&track=Title&api_sig={signature}&format=json"
+                    )
+                );
+            }
+        }
+    }
 }

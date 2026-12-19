@@ -6954,6 +6954,7 @@ version = "0.55.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "hyper",
  "jiff 1.1.1",
  "log",
  "md-5",

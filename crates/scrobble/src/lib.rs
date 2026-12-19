@@ -36,7 +36,7 @@ pub fn services() -> Vec<Arc<dyn Service>> {
     vec![
         Arc::new(audioscrobbler::LASTFM),
         Arc::new(audioscrobbler::LIBREFM),
-        Arc::new(listenbrainz::ListenBrainz),
+        Arc::new(listenbrainz::ListenBrainz::default()),
         Arc::new(maloja::Maloja),
         Arc::new(tealfm::TealFm::default()),
     ]
@@ -90,6 +90,66 @@ impl std::fmt::Display for Rejected {
 
 impl std::error::Error for Rejected {}
 
+/// A temporary failure reported in a service's response body.
+#[derive(Debug)]
+pub struct Temporary(pub String);
+
+impl Temporary {
+    /// Whether another attempt may help after a transport or server failure.
+    pub fn in_error(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            cause.is::<Self>()
+                || cause
+                    .downcast_ref::<reqwest::Error>()
+                    .is_some_and(temporary_reqwest)
+                || cause
+                    .downcast_ref::<hyper::Error>()
+                    .is_some_and(temporary_hyper)
+                || cause
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(temporary_io)
+        })
+    }
+}
+
+impl std::fmt::Display for Temporary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Temporary {}
+
+fn temporary_reqwest(error: &reqwest::Error) -> bool {
+    error.is_timeout() || error.is_connect() || error.status().is_some_and(temporary_status)
+}
+
+fn temporary_hyper(error: &hyper::Error) -> bool {
+    error.is_incomplete_message() || error.is_closed() || error.is_canceled() || error.is_timeout()
+}
+
+fn temporary_io(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::UnexpectedEof
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::NotConnected
+    )
+}
+
+fn temporary_status(status: reqwest::StatusCode) -> bool {
+    status.is_server_error()
+        || matches!(
+            status,
+            reqwest::StatusCode::REQUEST_TIMEOUT | reqwest::StatusCode::TOO_MANY_REQUESTS
+        )
+}
+
 /// One listen: what played and when it started. It is stored while it waits to be sent, so its
 /// fields are part of the saved backlog.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,6 +162,9 @@ pub struct Play {
     /// The recording's ISRC, when the provider knows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isrc: Option<String>,
+    /// The recording's MusicBrainz ID, when a local file embeds a valid one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_mbid: Option<String>,
     /// Every credited artist by name, `artist` first. Empty when the provider credits nobody
     /// apart.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -299,6 +362,13 @@ pub trait Service: Send + Sync {
         Ok(())
     }
 
+    /// Shares a confirmed like or unlike, even for a track that has never played.
+    /// Services without favorites make no request.
+    async fn favorite(&self, account: &Account, play: &Play, saved: bool) -> Result<()> {
+        let _ = (account, play, saved);
+        Ok(())
+    }
+
     /// Takes back the last `now_playing` after a pause, the end of playback or a quit. A service
     /// whose now-playing report runs out by itself keeps the default and makes no request.
     async fn stopped(&self, account: &Account) -> Result<()> {
@@ -360,10 +430,11 @@ fn file(service: &str) -> PathBuf {
 fn http() -> &'static reqwest::Client {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     HTTP.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(REQUEST_WAIT)
-            .build()
-            .unwrap_or_default()
+        let builder = reqwest::Client::builder().timeout(REQUEST_WAIT);
+        // Loopback tests run without the app installing a crypto provider.
+        #[cfg(test)]
+        let builder = music::tls::preconfigure(builder.no_proxy());
+        builder.build().unwrap_or_default()
     })
 }
 
@@ -386,4 +457,266 @@ fn host(url: &str) -> String {
         .next()
         .unwrap_or(url)
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+    use tokio::net::TcpListener;
+    use tokio::task::JoinHandle;
+
+    pub fn play(source: Option<Source>) -> Play {
+        Play {
+            artist: "Artist".into(),
+            title: "Title".into(),
+            album: None,
+            duration: Duration::from_secs(200),
+            at: SystemTime::UNIX_EPOCH,
+            isrc: None,
+            recording_mbid: None,
+            artists: vec!["Artist".into(), "Guest".into()],
+            track_number: Some(3),
+            disc_number: None,
+            source,
+        }
+    }
+
+    async fn read_post(stream: &mut BufReader<tokio::net::TcpStream>) -> (String, String) {
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(stream.read_line(&mut headers).await.unwrap(), 0);
+        }
+        let length = headers
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().unwrap())
+            })
+            .unwrap();
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).await.unwrap();
+        (headers, String::from_utf8(body).unwrap())
+    }
+
+    async fn read_request(stream: &mut BufReader<tokio::net::TcpStream>) -> (String, String) {
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(stream.read_line(&mut headers).await.unwrap(), 0);
+        }
+        let length = headers
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().unwrap())
+            })
+            .unwrap_or(0);
+        let mut body = vec![0; length];
+        if length > 0 {
+            stream.read_exact(&mut body).await.unwrap();
+        }
+        (headers, String::from_utf8(body).unwrap())
+    }
+
+    /// A loopback HTTP server that serves scripted responses and records every request it saw.
+    pub struct Scripted {
+        url: String,
+        requests: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+        server: JoinHandle<()>,
+    }
+
+    impl Scripted {
+        /// Starts a loopback server that answers each request with the next `(status, body)` pair.
+        pub async fn start(replies: Vec<(&'static str, String)>) -> Self {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let recorded = Arc::clone(&requests);
+            let mut replies = std::collections::VecDeque::from(replies);
+            let server = tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let mut stream = BufReader::new(stream);
+                    let captured = read_request(&mut stream).await;
+                    recorded.lock().unwrap().push(captured);
+                    let (status, body) = replies
+                        .pop_front()
+                        .unwrap_or_else(|| ("500 Internal Server Error", "{}".into()));
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.get_mut().write_all(reply.as_bytes()).await;
+                }
+            });
+            Self {
+                url,
+                requests,
+                server,
+            }
+        }
+
+        pub fn url(&self) -> &str {
+            &self.url
+        }
+
+        pub fn requests(&self) -> Vec<(String, String)> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for Scripted {
+        fn drop(&mut self) {
+            self.server.abort();
+        }
+    }
+
+    /// Captures one POST and responds with an empty JSON object.
+    pub async fn endpoint(status: &'static str) -> (String, JoinHandle<(String, String)>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let request = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let captured = read_post(&mut stream).await;
+            let reply =
+                format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+            stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+            captured
+        });
+        (url, request)
+    }
+
+    /// Captures one POST and closes the socket before writing response headers.
+    async fn closed_before_headers() -> (String, JoinHandle<(String, String)>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let request = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let captured = read_post(&mut stream).await;
+            drop(stream);
+            captured
+        });
+        (url, request)
+    }
+
+    /// Captures one POST and responds with bytes that are not valid HTTP.
+    async fn malformed_response() -> (String, JoinHandle<(String, String)>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let request = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let captured = read_post(&mut stream).await;
+            stream
+                .get_mut()
+                .write_all(b"not http\r\n\r\n")
+                .await
+                .unwrap();
+            captured
+        });
+        (url, request)
+    }
+
+    #[tokio::test]
+    async fn fresh_post_closed_before_headers_is_temporary_while_permanent_4xx_is_not() {
+        let (url, request) = closed_before_headers().await;
+        let error = http()
+            .post(&url)
+            .body("artist=Artist&track=Title")
+            .send()
+            .await
+            .context("cannot reach the scrobbling service")
+            .unwrap_err();
+        let (headers, body) = request.await.unwrap();
+        assert!(headers.starts_with("POST / HTTP/1.1\r\n"));
+        assert_eq!(body, "artist=Artist&track=Title");
+        let transport = error.downcast_ref::<reqwest::Error>().unwrap();
+        assert!(!transport.is_connect());
+        assert!(!transport.is_timeout());
+        assert!(transport.status().is_none());
+        assert!(error.chain().any(|cause| {
+            cause
+                .downcast_ref::<hyper::Error>()
+                .is_some_and(hyper::Error::is_incomplete_message)
+        }));
+        assert!(Temporary::in_error(&error));
+
+        for status in ["400 Bad Request", "403 Forbidden"] {
+            let (url, request) = endpoint(status).await;
+            let error = http()
+                .post(&url)
+                .body("artist=Artist&track=Title")
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .context("the scrobbling service refused the request")
+                .unwrap_err();
+            request.await.unwrap();
+            assert!(!Temporary::in_error(&error), "{status} should not retry");
+        }
+
+        let (url, request) = malformed_response().await;
+        let error = http()
+            .post(&url)
+            .body("artist=Artist&track=Title")
+            .send()
+            .await
+            .context("cannot reach the scrobbling service")
+            .unwrap_err();
+        request.await.unwrap();
+        assert!(error.chain().any(|cause| {
+            cause
+                .downcast_ref::<hyper::Error>()
+                .is_some_and(hyper::Error::is_parse)
+        }));
+        assert!(!Temporary::in_error(&error));
+    }
+
+    #[test]
+    fn temporary_inspects_typed_causes_without_string_matching() {
+        for kind in [
+            std::io::ErrorKind::ConnectionReset,
+            std::io::ErrorKind::ConnectionAborted,
+            std::io::ErrorKind::BrokenPipe,
+            std::io::ErrorKind::UnexpectedEof,
+            std::io::ErrorKind::TimedOut,
+        ] {
+            let error = anyhow::Error::new(std::io::Error::from(kind))
+                .context("cannot reach the scrobbling service");
+            assert!(Temporary::in_error(&error), "{kind:?} should be temporary");
+        }
+
+        for kind in [
+            std::io::ErrorKind::InvalidData,
+            std::io::ErrorKind::PermissionDenied,
+        ] {
+            let error = anyhow::Error::new(std::io::Error::from(kind))
+                .context("cannot read the scrobbling answer");
+            assert!(
+                !Temporary::in_error(&error),
+                "{kind:?} should not be temporary"
+            );
+        }
+
+        assert!(Temporary::in_error(
+            &anyhow::Error::new(Temporary("try again".into())).context("scrobble failed")
+        ));
+        assert!(!Temporary::in_error(&anyhow::Error::new(KeyRefused {
+            code: 10,
+            message: "invalid key".into(),
+        })));
+        assert!(!Temporary::in_error(&anyhow::Error::new(Rejected(
+            "bad listen".into()
+        ))));
+        assert!(!Temporary::in_error(&anyhow::anyhow!(
+            "connection reset by peer"
+        )));
+        assert!(!Temporary::in_error(&anyhow::anyhow!(
+            "connection closed before message completed"
+        )));
+    }
 }
