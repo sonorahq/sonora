@@ -348,14 +348,15 @@ fn containers(html: &str) -> Vec<String> {
         let attrs = &body[name_end..];
         let self_closing = raw.trim_end().ends_with('/') || VOID.contains(&name.as_str());
 
+        // raw-text elements are not markup: a template or script string mentioning a lyrics
+        // container must not be mistaken for one, whether or not a container is open
+        if !closing && (name == "script" || name == "style") {
+            i = raw_text_end(html, i, &name);
+            continue;
+        }
+
         match &mut open {
             None => {
-                // raw-text elements are not markup: a template or JSON string inside a script
-                // mentioning a lyrics container must not be mistaken for one
-                if !closing && (name == "script" || name == "style") {
-                    i = raw_text_end(html, i, &name);
-                    continue;
-                }
                 if !closing
                     && !self_closing
                     && name == "div"
@@ -371,7 +372,9 @@ fn containers(html: &str) -> Vec<String> {
             }
             Some(container) => {
                 if closing {
-                    if VOID.contains(&name.as_str()) {
+                    // raw-text elements are skipped whole above, so any closing tag seen here
+                    // is stray and must not change the container's nesting
+                    if VOID.contains(&name.as_str()) || name == "script" || name == "style" {
                         continue;
                     }
                     if container.skip == Some(container.depth) {
@@ -387,9 +390,7 @@ fn containers(html: &str) -> Vec<String> {
                     container.newline();
                 } else if !self_closing {
                     container.depth += 1;
-                    let excluded = attr(attrs, "data-exclude-from-selection").is_some()
-                        || name == "script"
-                        || name == "style";
+                    let excluded = attr(attrs, "data-exclude-from-selection").is_some();
                     if excluded && container.skip.is_none() {
                         container.skip = Some(container.depth);
                     }
@@ -408,14 +409,20 @@ fn raw_text_end(html: &str, from: usize, name: &str) -> usize {
     while let Some(offset) = html[i..].find('<') {
         let lt = i + offset;
         let mut at = lt + 1;
-        if html[at..].starts_with('/') {
-            at += 1;
+        if !html[at..].starts_with('/') {
+            i = lt + 1;
+            continue;
         }
+        at += 1;
         let rest = &html[at..];
-        if rest.len() >= name.len()
+        let ends_here = rest.len() >= name.len()
             && rest.is_char_boundary(name.len())
             && rest[..name.len()].eq_ignore_ascii_case(name)
-        {
+            && rest[name.len()..]
+                .chars()
+                .next()
+                .is_some_and(|next| next == '>' || next == '/' || next.is_whitespace());
+        if ends_here {
             return html[lt..].find('>').map_or(html.len(), |end| lt + end + 1);
         }
         i = lt + 1;
@@ -586,6 +593,31 @@ mod tests {
         assert_eq!(
             page_lyrics(html).expect("the page has lyrics"),
             "Real\nlyrics"
+        );
+    }
+
+    #[test]
+    fn raw_text_runs_to_its_real_closing_tag() {
+        // an opening tag or a longer name inside the script does not close it
+        let html = r#"<script>const t='<script></scripture><div data-lyrics-container="true">placeholder</div>';</script><div data-lyrics-container="true">Real</div>"#;
+        assert_eq!(page_lyrics(html).expect("the page has lyrics"), "Real");
+    }
+
+    #[test]
+    fn a_script_inside_a_container_is_skipped_without_unbalancing_it() {
+        let html = r#"<div data-lyrics-container="true">Before<script>if (a<b) { const x = '</div>'; }</script>After</div><div data-lyrics-container="true">Real</div>"#;
+        assert_eq!(
+            page_lyrics(html).expect("the page has lyrics"),
+            "BeforeAfter\n\nReal"
+        );
+    }
+
+    #[test]
+    fn a_stray_script_end_tag_does_not_close_a_container() {
+        let html = r#"<div data-lyrics-container="true">Before</script>After</div>"#;
+        assert_eq!(
+            page_lyrics(html).expect("the page has lyrics"),
+            "BeforeAfter"
         );
     }
 
