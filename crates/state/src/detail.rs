@@ -1,7 +1,8 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::future::join_all;
 use gpui::{App, Context, Entity, EventEmitter, Task};
@@ -31,6 +32,8 @@ const COUNT_BATCH: usize = 8;
 /// about five calls a second on average, over five minutes.
 const LISTENS_BATCH: usize = 4;
 const LISTENS_PAUSE: Duration = Duration::from_secs(1);
+/// How long Last.fm is left alone after a failed run.
+const LISTENS_RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Collection {
@@ -197,21 +200,26 @@ pub struct Detail {
     /// Whether the rows are the kept copy, or the rows from before a change, while the whole
     /// playlist is read again behind them. They play, and edits wait for the fresh rows.
     stale: bool,
-    /// How often everyone played each song of a playlist, read off the songs' albums, since a
+    /// The play count of each song of a playlist, read off the songs' albums, since a
     /// playlist lists its tracks without the count.
     plays: HashMap<TrackId, u64>,
     /// The albums already asked for their counts, so a reload only asks for new ones.
     plays_asked: HashSet<ItemId>,
     /// The rows `plays_asked` was last brought up to date with, see `rows_key`.
-    plays_scanned: (usize, usize, u64),
+    plays_scanned: (usize, u64),
     plays_task: Option<Task<()>>,
-    /// How often the listener played each song, as Last.fm or the listening history counts it.
+    /// How often the listener played each song, as Last.fm counts it.
     listens: HashMap<TrackId, u64>,
-    /// Whether `listens` holds Last.fm's counts rather than the history's.
-    listens_from_lastfm: bool,
+    /// The Last.fm account `listens` was counted for.
+    listens_account: Option<String>,
     listens_asked: HashSet<TrackId>,
-    listens_scanned: (usize, usize, u64),
+    listens_scanned: (usize, u64),
     listens_task: Option<Task<()>>,
+    /// When Last.fm may be asked again after a failed run.
+    listens_retry: Option<Instant>,
+    /// How often the listening history holds each song, with the `ends_key` of the history it
+    /// was counted from, so a new play counts again.
+    history_counts: RefCell<((usize, u64), HashMap<TrackId, u64>)>,
 }
 
 impl EventEmitter<DetailEvent> for Detail {}
@@ -397,13 +405,15 @@ impl Detail {
             stale: false,
             plays: HashMap::new(),
             plays_asked: HashSet::new(),
-            plays_scanned: (0, 0, 0),
+            plays_scanned: (0, 0),
             plays_task: None,
             listens: HashMap::new(),
-            listens_from_lastfm: false,
+            listens_account: None,
             listens_asked: HashSet::new(),
-            listens_scanned: (0, 0, 0),
+            listens_scanned: (0, 0),
             listens_task: None,
+            listens_retry: None,
+            history_counts: RefCell::default(),
         }
     }
 
@@ -1172,21 +1182,22 @@ impl Detail {
         self.error = None;
         self.plays.clear();
         self.plays_asked.clear();
-        self.plays_scanned = (0, 0, 0);
+        self.plays_scanned = (0, 0);
         self.plays_task = None;
         self.listens.clear();
-        self.listens_from_lastfm = false;
+        self.listens_account = None;
         self.listens_asked.clear();
-        self.listens_scanned = (0, 0, 0);
+        self.listens_scanned = (0, 0);
         self.listens_task = None;
+        self.listens_retry = None;
     }
 
-    /// How often everyone played `track`, once `want_plays` read it off its album.
+    /// The play count of `track`, once `want_plays` read it off its album.
     pub fn plays(&self, track: &TrackId) -> Option<u64> {
         self.plays.get(track).copied()
     }
 
-    /// Reads how often everyone played the playlist's songs off their albums, for a provider
+    /// Reads the play counts of the playlist's songs off their albums, for a provider
     /// whose playlists leave the count out. Only albums not asked yet are fetched, a few at a
     /// time, and the counts show as each batch lands. Cheap to call on every frame.
     pub fn want_plays(&mut self, cx: &mut Context<Self>) {
@@ -1260,37 +1271,48 @@ impl Detail {
         }));
     }
 
-    /// How often the listener played `track`, once `want_listens` counted it.
-    pub fn listens(&self, track: &TrackId) -> Option<u64> {
-        self.listens.get(track).copied()
+    /// How often the listener played `track`: Last.fm's count while an account is linked there,
+    /// once `want_listens` asked for it, and otherwise how often the listening history holds it.
+    pub fn listens(&self, track: &TrackId, cx: &App) -> Option<u64> {
+        let sonora = Sonora::global(cx);
+        if let Some((_, account)) = sonora.scrobbling.read(cx).lastfm() {
+            // counts of an account linked before stay hidden until `want_listens` drops them
+            let counted = self.listens_account.as_deref() == Some(account.name.as_str());
+            return counted.then(|| self.listens.get(track).copied()).flatten();
+        }
+        let history = sonora.history.read(cx).tracks();
+        let key = ends_key(history);
+        let mut counted = self.history_counts.borrow_mut();
+        if counted.0 != key {
+            *counted = (key, count_plays(history));
+        }
+        counted.1.get(track).copied()
     }
 
-    /// Counts how often the listener played the playlist's songs: Last.fm's count while an
-    /// account is linked there, and otherwise how often the listening history holds each song.
-    /// Last.fm is asked one song at a time, so only songs not asked yet go, a few per batch.
-    /// Cheap to call on every frame.
+    /// Asks Last.fm how often the listener played each song of the playlist not asked yet, a
+    /// few per batch, while an account is linked there. The listening history needs no
+    /// loading. Cheap to call on every frame.
     pub fn want_listens(&mut self, cx: &mut Context<Self>) {
         if self.kind != Some(Collection::Playlist) {
             return;
         }
-        let lastfm = Sonora::global(cx).scrobbling.read(cx).lastfm();
-        if lastfm.is_some() != self.listens_from_lastfm {
-            self.listens_from_lastfm = lastfm.is_some();
-            self.listens.clear();
-            self.listens_asked.clear();
-            self.listens_scanned = (0, 0, 0);
-            self.listens_task = None;
-        }
-        let Some((service, account)) = lastfm else {
-            let history = Sonora::global(cx).history.read(cx).tracks();
-            let scan = rows_key(history);
-            if self.listens_scanned != scan {
-                self.listens_scanned = scan;
-                self.listens = count_plays(history);
-                cx.notify();
-            }
+        let Some((service, account)) = Sonora::global(cx).scrobbling.read(cx).lastfm() else {
             return;
         };
+        if self.listens_account.as_deref() != Some(account.name.as_str()) {
+            self.listens_account = Some(account.name.clone());
+            self.listens.clear();
+            self.listens_asked.clear();
+            self.listens_scanned = (0, 0);
+            self.listens_task = None;
+            self.listens_retry = None;
+        }
+        if self
+            .listens_retry
+            .is_some_and(|retry| Instant::now() < retry)
+        {
+            return;
+        }
         let scan = rows_key(&self.tracks);
         if self.listens_task.is_some() || self.listens_scanned == scan {
             return;
@@ -1319,10 +1341,10 @@ impl Detail {
         }
 
         let io = self.io.clone();
-        // A failure ends the run with `listens_task` kept, so a refused key or a rate limit is
-        // not asked again on every frame. Opening the playlist again tries again.
+        // A failure, such as a refused key or a rate limit, ends the run and holds Last.fm off
+        // for `LISTENS_RETRY`, so it is not asked again on every frame.
         self.listens_task = Some(cx.spawn(async move |this, cx| {
-            for batch in songs.chunks(LISTENS_BATCH) {
+            for (index, batch) in songs.chunks(LISTENS_BATCH).enumerate() {
                 let service = service.clone();
                 let account = account.clone();
                 let batch = batch.to_vec();
@@ -1332,31 +1354,44 @@ impl Detail {
                         async move { (song.clone(), service.listens(account, artist, title).await) }
                     });
                     let mut found = Vec::new();
-                    let mut failed = false;
+                    let mut failed = Vec::new();
                     for (song, listens) in join_all(asked).await {
                         match listens {
-                            Ok(listens) => found.extend(listens.map(|count| (song, count))),
+                            // a song Last.fm does not know was never scrobbled
+                            Ok(listens) => found.push((song, listens.unwrap_or(0))),
                             Err(error) => {
                                 log::warn!("detail: cannot read listens from last.fm: {error:#}");
-                                failed = true;
+                                failed.push(song);
                             }
                         }
                     }
                     tokio::time::sleep(LISTENS_PAUSE).await;
                     (found, failed)
                 });
-                let Ok((found, failed)) = read.await else {
+                let Ok((found, mut failed)) = read.await else {
                     return;
                 };
+                if !failed.is_empty() {
+                    let unasked = songs.get((index + 1) * LISTENS_BATCH..).unwrap_or_default();
+                    failed.extend(unasked.iter().map(|(song, _, _)| song.clone()));
+                }
                 let current = this.update(cx, |this, cx| {
                     let current = this.id.as_ref() == Some(&id);
                     if current {
                         this.listens.extend(found);
+                        if !failed.is_empty() {
+                            for song in &failed {
+                                this.listens_asked.remove(song);
+                            }
+                            this.listens_retry = Some(Instant::now() + LISTENS_RETRY);
+                            this.listens_scanned = (0, 0);
+                            this.listens_task = None;
+                        }
                         cx.notify();
                     }
                     current
                 });
-                if failed || !matches!(current, Ok(true)) {
+                if !failed.is_empty() || !matches!(current, Ok(true)) {
                     return;
                 }
             }
@@ -1507,14 +1542,23 @@ fn kept(kind: Collection, id: &ItemId, cx: &App) -> Option<Loaded> {
     }
 }
 
-/// A cheap key that changes when a list of rows is replaced or grows: how many there are, where
-/// they sit and what the first and last ids hash to. A rescan of an unchanged list costs nothing
-/// more than a walk, since asked albums and songs are skipped.
-fn rows_key(tracks: &[Track]) -> (usize, usize, u64) {
+/// A key that changes whenever a playlist's songs change, even one in the middle. Rows are
+/// refilled in place, so where they sit tells nothing.
+fn rows_key(tracks: &[Track]) -> (usize, u64) {
     let mut hasher = DefaultHasher::new();
-    tracks.first().map(|track| &track.id).hash(&mut hasher);
-    tracks.last().map(|track| &track.id).hash(&mut hasher);
-    (tracks.len(), tracks.as_ptr().addr(), hasher.finish())
+    for track in tracks {
+        track.id.hash(&mut hasher);
+    }
+    (tracks.len(), hasher.finish())
+}
+
+/// A cheap key that changes when the listening history gains or loses a play, which always
+/// moves its length or one of its ends.
+fn ends_key(history: &[Track]) -> (usize, u64) {
+    let mut hasher = DefaultHasher::new();
+    history.first().map(|track| &track.id).hash(&mut hasher);
+    history.last().map(|track| &track.id).hash(&mut hasher);
+    (history.len(), hasher.finish())
 }
 
 /// How many times each song appears in the listening history.

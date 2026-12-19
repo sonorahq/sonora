@@ -317,6 +317,8 @@ pub(crate) struct TrackSource {
     /// Keys the Random sort, so the shuffle holds still until the page is opened again or
     /// refreshed.
     seed: RandomState,
+    /// Whether an ask for the playlist's plays, then its listens, waits for the end of the frame.
+    asking: Rc<[std::cell::Cell<bool>; 2]>,
 }
 
 struct Spread {
@@ -407,6 +409,7 @@ impl TrackSource {
             spread: RefCell::new(None),
             playing: RefCell::new(None),
             seed: RandomState::new(),
+            asking: Rc::default(),
         }
     }
 
@@ -601,8 +604,9 @@ impl TrackSource {
         library.read(cx).track_liked_at(id)
     }
 
-    /// How often everyone played a track: its own count, or the one its playlist read off the
-    /// album.
+    /// The play count the provider gives a track, or the one its playlist read off the album.
+    /// Most providers count everyone's plays, and a media server such as Jellyfin counts the
+    /// signed-in user's.
     fn listed_plays(&self, track: &Track, cx: &App) -> Option<u64> {
         track.meta.playcount.or_else(|| {
             let id = track.id.as_ref()?;
@@ -613,16 +617,23 @@ impl TrackSource {
     /// How often the listener played a track of the playlist.
     fn own_plays(&self, track: &Track, cx: &App) -> Option<u64> {
         let id = track.id.as_ref()?;
-        self.playlist.as_ref()?.read(cx).listens(id)
+        self.playlist.as_ref()?.read(cx).listens(id, cx)
     }
 
     /// Has the playlist load the counts a shown column draws. A cell cannot update the playlist
-    /// while the table draws, so the ask waits for the end of the frame.
+    /// while the table draws, so the ask waits for the end of the frame, and the cells of one
+    /// frame share one ask.
     fn want_counts(&self, field: TrackField, cx: &mut App) {
         let Some(detail) = self.playlist.clone() else {
             return;
         };
+        let slot = usize::from(field == TrackField::OwnPlays);
+        if self.asking[slot].replace(true) {
+            return;
+        }
+        let asking = self.asking.clone();
         cx.defer(move |cx| {
+            asking[slot].set(false);
             detail.update(cx, |detail, cx| match field {
                 TrackField::OwnPlays => detail.want_listens(cx),
                 _ => detail.want_plays(cx),

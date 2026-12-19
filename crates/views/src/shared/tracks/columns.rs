@@ -122,8 +122,8 @@ const PLAYS: ColumnSpec<TrackField> = ColumnSpec {
     ..COLUMN
 };
 
-/// How often everyone played a song. A playlist lists its tracks without the count, so it is
-/// loaded only once the listener turns the column on.
+/// The provider's play count of a song. A playlist may list its tracks without the count, so it
+/// is loaded only once the listener turns the column on or sorts by it.
 const LISTED_PLAYS: ColumnSpec<TrackField> = ColumnSpec {
     optional: true,
     ..PLAYS

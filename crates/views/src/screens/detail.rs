@@ -440,6 +440,17 @@ impl DetailView {
         }
     }
 
+    /// Has the playlist load the play counts its rows are sorted by. The sort menu offers the
+    /// count columns while they are hidden, and a hidden column has no cell to ask for them.
+    fn want_sorted_counts(&self, cx: &mut Context<Self>) {
+        let sorting = self.table.read(cx).delegate().sorting();
+        match sorting.as_ref().map(|sorting| sorting.column.as_str()) {
+            Some("plays") => self.detail.update(cx, |detail, cx| detail.want_plays(cx)),
+            Some("own-plays") => self.detail.update(cx, |detail, cx| detail.want_listens(cx)),
+            _ => {}
+        }
+    }
+
     fn restore_sorting(&mut self, cx: &mut Context<Self>) {
         let key = self.sort_key(cx);
         if self.sorted.as_deref() == Some(key.as_str()) {
@@ -871,6 +882,7 @@ impl DetailView {
 
 impl Render for DetailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.want_sorted_counts(cx);
         let detail = self.detail.read(cx);
         let owner = detail.id().map(Shelved::item);
         let cover = detail.header().and_then(|header| header.cover.clone());
