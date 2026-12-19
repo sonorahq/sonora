@@ -18,7 +18,7 @@ use crate::shared::stage::{Fold, Stage, StickyHero};
 
 /// The width of the border around a framed table, which starts its rows this much lower than
 /// the box the page measures the scroll from.
-const TABLE_BORDER: Pixels = px(1.);
+pub(crate) const TABLE_BORDER: Pixels = px(1.);
 
 /// How long after the page last moved its glass still blurs the cheaper way, which outlasts
 /// the gap between two frames of a slow scroll.
@@ -426,10 +426,8 @@ impl RenderOnce for Page {
             false => Chrome::sides(self.side, window, cx),
         };
         let hero = sticky.zip(fold).map(|(sticky, (fold, above))| {
-            // The folded hero stands as far from the table's border as from the header's top.
-            let room = sticky.heights.pad + TABLE_BORDER;
-            StickyHero::new(sticky.hero, fold, above, &self.bar, sides)
-                .when(centred, |hero| hero.centred(room))
+            let pad = sticky.heights.pad;
+            StickyHero::new(sticky.hero, fold, above, &self.bar, sides, pad).centred(centred)
         });
         let scroller = self
             .scroller
