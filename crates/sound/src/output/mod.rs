@@ -101,9 +101,11 @@ const SPATIAL_DRAIN: Duration = Duration::from_secs(1);
 /// It runs at the rate the device runs at and closes when the last output on it drops.
 static ACTIVE_DEVICE: Mutex<Weak<Device>> = Mutex::new(Weak::new());
 
-/// What the stream is called on a sound server, which volume mixers list under Sonora. It is
-/// held while a stream is renamed, so renames land in the order they were asked for.
+/// What the stream is called on a sound server, which volume mixers list under Sonora.
 static STREAM_NAME: Mutex<Option<String>> = Mutex::new(None);
+
+/// Held while a stream is renamed, so renames take turns and the last one applies the newest name.
+static RENAMING: Mutex<()> = Mutex::new(());
 
 /// Mutex that is held while a device is being opened.
 static DEVICE_OPEN: Mutex<()> = Mutex::new(());
@@ -611,13 +613,7 @@ impl Device {
         wait_until_released(&id);
         let open = Arc::new(Self::open_as(&device, &id, access, spatial)?);
         *ACTIVE_DEVICE.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&open);
-        if let Some(name) = STREAM_NAME
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_deref()
-        {
-            open.stream.rename(name);
-        }
+        rename_in_background();
         spawn_watcher(Arc::downgrade(&open));
         DeviceSelection::lock().clear_failure(&id);
         announce_device_changes();
@@ -1220,14 +1216,30 @@ pub fn open(id: Option<&str>) -> Result<Opened> {
 }
 
 /// Calls the stream `name` on a sound server, now and whenever it reopens, so volume mixers can
-/// show what plays. The rename runs on its own thread, since it waits on the server.
+/// show what plays.
 pub fn name_stream(name: String) {
     if !cfg!(target_os = "linux") {
         return;
     }
     *STREAM_NAME.lock().unwrap_or_else(PoisonError::into_inner) = Some(name);
+    rename_in_background();
+}
+
+/// Gives the open stream the newest name on a thread of its own, since a rename waits on the
+/// server. Does nothing until a name is set.
+fn rename_in_background() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
     thread::spawn(|| {
-        let name = STREAM_NAME.lock().unwrap_or_else(PoisonError::into_inner);
+        let _turn = RENAMING.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(name) = STREAM_NAME
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return;
+        };
         let Some(device) = ACTIVE_DEVICE
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1235,9 +1247,7 @@ pub fn name_stream(name: String) {
         else {
             return;
         };
-        if let Some(name) = name.as_deref() {
-            device.stream.rename(name);
-        }
+        device.stream.rename(&name);
     });
 }
 
