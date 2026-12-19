@@ -183,6 +183,10 @@ impl MusicProvider for AppleProvider {
         "apple"
     }
 
+    fn playlist_folders(&self) -> bool {
+        true
+    }
+
     fn link(&self, link: &str) -> Option<music::link::Linked> {
         links::read(link)
     }

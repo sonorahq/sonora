@@ -677,6 +677,17 @@ impl Session {
         Some(provider.slug())
     }
 
+    /// Whether the provider holding `shelf` files playlists into native folders, known even
+    /// while no live session is open.
+    pub fn native_playlist_folders(&self, shelf: Shelf) -> bool {
+        match shelf {
+            Shelf::Streaming => self
+                .active
+                .is_some_and(|index| self.providers[index].playlist_folders()),
+            Shelf::Local => false,
+        }
+    }
+
     /// The scope that owns the saved play queue, including a local-only run.
     pub(crate) fn playback_slug(&self) -> Option<&'static str> {
         match self.local_only {

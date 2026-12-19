@@ -77,7 +77,7 @@ pub use downloads::{
 };
 pub use drm::{CdmState, Drm};
 pub use equalizer::{DeviceRule, Equalizer, RuleDevice, Sound};
-pub use folder::FolderShuffle;
+pub use folder::{PlaylistShuffle, PlaylistShuffleEvent};
 pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
@@ -394,7 +394,8 @@ pub fn init(
     })
     .detach();
     let cache = storage::Cache::standard();
-    let library = cx.new(|cx| Library::new(session.clone(), io.clone(), cache, cx));
+    let library =
+        cx.new(|cx| Library::new(session.clone(), settings.clone(), io.clone(), cache, cx));
     let queue = cx.new(|cx| Queue::new(session.clone(), settings.clone(), cx));
     // Playback starts no engine until a provider is up, so the saved device is handed over
     // before any stream opens.

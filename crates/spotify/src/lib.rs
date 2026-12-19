@@ -121,6 +121,10 @@ impl MusicProvider for SpotifyProvider {
         "spotify"
     }
 
+    fn playlist_folders(&self) -> bool {
+        true
+    }
+
     fn network_probe(&self) -> Option<futures::future::BoxFuture<'static, bool>> {
         Some(Box::pin(spotifyapis::reachable()))
     }

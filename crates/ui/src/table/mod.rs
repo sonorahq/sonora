@@ -585,6 +585,34 @@ impl<S: TableSource> TableDelegate<S> {
         self.selected
     }
 
+    /// The anchor row a shift-click extends from, or `None` when nothing is selected.
+    pub fn anchor(&self) -> Option<usize> {
+        self.anchor
+    }
+
+    /// Every marked source row, whether or not a search or filter currently shows it.
+    pub fn marked(&self) -> Vec<usize> {
+        self.marked.iter().copied().collect()
+    }
+
+    /// Replaces the selection with `marked` source rows, caret `selected` and shift anchor
+    /// `anchor`. A selected row is kept marked; rows that are absent are dropped.
+    pub fn set_selection(
+        &mut self,
+        marked: impl IntoIterator<Item = usize>,
+        selected: Option<usize>,
+        anchor: Option<usize>,
+    ) {
+        self.marked = marked.into_iter().collect();
+        if let Some(selected) = selected {
+            self.marked.insert(selected);
+        }
+        self.selected = selected.or_else(|| self.marked.iter().copied().next());
+        self.anchor = anchor
+            .filter(|anchor| self.marked.contains(anchor))
+            .or(self.selected);
+    }
+
     /// Returns marked rows in display order, followed by any hidden marks. Returns the caret's
     /// row if there are no marks.
     pub fn picked(&self) -> Vec<usize> {
