@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Turn on a limiter in the advanced equalizer to boost without clipping.
+- Radio stations show the logo uploaded for them on Navidrome.
 
 ### Fixed
 

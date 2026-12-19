@@ -250,7 +250,8 @@ prost-types = "0.14"
 pulseaudio = "0.3.2"
 # Without a provider of its own, so reqwest stops compiling aws-lc-rs beside the ring every client
 # uses. The fork's sonora branch adds the feature, which upstream PR #12 (branch tls-features)
-# proposes, and several music folders per request (sonorahq/opensubsonic-rs, branch sonora).
+# proposes, several music folders per request and the cover art of radio stations
+# (sonorahq/opensubsonic-rs, branch sonora).
 opensubsonic = { version = "0.7", default-features = false, features = ["rustls-no-provider"] }
 tokio = { version = "1.54", features = [
     "rt-multi-thread",
@@ -295,7 +296,7 @@ rodio = { git = "https://github.com/sonorahq/rodio", rev = "aae5ad20127b258f293c
 # its streams instead of `cpal-pulseaudio-<pid>`, so Discord's screen share and volume mixers see
 # Sonora, and an AVFoundation output on macOS, which Spatialize Stereo needs.
 cpal = { git = "https://github.com/sonorahq/cpal", rev = "d21e44efd9a99c420d57faf3e089be729a1d33fa" }
-opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "addaa7a4a17b796cc3b6d4bcdea2aa9559d6132c" }
+opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "bbb21fe3955000f11e691e59a0f7e0c6d4a660af" }
 
 [workspace.lints.clippy]
 redundant_clone = "warn"

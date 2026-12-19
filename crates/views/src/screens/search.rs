@@ -1475,7 +1475,7 @@ fn cover(hit: &Hit) -> Option<String> {
         Hit::Artist(artist) => artist.cover.clone(),
         Hit::Album(album) => album.cover.clone(),
         Hit::Playlist(list) => list.cover.clone(),
-        Hit::Radio(station) => station.cover.clone(),
+        Hit::Radio(station) => station.artwork().map(str::to_owned),
         Hit::Station(station) => station.cover.clone(),
     }
 }

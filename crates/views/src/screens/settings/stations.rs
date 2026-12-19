@@ -136,7 +136,7 @@ impl SettingsView {
             .gap_3()
             .h(theme.metrics.list_row)
             .child(
-                Artwork::new(station.cover.clone())
+                Artwork::new(station.artwork().map(str::to_owned))
                     .size(theme.metrics.table_thumb)
                     .corner_radius(theme.radius)
                     .fallback("icons/radio.svg")

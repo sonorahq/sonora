@@ -5409,7 +5409,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 [[package]]
 name = "opensubsonic"
 version = "0.7.0"
-source = "git+https://github.com/sonorahq/opensubsonic-rs?rev=addaa7a4a17b796cc3b6d4bcdea2aa9559d6132c#addaa7a4a17b796cc3b6d4bcdea2aa9559d6132c"
+source = "git+https://github.com/sonorahq/opensubsonic-rs?rev=bbb21fe3955000f11e691e59a0f7e0c6d4a660af#bbb21fe3955000f11e691e59a0f7e0c6d4a660af"
 dependencies = [
  "bytes",
  "futures-util",
