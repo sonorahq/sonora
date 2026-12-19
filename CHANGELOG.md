@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - On macOS the mini player stays on top when you switch apps.
+- In Now playing the view picker glides smoothely.
 - The mini player button is gone from the player bar unless you add it back.
 
 ## [0.55.0] - 2026-12-18
