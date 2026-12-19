@@ -426,7 +426,10 @@ impl RenderOnce for Page {
             false => Chrome::sides(self.side, window, cx),
         };
         let hero = sticky.zip(fold).map(|(sticky, (fold, above))| {
-            StickyHero::new(sticky.hero, fold, above, &self.bar, sides).centred(centred)
+            // The folded hero stands as far from the table's border as from the header's top.
+            let room = sticky.heights.pad + TABLE_BORDER;
+            StickyHero::new(sticky.hero, fold, above, &self.bar, sides)
+                .when(centred, |hero| hero.centred(room))
         });
         let scroller = self
             .scroller

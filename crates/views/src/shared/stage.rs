@@ -256,7 +256,7 @@ impl Fold {
 /// content passing under the compact header blurs rather than shows through it. The ground
 /// spans the sheet from edge to edge while the hero keeps to the page's content. On a centred
 /// page the ground keeps to the framed table's bounds instead, and the folded hero moves in from
-/// its edges as far as it stands from the sheet's edges on a page that fills the sheet.
+/// its sides as far as the compact header pads its top and bottom.
 #[derive(IntoElement)]
 pub(crate) struct StickyHero {
     hero: PageHero,
@@ -267,8 +267,8 @@ pub(crate) struct StickyHero {
     bar: Entity<Scrollbar>,
     /// The page's padding on either side of its content.
     sides: Sides,
-    /// Whether the page stands centred with its table framed.
-    centred: bool,
+    /// On a centred page, the room between the ground's sides and the folded hero.
+    room: Option<Pixels>,
 }
 
 impl StickyHero {
@@ -285,13 +285,14 @@ impl StickyHero {
             above,
             bar: bar.clone(),
             sides,
-            centred: false,
+            room: None,
         }
     }
 
-    /// Keeps the ground to the bounds of the framed table on a page that stands centred.
-    pub(crate) fn centred(mut self, centred: bool) -> Self {
-        self.centred = centred;
+    /// Keeps the ground to the bounds of the framed table on a page that stands centred, with
+    /// `room` between its sides and the folded hero.
+    pub(crate) fn centred(mut self, room: Pixels) -> Self {
+        self.room = Some(room);
         self
     }
 }
@@ -312,11 +313,11 @@ impl RenderOnce for StickyHero {
             false => theme.background.blend(theme.table_head),
         };
         let inset = theme.metrics.inset;
-        // Centred, the ground starts where the framed table does, and the folded hero keeps the
-        // inset from its edge that it keeps from the sheet's edge on a page that fills the sheet.
-        let (edge, shift) = match self.centred {
-            true => (inset, inset * frost),
-            false => (Pixels::ZERO, Pixels::ZERO),
+        // Centred, the ground starts where the framed table does, and the hero moves in from
+        // its sides as the ground fades in.
+        let (edge, shift) = match self.room {
+            Some(room) => (inset, room * frost),
+            None => (Pixels::ZERO, Pixels::ZERO),
         };
 
         div()
@@ -335,7 +336,7 @@ impl RenderOnce for StickyHero {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .map(|this| match self.centred {
+                        .map(|this| match self.room.is_some() {
                             true => this
                                 .left(self.sides.left + edge)
                                 .right(self.sides.right + edge)
