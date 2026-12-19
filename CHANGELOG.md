@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Turn on a limiter in the advanced equalizer to boost without clipping.
 - Radio stations show the logo uploaded for them on Navidrome.
+- Show and sort a playlist by how often each song was played, by everyone or by you.
 
 ### Fixed
 

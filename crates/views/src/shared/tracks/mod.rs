@@ -600,6 +600,35 @@ impl TrackSource {
         library.read(cx).track_liked_at(id)
     }
 
+    /// How often everyone played a track: its own count, or the one its playlist read off the
+    /// album.
+    fn listed_plays(&self, track: &Track, cx: &App) -> Option<u64> {
+        track.meta.playcount.or_else(|| {
+            let id = track.id.as_ref()?;
+            self.playlist.as_ref()?.read(cx).plays(id)
+        })
+    }
+
+    /// How often the listener played a track of the playlist.
+    fn own_plays(&self, track: &Track, cx: &App) -> Option<u64> {
+        let id = track.id.as_ref()?;
+        self.playlist.as_ref()?.read(cx).listens(id, cx)
+    }
+
+    /// Has the playlist load the counts a shown column draws. A cell cannot update the playlist
+    /// while the table draws, so the ask waits for the end of the frame.
+    fn want_counts(&self, field: TrackField, cx: &mut App) {
+        let Some(detail) = self.playlist.clone() else {
+            return;
+        };
+        cx.defer(move |cx| {
+            detail.update(cx, |detail, cx| match field {
+                TrackField::OwnPlays => detail.want_listens(cx),
+                _ => detail.want_plays(cx),
+            })
+        });
+    }
+
     pub(crate) fn with_playlist(mut self, detail: Entity<Detail>) -> Self {
         self.playlist = Some(detail);
         self
@@ -958,7 +987,13 @@ impl TableSource for TrackSource {
             TrackField::AddedAt => shown.any(|track| self.provider.added_at(track, cx).is_some()),
             TrackField::PlayedAt => shown.any(|track| track.added_at.is_some()),
             TrackField::AddedBy => shown.any(|track| track.meta.added_by.is_some()),
+            // a playlist loads its counts once the column is on, so it offers the column empty
+            TrackField::Plays if self.playlist.is_some() => {
+                let session = Sonora::global(cx).session.read(cx);
+                session.capabilities().playcounts
+            }
             TrackField::Plays => shown.any(|track| track.meta.playcount.is_some()),
+            TrackField::OwnPlays => self.playlist.is_some(),
             _ => true,
         }
     }
@@ -1134,6 +1169,9 @@ impl TableSource for TrackSource {
 
     fn cell(&self, cell: Cell<TrackField>, cx: &mut App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
+        if matches!(cell.field, TrackField::Plays | TrackField::OwnPlays) {
+            self.want_counts(cell.field, cx);
+        }
 
         let Some(track) = self.provider.tracks(cx).get(cell.row) else {
             return cell.frame().into_any_element();
@@ -1183,7 +1221,17 @@ impl TableSource for TrackSource {
                 .into_any_element(),
             TrackField::Plays => TextCell::new(
                 &cell,
-                track.meta.playcount.map(format::count).unwrap_or_default(),
+                self.listed_plays(track, cx)
+                    .map(format::count)
+                    .unwrap_or_default(),
+            )
+            .text_color(detail)
+            .into_any_element(),
+            TrackField::OwnPlays => TextCell::new(
+                &cell,
+                self.own_plays(track, cx)
+                    .map(format::count)
+                    .unwrap_or_default(),
             )
             .text_color(detail)
             .into_any_element(),
@@ -1278,6 +1326,14 @@ impl TableSource for TrackSource {
             }
             (TrackField::LikedAt, _) => sort::ranked(rows, direction, |row| {
                 tracks.get(row).and_then(|track| self.liked_at(track, cx))
+            }),
+            (TrackField::Plays, _) => sort::ranked(rows, direction, |row| {
+                tracks
+                    .get(row)
+                    .and_then(|track| self.listed_plays(track, cx))
+            }),
+            (TrackField::OwnPlays, _) => sort::ranked(rows, direction, |row| {
+                tracks.get(row).and_then(|track| self.own_plays(track, cx))
             }),
             _ => sort::by_field(tracks, field, direction, rows),
         }

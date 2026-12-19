@@ -166,6 +166,7 @@ column-added-by = Added by
 column-modified = Modified
 column-length = Length
 column-plays = Plays
+column-own-plays = My plays
 column-name = Name
 column-owner = Owner
 column-year = Year

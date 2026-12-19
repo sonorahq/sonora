@@ -17,6 +17,7 @@ pub(crate) enum TrackField {
     AddedBy,
     PlayedAt,
     Plays,
+    OwnPlays,
     Duration,
     Random,
 }
@@ -121,6 +122,23 @@ const PLAYS: ColumnSpec<TrackField> = ColumnSpec {
     ..COLUMN
 };
 
+/// How often everyone played a song. A playlist lists its tracks without the count, so it is
+/// loaded only once the listener turns the column on.
+const LISTED_PLAYS: ColumnSpec<TrackField> = ColumnSpec {
+    optional: true,
+    ..PLAYS
+};
+
+/// How often the listener played a song, after Last.fm when it is linked and after the
+/// listening history otherwise.
+const OWN_PLAYS: ColumnSpec<TrackField> = ColumnSpec {
+    field: TrackField::OwnPlays,
+    key: "own-plays",
+    header: "column-own-plays",
+    optional: true,
+    ..PLAYS
+};
+
 const DURATION: ColumnSpec<TrackField> = ColumnSpec {
     field: TrackField::Duration,
     key: "duration",
@@ -171,6 +189,20 @@ pub(crate) const LIBRARY_COLUMNS: &[ColumnSpec<TrackField>] = &[
     INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_AT, DURATION,
 ];
 
+/// The listener's own playlists, which can also show how often each song was played.
+pub(crate) const PLAYLIST_COLUMNS: &[ColumnSpec<TrackField>] = &[
+    INDEX,
+    COVER,
+    TITLE,
+    ARTISTS,
+    ALBUM,
+    GENRE,
+    ADDED_AT,
+    LISTED_PLAYS,
+    OWN_PLAYS,
+    DURATION,
+];
+
 /// The songs of the library page, which alone can date the favorites apart from the catalog.
 pub(crate) const SONGS_COLUMNS: &[ColumnSpec<TrackField>] = &[
     INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_AT, LIKED_AT, DURATION, RANDOM,
@@ -184,11 +216,22 @@ pub(crate) const PLAYLIST_COLUMNS_SHARED: &[ColumnSpec<TrackField>] = &[
     ALBUM,
     GENRE,
     CREDITED_AT,
+    LISTED_PLAYS,
+    OWN_PLAYS,
     DURATION,
 ];
 
 pub(crate) const PLAYLIST_COLUMNS_BLEND: &[ColumnSpec<TrackField>] = &[
-    INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_BY, DURATION,
+    INDEX,
+    COVER,
+    TITLE,
+    ARTISTS,
+    ALBUM,
+    GENRE,
+    ADDED_BY,
+    LISTED_PLAYS,
+    OWN_PLAYS,
+    DURATION,
 ];
 
 /// Internet radio stations, which have a name and a logo and none of a song's other columns.
@@ -227,7 +270,7 @@ pub(crate) fn playlist_columns(blend: bool, shared: bool) -> &'static [ColumnSpe
     match (blend, shared) {
         (true, _) => PLAYLIST_COLUMNS_BLEND,
         (false, true) => PLAYLIST_COLUMNS_SHARED,
-        (false, false) => LIBRARY_COLUMNS,
+        (false, false) => PLAYLIST_COLUMNS,
     }
 }
 

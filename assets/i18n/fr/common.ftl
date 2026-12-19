@@ -141,6 +141,7 @@ column-added-by = Ajouté par
 column-modified = Modifié
 column-length = Durée
 column-plays = Écoutes
+column-own-plays = Mes écoutes
 column-name = Nom
 column-owner = Propriétaire
 column-year = Année
