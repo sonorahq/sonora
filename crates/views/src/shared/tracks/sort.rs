@@ -9,7 +9,7 @@ use crate::shared::blend::Joined;
 use crate::shared::text::{fold, holds};
 
 /// Puts `rows` in `direction` order by one field. Date added on a list that dates its rows
-/// differently, date liked and play counts can live outside the track, so the source orders
+/// differently, date liked and the play counts live outside the track, so the source orders
 /// those itself.
 pub(super) fn by_field(
     tracks: Joined<'_, Track>,

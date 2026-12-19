@@ -21,6 +21,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, Entity, HighlightStyle, Hsla, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity, div,
 };
+use music::features::Playcounts;
 use music::{Album, Arrival, ArtistRef, Track, TrackId};
 use router::Destination;
 use state::{
@@ -612,7 +613,7 @@ impl TrackSource {
     /// How often the listener played a track of the playlist.
     fn own_plays(&self, track: &Track, cx: &App) -> Option<u64> {
         let id = track.id.as_ref()?;
-        self.playlist.as_ref()?.read(cx).listens(id, cx)
+        self.playlist.as_ref()?.read(cx).listens(id)
     }
 
     /// Has the playlist load the counts a shown column draws. A cell cannot update the playlist
@@ -987,10 +988,16 @@ impl TableSource for TrackSource {
             TrackField::AddedAt => shown.any(|track| self.provider.added_at(track, cx).is_some()),
             TrackField::PlayedAt => shown.any(|track| track.added_at.is_some()),
             TrackField::AddedBy => shown.any(|track| track.meta.added_by.is_some()),
-            // a playlist loads its counts once the column is on, so it offers the column empty
+            // a playlist has no counts until the column is on, so its provider alone decides
             TrackField::Plays if self.playlist.is_some() => {
-                let session = Sonora::global(cx).session.read(cx);
-                session.capabilities().playcounts
+                let playlist = self
+                    .playlist
+                    .as_ref()
+                    .and_then(|detail| detail.read(cx).id());
+                playlist.is_some_and(|id| {
+                    let session = Sonora::global(cx).session.read(cx);
+                    session.features_of(Shelf::of(id)).has::<Playcounts>()
+                })
             }
             TrackField::Plays => shown.any(|track| track.meta.playcount.is_some()),
             TrackField::OwnPlays => self.playlist.is_some(),
@@ -1169,7 +1176,12 @@ impl TableSource for TrackSource {
 
     fn cell(&self, cell: Cell<TrackField>, cx: &mut App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        if matches!(cell.field, TrackField::Plays | TrackField::OwnPlays) {
+        let missing = |track: &Track| match cell.field {
+            TrackField::Plays => self.listed_plays(track, cx).is_none(),
+            TrackField::OwnPlays => self.own_plays(track, cx).is_none(),
+            _ => false,
+        };
+        if self.provider.tracks(cx).get(cell.row).is_some_and(missing) {
             self.want_counts(cell.field, cx);
         }
 

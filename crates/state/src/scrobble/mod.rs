@@ -342,7 +342,6 @@ impl Scrobbling {
     }
 
     /// Last.fm and the account linked there, while it takes listens and its key is accepted.
-    /// Only Last.fm keeps a count of the listener's plays of each song.
     pub(crate) fn lastfm(&self) -> Option<(Arc<dyn Service>, Account)> {
         self.rows
             .iter()
