@@ -201,7 +201,7 @@ pub struct Detail {
     /// playlist lists its tracks without the count.
     plays: HashMap<TrackId, u64>,
     /// The albums already asked for their counts, so a reload only asks for new ones.
-    plays_asked: HashSet<String>,
+    plays_asked: HashSet<ItemId>,
     /// The rows `plays_asked` was last brought up to date with, see `rows_key`.
     plays_scanned: (usize, usize, u64),
     plays_task: Option<Task<()>>,
@@ -1205,7 +1205,7 @@ impl Detail {
         };
         self.plays_scanned = scan;
         let asked = &mut self.plays_asked;
-        let albums: Vec<String> = self
+        let albums: Vec<ItemId> = self
             .tracks
             .iter()
             .filter(|track| track.meta.playcount.is_none())
@@ -1222,7 +1222,8 @@ impl Detail {
                 let catalog = catalog.clone();
                 let batch = batch.to_vec();
                 let read = io.spawn(async move {
-                    let albums = join_all(batch.iter().map(|album| catalog.album(album))).await;
+                    let albums =
+                        join_all(batch.iter().map(|album| catalog.album(album.as_str()))).await;
                     let mut found = Vec::new();
                     for album in albums {
                         match album {
@@ -1307,10 +1308,10 @@ impl Detail {
                 let artist = track
                     .artist_refs
                     .first()
-                    .map_or(&track.artists, |artist| &artist.name);
+                    .map_or(&*track.artists, |artist| artist.name.as_str());
                 asked
                     .insert(song.clone())
-                    .then(|| (song, artist.clone(), track.name.clone()))
+                    .then(|| (song, artist.to_owned(), track.name.to_string()))
             })
             .collect();
         if songs.is_empty() {
