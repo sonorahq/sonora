@@ -211,6 +211,8 @@ pub struct Detail {
     plays: HashMap<TrackId, u64>,
     /// The albums already asked for their counts, so a reload only asks for new ones.
     plays_asked: HashSet<ItemId>,
+    /// The albums that failed once, which are not asked a third time.
+    plays_failed: HashSet<ItemId>,
     /// The rows `plays_asked` was last brought up to date with, see `rows_key`.
     plays_scanned: (usize, u64),
     plays_task: Option<Task<()>>,
@@ -220,6 +222,8 @@ pub struct Detail {
     /// The Last.fm account `listens` was counted for.
     listens_account: Option<String>,
     listens_asked: HashSet<TrackId>,
+    /// The songs that failed once, which are not asked a third time.
+    listens_failed: HashSet<TrackId>,
     listens_scanned: (usize, u64),
     listens_task: Option<Task<()>>,
     /// When the listening history holds each song as played, as Unix times, read once until
@@ -410,11 +414,13 @@ impl Detail {
             stale: false,
             plays: HashMap::new(),
             plays_asked: HashSet::new(),
+            plays_failed: HashSet::new(),
             plays_scanned: (0, 0),
             plays_task: None,
             listens: HashMap::new(),
             listens_account: None,
             listens_asked: HashSet::new(),
+            listens_failed: HashSet::new(),
             listens_scanned: (0, 0),
             listens_task: None,
             history_plays: RefCell::default(),
@@ -1186,11 +1192,13 @@ impl Detail {
         self.error = None;
         self.plays.clear();
         self.plays_asked.clear();
+        self.plays_failed.clear();
         self.plays_scanned = (0, 0);
         self.plays_task = None;
         self.listens.clear();
         self.listens_account = None;
         self.listens_asked.clear();
+        self.listens_failed.clear();
         self.listens_scanned = (0, 0);
         self.listens_task = None;
     }
@@ -1233,7 +1241,8 @@ impl Detail {
 
         let io = self.io.clone();
         // A failure, such as a rate limit, puts the albums left back and holds the task for
-        // `COUNT_RETRY`, so the provider is not asked on every frame, then asks again.
+        // `COUNT_RETRY`, so the provider is not asked on every frame, then asks again. A failed
+        // album gets one more try.
         self.plays_task = Some(cx.spawn(async move |this, cx| {
             for (index, batch) in albums.chunks(COUNT_BATCH).enumerate() {
                 let catalog = catalog.clone();
@@ -1256,21 +1265,26 @@ impl Detail {
                     tokio::time::sleep(COUNT_PAUSE).await;
                     (found, failed)
                 });
-                let Ok((found, mut failed)) = read.await else {
+                let Ok((found, failed)) = read.await else {
                     return;
                 };
-                if !failed.is_empty() {
-                    let unasked = albums.get((index + 1) * COUNT_BATCH..).unwrap_or_default();
-                    failed.extend(unasked.iter().cloned());
-                }
+                let unasked = match failed.is_empty() {
+                    true => &[][..],
+                    false => albums.get((index + 1) * COUNT_BATCH..).unwrap_or_default(),
+                };
                 let current = this.update(cx, |this, cx| {
                     let current = this.id.as_ref() == Some(&id);
                     if current {
                         this.plays.extend(found);
-                        if !failed.is_empty() {
-                            for album in &failed {
-                                this.plays_asked.remove(album);
+                        // an album that fails twice is given up, so it cannot hold back the rest
+                        let mut again: Vec<&ItemId> = unasked.iter().collect();
+                        for album in &failed {
+                            if this.plays_failed.insert(album.clone()) {
+                                again.push(album);
                             }
+                        }
+                        for album in again {
+                            this.plays_asked.remove(album);
                             this.plays_scanned = (0, 0);
                         }
                         cx.emit(DetailEvent::CountsChanged);
@@ -1294,9 +1308,10 @@ impl Detail {
     }
 
     /// How often the listener played `track`. While a Last.fm account is linked, it is the count
-    /// Last.fm gave once `want_listens` asked, plus the plays the history recorded since: Last.fm
-    /// learns of a play only once it is scrobbled, and is not asked again. A play that started
-    /// before the read and was scrobbled after it is missed until the playlist is read again.
+    /// Last.fm gave once `want_listens` asked, plus the plays the history recorded from the
+    /// second it asked: Last.fm learns of a play only once it is scrobbled, and is not asked
+    /// again. A play that started before the ask and was scrobbled after it is missed until the
+    /// playlist is read again.
     /// Without Last.fm, it is how often the listening history holds the song.
     pub fn listens(&self, track: &TrackId, cx: &App) -> Option<u64> {
         let sonora = Sonora::global(cx);
@@ -1311,7 +1326,7 @@ impl Detail {
         let times = plays.get(track).map_or(&[][..], Vec::as_slice);
         match read {
             Some((count, read_at)) => {
-                Some(count + times.iter().filter(|&&at| at > read_at).count() as u64)
+                Some(count + times.iter().filter(|&&at| at >= read_at).count() as u64)
             }
             None => (!times.is_empty()).then_some(times.len() as u64),
         }
@@ -1332,14 +1347,18 @@ impl Detail {
             return;
         }
         let Some((service, account)) = Sonora::global(cx).scrobbling.read(cx).lastfm() else {
-            // an unlinked account is asked no more
+            // an unlinked account is asked no more, and a relink asks every song again
             self.listens_task = None;
+            self.listens_asked.clear();
+            self.listens_failed.clear();
+            self.listens_scanned = (0, 0);
             return;
         };
         if self.listens_account.as_deref() != Some(account.name.as_str()) {
             self.listens_account = Some(account.name.clone());
             self.listens.clear();
             self.listens_asked.clear();
+            self.listens_failed.clear();
             self.listens_scanned = (0, 0);
             self.listens_task = None;
         }
@@ -1376,12 +1395,17 @@ impl Detail {
         let io = self.io.clone();
         // A failure, such as a refused key or a rate limit, puts the songs left back and holds
         // the task for `LISTENS_RETRY`, so Last.fm is not asked on every frame, then asks again.
+        // A failed song gets one more try.
         self.listens_task = Some(cx.spawn(async move |this, cx| {
             for (index, batch) in songs.chunks(LISTENS_BATCH).enumerate() {
                 let service = service.clone();
                 let account = account.clone();
                 let batch = batch.to_vec();
                 let read = io.spawn(async move {
+                    // Taken before the request, in seconds as the history times its plays. A
+                    // play that starts from then on cannot be scrobbled yet, so `listens` adds
+                    // it to the count.
+                    let read_at = crate::playlist_pages::now() / 1_000;
                     let asked = batch.iter().map(|(song, artist, title)| {
                         let (service, account) = (&service, &account);
                         async move { (song.clone(), service.listens(account, artist, title).await) }
@@ -1391,7 +1415,7 @@ impl Detail {
                     for (song, listens) in join_all(asked).await {
                         match listens {
                             // a song Last.fm does not know was never scrobbled
-                            Ok(listens) => found.push((song, listens.unwrap_or(0))),
+                            Ok(listens) => found.push((song, (listens.unwrap_or(0), read_at))),
                             Err(error) => {
                                 log::warn!("detail: cannot read listens from last.fm: {error:#}");
                                 failed.push(song);
@@ -1401,26 +1425,27 @@ impl Detail {
                     tokio::time::sleep(LISTENS_PAUSE).await;
                     (found, failed)
                 });
-                let Ok((found, mut failed)) = read.await else {
+                let Ok((found, failed)) = read.await else {
                     return;
                 };
-                if !failed.is_empty() {
-                    let unasked = songs.get((index + 1) * LISTENS_BATCH..).unwrap_or_default();
-                    failed.extend(unasked.iter().map(|(song, _, _)| song.clone()));
-                }
+                let unasked = match failed.is_empty() {
+                    true => &[][..],
+                    false => songs.get((index + 1) * LISTENS_BATCH..).unwrap_or_default(),
+                };
                 let current = this.update(cx, |this, cx| {
                     let current = this.id.as_ref() == Some(&id);
                     if current {
-                        // the history times its plays in seconds
-                        let read_at = crate::playlist_pages::now() / 1_000;
-                        let read = found
-                            .into_iter()
-                            .map(|(song, count)| (song, (count, read_at)));
-                        this.listens.extend(read);
-                        if !failed.is_empty() {
-                            for song in &failed {
-                                this.listens_asked.remove(song);
+                        this.listens.extend(found);
+                        // a song that fails twice is given up, so it cannot hold back the rest
+                        let mut again: Vec<&TrackId> =
+                            unasked.iter().map(|(song, _, _)| song).collect();
+                        for song in &failed {
+                            if this.listens_failed.insert(song.clone()) {
+                                again.push(song);
                             }
+                        }
+                        for song in again {
+                            this.listens_asked.remove(song);
                             this.listens_scanned = (0, 0);
                         }
                         cx.emit(DetailEvent::CountsChanged);
