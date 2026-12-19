@@ -241,6 +241,11 @@ impl Fold {
         }
     }
 
+    /// How far the hero's ground has faded in, from 0 at rest to 1 well before it stands compact.
+    pub(crate) fn frost(&self) -> f32 {
+        smoothstep((self.progress - FROST_FROM) / FROST_SPAN)
+    }
+
     /// The scroll offsets across which a hero that `at` describes folds, from at rest to compact.
     pub(crate) fn span(start: Pixels, expanded: Pixels, compact: Pixels) -> Range<Pixels> {
         start..start + (expanded - compact).max(Pixels::ZERO)
@@ -295,7 +300,7 @@ impl RenderOnce for StickyHero {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
         let fold = self.fold;
-        let frost = smoothstep((fold.progress - FROST_FROM) / FROST_SPAN);
+        let frost = fold.frost();
         // The ground only shows once the hero stands at the top, where it meets the sheet's
         // rounded corners. Its fill and its blur both stop at the curve, and it stays out of a
         // layer of its own, which would drop the blur.
