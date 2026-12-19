@@ -10,6 +10,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Share likes and unlikes with ListenBrainz, Last.fm and Libre.fm.
+- Turn on a limiter in the advanced equalizer to boost without clipping.
+
+### Fixed
+
+- On macOS the mini player stays on top when you switch apps.
 
 ## [0.55.0] - 2026-12-18
 
