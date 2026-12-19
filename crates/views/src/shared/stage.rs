@@ -5,8 +5,7 @@ use gpui::{AnyElement, App, Corners, Div, Entity, Pixels, StyleRefinement, Windo
 use music::features::BannerShape;
 use state::Sonora;
 use ui::{
-    ActiveTheme as _, Artwork, Glass as _, MiddleScrolling as _, Scrollbar, blurring, smoothstep,
-    snapped,
+    ActiveTheme as _, Glass as _, MiddleScrolling as _, Scrollbar, blurring, smoothstep, snapped,
 };
 
 use crate::chrome::{Chrome, Sides, inner_corners};
@@ -258,7 +257,7 @@ impl Fold {
 /// content passing under the compact header blurs rather than shows through it. The ground
 /// spans the sheet from edge to edge, or the framed table's bounds on a centred page. As it folds
 /// the hero moves from the page's content to as far from the ground's sides as the compact header
-/// pads its top and bottom, and further from a rounded corner, to stay that far from its curve.
+/// pads its top and bottom, or past the curve of a rounded corner when that is further.
 #[derive(IntoElement)]
 pub(crate) struct StickyHero {
     hero: PageHero,
@@ -328,11 +327,11 @@ impl RenderOnce for StickyHero {
             ),
             false => (Pixels::ZERO, Pixels::ZERO, corners),
         };
-        // The cover leads the folded hero and a button ends it. Each stays `pad` clear of a
-        // rounded corner's curve once that corner's centre lies further in than its own.
-        let room = |corner: Pixels, own: Pixels| snapped(self.pad.max(corner - own), window);
-        let folded_left = left + room(rounded.top_left, Artwork::rounding_for(&theme));
-        let folded_right = right + room(rounded.top_right, theme.radius);
+        // Beside a rounded corner the folded hero starts past the end of its curve, since one
+        // only `pad` from the side looks crowded against it.
+        let room = |corner: Pixels| snapped(self.pad.max(corner), window);
+        let folded_left = left + room(rounded.top_left);
+        let folded_right = right + room(rounded.top_right);
         let rest_left = self.sides.left + inset;
         let rest_right = self.sides.right + inset;
 
