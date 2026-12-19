@@ -296,7 +296,7 @@ rodio = { git = "https://github.com/sonorahq/rodio", rev = "aae5ad20127b258f293c
 # its streams instead of `cpal-pulseaudio-<pid>`, so Discord's screen share and volume mixers see
 # Sonora, and an AVFoundation output on macOS, which Spatialize Stereo needs.
 cpal = { git = "https://github.com/sonorahq/cpal", rev = "d21e44efd9a99c420d57faf3e089be729a1d33fa" }
-opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "bbb21fe3955000f11e691e59a0f7e0c6d4a660af" }
+opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "4033840b99116569af71ee5868f5ecc37e22c076" }
 
 [workspace.lints.clippy]
 redundant_clone = "warn"
