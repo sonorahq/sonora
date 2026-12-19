@@ -343,10 +343,19 @@ impl Scrobbling {
 
     /// Last.fm and the account linked there, while it takes listens and its key is accepted.
     pub(crate) fn lastfm(&self) -> Option<(Arc<dyn Service>, Account)> {
+        self.lastfm_row()
+            .map(|row| (row.service.clone(), row.account.clone()))
+    }
+
+    /// The name of the account `lastfm` gives, so a screen can tell when it changes.
+    pub fn lastfm_account(&self) -> Option<&str> {
+        self.lastfm_row().map(|row| row.account.name.as_str())
+    }
+
+    fn lastfm_row(&self) -> Option<&ScrobbleRow> {
         self.rows
             .iter()
             .find(|row| row.id() == "lastfm" && row.live() && !row.refused)
-            .map(|row| (row.service.clone(), row.account.clone()))
     }
 
     /// One service's stored account, blank when it was never linked.

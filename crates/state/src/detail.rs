@@ -208,16 +208,17 @@ pub struct Detail {
     /// The rows `plays_asked` was last brought up to date with, see `rows_key`.
     plays_scanned: (usize, u64),
     plays_task: Option<Task<()>>,
-    /// How often the listener played each song, as Last.fm counts it.
-    listens: HashMap<TrackId, u64>,
+    /// How often the listener played each song as Last.fm counted it, and when it was read, as a
+    /// Unix time.
+    listens: HashMap<TrackId, (u64, i64)>,
     /// The Last.fm account `listens` was counted for.
     listens_account: Option<String>,
     listens_asked: HashSet<TrackId>,
     listens_scanned: (usize, u64),
     listens_task: Option<Task<()>>,
-    /// How often the listening history holds each song, with the `ends_key` of the history it
-    /// was counted from, so a new play counts again.
-    history_counts: RefCell<((usize, u64), HashMap<TrackId, u64>)>,
+    /// When the listening history holds each song as played, as Unix times, read once until
+    /// `forget_history` drops it.
+    history_plays: RefCell<Option<HashMap<TrackId, Vec<i64>>>>,
 }
 
 impl EventEmitter<DetailEvent> for Detail {}
@@ -410,7 +411,7 @@ impl Detail {
             listens_asked: HashSet::new(),
             listens_scanned: (0, 0),
             listens_task: None,
-            history_counts: RefCell::default(),
+            history_plays: RefCell::default(),
         }
     }
 
@@ -1267,22 +1268,35 @@ impl Detail {
         }));
     }
 
-    /// How often the listener played `track`: Last.fm's count while an account is linked there,
-    /// once `want_listens` asked for it, and otherwise how often the listening history holds it.
+    /// How often the listener played `track`. While a Last.fm account is linked, it is the count
+    /// Last.fm gave once `want_listens` asked, plus the plays the history recorded since: Last.fm
+    /// learns of a play only once it is scrobbled, and is not asked again. Otherwise it is how
+    /// often the listening history holds the song.
     pub fn listens(&self, track: &TrackId, cx: &App) -> Option<u64> {
         let sonora = Sonora::global(cx);
-        if let Some((_, account)) = sonora.scrobbling.read(cx).lastfm() {
+        let read = match sonora.scrobbling.read(cx).lastfm() {
             // counts of an account linked before stay hidden until `want_listens` drops them
-            let counted = self.listens_account.as_deref() == Some(account.name.as_str());
-            return counted.then(|| self.listens.get(track).copied()).flatten();
+            Some((_, account)) if self.listens_account.as_deref() != Some(&account.name) => {
+                return None;
+            }
+            Some(_) => Some(*self.listens.get(track)?),
+            None => None,
+        };
+        let mut plays = self.history_plays.borrow_mut();
+        let plays = plays.get_or_insert_with(|| played_at(sonora.history.read(cx).tracks()));
+        let times = plays.get(track).map_or(&[][..], Vec::as_slice);
+        match read {
+            Some((count, read_at)) => {
+                Some(count + times.iter().filter(|&&at| at > read_at).count() as u64)
+            }
+            None => (!times.is_empty()).then_some(times.len() as u64),
         }
-        let history = sonora.history.read(cx).tracks();
-        let key = ends_key(history);
-        let mut counted = self.history_counts.borrow_mut();
-        if counted.0 != key {
-            *counted = (key, count_plays(history));
-        }
-        counted.1.get(track).copied()
+    }
+
+    /// Drops what the listening history was read as, so the next count reads it again. Call it
+    /// whenever the history changes.
+    pub fn forget_history(&self) {
+        self.history_plays.borrow_mut().take();
     }
 
     /// Asks Last.fm how often the listener played each song of the playlist not asked yet, a
@@ -1367,7 +1381,12 @@ impl Detail {
                 let current = this.update(cx, |this, cx| {
                     let current = this.id.as_ref() == Some(&id);
                     if current {
-                        this.listens.extend(found);
+                        // the history times its plays in seconds
+                        let read_at = crate::playlist_pages::now() / 1_000;
+                        let read = found
+                            .into_iter()
+                            .map(|(song, count)| (song, (count, read_at)));
+                        this.listens.extend(read);
                         if !failed.is_empty() {
                             for song in &failed {
                                 this.listens_asked.remove(song);
@@ -1543,22 +1562,19 @@ fn rows_key(tracks: &[Track]) -> (usize, u64) {
     (tracks.len(), hasher.finish())
 }
 
-/// A cheap key that changes when the listening history gains or loses a play, which always
-/// moves its length or one of its ends.
-fn ends_key(history: &[Track]) -> (usize, u64) {
-    let mut hasher = DefaultHasher::new();
-    history.first().map(|track| &track.id).hash(&mut hasher);
-    history.last().map(|track| &track.id).hash(&mut hasher);
-    (history.len(), hasher.finish())
-}
-
-/// How many times each song appears in the listening history.
-fn count_plays(history: &[Track]) -> HashMap<TrackId, u64> {
-    let mut counts = HashMap::new();
-    for id in history.iter().filter_map(|track| track.id.clone()) {
-        *counts.entry(id).or_insert(0) += 1;
+/// When the listening history holds each song as played, as Unix times. A play with no time
+/// still counts, as played at the start of the epoch.
+fn played_at(history: &[Track]) -> HashMap<TrackId, Vec<i64>> {
+    let mut plays: HashMap<TrackId, Vec<i64>> = HashMap::new();
+    for track in history {
+        if let Some(id) = &track.id {
+            plays
+                .entry(id.clone())
+                .or_default()
+                .push(track.added_at.unwrap_or(0));
+        }
     }
-    counts
+    plays
 }
 
 #[cfg(test)]

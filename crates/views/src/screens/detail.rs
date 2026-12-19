@@ -124,6 +124,8 @@ pub(crate) struct DetailView {
     settings: Entity<AppSettings>,
     section: &'static str,
     sorted: Option<String>,
+    /// The Last.fm account My plays was last counted from, so a link or unlink reorders it.
+    lastfm: Option<String>,
     /// The first row of the run the listener last moved and the tracks on it, kept picked
     /// across rebuilds.
     moved: Option<(usize, Vec<music::TrackId>)>,
@@ -288,12 +290,19 @@ impl DetailView {
         })
         .detach();
 
-        // a new play can move a row of a table sorted by the plays the history counts
+        // a new play changes My plays, and so does a Last.fm link, which it is counted from
         let history = Sonora::global(cx).history.clone();
         cx.observe(&history, |this, _, cx| {
-            let sorting = this.table.read(cx).delegate().sorting();
-            if sorting.is_some_and(|sorting| sorting.column == "own-plays") {
-                this.table.update(cx, |table, cx| table.rebuild(cx));
+            this.detail.read(cx).forget_history();
+            this.own_plays_changed(cx);
+        })
+        .detach();
+        let scrobbling = Sonora::global(cx).scrobbling.clone();
+        cx.observe(&scrobbling, |this, scrobbling, cx| {
+            let lastfm = scrobbling.read(cx).lastfm_account().map(str::to_owned);
+            if this.lastfm != lastfm {
+                this.lastfm = lastfm;
+                this.own_plays_changed(cx);
             }
         })
         .detach();
@@ -340,6 +349,11 @@ impl DetailView {
             settings,
             section,
             sorted: None,
+            lastfm: Sonora::global(cx)
+                .scrobbling
+                .read(cx)
+                .lastfm_account()
+                .map(str::to_owned),
             moved: None,
             shown: None,
             context_menu: None,
@@ -458,6 +472,15 @@ impl DetailView {
             Some("plays") => self.detail.update(cx, |detail, cx| detail.want_plays(cx)),
             Some("own-plays") => self.detail.update(cx, |detail, cx| detail.want_listens(cx)),
             _ => {}
+        }
+    }
+
+    /// Draws My plays again, and puts the rows back in order when they are sorted by it.
+    fn own_plays_changed(&mut self, cx: &mut Context<Self>) {
+        let sorting = self.table.read(cx).delegate().sorting();
+        match sorting.is_some_and(|sorting| sorting.column == "own-plays") {
+            true => self.table.update(cx, |table, cx| table.rebuild(cx)),
+            false => self.table.update(cx, |table, cx| table.refresh(cx)),
         }
     }
 
