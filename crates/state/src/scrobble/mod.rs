@@ -341,6 +341,15 @@ impl Scrobbling {
         &self.rows
     }
 
+    /// Last.fm and the account linked there, while it takes listens and its key is accepted.
+    /// Only Last.fm keeps a count of the listener's plays of each song.
+    pub(crate) fn lastfm(&self) -> Option<(Arc<dyn Service>, Account)> {
+        self.rows
+            .iter()
+            .find(|row| row.id() == "lastfm" && row.live() && !row.refused)
+            .map(|row| (row.service.clone(), row.account.clone()))
+    }
+
     /// One service's stored account, blank when it was never linked.
     pub fn account(&self, service: &str) -> Account {
         self.rows

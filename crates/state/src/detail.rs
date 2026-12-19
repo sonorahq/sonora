@@ -1,7 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::future::join_all;
 use gpui::{App, Context, Entity, EventEmitter, Task};
 use music::features::PlaylistOrder;
 use music::{
@@ -22,6 +23,9 @@ use crate::{
 const RELEASE_RETRY: Duration = Duration::from_secs(30);
 /// How many times a released album is fetched again before the page settles for what it has.
 const RELEASE_TRIES: u32 = 10;
+/// How many albums or songs a playlist asks for their play counts at once. The counts land a
+/// batch at a time, and the provider is not flooded by a long playlist.
+const COUNT_BATCH: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Collection {
@@ -188,6 +192,19 @@ pub struct Detail {
     /// Whether the rows are the kept copy, or the rows from before a change, while the whole
     /// playlist is read again behind them. They play, and edits wait for the fresh rows.
     stale: bool,
+    /// How often everyone played each song of a playlist, read off the songs' albums, since a
+    /// playlist lists its tracks without the count.
+    plays: HashMap<TrackId, u64>,
+    /// The albums already asked for their counts, so a reload only asks for new ones.
+    plays_asked: HashSet<String>,
+    /// The rows `plays_asked` was last brought up to date with, see `rows_key`.
+    plays_scanned: (usize, usize),
+    plays_task: Option<Task<()>>,
+    /// How often the listener played each song of a playlist, as Last.fm counts it.
+    listens: HashMap<TrackId, u64>,
+    listens_asked: HashSet<TrackId>,
+    listens_scanned: (usize, usize),
+    listens_task: Option<Task<()>>,
 }
 
 impl EventEmitter<DetailEvent> for Detail {}
@@ -371,6 +388,14 @@ impl Detail {
             release_tries: 0,
             reload_after_order: false,
             stale: false,
+            plays: HashMap::new(),
+            plays_asked: HashSet::new(),
+            plays_scanned: (0, 0),
+            plays_task: None,
+            listens: HashMap::new(),
+            listens_asked: HashSet::new(),
+            listens_scanned: (0, 0),
+            listens_task: None,
         }
     }
 
@@ -1137,6 +1162,190 @@ impl Detail {
         self.loaded = false;
         self.filling = false;
         self.error = None;
+        self.plays.clear();
+        self.plays_asked.clear();
+        self.plays_scanned = (0, 0);
+        self.plays_task = None;
+        self.listens.clear();
+        self.listens_asked.clear();
+        self.listens_scanned = (0, 0);
+        self.listens_task = None;
+    }
+
+    /// How often everyone played `track`, once `want_plays` read it off its album.
+    pub fn plays(&self, track: &TrackId) -> Option<u64> {
+        self.plays.get(track).copied()
+    }
+
+    /// Reads how often everyone played the playlist's songs off their albums, for a provider
+    /// whose playlists leave the count out. Only albums not asked yet are fetched, a few at a
+    /// time, and the counts show as each batch lands. Cheap to call on every frame.
+    pub fn want_plays(&mut self, cx: &mut Context<Self>) {
+        let scan = rows_key(&self.tracks);
+        if self.plays_task.is_some()
+            || self.plays_scanned == scan
+            || self.kind != Some(Collection::Playlist)
+        {
+            return;
+        }
+        let Some(id) = self.id.clone() else {
+            return;
+        };
+        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
+            return;
+        };
+        self.plays_scanned = scan;
+        let asked = &mut self.plays_asked;
+        let albums: Vec<String> = self
+            .tracks
+            .iter()
+            .filter(|track| track.meta.playcount.is_none())
+            .filter_map(|track| track.album_id.clone())
+            .filter(|album| asked.insert(album.clone()))
+            .collect();
+        if albums.is_empty() {
+            return;
+        }
+
+        let io = self.io.clone();
+        self.plays_task = Some(cx.spawn(async move |this, cx| {
+            for batch in albums.chunks(COUNT_BATCH) {
+                let catalog = catalog.clone();
+                let batch = batch.to_vec();
+                let read = io.spawn(async move {
+                    let albums = join_all(batch.iter().map(|album| catalog.album(album))).await;
+                    let mut found = Vec::new();
+                    for album in albums {
+                        match album {
+                            Ok(album) => found.extend(album.tracks.iter().filter_map(|track| {
+                                Some((track.id.clone()?, track.meta.playcount?))
+                            })),
+                            Err(error) => log::debug!("detail: cannot read album plays: {error:#}"),
+                        }
+                    }
+                    found
+                });
+                let Ok(found) = read.await else {
+                    return;
+                };
+                let current = this.update(cx, |this, cx| {
+                    let current = this.id.as_ref() == Some(&id);
+                    if current {
+                        this.plays.extend(found);
+                        cx.notify();
+                    }
+                    current
+                });
+                if !matches!(current, Ok(true)) {
+                    return;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.plays_task = None;
+                this.want_plays(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// How often the listener played `track`: Last.fm's count while an account is linked there,
+    /// and otherwise how often the listening history holds it.
+    pub fn listens(&self, track: &TrackId, cx: &App) -> Option<u64> {
+        let sonora = Sonora::global(cx);
+        match sonora.scrobbling.read(cx).lastfm() {
+            Some(_) => self.listens.get(track).copied(),
+            None => sonora
+                .history
+                .read(cx)
+                .plays_of(track)
+                .map(|(count, _)| count as u64),
+        }
+    }
+
+    /// Asks Last.fm how often the listener played each song of the playlist not asked yet, a
+    /// few at a time. Does nothing without a linked Last.fm account, since `listens` then counts
+    /// the history. Cheap to call on every frame.
+    pub fn want_listens(&mut self, cx: &mut Context<Self>) {
+        let scan = rows_key(&self.tracks);
+        if self.listens_task.is_some()
+            || self.listens_scanned == scan
+            || self.kind != Some(Collection::Playlist)
+        {
+            return;
+        }
+        let Some(id) = self.id.clone() else {
+            return;
+        };
+        let Some((service, account)) = Sonora::global(cx).scrobbling.read(cx).lastfm() else {
+            return;
+        };
+        self.listens_scanned = scan;
+        let asked = &mut self.listens_asked;
+        let songs: Vec<(TrackId, String, String)> = self
+            .tracks
+            .iter()
+            .filter_map(|track| {
+                let song = track.id.clone()?;
+                let artist = track
+                    .artist_refs
+                    .first()
+                    .map_or(&track.artists, |artist| &artist.name);
+                asked
+                    .insert(song.clone())
+                    .then(|| (song, artist.clone(), track.name.clone()))
+            })
+            .collect();
+        if songs.is_empty() {
+            return;
+        }
+
+        let io = self.io.clone();
+        self.listens_task = Some(cx.spawn(async move |this, cx| {
+            for batch in songs.chunks(COUNT_BATCH) {
+                let service = service.clone();
+                let account = account.clone();
+                let batch = batch.to_vec();
+                let read = io.spawn(async move {
+                    let asked = batch.iter().map(|(song, artist, title)| {
+                        let (service, account) = (&service, &account);
+                        async move { (song.clone(), service.listens(account, artist, title).await) }
+                    });
+                    let mut found = Vec::new();
+                    for (song, listens) in join_all(asked).await {
+                        match listens {
+                            Ok(listens) => found.extend(listens.map(|count| (song, count))),
+                            Err(error) if scrobble::KeyRefused::in_error(&error) => {
+                                log::warn!("detail: last.fm refused the key: {error:#}");
+                                return Err(found);
+                            }
+                            Err(error) => log::debug!("detail: cannot read listens: {error:#}"),
+                        }
+                    }
+                    Ok(found)
+                });
+                let Ok(read) = read.await else {
+                    return;
+                };
+                let refused = read.is_err();
+                let found = read.unwrap_or_else(|found| found);
+                let current = this.update(cx, |this, cx| {
+                    let current = this.id.as_ref() == Some(&id);
+                    if current {
+                        this.listens.extend(found);
+                        cx.notify();
+                    }
+                    current
+                });
+                if refused || !matches!(current, Ok(true)) {
+                    return;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.listens_task = None;
+                this.want_listens(cx);
+            })
+            .ok();
+        }));
     }
 
     /// Asks the provider for the rest of an album page once its tracks are up: related
@@ -1276,6 +1485,12 @@ fn kept(kind: Collection, id: &ItemId, cx: &App) -> Option<Loaded> {
             .playlist_detail(id)
             .map(|detail| Loaded::Playlist(Arc::new(detail))),
     }
+}
+
+/// What tells one list of rows from another without reading them: how many there are and where
+/// they sit. A list that is replaced or grows reads differently.
+fn rows_key(tracks: &[Track]) -> (usize, usize) {
+    (tracks.len(), tracks.as_ptr().addr())
 }
 
 #[cfg(test)]

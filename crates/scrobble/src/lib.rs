@@ -306,6 +306,13 @@ pub trait Service: Send + Sync {
         Ok(())
     }
 
+    /// How often the account listened to the song `title` by `artist`, as the service counts
+    /// it. `None` for a song the service does not know, or a service that keeps no count.
+    async fn listens(&self, account: &Account, artist: &str, title: &str) -> Result<Option<u64>> {
+        let _ = (account, artist, title);
+        Ok(None)
+    }
+
     /// The most listens one `scrobble` call sends in a single request, so a call that fails
     /// has sent none of them. The backlog is drained in slices of this size.
     fn batch(&self) -> usize {
