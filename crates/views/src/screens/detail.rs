@@ -288,6 +288,16 @@ impl DetailView {
         })
         .detach();
 
+        // a new play can move a row of a table sorted by the plays the history counts
+        let history = Sonora::global(cx).history.clone();
+        cx.observe(&history, |this, _, cx| {
+            let sorting = this.table.read(cx).delegate().sorting();
+            if sorting.is_some_and(|sorting| sorting.column == "own-plays") {
+                this.table.update(cx, |table, cx| table.rebuild(cx));
+            }
+        })
+        .detach();
+
         cx.subscribe(&table, |this, _, event, cx| match event {
             TableEvent::DoubleClicked(display) => {
                 if !this.detail.read(cx).previewing_playlist() {

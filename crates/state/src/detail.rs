@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::future::join_all;
 use gpui::{App, Context, Entity, EventEmitter, Task};
@@ -215,8 +215,6 @@ pub struct Detail {
     listens_asked: HashSet<TrackId>,
     listens_scanned: (usize, u64),
     listens_task: Option<Task<()>>,
-    /// When Last.fm may be asked again after a failed run.
-    listens_retry: Option<Instant>,
     /// How often the listening history holds each song, with the `ends_key` of the history it
     /// was counted from, so a new play counts again.
     history_counts: RefCell<((usize, u64), HashMap<TrackId, u64>)>,
@@ -412,7 +410,6 @@ impl Detail {
             listens_asked: HashSet::new(),
             listens_scanned: (0, 0),
             listens_task: None,
-            listens_retry: None,
             history_counts: RefCell::default(),
         }
     }
@@ -1189,7 +1186,6 @@ impl Detail {
         self.listens_asked.clear();
         self.listens_scanned = (0, 0);
         self.listens_task = None;
-        self.listens_retry = None;
     }
 
     /// The play count of `track`, once `want_plays` read it off its album.
@@ -1305,13 +1301,6 @@ impl Detail {
             self.listens_asked.clear();
             self.listens_scanned = (0, 0);
             self.listens_task = None;
-            self.listens_retry = None;
-        }
-        if self
-            .listens_retry
-            .is_some_and(|retry| Instant::now() < retry)
-        {
-            return;
         }
         let scan = rows_key(&self.tracks);
         if self.listens_task.is_some() || self.listens_scanned == scan {
@@ -1341,8 +1330,8 @@ impl Detail {
         }
 
         let io = self.io.clone();
-        // A failure, such as a refused key or a rate limit, ends the run and holds Last.fm off
-        // for `LISTENS_RETRY`, so it is not asked again on every frame.
+        // A failure, such as a refused key or a rate limit, puts the songs left back and holds
+        // the task for `LISTENS_RETRY`, so Last.fm is not asked on every frame, then asks again.
         self.listens_task = Some(cx.spawn(async move |this, cx| {
             for (index, batch) in songs.chunks(LISTENS_BATCH).enumerate() {
                 let service = service.clone();
@@ -1383,16 +1372,18 @@ impl Detail {
                             for song in &failed {
                                 this.listens_asked.remove(song);
                             }
-                            this.listens_retry = Some(Instant::now() + LISTENS_RETRY);
                             this.listens_scanned = (0, 0);
-                            this.listens_task = None;
                         }
                         cx.notify();
                     }
                     current
                 });
-                if !failed.is_empty() || !matches!(current, Ok(true)) {
+                if !matches!(current, Ok(true)) {
                     return;
+                }
+                if !failed.is_empty() {
+                    cx.background_executor().timer(LISTENS_RETRY).await;
+                    break;
                 }
             }
             this.update(cx, |this, cx| {
