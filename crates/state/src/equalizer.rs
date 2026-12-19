@@ -123,6 +123,7 @@ impl Equalizer {
         });
         let mut writer = EqualizerWriter::new(
             settings.read(cx).equalizer(),
+            settings.read(cx).equalizer_limiter(),
             settings.read(cx).equalizer_curve(),
         );
         writer.set_tone(settings.read(cx).equalizer_tone(), Edit::Replace);
@@ -231,6 +232,20 @@ impl Equalizer {
         self.overload.settle(Instant::now());
         self.settings
             .update(cx, |settings, cx| settings.set_equalizer(on, cx));
+        cx.notify();
+    }
+
+    /// Whether the output is limited under full scale while the equalizer is on.
+    pub fn limiter(&self) -> bool {
+        self.writer.limiter()
+    }
+
+    /// Turns the limiter on or off. The engines crossfade to it on their next frame.
+    pub fn set_limiter(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.writer.set_limiter(on);
+        self.overload.settle(Instant::now());
+        self.settings
+            .update(cx, |settings, cx| settings.set_equalizer_limiter(on, cx));
         cx.notify();
     }
 
@@ -554,6 +569,7 @@ impl Equalizer {
     fn follow_settings(&mut self, cx: &mut Context<Self>) {
         let settings = self.settings.read(cx);
         let (on, curve) = (settings.equalizer(), settings.equalizer_curve());
+        self.writer.set_limiter(settings.equalizer_limiter());
         if self.tone_store.is_none() {
             self.writer
                 .set_tone(settings.equalizer_tone(), Edit::Replace);
