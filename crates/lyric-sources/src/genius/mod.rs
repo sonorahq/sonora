@@ -174,25 +174,42 @@ impl LyricsProvider for Genius {
         }
 
         let mut tasks = JoinSet::new();
-        for song in pages {
+        for (index, song) in pages.into_iter().enumerate() {
             let genius = Self {
                 http: self.http.clone(),
             };
             tasks.spawn(async move {
-                genius
-                    .page(&song)
-                    .await
-                    .inspect_err(|error| {
-                        log::warn!("lyrics: genius did not hand over {}: {error:#}", song.path);
-                    })
-                    .ok()
-                    .flatten()
+                let found = genius.page(&song).await.inspect_err(|error| {
+                    log::warn!("lyrics: genius did not hand over {}: {error:#}", song.path);
+                });
+                (index, found)
             });
         }
 
+        let mut found: Vec<(usize, Result<Option<LyricsHit>>)> = Vec::new();
+        while let Some(joined) = tasks.join_next().await {
+            if let Ok(answer) = joined {
+                found.push(answer);
+            }
+        }
+        // answers arrive as their pages finish, so restore the order the search listed them in
+        found.sort_by_key(|(index, _)| *index);
+
         let mut hits = Vec::new();
-        while let Some(found) = tasks.join_next().await {
-            hits.extend(found.ok().flatten());
+        let mut failure = None;
+        for (_, answer) in found {
+            match answer {
+                Ok(Some(hit)) => hits.push(hit),
+                Ok(None) => {}
+                Err(error) => failure = failure.or(Some(error)),
+            }
+        }
+        // a page that failed is not the same as a catalogue with nothing to offer: leaving the
+        // error out here would have the lookup remember Genius as answered with no sheet
+        if hits.is_empty()
+            && let Some(error) = failure
+        {
+            return Err(error);
         }
         Ok(hits)
     }
@@ -333,6 +350,12 @@ fn containers(html: &str) -> Vec<String> {
 
         match &mut open {
             None => {
+                // raw-text elements are not markup: a template or JSON string inside a script
+                // mentioning a lyrics container must not be mistaken for one
+                if !closing && (name == "script" || name == "style") {
+                    i = raw_text_end(html, i, &name);
+                    continue;
+                }
                 if !closing
                     && !self_closing
                     && name == "div"
@@ -375,6 +398,98 @@ fn containers(html: &str) -> Vec<String> {
         }
     }
     blocks
+}
+
+/// The offset just past the closing tag of the raw-text element `name` whose content starts at
+/// `from`, or the end of `html` when the element is never closed. Raw-text elements have no
+/// nested markup, so their content is skipped up to the first matching closing tag.
+fn raw_text_end(html: &str, from: usize, name: &str) -> usize {
+    let mut i = from;
+    while let Some(offset) = html[i..].find('<') {
+        let lt = i + offset;
+        let mut at = lt + 1;
+        if html[at..].starts_with('/') {
+            at += 1;
+        }
+        let rest = &html[at..];
+        if rest.len() >= name.len()
+            && rest.is_char_boundary(name.len())
+            && rest[..name.len()].eq_ignore_ascii_case(name)
+        {
+            return html[lt..].find('>').map_or(html.len(), |end| lt + end + 1);
+        }
+        i = lt + 1;
+    }
+    html.len()
+}
+
+/// How far past an `&` a character reference may reach. Named references are short and a numeric
+/// reference is a handful of digits however many leading zeroes it pads itself with.
+const REFERENCE_REACH: usize = 32;
+
+/// Decodes the HTML entities a lyrics page uses: the usual named ones and every numeric
+/// reference, leading zeroes included. Unknown references are left as written.
+fn decode_entities(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        // bound the look for `;` so a stray `&` never scans the rest of a long sheet
+        let end = after
+            .as_bytes()
+            .iter()
+            .take(REFERENCE_REACH)
+            .position(|byte| *byte == b';');
+        let Some(end) = end else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        match decode_reference(&after[..end]) {
+            Some(letter) => {
+                out.push(letter);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character a single reference body names: one of the named entities a lyrics page uses,
+/// or a decimal or hexadecimal numeric reference.
+fn decode_reference(entity: &str) -> Option<char> {
+    if let Some(number) = entity.strip_prefix('#') {
+        let code = match number.strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok(),
+            None => number.parse::<u32>().ok(),
+        }?;
+        return char::from_u32(code);
+    }
+    Some(match entity {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => '\u{a0}',
+        "ndash" => '\u{2013}',
+        "mdash" => '\u{2014}',
+        "hellip" => '\u{2026}',
+        "lsquo" => '\u{2018}',
+        "rsquo" => '\u{2019}',
+        "ldquo" => '\u{201c}',
+        "rdquo" => '\u{201d}',
+        _ => return None,
+    })
 }
 
 /// The value of attribute `wanted` in a tag's attribute text, or `None` when the attribute is
@@ -422,60 +537,6 @@ fn attr<'a>(attrs: &'a str, wanted: &str) -> Option<&'a str> {
     }
 }
 
-/// Decodes the HTML entities a lyrics page uses: the usual named ones and every numeric
-/// reference. Unknown references are left as written.
-fn decode_entities(text: &str) -> String {
-    if !text.contains('&') {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find('&') {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos + 1..];
-        let Some(end) = after.find(';').filter(|end| *end <= 12) else {
-            out.push('&');
-            rest = after;
-            continue;
-        };
-        let entity = &after[..end];
-        let decoded = match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "nbsp" => Some('\u{a0}'),
-            "ndash" => Some('\u{2013}'),
-            "mdash" => Some('\u{2014}'),
-            "hellip" => Some('\u{2026}'),
-            "lsquo" => Some('\u{2018}'),
-            "rsquo" => Some('\u{2019}'),
-            "ldquo" => Some('\u{201c}'),
-            "rdquo" => Some('\u{201d}'),
-            _ => entity.strip_prefix('#').and_then(|number| {
-                let code = match number.strip_prefix(['x', 'X']) {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
-                    None => number.parse::<u32>().ok(),
-                }?;
-                char::from_u32(code)
-            }),
-        };
-        match decoded {
-            Some(letter) => {
-                out.push(letter);
-                rest = &after[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,15 +581,24 @@ mod tests {
     }
 
     #[test]
+    fn a_script_mentioning_a_container_is_not_read_as_lyrics() {
+        let html = r#"<html><head><script>window.template = '<div data-lyrics-container="true">placeholder</div>';</script><style>/* <div data-lyrics-container="true">styles</div> */</style></head><body><div data-lyrics-container="true">Real<br/>lyrics</div></body></html>"#;
+        assert_eq!(
+            page_lyrics(html).expect("the page has lyrics"),
+            "Real\nlyrics"
+        );
+    }
+
+    #[test]
     fn a_page_without_containers_has_no_lyrics() {
         assert!(page_lyrics("<html><body><p>instrumental</p></body></html>").is_none());
     }
 
     #[test]
-    fn numeric_entities_decode_and_unknown_ones_stay() {
+    fn numeric_entities_decode_even_with_leading_zeroes_and_unknown_ones_stay() {
         assert_eq!(
-            decode_entities("caf&#233; &#x1F600; &bogus;"),
-            "café 😀 &bogus;"
+            decode_entities("caf&#233; &#0000000000065; &#x1F600; &bogus; &amp"),
+            "café A 😀 &bogus; &amp"
         );
     }
 
