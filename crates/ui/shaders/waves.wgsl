@@ -25,10 +25,10 @@
 // colors[0..3] the first four colours, straight alpha sRGB
 
 // How much of the plane the pool keyed by `seed` covers here, from 0 outside it to 1 at its core.
-// `soft` widens the edge around the same middle, which reads as a blur over the transition.
-fn pool(q: vec2<f32>, scale: f32, seed: vec2<f32>, drift: vec2<f32>, soft: f32) -> f32 {
-    let reach = 0.4 * soft;
-    return smoothstep(0.2 - reach, 0.2 + reach, gradient_noise(q * scale + seed + drift));
+// `lo` and `inv` precompute the smoothstep ramp across `0.2 - reach .. 0.2 + reach`.
+fn pool(q: vec2<f32>, scale: f32, seed: vec2<f32>, drift: vec2<f32>, lo: f32, inv: f32) -> f32 {
+    let x = clamp((gradient_noise(q * scale + seed + drift) - lo) * inv, 0.0, 1.0);
+    return x * x * (3.0 - 2.0 * x);
 }
 
 fn shade(input: ShaderInput) -> vec4<f32> {
@@ -54,12 +54,15 @@ fn shade(input: ShaderInput) -> vec4<f32> {
     q.x += swell * 0.07 * sin(q.y * 2.2 + t * 0.21);
     q.y += swell * 0.06 * sin(q.x * 2.9 - t * 0.17);
 
+    let reach = max(0.4 * soft, 0.0001);
+    let lo = 0.2 - reach;
+    let inv = 0.5 / reach;
     var color = input.params[2].rgb;
-    color = mix(color, input.colors[0].rgb, peak * pool(q, 1.1, vec2<f32>(1.3, 0.0), vec2<f32>(t * 0.05, 0.0), soft));
-    color = mix(color, input.colors[1].rgb, peak * pool(q, 1.3, vec2<f32>(-4.7, 2.2), vec2<f32>(0.0, -t * 0.055), soft));
-    color = mix(color, input.colors[2].rgb, peak * pool(q, 1.0, vec2<f32>(7.1, -3.4), vec2<f32>(-t * 0.045, 0.0), soft));
-    color = mix(color, input.colors[3].rgb, peak * pool(q, 1.2, vec2<f32>(-2.6, -6.3), vec2<f32>(0.0, t * 0.04), soft));
-    color = mix(color, input.params[1].rgb, peak * pool(q, 1.15, vec2<f32>(9.4, 5.8), vec2<f32>(t * 0.035, -t * 0.03), soft));
+    color = mix(color, input.colors[0].rgb, peak * pool(q, 1.1, vec2<f32>(1.3, 0.0), vec2<f32>(t * 0.05, 0.0), lo, inv));
+    color = mix(color, input.colors[1].rgb, peak * pool(q, 1.3, vec2<f32>(-4.7, 2.2), vec2<f32>(0.0, -t * 0.055), lo, inv));
+    color = mix(color, input.colors[2].rgb, peak * pool(q, 1.0, vec2<f32>(7.1, -3.4), vec2<f32>(-t * 0.045, 0.0), lo, inv));
+    color = mix(color, input.colors[3].rgb, peak * pool(q, 1.2, vec2<f32>(-2.6, -6.3), vec2<f32>(0.0, t * 0.04), lo, inv));
+    color = mix(color, input.params[1].rgb, peak * pool(q, 1.15, vec2<f32>(9.4, 5.8), vec2<f32>(t * 0.035, -t * 0.03), lo, inv));
 
     // The vignette reads the distance from the middle before the density packs the plane, so it
     // keeps to the edges of the surface whatever the waves do. 1 is a corner, so the middle
