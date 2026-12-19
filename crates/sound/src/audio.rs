@@ -6,7 +6,7 @@ use std::time::Duration;
 use rodio::source::SeekError;
 use rodio::{ChannelCount, SampleRate, Source};
 
-use crate::equalizer::{Equalizer, FilterStage};
+use crate::equalizer::{Equalizer, FilterStage, Limiter};
 use crate::spectrum::{Analyzer, Probe, Spectrum, Tap};
 
 pub const RAMP: Duration = Duration::from_millis(25);
@@ -33,7 +33,7 @@ impl Volume {
     }
 }
 
-/// The shared peak level after volume and before clamping. Each read enables recording for
+/// The shared peak level after volume and the limiter and before clamping. Each read enables recording for
 /// `METER_HOLD` of audio.
 #[derive(Clone, Debug, Default)]
 pub struct Meter(Arc<MeterState>);
@@ -159,8 +159,8 @@ impl Frames {
 }
 
 /// What sits between the queue and the device: the analyzer listening ahead of the equalizer,
-/// then the equalizer and the volume ramp, with the spectrum tap and the meter listening at the
-/// end. Every engine builds one and hands it to the output.
+/// then the equalizer, the volume ramp and the limiter, with the spectrum tap and the meter
+/// listening at the end. Every engine builds one and hands it to the output.
 pub struct Chain {
     pub volume: Volume,
     /// Hears the music ahead of the equalizer for the equalizer screen, shared like `meter`.
@@ -186,14 +186,15 @@ impl Chain {
     }
 }
 
-/// A player's queue run through its `Chain`: the probe hears it, the equalizer filters it and
-/// the volume ramps it, then the tap and the meter hear it, and an integer device gets it held
+/// A player's queue run through its `Chain`: the probe hears it, the equalizer filters it, the
+/// volume ramps it and the limiter holds it under full scale, then the tap and the meter hear it, and an integer device gets it held
 /// within full scale. One frame count places every sample for all of them.
 pub(crate) struct Chained<I> {
     input: I,
     frames: Frames,
     probe: Probe,
     equalizer: FilterStage,
+    limiter: Limiter,
     volume: Volume,
     tap: Tap,
     /// Whether the tap hears the samples from before the gain. It is read once per frame so
@@ -236,6 +237,7 @@ impl<I: Source> Chained<I> {
             frames: Frames::new(format),
             probe: chain.analyzer.probe(),
             equalizer: FilterStage::new(chain.equalizer.clone()),
+            limiter: Limiter::new(),
             volume: chain.volume.clone(),
             tap: chain.spectrum.attach(),
             unscaled: false,
@@ -259,6 +261,7 @@ impl<I: Source> Chained<I> {
         let rate = self.frames.rate();
         let channels = self.frames.channels();
         self.equalizer.set_format(rate, channels);
+        self.limiter.set_format(rate, channels);
         self.probe.format(rate, channels);
         self.tap.format(rate, channels);
         self.ramp_frames = (RAMP.as_secs_f64() * rate as f64).round().max(1.0) as u32;
@@ -295,6 +298,7 @@ impl<I: Source> Iterator for Chained<I> {
         self.probe.hear(place.channel, sample);
         if place.channel == 0 {
             self.equalizer.begin();
+            self.limiter.set(self.equalizer.limiting());
             self.unscaled = self.tap.begin();
             self.metering = self.metered();
             let requested = self.volume.get().max(0.0);
@@ -316,7 +320,9 @@ impl<I: Source> Iterator for Chained<I> {
         }
 
         let equalized = self.equalizer.process(usize::from(place.channel), sample);
-        let output = equalized * self.current;
+        let output = self
+            .limiter
+            .process(usize::from(place.channel), equalized * self.current);
         let heard = match self.unscaled {
             true => equalized,
             false => output,

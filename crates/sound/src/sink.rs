@@ -747,7 +747,7 @@ mod tests {
     fn open() -> (rodio::Player, impl Iterator<Item = f32>, PublishedFormat) {
         let (player, queue) = rodio::Player::new();
         let format = PublishedFormat::default();
-        let writer = EqualizerWriter::new(true, Curve::bands(&[12.; 10]));
+        let writer = EqualizerWriter::new(true, false, Curve::bands(&[12.; 10]));
         let chain = Chain {
             volume: Volume::new(0.5),
             equalizer: writer.reader(),
