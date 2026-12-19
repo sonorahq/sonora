@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS the mini player stays on top when you switch apps.
+
 ## [0.55.0] - 2026-12-18
 
 ### Added
