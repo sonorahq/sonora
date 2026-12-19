@@ -401,8 +401,9 @@ impl RenderOnce for Page {
             true => Chrome::snapped_sides(self.side, window, cx),
             false => Chrome::sides(self.side, window, cx),
         };
+        let centred = Self::framed(window, cx);
         let hero = sticky.zip(fold).map(|(sticky, (fold, above))| {
-            StickyHero::new(sticky.hero, fold, above, &self.bar, sides)
+            StickyHero::new(sticky.hero, fold, above, &self.bar, sides).centred(centred)
         });
         let scroller = self
             .scroller

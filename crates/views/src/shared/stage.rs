@@ -249,7 +249,9 @@ impl Fold {
 
 /// The hero a page pins over its top, on a frosted ground that fades in as it folds, so the
 /// content passing under the compact header blurs rather than shows through it. The ground
-/// spans the sheet from edge to edge while the hero keeps to the page's content.
+/// spans the sheet from edge to edge while the hero keeps to the page's content. On a centred
+/// page the ground keeps to the framed table's bounds instead, and the folded hero moves in from
+/// its edges as far as it stands from the sheet's edges on a page that fills the sheet.
 #[derive(IntoElement)]
 pub(crate) struct StickyHero {
     hero: PageHero,
@@ -260,6 +262,8 @@ pub(crate) struct StickyHero {
     bar: Entity<Scrollbar>,
     /// The page's padding on either side of its content.
     sides: Sides,
+    /// Whether the page stands centred with its table framed.
+    centred: bool,
 }
 
 impl StickyHero {
@@ -276,7 +280,14 @@ impl StickyHero {
             above,
             bar: bar.clone(),
             sides,
+            centred: false,
         }
+    }
+
+    /// Keeps the ground to the bounds of the framed table on a page that stands centred.
+    pub(crate) fn centred(mut self, centred: bool) -> Self {
+        self.centred = centred;
+        self
     }
 }
 
@@ -296,6 +307,12 @@ impl RenderOnce for StickyHero {
             false => theme.background.blend(theme.table_head),
         };
         let inset = theme.metrics.inset;
+        // Centred, the ground starts where the framed table does, and the folded hero keeps the
+        // inset from its edge that it keeps from the sheet's edge on a page that fills the sheet.
+        let (edge, shift) = match self.centred {
+            true => (inset, inset * frost),
+            false => (Pixels::ZERO, Pixels::ZERO),
+        };
 
         div()
             .absolute()
@@ -311,9 +328,25 @@ impl RenderOnce for StickyHero {
                 this.child(
                     div()
                         .absolute()
-                        .inset_0()
-                        .rounded_tl(corners.top_left)
-                        .rounded_tr(corners.top_right)
+                        .top_0()
+                        .bottom_0()
+                        .map(|this| match self.centred {
+                            true => this
+                                .left(self.sides.left + edge)
+                                .right(self.sides.right + edge)
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .border_x_1()
+                                        .border_color(theme.border),
+                                ),
+                            false => this
+                                .left_0()
+                                .right_0()
+                                .rounded_tl(corners.top_left)
+                                .rounded_tr(corners.top_right),
+                        })
                         .map(|this| match blurring(cx) {
                             true => this.pinned_glass(cx),
                             false => this.bg(ground),
@@ -329,8 +362,8 @@ impl RenderOnce for StickyHero {
             .child(
                 div()
                     .relative()
-                    .pl(self.sides.left + inset)
-                    .pr(self.sides.right + inset)
+                    .pl(self.sides.left + inset + shift)
+                    .pr(self.sides.right + inset + shift)
                     .child(self.hero.folded(fold.progress, self.above)),
             )
     }
