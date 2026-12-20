@@ -651,8 +651,7 @@ impl SettingsView {
                             cx.spawn(async move |this, cx| {
                                 if saving.await {
                                     this.update(cx, |this, cx| {
-                                        if this.translation_key.read(cx).text().trim()
-                                            == submitted
+                                        if this.translation_key.read(cx).text().trim() == submitted
                                         {
                                             this.translation_key.update(cx, |input, cx| {
                                                 input.set_text("", cx)

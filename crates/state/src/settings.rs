@@ -2819,8 +2819,7 @@ impl AppSettings {
                 Ok(()) => {
                     log::info!("translation: saved a {provider:?} key in the keychain");
                     this.set_translation_key_saved(provider, true);
-                    this.translation_key_revision =
-                        this.translation_key_revision.wrapping_add(1);
+                    this.translation_key_revision = this.translation_key_revision.wrapping_add(1);
                     remove_legacy_translation_key(provider);
                     cx.notify();
                 }

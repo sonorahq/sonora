@@ -604,15 +604,10 @@ fn align_exact(answer: &str, count: usize) -> Option<Vec<Option<String>>> {
 /// An AI answer whose line count differs from what was sent cannot be mapped
 /// back without shifting translations onto the wrong lines, so it fails as an
 /// unexpected shape instead of being aligned by position.
-fn align_ai(
-    name: &str,
-    answer: &str,
-    count: usize,
-) -> anyhow::Result<Vec<Option<String>>> {
+fn align_ai(name: &str, answer: &str, count: usize) -> anyhow::Result<Vec<Option<String>>> {
     log_line_mismatch(name, answer, count);
-    align_exact(answer, count).ok_or_else(|| {
-        anyhow::Error::new(KindedError(FailureKind::UnexpectedShape, None))
-    })
+    align_exact(answer, count)
+        .ok_or_else(|| anyhow::Error::new(KindedError(FailureKind::UnexpectedShape, None)))
 }
 
 /// Whether a custom server address may carry the saved key: HTTPS anywhere, or
@@ -625,10 +620,7 @@ fn secure_base_url(base: &str) -> bool {
     let Some(rest) = base.strip_prefix("http://") else {
         return false;
     };
-    let host = rest
-        .split(['/', ':', '?', '#'])
-        .next()
-        .unwrap_or_default();
+    let host = rest.split(['/', ':', '?', '#']).next().unwrap_or_default();
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 

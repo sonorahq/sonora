@@ -1095,8 +1095,10 @@ impl Lyrics {
 
             this.update(cx, |this, cx| {
                 let current_request = this.settings.read(cx).translation_request();
-                if (current_request.cache_identity(), current_request.target.clone())
-                    != identity
+                if (
+                    current_request.cache_identity(),
+                    current_request.target.clone(),
+                ) != identity
                 {
                     for hit in &mut ranked {
                         drop_translations(&mut hit.lyrics);
@@ -1952,19 +1954,14 @@ fn stored_translation(
         .matching(&prefix, &suffix, known)
         .into_iter()
         .flat_map(|(hits, _)| hits)
-        .find(|hit| {
-            translated(&hit.lyrics) && lyrics::fingerprint(&hit.lyrics) == print
-        })
+        .find(|hit| translated(&hit.lyrics) && lyrics::fingerprint(&hit.lyrics) == print)
         .and_then(|hit| attach_translation(lyrics, &hit.lyrics))
 }
 
 /// `lyrics` carrying the translated lines of `stored`, matched by position. The
 /// two sheets can differ in wording and timing; the translation still belongs
 /// to the same track, and showing it under the lines on screen beats hiding it.
-fn attach_translation(
-    lyrics: &music::Lyrics,
-    stored: &music::Lyrics,
-) -> Option<music::Lyrics> {
+fn attach_translation(lyrics: &music::Lyrics, stored: &music::Lyrics) -> Option<music::Lyrics> {
     match (lyrics, stored) {
         (
             music::Lyrics::Plain {
@@ -2137,6 +2134,7 @@ impl Ranking {
 
 /// A held answer ranked for the screen, whether it says the track is instrumental, and what it
 /// was ranked with.
+#[derive(Clone)]
 struct Shown {
     hits: Vec<LyricsHit>,
     instrumental: bool,
