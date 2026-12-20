@@ -209,6 +209,8 @@ pub struct Detail {
     /// The rows `plays_asked` was last brought up to date with, see `rows_key`.
     plays_scanned: (usize, u64),
     plays_task: Option<Task<()>>,
+    /// The batch of `plays_task` on tokio, which dropping the task does not stop.
+    plays_request: Option<AbortHandle>,
 }
 
 impl EventEmitter<DetailEvent> for Detail {}
@@ -239,12 +241,7 @@ impl Detail {
                 }
             }
             // the counts read so far stay, and the albums left are asked again once back online
-            SessionEvent::WentOffline => {
-                this.plays_task = None;
-                this.plays_asked.clear();
-                this.plays_failed.clear();
-                this.plays_scanned = (0, 0);
-            }
+            SessionEvent::WentOffline => this.stop_plays(),
             SessionEvent::Reconnected => {}
             SessionEvent::LocalChanged => {
                 if let (Some(kind), Some(id)) =
@@ -404,6 +401,7 @@ impl Detail {
             plays_failed: HashSet::new(),
             plays_scanned: (0, 0),
             plays_task: None,
+            plays_request: None,
         }
     }
 
@@ -1171,10 +1169,19 @@ impl Detail {
         self.filling = false;
         self.error = None;
         self.plays.clear();
+        self.stop_plays();
+    }
+
+    /// Stops reading play counts, the batch already on tokio included, and forgets which
+    /// albums were asked, so the next `want_plays` asks the ones still missing.
+    fn stop_plays(&mut self) {
+        self.plays_task = None;
+        if let Some(request) = self.plays_request.take() {
+            request.abort();
+        }
         self.plays_asked.clear();
         self.plays_failed.clear();
         self.plays_scanned = (0, 0);
-        self.plays_task = None;
     }
 
     /// The play count of `track`, once `want_plays` read it off its album.
@@ -1244,6 +1251,14 @@ impl Detail {
                     tokio::time::sleep(COUNT_PAUSE).await;
                     (found, failed)
                 });
+                let request = read.abort_handle();
+                if this
+                    .update(cx, |this, _| this.plays_request = Some(request))
+                    .is_err()
+                {
+                    read.abort();
+                    return;
+                }
                 // a batch whose io task died failed as a whole, so the run still ends and frees
                 // `plays_task`
                 let (found, failed) = read.await.unwrap_or_else(|_| (Vec::new(), asked));
