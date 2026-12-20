@@ -77,8 +77,9 @@ const STRIP_FLIGHT: &str = "fullscreen-strip-cover";
 /// The space between the pill and the leave button in the corner, and between the transport and
 /// the volume where the volume follows it.
 const CORNER_GAP: f32 = 8.;
-/// The share of the idle spring over which the corner's leave button fades. The room it stands
-/// in closes over the rest, so the pill only glides into the corner once the button is gone.
+/// The share of the idle spring over which the corner's leave button fades while the pill stays
+/// up. The room it stands in closes over the rest, so the pill only glides into the corner once
+/// the button is gone.
 const LEAVE_FADE: f32 = 0.5;
 /// A closed panel fading out, a little quicker than one comes in.
 const PANEL_LEAVE: SpringConfig = ui::spring(0.24, 0.);
@@ -1516,23 +1517,35 @@ impl FullscreenView {
                         .child(self.pill(cx)),
                 )
             })
-            .child(self.corner_leave(idle, window, cx))
+            .child(self.corner_leave(hide, idle, window, cx))
     }
 
-    /// The corner's leave button inside the room the corner keeps for it, so the pill beside it
-    /// glides into the corner and back out of it rather than jumping. As the controls sleep the
-    /// button fades out first and the room closes after it, and waking runs the other way, so
-    /// the pill never slides over a button that still shows. The button hangs off the right
-    /// edge of that room, which never moves, and keeps its own size whatever the room does: its
-    /// row is measured as it draws and the room follows it a frame later. Until it has been
+    /// The corner's leave button inside the room the corner keeps for it. A pill that sinks
+    /// with the controls (`hide` above 0) keeps the room open, so the pill and the button only
+    /// slide down and back up where they stand. A pill that stays up glides into the corner
+    /// once the button is gone instead of jumping there: the button fades out first and the
+    /// room closes after it, and waking runs the other way. The button hangs off the right edge
+    /// of that room, which never moves, and keeps its own size whatever the room does: its row
+    /// is measured as it draws and the room follows it a frame later. Until it has been
     /// measured once the room is simply what the row asks for.
-    fn corner_leave(&self, idle: f32, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn corner_leave(
+        &self,
+        hide: f32,
+        idle: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let measured = self.leave_width.get();
         let known = measured > Pixels::ZERO;
         let width = self.leave_width.clone();
         let me = cx.entity_id();
-        let fade = (idle / LEAVE_FADE).clamp(0., 1.);
-        let open = ((1. - idle) / (1. - LEAVE_FADE)).clamp(0., 1.);
+        let (fade, open) = match hide > 0. {
+            true => (idle, 1.),
+            false => (
+                (idle / LEAVE_FADE).clamp(0., 1.),
+                ((1. - idle) / (1. - LEAVE_FADE)).clamp(0., 1.),
+            ),
+        };
 
         div()
             .flex()
