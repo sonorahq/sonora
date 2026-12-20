@@ -273,6 +273,15 @@ pub fn failure_delay(error: &anyhow::Error) -> Option<Duration> {
 /// hanging on the operating system's own timeouts.
 pub fn translation_client() -> reqwest::Client {
     reqwest::Client::builder()
+        // A redirect may not downgrade the lyric request to cleartext: the
+        // same rule as the configured address applies to every hop.
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if secure_url(attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.error("redirect to an insecure address")
+            }
+        }))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(0)
@@ -613,15 +622,22 @@ fn align_ai(name: &str, answer: &str, count: usize) -> anyhow::Result<Vec<Option
 /// Whether a custom server address may carry the saved key: HTTPS anywhere, or
 /// plain HTTP only on this machine, where nothing crosses a network.
 fn secure_base_url(base: &str) -> bool {
-    let base = base.trim();
-    if base.starts_with("https://") {
-        return true;
+    reqwest::Url::parse(base.trim()).is_ok_and(|url| secure_url(&url))
+}
+
+/// Whether `url` may carry the saved key and the lyric text: HTTPS anywhere,
+/// or plain HTTP only to this machine, with no credentials in the address
+/// that could disguise the real host.
+fn secure_url(url: &reqwest::Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => {
+            url.username().is_empty()
+                && url.password().is_none()
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
+        }
+        _ => false,
     }
-    let Some(rest) = base.strip_prefix("http://") else {
-        return false;
-    };
-    let host = rest.split(['/', ':', '?', '#']).next().unwrap_or_default();
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
 /// Trims a translated line, answering `None` for one that holds nothing.
@@ -1302,6 +1318,9 @@ mod tests {
         assert!(secure_base_url("http://127.0.0.1:8080"));
         assert!(!secure_base_url("http://relay.example/v1"));
         assert!(!secure_base_url("relay.example/v1"));
+        assert!(secure_base_url("http://[::1]:8080/v1"));
+        // Credentials in the address cannot disguise a remote host as local.
+        assert!(!secure_base_url("http://localhost:pw@relay.example/v1"));
     }
 
     #[test]

@@ -83,6 +83,9 @@ pub struct Lyrics {
     save: Option<Task<()>>,
     http: reqwest::Client,
     translate_task: Option<Task<()>>,
+    /// Aborts the translation request running on the IO runtime, so turning
+    /// offline mode on stops sends already in flight, not only new ones.
+    translate_abort: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
     /// Counts every translation run. A run whose number no longer matches was
     /// superseded, and its answer is dropped without touching the slot.
     translate_generation: u64,
@@ -224,6 +227,7 @@ impl Lyrics {
                 this.ahead_of = None;
                 this.preparing.clear();
                 this.translate_task = None;
+                this.abort_translation();
                 this.translate_generation = this.translate_generation.wrapping_add(1);
                 this.translate_failed_for = None;
                 this.forget(cx);
@@ -235,6 +239,7 @@ impl Lyrics {
             // settings that no longer hold.
             this.translate_generation = this.translate_generation.wrapping_add(1);
             this.translate_task = None;
+            this.abort_translation();
             // A new provider, language, server, model, or key invalidates what
             // is held even while translation is off or no key is saved yet:
             // otherwise switching back on would show the old setup's words.
@@ -327,6 +332,7 @@ impl Lyrics {
             save: None,
             http: music::translate::translation_client(),
             translate_task: None,
+            translate_abort: Arc::default(),
             translate_generation: 0,
             translate_failed_for: None,
             translation_enabled,
@@ -483,6 +489,7 @@ impl Lyrics {
         self.picked = false;
         self.settled = false;
         self.translate_task = None;
+        self.abort_translation();
         self.translate_generation = self.translate_generation.wrapping_add(1);
         self.translate_failed_for = None;
         self.revision = self.revision.wrapping_add(1);
@@ -571,6 +578,22 @@ impl Lyrics {
                 .spawn(async move { Arc::new(ranking.show(&hits)) })
                 .await;
             this.update(cx, |this, cx| {
+                // Translations were cleared while this ranking was being
+                // made: its copies belong to the old setup.
+                let current = this
+                    .recent
+                    .iter()
+                    .find(|(held, _)| held == &id)
+                    .is_some_and(|(_, found)| found.stamp == stamp);
+                let shown = if current {
+                    shown
+                } else {
+                    let mut shown = (*shown).clone();
+                    for hit in &mut shown.hits {
+                        drop_translations(&mut hit.lyrics);
+                    }
+                    Arc::new(shown)
+                };
                 this.remember(&id, stamp, shown.clone());
                 if this.finished(&id) {
                     this.put(&shown, cx);
@@ -853,6 +876,7 @@ impl Lyrics {
         }
         self.task = None;
         self.translate_task = None;
+        self.abort_translation();
         self.translate_generation = self.translate_generation.wrapping_add(1);
         self.translate_failed_for = None;
         self.following = None;
@@ -1281,6 +1305,16 @@ impl Lyrics {
         self.prefetch(cx);
     }
 
+    /// Stops the translation request running on the IO runtime, if any.
+    /// Dropping the outer task alone would leave it sending.
+    fn abort_translation(&self) {
+        if let Ok(mut slot) = self.translate_abort.lock()
+            && let Some(handle) = slot.take()
+        {
+            handle.abort();
+        }
+    }
+
     /// Translates the lyrics on screen, once per track, when translation is on and the
     /// current sheet carries no translation yet. A translation already kept for these
     /// words in this language is re-attached with no request, so switching languages
@@ -1352,6 +1386,7 @@ impl Lyrics {
             .map(|provider| provider.name())
             .collect();
         let io = self.io.clone();
+        let abort_slot = self.translate_abort.clone();
         let http = self.http.clone();
         let store = self.store.clone();
         let lyrics = hit.lyrics.clone();
@@ -1376,7 +1411,7 @@ impl Lyrics {
             // Classified with the key the request actually carried, so an
             // unreadable answer is not misread as a missing key.
             let outcome_request = first_request.clone();
-            let outcome = join(io.spawn(async move {
+            let worker = io.spawn(async move {
                 // A translation already kept for these words in this language is
                 // re-attached with no request: switching languages, or replaying a
                 // track, never spends a request twice.
@@ -1407,8 +1442,11 @@ impl Lyrics {
                         }
                     }
                 }
-            }))
-            .await;
+            });
+            if let Ok(mut slot) = abort_slot.lock() {
+                *slot = Some(worker.abort_handle());
+            }
+            let outcome = join(worker).await;
             let retry = this.update(cx, |this, cx| {
                 this.finish_translation_attempt(
                     TranslationAttempt {
@@ -1446,11 +1484,14 @@ impl Lyrics {
             }
             let kind_request = request.clone();
             let retry_lyrics = lyrics.clone();
-            let outcome = join(io.spawn(async move {
+            let worker = io.spawn(async move {
                 let http = music::translate::translation_client();
                 music::translate::translate_sheet(&retry_lyrics, &request, &http).await
-            }))
-            .await;
+            });
+            if let Ok(mut slot) = abort_slot.lock() {
+                *slot = Some(worker.abort_handle());
+            }
+            let outcome = join(worker).await;
             this.update(cx, |this, cx| {
                 this.finish_delayed_attempt(
                     TranslationAttempt {
@@ -1745,6 +1786,11 @@ impl Lyrics {
             drop_translations(&mut hit.lyrics);
         }
         for (_, found) in &mut self.recent {
+            // A ranking still being made from these hits keeps its own copy;
+            // a new stamp keeps it from being remembered over the cleared
+            // answer.
+            self.stamp = self.stamp.wrapping_add(1);
+            found.stamp = self.stamp;
             for hit in &mut found.hits {
                 drop_translations(&mut hit.lyrics);
             }
@@ -1969,7 +2015,21 @@ fn attach_translation(lyrics: &music::Lyrics, stored: &music::Lyrics) -> Option<
             romanized: romanized.clone(),
             translated: translated.clone(),
         }),
-        (music::Lyrics::Synced { lines }, music::Lyrics::Synced { lines: kept }) => {
+        (music::Lyrics::Synced { lines }, music::Lyrics::Synced { lines: kept })
+            if lines.len() == kept.len()
+                && lines.iter().zip(kept.iter()).all(|(line, kept)| {
+                    // The fingerprint ignores line boundaries, so a re-split
+                    // sheet could pair translations with differently worded
+                    // lines. Only punctuation and case may differ.
+                    let words = |text: &str| -> String {
+                        text.chars()
+                            .filter(|c| c.is_alphanumeric())
+                            .flat_map(char::to_lowercase)
+                            .collect()
+                    };
+                    words(&line.text) == words(&kept.text)
+                }) =>
+        {
             let mut lines = lines.to_vec();
             for (line, kept) in lines.iter_mut().zip(kept.iter()) {
                 if line.translated.is_none() {
