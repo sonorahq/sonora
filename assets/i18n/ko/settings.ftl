@@ -472,6 +472,7 @@ settings-lyrics-provider-unison = Unison
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
+settings-lyrics-provider-genius = Genius
 settings-romanization-cyrillic = 키릴 문자
 settings-romanization-greek = 그리스 문자
 settings-romanization-other = 기타 문자 체계
