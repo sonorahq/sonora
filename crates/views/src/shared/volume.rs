@@ -73,15 +73,18 @@ pub(crate) trait VolumeHost: Sized + 'static {
 }
 
 /// Turns the volume by one notch for each notch of the wheel, and by a touchpad as far as it would
-/// scroll a page, up with the fingers moving up however the platform scrolls pages. Keeps the
-/// wheel from the page.
+/// scroll a page, up with the fingers moving up however the platform scrolls pages. One event
+/// turns it a notch at most, however many lines the platform makes of a notch. Keeps the wheel
+/// from the page.
 pub(crate) fn turn_volume<V: VolumeHost>(
     host: &mut V,
     event: &ScrollEvent,
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    let notches = event.notches(ui::notch_travel(window));
+    // Windows scales a notch by the lines its settings scroll, or by a whole page, and macOS
+    // speeds a spun wheel up, so one event never turns more than one notch.
+    let notches = event.notches(ui::notch_travel(window)).clamp(-1., 1.);
     if notches == 0. {
         return;
     }
