@@ -204,6 +204,7 @@ pub(crate) fn account(
         token,
         device_id: device_id.to_owned(),
         server_name: None,
+        name: None,
     })
 }
 
@@ -1727,6 +1728,7 @@ mod tests {
                 token: "secret-token".to_owned(),
                 device_id: "sonora-test".to_owned(),
                 server_name: None,
+                name: None,
             })
         }
     }
