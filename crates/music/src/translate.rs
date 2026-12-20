@@ -634,7 +634,10 @@ fn secure_url(url: &reqwest::Url) -> bool {
         "http" => {
             url.username().is_empty()
                 && url.password().is_none()
-                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1" | "[::1]"))
+                && matches!(
+                    url.host_str(),
+                    Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
+                )
         }
         _ => false,
     }
