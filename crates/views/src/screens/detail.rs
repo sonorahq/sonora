@@ -18,7 +18,7 @@ use ui::{
     Popup, SortAxis,
 };
 use ui::{
-    ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar, Sorting,
+    ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar,
     TableDelegate, TableEvent, TableState, Text, runtime,
 };
 
@@ -124,8 +124,6 @@ pub(crate) struct DetailView {
     settings: Entity<AppSettings>,
     section: &'static str,
     sorted: Option<String>,
-    /// The Last.fm account My plays was last counted from, so a link or unlink reorders it.
-    lastfm: Option<String>,
     /// The first row of the run the listener last moved and the tracks on it, kept picked
     /// across rebuilds.
     moved: Option<(usize, Vec<music::TrackId>)>,
@@ -157,6 +155,7 @@ impl DetailView {
         let table = cx.new(|cx| {
             let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
             crate::shared::tracks::follow_downloads(cx);
+            crate::shared::tracks::follow_history(cx);
             let source = TrackSource::new(
                 columns,
                 DetailTracks(detail.clone()),
@@ -263,7 +262,7 @@ impl DetailView {
                 }
             }
             // counts land in batches, so they keep the selection a rebuild would drop
-            state::DetailEvent::CountsChanged => this.counts_changed(cx),
+            state::DetailEvent::PlaysChanged => this.plays_changed(cx),
         })
         .detach();
 
@@ -289,23 +288,6 @@ impl DetailView {
             }
             this.table.update(cx, |table, cx| table.refresh(cx));
             cx.notify();
-        })
-        .detach();
-
-        // a new play changes My plays, and so does a Last.fm link, which it is counted from
-        let history = Sonora::global(cx).history.clone();
-        cx.observe(&history, |this, _, cx| {
-            this.detail.read(cx).forget_history();
-            this.counts_changed(cx);
-        })
-        .detach();
-        let scrobbling = Sonora::global(cx).scrobbling.clone();
-        cx.observe(&scrobbling, |this, scrobbling, cx| {
-            let lastfm = scrobbling.read(cx).lastfm_account().map(str::to_owned);
-            if this.lastfm != lastfm {
-                this.lastfm = lastfm;
-                this.counts_changed(cx);
-            }
         })
         .detach();
 
@@ -351,11 +333,6 @@ impl DetailView {
             settings,
             section,
             sorted: None,
-            lastfm: Sonora::global(cx)
-                .scrobbling
-                .read(cx)
-                .lastfm_account()
-                .map(str::to_owned),
             moved: None,
             shown: None,
             context_menu: None,
@@ -467,22 +444,19 @@ impl DetailView {
     }
 
     /// Has the playlist load the play counts its rows are sorted by. The sort menu offers the
-    /// count columns while they are hidden, and a hidden column has no cell to ask for them.
-    fn want_sorted_counts(&self, cx: &mut Context<Self>) {
+    /// Plays column while it is hidden, and a hidden column has no cell to ask for them.
+    fn want_sorted_plays(&self, cx: &mut Context<Self>) {
         let sorting = self.table.read(cx).delegate().sorting();
-        match sorting.as_ref().map(|sorting| sorting.column.as_str()) {
-            Some("plays") => self.detail.update(cx, |detail, cx| detail.want_plays(cx)),
-            Some("own-plays") => self.detail.update(cx, |detail, cx| detail.want_listens(cx)),
-            _ => {}
+        if sorting.is_some_and(|sorting| sorting.column == "plays") {
+            self.detail.update(cx, |detail, cx| detail.want_plays(cx));
         }
     }
 
-    /// Draws the play counts again, and puts the rows back in order when they are sorted by one.
-    /// The selection stays, unlike in `rebuild`.
-    fn counts_changed(&mut self, cx: &mut Context<Self>) {
+    /// Draws the play counts again, and puts the rows back in order when they are sorted by
+    /// them. The selection stays, unlike in `rebuild`.
+    fn plays_changed(&mut self, cx: &mut Context<Self>) {
         let sorting = self.table.read(cx).delegate().sorting();
-        let by_count = |sorting: Sorting| matches!(sorting.column.as_str(), "plays" | "own-plays");
-        match sorting.is_some_and(by_count) {
+        match sorting.is_some_and(|sorting| sorting.column == "plays") {
             true => self.table.update(cx, |table, cx| table.rebuild(cx)),
             false => self.table.update(cx, |table, cx| table.refresh(cx)),
         }
@@ -919,7 +893,7 @@ impl DetailView {
 
 impl Render for DetailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.want_sorted_counts(cx);
+        self.want_sorted_plays(cx);
         let detail = self.detail.read(cx);
         let owner = detail.id().map(Shelved::item);
         let cover = detail.header().and_then(|header| header.cover.clone());

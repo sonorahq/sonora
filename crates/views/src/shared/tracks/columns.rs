@@ -129,9 +129,8 @@ const LISTED_PLAYS: ColumnSpec<TrackField> = ColumnSpec {
     ..PLAYS
 };
 
-/// How often the listener played a song, after Last.fm when it is linked and after the
-/// listening history otherwise.
-const OWN_PLAYS: ColumnSpec<TrackField> = ColumnSpec {
+/// How often the listening history holds a song as played.
+pub(super) const OWN_PLAYS: ColumnSpec<TrackField> = ColumnSpec {
     field: TrackField::OwnPlays,
     key: "own-plays",
     header: "column-own-plays",
@@ -205,7 +204,7 @@ pub(crate) const PLAYLIST_COLUMNS: &[ColumnSpec<TrackField>] = &[
 
 /// The songs of the library page, which alone can date the favorites apart from the catalog.
 pub(crate) const SONGS_COLUMNS: &[ColumnSpec<TrackField>] = &[
-    INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_AT, LIKED_AT, DURATION, RANDOM,
+    INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_AT, LIKED_AT, OWN_PLAYS, DURATION, RANDOM,
 ];
 
 pub(crate) const PLAYLIST_COLUMNS_SHARED: &[ColumnSpec<TrackField>] = &[

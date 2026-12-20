@@ -23,8 +23,6 @@ const KEY_REFUSED: [u32; 2] = [10, 26];
 /// The error codes that refuse the listens themselves: invalid parameters, then an invalid
 /// resource. Sending them again cannot help.
 const REJECTED: [u32; 2] = [6, 7];
-/// The error code `track.getInfo` answers for a song the service has no page for.
-const UNKNOWN_TRACK: u32 = 6;
 
 const PAGE: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
     <html><body>Sonora is connected. You can close this window.</body></html>";
@@ -172,42 +170,6 @@ impl Service for AudioScrobbler {
         }
         Ok(())
     }
-
-    /// `track.getInfo` is a read method, so it goes unsigned. Autocorrect lets the service match
-    /// a song spelled a little differently from the way the account scrobbled it.
-    async fn listens(&self, account: &Account, artist: &str, title: &str) -> Result<Option<u64>> {
-        let query = [
-            ("method", "track.getInfo"),
-            ("api_key", account.key.as_str()),
-            ("username", account.name.as_str()),
-            ("artist", artist),
-            ("track", title),
-            ("autocorrect", "1"),
-            ("format", "json"),
-        ];
-        let answer: Info = super::http()
-            .get(self.endpoint)
-            .query(&query)
-            .send()
-            .await
-            .context("cannot reach the scrobbling service")?
-            .json()
-            .await
-            .context("cannot read the scrobbling answer")?;
-        match answer.error {
-            Some(UNKNOWN_TRACK) => Ok(None),
-            Some(code) if KEY_REFUSED.contains(&code) => Err(KeyRefused {
-                code,
-                message: answer.message.unwrap_or_default(),
-            }
-            .into()),
-            Some(code) => bail!(
-                "the scrobbling service refused the request ({code}): {}",
-                answer.message.unwrap_or_default()
-            ),
-            None => Ok(answer.track.as_ref().and_then(user_playcount)),
-        }
-    }
 }
 
 impl AudioScrobbler {
@@ -234,14 +196,6 @@ struct Answer {
     session: Option<Granted>,
     /// What `track.scrobble` says about the batch, kept loose since only one count is read.
     scrobbles: Option<serde_json::Value>,
-}
-
-/// What `track.getInfo` answers, kept loose since only the listener's count is read.
-#[derive(Deserialize)]
-struct Info {
-    error: Option<u32>,
-    message: Option<String>,
-    track: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -345,24 +299,4 @@ fn ignored(scrobbles: &serde_json::Value) -> u64 {
         .as_u64()
         .or_else(|| ignored.as_str()?.parse().ok())
         .unwrap_or(0)
-}
-
-/// How often the account played a `track.getInfo` song. The service leaves the count out when
-/// no username was given, and spells it as a string or a number like `ignored`.
-fn user_playcount(track: &serde_json::Value) -> Option<u64> {
-    let count = track.get("userplaycount")?;
-    count.as_u64().or_else(|| count.as_str()?.parse().ok())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_the_user_playcount_in_either_spelling() {
-        let read = |json: &str| user_playcount(&serde_json::from_str(json).unwrap());
-        assert_eq!(read(r#"{"name":"Song","userplaycount":"42"}"#), Some(42));
-        assert_eq!(read(r#"{"name":"Song","userplaycount":7}"#), Some(7));
-        assert_eq!(read(r#"{"name":"Song"}"#), None);
-    }
 }
