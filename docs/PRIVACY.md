@@ -42,7 +42,7 @@ Lyrics can be turned off entirely, per source, or for local files alone in the s
 
 ## Lyrics translation
 
-Translated lyrics are off by default. When they are on, Sonora sends Google Translate (clients5.google.com) the lyrics of the track on screen and of the next one in the queue, with the language to translate them into, so Google can tell which songs those are. Google receives the request like it would from a web browser. Each translation is kept on the device, so the same lyrics are sent once. Offline mode stops these requests.
+Translated lyrics are off by default. When they are on, Sonora sends Google Translate (clients5.google.com) the lyrics of the track on screen and of the next one in the queue, with the language to translate them into, so Google can tell which songs those are. Google receives the request like it would from a web browser. Lyrics a source marks as already written in that language are not sent. Each translation is kept on the device, so the same lyrics are sent once. Offline mode stops these requests.
 
 ## Streaming and third-party services
 

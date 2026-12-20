@@ -163,6 +163,7 @@ impl LyricsProvider for LrcRed {
             album: (!best.album_name.is_empty()).then(|| best.album_name.clone()),
             duration: (best.duration > 0).then(|| Duration::from_secs(best.duration)),
             writers: sheet.writers,
+            language: sheet.language,
             attribution: None,
         }])
     }

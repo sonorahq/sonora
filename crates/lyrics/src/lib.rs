@@ -437,6 +437,7 @@ mod tests {
             duration: Some(Duration::from_secs(seconds)),
             writers: Vec::new(),
             attribution: None,
+            language: None,
         }
     }
 

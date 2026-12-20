@@ -1390,6 +1390,9 @@ pub struct LyricsHit {
     /// The page and submitter a community source asks to be credited with for this one sheet,
     /// on top of its own name.
     pub attribution: Option<LyricsAttribution>,
+    /// The language the lyrics are written in, as the source tags it, such as `ja` or `pt-BR`,
+    /// when the source says.
+    pub language: Option<String>,
 }
 
 /// Where a sheet from a community source lives and who submitted it, both of which the source

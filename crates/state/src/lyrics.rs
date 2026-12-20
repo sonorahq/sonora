@@ -566,15 +566,17 @@ impl Lyrics {
         }));
     }
 
-    /// The sheet the next song in the queue will show, once it has been looked up and ranked
-    /// ahead of it.
-    pub(crate) fn upcoming(&self, cx: &App) -> Option<music::Lyrics> {
+    /// The answers the next song in the queue will show, best first, once they have been looked
+    /// up and ranked ahead of it.
+    pub(crate) fn upcoming(&self, cx: &App) -> Option<&[LyricsHit]> {
         let queue = self.playback.read(cx).shown_queue(cx);
         let track = queue.track(QueuePosition::Upcoming(0), cx)?;
         let id = track.id.as_ref()?;
         let (_, found) = self.recent.iter().find(|(held, _)| held == id)?;
         let shown = found.shown.as_ref()?;
-        shown.hits.first().map(|hit| hit.lyrics.clone())
+        Some(&shown.hits)
+            .filter(|hits| !hits.is_empty())
+            .map(Vec::as_slice)
     }
 
     /// Gives the lines of the sheet on screen their `translations`, in the order

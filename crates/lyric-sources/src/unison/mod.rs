@@ -145,14 +145,14 @@ impl Answer {
     /// The answer as a hit credited to its page and submitter, or `None` when the sheet is empty
     /// or does not read.
     fn hit(self) -> Option<LyricsHit> {
-        let (lyrics, writers) = match self.format.as_str() {
+        let (lyrics, writers, language) = match self.format.as_str() {
             "ttml" => {
                 let sheet = ttml::parse(&self.lyrics)
                     .inspect_err(|error| {
                         log::warn!("lyrics: cannot read a unison sheet: {error:#}")
                     })
                     .ok()?;
-                (sheet.lyrics, sheet.writers)
+                (sheet.lyrics, sheet.writers, sheet.language)
             }
             "lrc" => {
                 let lines = lrc::parse(&self.lyrics);
@@ -162,9 +162,9 @@ impl Answer {
                         lines: lines.into(),
                     },
                 };
-                (lyrics, Vec::new())
+                (lyrics, Vec::new(), None)
             }
-            _ => (lyrics::plain(self.lyrics.as_str()), Vec::new()),
+            _ => (lyrics::plain(self.lyrics.as_str()), Vec::new(), None),
         };
         if lyrics.is_empty() {
             return None;
@@ -187,6 +187,7 @@ impl Answer {
             duration: None,
             writers,
             attribution,
+            language,
         })
     }
 }

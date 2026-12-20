@@ -36,6 +36,31 @@ impl Language {
         Some(Self { tag, code })
     }
 
+    /// Whether lyrics a source tags with the language `tag`, such as `es`, `pt-BR` or `zh-Hant`,
+    /// are written in this language already. Regions do not count, except that Chinese has to
+    /// name its script, or a region that tells it, to match either of the two Chinese.
+    pub fn wrote(self, tag: &str) -> bool {
+        let tag = tag.to_ascii_lowercase();
+        let mut parts = tag.split(['-', '_']);
+        let base = parts.next().unwrap_or_default();
+        let own = self.tag.split('-').next().unwrap_or_default();
+        if base != own {
+            return false;
+        }
+        if base != "zh" {
+            return true;
+        }
+        let rest: Vec<&str> = parts.collect();
+        let traditional = rest
+            .iter()
+            .any(|part| ["hant", "tw", "hk", "mo"].contains(part));
+        let simplified = rest.iter().any(|part| ["hans", "cn", "sg"].contains(part));
+        match self.tag {
+            "zh-TW" => traditional,
+            _ => simplified,
+        }
+    }
+
     /// The Sonora locale tag of the language, which names it in stored translations.
     pub fn tag(self) -> &'static str {
         self.tag
@@ -61,5 +86,26 @@ mod tests {
         }
         assert_eq!(Language::from_tag("pt-BR").map(Language::code), Some("pt"));
         assert_eq!(Language::from_tag("xx"), None);
+    }
+
+    #[test]
+    fn a_source_tag_matches_the_language_whatever_its_region() {
+        let spanish = Language::from_tag("es").unwrap();
+        assert!(spanish.wrote("es"));
+        assert!(spanish.wrote("es-419"));
+        assert!(!spanish.wrote("en"));
+        assert!(Language::from_tag("pt-BR").unwrap().wrote("pt-PT"));
+        assert!(Language::from_tag("en-US").unwrap().wrote("EN"));
+    }
+
+    #[test]
+    fn chinese_has_to_name_its_script() {
+        let simplified = Language::from_tag("zh-CN").unwrap();
+        let traditional = Language::from_tag("zh-TW").unwrap();
+        assert!(simplified.wrote("zh-Hans"));
+        assert!(!simplified.wrote("zh-Hant"));
+        assert!(traditional.wrote("zh-Hant-HK"));
+        assert!(!traditional.wrote("zh"));
+        assert!(!simplified.wrote("zh"));
     }
 }

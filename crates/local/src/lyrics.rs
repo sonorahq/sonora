@@ -51,6 +51,7 @@ impl LyricsProvider for LocalLyrics {
             duration: Some(query.duration),
             writers: Vec::new(),
             attribution: None,
+            language: None,
         }])
     }
 }

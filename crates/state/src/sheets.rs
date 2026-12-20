@@ -44,6 +44,8 @@ struct Held {
     writers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attribution: Option<LyricsAttribution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
 }
 
 /// One track's answer on its way to the database.
@@ -155,6 +157,7 @@ impl Held {
             duration: hit.duration,
             writers: hit.writers.clone(),
             attribution: hit.attribution.clone(),
+            language: hit.language.clone(),
         }
     }
 
@@ -171,6 +174,7 @@ impl Held {
             duration: self.duration,
             writers: self.writers,
             attribution: self.attribution,
+            language: self.language,
         })
     }
 }

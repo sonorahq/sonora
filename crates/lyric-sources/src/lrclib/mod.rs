@@ -166,6 +166,7 @@ fn hit(found: Found) -> Option<LyricsHit> {
         duration,
         writers: Vec::new(),
         attribution: None,
+        language: None,
     })
 }
 

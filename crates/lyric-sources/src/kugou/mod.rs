@@ -293,6 +293,7 @@ fn hit(song: &Song, krc: &str, title: &str) -> Option<LyricsHit> {
         duration: song.length(),
         writers: Vec::new(),
         attribution: None,
+        language: None,
     })
 }
 

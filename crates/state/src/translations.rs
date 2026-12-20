@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, Entity, Task};
+use music::LyricsHit;
 use sha2::{Digest as _, Sha256};
 use translate::{Language, Translator};
 
@@ -101,17 +102,25 @@ impl Translations {
         if self.started != Some((revision, target)) {
             self.started = Some((revision, target));
             if let Some(shown) = lyrics.current().map(|hit| hit.lyrics.clone()) {
-                self.show(&shown, target, cx);
+                let spoken = spoken(lyrics.hits());
+                self.show(&shown, spoken.as_deref(), target, cx);
             }
         }
         self.look_ahead(target, cx);
     }
 
     /// Translates the sheet on screen, or takes any translation off it when no language is asked
-    /// for.
-    fn show(&mut self, shown: &music::Lyrics, target: Option<Language>, cx: &mut Context<Self>) {
+    /// for or a source says the song is in that language already, so its lyrics are not sent.
+    fn show(
+        &mut self,
+        shown: &music::Lyrics,
+        spoken: Option<&str>,
+        target: Option<Language>,
+        cx: &mut Context<Self>,
+    ) {
         let texts = translate::texts(shown);
-        let Some(into) = target else {
+        let wanted = target.filter(|into| !spoken.is_some_and(|tag| into.wrote(tag)));
+        let Some(into) = wanted else {
             self.working = None;
             return self.put(&texts, Vec::new(), cx);
         };
@@ -142,10 +151,13 @@ impl Translations {
         let Some(into) = target else {
             return;
         };
-        let Some(upcoming) = self.lyrics.read(cx).upcoming(cx) else {
+        let Some(hits) = self.lyrics.read(cx).upcoming(cx) else {
             return;
         };
-        let job = Job::new(translate::texts(&upcoming), into);
+        if spoken(hits).is_some_and(|tag| into.wrote(&tag)) {
+            return;
+        }
+        let job = Job::new(translate::texts(&hits[0].lyrics), into);
         if self.waits(&job.key) || self.held.contains_key(&job.key) {
             return;
         }
@@ -256,4 +268,9 @@ async fn translate_or_recall(
         }
     });
     Ok(translations)
+}
+
+/// The language a song's lyrics are in, from the first of its answers whose source says.
+fn spoken(hits: &[LyricsHit]) -> Option<String> {
+    hits.iter().find_map(|hit| hit.language.clone())
 }
