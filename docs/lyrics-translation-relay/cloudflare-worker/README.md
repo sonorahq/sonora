@@ -37,7 +37,8 @@ yourself; Cloudflare runs it.
 Play a song whose lyrics are not in your chosen language. The translation
 appears under each line. If it does not, check the Worker's logs with
 `npx wrangler tail` while a song plays: a `401` means the relay key in Sonora
-does not match the secret, and anything else names Gemini's answer.
+does not match the secret. A `Gemini answered …` line names only Gemini's
+status code; the relay never logs lyrics or keys.
 
 ## Costs
 

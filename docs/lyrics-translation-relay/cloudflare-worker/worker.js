@@ -59,6 +59,7 @@ export default {
       },
     );
     if (!gemini.ok) {
+      console.error(`Gemini answered ${gemini.status}`);
       return new Response("Gemini request failed", { status: gemini.status });
     }
     const data = await gemini.json();

@@ -26,7 +26,18 @@ if (!GEMINI_API_KEY) {
   process.exit(1);
 }
 
-const server = http.createServer(async (request, response) => {
+const server = http.createServer((request, response) => {
+  handle(request, response).catch(() => {
+    // A failed Gemini call answers 502 and the relay stays up for the next
+    // song; nothing about the request is logged.
+    if (!response.headersSent) {
+      response.writeHead(502, { "Content-Type": "application/json" });
+    }
+    response.end(JSON.stringify({ error: "relay failed" }));
+  });
+});
+
+async function handle(request, response) {
   if (request.method !== "POST" || !request.url.endsWith("/chat/completions")) {
     response.writeHead(404).end("Not found");
     return;
@@ -70,6 +81,7 @@ const server = http.createServer(async (request, response) => {
     },
   );
   if (!gemini.ok) {
+    console.error(`Gemini answered ${gemini.status}`);
     response.writeHead(gemini.status).end("Gemini request failed");
     return;
   }
@@ -84,7 +96,7 @@ const server = http.createServer(async (request, response) => {
       choices: [{ message: { role: "assistant", content: text } }],
     }),
   );
-});
+}
 
 server.listen(PORT, () => {
   console.log(`Lyrics relay listening on http://localhost:${PORT}`);

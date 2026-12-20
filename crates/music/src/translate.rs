@@ -125,6 +125,9 @@ pub enum FailureKind {
     NoKey,
     /// The OpenAI-compatible provider needs a base URL in Settings.
     NoBaseUrl,
+    /// The OpenAI-compatible base URL is not HTTPS (or local HTTP), so the key
+    /// would cross the network in the clear.
+    InsecureBaseUrl,
     /// The OpenAI-compatible provider needs a model name in Settings.
     NoModel,
     /// The AI provider answered in a shape the code does not understand.
@@ -149,6 +152,7 @@ impl FailureKind {
             Self::Decode => "decode".to_owned(),
             Self::NoKey => "no-key".to_owned(),
             Self::NoBaseUrl => "no-base-url".to_owned(),
+            Self::InsecureBaseUrl => "insecure-base-url".to_owned(),
             Self::NoModel => "no-model".to_owned(),
             Self::UnexpectedShape => "unexpected-shape".to_owned(),
             Self::GoogleUnparseable => "google-unparseable".to_owned(),
@@ -238,6 +242,9 @@ pub fn classify_error(error: &anyhow::Error, request: &TranslateRequest) -> Fail
         if request.base_url.trim().is_empty() {
             return FailureKind::NoBaseUrl;
         }
+        if !secure_base_url(request.base_url.trim()) {
+            return FailureKind::InsecureBaseUrl;
+        }
         if request.model.trim().is_empty() {
             return FailureKind::NoModel;
         }
@@ -281,9 +288,11 @@ fn script_for_tag(tag: &str) -> Option<WritingSystem> {
         "ja" => Some(WritingSystem::Japanese),
         "zh" => Some(WritingSystem::Chinese),
         "ko" => Some(WritingSystem::Korean),
-        "ru" | "uk" | "be" | "bg" | "mk" | "sr" => Some(WritingSystem::Cyrillic),
+        // Cyrillic and Arabic scripts are shared by several languages, so the
+        // script alone cannot say the lyrics are already in the target
+        // language: Russian lyrics asked for in Ukrainian, or Arabic in
+        // Persian, must still be sent.
         "el" => Some(WritingSystem::Greek),
-        "fa" | "ar" | "ur" => Some(WritingSystem::Arabic),
         _ => None,
     }
 }
@@ -582,17 +591,45 @@ fn log_line_mismatch(name: &str, answer: &str, wanted: usize) {
 /// Splits a joined answer back into `count` lines, answering `None` when the answer holds
 /// a different number of lines than were sent. Blank lines become `None`.
 fn align_exact(answer: &str, count: usize) -> Option<Vec<Option<String>>> {
-    let lines: Vec<&str> = answer.lines().collect();
+    let mut lines: Vec<&str> = answer.lines().collect();
+    while lines.first().is_some_and(|line| line.trim().is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
     (lines.len() == count).then(|| lines.into_iter().map(clean_line).collect())
 }
 
-/// Splits a joined answer back into `count` lines by position, dropping extra lines and
-/// leaving missing ones `None`. Blank lines become `None`.
-fn align_lenient(answer: &str, count: usize) -> Vec<Option<String>> {
-    let lines: Vec<&str> = answer.lines().collect();
-    (0..count)
-        .map(|index| lines.get(index).copied().and_then(clean_line))
-        .collect()
+/// An AI answer whose line count differs from what was sent cannot be mapped
+/// back without shifting translations onto the wrong lines, so it fails as an
+/// unexpected shape instead of being aligned by position.
+fn align_ai(
+    name: &str,
+    answer: &str,
+    count: usize,
+) -> anyhow::Result<Vec<Option<String>>> {
+    log_line_mismatch(name, answer, count);
+    align_exact(answer, count).ok_or_else(|| {
+        anyhow::Error::new(KindedError(FailureKind::UnexpectedShape, None))
+    })
+}
+
+/// Whether a custom server address may carry the saved key: HTTPS anywhere, or
+/// plain HTTP only on this machine, where nothing crosses a network.
+fn secure_base_url(base: &str) -> bool {
+    let base = base.trim();
+    if base.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = base.strip_prefix("http://") else {
+        return false;
+    };
+    let host = rest
+        .split(['/', ':', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
 /// Trims a translated line, answering `None` for one that holds nothing.
@@ -890,8 +927,7 @@ async fn translate_gemini(
     if answer.is_empty() {
         anyhow::bail!("Gemini answered in an unexpected shape");
     }
-    log_line_mismatch("Gemini", &answer, wanted.len());
-    Ok(align_lenient(&answer, wanted.len()))
+    align_ai("Gemini", &answer, wanted.len())
 }
 
 /// Translates `wanted` through OpenAI or an OpenAI-compatible endpoint, in a single
@@ -913,6 +949,12 @@ async fn translate_openai(
             let base = request.base_url.trim();
             if base.is_empty() {
                 anyhow::bail!("OpenAI-compatible needs a base URL in Settings");
+            }
+            if !secure_base_url(base) {
+                return Err(anyhow::Error::new(KindedError(
+                    FailureKind::InsecureBaseUrl,
+                    None,
+                )));
             }
             base
         }
@@ -977,8 +1019,7 @@ async fn translate_openai(
             .collect(),
         _ => anyhow::bail!("{} answered in an unexpected shape", name),
     };
-    log_line_mismatch(name, &answer, wanted.len());
-    Ok(align_lenient(&answer, wanted.len()))
+    align_ai(name, &answer, wanted.len())
 }
 
 #[cfg(test)]
@@ -1163,10 +1204,11 @@ mod tests {
         assert_eq!(script_for_tag("ja"), Some(WritingSystem::Japanese));
         assert_eq!(script_for_tag("zh-CN"), Some(WritingSystem::Chinese));
         assert_eq!(script_for_tag("ko"), Some(WritingSystem::Korean));
-        assert_eq!(script_for_tag("ru"), Some(WritingSystem::Cyrillic));
-        assert_eq!(script_for_tag("uk"), Some(WritingSystem::Cyrillic));
-        assert_eq!(script_for_tag("fa"), Some(WritingSystem::Arabic));
-        assert_eq!(script_for_tag("ar"), Some(WritingSystem::Arabic));
+        // Shared scripts identify no single language.
+        assert_eq!(script_for_tag("ru"), None);
+        assert_eq!(script_for_tag("uk"), None);
+        assert_eq!(script_for_tag("fa"), None);
+        assert_eq!(script_for_tag("ar"), None);
         assert_eq!(script_for_tag("el"), Some(WritingSystem::Greek));
         assert_eq!(script_for_tag("en-US"), None);
         assert_eq!(script_for_tag("fr"), None);
@@ -1248,12 +1290,34 @@ mod tests {
     }
 
     #[test]
-    fn a_short_ai_answer_leaves_the_missing_lines_blank() {
-        assert_eq!(align_lenient("one", 2), vec![Some("one".to_owned()), None]);
+    fn an_ai_answer_with_a_shifted_line_count_fails() {
+        assert!(align_ai("test", "one", 2).is_err());
+        assert!(align_ai("test", "one\ntwo\nthree", 2).is_err());
+        // Blank lines around the answer are not lines of their own.
         assert_eq!(
-            align_lenient("one\ntwo\nthree", 2),
-            vec![Some("one".to_owned()), Some("two".to_owned())]
+            align_ai("test", "\ntranslation one\ntranslation two", 2).unwrap(),
+            vec![
+                Some("translation one".to_owned()),
+                Some("translation two".to_owned())
+            ]
         );
+    }
+
+    #[test]
+    fn a_custom_server_must_be_https_or_local() {
+        assert!(secure_base_url("https://relay.example/v1"));
+        assert!(secure_base_url("http://localhost:8080/v1"));
+        assert!(secure_base_url("http://127.0.0.1:8080"));
+        assert!(!secure_base_url("http://relay.example/v1"));
+        assert!(!secure_base_url("relay.example/v1"));
+    }
+
+    #[test]
+    fn shared_scripts_still_translate() {
+        let arabic = vec!["\u{627}\u{644}\u{633}\u{644}\u{627}\u{645}".to_owned()];
+        assert!(translatable_sheet(&arabic, "fa"));
+        let russian = vec!["\u{43f}\u{440}\u{438}\u{432}\u{435}\u{442}".to_owned()];
+        assert!(translatable_sheet(&russian, "uk"));
     }
 
     #[test]

@@ -19,12 +19,17 @@ server of your own. It needs Node 18 or later and nothing else to install.
    ```
    GEMINI_API_KEY=YOUR_GEMINI_API_KEY RELAY_KEY=YOUR_RELAY_KEY node server.mjs
    ```
-   It listens on port 8080. Pass `PORT=YOUR_PORT` in front to listen elsewhere.
-   For a server that stays up, run it under your system's service manager
-   (for example systemd) instead of in a terminal that closes.
-3. In Sonora, go to Settings → Lyrics → Translation and set:
+   It listens on port 8080 on this machine. Pass `PORT=YOUR_PORT` in front to
+   listen elsewhere. For a server that stays up, run it under your system's
+   service manager (for example systemd) instead of in a terminal that closes.
+3. Put an HTTPS reverse proxy in front of it (for example Caddy or nginx with
+   a certificate for your domain) forwarding to `http://localhost:8080`.
+   Sonora refuses a plain-HTTP address on another machine, because the relay
+   key and the lyrics would cross the network in the clear; the proxy is what
+   gives the relay its `https://` address.
+4. In Sonora, go to Settings → Lyrics → Translation and set:
    - Service: **OpenAI-compatible**
-   - Server address: your server's address, for example `https://YOUR_SERVER:8080`
+   - Server address: the proxy's address, for example `https://YOUR_SERVER`
    - Model: `gemini-3.5-flash-lite`
    - API key: the relay key you chose in step 2 — then press **Save**.
 
@@ -33,7 +38,8 @@ server of your own. It needs Node 18 or later and nothing else to install.
 Play a song whose lyrics are not in your chosen language. The translation
 appears under each line. If it does not, watch the server's output while a
 song plays: a `401` means the relay key in Sonora does not match the one the
-server started with, and anything else names Gemini's answer.
+server started with. A `Gemini answered …` line names only Gemini's status
+code; the relay never logs lyrics or keys.
 
 ## Costs
 

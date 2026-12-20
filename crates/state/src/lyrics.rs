@@ -97,6 +97,9 @@ pub struct Lyrics {
     /// Whether a key is saved for the translation provider, as the settings last
     /// said. A key saved while a provider waits for one starts its translation.
     translation_has_key: bool,
+    /// Key saves landed, as the settings last said. A replacement key bumps it,
+    /// so a sheet a rejected key failed on is tried again with the new one.
+    translation_key_revision: u64,
     /// The custom server's address and model name, as the settings last said. An edit
     /// re-translates a sheet that has none yet, without clearing what is there.
     translation_base_url: String,
@@ -174,6 +177,7 @@ impl Lyrics {
             let translation_provider = settings.translation_provider();
             let translation_provider_name = translation_provider.name().to_owned();
             let translation_has_key = settings.translation_key_saved(translation_provider);
+            let translation_key_revision = settings.translation_key_revision();
             let translation_base_url = settings.translation_base_url().to_owned();
             let translation_model = settings.translation_model().to_owned();
             let translation_target = settings.translation_target();
@@ -186,12 +190,14 @@ impl Lyrics {
             let provider_changed = translation_provider_name != this.translation_provider_name;
             let target_changed = translation_target != this.translation_target;
             let key_flipped = !this.translation_has_key && translation_has_key;
+            let key_replaced = translation_key_revision != this.translation_key_revision;
             let base_or_model_changed = translation_base_url != this.translation_base_url
                 || translation_model != this.translation_model;
             let translation_changed = translation_on != this.translation_enabled
                 || provider_changed
                 || target_changed
                 || translation_has_key != this.translation_has_key
+                || key_replaced
                 || base_or_model_changed;
             if !lyrics_changed && !translation_changed {
                 if turned_on {
@@ -202,6 +208,7 @@ impl Lyrics {
             this.translation_enabled = translation_on;
             this.translation_provider_name = translation_provider_name;
             this.translation_has_key = translation_has_key;
+            this.translation_key_revision = translation_key_revision;
             this.translation_base_url = translation_base_url;
             this.translation_model = translation_model;
             this.translation_target = translation_target;
@@ -228,6 +235,15 @@ impl Lyrics {
             // settings that no longer hold.
             this.translate_generation = this.translate_generation.wrapping_add(1);
             this.translate_task = None;
+            // A new provider, language, server, model, or key invalidates what
+            // is held even while translation is off or no key is saved yet:
+            // otherwise switching back on would show the old setup's words.
+            let identity_changed =
+                provider_changed || target_changed || base_or_model_changed || key_replaced;
+            if identity_changed {
+                this.clear_translations(cx);
+                this.translate_failed_for = None;
+            }
             if !translation_on {
                 // Switching translation off only hides the translated lanes until it is
                 // switched back on.
@@ -240,23 +256,15 @@ impl Lyrics {
             // attempt runs once a key is saved, or right away for a provider that
             // needs none.
             let key_ready = !translation_provider.needs_key() || translation_has_key;
-            if provider_changed || target_changed {
-                // A new provider or language translates the sheets again, but only when an
-                // attempt can actually run: clearing them for one that cannot
-                // would throw away translations nothing replaces yet. The sheets
-                // already kept for the new language re-attach from the cache
-                // instead of spending a request.
+            if identity_changed || key_flipped {
+                // Sheets already kept for the new setup re-attach from the
+                // cache instead of spending a request; the rest translate
+                // again when an attempt can actually run.
                 if key_ready {
-                    this.clear_translations(cx);
-                    this.translate_failed_for = None;
                     this.maybe_translate(cx);
+                } else {
+                    this.reattach_translations(cx);
                 }
-            } else if key_flipped {
-                // A key was just saved for this provider, so sheets held from
-                // another one are translated again with it.
-                this.clear_translations(cx);
-                this.translate_failed_for = None;
-                this.maybe_translate(cx);
             } else if key_ready {
                 // Translation was switched on, or the custom server's address or
                 // model changed: the sheet on screen is translated if it has none
@@ -275,6 +283,7 @@ impl Lyrics {
         let translation_has_key = settings
             .read(cx)
             .translation_key_saved(translation_provider);
+        let translation_key_revision = settings.read(cx).translation_key_revision();
         let translation_base_url = settings.read(cx).translation_base_url().to_owned();
         let translation_model = settings.read(cx).translation_model().to_owned();
         let translation_target = settings.read(cx).translation_target();
@@ -323,6 +332,7 @@ impl Lyrics {
             translation_enabled,
             translation_provider_name,
             translation_has_key,
+            translation_key_revision,
             translation_base_url,
             translation_model,
             translation_target,
@@ -933,7 +943,7 @@ impl Lyrics {
         let query = self.query(&track, &id, cx);
         let ranking = Arc::new(self.ranking(query.clone()));
         let request = self.settings.read(cx).translation_request();
-        let target = request.target.clone();
+        let identity = (request.cache_identity(), request.target.clone());
         let provider_names: Vec<&'static str> = self
             .providers
             .iter()
@@ -1015,12 +1025,15 @@ impl Lyrics {
                     let Some(stored) = stored else {
                         continue;
                     };
-                    // The language may have moved while the database was read: only a
-                    // translation for the language now chosen is attached.
+                    // The setup may have moved while the database was read: only a
+                    // translation for the setup now chosen is attached.
                     let current = this
-                        .update(cx, |this, cx| this.settings.read(cx).translation_target())
+                        .update(cx, |this, cx| {
+                            let request = this.settings.read(cx).translation_request();
+                            (request.cache_identity(), request.target.clone())
+                        })
                         .ok();
-                    if current.as_deref() != Some(target.as_str()) {
+                    if current.as_ref() != Some(&identity) {
                         continue;
                     }
                     if translated(&stored) {
@@ -1056,10 +1069,22 @@ impl Lyrics {
                         ranking.worded_first,
                     )
                 });
-                let (painted, anchor) = (ranked.clone(), displayed.clone());
+                let (mut painted, mut anchor) = (ranked.clone(), displayed.clone());
+                let identity = identity.clone();
                 this.update(cx, |this, cx| {
                     if this.following.as_ref() != Some(&id) {
                         return;
+                    }
+                    // A ranking captured under an older setup must not publish
+                    // its translations after the setup moved.
+                    let current = this.settings.read(cx).translation_request();
+                    if (current.cache_identity(), current.target.clone()) != identity {
+                        for hit in &mut painted {
+                            drop_translations(&mut hit.lyrics);
+                        }
+                        if let Some(anchor) = anchor.as_mut() {
+                            drop_translations(&mut anchor.lyrics);
+                        }
                     }
                     this.paint(painted, anchor.as_ref(), waiting, ranking.scripts, cx);
                 })
@@ -1069,6 +1094,17 @@ impl Lyrics {
             let answered = join(worker).await;
 
             this.update(cx, |this, cx| {
+                let current_request = this.settings.read(cx).translation_request();
+                if (current_request.cache_identity(), current_request.target.clone())
+                    != identity
+                {
+                    for hit in &mut ranked {
+                        drop_translations(&mut hit.lyrics);
+                    }
+                    if let Some(displayed) = displayed.as_mut() {
+                        drop_translations(&mut displayed.lyrics);
+                    }
+                }
                 let current = this.finished(&id);
                 match answered {
                     Ok(answered) => {
@@ -1277,6 +1313,12 @@ impl Lyrics {
         if !settings.lyrics_translation_enabled() {
             return;
         }
+        // Offline mode sends nothing, even while the network is reachable;
+        // a translation already kept still re-attaches from the cache.
+        if settings.offline_mode() {
+            self.reattach_translations(cx);
+            return;
+        }
         let provider = settings.translation_provider();
         // A provider whose key is not saved yet is never attempted: the attempt could
         // only warn about the missing key, and the settings observer starts it once
@@ -1302,8 +1344,7 @@ impl Lyrics {
             music::translate::Provider::Google => None,
         };
         let request = settings.translation_request();
-        let mut first_request = request.clone();
-        let outcome_request = request;
+        let mut first_request = request;
         // The cache lookup below moves its own copy: the track id still belongs to
         // the run that settles the attempt.
         let cache_id = id.clone();
@@ -1334,6 +1375,9 @@ impl Lyrics {
                     first_request.api_key = String::from_utf8(key).ok();
                 }
             }
+            // Classified with the key the request actually carried, so an
+            // unreadable answer is not misread as a missing key.
+            let outcome_request = first_request.clone();
             let outcome = join(io.spawn(async move {
                 // A translation already kept for these words in this language is
                 // re-attached with no request: switching languages, or replaying a
@@ -1601,6 +1645,13 @@ impl Lyrics {
         if !settings.lyrics_translation_enabled() {
             return Some("disabled");
         }
+        if settings.offline_mode() {
+            return Some("offline");
+        }
+        let current = settings.translation_request();
+        if current.cache_identity() != request.cache_identity() {
+            return Some("setup-changed");
+        }
         if request.provider.needs_key() && !settings.translation_key_saved(request.provider) {
             return Some("no-key");
         }
@@ -1699,6 +1750,11 @@ impl Lyrics {
             for hit in &mut found.hits {
                 drop_translations(&mut hit.lyrics);
             }
+            if let Some(shown) = found.shown.as_mut() {
+                for hit in &mut Arc::make_mut(shown).hits {
+                    drop_translations(&mut hit.lyrics);
+                }
+            }
         }
         self.revision = self.revision.wrapping_add(1);
         cx.notify();
@@ -1713,7 +1769,7 @@ impl Lyrics {
         };
         let id = id.to_string();
         let request = self.settings.read(cx).translation_request();
-        let target = request.target.clone();
+        let identity = (request.cache_identity(), request.target.clone());
         let wanted: Vec<LyricsHit> = self
             .hits
             .iter()
@@ -1758,9 +1814,11 @@ impl Lyrics {
                 {
                     return;
                 }
-                // The language may have moved while the database was read: only a
-                // translation for the language now chosen is attached.
-                if this.settings.read(cx).translation_target() != target {
+                // The setup may have moved while the database was read: only a
+                // translation for the provider, server, model, and language
+                // now chosen is attached.
+                let current = this.settings.read(cx).translation_request();
+                if (current.cache_identity(), current.target.clone()) != identity {
                     return;
                 }
                 let mut changed = false;
@@ -1881,33 +1939,43 @@ fn stored_translation(
         && let Some(stored) = stored.into_iter().next()
         && translated(&stored.lyrics)
     {
-        return Some(stored.lyrics);
+        // Onto the sheet on screen, so corrected timestamps and wording stay.
+        return attach_translation(lyrics, &stored.lyrics);
     }
+    // The fallback keeps the provider setup and the words themselves as part
+    // of the identity: another provider's translation, or one made from
+    // edited lyrics, is never reused by position.
     let prefix = format!("translation:{id}:");
-    let suffix = format!(":{}", request.target_tag());
+    let suffix = format!(":{}:{}", request.cache_identity(), request.target_tag());
+    let print = lyrics::fingerprint(lyrics);
     store
         .matching(&prefix, &suffix, known)
         .into_iter()
         .flat_map(|(hits, _)| hits)
-        .find(|hit| translated(&hit.lyrics))
-        .map(|hit| attach_translation(lyrics, &hit.lyrics))
+        .find(|hit| {
+            translated(&hit.lyrics) && lyrics::fingerprint(&hit.lyrics) == print
+        })
+        .and_then(|hit| attach_translation(lyrics, &hit.lyrics))
 }
 
 /// `lyrics` carrying the translated lines of `stored`, matched by position. The
 /// two sheets can differ in wording and timing; the translation still belongs
 /// to the same track, and showing it under the lines on screen beats hiding it.
-fn attach_translation(lyrics: &music::Lyrics, stored: &music::Lyrics) -> music::Lyrics {
+fn attach_translation(
+    lyrics: &music::Lyrics,
+    stored: &music::Lyrics,
+) -> Option<music::Lyrics> {
     match (lyrics, stored) {
         (
             music::Lyrics::Plain {
                 text, romanized, ..
             },
             music::Lyrics::Plain { translated, .. },
-        ) => music::Lyrics::Plain {
+        ) => Some(music::Lyrics::Plain {
             text: text.clone(),
             romanized: romanized.clone(),
             translated: translated.clone(),
-        },
+        }),
         (music::Lyrics::Synced { lines }, music::Lyrics::Synced { lines: kept }) => {
             let mut lines = lines.to_vec();
             for (line, kept) in lines.iter_mut().zip(kept.iter()) {
@@ -1915,11 +1983,13 @@ fn attach_translation(lyrics: &music::Lyrics, stored: &music::Lyrics) -> music::
                     line.translated = kept.translated.clone();
                 }
             }
-            music::Lyrics::Synced {
+            Some(music::Lyrics::Synced {
                 lines: lines.into(),
-            }
+            })
         }
-        _ => stored.clone(),
+        // Plain against synced cannot align line by line; leave the sheet on
+        // screen unchanged and let it translate again.
+        _ => None,
     }
 }
 
@@ -2208,7 +2278,7 @@ mod tests {
         // differently; the stored translation still attaches by position.
         let embedded = sheet(&["line one", "line two"], &[None, None]);
         let stored = sheet(&["Line one!", "Line two!"], &[Some("خط یک"), Some("خط دو")]);
-        let attached = attach_translation(&embedded, &stored);
+        let attached = attach_translation(&embedded, &stored).unwrap();
         assert!(translated(&attached));
         let Sheet::Synced { lines } = attached else {
             panic!("a synced sheet stays synced");

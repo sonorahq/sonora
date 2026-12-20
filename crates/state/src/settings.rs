@@ -1461,7 +1461,11 @@ pub struct AppSettings {
     /// Which translation providers hold a key in the OS keychain, as last read or
     /// saved. The keys themselves never enter settings.
     translation_keys_saved: [bool; 3],
-    /// The keychain read or write now running, if any.
+    /// Bumped on every successful key save, so replacing a rejected key with a
+    /// valid one is a change observers can see, not only key presence.
+    translation_key_revision: u64,
+    /// The keychain read now running, if any. Saves detach instead, so a save
+    /// never cancels the startup read or an earlier save.
     translation_key_task: Option<Task<()>>,
 }
 
@@ -1586,6 +1590,7 @@ impl AppSettings {
             reload: None,
             failing: false,
             translation_keys_saved: [false; 3],
+            translation_key_revision: 0,
             translation_key_task: None,
         }
     }
@@ -1901,6 +1906,11 @@ impl AppSettings {
             Provider::OpenAI => self.translation_keys_saved[1],
             Provider::OpenAiCompatible => self.translation_keys_saved[2],
         }
+    }
+
+    /// How many key saves have landed, so a replacement key re-runs translation.
+    pub fn translation_key_revision(&self) -> u64 {
+        self.translation_key_revision
     }
 
     fn set_translation_key_saved(&mut self, provider: Provider, saved: bool) {
@@ -2790,22 +2800,27 @@ impl AppSettings {
         provider: Provider,
         key: String,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<bool> {
         let Some(url) = provider.keychain_url() else {
-            return;
+            return Task::ready(false);
         };
         let key = key.trim().to_owned();
         if key.is_empty() {
-            return;
+            return Task::ready(false);
         }
-        self.translation_key_task = Some(cx.spawn(async move |this, cx| {
+        // Detached from the shared slot: storing it there would cancel the
+        // startup keychain read or an earlier save still writing.
+        cx.spawn(async move |this, cx| {
             let written = cx
                 .update(|cx| cx.write_credentials(url, provider.name(), key.as_bytes()))
                 .await;
+            let saved = written.is_ok();
             this.update(cx, |this, cx| match written {
                 Ok(()) => {
                     log::info!("translation: saved a {provider:?} key in the keychain");
                     this.set_translation_key_saved(provider, true);
+                    this.translation_key_revision =
+                        this.translation_key_revision.wrapping_add(1);
                     remove_legacy_translation_key(provider);
                     cx.notify();
                 }
@@ -2815,7 +2830,8 @@ impl AppSettings {
                 }
             })
             .ok();
-        }));
+            saved
+        })
     }
 
     pub fn set_adaptive_menu(&mut self, adaptive_menu: bool, cx: &mut Context<Self>) {

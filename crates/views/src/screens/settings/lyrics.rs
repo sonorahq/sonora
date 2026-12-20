@@ -640,10 +640,30 @@ impl SettingsView {
                         let key = this.translation_key.read(cx).text().trim().to_owned();
                         if !key.is_empty() {
                             // The key goes to the OS keychain; a failure there is
-                            // toasted about by the settings themselves.
-                            this.settings.update(cx, |settings, cx| {
+                            // toasted about by the settings themselves, and the
+                            // typed key stays in the field for another try. It is
+                            // cleared only once persistence succeeds, and only
+                            // while the field still holds that same key.
+                            let submitted = key.clone();
+                            let saving = this.settings.update(cx, |settings, cx| {
                                 settings.save_translation_key(provider, key, cx)
                             });
+                            cx.spawn(async move |this, cx| {
+                                if saving.await {
+                                    this.update(cx, |this, cx| {
+                                        if this.translation_key.read(cx).text().trim()
+                                            == submitted
+                                        {
+                                            this.translation_key.update(cx, |input, cx| {
+                                                input.set_text("", cx)
+                                            });
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                                }
+                            })
+                            .detach();
                         }
                         if custom {
                             let base_url =
@@ -660,8 +680,6 @@ impl SettingsView {
                                 }
                             });
                         }
-                        this.translation_key
-                            .update(cx, |input, cx| input.set_text("", cx));
                         cx.notify();
                     })),
             )
