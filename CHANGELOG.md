@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Plain lyrics you scroll yourself stay put until you press follow.
+
+### Fixed
+
+- Plain lyrics scroll smoothly instead of a pixel at a time.
+
 ## [0.55.1] - 2026-12-20
 
 ### Added
