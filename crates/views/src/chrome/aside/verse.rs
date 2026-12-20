@@ -187,6 +187,7 @@ pub(crate) fn verse(
         karaoke,
         lane: look.lane,
         scripts: look.scripts,
+        translated: look.translated,
         theme: *theme,
         karaoke_tint: karaoke_tint(line, look.active, position, theme),
         rise: px(0.),
@@ -247,22 +248,30 @@ pub(crate) fn verse(
                 .when_some(
                     selected_romanization(&line.romanized, look.scripts),
                     |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
+                )
+                .when_some(
+                    selected_translation(&line.translated, look.translated),
+                    |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
                 ),
         )
         .haze(haze, look.size * BLUR * haze)
 }
 
-/// Unsynced lyrics as one paragraph, each line over its romanization when it has one, wrapped
-/// to `width` when they read right to left.
+/// Unsynced lyrics as one paragraph, each line over its romanization and its translation when
+/// it has them, wrapped to `width` when they read right to left.
 pub(super) fn plain_lyrics(
     text: &str,
     romanized: Option<String>,
+    translated: Option<String>,
     width: Pixels,
     sung: &Sung,
     window: &mut Window,
 ) -> Stateful<Div> {
     let size = (sung.lane * PLAIN_LYRICS_GROWTH).round();
     let romanized_lines = romanized
+        .as_deref()
+        .map_or_else(Vec::new, |text| text.lines().collect::<Vec<_>>());
+    let translated_lines = translated
         .as_deref()
         .map_or_else(Vec::new, |text| text.lines().collect::<Vec<_>>());
     // gpui wraps text by assuming each glyph sits right of the one before it, which right-to-left
@@ -291,26 +300,25 @@ pub(super) fn plain_lyrics(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(sung.theme.foreground)
         .when(sung.mirrored, |this| this.text_right())
-        .map(|this| match (&rows, romanized.is_some()) {
-            (None, false) => this.child(SharedString::from(text.to_owned())),
-            _ => this.children(text.lines().enumerate().map(|(index, line)| {
-                let spoken = match &rows {
-                    Some(rows) => fixed_lyrics_lane(&rows[index], Voice::Lead, sung),
-                    None => div().child(SharedString::from(line.to_owned())),
-                };
-                let romanized = romanized_lines.get(index).filter(|line| !line.is_empty());
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(spoken)
-                    .when_some(romanized, |this, line| {
-                        this.child(
+        .map(
+            |this| match (&rows, romanized.is_some() || translated.is_some()) {
+                (None, false) => this.child(SharedString::from(text.to_owned())),
+                _ => this.children(text.lines().enumerate().map(|(index, line)| {
+                    let spoken = match &rows {
+                        Some(rows) => fixed_lyrics_lane(&rows[index], Voice::Lead, sung),
+                        None => div().child(SharedString::from(line.to_owned())),
+                    };
+                    let romanized = romanized_lines.get(index).filter(|line| !line.is_empty());
+                    let translated = translated_lines.get(index).filter(|line| !line.is_empty());
+                    div().flex().flex_col().child(spoken).children(
+                        [romanized, translated].into_iter().flatten().map(|line| {
                             romanized_lyrics_lane((*line).to_owned(), sung.lane, &sung.theme)
-                                .font_weight(FontWeight::NORMAL),
-                        )
-                    })
-            })),
-        })
+                                .font_weight(FontWeight::NORMAL)
+                        }),
+                    )
+                })),
+            },
+        )
 }
 
 /// The verse and lane sizes the sheet sets at `scale`, in the side panel or in Now playing,
@@ -1070,6 +1078,10 @@ pub(super) fn secondary_lyrics_lane(
             selected_romanization(&lane.romanized, sung.scripts),
             |this, text| this.child(romanized_lyrics_lane(text, size, theme)),
         )
+        .when_some(
+            selected_translation(&lane.translated, sung.translated),
+            |this, text| this.child(romanized_lyrics_lane(text, size, theme)),
+        )
         .into_any_element()
 }
 
@@ -1081,6 +1093,11 @@ pub(super) fn selected_romanization(
     scripts?
         .contains(romanized.writing_system)
         .then(|| romanized.text.clone())
+}
+
+/// The translation of a line or lane, when the listener has translations on.
+pub(super) fn selected_translation(translated: &Option<String>, on: bool) -> Option<String> {
+    translated.clone().filter(|_| on)
 }
 
 /// A fingerprint of a font name, so the sheet notices a change of font without keeping a copy.
@@ -1758,6 +1775,7 @@ pub(super) fn sung_line(lines: &[LyricsLine], position: Duration) -> Option<usiz
 pub(super) fn lanes_room(
     lanes: &[LyricsLane],
     scripts: Option<RomanizationScripts>,
+    translated: bool,
     size: Pixels,
     leading: Pixels,
     width: Pixels,
@@ -1769,7 +1787,9 @@ pub(super) fn lanes_room(
             let spoken = wrapped_rows(&lane.text, size, width, window);
             let romanized = selected_romanization(&lane.romanized, scripts)
                 .map_or(0, |text| wrapped_rows(&text, size, width, window));
-            spoken + romanized
+            let translation = selected_translation(&lane.translated, translated)
+                .map_or(0, |text| wrapped_rows(&text, size, width, window));
+            spoken + romanized + translation
         })
         .sum::<usize>();
 
@@ -2221,6 +2241,7 @@ mod tests {
             karaoke: true,
             lane: px(0.),
             scripts: None,
+            translated: false,
             theme: ui::Theme::dark(),
             karaoke_tint: gpui::black(),
             rise: px(0.),

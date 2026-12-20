@@ -101,6 +101,7 @@ fn line(paragraph: Node, lead: Option<&str>, singers: &HashMap<&str, bool>) -> O
         end: end.map(|end| end.max(start)),
         text,
         romanized: None,
+        translated: None,
         words: (!words.is_empty()).then_some(words),
         secondary,
         voice: voice(paragraph, lead, singers),
@@ -166,6 +167,7 @@ fn lane(span: Node) -> Option<LyricsLane> {
         end: stamp(span, "end").or_else(|| words.last().map(|word| word.end)),
         text,
         romanized: None,
+        translated: None,
         words: Some(words),
     })
 }

@@ -56,6 +56,7 @@ mod sponsorblock;
 mod tags;
 mod tally;
 mod toast;
+mod translations;
 mod updates;
 mod usage;
 mod vault;
@@ -134,6 +135,7 @@ pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
 pub use tally::Tally;
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
+pub use translations::Translations;
 pub use updates::{
     Channel, Release, UpdateState, Updates, commit, start_staged, updates_itself, version,
 };
@@ -344,6 +346,9 @@ pub struct Sonora {
     pub scrobbling: Entity<Scrobbling>,
     pub settings: Entity<AppSettings>,
     pub signal: Entity<Signal>,
+    /// Writes translations into the lyrics on screen. Nothing reads it; it is held so that it
+    /// keeps watching the lyrics.
+    pub translations: Entity<Translations>,
     pub updates: Entity<Updates>,
     pub usage: Entity<Usage>,
     pub wake: Entity<Wake>,
@@ -475,6 +480,8 @@ pub fn init(
             cx,
         )
     });
+    let translations =
+        cx.new(|cx| Translations::new(lyrics.clone(), settings.clone(), io.clone(), cx));
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
     let portraits = cx.new(|cx| Portraits::new(session.clone(), io.clone(), cx));
     let reposts = cx.new(|cx| Reposts::new(session.clone(), io.clone(), cx));
@@ -587,6 +594,7 @@ pub fn init(
         scrobbling,
         settings,
         signal,
+        translations,
         updates,
         usage,
         wake,

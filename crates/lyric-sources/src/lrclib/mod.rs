@@ -182,6 +182,7 @@ fn filed(text: &str) -> Option<Vec<LyricsLine>> {
             words: worded(line.words),
             text: line.text,
             romanized: None,
+            translated: None,
             secondary: Vec::new(),
             voice: Voice::Lead,
         })

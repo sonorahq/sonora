@@ -37,6 +37,7 @@ tempfile.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 toml_edit.workspace = true
+translate.workspace = true
 ui.workspace = true
 webview.workspace = true
 

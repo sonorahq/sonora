@@ -729,6 +729,11 @@ struct Lyrics {
     /// Whether lyrics without timing scroll on their own over the length of the song.
     scroll_plain: bool,
     romanized: bool,
+    /// Whether lyrics show a translation under each line. It sends the lyrics to Google, so it
+    /// starts off.
+    translated: bool,
+    /// The locale id lyrics are translated into, or `auto` for the interface language.
+    translation_language: String,
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
@@ -1109,6 +1114,8 @@ impl Default for Lyrics {
             blur: true,
             scroll_plain: true,
             romanized: true,
+            translated: false,
+            translation_language: i18n::AUTO.to_owned(),
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
@@ -1825,6 +1832,15 @@ impl AppSettings {
 
     pub fn romanized_lyrics(&self) -> bool {
         self.values.lyrics.romanized
+    }
+
+    pub fn translated_lyrics(&self) -> bool {
+        self.values.lyrics.translated
+    }
+
+    /// The language lyrics are translated into, or `None` to follow the interface language.
+    pub fn translation_language(&self) -> Option<i18n::Language> {
+        i18n::Language::from_id(&self.values.lyrics.translation_language)
     }
 
     pub fn panel_lyrics_scale(&self) -> f32 {
@@ -2607,6 +2623,22 @@ impl AppSettings {
 
     pub fn set_romanized_lyrics(&mut self, romanized: bool, cx: &mut Context<Self>) {
         self.values.lyrics.romanized = romanized;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translated_lyrics(&mut self, translated: bool, cx: &mut Context<Self>) {
+        self.values.lyrics.translated = translated;
+        self.schedule_save(cx);
+    }
+
+    /// Translates lyrics into `language`, or into the interface language when it is `None`.
+    pub fn set_translation_language(
+        &mut self,
+        language: Option<i18n::Language>,
+        cx: &mut Context<Self>,
+    ) {
+        self.values.lyrics.translation_language =
+            language.map_or(i18n::AUTO, i18n::Language::id).to_owned();
         self.schedule_save(cx);
     }
 

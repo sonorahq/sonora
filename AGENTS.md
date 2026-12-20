@@ -27,8 +27,10 @@ crates/
   lyrics/     LRC and TTML parsing, romanisation and the ranking of what every source found
   lyric-sources/
               the standalone lyrics sources: LRCLIB, NetEase, Kugou and lrc.red
+  translate/  lyrics translation through Google Translate (no GPUI)
   artwork/    public cover lookup and upload for a track whose own art cannot be shared
-  probe/      ignored live tests against real accounts, and the lyrics probing examples
+  probe/      ignored live tests against real accounts, and the lyrics and translation
+              probing examples
   storage/    the state.sqlite and cache.sqlite paths, schema and connection setup
   ui/         design system: theme, metrics, layout ladder and reusable elements
   router/     Destination enum, navigation history, Link trait
@@ -48,6 +50,7 @@ sonora → views → state → logic → lyrics → music → sound
          sonora → lyric-sources → lyrics
          providers, state, views → lyrics
          state → artwork → music
+         state → translate → music
          spotify → soloist → music
          spotify → spotifyapis
          state, views → soloist, scrobble → music

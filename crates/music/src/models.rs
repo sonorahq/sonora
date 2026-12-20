@@ -1149,6 +1149,10 @@ pub enum Lyrics {
         /// One line for each line of `text`, blank where that line needs no romanization.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         romanized: Option<RomanizedText>,
+        /// One line for each line of `text` in the listener's language, blank where that line
+        /// needs no translation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        translated: Option<String>,
     },
     Synced {
         lines: Arc<[LyricsLine]>,
@@ -1161,6 +1165,7 @@ impl Default for Lyrics {
         Self::Plain {
             text: String::new(),
             romanized: None,
+            translated: None,
         }
     }
 }
@@ -1204,6 +1209,9 @@ pub struct LyricsLine {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanized: Option<RomanizedText>,
+    /// The line in the listener's language, when they asked for translated lyrics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translated: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<LyricsWord>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1242,6 +1250,9 @@ pub struct LyricsLane {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanized: Option<RomanizedText>,
+    /// The line in the listener's language, when they asked for translated lyrics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translated: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<LyricsWord>>,
 }

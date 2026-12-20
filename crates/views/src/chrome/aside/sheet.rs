@@ -39,8 +39,8 @@ use super::verse::{
     karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise, line_has_passed,
     lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, own_sung_end, pace_limit,
     plain_lyrics, primary_karaoke_visible, progress_between, ramp, reads_right_to_left,
-    romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization, stepped, stepped_size,
-    sung_line, verse_gap, verse_sizes, wordless,
+    romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization, selected_translation,
+    stepped, stepped_size, sung_line, verse_gap, verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
@@ -125,6 +125,8 @@ pub(super) struct Sung {
     pub(super) karaoke: bool,
     pub(super) lane: Pixels,
     pub(super) scripts: Option<RomanizationScripts>,
+    /// Whether each line shows its translation under it.
+    pub(super) translated: bool,
     pub(super) theme: ui::Theme,
     /// The colour of the sung letters, which are drawn over the line's own letters. It fades
     /// out rather than towards the line's colour, so a finished line looks like every other.
@@ -168,6 +170,7 @@ pub(crate) struct VerseLook {
     pub(crate) lane: Pixels,
     pub(crate) karaoke: bool,
     pub(crate) scripts: Option<RomanizationScripts>,
+    pub(crate) translated: bool,
     /// How far out of focus the verse sits, from 0 for sharp to 1 at the sheet's edge.
     pub(crate) haze: f32,
 }
@@ -198,6 +201,7 @@ struct SheetLayout {
     verse: Pixels,
     lane: Pixels,
     scripts: Option<RomanizationScripts>,
+    translated: bool,
     rem: Pixels,
     scale: f32,
     font: u64,
@@ -817,6 +821,7 @@ impl LyricsSheet {
         let romanization_scripts = settings
             .romanized_lyrics()
             .then(|| settings.romanization_scripts());
+        let translated = settings.translated_lyrics();
         let scale = match self.panel.titled {
             true => settings.panel_lyrics_scale(),
             false => {
@@ -834,6 +839,7 @@ impl LyricsSheet {
             karaoke: karaoke_effects,
             lane: lane_size,
             scripts: romanization_scripts,
+            translated,
             theme,
             karaoke_tint: theme.foreground,
             rise: px(0.),
@@ -968,6 +974,7 @@ impl LyricsSheet {
             verse,
             lane: lane_size,
             scripts: romanization_scripts,
+            translated,
             rem: window.rem_size(),
             scale: window.scale_factor(),
             font: font_key(self.settings.read(cx).font()),
@@ -977,6 +984,13 @@ impl LyricsSheet {
         self.unlaid &= !laid;
         let slots = std::mem::take(&mut self.row_slots);
         let laid_rows = LaidRows::new(&scroll, self.unlaid, &slots);
+        // a lane under a backing vocal grows or shrinks with the romanization and translation
+        let relaned = self.sheet_layout.is_some_and(|then| {
+            (then.scripts, then.translated) != (layout.scripts, layout.translated)
+        });
+        if relaned {
+            self.lane_rooms.clear();
+        }
         self.sheet_layout = Some(layout);
         std::mem::swap(&mut self.settled, &mut self.was_settled);
         self.settled.clear();
@@ -1381,9 +1395,15 @@ impl LyricsSheet {
             }
             (None, LyricsState::Ready) => {
                 match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
-                    Some(music::Lyrics::Plain { text, romanized }) => {
+                    Some(music::Lyrics::Plain {
+                        text,
+                        romanized,
+                        translated: translation,
+                    }) => {
                         let romanized = selected_romanization(romanized, romanization_scripts);
-                        let plain = plain_lyrics(text, romanized, wrap_width, &sung, window);
+                        let translation = selected_translation(translation, translated);
+                        let plain =
+                            plain_lyrics(text, romanized, translation, wrap_width, &sung, window);
                         Placed::alone(plain.px(verse_pad).into_any_element(), window)
                     }
                     _ => Placed::alone(wordless("lyrics-missing", "icons/mic-off.svg"), window),
@@ -1794,6 +1814,7 @@ impl LyricsSheet {
                 lanes_room(
                     &line.secondary,
                     scripts,
+                    sung.translated,
                     lane_size,
                     line_height,
                     wrap_width,
@@ -1842,9 +1863,11 @@ impl LyricsSheet {
             }
         });
         let romanized = selected_romanization(&line.romanized, scripts);
-        // the romanization and the backing vocals under a line are read after it
+        let translation = selected_translation(&line.translated, sung.translated);
+        // the romanization, the translation and the backing vocals under a line are read after it
         let lanes_spoken = romanized
             .iter()
+            .chain(&translation)
             .chain(line.secondary.iter().map(|lane| &lane.text))
             .filter(|text| !text.is_empty())
             .map(String::as_str)
@@ -1870,6 +1893,9 @@ impl LyricsSheet {
             })
             .child(primary)
             .when_some(romanized, |this, text| {
+                this.child(romanized_lyrics_lane(text, lane_size, &theme))
+            })
+            .when_some(translation, |this, text| {
                 this.child(romanized_lyrics_lane(text, lane_size, &theme))
             })
             .children(lanes)

@@ -566,6 +566,44 @@ impl Lyrics {
         }));
     }
 
+    /// The sheet the next song in the queue will show, once it has been looked up and ranked
+    /// ahead of it.
+    pub(crate) fn upcoming(&self, cx: &App) -> Option<music::Lyrics> {
+        let queue = self.playback.read(cx).shown_queue(cx);
+        let track = queue.track(QueuePosition::Upcoming(0), cx)?;
+        let id = track.id.as_ref()?;
+        let (_, found) = self.recent.iter().find(|(held, _)| held == id)?;
+        let shown = found.shown.as_ref()?;
+        shown.hits.first().map(|hit| hit.lyrics.clone())
+    }
+
+    /// Gives the lines of the sheet on screen their `translations`, in the order
+    /// `translate::texts` lists them, as long as the sheet still reads `texts`, the lines they
+    /// were made from. No translations clear the ones it has. Answers the revision the sheet is
+    /// at afterwards.
+    pub(crate) fn translated(
+        &mut self,
+        texts: &[String],
+        translations: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let Some(hit) = self.hits.get_mut(self.chosen) else {
+            return self.revision;
+        };
+        if translate::texts(&hit.lyrics) != texts {
+            return self.revision;
+        }
+        let mut lyrics = hit.lyrics.clone();
+        translate::fill(&mut lyrics, translations);
+        if lyrics == hit.lyrics {
+            return self.revision;
+        }
+        hit.lyrics = lyrics;
+        self.revision = self.revision.wrapping_add(1);
+        cx.notify();
+        self.revision
+    }
+
     /// The answer held in memory for `id`, which becomes the most recently used.
     fn recall(&mut self, id: &TrackId) -> Option<Found> {
         let index = self.recent.iter().position(|(held, _)| held == id)?;
