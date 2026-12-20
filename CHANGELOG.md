@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Find lyrics from Genius, the crowd-annotated lyrics catalogue.
 - Radio stations show the logo uploaded for them on Navidrome.
 - Volume mixers on Linux show the song Sonora is playing.
+- Edit a Subsonic server's address or sign-in, and give it a name.
 
 ### Fixed
 

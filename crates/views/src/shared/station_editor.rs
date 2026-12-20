@@ -209,11 +209,13 @@ impl StationEditor {
                             .field(
                                 Field::new(&self.name, cx)
                                     .label(t!("station-name"))
+                                    .required(true)
                                     .error(name_missing.then(|| t!("station-name-missing"))),
                             )
                             .field(
                                 Field::new(&self.address, cx)
                                     .label(t!("station-address"))
+                                    .required(true)
                                     .error(address_wrong.then(|| t!("station-address-wrong"))),
                             )
                             .field(Field::new(&self.homepage, cx).label(t!("station-homepage")))

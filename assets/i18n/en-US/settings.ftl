@@ -500,6 +500,7 @@ settings-provider-accounts = Accounts
 settings-provider-status-account = { $status } · { $account }
 settings-profile-account = { $provider } · { $account }
 settings-sign-out = Sign out
+settings-provider-edit = Edit server
 settings-lastfm = Last.fm
 settings-lastfm-detail = Since 1 December 2026, Last.fm only accepts Last.fm Pro accounts.
 settings-librefm = Libre.fm
