@@ -7,21 +7,23 @@ use std::io::{Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::file::{AudioFile, TaggedFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::Accessor;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use music::{
     Album, ArtistRef, Credit, ItemId, LOCAL_ALBUM_PREFIX, LOCAL_ARTIST_PREFIX, LOCAL_TRACK_PREFIX,
-    ReleaseType, Track, TrackId, TrackMeta,
+    RecordingMbid, ReleaseType, Track, TrackId, TrackMeta,
 };
 use serde::{Deserialize, Serialize};
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::{MetadataContainer, MetadataOptions, StandardTag};
+use symphonia::core::meta::{
+    MetadataContainer, MetadataOptions, RawValue, StandardTag, Tag as SymphoniaTag,
+};
 
 const COVER_NAMES: &[&str] = &[
     "cover.jpg",
@@ -77,6 +79,12 @@ const CREDITED: &[(ItemKey, &str)] = &[
     (ItemKey::MixEngineer, "Mixing engineer"),
     (ItemKey::MixDj, "DJ mixer"),
 ];
+
+/// Owner URL MusicBrainz Picard writes on ID3v2 `UFID` frames carrying a recording ID.
+const MUSICBRAINZ_UFID_OWNER: &str = "http://musicbrainz.org";
+/// Schema version of a stored [`Tagged`] row in `local_files`, bumped when scanning extracts a
+/// new field so older index rows are read once to pick it up.
+pub(super) const SCAN_VERSION: u8 = 1;
 
 const PLAYABLE_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "wav", "aiff", "aif", "aifc", "opus", "webm",
@@ -302,6 +310,9 @@ pub struct Tagged {
     /// read a row stored without this field as `None` instead of rejecting it, so the file would
     /// never be read again for its label.
     pub label: String,
+    /// Schema version of this row; older index rows default to 0 and are rescanned once.
+    #[serde(default)]
+    pub scan_version: u8,
 }
 
 impl Tagged {
@@ -339,6 +350,7 @@ struct FallbackProbe {
     people: Vec<(&'static str, String)>,
     languages: Vec<String>,
     label: Option<String>,
+    recording_mbid: Option<String>,
     compilation: bool,
     cover_data: Option<(Vec<u8>, String)>,
 }
@@ -419,11 +431,15 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
     let mut people = Vec::new();
     let mut languages = Vec::new();
     let mut label = None;
+    let mut recording_mbid = None;
     let mut compilation = false;
     let mut cover_data = None;
 
     let mut collect_metadata = |container: &MetadataContainer| {
         for tag in &container.tags {
+            if recording_mbid.is_none() {
+                recording_mbid = symphonia_recording_mbid(tag);
+            }
             let Some(std) = &tag.std else { continue };
             let text = || {
                 let trimmed = tag.raw.value.to_string().trim().to_owned();
@@ -505,6 +521,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
         people,
         languages,
         label,
+        recording_mbid,
         compilation,
         cover_data,
     })
@@ -644,8 +661,9 @@ pub fn track_from_file(
             .and_then(|fb| release_type(fb.release.iter().map(String::as_str), fb.compilation)),
     };
 
-    let (genres, moods, bpm, languages, label) = match (tag, fallback) {
-        (Some(tag), _) => {
+    let lofty_mbid = lofty_recording_mbid(tagged.as_ref());
+    let (genres, moods, bpm, languages, label, recording_mbid) = match (tag, fallback) {
+        (Some(tag), fallback) => {
             let listed = |key| clean_multiple(tag.get_strings(key));
             (
                 listed(ItemKey::Genre),
@@ -659,6 +677,7 @@ pub fn track_from_file(
                     .chain(listed(ItemKey::Publisher))
                     .next()
                     .unwrap_or_default(),
+                lofty_mbid.or_else(|| fallback.and_then(|fb| fb.recording_mbid)),
             )
         }
         (None, Some(fb)) => (
@@ -667,8 +686,16 @@ pub fn track_from_file(
             fb.bpm,
             fb.languages,
             fb.label.unwrap_or_default(),
+            lofty_mbid.or(fb.recording_mbid),
         ),
-        (None, None) => Default::default(),
+        (None, None) => (
+            Vec::new(),
+            Vec::new(),
+            None,
+            Vec::new(),
+            String::new(),
+            lofty_mbid,
+        ),
     };
     Some(Tagged {
         track: Track {
@@ -691,6 +718,7 @@ pub fn track_from_file(
             release_date,
             genres,
             meta: TrackMeta {
+                recording_mbid,
                 moods,
                 bpm,
                 languages: languages.iter().map(|code| language_code(code)).collect(),
@@ -705,7 +733,63 @@ pub fn track_from_file(
         year,
         release,
         label,
+        scan_version: SCAN_VERSION,
     })
+}
+
+/// Extracts a valid MusicBrainz recording ID from a Lofty file's tags, checking the primary tag
+/// first. Lofty maps recording tags (`MUSICBRAINZ_TRACKID`, ID3v2 `UFID` for
+/// `http://musicbrainz.org`, MP4 `MusicBrainz Track Id`) to [`ItemKey::MusicBrainzRecordingId`]
+/// and release-track tags to [`ItemKey::MusicBrainzTrackId`], which is ignored here.
+fn lofty_recording_mbid(tagged: Option<&TaggedFile>) -> Option<String> {
+    let tagged = tagged?;
+    let primary = tagged.primary_tag();
+    primary
+        .into_iter()
+        .chain(
+            tagged
+                .tags()
+                .iter()
+                .filter(|tag| !primary.is_some_and(|first| std::ptr::eq(first, *tag))),
+        )
+        .flat_map(|tag| tag.get_strings(ItemKey::MusicBrainzRecordingId))
+        .find_map(RecordingMbid::read)
+        .map(String::from)
+}
+
+/// Extracts a valid MusicBrainz recording ID from a Symphonia tag, ignoring release-track IDs.
+/// Symphonia maps Picard's `MUSICBRAINZ_TRACKID` / iTunes `MusicBrainz Track Id` recording tags
+/// to [`StandardTag::MusicBrainzTrackId`] and keeps ID3v2 `UFID` frames raw.
+fn symphonia_recording_mbid(tag: &SymphoniaTag) -> Option<String> {
+    match &tag.std {
+        Some(StandardTag::MusicBrainzRecordingId(id) | StandardTag::MusicBrainzTrackId(id)) => {
+            RecordingMbid::read(id).map(String::from)
+        }
+        None if tag.raw.key.eq_ignore_ascii_case("UFID") => {
+            let musicbrainz = tag
+                .raw
+                .sub_fields
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|field| {
+                    field.field.eq_ignore_ascii_case("OWNER")
+                        && matches!(
+                            &field.value,
+                            RawValue::String(owner) if owner.as_str() == MUSICBRAINZ_UFID_OWNER
+                        )
+                });
+            if !musicbrainz {
+                return None;
+            }
+            let RawValue::Binary(bytes) = &tag.raw.value else {
+                return None;
+            };
+            let text = std::str::from_utf8(bytes).ok()?.trim_end_matches('\0');
+            RecordingMbid::read(text).map(String::from)
+        }
+        _ => None,
+    }
 }
 
 fn parse_bpm(value: &str) -> Option<f32> {
@@ -1396,5 +1480,278 @@ mod tests {
 
             assert_eq!(tagged.release, expected, "{name}");
         }
+    }
+
+    /// Writes a minimal MP3 holding an ID3v2.3 tag with `frames` and one silent MPEG-1 Layer III
+    /// frame so both Lofty and Symphonia probe it as a readable local file.
+    fn mp3(path: &Path, frames: &[(&[u8; 4], Vec<u8>)]) {
+        let mut body = Vec::new();
+        for (id, payload) in frames {
+            body.extend_from_slice(*id);
+            body.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            body.extend_from_slice(&[0, 0]);
+            body.extend_from_slice(payload);
+        }
+        let size = body.len() as u32;
+        let syncsafe = [
+            ((size >> 21) & 0x7f) as u8,
+            ((size >> 14) & 0x7f) as u8,
+            ((size >> 7) & 0x7f) as u8,
+            (size & 0x7f) as u8,
+        ];
+        let mut bytes = Vec::with_capacity(10 + body.len() + 417);
+        bytes.extend_from_slice(b"ID3\x03\x00\x00");
+        bytes.extend_from_slice(&syncsafe);
+        bytes.extend_from_slice(&body);
+        // Two 128 kbps 44.1 kHz stereo MPEG-1 Layer III frames (417 bytes each) so Lofty validates
+        // the MPEG frame sync and reads the ID3v2 tag.
+        for _ in 0..2 {
+            bytes.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+            bytes.resize(bytes.len() + 413, 0);
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn id3_text(value: &str) -> Vec<u8> {
+        let mut payload = vec![0];
+        payload.extend_from_slice(value.as_bytes());
+        payload
+    }
+
+    fn id3_ufid(owner: &str, identifier: &str) -> Vec<u8> {
+        let mut payload = owner.as_bytes().to_vec();
+        payload.push(0);
+        payload.extend_from_slice(identifier.as_bytes());
+        payload
+    }
+
+    fn id3_txxx(description: &str, value: &str) -> Vec<u8> {
+        let mut payload = vec![0];
+        payload.extend_from_slice(description.as_bytes());
+        payload.push(0);
+        payload.extend_from_slice(value.as_bytes());
+        payload
+    }
+
+    #[test]
+    fn flac_recording_mbid_distinguishes_valid_missing_invalid_and_release_track_only() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let recording = "cdd18d7d-5fc1-4eb1-a74e-0b4c7db31ca2";
+        let release_track = "22222222-3333-4444-5555-666666666666";
+
+        let cases = [
+            (
+                "valid.flac",
+                vec![
+                    "TITLE=Valid",
+                    "ARTIST=Artist",
+                    "MUSICBRAINZ_TRACKID=  CDD18D7D-5FC1-4EB1-A74E-0B4C7DB31CA2  ",
+                ],
+                Some(recording),
+            ),
+            (
+                "both.flac",
+                vec![
+                    "TITLE=Both",
+                    "ARTIST=Artist",
+                    "MUSICBRAINZ_RELEASETRACKID=22222222-3333-4444-5555-666666666666",
+                    "MUSICBRAINZ_TRACKID=cdd18d7d-5fc1-4eb1-a74e-0b4c7db31ca2",
+                ],
+                Some(recording),
+            ),
+            ("missing.flac", vec!["TITLE=Missing", "ARTIST=Artist"], None),
+            (
+                "invalid.flac",
+                vec![
+                    "TITLE=Invalid",
+                    "ARTIST=Artist",
+                    "MUSICBRAINZ_TRACKID=not-a-uuid",
+                ],
+                None,
+            ),
+            (
+                "invalid-with-release-track.flac",
+                vec![
+                    "TITLE=InvalidWithReleaseTrack",
+                    "ARTIST=Artist",
+                    "MUSICBRAINZ_TRACKID=not-a-uuid",
+                    "MUSICBRAINZ_RELEASETRACKID=22222222-3333-4444-5555-666666666666",
+                ],
+                None,
+            ),
+            (
+                "release-track-only.flac",
+                vec![
+                    "TITLE=ReleaseTrackOnly",
+                    "ARTIST=Artist",
+                    "MUSICBRAINZ_RELEASETRACKID=22222222-3333-4444-5555-666666666666",
+                ],
+                None,
+            ),
+        ];
+
+        for (name, comments, expected) in cases {
+            let path = dir.join(name);
+            super::super::tags::tests::flac(&path, &comments);
+            let tagged = track_from_file(&path, None, None, dir).expect("a track");
+            assert_eq!(
+                tagged.track.meta.recording_mbid.as_deref(),
+                expected,
+                "{name} (release_track={release_track})"
+            );
+        }
+    }
+
+    #[test]
+    fn id3v2_recording_mbid_distinguishes_ufid_from_release_track_and_other_owners() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let recording = "cdd18d7d-5fc1-4eb1-a74e-0b4c7db31ca2";
+        let release_track = "22222222-3333-4444-5555-666666666666";
+
+        let cases = [
+            (
+                "valid.mp3",
+                vec![
+                    (b"TIT2", id3_text("Valid")),
+                    (b"TPE1", id3_text("Artist")),
+                    (
+                        b"UFID",
+                        id3_ufid(MUSICBRAINZ_UFID_OWNER, &recording.to_ascii_uppercase()),
+                    ),
+                ],
+                Some(recording),
+            ),
+            (
+                "both.mp3",
+                vec![
+                    (b"TIT2", id3_text("Both")),
+                    (b"TPE1", id3_text("Artist")),
+                    (
+                        b"TXXX",
+                        id3_txxx("MusicBrainz Release Track Id", release_track),
+                    ),
+                    (b"UFID", id3_ufid(MUSICBRAINZ_UFID_OWNER, recording)),
+                ],
+                Some(recording),
+            ),
+            (
+                "missing.mp3",
+                vec![
+                    (b"TIT2", id3_text("Missing")),
+                    (b"TPE1", id3_text("Artist")),
+                ],
+                None,
+            ),
+            (
+                "invalid.mp3",
+                vec![
+                    (b"TIT2", id3_text("Invalid")),
+                    (b"TPE1", id3_text("Artist")),
+                    (b"UFID", id3_ufid(MUSICBRAINZ_UFID_OWNER, "not-a-uuid")),
+                ],
+                None,
+            ),
+            (
+                "other-owner.mp3",
+                vec![
+                    (b"TIT2", id3_text("OtherOwner")),
+                    (b"TPE1", id3_text("Artist")),
+                    (b"UFID", id3_ufid("http://example.com", recording)),
+                ],
+                None,
+            ),
+            (
+                "release-track-only.mp3",
+                vec![
+                    (b"TIT2", id3_text("ReleaseTrackOnly")),
+                    (b"TPE1", id3_text("Artist")),
+                    (
+                        b"TXXX",
+                        id3_txxx("MusicBrainz Release Track Id", release_track),
+                    ),
+                ],
+                None,
+            ),
+        ];
+
+        for (name, frames, expected) in cases {
+            let path = dir.join(name);
+            mp3(&path, &frames);
+            let tagged = track_from_file(&path, None, None, dir).expect("a track");
+            assert!(tagged.readable, "{name}");
+            assert_eq!(
+                tagged.track.meta.recording_mbid.as_deref(),
+                expected,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn symphonia_fallback_distinguishes_recording_mbid_from_release_track_id() {
+        use std::sync::Arc;
+        use symphonia::core::meta::{RawTag, RawTagSubField};
+
+        let recording = "cdd18d7d-5fc1-4eb1-a74e-0b4c7db31ca2";
+        let release_track = "22222222-3333-4444-5555-666666666666";
+
+        let std_tag =
+            |std: StandardTag, value: &str| SymphoniaTag::new_std(RawTag::new("TAG", value), std);
+        assert_eq!(
+            symphonia_recording_mbid(&std_tag(
+                StandardTag::MusicBrainzRecordingId(Arc::new(recording.to_ascii_uppercase())),
+                recording,
+            ))
+            .as_deref(),
+            Some(recording)
+        );
+        assert_eq!(
+            symphonia_recording_mbid(&std_tag(
+                StandardTag::MusicBrainzTrackId(Arc::new(recording.to_owned())),
+                recording,
+            ))
+            .as_deref(),
+            Some(recording)
+        );
+        assert_eq!(
+            symphonia_recording_mbid(&std_tag(
+                StandardTag::MusicBrainzReleaseTrackId(Arc::new(release_track.to_owned())),
+                release_track,
+            )),
+            None
+        );
+        assert_eq!(
+            symphonia_recording_mbid(&std_tag(
+                StandardTag::MusicBrainzTrackId(Arc::new("not-a-uuid".to_owned())),
+                "not-a-uuid",
+            )),
+            None
+        );
+
+        let ufid = |owner: &str, bytes: &[u8]| {
+            SymphoniaTag::new(RawTag::new_with_sub_fields(
+                "UFID",
+                bytes,
+                Box::new([RawTagSubField::new("OWNER", owner)]),
+            ))
+        };
+        assert_eq!(
+            symphonia_recording_mbid(&ufid(
+                MUSICBRAINZ_UFID_OWNER,
+                recording.to_ascii_uppercase().as_bytes()
+            ))
+            .as_deref(),
+            Some(recording)
+        );
+        assert_eq!(
+            symphonia_recording_mbid(&ufid("http://example.com", recording.as_bytes())),
+            None
+        );
+        assert_eq!(
+            symphonia_recording_mbid(&ufid(MUSICBRAINZ_UFID_OWNER, b"not-a-uuid")),
+            None
+        );
     }
 }

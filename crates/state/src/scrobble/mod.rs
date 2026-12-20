@@ -13,10 +13,10 @@ use futures::future::join_all;
 use gpui::{App, Context, Entity, SharedString, Task};
 use music::connect::Collection;
 use music::features::{PublicService, ServiceIds};
-use music::{Cause, MediaKind, MusicApi, Report, Stream, Track, TrackId};
+use music::{Cause, MediaKind, MusicApi, RecordingMbid, Report, Stream, Track, TrackId};
 use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service, Source, SourceIds};
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 
 use storage::Database;
@@ -24,8 +24,8 @@ use storage::Database;
 use crate::devices::collection_of;
 use crate::playback::PlaybackEvent;
 use crate::{
-    AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, Shelf, Toast,
-    Toasts, join,
+    AppSettings, Io, Library, LibraryEvent, Network, Outcome, Playback, PlaybackState, Reconnected,
+    Reloaded, Session, Shelf, Toast, Toasts, join,
 };
 use backlog::{Backlog, Submit};
 
@@ -41,6 +41,8 @@ const BEAT: Duration = Duration::from_secs(10);
 /// How close to its end a track has to have been last heard for leaving it to count as having
 /// played through, since the position is only read on ticks.
 const NEAR_END: Duration = Duration::from_secs(3);
+/// How long a temporary failure holds the next favorite change back for one retry.
+const FAVORITE_RETRY: Duration = Duration::from_secs(1);
 
 /// One state report on its way to the provider that served the track.
 type Reported = (Arc<dyn MusicApi>, String, Report, Duration);
@@ -82,6 +84,8 @@ pub struct ScrobbleRow {
     account: Account,
     /// Whether settings leave this service switched on.
     enabled: bool,
+    /// Whether settings opt this service in to receiving favorite changes.
+    forward_favorites: bool,
     state: ScrobbleState,
     /// Whether the current play has already gone to this service. Per row, so one service being
     /// down never costs another its listen.
@@ -94,6 +98,9 @@ pub struct ScrobbleRow {
     shown: bool,
     /// The tasks that serve the service, started the first time it has an account.
     lines: Option<Lines>,
+    /// One persistent worker per service so a re-enabled change waits for any in-flight request
+    /// while disabled, opted-out or superseded changes are dropped. Never enters the listen backlog.
+    favorites: Option<Favorites>,
     /// The account the sender was last handed, `None` while it holds the listens back.
     handed: Option<Account>,
 }
@@ -107,6 +114,77 @@ struct Lines {
     submit: backlog::Sender,
 }
 
+/// One queued favorite change tagged with the generation and account that created it.
+struct FavoriteChange {
+    generation: u64,
+    account: Account,
+    play: Play,
+    saved: bool,
+}
+
+/// One service's favorite changes, sent one at a time in order so an already started request
+/// completes before a newer change runs and a retried like cannot undo a later unlike.
+struct Favorites {
+    sender: mpsc::UnboundedSender<FavoriteChange>,
+    generation: watch::Sender<u64>,
+}
+
+impl Favorites {
+    fn new(io: &Io, service: Arc<dyn Service>) -> Self {
+        let (sender, mut queued) = mpsc::unbounded_channel::<FavoriteChange>();
+        let (generation, mut current) = watch::channel(0u64);
+        io.spawn(async move {
+            while let Some(change) = queued.recv().await {
+                if change.generation != *current.borrow_and_update() {
+                    continue;
+                }
+                let mut answer = service
+                    .favorite(&change.account, &change.play, change.saved)
+                    .await;
+                if answer.as_ref().is_err_and(scrobble::Temporary::in_error)
+                    && wait_for_retry(&mut current, change.generation).await
+                {
+                    answer = service
+                        .favorite(&change.account, &change.play, change.saved)
+                        .await;
+                }
+                if let Err(error) = answer {
+                    log::warn!(
+                        "scrobble: cannot share favorite with {}: {error:#}",
+                        service.id()
+                    );
+                }
+            }
+        });
+        Self { sender, generation }
+    }
+
+    /// Discards queued changes and cancels any pending retry without aborting an in-flight call.
+    fn clear(&self) {
+        self.generation
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    /// Queues a favorite change under the active generation.
+    fn send(&self, account: Account, play: Play, saved: bool) {
+        let generation = *self.generation.borrow();
+        self.sender
+            .send(FavoriteChange {
+                generation,
+                account,
+                play,
+                saved,
+            })
+            .ok();
+    }
+}
+
+impl Drop for Favorites {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 /// What a row needs to start its tasks once its service is linked.
 struct Wiring {
     io: Io,
@@ -115,6 +193,22 @@ struct Wiring {
 }
 
 impl ScrobbleRow {
+    fn new(service: Arc<dyn Service>) -> Self {
+        Self {
+            service,
+            account: Account::default(),
+            enabled: true,
+            forward_favorites: false,
+            state: ScrobbleState::Off,
+            sent: false,
+            refused: false,
+            shown: false,
+            lines: None,
+            favorites: None,
+            handed: None,
+        }
+    }
+
     pub fn id(&self) -> &'static str {
         self.service.id()
     }
@@ -152,6 +246,42 @@ impl ScrobbleRow {
     /// Whether listens go to this service right now.
     fn live(&self) -> bool {
         self.account.linked() && self.enabled
+    }
+
+    /// Whether favorite changes go to this service right now.
+    fn forwards(&self) -> bool {
+        self.live() && self.forward_favorites
+    }
+
+    /// Discard pending changes even when the listener relinks the same account.
+    fn replace_account(&mut self, account: Account) {
+        if let Some(favorites) = &self.favorites {
+            favorites.clear();
+        }
+        self.account = account;
+    }
+
+    /// Keeps the worker running across toggles so a re-enabled change waits for any request
+    /// already in flight, while disabling or opting out discards queued changes and retries.
+    fn configure(&mut self, io: &Io, enabled: bool, forward_favorites: bool) {
+        self.enabled = enabled;
+        self.forward_favorites = forward_favorites;
+        if self.forwards() {
+            self.favorites
+                .get_or_insert_with(|| Favorites::new(io, self.service.clone()));
+        } else if let Some(favorites) = &self.favorites {
+            favorites.clear();
+        }
+    }
+
+    /// A library change has its own track, independent of the current play.
+    fn favorite(&self, track: &Track, saved: bool) {
+        if self.forwards()
+            && let Some(queue) = &self.favorites
+            && let Some(play) = played(track, SystemTime::now(), None)
+        {
+            queue.send(self.account.clone(), play, saved);
+        }
     }
 
     /// Starts the tasks that serve this service once it has an account, so a service that was
@@ -256,11 +386,23 @@ impl Scrobbling {
         playback: Entity<Playback>,
         session: Entity<Session>,
         settings: Entity<AppSettings>,
+        library: &Entity<Library>,
         network: &Entity<Network>,
         database: Database,
-        io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
+        let io = Io::global(cx);
+        // Hand-edited opt-outs must also cancel work already queued.
+        cx.subscribe(&settings, |this, _, _: &Reloaded, cx| this.rebuild(cx))
+            .detach();
+        cx.subscribe(library, |this, _, event, _| {
+            if let LibraryEvent::TrackFavoriteChanged(track, saved) = event {
+                for row in &this.rows {
+                    row.favorite(track, *saved);
+                }
+            }
+        })
+        .detach();
         // the network coming back is the likeliest moment for waiting listens to get through
         cx.subscribe(network, |this, _, _: &Reconnected, _| {
             this.rows.iter_mut().for_each(|row| row.hand(true))
@@ -290,17 +432,7 @@ impl Scrobbling {
 
         let rows = scrobble::services()
             .into_iter()
-            .map(|service| ScrobbleRow {
-                lines: None,
-                handed: None,
-                service,
-                account: Account::default(),
-                enabled: true,
-                state: ScrobbleState::Off,
-                sent: false,
-                refused: false,
-                shown: false,
-            })
+            .map(ScrobbleRow::new)
             .collect();
 
         let mut scrobbling = Self {
@@ -391,7 +523,7 @@ impl Scrobbling {
                     Ok(account) => {
                         let id = this.rows[index].id();
                         this.rows[index].hide();
-                        this.rows[index].account = account;
+                        this.rows[index].replace_account(account);
                         this.rows[index].start(&this.wiring);
                         this.rows[index].state = ScrobbleState::Off;
                         this.rows[index].refused = false;
@@ -425,7 +557,7 @@ impl Scrobbling {
                 lines.submit.ask(Submit::Forget);
             }
             row.handed = None;
-            row.account = Account::default();
+            row.replace_account(Account::default());
             row.refused = false;
         }
         self.settings.update(cx, |settings, cx| {
@@ -458,7 +590,7 @@ impl Scrobbling {
     /// Reads every service's account from the accounts folder.
     fn load(&mut self) {
         for row in &mut self.rows {
-            row.account = scrobble::load(row.id());
+            row.replace_account(scrobble::load(row.id()));
             row.start(&self.wiring);
         }
     }
@@ -470,7 +602,11 @@ impl Scrobbling {
         let settings = self.settings.read(cx);
 
         for row in &mut self.rows {
-            row.enabled = settings.scrobbling_on(row.id());
+            row.configure(
+                &self.io,
+                settings.scrobbling_on(row.id()),
+                settings.forwards_favorites(row.id()),
+            );
             row.hand(false);
             if row.linking() {
                 continue;
@@ -808,6 +944,20 @@ fn played(track: &Track, at: SystemTime, source: Option<Source>) -> Option<Play>
         return None;
     }
 
+    let recording_mbid = track
+        .id
+        .as_ref()
+        .is_some_and(TrackId::is_local)
+        .then(|| {
+            track
+                .meta
+                .recording_mbid
+                .as_deref()
+                .and_then(RecordingMbid::read)
+                .map(String::from)
+        })
+        .flatten();
+
     Some(Play {
         artist,
         title: track.name.clone(),
@@ -815,6 +965,7 @@ fn played(track: &Track, at: SystemTime, source: Option<Source>) -> Option<Play>
         duration: track.duration,
         at,
         isrc: track.meta.isrc.clone().filter(|isrc| !isrc.is_empty()),
+        recording_mbid,
         artists: track
             .artist_refs
             .iter()
@@ -934,9 +1085,436 @@ fn tell(
     sender
 }
 
+/// Waits out [`FAVORITE_RETRY`] unless `generation` was superseded or dropped, in which case the
+/// retry is skipped right away.
+async fn wait_for_retry(current: &mut watch::Receiver<u64>, generation: u64) -> bool {
+    if *current.borrow_and_update() != generation {
+        return false;
+    }
+    let sleep = tokio::time::sleep(FAVORITE_RETRY);
+    tokio::pin!(sleep);
+    loop {
+        tokio::select! {
+            biased;
+            changed = current.changed() => {
+                if changed.is_err() || *current.borrow_and_update() != generation {
+                    return false;
+                }
+            }
+            () = &mut sleep => {
+                return *current.borrow_and_update() == generation;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+    use tokio::sync::oneshot;
+
+    const WAIT: Duration = Duration::from_secs(5);
+    const SETTLE: Duration = Duration::from_millis(100);
+    const PROMPT: Duration = Duration::from_millis(400);
+
+    /// One `Service::favorite` call held open until the test lets it finish.
+    struct FavoriteCall {
+        session: String,
+        title: String,
+        recording_mbid: Option<String>,
+        saved: bool,
+        finish: oneshot::Sender<anyhow::Result<()>>,
+    }
+
+    /// Deterministic fake service that pauses each favorite call until the test releases it.
+    struct Controlled {
+        started: Sender<FavoriteCall>,
+        completed: Sender<(String, String, bool)>,
+    }
+
+    #[async_trait::async_trait]
+    impl Service for Controlled {
+        fn id(&self) -> &'static str {
+            "controlled"
+        }
+
+        fn link(&self) -> Link {
+            Link::Token
+        }
+
+        async fn connect(&self, _: Secret) -> anyhow::Result<Account> {
+            unreachable!()
+        }
+
+        async fn scrobble(&self, _: &Account, _: &[Play]) -> anyhow::Result<()> {
+            panic!("a favorite must never submit a listen")
+        }
+
+        async fn favorite(
+            &self,
+            account: &Account,
+            play: &Play,
+            saved: bool,
+        ) -> anyhow::Result<()> {
+            let (finish, wait) = oneshot::channel();
+            self.started
+                .send(FavoriteCall {
+                    session: account.session.clone(),
+                    title: play.title.clone(),
+                    recording_mbid: play.recording_mbid.clone(),
+                    saved,
+                    finish,
+                })
+                .ok();
+            let Ok(result) = wait.await else {
+                return Ok(());
+            };
+            self.completed
+                .send((account.session.clone(), play.title.clone(), saved))
+                .ok();
+            result
+        }
+    }
+
+    type Completed = Receiver<(String, String, bool)>;
+
+    fn controlled_row() -> (ScrobbleRow, Receiver<FavoriteCall>, Completed) {
+        let (started_tx, started_rx) = channel();
+        let (completed_tx, completed_rx) = channel();
+        let service = Controlled {
+            started: started_tx,
+            completed: completed_tx,
+        };
+        (
+            ScrobbleRow::new(Arc::new(service)),
+            started_rx,
+            completed_rx,
+        )
+    }
+
+    fn account(session: &str) -> Account {
+        Account {
+            session: session.into(),
+            ..Account::default()
+        }
+    }
+
+    /// Fails the first favorite and records every attempt, including its outcome.
+    struct Fake {
+        attempts: Sender<(String, u8, bool)>,
+        fail: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl Service for Fake {
+        fn id(&self) -> &'static str {
+            "fake"
+        }
+
+        fn link(&self) -> Link {
+            Link::Token
+        }
+
+        async fn connect(&self, _: Secret) -> anyhow::Result<Account> {
+            unreachable!()
+        }
+
+        async fn scrobble(&self, _: &Account, _: &[Play]) -> anyhow::Result<()> {
+            panic!("a favorite must never submit a listen")
+        }
+
+        async fn favorite(&self, _: &Account, play: &Play, saved: bool) -> anyhow::Result<()> {
+            let failed = self.fail.swap(false, Ordering::SeqCst);
+            self.attempts
+                .send((play.title.clone(), u8::from(saved), !failed))
+                .unwrap();
+            if failed {
+                return Err(scrobble::Temporary("offline".into()).into());
+            }
+            Ok(())
+        }
+    }
+
+    fn fake_row() -> (ScrobbleRow, Receiver<(String, u8, bool)>) {
+        let (attempts, received) = channel();
+        let service = Fake {
+            attempts,
+            fail: AtomicBool::new(true),
+        };
+        (ScrobbleRow::new(Arc::new(service)), received)
+    }
+
+    fn track(name: &str) -> Track {
+        Track {
+            name: name.into(),
+            artists: "Artist".into(),
+            ..Track::default()
+        }
+    }
+
+    #[test]
+    fn only_live_opted_in_rows_forward_changes_and_retry_in_order() {
+        let io = Io::new().unwrap();
+        let (mut row, attempts) = fake_row();
+        row.configure(&io, true, true);
+        row.favorite(&track("unlinked"), true);
+        row.replace_account(Account {
+            session: "linked".into(),
+            ..Account::default()
+        });
+        row.configure(&io, false, true);
+        row.favorite(&track("disabled"), true);
+        row.configure(&io, true, false);
+        row.favorite(&track("not chosen"), true);
+
+        row.configure(&io, true, true);
+        row.favorite(&track("unplayed"), true);
+        row.favorite(&track("unplayed"), false);
+        for (score, delivered) in [(1, false), (1, true), (0, true)] {
+            assert_eq!(
+                attempts.recv_timeout(Duration::from_secs(5)).unwrap(),
+                ("unplayed".into(), score, delivered)
+            );
+        }
+    }
+
+    #[test]
+    fn disconnect_cancels_the_retry_and_queued_changes() {
+        let io = Io::new().unwrap();
+        let (mut row, attempts) = fake_row();
+        row.replace_account(Account {
+            session: "linked".into(),
+            ..Account::default()
+        });
+        row.configure(&io, true, true);
+        row.favorite(&track("song"), true);
+        row.favorite(&track("song"), false);
+        assert_eq!(
+            attempts.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ("song".into(), 1, false)
+        );
+        row.replace_account(Account::default());
+        assert_eq!(
+            attempts.recv_timeout(FAVORITE_RETRY * 2),
+            Err(RecvTimeoutError::Timeout)
+        );
+    }
+
+    #[test]
+    fn disable_and_reenable_keeps_in_flight_favorite_ordered_and_discards_old_queued_changes() {
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+
+        row.favorite(&track("song"), true);
+        row.favorite(&track("queued"), true);
+        let like = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (like.session.as_str(), like.title.as_str(), like.saved),
+            ("alice", "song", true)
+        );
+
+        row.configure(&io, false, true);
+        row.favorite(&track("while-disabled"), true);
+        row.configure(&io, true, true);
+        row.favorite(&track("song"), false);
+
+        assert!(
+            !like.finish.is_closed(),
+            "already started request must not be aborted"
+        );
+        assert!(
+            matches!(started.recv_timeout(SETTLE), Err(RecvTimeoutError::Timeout)),
+            "new unlike must wait until already started like completes"
+        );
+
+        like.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "song".into(), true)
+        );
+
+        let unlike = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (unlike.session.as_str(), unlike.title.as_str(), unlike.saved),
+            ("alice", "song", false)
+        );
+        unlike.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "song".into(), false)
+        );
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
+    }
+
+    #[tokio::test]
+    async fn disconnect_interrupts_an_active_retry_wait() {
+        let (generation, mut current) = watch::channel(1);
+        let retry = wait_for_retry(&mut current, 1);
+        tokio::pin!(retry);
+        assert!(futures::poll!(&mut retry).is_pending());
+
+        generation.send(2).unwrap();
+        assert_eq!(futures::poll!(&mut retry), std::task::Poll::Ready(false));
+    }
+
+    #[test]
+    fn disconnect_cancels_retry_promptly_and_prevents_cross_account_misdelivery() {
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+
+        row.favorite(&track("stale"), true);
+        row.favorite(&track("queued"), false);
+        let first = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (first.session.as_str(), first.title.as_str(), first.saved),
+            ("alice", "stale", true)
+        );
+        first
+            .finish
+            .send(Err(scrobble::Temporary("offline".into()).into()))
+            .unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "stale".into(), true)
+        );
+
+        row.replace_account(Account::default());
+        row.favorite(&track("while-disconnected"), true);
+        row.replace_account(account("bob"));
+        row.configure(&io, true, true);
+        row.favorite(&track("for-bob"), true);
+
+        let next = started.recv_timeout(PROMPT).unwrap();
+        assert_eq!(
+            (next.session.as_str(), next.title.as_str(), next.saved),
+            ("bob", "for-bob", true)
+        );
+        next.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("bob".into(), "for-bob".into(), true)
+        );
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
+    }
+
+    #[test]
+    fn account_switch_keeps_in_flight_for_old_account_and_never_misdelivers() {
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+
+        row.favorite(&track("alice-in-flight"), true);
+        row.favorite(&track("alice-queued"), true);
+        let first = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (first.session.as_str(), first.title.as_str(), first.saved),
+            ("alice", "alice-in-flight", true)
+        );
+
+        row.replace_account(account("bob"));
+        row.configure(&io, true, true);
+        row.favorite(&track("bob-song"), true);
+
+        assert!(
+            !first.finish.is_closed(),
+            "already started request must not be aborted"
+        );
+        assert!(
+            matches!(started.recv_timeout(SETTLE), Err(RecvTimeoutError::Timeout)),
+            "new account favorite must wait until previous in-flight request completes"
+        );
+
+        first
+            .finish
+            .send(Err(scrobble::Temporary("offline".into()).into()))
+            .unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "alice-in-flight".into(), true)
+        );
+
+        let bob = started.recv_timeout(PROMPT).unwrap();
+        assert_eq!(
+            (bob.session.as_str(), bob.title.as_str(), bob.saved),
+            ("bob", "bob-song", true)
+        );
+        bob.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("bob".into(), "bob-song".into(), true)
+        );
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
+    }
+
+    #[test]
+    fn opt_out_honors_setting_and_discards_queued_and_retried_changes() {
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, false);
+        row.favorite(&track("never-opted-in"), true);
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
+
+        row.configure(&io, true, true);
+        row.favorite(&track("song"), true);
+        row.favorite(&track("queued"), true);
+        let like = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (like.session.as_str(), like.title.as_str(), like.saved),
+            ("alice", "song", true)
+        );
+
+        row.configure(&io, true, false);
+        row.favorite(&track("while-opted-out"), true);
+        assert!(
+            !like.finish.is_closed(),
+            "already started request must not be aborted"
+        );
+
+        like.finish
+            .send(Err(scrobble::Temporary("offline".into()).into()))
+            .unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "song".into(), true)
+        );
+
+        row.configure(&io, true, true);
+        row.favorite(&track("song"), false);
+        let unlike = started.recv_timeout(PROMPT).unwrap();
+        assert_eq!(
+            (unlike.session.as_str(), unlike.title.as_str(), unlike.saved),
+            ("alice", "song", false)
+        );
+        unlike.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "song".into(), false)
+        );
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
+    }
 
     #[test]
     fn overtaken_progress_is_dropped() {
@@ -952,5 +1530,64 @@ mod tests {
         let mut batch = VecDeque::from([Progress]);
         drop_overtaken(&mut batch, |report| *report);
         assert_eq!(batch, [Progress]);
+    }
+
+    #[test]
+    fn favorite_forwards_valid_local_recording_mbid_without_disk_reads() {
+        use music::TrackMeta;
+        use std::path::PathBuf;
+
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+
+        let recording = "cdd18d7d-5fc1-4eb1-a74e-0b4c7db31ca2";
+        let local_track = |name: &str, recording_mbid: Option<&str>| Track {
+            id: Some(TrackId::Local(PathBuf::from(format!(
+                "/nonexistent/library/{name}.flac"
+            )))),
+            name: name.into(),
+            artists: "Artist".into(),
+            meta: TrackMeta {
+                recording_mbid: recording_mbid.map(str::to_owned),
+                ..TrackMeta::default()
+            }
+            .into(),
+            ..Track::default()
+        };
+        let provider_track = Track {
+            id: Some(TrackId::Provider("provider-1".into())),
+            name: "streaming".into(),
+            artists: "Artist".into(),
+            meta: TrackMeta {
+                recording_mbid: Some(recording.into()),
+                ..TrackMeta::default()
+            }
+            .into(),
+            ..Track::default()
+        };
+
+        let cases = [
+            (
+                local_track("valid", Some("  CDD18D7D-5FC1-4EB1-A74E-0B4C7DB31CA2 ")),
+                Some(recording),
+            ),
+            (local_track("missing", None), None),
+            (local_track("invalid", Some("not-a-uuid")), None),
+            (provider_track, None),
+        ];
+
+        for (item, expected) in cases {
+            row.favorite(&item, true);
+            let call = started.recv_timeout(WAIT).unwrap();
+            assert_eq!(call.title, item.name);
+            assert_eq!(call.recording_mbid.as_deref(), expected, "{}", item.name);
+            call.finish.send(Ok(())).unwrap();
+            assert_eq!(
+                completed.recv_timeout(WAIT).unwrap(),
+                ("alice".into(), item.name, true)
+            );
+        }
     }
 }

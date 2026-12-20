@@ -1377,6 +1377,7 @@ mod tests {
             year: release_date.map_or(0, |date: ReleaseDate| date.year() as i32),
             release: None,
             label: String::new(),
+            scan_version: wire::SCAN_VERSION,
         };
         let parsed = [
             tagged("/music/2019 - Album/1.mp3", None),
@@ -1660,5 +1661,94 @@ mod tests {
             scanned.banners.get(&artist_id).map(String::as_str),
             Some(expected.as_str())
         );
+    }
+
+    #[test]
+    fn scan_preserves_valid_recording_mbids_across_cache_and_older_index_rows() {
+        let _scanning = alone();
+        let (root, dir, index) = scratch();
+        fs::create_dir_all(&dir).unwrap();
+        let recording = "cdd18d7d-5fc1-4eb1-a74e-0b4c7db31ca2";
+        flac(
+            &dir.join("01-valid.flac"),
+            &[
+                "TITLE=Valid",
+                "ARTIST=Artist",
+                "MUSICBRAINZ_TRACKID=CDD18D7D-5FC1-4EB1-A74E-0B4C7DB31CA2",
+            ],
+        );
+        flac(
+            &dir.join("02-missing.flac"),
+            &["TITLE=Missing", "ARTIST=Artist"],
+        );
+        flac(
+            &dir.join("03-invalid.flac"),
+            &[
+                "TITLE=Invalid",
+                "ARTIST=Artist",
+                "MUSICBRAINZ_TRACKID=not-a-uuid",
+            ],
+        );
+        flac(
+            &dir.join("04-release-track.flac"),
+            &[
+                "TITLE=ReleaseTrackOnly",
+                "ARTIST=Artist",
+                "MUSICBRAINZ_RELEASETRACKID=22222222-3333-4444-5555-666666666666",
+            ],
+        );
+
+        let roots = std::slice::from_ref(&dir);
+        let mbid_of = |scanned: &Scanned, title: &str| {
+            scanned
+                .tracks
+                .iter()
+                .find(|track| track.name == title)
+                .expect("scanned track")
+                .meta
+                .recording_mbid
+                .clone()
+        };
+
+        let first = scan(roots, root.path(), &index);
+        assert_eq!(mbid_of(&first, "Valid").as_deref(), Some(recording));
+        assert_eq!(mbid_of(&first, "Missing"), None);
+        assert_eq!(mbid_of(&first, "Invalid"), None);
+        assert_eq!(mbid_of(&first, "ReleaseTrackOnly"), None);
+
+        // Cached quick scan keeps the scanned recording MBID without rereading unchanged files.
+        let cached = scan(roots, root.path(), &index);
+        assert_eq!(mbid_of(&cached, "Valid").as_deref(), Some(recording));
+        assert_eq!(mbid_of(&cached, "Missing"), None);
+        assert_eq!(mbid_of(&cached, "Invalid"), None);
+        assert_eq!(mbid_of(&cached, "ReleaseTrackOnly"), None);
+
+        // Simulate an index row stored before `scan_version` and `recording_mbid` existed.
+        let database = root.path().join("index.sqlite");
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let valid_path = dir.join("01-valid.flac");
+        let stored: String = connection
+            .query_row(
+                "SELECT track FROM local_files WHERE path = ?",
+                [valid_path.to_string_lossy().as_ref()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut legacy: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        legacy.as_object_mut().unwrap().remove("scan_version");
+        legacy["track"]
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_mbid");
+        connection
+            .execute(
+                "UPDATE local_files SET track = ? WHERE path = ?",
+                rusqlite::params![legacy.to_string(), valid_path.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        drop(connection);
+
+        let upgraded = scan(roots, root.path(), &index);
+        assert_eq!(mbid_of(&upgraded, "Valid").as_deref(), Some(recording));
     }
 }

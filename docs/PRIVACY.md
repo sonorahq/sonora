@@ -103,6 +103,17 @@ When the upload is off or fails, Sonora searches public catalogs for a cover by 
 
 Scrobbling is off until an account is linked in the settings. Sonora can scrobble to Last.fm, Libre.fm, ListenBrainz, a self-hosted Maloja server and teal.fm. A linked service receives the artist, title, album and length of each track played long enough to count, and when it was played. Last.fm, Libre.fm, ListenBrainz and teal.fm are also told which track is playing right now.
 
+Sharing likes and unlikes is off by default. To turn it on, edit `settings.toml` and keep only the services you want in this list.
+
+```toml
+[scrobbling]
+forward_favorites = ["listenbrainz", "lastfm", "librefm"]
+```
+
+Once the music provider confirms a change, Sonora sends it to the listed services that are linked and switched on, even for tracks you have never played. Undoing a removal before the toast expires sends nothing. A like or unlike never counts as a listen.
+
+Last.fm and Libre.fm receive the artist and track title. For ListenBrainz, Sonora uses a valid embedded MusicBrainz recording ID from a local file's tags without contacting MusicBrainz; otherwise it looks up the recording on MusicBrainz by ISRC or by title and artist. It sends ListenBrainz the recording ID and a score of 1 for a like or 0 for an unlike. It skips tracks it cannot identify. A custom ListenBrainz server must support `/1/feedback/recording-feedback` to forward these changes.
+
 teal.fm has no server of its own to send listens to. Sonora signs in to the user's ATProto account, usually on Bluesky, with an app password and writes each listen and the current track as records in that account's repository. Those records are public, like posts, and teal.fm and any other ATProto app can read them. To find the account's server, Sonora looks the handle up on the handle's own domain, then on Bluesky's public API, and reads the account's identity document from the PLC directory or the domain of a `did:web` identity. To link each listen to a recording, Sonora also looks the track up on MusicBrainz by its ISRC, or by its title and artist.
 
 The keys, tokens and app passwords that link these accounts are stored in Sonora's accounts folder next to the streaming sign-ins, in files on Linux and macOS only the user can read.

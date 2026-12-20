@@ -458,9 +458,9 @@ pub fn init(
             playback.clone(),
             session.clone(),
             settings.clone(),
+            &library,
             &network,
             database.clone(),
-            io.clone(),
             cx,
         )
     });

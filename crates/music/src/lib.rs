@@ -16,6 +16,8 @@ pub mod features;
 pub mod hls;
 mod item_id;
 pub mod link;
+mod mbid;
+pub use mbid::RecordingMbid;
 mod models;
 pub mod order;
 pub mod potoken;
