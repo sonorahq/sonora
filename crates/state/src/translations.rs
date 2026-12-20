@@ -82,10 +82,11 @@ impl Translations {
             .filter(|language| Language::from_tag(language.id()).is_some())
     }
 
-    /// Translates the sheet on screen, then the next song's, while translation is on.
+    /// Translates the sheet on screen, then the next song's, while translation is on and Sonora
+    /// is not offline.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let settings = self.settings.read(cx);
-        if !settings.translated_lyrics() {
+        if !settings.translated_lyrics() || settings.offline_mode() {
             self.working = None;
             self.started = None;
             self.failed.clear();

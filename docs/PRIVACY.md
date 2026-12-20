@@ -40,6 +40,10 @@ Kugou and NetEase are off by default. When turned on, they receive the title and
 
 Lyrics can be turned off entirely, per source, or for local files alone in the settings. Offline mode stops all online lookups.
 
+## Lyrics translation
+
+Translated lyrics are off by default. When they are on, Sonora sends Google Translate (clients5.google.com) the lyrics of the track on screen and of the next one in the queue, with the language to translate them into, so Google can tell which songs those are. Google receives the request like it would from a web browser. Each translation is kept on the device, so the same lyrics are sent once. Offline mode stops these requests.
+
 ## Streaming and third-party services
 
 When you use Spotify, Apple Music, YouTube Music, Deezer, Tidal, SoundCloud, Subsonic, Jellyfin, Plex or another online integration, Sonora communicates with that service as needed to provide what you asked for. Data handled by those services is subject to their own privacy policies and terms.
