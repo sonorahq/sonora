@@ -36,7 +36,7 @@ async fn main() {
         ("Clair de Lune", "Claude Debussy", "", 300),
         ("Zxqvortle Plimbath", "Nobody Realish", "", 123),
     ];
-    let http = reqwest::Client::new();
+    let http = music::tls::client();
     let providers: Vec<Arc<dyn LyricsProvider>> = vec![Arc::new(lrcred::LrcRed::new(http))];
 
     for (title, artist, album, seconds) in wanted {

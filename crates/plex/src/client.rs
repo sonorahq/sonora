@@ -92,13 +92,13 @@ struct Inner {
 
 impl PlexClient {
     pub fn new(stored: Credentials, client_id: String, slug: &'static str) -> Result<Self> {
-        let http = reqwest::Client::builder()
+        let http = net::proxied(reqwest::Client::builder())
             .connect_timeout(CONNECT)
             .read_timeout(STALL)
             .https_only(true)
             .build()
             .context("cannot build the plex http client")?;
-        let tv = reqwest::Client::builder()
+        let tv = net::proxied(reqwest::Client::builder())
             .https_only(true)
             .build()
             .context("cannot build the plex.tv http client")?;

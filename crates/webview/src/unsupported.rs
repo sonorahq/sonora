@@ -3,7 +3,7 @@
 
 use anyhow::{Result, bail};
 
-use crate::{Cookie, Target};
+use crate::{Cookie, Proxy, Target};
 
 pub(crate) fn supported() -> bool {
     false
@@ -12,7 +12,7 @@ pub(crate) fn supported() -> bool {
 pub(crate) struct Window;
 
 impl Window {
-    pub(crate) fn open(_target: &Target) -> Result<Self> {
+    pub(crate) fn open(_target: &Target, _proxy: Option<&Proxy>) -> Result<Self> {
         bail!("this platform has no sign-in window yet")
     }
 

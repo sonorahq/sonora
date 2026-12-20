@@ -71,7 +71,7 @@ impl PlexProvider {
         prompt: &PromptSink,
         input: &mut InputSource,
     ) -> Result<ProviderSession> {
-        let http = reqwest::Client::builder()
+        let http = net::proxied(reqwest::Client::builder())
             .https_only(true)
             .build()
             .context("cannot build the plex http client")?;

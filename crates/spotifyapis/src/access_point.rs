@@ -288,7 +288,7 @@ async fn open_session(addresses: &[String], token: &str, device: &str) -> Result
 }
 
 async fn login(host: &str, port: u16, token: &str, device: &str) -> Result<(Socket, String)> {
-    let tcp = TcpStream::connect((host, port)).await?;
+    let tcp = net::connect(host, port).await?;
     tcp.set_nodelay(true)?;
     let mut socket = handshake(tcp).await?;
     let cpu = match std::env::consts::ARCH {

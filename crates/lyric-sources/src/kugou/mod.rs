@@ -29,12 +29,12 @@ const AGENT: &str = concat!(
 );
 
 pub struct Kugou {
-    http: reqwest::Client,
+    http: net::Http,
 }
 
 impl Kugou {
     /// Sends every request through `http`, which the app shares between its lyrics sources.
-    pub fn new(http: reqwest::Client) -> Self {
+    pub fn new(http: net::Http) -> Self {
         Self { http }
     }
 
