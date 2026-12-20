@@ -41,19 +41,33 @@ pub fn song_link(isrc: &Isrc) -> String {
 
 /// Asks sono.rs for the universal link of `lookup`. `address`, the item's link on a public
 /// service, finds it exactly, and its name is asked otherwise. A song whose ISRC is known needs
-/// no request.
+/// no request without an address. With one the server is still asked, since a service can file a
+/// hidden copy of a song under an ISRC no other service knows, and the song's own ISRC stands in
+/// when the server cannot be reached.
 pub async fn resolve(lookup: Lookup, address: Option<String>) -> Result<String> {
-    if let Lookup::Song(SongRef {
-        isrc: Some(isrc), ..
-    }) = &lookup
-    {
-        return Ok(song_link(isrc));
-    }
-    let (route, by_name) = lookup.by_name();
-    let query = match &address {
-        Some(address) => vec![("url", address.as_str())],
-        None => by_name,
+    let isrc = match &lookup {
+        Lookup::Song(song) => song.isrc.clone(),
+        _ => None,
     };
+    let Some(address) = address else {
+        return match isrc {
+            Some(isrc) => Ok(song_link(&isrc)),
+            None => ask(lookup.by_name()).await,
+        };
+    };
+    let (route, _) = lookup.by_name();
+    let found = ask((route, vec![("url", address.as_str())])).await;
+    match (found, isrc) {
+        (Err(error), Some(isrc)) => {
+            log::warn!("links: sono.rs cannot find {address}: {error:#}");
+            Ok(song_link(&isrc))
+        }
+        (found, _) => found,
+    }
+}
+
+/// The page sono.rs names for what `query` finds on `route`.
+async fn ask((route, query): (&'static str, Vec<(&'static str, &str)>)) -> Result<String> {
     #[derive(Deserialize)]
     struct Found {
         page: String,
