@@ -281,9 +281,9 @@ impl MiniPlayer {
             })
     }
 
-    /// The title and artist, inset as far as the lyrics below them, with the heart and the close
-    /// button, which brings the main window back, together at the far end. The title's part of
-    /// the row drags the window. The heart keeps its room even for a station.
+    /// The title and artist, inset as far as the lyrics panel's own title, with the heart and the
+    /// close button, which brings the main window back, together at the far end. The title's part
+    /// of the row drags the window. The heart keeps its room even for a station.
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
         let track = self.playback.read(cx).shown_track(cx);

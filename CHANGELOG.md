@@ -10,7 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Plain lyrics you scroll yourself stay put until you press follow.
-- The mini player's title lines up with the lyrics, with the heart beside the close button.
+- The mini player's heart sits beside its close button.
 
 ### Fixed
 
