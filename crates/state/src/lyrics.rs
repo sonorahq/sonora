@@ -943,7 +943,7 @@ impl Lyrics {
         let query = self.query(&track, &id, cx);
         let ranking = Arc::new(self.ranking(query.clone()));
         let request = self.settings.read(cx).translation_request();
-        let identity = (request.cache_identity(), request.target.clone());
+        let identity = (request.cache_identity(), request.target);
         let provider_names: Vec<&'static str> = self
             .providers
             .iter()
@@ -1030,7 +1030,7 @@ impl Lyrics {
                     let current = this
                         .update(cx, |this, cx| {
                             let request = this.settings.read(cx).translation_request();
-                            (request.cache_identity(), request.target.clone())
+                            (request.cache_identity(), request.target)
                         })
                         .ok();
                     if current.as_ref() != Some(&identity) {
@@ -1078,7 +1078,7 @@ impl Lyrics {
                     // A ranking captured under an older setup must not publish
                     // its translations after the setup moved.
                     let current = this.settings.read(cx).translation_request();
-                    if (current.cache_identity(), current.target.clone()) != identity {
+                    if (current.cache_identity(), current.target) != identity {
                         for hit in &mut painted {
                             drop_translations(&mut hit.lyrics);
                         }
@@ -1097,7 +1097,7 @@ impl Lyrics {
                 let current_request = this.settings.read(cx).translation_request();
                 if (
                     current_request.cache_identity(),
-                    current_request.target.clone(),
+                    current_request.target,
                 ) != identity
                 {
                     for hit in &mut ranked {
@@ -1771,7 +1771,7 @@ impl Lyrics {
         };
         let id = id.to_string();
         let request = self.settings.read(cx).translation_request();
-        let identity = (request.cache_identity(), request.target.clone());
+        let identity = (request.cache_identity(), request.target);
         let wanted: Vec<LyricsHit> = self
             .hits
             .iter()
@@ -1820,7 +1820,7 @@ impl Lyrics {
                 // translation for the provider, server, model, and language
                 // now chosen is attached.
                 let current = this.settings.read(cx).translation_request();
-                if (current.cache_identity(), current.target.clone()) != identity {
+                if (current.cache_identity(), current.target) != identity {
                     return;
                 }
                 let mut changed = false;
