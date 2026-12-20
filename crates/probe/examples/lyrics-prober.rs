@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
-use lyric_sources::{kugou, lrclib, lrcred, netease, unison};
+use lyric_sources::{genius, kugou, lrclib, lrcred, netease, unison};
 use music::{Lyrics, LyricsHit, LyricsProvider, LyricsQuery, MusicApi, Track, TrackKey};
 use spotify::{AuthConfig, SpotifyClient, auth};
 use youtube::YouTubeClient;
@@ -26,7 +26,8 @@ fn providers() -> Vec<Arc<dyn LyricsProvider>> {
         Arc::new(lrcred::LrcRed::new(http.clone())),
         Arc::new(lrclib::LrcLib::new(http.clone())),
         Arc::new(kugou::Kugou::new(http.clone())),
-        Arc::new(netease::NetEase::new(http)),
+        Arc::new(netease::NetEase::new(http.clone())),
+        Arc::new(genius::Genius::new(http)),
     ]
 }
 

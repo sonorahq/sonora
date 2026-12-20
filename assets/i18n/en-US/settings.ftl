@@ -472,6 +472,7 @@ settings-lyrics-provider-unison = Unison
 settings-lyrics-provider-lrclib = LRCLIB
 settings-lyrics-provider-kugou = Kugou
 settings-lyrics-provider-netease = NetEase
+settings-lyrics-provider-genius = Genius
 settings-romanization-cyrillic = Cyrillic
 settings-romanization-greek = Greek
 settings-romanization-other = Other writing systems
