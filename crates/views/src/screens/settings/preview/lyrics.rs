@@ -56,6 +56,7 @@ struct Look {
     karaoke: bool,
     blur: bool,
     scripts: Option<RomanizationScripts>,
+    translation: bool,
 }
 
 impl LyricsPreview {
@@ -89,6 +90,7 @@ impl Render for LyricsPreview {
             scripts: settings
                 .romanized_lyrics()
                 .then(|| settings.romanization_scripts()),
+            translation: settings.lyrics_translation_enabled(),
         };
         let sizes = verse_sizes(false, settings.fullscreen_lyrics_scale(), &theme);
         let on = settings.lyrics_enabled();
@@ -128,6 +130,7 @@ fn lines(look: Look, sizes: (Pixels, Pixels), height: Pixels, theme: &Theme) -> 
                 lane,
                 karaoke: look.karaoke,
                 scripts: look.scripts,
+                translation: look.translation,
                 haze,
             },
             position,
@@ -180,12 +183,15 @@ fn sample() -> Vec<LyricsLine> {
                 text: i18n::lookup(ROMANIZED, None).to_string(),
                 writing_system: WritingSystem::Japanese,
             });
+            let translated = (index == SUNG_LINE)
+                .then(|| i18n::lookup("settings-lyrics-sample-translated", None).to_string());
             LyricsLine {
                 start,
                 end: Some(start + SUNG),
                 words: Some(timed(&text, start)),
                 text,
                 romanized,
+                translated,
                 ..Default::default()
             }
         })

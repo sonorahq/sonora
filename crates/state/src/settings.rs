@@ -30,7 +30,7 @@ use gpui::{
     WindowBounds, point, px, size,
 };
 use lyrics::LOCAL;
-use music::{Codec, Quality, Transcode, WritingSystem};
+use music::{Codec, Quality, Transcode, WritingSystem, translate::Provider};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -733,6 +733,19 @@ struct Lyrics {
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
+    /// Whether lyrics are translated into the language chosen in Settings, with the
+    /// translation shown under each line.
+    translation_enabled: bool,
+    /// The service that translates lyrics: the free Google endpoint, Gemini, OpenAI,
+    /// or an OpenAI-compatible endpoint at the server address below.
+    translation_provider: Provider,
+    /// The server address for the OpenAI-compatible service, empty for OpenAI's own.
+    translation_base_url: String,
+    /// The model name for the OpenAI-compatible service, empty for OpenAI's own.
+    translation_model: String,
+    /// The language lyrics are translated into, by its id. Empty follows the app
+    /// language.
+    translation_language: String,
 }
 
 /// The `[spotify]` table: spotify Connect.
@@ -1113,6 +1126,11 @@ impl Default for Lyrics {
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
+            translation_enabled: false,
+            translation_provider: Provider::default(),
+            translation_base_url: String::new(),
+            translation_model: String::new(),
+            translation_language: String::new(),
         }
     }
 }
@@ -1440,6 +1458,11 @@ pub struct AppSettings {
     /// Set once a save gives up after its retries, so the failure toast shows once until a
     /// save lands again.
     failing: bool,
+    /// Which translation providers hold a key in the OS keychain, as last read or
+    /// saved. The keys themselves never enter settings.
+    translation_keys_saved: [bool; 3],
+    /// The keychain read or write now running, if any.
+    translation_key_task: Option<Task<()>>,
 }
 
 /// Emitted after settings reload or the selected custom palette changes.
@@ -1562,6 +1585,8 @@ impl AppSettings {
             watcher: None,
             reload: None,
             failing: false,
+            translation_keys_saved: [false; 3],
+            translation_key_task: None,
         }
     }
 
@@ -1846,6 +1871,106 @@ impl AppSettings {
         self.values.lyrics.romanization
     }
 
+    pub fn lyrics_translation_enabled(&self) -> bool {
+        self.values.lyrics.translation_enabled
+    }
+
+    pub fn translation_provider(&self) -> Provider {
+        self.values.lyrics.translation_provider
+    }
+
+    pub fn translation_base_url(&self) -> &str {
+        &self.values.lyrics.translation_base_url
+    }
+
+    pub fn translation_model(&self) -> &str {
+        &self.values.lyrics.translation_model
+    }
+
+    /// The language lyrics are translated into, by its id. Empty follows the app language.
+    pub fn translation_language(&self) -> &str {
+        &self.values.lyrics.translation_language
+    }
+
+    /// Whether a key is saved for the translation provider in the OS keychain, as
+    /// last read or saved. Always false for Google.
+    pub fn translation_key_saved(&self, provider: Provider) -> bool {
+        match provider {
+            Provider::Google => false,
+            Provider::Gemini => self.translation_keys_saved[0],
+            Provider::OpenAI => self.translation_keys_saved[1],
+            Provider::OpenAiCompatible => self.translation_keys_saved[2],
+        }
+    }
+
+    fn set_translation_key_saved(&mut self, provider: Provider, saved: bool) {
+        match provider {
+            Provider::Google => {}
+            Provider::Gemini => self.translation_keys_saved[0] = saved,
+            Provider::OpenAI => self.translation_keys_saved[1] = saved,
+            Provider::OpenAiCompatible => self.translation_keys_saved[2] = saved,
+        }
+    }
+
+    /// Reads which translation providers hold a key in the OS keychain, once at
+    /// launch, moving any key an older Sonora kept in its keys file into the
+    /// keychain and removing that file. Only whether a key exists is kept here;
+    /// the key itself is read again when a translation runs.
+    pub fn load_translation_keys(&mut self, cx: &mut Context<Self>) {
+        self.translation_key_task = Some(cx.spawn(async move |this, cx| {
+            for provider in [
+                Provider::Gemini,
+                Provider::OpenAI,
+                Provider::OpenAiCompatible,
+            ] {
+                let Some(url) = provider.keychain_url() else {
+                    continue;
+                };
+                let read = cx.update(|cx| cx.read_credentials(url)).await;
+                let mut saved = matches!(&read, Ok(Some((_, key))) if !key.is_empty());
+                if !saved {
+                    // A key file from before the keychain: move it over, then
+                    // remove it, so the key lives in one place only.
+                    if let Some(key) = legacy_translation_key(provider) {
+                        let written = cx
+                            .update(|cx| cx.write_credentials(url, provider.name(), key.as_bytes()))
+                            .await;
+                        if written.is_ok() {
+                            saved = true;
+                            remove_legacy_translation_key(provider);
+                        }
+                    }
+                }
+                this.update(cx, |this, cx| {
+                    this.set_translation_key_saved(provider, saved);
+                    cx.notify();
+                })
+                .ok();
+            }
+        }));
+    }
+
+    /// The language lyrics are translated into, as a BCP 47 tag: the chosen language,
+    /// or the app language when none is chosen.
+    pub fn translation_target(&self) -> String {
+        match self.values.lyrics.translation_language.trim() {
+            "" => i18n::language().id().to_owned(),
+            language => language.to_owned(),
+        }
+    }
+
+    /// What a translation run needs: the chosen provider, server address, model name,
+    /// and target language.
+    pub fn translation_request(&self) -> music::translate::TranslateRequest {
+        music::translate::TranslateRequest {
+            provider: self.values.lyrics.translation_provider,
+            base_url: self.values.lyrics.translation_base_url.clone(),
+            model: self.values.lyrics.translation_model.clone(),
+            target: self.translation_target(),
+            api_key: None,
+        }
+    }
+
     pub fn adaptive_menu(&self) -> bool {
         self.values.general.adaptive_menu
     }
@@ -1996,7 +2121,6 @@ impl AppSettings {
     pub fn local_folders(&self) -> &[PathBuf] {
         &self.values.library.folders
     }
-
     pub fn startup(&self) -> &str {
         &self.values.general.startup
     }
@@ -2632,6 +2756,68 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_lyrics_translation_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_enabled = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_provider(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_provider = provider;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_base_url(&mut self, base_url: &str, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_base_url = base_url.to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_model(&mut self, model: &str, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_model = model.to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_language(&mut self, language: &str, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_language = language.to_owned();
+        self.schedule_save(cx);
+    }
+
+    /// Saves `key` for the translation provider in the OS keychain. Google needs
+    /// no key, and an empty key saves nothing, so a first press cannot silently
+    /// keep nothing. The key itself is never logged, and a keychain failure is
+    /// toasted about without naming the platform error.
+    pub fn save_translation_key(
+        &mut self,
+        provider: Provider,
+        key: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(url) = provider.keychain_url() else {
+            return;
+        };
+        let key = key.trim().to_owned();
+        if key.is_empty() {
+            return;
+        }
+        self.translation_key_task = Some(cx.spawn(async move |this, cx| {
+            let written = cx
+                .update(|cx| cx.write_credentials(url, provider.name(), key.as_bytes()))
+                .await;
+            this.update(cx, |this, cx| match written {
+                Ok(()) => {
+                    log::info!("translation: saved a {provider:?} key in the keychain");
+                    this.set_translation_key_saved(provider, true);
+                    remove_legacy_translation_key(provider);
+                    cx.notify();
+                }
+                Err(_) => {
+                    log::warn!("translation: the keychain would not store a {provider:?} key");
+                    Toasts::show(Outcome::Failed, "toast-translation-key-save-failed", cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
     pub fn set_adaptive_menu(&mut self, adaptive_menu: bool, cx: &mut Context<Self>) {
         self.values.general.adaptive_menu = adaptive_menu;
         self.schedule_save(cx);
@@ -3221,7 +3407,6 @@ impl AppSettings {
         cx.refresh_windows();
         self.schedule_save(cx);
     }
-
     pub fn set_blur(&mut self, blur: bool, cx: &mut Context<Self>) {
         self.values.appearance.blur = blur;
         self.schedule_save(cx);
@@ -4239,11 +4424,59 @@ fn place_lyrics_provider(
     true
 }
 
+/// The key an older Sonora kept for `provider` in its keys file, if any. The file
+/// is only read here, to move the key into the OS keychain; nothing writes it.
+fn legacy_translation_key(provider: Provider) -> Option<String> {
+    let slot = match provider {
+        Provider::Google => return None,
+        Provider::Gemini => "gemini",
+        Provider::OpenAI => "openai",
+        Provider::OpenAiCompatible => "openai-compatible",
+    };
+    let body = fs::read(music::credentials::dir("translation").join("keys.json")).ok()?;
+    let keys: BTreeMap<String, String> = serde_json::from_slice(&body).ok()?;
+    keys.get(slot).filter(|key| !key.trim().is_empty()).cloned()
+}
+
+/// Removes `provider`'s key from the old keys file once the keychain holds it,
+/// removing the file itself when no key is left in it.
+fn remove_legacy_translation_key(provider: Provider) {
+    let slot = match provider {
+        Provider::Google => return,
+        Provider::Gemini => "gemini",
+        Provider::OpenAI => "openai",
+        Provider::OpenAiCompatible => "openai-compatible",
+    };
+    let path = music::credentials::dir("translation").join("keys.json");
+    let Ok(body) = fs::read(&path) else {
+        return;
+    };
+    let Ok(mut keys) = serde_json::from_slice::<BTreeMap<String, String>>(&body) else {
+        return;
+    };
+    if keys.remove(slot).is_none() {
+        return;
+    }
+    if keys.is_empty() {
+        music::credentials::remove(&path);
+    } else if let Ok(body) = serde_json::to_vec(&keys) {
+        music::credentials::write(&path, &body).ok();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn lyrics_translation_defaults_off() {
+        // Translation sends lyrics to the chosen provider, so it stays off
+        // until the listener turns it on in Settings.
+        let values: Values = serde_json::from_str("{}").unwrap();
+        assert!(!values.lyrics.translation_enabled);
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_after_a_restart() {

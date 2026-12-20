@@ -166,7 +166,8 @@ pub(super) fn fixed_lyrics_lane(rows: &[SharedString], voice: Voice, sung: &Sung
 }
 
 /// One verse drawn the way the sheet draws it at rest, with its karaoke sweep at `position` and
-/// its romanized lane, but without the sheet's pointer handling, drift or growth animations.
+/// its romanized and translation lanes, but without the sheet's pointer handling, drift or
+/// growth animations.
 pub(crate) fn verse(
     line: &LyricsLine,
     look: VerseLook,
@@ -247,16 +248,21 @@ pub(crate) fn verse(
                 .when_some(
                     selected_romanization(&line.romanized, look.scripts),
                     |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
+                )
+                .when_some(
+                    selected_translation(&line.translated, look.translation),
+                    |this, text| this.child(translation_lyrics_lane(text, None, look.lane, theme)),
                 ),
         )
         .haze(haze, look.size * BLUR * haze)
 }
 
-/// Unsynced lyrics as one paragraph, each line over its romanization when it has one, wrapped
-/// to `width` when they read right to left.
+/// Unsynced lyrics as one paragraph, each line over its romanization and translation when it
+/// has them, wrapped to `width` when they read right to left.
 pub(super) fn plain_lyrics(
     text: &str,
     romanized: Option<String>,
+    translated: Option<String>,
     width: Pixels,
     sung: &Sung,
     window: &mut Window,
@@ -265,6 +271,22 @@ pub(super) fn plain_lyrics(
     let romanized_lines = romanized
         .as_deref()
         .map_or_else(Vec::new, |text| text.lines().collect::<Vec<_>>());
+    let translated_lines = translated
+        .as_deref()
+        .map_or_else(Vec::new, |text| text.lines().collect::<Vec<_>>());
+    // Each translation line wraps the same way, at the lane size.
+    let translated_rows = translated.as_deref().map(|text| {
+        text.lines()
+            .map(|line| {
+                has_right_to_left(line)
+                    .then(|| lyrics_wrap_rows(&lyrics_parts(line, None), sung.lane, width, window))
+                    .flatten()
+                    .filter(|plan| !plan.text.is_empty())
+                    .map(|plan| plan.text)
+            })
+            .collect::<Vec<_>>()
+    });
+    let has_lanes = romanized.is_some() || translated.is_some();
     // gpui wraps text by assuming each glyph sits right of the one before it, which right-to-left
     // text breaks, so such lyrics are wrapped here
     let rows = has_right_to_left(text).then(|| {
@@ -291,7 +313,7 @@ pub(super) fn plain_lyrics(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(sung.theme.foreground)
         .when(sung.mirrored, |this| this.text_right())
-        .map(|this| match (&rows, romanized.is_some()) {
+        .map(|this| match (&rows, has_lanes) {
             (None, false) => this.child(SharedString::from(text.to_owned())),
             _ => this.children(text.lines().enumerate().map(|(index, line)| {
                 let spoken = match &rows {
@@ -299,6 +321,7 @@ pub(super) fn plain_lyrics(
                     None => div().child(SharedString::from(line.to_owned())),
                 };
                 let romanized = romanized_lines.get(index).filter(|line| !line.is_empty());
+                let translated = translated_lines.get(index).filter(|line| !line.is_empty());
                 div()
                     .flex()
                     .flex_col()
@@ -308,6 +331,18 @@ pub(super) fn plain_lyrics(
                             romanized_lyrics_lane((*line).to_owned(), sung.lane, &sung.theme)
                                 .font_weight(FontWeight::NORMAL),
                         )
+                    })
+                    .when_some(translated, |this, line| {
+                        let rows = translated_rows
+                            .as_ref()
+                            .and_then(|rows| rows.get(index))
+                            .and_then(Option::as_deref);
+                        this.child(translation_lyrics_lane(
+                            (*line).to_owned(),
+                            rows,
+                            sung.lane,
+                            &sung.theme,
+                        ))
                     })
             })),
         })
@@ -1095,6 +1130,38 @@ pub(super) fn romanized_lyrics_lane(text: String, size: Pixels, theme: &ui::Them
         .text_size(size)
         .text_color(quiet(theme))
         .child(SharedString::from(text))
+}
+
+pub(super) fn selected_translation(translated: &Option<String>, show: bool) -> Option<String> {
+    let translated = translated.as_ref()?;
+    show.then(|| translated.clone())
+}
+
+/// A translation under a line, set like the romanized lane but in the regular weight.
+/// The translation reads right to left, so rows `lyrics_wrap_rows` already broke are laid out
+/// one line each and never wrap again, and a line without rows sits against the right edge.
+pub(super) fn translation_lyrics_lane(
+    text: String,
+    rows: Option<&[SharedString]>,
+    size: Pixels,
+    theme: &ui::Theme,
+) -> Div {
+    let lane = div()
+        .text_size(size)
+        .text_color(quiet(theme))
+        .font_weight(FontWeight::NORMAL);
+    match rows {
+        Some(rows) => lane.flex().flex_col().children(rows.iter().map(|row| {
+            div()
+                .w_full()
+                .whitespace_nowrap()
+                .text_right()
+                .child(row.clone())
+        })),
+        None => lane
+            .when(has_right_to_left(&text), |this| this.text_right())
+            .child(SharedString::from(text)),
+    }
 }
 
 fn karaoke_window(line_start: Duration, words: &[LyricsWord], index: usize) -> Span {

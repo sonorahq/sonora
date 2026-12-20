@@ -30,5 +30,10 @@ tempfile.workspace = true
 tokio.workspace = true
 widevine.workspace = true
 
+[dev-dependencies]
+# The translation tests build a client, and reqwest is built without a crypto
+# provider, so the tests install ring themselves the way the app does.
+rustls.workspace = true
+
 [lints]
 workspace = true

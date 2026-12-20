@@ -25,6 +25,7 @@ pub fn plain(text: impl Into<String>) -> Lyrics {
     Lyrics::Plain {
         text: lrc::untagged(&text.into()),
         romanized: None,
+        translated: None,
     }
 }
 
@@ -292,7 +293,9 @@ fn stretched_shout(text: &str) -> bool {
 
 /// What two sheets share when they are the same lyrics: their letters and digits, lowercased,
 /// behind what kind of sheet they are. It is written into one buffer sized for the whole sheet.
-fn fingerprint(lyrics: &Lyrics) -> String {
+/// A translation never changes it: the same words keep the same print whatever language they
+/// were translated into.
+pub fn fingerprint(lyrics: &Lyrics) -> String {
     let trim = |print: &mut String, text: &str| {
         print.extend(
             text.chars()
@@ -445,6 +448,7 @@ mod tests {
             end: Some(Duration::from_secs(end)),
             text: text.to_owned(),
             romanized: None,
+            translated: None,
             words: None,
             secondary: Vec::new(),
             voice: Voice::Lead,

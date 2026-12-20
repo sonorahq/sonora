@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Lyrics can be translated into the language chosen in Settings → Lyrics, showing the translation under each line. Translation is off until it is turned on there.
+
 ### Changed
 
 - Plain lyrics you scroll yourself stay put until you press follow.

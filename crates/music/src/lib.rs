@@ -29,6 +29,7 @@ pub mod tls;
 pub use item_id::ItemId;
 mod track_id;
 pub use track_id::TrackId;
+pub mod translate;
 pub mod trouble;
 pub mod universal;
 pub mod vault;
@@ -342,7 +343,6 @@ pub trait MusicApi: Send + Sync {
             .collect()
             .await)
     }
-
     /// Tells the provider's own server whether a track is playing and where it is. It is sent on
     /// every start, pause, seek and stop, and as `Report::Progress` every few seconds while the
     /// track plays, and never counts as a listen. A provider that keeps no
@@ -1564,7 +1564,6 @@ pub trait MusicProvider: Send + Sync {
         self.sign_in(SignIn::Path(paths), Arc::new(|_| {}), receiver)
             .await
     }
-
     async fn sign_in(
         &self,
         method: SignIn,

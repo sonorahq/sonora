@@ -26,6 +26,7 @@ common-open-named = باز کردن { $name }
 shelf-earlier = پیش‌تر
 common-local-files = فایل‌های محلی
 common-server-address = آدرس سرور
+common-required = الزامی
 common-api-key = کلید API
 common-not-now = فعلاً نه
 common-not-connected = متصل نیست

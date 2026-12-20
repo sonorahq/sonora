@@ -370,6 +370,7 @@ pub fn init(
     let settings = cx.new(|cx| {
         let mut settings = AppSettings::load(database.clone());
         settings.watch_files(cx);
+        settings.load_translation_keys(cx);
         settings.report_broken(cx);
         settings.save_state_on_quit(cx);
         settings

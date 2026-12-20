@@ -79,20 +79,40 @@ impl Sheets {
             .lyrics(key, VERSION)
             .inspect_err(|error| log::warn!("lyrics: cannot read the cached sheet: {error:#}"))
             .ok()??;
-        let kept: Kept = serde_json::from_str(&value)
-            .inspect_err(|error| log::warn!("lyrics: cannot read the cached sheet: {error}"))
-            .ok()?;
-        let answered = kept
-            .answered
-            .iter()
-            .filter_map(|source| known.iter().copied().find(|name| name == source))
-            .collect();
-        let hits = kept
-            .hits
-            .into_iter()
-            .filter_map(|held| held.hit(known))
-            .collect();
-        Some((hits, answered))
+        parse(&value, known)
+    }
+
+    /// The newest answer stored under a key starting with `prefix`. This is how a
+    /// record written under an older key shape for the same track is found again.
+    pub(crate) fn get_prefix(
+        &self,
+        prefix: &str,
+        known: &[&'static str],
+    ) -> Option<(Vec<LyricsHit>, Vec<&'static str>)> {
+        self.matching(prefix, "", known).into_iter().next()
+    }
+
+    /// Every answer stored under a key starting with `prefix` and ending with
+    /// `suffix`, newest first.
+    pub(crate) fn matching(
+        &self,
+        prefix: &str,
+        suffix: &str,
+        known: &[&'static str],
+    ) -> Vec<(Vec<LyricsHit>, Vec<&'static str>)> {
+        if PASSING {
+            return Vec::new();
+        }
+        let rows = match self.cache.lyrics_matching(prefix, suffix, VERSION) {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("lyrics: cannot read the cached sheet: {error:#}");
+                return Vec::new();
+            }
+        };
+        rows.iter()
+            .filter_map(|(_, value)| parse(value, known))
+            .collect()
     }
 
     /// An answer to store under `key`, stamped with the time it was found.
@@ -140,6 +160,23 @@ impl Sheets {
         });
         self.cache.keep_lyrics(VERSION, rows, CAPACITY)
     }
+}
+
+fn parse(value: &str, known: &[&'static str]) -> Option<(Vec<LyricsHit>, Vec<&'static str>)> {
+    let kept: Kept = serde_json::from_str(value)
+        .inspect_err(|error| log::warn!("lyrics: cannot read the cached sheet: {error}"))
+        .ok()?;
+    let answered = kept
+        .answered
+        .iter()
+        .filter_map(|source| known.iter().copied().find(|name| name == source))
+        .collect();
+    let hits = kept
+        .hits
+        .into_iter()
+        .filter_map(|held| held.hit(known))
+        .collect();
+    Some((hits, answered))
 }
 
 impl Held {

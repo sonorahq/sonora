@@ -124,6 +124,7 @@ fn line(line: &Line) -> Option<LyricsLine> {
         end: stamp(line.end_time_ms).filter(|end| *end > start),
         text: text.to_owned(),
         romanized: None,
+        translated: None,
         words,
         secondary: Vec::new(),
         voice: Voice::Lead,

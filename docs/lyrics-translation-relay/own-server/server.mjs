@@ -1,0 +1,91 @@
+// A small relay that lets Sonora translate lyrics through Gemini in places
+// where Gemini is not reachable directly. It speaks the OpenAI chat completions
+// shape on its front door and calls Gemini on its back door, so in Sonora you
+// pick the OpenAI-compatible service and paste this server's address as the
+// server address, with the model name below.
+//
+// Run it with Node 18 or later (no dependencies to install):
+//   GEMINI_API_KEY=YOUR_GEMINI_API_KEY RELAY_KEY=YOUR_RELAY_KEY node server.mjs
+//
+// Your Gemini API key lives only in the environment: never paste it into this
+// file. The relay key is a password of your own choosing that keeps strangers
+// from spending your Gemini quota: Sonora sends it as the API key, and the
+// server checks it matches before calling Gemini. Set RELAY_KEY to the same
+// string you save as the API key in Sonora; leave it unset only on a server
+// nobody else can reach.
+
+import http from "node:http";
+
+const PORT = Number(process.env.PORT ?? 8080);
+const MODEL = "gemini-3.5-flash-lite";
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const RELAY_KEY = process.env.RELAY_KEY;
+
+if (!GEMINI_API_KEY) {
+  console.error("Set GEMINI_API_KEY first.");
+  process.exit(1);
+}
+
+const server = http.createServer(async (request, response) => {
+  if (request.method !== "POST" || !request.url.endsWith("/chat/completions")) {
+    response.writeHead(404).end("Not found");
+    return;
+  }
+  if (RELAY_KEY && request.headers.authorization !== `Bearer ${RELAY_KEY}`) {
+    response.writeHead(401).end("Unauthorized");
+    return;
+  }
+  const chunks = [];
+  for await (const chunk of request) {
+    chunks.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+  } catch {
+    response.writeHead(400).end("Bad request");
+    return;
+  }
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const prompt = messages
+    .map((message) => message.content ?? "")
+    .filter(Boolean)
+    .join("\n\n");
+  if (!prompt) {
+    response.writeHead(400).end("Bad request");
+    return;
+  }
+  const gemini = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0 },
+      }),
+    },
+  );
+  if (!gemini.ok) {
+    response.writeHead(gemini.status).end("Gemini request failed");
+    return;
+  }
+  const data = await gemini.json();
+  const text = (data.candidates ?? [])
+    .flatMap((candidate) => candidate.content?.parts ?? [])
+    .map((part) => part.text ?? "")
+    .join("");
+  response.writeHead(200, { "Content-Type": "application/json" });
+  response.end(
+    JSON.stringify({
+      choices: [{ message: { role: "assistant", content: text } }],
+    }),
+  );
+});
+
+server.listen(PORT, () => {
+  console.log(`Lyrics relay listening on http://localhost:${PORT}`);
+});
