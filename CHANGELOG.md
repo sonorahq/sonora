@@ -11,11 +11,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Turn on a limiter in the advanced equalizer to boost without clipping.
 - Radio stations show the logo uploaded for them on Navidrome.
+- Volume mixers on Linux show the song Sonora is playing.
 - Sort a playlist by play count, and playlists or favorites by your own plays.
 
 ### Fixed
 
 - On macOS the mini player stays on top when you switch apps.
+- In Now playing the view picker glides smoothely.
+- The mini player button is gone from the player bar unless you add it back.
 
 ## [0.55.0] - 2026-12-18
 

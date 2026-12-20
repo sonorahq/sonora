@@ -84,6 +84,7 @@ MAP = {
     "pause": ("pause", "pause-linear", "pause-line"),
     "pause-filled": ("pause-solid", "pause-bold", "pause-fill"),
     "pencil": ("edit-pencil", "pen-linear", "pencil-line"),
+    "picture-in-picture-2": (None, "pip-linear", "picture-in-picture-line"),
     "pin": ("pin", "pin-linear", "pushpin-line"),
     "play": ("play", "play-linear", "play-line"),
     "play-filled": ("play-solid", "play-bold", "play-fill"),
@@ -132,7 +133,7 @@ MIRROR = {
 }
 
 # Lucide icons the pack has no counterpart for, redrawn at the pack's own stroke width.
-RESTROKE = {"guitar"}
+RESTROKE = {"guitar", "picture-in-picture-2"}
 
 STROKE = {
     "iconoir": 1.5,

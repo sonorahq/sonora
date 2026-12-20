@@ -1488,7 +1488,7 @@ dependencies = [
 [[package]]
 name = "cpal"
 version = "0.18.2"
-source = "git+https://github.com/sonorahq/cpal?rev=d21e44efd9a99c420d57faf3e089be729a1d33fa#d21e44efd9a99c420d57faf3e089be729a1d33fa"
+source = "git+https://github.com/sonorahq/cpal?rev=1be948b02370287ca34d83690c8f3405826de42e#1be948b02370287ca34d83690c8f3405826de42e"
 dependencies = [
  "alsa",
  "alsa-sys",
@@ -6047,8 +6047,7 @@ dependencies = [
 [[package]]
 name = "pulseaudio"
 version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ba79a4c6904c987cc31fa50e9b750539404511c2dbd9ce95e5e58444177a21e"
+source = "git+https://github.com/sonorahq/pulseaudio-rs?rev=6c8795716b8ef598425c204806064170602f89ab#6c8795716b8ef598425c204806064170602f89ab"
 dependencies = [
  "bitflags",
  "byteorder",
@@ -6637,7 +6636,7 @@ dependencies = [
 [[package]]
 name = "rodio"
 version = "0.22.2"
-source = "git+https://github.com/sonorahq/rodio?rev=aae5ad20127b258f293c1a073d3692bfa81c52ac#aae5ad20127b258f293c1a073d3692bfa81c52ac"
+source = "git+https://github.com/sonorahq/rodio?rev=d746358c795fd905a80ee1a28fca2dce14d5205b#d746358c795fd905a80ee1a28fca2dce14d5205b"
 dependencies = [
  "atomic_float",
  "cpal",
@@ -8059,7 +8058,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

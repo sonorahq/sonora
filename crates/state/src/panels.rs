@@ -176,7 +176,9 @@ impl Item {
     ];
 
     /// The id the item is stored under. A sidebar row shares its id with `router::NavEntry`, so
-    /// the entries an older Sonora hid carry over.
+    /// the entries an older Sonora hid carry over. Sonora 0.55 put the mini player button in
+    /// every player bar, so its id changed to drop the old `mini-player` from every stored
+    /// arrangement once and leave the button on the customize page.
     pub fn id(self) -> &'static str {
         match self {
             Self::Home => "home",
@@ -195,7 +197,7 @@ impl Item {
             Self::Forward => "forward",
             Self::Refresh => "refresh",
             Self::Fullscreen => "fullscreen",
-            Self::MiniPlayer => "mini-player",
+            Self::MiniPlayer => "mini-player-button",
             Self::Lyrics => "lyrics",
             Self::Queue => "queue",
             Self::Members => "members",
@@ -239,7 +241,7 @@ impl Default for Panels {
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
                 vec![Sessions, Comments, Lyrics, Queue],
-                vec![MiniPlayer, Fullscreen],
+                vec![Fullscreen],
             ],
         }
     }
@@ -268,7 +270,7 @@ impl Panels {
     /// Reads a stored arrangement leniently. An unknown id, an item in a slot that cannot hold it
     /// and a second copy of an item that cannot repeat are all dropped. An arrangement stored
     /// before the player bar had an end slot kept a fullscreen button there that no slot named,
-    /// so the button moves into that slot with the mini player button before it.
+    /// so the button moves into that slot.
     pub(crate) fn read(stored: &StoredPanels) -> Self {
         let mut panels = Self {
             slots: Default::default(),
@@ -285,13 +287,7 @@ impl Panels {
         }
         if !stored.contains_key(Slot::PlayerEnd.id()) {
             panels.hide(Item::Fullscreen);
-            let end = panels
-                .find(Item::MiniPlayer)
-                .is_none()
-                .then_some(Item::MiniPlayer);
-            panels
-                .slot_mut(Slot::PlayerEnd)
-                .extend(end.into_iter().chain([Item::Fullscreen]));
+            panels.slot_mut(Slot::PlayerEnd).push(Item::Fullscreen);
         }
         panels
     }
@@ -443,11 +439,19 @@ mod tests {
             (Slot::Player, &[Item::Lyrics]),
         ]);
         let panels = Panels::read(&older);
-        assert_eq!(
-            panels.slot(Slot::PlayerEnd),
-            [Item::MiniPlayer, Item::Fullscreen]
-        );
+        assert_eq!(panels.slot(Slot::PlayerEnd), [Item::Fullscreen]);
         assert!(panels.slot(Slot::TitleEnd).is_empty());
+    }
+
+    #[test]
+    fn mini_player_button_stored_by_0_55_is_dropped() {
+        let released = BTreeMap::from([(
+            Slot::PlayerEnd.id().to_owned(),
+            vec!["mini-player".to_owned(), Item::Fullscreen.id().to_owned()],
+        )]);
+        let panels = Panels::read(&released);
+        assert!(!panels.holds(Item::MiniPlayer));
+        assert_eq!(panels.slot(Slot::PlayerEnd), [Item::Fullscreen]);
     }
 
     #[test]

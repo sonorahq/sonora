@@ -101,6 +101,12 @@ const SPATIAL_DRAIN: Duration = Duration::from_secs(1);
 /// It runs at the rate the device runs at and closes when the last output on it drops.
 static ACTIVE_DEVICE: Mutex<Weak<Device>> = Mutex::new(Weak::new());
 
+/// What the stream is called on a sound server, which volume mixers list under Sonora.
+static STREAM_NAME: Mutex<Option<String>> = Mutex::new(None);
+
+/// Held while a stream is renamed, so renames take turns and the last one applies the newest name.
+static RENAMING: Mutex<()> = Mutex::new(());
+
 /// Mutex that is held while a device is being opened.
 static DEVICE_OPEN: Mutex<()> = Mutex::new(());
 
@@ -607,6 +613,7 @@ impl Device {
         wait_until_released(&id);
         let open = Arc::new(Self::open_as(&device, &id, access, spatial)?);
         *ACTIVE_DEVICE.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&open);
+        rename_in_background();
         spawn_watcher(Arc::downgrade(&open));
         DeviceSelection::lock().clear_failure(&id);
         announce_device_changes();
@@ -988,6 +995,20 @@ impl Stream {
         }
     }
 
+    /// Renames the stream on a sound server, which waits on the server's answer. Only
+    /// PulseAudio streams have a name to change.
+    fn rename(&self, name: &str) {
+        #[cfg(target_os = "linux")]
+        if let Self::Shared(stream) = self
+            && let cpal::platform::StreamInner::PulseAudio(stream) = stream.cpal_stream().as_inner()
+            && let Err(error) = stream.set_name(name)
+        {
+            log::debug!("output: cannot rename the stream: {error}");
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = name;
+    }
+
     /// The rate an exclusive stream opens at when no other is wanted, or `None` for a shared one,
     /// which runs at whatever the system runs the device at.
     fn own_rate(&self) -> Option<u32> {
@@ -1192,6 +1213,42 @@ pub fn open(id: Option<&str>) -> Result<Opened> {
     Ok(Opened {
         _device: Some(Device::open_now(device, exclusive, spatial)?),
     })
+}
+
+/// Calls the stream `name` on a sound server, now and whenever it reopens, so volume mixers can
+/// show what plays.
+pub fn name_stream(name: String) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    *STREAM_NAME.lock().unwrap_or_else(PoisonError::into_inner) = Some(name);
+    rename_in_background();
+}
+
+/// Gives the open stream the newest name on a thread of its own, since a rename waits on the
+/// server. Does nothing until a name is set.
+fn rename_in_background() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    thread::spawn(|| {
+        let _turn = RENAMING.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(name) = STREAM_NAME
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return;
+        };
+        let Some(device) = ACTIVE_DEVICE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .upgrade()
+        else {
+            return;
+        };
+        device.stream.rename(&name);
+    });
 }
 
 /// Plays on the device with `id` from now on, or on the system's default when `id` is `None`.

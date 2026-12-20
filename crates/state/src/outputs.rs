@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{App, Context, Entity, Subscription, Task};
+use i18n::t;
 use music::output::{self, DeviceInfo, DeviceOption, Failure, Opened, OutputId, Sink};
 
 use crate::{AppSettings, Io, Outcome, Playback, Toasts, join};
@@ -54,6 +55,9 @@ pub struct Outputs {
     rate_failure: Option<String>,
     /// Lets the device go when the app quits, so it is not left at a track's rate.
     _quit: Subscription,
+    /// What the stream was last called, so a playback change that keeps the song renames nothing.
+    stream_name: Option<String>,
+    _playing: Subscription,
 }
 
 impl Outputs {
@@ -92,6 +96,8 @@ impl Outputs {
             std::future::ready(())
         });
 
+        let playing = cx.observe(&playback, |this, _, cx| this.name_stream(cx));
+
         let mut outputs = Self {
             settings,
             playback,
@@ -111,9 +117,34 @@ impl Outputs {
             rate_failure: output::rate_failure(),
             _quit: quit,
             _watch: watch,
+            stream_name: None,
+            _playing: playing,
         };
         outputs.refresh(cx);
+        outputs.name_stream(cx);
         outputs
+    }
+
+    /// Names the stream after the playing song, which volume mixers show under Sonora. Once
+    /// nothing plays it keeps the last song's name until the next one starts.
+    fn name_stream(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.playback.read(cx).track() else {
+            return;
+        };
+        let name = match track.artists.is_empty() {
+            true => t!("output-stream-title", title = track.name.as_str()),
+            false => t!(
+                "output-stream-track",
+                title = track.name.as_str(),
+                artists = &*track.artists
+            ),
+        }
+        .to_string();
+        if self.stream_name.as_ref() == Some(&name) {
+            return;
+        }
+        output::name_stream(name.clone());
+        self.stream_name = Some(name);
     }
 
     pub fn devices(&self) -> &[DeviceOption] {
