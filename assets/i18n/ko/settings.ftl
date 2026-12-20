@@ -500,6 +500,7 @@ settings-provider-accounts = 계정
 settings-provider-status-account = { $status } · { $account }
 settings-profile-account = { $provider } · { $account }
 settings-sign-out = 로그아웃
+settings-provider-edit = 서버 편집
 settings-lastfm = Last.fm
 settings-lastfm-detail = 2026년 12월 1일부터 Last.fm은 Last.fm Pro 계정만 지원합니다.
 settings-librefm = Libre.fm
