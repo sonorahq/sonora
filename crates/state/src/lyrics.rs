@@ -1095,11 +1095,7 @@ impl Lyrics {
 
             this.update(cx, |this, cx| {
                 let current_request = this.settings.read(cx).translation_request();
-                if (
-                    current_request.cache_identity(),
-                    current_request.target,
-                ) != identity
-                {
+                if (current_request.cache_identity(), current_request.target) != identity {
                     for hit in &mut ranked {
                         drop_translations(&mut hit.lyrics);
                     }
