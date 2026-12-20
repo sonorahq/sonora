@@ -277,7 +277,7 @@ pub fn translation_client() -> reqwest::Client {
         // same rule as the configured address applies to every hop.
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if secure_url(attempt.url()) {
-                attempt.follow()
+                reqwest::redirect::Policy::limited(10).redirect(attempt)
             } else {
                 attempt.error("redirect to an insecure address")
             }
