@@ -254,7 +254,7 @@ impl Field {
         self
     }
 
-    /// A muted line under the control that says what goes in it.
+    /// A small muted line under the control that says what goes in it.
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = Some(note.into());
         self
@@ -340,7 +340,7 @@ impl RenderOnce for Field {
                     .id(ElementId::NamedChild(owner, "field-note".into()))
                     .role(Role::Paragraph)
                     .aria_label(note.clone())
-                    .text_size(body)
+                    .text_size(theme.text(Text::Small))
                     .text_color(muted)
                     .child(note)
                     .into_any_element()
