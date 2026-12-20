@@ -1214,6 +1214,7 @@ impl Detail {
             for (index, batch) in albums.chunks(COUNT_BATCH).enumerate() {
                 let catalog = catalog.clone();
                 let batch = batch.to_vec();
+                let asked = batch.clone();
                 let read = io.spawn(async move {
                     let read = batch.iter().map(|album| catalog.album(album.as_str()));
                     let mut found = Vec::new();
@@ -1232,9 +1233,9 @@ impl Detail {
                     tokio::time::sleep(COUNT_PAUSE).await;
                     (found, failed)
                 });
-                let Ok((found, failed)) = read.await else {
-                    return;
-                };
+                // a batch whose io task died failed as a whole, so the run still ends and frees
+                // `plays_task`
+                let (found, failed) = read.await.unwrap_or_else(|_| (Vec::new(), asked));
                 let unasked = match failed.is_empty() {
                     true => &[][..],
                     false => albums.get((index + 1) * COUNT_BATCH..).unwrap_or_default(),
