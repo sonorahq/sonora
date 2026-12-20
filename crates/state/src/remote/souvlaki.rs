@@ -147,20 +147,33 @@ fn transport(
     hwnd: *mut c_void,
     commands: &mpsc::UnboundedSender<Command>,
 ) -> windows::core::Result<windows::Media::SystemMediaTransportControls> {
-    use windows::Foundation::TypedEventHandler;
-    use windows::Media::{
-        AutoRepeatModeChangeRequestedEventArgs, MediaPlaybackAutoRepeatMode,
-        ShuffleEnabledChangeRequestedEventArgs, SystemMediaTransportControls,
-    };
+    use windows::Media::SystemMediaTransportControls;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
-    use windows::core::Ref;
 
     let interop = windows::core::factory::<
         SystemMediaTransportControls,
         ISystemMediaTransportControlsInterop,
     >()?;
     let controls: SystemMediaTransportControls = unsafe { interop.GetForWindow(HWND(hwnd)) }?;
+    if let Err(error) = listen(&controls, commands) {
+        log::warn!("remote: cannot listen for shuffle and repeat: {error}");
+    }
+    Ok(controls)
+}
+
+/// Sends the shuffle and repeat that a media widget asks `controls` for to `commands`.
+#[cfg(target_os = "windows")]
+fn listen(
+    controls: &windows::Media::SystemMediaTransportControls,
+    commands: &mpsc::UnboundedSender<Command>,
+) -> windows::core::Result<()> {
+    use windows::Foundation::TypedEventHandler;
+    use windows::Media::{
+        AutoRepeatModeChangeRequestedEventArgs, MediaPlaybackAutoRepeatMode,
+        ShuffleEnabledChangeRequestedEventArgs,
+    };
+    use windows::core::Ref;
 
     let sender = commands.clone();
     controls.ShuffleEnabledChangeRequested(&TypedEventHandler::new(
@@ -182,7 +195,7 @@ fn transport(
             Ok(())
         },
     ))?;
-    Ok(controls)
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
