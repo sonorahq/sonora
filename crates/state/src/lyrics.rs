@@ -943,7 +943,7 @@ impl Lyrics {
         let query = self.query(&track, &id, cx);
         let ranking = Arc::new(self.ranking(query.clone()));
         let request = self.settings.read(cx).translation_request();
-        let identity = (request.cache_identity(), request.target);
+        let identity = (request.cache_identity(), request.target.clone());
         let provider_names: Vec<&'static str> = self
             .providers
             .iter()
@@ -1771,7 +1771,7 @@ impl Lyrics {
         };
         let id = id.to_string();
         let request = self.settings.read(cx).translation_request();
-        let identity = (request.cache_identity(), request.target);
+        let identity = (request.cache_identity(), request.target.clone());
         let wanted: Vec<LyricsHit> = self
             .hits
             .iter()
