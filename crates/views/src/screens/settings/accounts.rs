@@ -66,6 +66,8 @@ pub(super) struct Account {
     /// The accounts or channels the stored sign-in can act as, which the card's switch menu
     /// lists once there are two.
     identities: Vec<music::Identity>,
+    /// The stored sign-in the card's pencil button edits, for a server of the user's own.
+    connection: Option<Box<music::Connection>>,
     options: Vec<SignIn>,
     web_sign_in: bool,
     stored: bool,
@@ -859,6 +861,7 @@ impl SettingsView {
                     spare,
                     active: active(&info),
                     identities: info.identities,
+                    connection: info.connection,
                     options: info.options,
                     web_sign_in: info.web_sign_in,
                     stored: info.stored,
@@ -932,6 +935,7 @@ impl SettingsView {
             kept,
             spare,
             identities,
+            connection,
             options,
             web_sign_in,
             stored,
@@ -991,8 +995,10 @@ impl SettingsView {
                     };
                     self.accounts_picker(slug, kept, identities, spare, pending, cx)
                 });
+                let edit =
+                    connection.map(|connection| self.edit_button(slug, connection, pending, cx));
                 Offer::Choice {
-                    tools: accounts.into_iter().collect(),
+                    tools: edit.into_iter().chain(accounts).collect(),
                     leave: Some(self.sign_out_button(slug, slug, pending, cx)),
                 }
             }
@@ -1179,6 +1185,34 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// The pencil that opens the stored sign-in of `slug` for editing, prefilled from
+    /// `connection`.
+    fn edit_button(
+        &self,
+        slug: &'static str,
+        connection: Box<music::Connection>,
+        pending: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = *cx.theme();
+
+        Button::new(SharedString::from(format!("edit-{slug}")))
+            .ghost()
+            .icon("icons/pencil.svg")
+            .tooltip("settings-provider-edit")
+            .tint(theme.muted_foreground)
+            .size(theme.metrics.control_small)
+            .px_0()
+            .disabled(pending)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.credentials.fill(&connection, cx);
+                this.editing_credentials = true;
+                this.credentials_for = Some(slug);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     /// The button that signs `slug` out, carrying `id` so the offline card's never clashes
     /// with a provider's own.
     fn sign_out_button(
@@ -1331,12 +1365,14 @@ impl SettingsView {
     }
 
     pub(super) fn open_credentials(&mut self, slug: &'static str, cx: &mut Context<Self>) {
+        self.editing_credentials = false;
         self.credentials_for = Some(slug);
         cx.notify();
     }
 
     pub(super) fn clear_credentials(&mut self, cx: &mut Context<Self>) {
         self.credentials_for = None;
+        self.editing_credentials = false;
         self.credentials.clear(cx);
     }
 
@@ -1349,26 +1385,19 @@ impl SettingsView {
         let Some(slug) = self.credentials_for else {
             return;
         };
-        let Some((server, username, password)) = self.credentials.filled(slug, cx) else {
+        let editing = self.editing_credentials;
+        let Some(method) = self.credentials.filled(slug, editing, cx) else {
             return;
         };
         self.clear_credentials(cx);
-        self.session.update(cx, |session, cx| {
-            session.sign_in(
-                slug,
-                SignIn::Credentials {
-                    server,
-                    username,
-                    password,
-                },
-                cx,
-            )
-        });
+        self.session
+            .update(cx, |session, cx| session.sign_in(slug, method, cx));
     }
 
     pub(super) fn credentials_prompt(&self, cx: &mut Context<Self>) -> impl IntoElement {
         CredentialsPrompt::new(&self.credentials)
             .provider(self.credentials_for.unwrap_or("subsonic"))
+            .editing(self.editing_credentials)
             .on_submit(cx.listener(|this, _, _, cx| this.submit_credentials(cx)))
             .on_cancel(cx.listener(|this, _, _, cx| this.abandon_credentials(cx)))
     }

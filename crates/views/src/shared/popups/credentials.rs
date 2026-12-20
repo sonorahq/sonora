@@ -4,17 +4,20 @@ use gpui::{
     App, AppContext as _, Entity, Focusable as _, IntoElement, RenderOnce, Window, div, prelude::*,
 };
 use i18n::t;
+use music::SignIn;
 use ui::{Button, Field, Form, Input, Modal};
 
 type Action = Rc<dyn Fn(&(), &mut Window, &mut App)>;
 
-/// The fields of a sign-in to a server of the user's own: its address, the username and the
-/// password. The screen that offers the sign-in keeps them, so what is typed survives a redraw.
+/// The fields of a sign-in to a server of the user's own: its address, the username, the
+/// password and the name the user gives the connection. The screen that offers the sign-in
+/// keeps them, so what is typed survives a redraw.
 #[derive(Clone)]
 pub(crate) struct Credentials {
     server: Entity<Input>,
     username: Entity<Input>,
     password: Entity<Input>,
+    name: Entity<Input>,
 }
 
 impl Credentials {
@@ -23,6 +26,9 @@ impl Credentials {
             server: cx.new(|cx| Input::new("login-server-hint", cx).name("common-server-address")),
             username: cx.new(|cx| Input::new("", cx).name("login-username-hint")),
             password: cx.new(|cx| Input::new("", cx).name("login-password-hint").masked()),
+            name: cx.new(|cx| {
+                Input::new("login-connection-name-hint", cx).name("login-connection-name")
+            }),
         };
         // a field marked as missing loses the mark as soon as something is typed into it
         for field in fields.all() {
@@ -36,8 +42,22 @@ impl Credentials {
         fields
     }
 
-    fn all(&self) -> [&Entity<Input>; 3] {
-        [&self.server, &self.username, &self.password]
+    fn all(&self) -> [&Entity<Input>; 4] {
+        [&self.server, &self.username, &self.password, &self.name]
+    }
+
+    /// Fills the fields from a stored sign-in for editing it, leaving the password empty so
+    /// the stored one stays unless the user types another.
+    pub(crate) fn fill(&self, connection: &music::Connection, cx: &mut App) {
+        self.clear(cx);
+        let name = connection.name.clone().unwrap_or_default();
+        for (field, text) in [
+            (&self.server, connection.server.as_str()),
+            (&self.username, connection.username.as_str()),
+            (&self.name, name.as_str()),
+        ] {
+            field.update(cx, |input, cx| input.set_text(text, cx));
+        }
     }
 
     /// Empties every field and clears the missing marks.
@@ -50,19 +70,26 @@ impl Credentials {
         }
     }
 
-    /// The address, username and password typed for the account `slug`, or `None` while one of
-    /// them is missing. A Jellyfin account may have no password, and leaving out both the
-    /// username and the password signs in to Jellyfin by Quick Connect.
-    pub(crate) fn filled(&self, slug: &str, cx: &App) -> Option<(String, String, String)> {
+    /// The sign-in typed for the account `slug`, or `None` while a field it needs is missing.
+    /// A Jellyfin account may have no password, and leaving out both the username and the
+    /// password signs in to Jellyfin by Quick Connect. An edit of a stored sign-in (`editing`)
+    /// may leave the password empty to keep the stored one.
+    pub(crate) fn filled(&self, slug: &str, editing: bool, cx: &App) -> Option<SignIn> {
         let server = self.server.read(cx).text().to_string();
         let username = self.username.read(cx).text().to_string();
         let password = self.password.read(cx).text().to_string();
+        let name = self.name.read(cx).text().trim().to_string();
         let jellyfin = music::credentials::kind(slug) == "jellyfin";
         let quick_connect = jellyfin && username.trim().is_empty() && password.is_empty();
         let missing = server.trim().is_empty()
             || (username.trim().is_empty() && !quick_connect)
-            || (password.is_empty() && !jellyfin);
-        (!missing).then_some((server, username, password))
+            || (password.is_empty() && !jellyfin && !editing);
+        (!missing).then(|| SignIn::Credentials {
+            server,
+            username,
+            password,
+            name: (!name.is_empty()).then_some(name),
+        })
     }
 
     /// Marks every field in `needed` that is still empty and moves the focus to the first of
@@ -85,11 +112,13 @@ impl Credentials {
 }
 
 /// The dialog that asks for a server's address and the account on it. A Jellyfin server also
-/// offers Quick Connect, which needs only the address.
+/// offers Quick Connect, which needs only the address. A Subsonic server also takes a name for
+/// the connection, and the same dialog edits a stored Subsonic sign-in.
 #[derive(IntoElement)]
 pub(crate) struct CredentialsPrompt {
     fields: Credentials,
     provider: &'static str,
+    editing: bool,
     submit: Option<Action>,
     cancel: Option<Action>,
 }
@@ -99,6 +128,7 @@ impl CredentialsPrompt {
         Self {
             fields: fields.clone(),
             provider: "subsonic",
+            editing: false,
             submit: None,
             cancel: None,
         }
@@ -108,6 +138,13 @@ impl CredentialsPrompt {
     /// Subsonic's is the default.
     pub(crate) fn provider(mut self, slug: &'static str) -> Self {
         self.provider = slug;
+        self
+    }
+
+    /// Edits a stored sign-in instead of making a new one, so the password may stay empty to
+    /// keep the stored one and the button saves rather than signs in.
+    pub(crate) fn editing(mut self, editing: bool) -> Self {
+        self.editing = editing;
         self
     }
 
@@ -133,13 +170,23 @@ impl RenderOnce for CredentialsPrompt {
         let Self {
             fields,
             provider,
+            editing,
             submit,
             cancel,
         } = self;
         let jellyfin = music::credentials::kind(provider) == "jellyfin";
-        let (title, detail) = match jellyfin {
-            true => (t!("login-jellyfin-title"), t!("login-jellyfin-detail")),
-            false => (t!("login-server-title"), t!("login-server-detail")),
+        let named = music::credentials::kind(provider) == "subsonic";
+        let (title, detail) = match (editing, jellyfin) {
+            (true, _) => (
+                t!("login-server-edit-title"),
+                t!("login-server-edit-detail"),
+            ),
+            (false, true) => (t!("login-jellyfin-title"), t!("login-jellyfin-detail")),
+            (false, false) => (t!("login-server-title"), t!("login-server-detail")),
+        };
+        let submit_label = match editing {
+            true => t!("common-save"),
+            false => t!("login-server-submit"),
         };
         // the sign-in itself, which needs the password everywhere but on Jellyfin. On Jellyfin
         // empty account fields ask for Quick Connect, which keeps it in reach of Enter.
@@ -149,10 +196,10 @@ impl RenderOnce for CredentialsPrompt {
             Rc::new(move |_, window, cx| {
                 let blank = |field: &Entity<Input>| field.read(cx).text().is_empty();
                 let quick = jellyfin && blank(&fields.username) && blank(&fields.password);
-                let needed = match (jellyfin, quick) {
-                    (true, true) => vec![&fields.server],
-                    (true, false) => vec![&fields.server, &fields.username],
-                    (false, _) => vec![&fields.server, &fields.username, &fields.password],
+                let needed = match (jellyfin, quick, editing) {
+                    (true, true, _) => vec![&fields.server],
+                    (true, false, _) | (false, _, true) => vec![&fields.server, &fields.username],
+                    (false, _, false) => vec![&fields.server, &fields.username, &fields.password],
                 };
                 if !fields.check(&needed, window, cx) {
                     return;
@@ -195,7 +242,13 @@ impl RenderOnce for CredentialsPrompt {
                 Form::new("server-form")
                     .field(Field::new(&fields.server, cx).label(t!("common-server-address")))
                     .field(Field::new(&fields.username, cx).label(t!("login-username-hint")))
-                    .field(Field::new(&fields.password, cx).label(t!("login-password-hint")))
+                    .field(Field::new(&fields.password, cx).label(match editing {
+                        true => t!("login-password-keep"),
+                        false => t!("login-password-hint"),
+                    }))
+                    .when(named, |form| {
+                        form.field(Field::new(&fields.name, cx).label(t!("login-connection-name")))
+                    })
                     .on_submit(move |_, window, cx| submitted(&(), window, cx))
                     .on_dismiss(dismiss.clone()),
             )
@@ -210,10 +263,10 @@ impl RenderOnce for CredentialsPrompt {
                             .primary()
                             .large()
                             .w_full()
-                            .label(t!("login-server-submit"))
+                            .label(submit_label)
                             .on_click(move |_, window, cx| clicked(&(), window, cx)),
                     )
-                    .when(jellyfin, |this| {
+                    .when(jellyfin && !editing, |this| {
                         this.child(
                             Button::new("quick-connect")
                                 .outline()

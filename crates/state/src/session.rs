@@ -120,6 +120,9 @@ pub struct ProviderInfo {
     /// The accounts or channels the stored sign-in can act as without signing in again, the
     /// one in use marked. A switch between them is offered once there are two.
     pub identities: Vec<music::Identity>,
+    /// The stored sign-in to a server of the user's own, which settings offers to edit. `None`
+    /// for a slot with nothing stored and for a provider whose sign-in cannot be edited.
+    pub connection: Option<Box<music::Connection>>,
     pub active: bool,
     pub pending: bool,
     pub error: Option<Failure>,
@@ -505,6 +508,10 @@ impl Session {
                     identities: match stored[index] {
                         true => provider.identities(),
                         false => Vec::new(),
+                    },
+                    connection: match stored[index] {
+                        true => provider.connection().map(Box::new),
+                        false => None,
                     },
                     active: self.active == Some(index),
                     pending: self.awaiting == Some(index),
