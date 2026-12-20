@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures::future::join_all;
 use gpui::{App, Context, Entity, EventEmitter, Task};
-use music::features::PlaylistOrder;
+use music::features::{Playcounts, PlaylistOrder};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, ArtistRef, Contributor, ItemId, Playlist, PlaylistDetail,
     PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
@@ -238,7 +238,14 @@ impl Detail {
                     }
                 }
             }
-            SessionEvent::Reconnected | SessionEvent::WentOffline => {}
+            // the counts read so far stay, and the albums left are asked again once back online
+            SessionEvent::WentOffline => {
+                this.plays_task = None;
+                this.plays_asked.clear();
+                this.plays_failed.clear();
+                this.plays_scanned = (0, 0);
+            }
+            SessionEvent::Reconnected => {}
             SessionEvent::LocalChanged => {
                 if let (Some(kind), Some(id)) =
                     (this.kind, this.id.clone().filter(ItemId::is_local))
@@ -1190,7 +1197,11 @@ impl Detail {
         let Some(id) = self.id.clone() else {
             return;
         };
-        let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
+        let session = self.session.read(cx);
+        if !session.features_of(Shelf::of(&id)).has::<Playcounts>() {
+            return;
+        }
+        let Some(catalog) = session.catalog(Shelf::of(&id)) else {
             return;
         };
         self.plays_scanned = scan;
@@ -1414,12 +1425,14 @@ fn kept(kind: Collection, id: &ItemId, cx: &App) -> Option<Loaded> {
     }
 }
 
-/// A key that changes whenever a playlist's songs change, even one in the middle. Rows are
-/// refilled in place, so where they sit tells nothing.
+/// A key that changes whenever what `want_plays` reads off a playlist's rows changes, even in
+/// the middle. Rows are refilled in place, so where they sit tells nothing.
 fn rows_key(tracks: &[Track]) -> (usize, u64) {
     let mut hasher = DefaultHasher::new();
     for track in tracks {
         track.id.hash(&mut hasher);
+        track.album_id.hash(&mut hasher);
+        track.meta.playcount.is_some().hash(&mut hasher);
     }
     (tracks.len(), hasher.finish())
 }

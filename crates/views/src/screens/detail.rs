@@ -197,6 +197,8 @@ impl DetailView {
         });
 
         cx.observe(&detail, |this, detail, cx| {
+            // the columns come first, since a saved sort by a column the table lacks is dropped
+            this.retune(cx);
             let shown = detail.read(cx).id().cloned();
             if this.shown != shown {
                 this.shown = shown;
@@ -210,7 +212,6 @@ impl DetailView {
                 this.table.filter(FilterChange::Reset, cx);
                 this.restore_filters(cx);
             }
-            this.retune(cx);
             this.rebuild(cx);
             cx.notify();
         })
