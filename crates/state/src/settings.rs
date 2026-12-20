@@ -419,7 +419,7 @@ const DEFAULT_STARTUP: &str = "home";
 pub const SYSTEM_FONT: &str = "auto";
 /// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
 /// install prefers them.
-pub const LYRICS_SOURCES: [&str; 11] = [
+pub const LYRICS_SOURCES: [&str; 12] = [
     LOCAL,
     "Subsonic",
     "Jellyfin",
@@ -431,6 +431,7 @@ pub const LYRICS_SOURCES: [&str; 11] = [
     "LrcLib",
     "Kugou",
     "NetEase",
+    "Genius",
 ];
 
 /// A pin together with the provider it belongs to. The pin is flattened so the stored JSON
@@ -1092,7 +1093,7 @@ impl Default for Lyrics {
     fn default() -> Self {
         Self {
             enabled: true,
-            // Kugou and NetEase, the last two, start switched off.
+            // Kugou, NetEase and Genius, the last three, start switched off.
             sources: {
                 // sorted, as switching a source keeps them
                 let mut sources: Vec<String> = LYRICS_SOURCES[..9]
@@ -4316,7 +4317,8 @@ mod tests {
                 "YouTube Music",
                 "LrcLib",
                 "Kugou",
-                "NetEase"
+                "NetEase",
+                "Genius"
             ]
             .map(str::to_owned)
         );

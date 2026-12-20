@@ -10,8 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Turn on a limiter in the advanced equalizer to boost without clipping.
+- Find lyrics from Genius, the crowd-annotated lyrics catalogue.
 - Radio stations show the logo uploaded for them on Navidrome.
 - Volume mixers on Linux show the song Sonora is playing.
+- Edit a Subsonic server's address or sign-in, and give it a name.
 - Sort a playlist by play count, and playlists or favorites by your own plays.
 
 ### Fixed

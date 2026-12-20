@@ -8,6 +8,7 @@ common-not-available = Not available
 common-unavailable = { $name } (unavailable)
 common-cancel = Cancel
 common-save = Save
+common-required = Required
 common-delete = Delete
 common-play = Play
 common-more = More
