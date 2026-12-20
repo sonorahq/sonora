@@ -78,6 +78,16 @@ pub enum SessionState {
     Failed(Failure),
 }
 
+/// The session a sign-in started from, which a failed or cancelled sign-in goes back to.
+struct Resume {
+    index: usize,
+    /// The signed-in or offline state the session was in.
+    state: SessionState,
+    /// Where the account's server was, so a sign-in that moves it to another server replaces
+    /// the session rather than carrying the old server's queue and caches over.
+    location: Option<String>,
+}
+
 pub enum SessionEvent {
     SignedIn,
     SignedOut,
@@ -145,7 +155,7 @@ pub struct Session {
     providers: Vec<Arc<dyn MusicProvider>>,
     active: Option<usize>,
     awaiting: Option<usize>,
-    resume: Option<(usize, UserProfile)>,
+    resume: Option<Resume>,
     /// The providers a restore has already given up on, so falling back never comes round to
     /// one of them again. A sign-in that lands empties it.
     passed: Vec<usize>,
@@ -1103,7 +1113,13 @@ impl Session {
             return;
         };
         self.resume = match &self.state {
-            SessionState::SignedIn(profile) => self.active.map(|active| (active, profile.clone())),
+            SessionState::SignedIn(_) | SessionState::Offline(_) => {
+                self.active.map(|active| Resume {
+                    index: active,
+                    state: self.state.clone(),
+                    location: self.providers[active].location(),
+                })
+            }
             _ => None,
         };
         self.error = None;
@@ -1182,9 +1198,9 @@ impl Session {
         self.window_task = None;
         self.awaiting = None;
         self.error = None;
-        if let Some((index, profile)) = self.resume.take() {
-            self.active = Some(index);
-            self.state = SessionState::SignedIn(profile);
+        if let Some(resume) = self.resume.take() {
+            self.active = Some(resume.index);
+            self.state = resume.state;
             cx.notify();
             return;
         }
@@ -1450,10 +1466,15 @@ impl Session {
     fn signed_in(&mut self, session: ProviderSession, index: usize, cx: &mut Context<Self>) {
         let local = self.local_only;
         self.local_only = false;
-        let replaced = self
-            .resume
-            .take()
-            .is_some_and(|(held, profile)| held != index || profile.id != session.profile.id);
+        let location = self.providers[index].location();
+        let replaced = self.resume.take().is_some_and(|resume| {
+            resume.index != index
+                || resume.location != location
+                || match resume.state {
+                    SessionState::SignedIn(profile) => profile.id != session.profile.id,
+                    _ => false,
+                }
+        });
         if local || replaced {
             self.drop_previous_session(cx);
         }
@@ -1615,9 +1636,9 @@ impl Session {
         // wrong on the page they started it from.
         let restoring = self.awaiting.is_none();
         self.awaiting = None;
-        if let Some((index, profile)) = self.resume.take() {
-            self.active = Some(index);
-            self.state = SessionState::SignedIn(profile);
+        if let Some(resume) = self.resume.take() {
+            self.active = Some(resume.index);
+            self.state = resume.state;
             cx.notify();
             return;
         }

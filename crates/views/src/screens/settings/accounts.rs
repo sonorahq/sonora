@@ -1205,6 +1205,7 @@ impl SettingsView {
             .px_0()
             .disabled(pending)
             .on_click(cx.listener(move |this, _, _, cx| {
+                this.chosen = None;
                 this.credentials.fill(&connection, cx);
                 this.editing_credentials = true;
                 this.credentials_for = Some(slug);
