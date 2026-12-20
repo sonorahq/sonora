@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-12-20
+
 ### Added
 
 - Turn on a limiter in the advanced equalizer to boost without clipping.
@@ -18,8 +20,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - On macOS the mini player stays on top when you switch apps.
-- In Now playing the view picker glides smoothely.
+- In Now playing the view picker glides smoothly.
 - The mini player button is gone from the player bar unless you add it back.
+- A see-through mini player shows the desktop instead of a white or black fill.
+- On wide windows the folded page header stays within the song list.
 
 ## [0.55.0] - 2026-12-18
 
@@ -3310,7 +3314,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.1...HEAD
+[0.55.1]: https://github.com/sonorahq/sonora/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/sonorahq/sonora/compare/v0.52.0...v0.53.0
