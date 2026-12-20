@@ -8,6 +8,8 @@ use gpui::{
     SharedString, StyleRefinement, Window, actions, div,
 };
 
+use i18n::t;
+
 use crate::metrics::Text;
 use crate::theme::ActiveTheme as _;
 use crate::tooltip::ClippedText;
@@ -194,6 +196,9 @@ impl RenderOnce for Form {
 /// label's line, and a muted note or an error under the control. The error replaces the note
 /// and is announced to screen readers as it appears.
 ///
+/// A required field ends its label in a danger-coloured asterisk, which screen readers hear as
+/// the group's description.
+///
 /// A labelled field reaches screen readers as a group named for its label. The control inside
 /// still speaks its own name, so a control whose hint says something other than the label takes
 /// the label as its name where it is built.
@@ -207,6 +212,7 @@ pub struct Field {
     end: Option<AnyElement>,
     note: Option<SharedString>,
     error: Option<SharedString>,
+    required: bool,
 }
 
 impl Field {
@@ -221,7 +227,14 @@ impl Field {
             end: None,
             note: None,
             error: None,
+            required: false,
         }
+    }
+
+    /// Marks the field as one the form cannot be sent without.
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
     }
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
@@ -272,6 +285,7 @@ impl RenderOnce for Field {
             end,
             note,
             error,
+            required,
         } = self;
         let theme = cx.theme();
         let overrides = std::mem::take(base.style());
@@ -291,13 +305,22 @@ impl RenderOnce for Field {
                 .gap_2()
                 .children(label.map(|label| {
                     div()
+                        .flex()
                         .min_w_0()
-                        .truncate()
+                        .gap_0p5()
                         .text_size(body)
                         .line_height(body)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(foreground)
-                        .child(ClippedText::new("label", label))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(ClippedText::new("label", label)),
+                        )
+                        .when(required, |line| {
+                            line.child(div().flex_none().text_color(danger).child("*"))
+                        })
                 }))
                 .children(aside)
         });
@@ -327,7 +350,12 @@ impl RenderOnce for Field {
         let mut field = base
             .id(whole)
             .when_some(named, |field, label| {
-                field.role(Role::Group).aria_label(label)
+                field
+                    .role(Role::Group)
+                    .aria_label(label)
+                    .when(required, |field| {
+                        field.aria_description(t!("common-required"))
+                    })
             })
             .flex()
             .flex_col()

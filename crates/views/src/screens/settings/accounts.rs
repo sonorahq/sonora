@@ -1618,8 +1618,8 @@ fn line(theme: &Theme, step: Text) -> Pixels {
 
 /// What a service card ends with.
 pub(super) enum Offer {
-    /// The card is a choice between accounts. The sign out button shows on hover when there is
-    /// an account to leave, and the `tools` after it always show, at the card's very end.
+    /// The card is a choice between accounts. The `tools` always show, and the sign out button
+    /// after them, at the card's very end, shows on hover when there is an account to leave.
     Choice {
         tools: Vec<AnyElement>,
         leave: Option<AnyElement>,
@@ -1638,8 +1638,8 @@ pub(super) enum Offer {
 /// (`active`) has its mark in its `brand` colour, and its status and border in the theme's
 /// primary colour. One with an account (`stored`) shares its secondary fill with a muted mark,
 /// and one without has only a dashed outline and a faint mark. Under the pointer the mark warms to its colour and the fill
-/// lightens. The sign out button keeps a slot of its own, shown on hover and always on the
-/// active card, so nothing moves as it comes and goes. A sign-in error wraps under the name on a
+/// lightens. The sign out button keeps a slot of its own at the very end, shown on hover and
+/// always on the active card, so nothing moves as it comes and goes. A sign-in error wraps under the name on a
 /// line of its own, and a status that reports trouble (`alert`) is red. Screen readers hear the
 /// card as one node named after the service, a radio button for an account to switch to, a
 /// button for one to sign in to and a group around controls of its own, with the status, hint
@@ -1720,6 +1720,7 @@ impl RenderOnce for ProviderCard {
             Offer::Choice { tools, leave } => div()
                 .flex()
                 .items_center()
+                .children(tools)
                 .child(
                     div()
                         .flex()
@@ -1731,7 +1732,6 @@ impl RenderOnce for ProviderCard {
                         })
                         .children(leave.filter(|_| active || hover > 0.)),
                 )
-                .children(tools)
                 .into_any_element(),
             Offer::SignIn(hint) => div()
                 .text_size(theme.text(Text::Label))

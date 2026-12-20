@@ -177,12 +177,12 @@ impl RenderOnce for CredentialsPrompt {
         let jellyfin = music::credentials::kind(provider) == "jellyfin";
         let named = music::credentials::kind(provider) == "subsonic";
         let (title, detail) = match (editing, jellyfin) {
-            (true, _) => (
-                t!("login-server-edit-title"),
-                t!("login-server-edit-detail"),
+            (true, _) => (t!("login-server-edit-title"), None),
+            (false, true) => (
+                t!("login-jellyfin-title"),
+                Some(t!("login-jellyfin-detail")),
             ),
-            (false, true) => (t!("login-jellyfin-title"), t!("login-jellyfin-detail")),
-            (false, false) => (t!("login-server-title"), t!("login-server-detail")),
+            (false, false) => (t!("login-server-title"), Some(t!("login-server-detail"))),
         };
         let submit_label = match editing {
             true => t!("common-save"),
@@ -236,16 +236,26 @@ impl RenderOnce for CredentialsPrompt {
         let (submitted, clicked) = (sign_in.clone(), sign_in);
 
         Modal::new("server-prompt", title)
-            .detail(detail)
+            .when_some(detail, |modal, detail| modal.detail(detail))
             .close_button()
             .child(
                 Form::new("server-form")
-                    .field(Field::new(&fields.server, cx).label(t!("common-server-address")))
-                    .field(Field::new(&fields.username, cx).label(t!("login-username-hint")))
-                    .field(Field::new(&fields.password, cx).label(match editing {
-                        true => t!("login-password-keep"),
-                        false => t!("login-password-hint"),
-                    }))
+                    .field(
+                        Field::new(&fields.server, cx)
+                            .label(t!("common-server-address"))
+                            .required(true),
+                    )
+                    .field(
+                        Field::new(&fields.username, cx)
+                            .label(t!("login-username-hint"))
+                            .required(!jellyfin),
+                    )
+                    .field(
+                        Field::new(&fields.password, cx)
+                            .label(t!("login-password-hint"))
+                            .required(!jellyfin && !editing)
+                            .when(editing, |field| field.note(t!("login-password-keep"))),
+                    )
                     .when(named, |form| {
                         form.field(Field::new(&fields.name, cx).label(t!("login-connection-name")))
                     })
