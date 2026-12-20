@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Edit a Jellyfin server's address or sign-in, and give it a name.
+
 ### Changed
 
 - Plain lyrics you scroll yourself stay put until you press follow.
