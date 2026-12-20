@@ -1,9 +1,9 @@
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, Pixels, Render, StyleRefinement, Window, div, px};
-use state::{AppSettings, Playback, Queue, SideTab, Sonora};
+use state::{AppSettings, Detail, Playback, Queue, SideTab, Sonora};
 use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, Veiled as _};
 
-use crate::chrome::{Aside, Comments, Members};
+use crate::chrome::{Aside, Comments, Members, TransitionEditorView};
 
 const MIN_WIDTH: Pixels = px(240.);
 const MAX_WIDTH: Pixels = px(560.);
@@ -17,6 +17,7 @@ fn fills_content(width: Pixels) -> bool {
 pub(crate) struct SidebarRight {
     aside: Entity<Aside>,
     members: Entity<Members>,
+    transition: Option<Entity<TransitionEditorView>>,
     comments: Entity<Comments>,
     settings: Entity<AppSettings>,
     width: Pixels,
@@ -66,6 +67,7 @@ impl SidebarRight {
         let sidebar = Self {
             aside,
             members,
+            transition: None,
             comments,
             settings,
             width,
@@ -80,6 +82,48 @@ impl SidebarRight {
 
     pub(crate) fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// The editor is a temporary sidebar mode, keeping the listener's selected tab underneath.
+    pub(crate) fn edit_playlist_transitions(
+        &mut self,
+        detail: Entity<Detail>,
+        cx: &mut Context<Self>,
+    ) {
+        let editor = cx.new(|cx| TransitionEditorView::new(detail, cx));
+        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        self.transition = Some(editor);
+        cx.notify();
+    }
+
+    /// Lets the workspace put the editor on its sheet when expanded or the sidebar won't fit.
+    pub(crate) fn expanded_transition(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Entity<TransitionEditorView>> {
+        let editor = self.transition.as_ref()?;
+        let view = editor.read(cx);
+        (view.opened(cx) && (view.expanded(cx) || !Self::available(window))).then(|| editor.clone())
+    }
+
+    fn editing(&self, cx: &App) -> bool {
+        self.transition
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).opened(cx))
+    }
+
+    /// Closes an open editor so a sidebar command acts on the tab beneath it, and says whether
+    /// one was open.
+    fn leave_editor(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.editing(cx) {
+            return false;
+        }
+        if let Some(editor) = self.transition.clone() {
+            editor.update(cx, |editor, cx| editor.close(cx));
+        }
+        cx.notify();
+        true
     }
 
     pub(crate) fn slides(&self) -> usize {
@@ -107,18 +151,21 @@ impl SidebarRight {
         false
     }
 
-    pub(crate) fn occupied_width(&self, window: &Window) -> Pixels {
-        match Self::available(window) {
+    pub(crate) fn occupied_width(&self, window: &Window, cx: &App) -> Pixels {
+        match (self.open || self.editing(cx))
+            && Self::available(window)
+            && self.expanded_transition(window, cx).is_none()
+        {
             false => Pixels::ZERO,
-            true => self.reserved_width(),
+            true => self.reserved_width(window, cx),
         }
     }
 
     /// The width the left sidebar has to leave free for this one. It counts an open sidebar
     /// even while the window is too narrow to show it, so the left sidebar collapses first and
     /// stays collapsed when this one hides in turn.
-    pub(crate) fn reserved_width(&self) -> Pixels {
-        match self.open {
+    pub(crate) fn reserved_width(&self, window: &Window, cx: &App) -> Pixels {
+        match (self.open || self.editing(cx)) && self.expanded_transition(window, cx).is_none() {
             false => Pixels::ZERO,
             true => self.resize.drag.unwrap_or(self.width),
         }
@@ -141,6 +188,13 @@ impl SidebarRight {
     }
 
     pub(crate) fn toggle(&mut self, cx: &mut Context<Self>) {
+        // A shown editor hides with the sidebar it fills.
+        if self.leave_editor(cx) {
+            if self.open {
+                self.close(cx);
+            }
+            return;
+        }
         self.open = !self.open;
         self.resize.slides += 1;
         if self.open && matches!(self.tab, SideTab::Queue | SideTab::Lyrics) {
@@ -153,6 +207,10 @@ impl SidebarRight {
 
     pub(crate) fn show(&mut self, tab: SideTab, cx: &mut Context<Self>) {
         if tab == SideTab::Lyrics && !self.settings.read(cx).lyrics_enabled() {
+            return;
+        }
+        // The editor covered the tab asked for, so leaving it is what shows that tab.
+        if self.leave_editor(cx) && self.open && self.tab == tab {
             return;
         }
         if self.open && self.tab == tab {
@@ -182,7 +240,7 @@ impl SidebarRight {
     /// Shows `tab`, and leaves the sidebar open when it already shows it, where `show` would
     /// close it.
     pub(crate) fn reveal(&mut self, tab: SideTab, cx: &mut Context<Self>) {
-        if self.open && self.tab == tab {
+        if self.open && self.tab == tab && !self.editing(cx) {
             return;
         }
         self.show(tab, cx);
@@ -243,7 +301,10 @@ impl SidebarRight {
 
 impl Render for SidebarRight {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !(self.open && Self::available(window)) && self.resize.shown == Pixels::ZERO {
+        if self.expanded_transition(window, cx).is_some()
+            || (!(self.open || self.editing(cx)) || !Self::available(window))
+                && self.resize.shown == Pixels::ZERO
+        {
             return div().into_any_element();
         }
 
@@ -255,9 +316,10 @@ impl Render for SidebarRight {
         // since a cached view replays the opacity it was first painted with.
         let hidden = self.hidden(window, cx);
         let dissolving = theme.transparent && hidden > 0.;
-        let tab = match self.tab {
-            SideTab::Members => self.members.clone().into_any_element(),
-            SideTab::Comments => self.comments.clone().into_any_element(),
+        let tab = match &self.transition {
+            Some(editor) if editor.read(cx).opened(cx) => editor.clone().into_any_element(),
+            _ if self.tab == SideTab::Comments => self.comments.clone().into_any_element(),
+            _ if self.tab == SideTab::Members => self.members.clone().into_any_element(),
             _ if dissolving => self.aside.clone().into_any_element(),
             // The lyrics sheet redraws on its own while a song plays, which leaves the sidebar
             // and the workspace around it be.

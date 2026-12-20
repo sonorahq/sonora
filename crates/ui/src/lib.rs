@@ -70,6 +70,7 @@ mod veil;
 mod view;
 mod visualizer;
 mod wallpaper;
+mod wave_plot;
 mod waves;
 
 pub use arrow_ring::ArrowRing;
@@ -176,4 +177,8 @@ pub use veil::{VeilEdge, VeilRamp, effects, veil};
 pub use view::Mode;
 pub use visualizer::{Levels, Visualizer, VisualizerStyle};
 pub use wallpaper::{Backed, WALLPAPER_TRANSPARENCY, wallpaper};
+pub use wave_plot::{
+    NextBar, NextBeat, PreviousBar, PreviousBeat, WAVE_PLOT_CONTEXT, WaveEdit, WaveLane, WavePlot,
+    WavePlotState,
+};
 pub use waves::Waves;

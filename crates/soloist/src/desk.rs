@@ -291,11 +291,15 @@ struct Heard {
     context: Option<String>,
 }
 
+/// A song Soloist plays that Sonora's queue has not loaded yet.
 struct Drift {
     uri: String,
     selected: Option<String>,
     duration: Option<Duration>,
     until: Instant,
+    /// Soloist moved on to it from the song before, through a mix or a repeat, so it plays on
+    /// from where it is rather than from where the queue asks.
+    segue: bool,
 }
 
 impl Desk {
@@ -684,7 +688,7 @@ impl Desk {
                     .as_ref()
                     .is_none_or(|uid| want.lineup.current_uid.as_ref() == Some(uid))
         }) {
-            return self.keep(want, drift.duration);
+            return self.keep(want, drift.duration, drift.segue);
         }
         if let Some((route, jump)) = self.jump_target(&want) {
             log::debug!("soloist: jumping within the current queue to {}", want.uri);
@@ -758,7 +762,7 @@ impl Desk {
     }
 
     /// Takes the song Soloist already plays as `want`, without starting it again.
-    fn keep(&mut self, mut want: Want, duration: Option<Duration>) {
+    fn keep(&mut self, mut want: Want, duration: Option<Duration>, segue: bool) {
         self.forget_queue();
         let asked = want.at;
         let heard = self.heard_at().unwrap_or(asked);
@@ -784,7 +788,7 @@ impl Desk {
                 duration,
             });
         }
-        if self.ready && asked.abs_diff(heard) > KEPT_SEEK {
+        if self.ready && !segue && asked.abs_diff(heard) > KEPT_SEEK {
             self.seeking = true;
             self.seek_remote(asked);
         }
@@ -1200,6 +1204,7 @@ impl Desk {
         self.drift = Some(Drift {
             uri: heard.uri,
             selected,
+            segue: follows && !changed_context,
             duration: heard.duration,
             until: Instant::now() + SEGUE_GRACE,
         });
@@ -1315,6 +1320,7 @@ impl Desk {
             selected: None,
             duration: heard.duration,
             until: Instant::now() + HANDOVER_GRACE,
+            segue: false,
         });
         self.emit(PlaybackEvent::Commanded(Command::Start(Start {
             state: Arc::new(state),
@@ -1386,6 +1392,7 @@ impl Desk {
                 selected: None,
                 duration: want.duration,
                 until: Instant::now() + SEGUE_GRACE,
+                segue: true,
             });
             return self.ended();
         }
