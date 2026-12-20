@@ -86,7 +86,7 @@ pub(crate) fn turn_volume<V: VolumeHost>(
         return;
     }
     cx.stop_propagation();
-    // The volume stops where the fingers lift instead of coasting on after a flick.
+    // Where gpui coasts a flick itself, the volume stops where the fingers lift.
     window.stop_scroll_coast();
 
     let level = (host.playback().read(cx).shown_volume(cx) + notches * NOTCH).clamp(0., 1.);
