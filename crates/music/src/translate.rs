@@ -1219,7 +1219,7 @@ mod tests {
     #[test]
     fn lyrics_already_in_the_target_language_are_not_sent() {
         let arabic = vec!["مرحبا بالعالم".to_owned(), "هذه أغنية".to_owned()];
-        assert!(!translatable_sheet(&arabic, "fa"));
+        assert!(translatable_sheet(&arabic, "fa"));
         assert!(translatable_sheet(&arabic, "zh-CN"));
         let chinese = vec!["你好世界".to_owned()];
         assert!(!translatable_sheet(&chinese, "zh-CN"));
@@ -1350,15 +1350,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn arabic_script_lyrics_come_back_untouched_for_a_persian_target() {
+    async fn arabic_script_lyrics_are_sent_for_a_persian_target() {
+        // Arabic and Persian share a script, not a language, so the sheet is
+        // not skipped: with no key for Gemini it fails instead of returning
+        // untouched.
         let lyrics = Lyrics::Synced {
             lines: vec![line("مرحبا بالعالم"), line("هذه أغنية")].into(),
         };
         let http = client();
-        let translated = translate_sheet(&lyrics, &request("fa"), &http)
-            .await
-            .expect("skipped sheets do not fail");
-        assert_eq!(translated, lyrics);
+        let mut request = request("fa");
+        request.provider = Provider::Gemini;
+        assert!(translate_sheet(&lyrics, &request, &http).await.is_err());
     }
 
     #[tokio::test]
@@ -1376,12 +1378,12 @@ mod tests {
     #[tokio::test]
     async fn plain_lyrics_in_the_target_script_come_back_untouched() {
         let lyrics = Lyrics::Plain {
-            text: "مرحبا بالعالم\nهذه أغنية".to_owned(),
+            text: "你好世界\n这是一首歌".to_owned(),
             romanized: None,
             translated: None,
         };
         let http = client();
-        let translated = translate_sheet(&lyrics, &request("fa"), &http)
+        let translated = translate_sheet(&lyrics, &request("zh-CN"), &http)
             .await
             .expect("skipped sheets do not fail");
         assert_eq!(translated, lyrics);
