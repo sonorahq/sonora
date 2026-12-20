@@ -389,7 +389,7 @@ impl Tool for MiniPlayer {
     }
 
     fn icon(&self) -> &'static str {
-        "icons/external-link.svg"
+        "icons/picture-in-picture-2.svg"
     }
 
     fn press(&self, window: &mut Window, cx: &mut App) {

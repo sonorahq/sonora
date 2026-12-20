@@ -1167,11 +1167,24 @@ pub enum SignIn {
     Anonymous,
     Secret,
     Path(Vec<PathBuf>),
+    /// A server of the user's own. An empty password on an account that is already stored keeps
+    /// the stored one, so an edit can change the address or the name alone. `name` is what the
+    /// user calls the connection, `None` to go by the username.
     Credentials {
         server: String,
         username: String,
         password: String,
+        name: Option<String>,
     },
+}
+
+/// What a stored sign-in to a server of the user's own was made with, for the form that edits
+/// it. The password stays out, so the form leaves it empty to keep the stored one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Connection {
+    pub server: String,
+    pub username: String,
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1483,6 +1496,11 @@ pub trait MusicProvider: Send + Sync {
         None
     }
     fn location(&self) -> Option<String> {
+        None
+    }
+    /// The stored sign-in to a server of the user's own, for a form that changes its address,
+    /// username, password or name. `None` where the sign-in cannot be edited this way.
+    fn connection(&self) -> Option<Connection> {
         None
     }
     /// The host to open a connection to when checking whether the network is back. `None`

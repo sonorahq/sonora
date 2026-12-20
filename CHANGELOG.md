@@ -10,12 +10,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Turn on a limiter in the advanced equalizer to boost without clipping.
+- Find lyrics from Genius, the crowd-annotated lyrics catalogue.
 - Radio stations show the logo uploaded for them on Navidrome.
 - Volume mixers on Linux show the song Sonora is playing.
+- Edit a Subsonic server's address or sign-in, and give it a name.
 
 ### Fixed
 
 - On macOS the mini player stays on top when you switch apps.
+- In Now playing the view picker glides smoothely.
+- The mini player button is gone from the player bar unless you add it back.
 
 ## [0.55.0] - 2026-12-18
 
