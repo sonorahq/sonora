@@ -435,6 +435,24 @@ impl Scrollbar {
         self.following = true;
     }
 
+    /// Puts the region at `at` like [`Self::place`], keeping the fraction of a pixel that layout
+    /// cannot show in [`Self::presentation`], for a region that creeps less than a pixel a frame.
+    pub fn place_fine(&mut self, at: Pixels, window: &Window) {
+        self.taken_over();
+        let across = self.scroll.offset().x;
+        match &self.list {
+            Some(list) => self.glide.jump_fine(list, point(Pixels::ZERO, at), window),
+            None => self
+                .glide
+                .jump_fine(&self.scroll, point(across, at), window),
+        }
+        self.seen = match &self.list {
+            Some(list) => list.scroll_px_offset_for_scrollbar().y,
+            None => self.scroll.offset().y,
+        };
+        self.following = true;
+    }
+
     /// Whether a glide, the reader's wheel or an aim, is still moving the region.
     pub fn gliding(&self) -> bool {
         self.glide.gliding()
