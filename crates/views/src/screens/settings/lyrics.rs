@@ -653,9 +653,8 @@ impl SettingsView {
                                     this.update(cx, |this, cx| {
                                         if this.translation_key.read(cx).text().trim() == submitted
                                         {
-                                            this.translation_key.update(cx, |input, cx| {
-                                                input.set_text("", cx)
-                                            });
+                                            this.translation_key
+                                                .update(cx, |input, cx| input.set_text("", cx));
                                             cx.notify();
                                         }
                                     })
