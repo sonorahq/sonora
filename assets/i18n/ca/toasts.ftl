@@ -242,4 +242,3 @@ toast-sample-save-failed-detail = El servidor ha respost amb un error 503 (serve
 toast-sample-lasting = Aquesta notificació es manté fins que la tanquis
 toast-sample-burst = Notificació número { $name }
 toast-scrobble-key-refused = { $name } ha rebutjat la teva clau de l'API
-toast-scrobble-key-refused-note = Des de l'1 de desembre de 2026, Last.fm només accepta comptes de Last.fm Pro.

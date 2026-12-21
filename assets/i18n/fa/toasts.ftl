@@ -280,4 +280,3 @@ toast-sample-save-failed-detail = سرور پاسخ داد: 503 Service Unavaila
 toast-sample-lasting = این یکی تا وقتی خودتان ببندید می‌ماند
 toast-sample-burst = اعلان شماره { $name }
 toast-scrobble-key-refused = { $name } کلید API شما را رد کرد
-toast-scrobble-key-refused-note = از ۱ دسامبر ۲۰۲۶، Last.fm فقط حساب‌های Last.fm Pro را قبول می‌کند.
