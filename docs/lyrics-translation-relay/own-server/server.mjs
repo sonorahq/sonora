@@ -11,8 +11,9 @@
 // file. The relay key is a password of your own choosing that keeps strangers
 // from spending your Gemini quota: Sonora sends it as the API key, and the
 // server checks it matches before calling Gemini. Set RELAY_KEY to the same
-// string you save as the API key in Sonora; leave it unset only on a server
-// nobody else can reach.
+// string you save as the API key in Sonora. Both keys are required: without
+// RELAY_KEY the relay refuses to start, so it can never run open. It listens
+// on localhost only; put a reverse proxy with HTTPS in front of it.
 
 import http from "node:http";
 
@@ -21,8 +22,8 @@ const MODEL = "gemini-3.5-flash-lite";
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const RELAY_KEY = process.env.RELAY_KEY;
 
-if (!GEMINI_API_KEY) {
-  console.error("Set GEMINI_API_KEY first.");
+if (!GEMINI_API_KEY || !RELAY_KEY) {
+  console.error("Set GEMINI_API_KEY and RELAY_KEY first.");
   process.exit(1);
 }
 
@@ -42,12 +43,18 @@ async function handle(request, response) {
     response.writeHead(404).end("Not found");
     return;
   }
-  if (RELAY_KEY && request.headers.authorization !== `Bearer ${RELAY_KEY}`) {
+  if (request.headers.authorization !== `Bearer ${RELAY_KEY}`) {
     response.writeHead(401).end("Unauthorized");
     return;
   }
   const chunks = [];
+  let size = 0;
   for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 256 * 1024) {
+      response.writeHead(413).end("Request too large");
+      return;
+    }
     chunks.push(chunk);
   }
   let body;
@@ -98,6 +105,6 @@ async function handle(request, response) {
   );
 }
 
-server.listen(PORT, () => {
+server.listen(PORT, "127.0.0.1", () => {
   console.log(`Lyrics relay listening on http://localhost:${PORT}`);
 });

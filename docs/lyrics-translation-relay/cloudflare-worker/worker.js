@@ -24,15 +24,22 @@ export default {
     if (!url.pathname.endsWith("/chat/completions")) {
       return new Response("Not found", { status: 404 });
     }
-    if (env.RELAY_KEY) {
-      const asked = request.headers.get("Authorization");
-      if (asked !== `Bearer ${env.RELAY_KEY}`) {
-        return new Response("Unauthorized", { status: 401 });
-      }
+    // Without both secrets the relay stays shut: an open relay would let
+    // anyone spend the owner's Gemini quota.
+    if (!env.RELAY_KEY || !env.GEMINI_API_KEY) {
+      return new Response("Relay is not configured", { status: 500 });
+    }
+    const asked = request.headers.get("Authorization");
+    if (asked !== `Bearer ${env.RELAY_KEY}`) {
+      return new Response("Unauthorized", { status: 401 });
     }
     let body;
     try {
-      body = await request.json();
+      const raw = await request.text();
+      if (raw.length > 256 * 1024) {
+        return new Response("Request too large", { status: 413 });
+      }
+      body = JSON.parse(raw);
     } catch {
       return new Response("Bad request", { status: 400 });
     }

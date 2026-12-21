@@ -81,7 +81,7 @@ pub struct Lyrics {
     /// apart from one of an answer it replaced.
     stamp: u64,
     save: Option<Task<()>>,
-    http: reqwest::Client,
+    http: Option<reqwest::Client>,
     translate_task: Option<Task<()>>,
     /// Aborts the translation request running on the IO runtime, so turning
     /// offline mode on stops sends already in flight, not only new ones.
@@ -330,7 +330,7 @@ impl Lyrics {
             romanizing: None,
             stamp: 0,
             save: None,
-            http: music::translate::translation_client(),
+            http: music::translate::translation_client().ok(),
             translate_task: None,
             translate_abort: Arc::default(),
             translate_generation: 0,
@@ -1424,6 +1424,10 @@ impl Lyrics {
                 ) {
                     return Ok(stored);
                 }
+                let http = match http {
+                    Some(http) => http,
+                    None => music::translate::translation_client()?,
+                };
                 let outcome =
                     music::translate::translate_sheet(&first_lyrics, &first_request, &http).await;
                 match outcome {
@@ -1434,9 +1438,17 @@ impl Lyrics {
                         // unreachable for a moment. A rejected request or an
                         // unreadable answer would fail again, so those are not retried.
                         if music::translate::classify_error(&error, &first_request).is_retryable() {
-                            let http = music::translate::translation_client();
-                            music::translate::translate_sheet(&first_lyrics, &first_request, &http)
-                                .await
+                            match music::translate::translation_client() {
+                                Ok(http) => {
+                                    music::translate::translate_sheet(
+                                        &first_lyrics,
+                                        &first_request,
+                                        &http,
+                                    )
+                                    .await
+                                }
+                                Err(error) => Err(error),
+                            }
                         } else {
                             Err(error)
                         }
@@ -1485,7 +1497,7 @@ impl Lyrics {
             let kind_request = request.clone();
             let retry_lyrics = lyrics.clone();
             let worker = io.spawn(async move {
-                let http = music::translate::translation_client();
+                let http = music::translate::translation_client()?;
                 music::translate::translate_sheet(&retry_lyrics, &request, &http).await
             });
             if let Ok(mut slot) = abort_slot.lock() {

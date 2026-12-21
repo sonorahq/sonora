@@ -281,22 +281,41 @@ pub fn failure_delay(error: &anyhow::Error) -> Option<Duration> {
 /// A client for one translation run: fresh, so no pooled connection from an earlier
 /// run is reused, with bounded waits, so a failure surfaces in seconds instead of
 /// hanging on the operating system's own timeouts.
-pub fn translation_client() -> reqwest::Client {
+pub fn translation_client() -> anyhow::Result<reqwest::Client> {
     reqwest::Client::builder()
-        // A redirect may not downgrade the lyric request to cleartext: the
-        // same rule as the configured address applies to every hop.
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if secure_url(attempt.url()) {
-                reqwest::redirect::Policy::limited(10).redirect(attempt)
-            } else {
-                attempt.error("redirect to an insecure address")
-            }
-        }))
+        // No redirects at all: a redirect could carry the provider key and
+        // the lyrics to another host, or downgrade the request to cleartext.
+        // Every endpoint here answers directly, so a redirect is an error.
+        .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(0)
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .context("could not build the secure translation client")
+}
+
+/// The most a provider's answer may weigh. A song's translation is a few
+/// kilobytes; anything near this is a broken or hostile server, and reading
+/// it whole would let it spend the app's memory.
+const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
+
+/// Reads a response body up to [`MAX_ANSWER_BYTES`], answering an error past
+/// that instead of holding however much a server chooses to send.
+async fn bounded_body(mut response: reqwest::Response) -> anyhow::Result<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_ANSWER_BYTES as u64)
+    {
+        anyhow::bail!("provider answer is too large");
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > MAX_ANSWER_BYTES {
+            anyhow::bail!("provider answer is too large");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// The writing system a language tag is written in, when it has one of its own.
@@ -823,10 +842,10 @@ async fn google_answer(http: &reqwest::Client, text: &str, target: &str) -> anyh
     if let Some(error) = status_error(response.status(), response.headers()) {
         return Err(error);
     }
-    response
-        .text()
+    let body = bounded_body(response)
         .await
-        .context("Google Translate request failed")
+        .context("Google Translate request failed")?;
+    String::from_utf8(body).context("Google Translate request failed")
 }
 
 /// The wait a provider asked for, when it named one in seconds. The HTTP-date form of
@@ -846,7 +865,7 @@ fn status_error(
     status: reqwest::StatusCode,
     headers: &reqwest::header::HeaderMap,
 ) -> Option<anyhow::Error> {
-    (status.is_client_error() || status.is_server_error()).then(|| {
+    (status.is_redirection() || status.is_client_error() || status.is_server_error()).then(|| {
         anyhow::Error::new(KindedError(
             FailureKind::Status(status.as_u16()),
             retry_after(headers),
@@ -863,10 +882,10 @@ async fn checked_json(
     if let Some(error) = status_error(response.status(), response.headers()) {
         return Err(error);
     }
-    response
-        .json::<serde_json::Value>()
+    let body = bounded_body(response)
         .await
-        .with_context(|| format!("{name} request failed"))
+        .with_context(|| format!("{name} request failed"))?;
+    serde_json::from_slice(&body).with_context(|| format!("{name} request failed"))
 }
 
 /// Reads the translation out of a Google response body. The usual shape is an array whose
@@ -1118,6 +1137,16 @@ mod tests {
             .install_default()
             .ok();
         reqwest::Client::new()
+    }
+
+    #[test]
+    fn a_redirect_is_an_error_not_a_hop() {
+        // The client follows no redirects, so a 3xx reaches the status check:
+        // it must fail there rather than parse the redirect body as an answer,
+        // and the key never travels to the redirect's host.
+        let headers = reqwest::header::HeaderMap::new();
+        assert!(status_error(reqwest::StatusCode::FOUND, &headers).is_some());
+        assert!(status_error(reqwest::StatusCode::OK, &headers).is_none());
     }
 
     #[test]
