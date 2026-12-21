@@ -286,6 +286,10 @@ impl Lyrics {
                 // model changed: the sheet on screen is translated if it has none
                 // yet, and what is already translated is left alone.
                 this.maybe_translate(cx);
+            } else {
+                // Switched on under a provider whose key is not saved yet:
+                // what is already kept for it still shows.
+                this.reattach_translations(cx);
             }
         })
         .detach();
@@ -1425,8 +1429,11 @@ impl Lyrics {
         let provider = settings.translation_provider();
         // A provider whose key is not saved yet is never attempted: the attempt could
         // only warn about the missing key, and the settings observer starts it once
-        // the key is saved.
-        if provider.needs_key() && !settings.translation_key_saved(provider) {
+        // the key is saved. A translation already kept for this provider still
+        // re-attaches from the cache, so picking the provider shows it at once
+        // instead of waiting for a replay or the key.
+        if !may_send_translation(provider.needs_key(), settings.translation_key_saved(provider)) {
+            self.reattach_translations(cx);
             return;
         }
         // A local file's lyrics go to a translation service only when the
@@ -2046,6 +2053,12 @@ fn same(left: &LyricsHit, right: &LyricsHit) -> bool {
         && lyrics::fingerprint(&left.lyrics) == lyrics::fingerprint(&right.lyrics)
 }
 
+/// Whether a translation may be sent: a provider that needs a key sends
+/// nothing until one is saved. Kept translations re-attach either way.
+fn may_send_translation(needs_key: bool, has_key: bool) -> bool {
+    !needs_key || has_key
+}
+
 /// Whether a sheet already carries a translation: any translated line, or a translated
 /// plain text.
 fn translated(lyrics: &music::Lyrics) -> bool {
@@ -2397,7 +2410,7 @@ mod tests {
 
     use super::{
         attach_translation, drop_translations, keep_displayed_first, lyrics_key,
-        merge_romanization, same, strip_translations, translated,
+        may_send_translation, merge_romanization, same, strip_translations, translated,
     };
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
@@ -2471,6 +2484,13 @@ mod tests {
         assert!(hits.iter().all(|hit| translated(&hit.lyrics)));
         strip_translations(&mut hits);
         assert!(hits.iter().all(|hit| !translated(&hit.lyrics)));
+    }
+
+    #[test]
+    fn a_keyless_provider_sends_nothing_but_kept_translations_still_show() {
+        assert!(!may_send_translation(true, false));
+        assert!(may_send_translation(true, true));
+        assert!(may_send_translation(false, false));
     }
 
     #[test]
