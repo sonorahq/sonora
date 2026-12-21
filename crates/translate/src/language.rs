@@ -51,22 +51,30 @@ impl Language {
         if base != "zh" {
             return true;
         }
-        let rest: Vec<&str> = parts.collect();
-        let named = |script| rest.contains(&script);
-        let traditional = match (named("hant"), named("hans")) {
-            (true, _) => true,
-            (_, true) => false,
-            _ => rest.iter().any(|part| ["tw", "hk", "mo"].contains(part)),
-        };
-        let simplified = match (named("hans"), named("hant")) {
-            (true, _) => true,
-            (_, true) => false,
-            _ => rest.iter().any(|part| ["cn", "sg"].contains(part)),
-        };
-        match self.tag {
-            "zh-TW" => traditional,
-            _ => simplified,
+        let mut parts = parts.peekable();
+        for _ in 0..3 {
+            if parts
+                .next_if(|part| {
+                    part.len() == 3 && part.bytes().all(|byte| byte.is_ascii_alphabetic())
+                })
+                .is_none()
+            {
+                break;
+            }
         }
+        let script = parts
+            .next_if(|part| part.len() == 4 && part.bytes().all(|byte| byte.is_ascii_alphabetic()));
+        let region = parts.next_if(|part| {
+            (part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_alphabetic()))
+                || (part.len() == 3 && part.bytes().all(|byte| byte.is_ascii_digit()))
+        });
+        matches!(
+            (self.tag, script, region),
+            ("zh-TW", Some("hant"), _)
+                | ("zh-CN", Some("hans"), _)
+                | ("zh-TW", None, Some("tw" | "hk" | "mo"))
+                | ("zh-CN", None, Some("cn" | "sg"))
+        )
     }
 
     /// The Sonora locale tag of the language, which names it in stored translations.
@@ -115,6 +123,19 @@ mod tests {
         assert!(traditional.wrote("zh-Hant-HK"));
         assert!(!traditional.wrote("zh"));
         assert!(!simplified.wrote("zh"));
+    }
+
+    #[test]
+    fn extensions_and_variants_do_not_name_the_chinese_script() {
+        let simplified = Language::from_tag("zh-CN").unwrap();
+        let traditional = Language::from_tag("zh-TW").unwrap();
+        assert!(simplified.wrote("zh-CN-x-hant"));
+        assert!(!traditional.wrote("zh-CN-x-hant"));
+        assert!(traditional.wrote("zh-TW-u-ca-hans"));
+        assert!(!simplified.wrote("zh-TW-u-ca-hans"));
+        assert!(simplified.wrote("zh-CN-1996-hant"));
+        assert!(traditional.wrote("zh-cmn-Hant-CN"));
+        assert!(!simplified.wrote("zh-Latn-CN"));
     }
 
     #[test]
