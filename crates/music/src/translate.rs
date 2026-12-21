@@ -374,26 +374,59 @@ fn google_code(tag: &str) -> &str {
     tag.split(['-', '_']).next().unwrap_or(tag)
 }
 
-/// The writing system most of `texts` is written in, if any non-Latin letters are
-/// there at all. Kana identifies Japanese before the count runs. This mirrors the
-/// romanizer's script detection, kept here because the lyrics crate depends on this
-/// one and cannot be depended on in return.
-fn dominant_script(texts: &[String]) -> Option<WritingSystem> {
-    let text = texts.join("\n");
-    if text.chars().any(is_kana) {
-        return Some(WritingSystem::Japanese);
+/// Whether the target language's own script makes up most of every letter in
+/// `texts`, Latin letters included. A mostly-English song with a Greek chorus
+/// is not already Greek, and one Japanese word does not make a song Japanese,
+/// so the target script must hold a strict majority of all letters before a
+/// sheet is left unsent. Japanese counts kana and kanji together. Simplified
+/// and Traditional Chinese share the Han script, so characters that exist in
+/// only one of them break the tie when they appear; with none, Han alone
+/// cannot tell the two apart and the sheet counts as already Chinese.
+fn target_script_dominates(texts: &[String], target: &str) -> bool {
+    let Some(wanted) = script_for_tag(target) else {
+        return false;
+    };
+    let (mut total, mut matching) = (0usize, 0usize);
+    let (mut simplified, mut traditional) = (0usize, 0usize);
+    for letter in texts.iter().flat_map(|text| text.chars()) {
+        if !letter.is_alphabetic() {
+            continue;
+        }
+        total += 1;
+        let system = if is_kana(letter) {
+            WritingSystem::Japanese
+        } else if latin(letter) {
+            WritingSystem::Other
+        } else {
+            system_of(letter)
+        };
+        // Kanji in a Japanese sheet is Japanese, not Chinese.
+        let matches = system == wanted
+            || (wanted == WritingSystem::Japanese && system == WritingSystem::Chinese);
+        if matches {
+            matching += 1;
+        }
+        if SIMPLIFIED_ONLY.contains(letter) {
+            simplified += 1;
+        }
+        if TRADITIONAL_ONLY.contains(letter) {
+            traditional += 1;
+        }
     }
-    let mut counts = [0usize; WritingSystem::ALL.len()];
-    for letter in text.chars().filter(|letter| non_latin_letter(*letter)) {
-        counts[system_index(system_of(letter))] += 1;
+    if total == 0 || matching * 2 <= total {
+        return false;
     }
-    counts
-        .into_iter()
-        .enumerate()
-        .filter(|(_, count)| *count > 0)
-        .max_by_key(|(_, count)| *count)
-        .map(|(index, _)| WritingSystem::ALL[index])
+    match target {
+        "zh-CN" | "zh-SG" => traditional <= simplified,
+        "zh-TW" | "zh-HK" | "zh-MO" => simplified <= traditional,
+        _ => true,
+    }
 }
+
+/// Common characters written differently in Simplified and Traditional
+/// Chinese; either list appearing settles which one a Han sheet is in.
+const SIMPLIFIED_ONLY: &str = "爱国这为来时过还进远运达选边连个们么对开关闭问间闻阅队阳阴际陆陈随难云电风飞饭饮馆马鸟鱼龙书长门闪闭闲";
+const TRADITIONAL_ONLY: &str = "愛國這為來時過還進遠運達選邊連個們麼對開關閉問間聞閱隊陽陰際陸陳隨難雲電風飛飯飲館馬鳥魚龍書長門閃閑";
 
 fn is_kana(letter: char) -> bool {
     matches!(letter as u32, 0x3040..=0x30ff)
@@ -418,21 +451,7 @@ fn system_of(letter: char) -> WritingSystem {
     }
 }
 
-const fn system_index(system: WritingSystem) -> usize {
-    match system {
-        WritingSystem::Japanese => 0,
-        WritingSystem::Chinese => 1,
-        WritingSystem::Korean => 2,
-        WritingSystem::Cyrillic => 3,
-        WritingSystem::Greek => 4,
-        WritingSystem::Arabic => 5,
-        WritingSystem::Other => 6,
-    }
-}
 
-fn non_latin_letter(letter: char) -> bool {
-    letter.is_alphabetic() && !latin(letter)
-}
 
 fn latin(letter: char) -> bool {
     matches!(
@@ -589,16 +608,12 @@ fn drop_identical(original: &str, answer: Option<String>) -> Option<String> {
 }
 
 /// Whether a sheet is worth sending at all: at least one line holds a letter, and the
-/// dominant script over all line texts is not the target language's own script, which
-/// means the lyrics are already in the target language. A target with no script of
+/// target language's own script does not make up most of every letter, which
+/// would mean the lyrics are already in the target language. A target with no script of
 /// its own, such as English, can never be told apart this way, so those sheets are
 /// always sent and an answer that only repeats a line is dropped instead.
 fn translatable_sheet(texts: &[String], target: &str) -> bool {
-    texts.iter().any(|text| translatable(text))
-        && match (dominant_script(texts), script_for_tag(target)) {
-            (Some(dominant), Some(wanted)) => dominant != wanted,
-            _ => true,
-        }
+    texts.iter().any(|text| translatable(text)) && !target_script_dominates(texts, target)
 }
 
 /// Whether a line holds anything worth translating: at least one letter. Empty lines and
@@ -1362,13 +1377,38 @@ mod tests {
     }
 
     #[test]
-    fn the_dominant_script_is_read_off_the_lyrics() {
-        let chinese = vec!["你好世界".to_owned(), "这是一首歌".to_owned()];
-        assert_eq!(dominant_script(&chinese), Some(WritingSystem::Chinese));
-        let arabic = vec!["مرحبا بالعالم".to_owned()];
-        assert_eq!(dominant_script(&arabic), Some(WritingSystem::Arabic));
-        let latin = vec!["Hello world".to_owned()];
-        assert_eq!(dominant_script(&latin), None);
+    fn a_foreign_fragment_does_not_make_the_sheet_that_language() {
+        // Mostly English with a Greek chorus still translates into Greek.
+        let mixed = vec![
+            "We were dancing in the summer rain all night long".to_owned(),
+            "αγάπη μου".to_owned(),
+        ];
+        assert!(translatable_sheet(&mixed, "el"));
+        assert!(!target_script_dominates(&mixed, "el"));
+        // One Japanese word does not make an English song Japanese.
+        let mixed = vec![
+            "We were dancing in the summer rain all night long".to_owned(),
+            "ありがとう".to_owned(),
+        ];
+        assert!(translatable_sheet(&mixed, "ja"));
+        // A sheet that really is mostly Greek is left alone.
+        let greek = vec!["αγάπη μου, έλα κοντά μου απόψε".to_owned()];
+        assert!(target_script_dominates(&greek, "el"));
+        assert!(!translatable_sheet(&greek, "el"));
+        // Japanese kana and kanji count together.
+        let japanese = vec!["東京の夜に君と歩いた".to_owned()];
+        assert!(target_script_dominates(&japanese, "ja"));
+        assert!(!translatable_sheet(&japanese, "ja"));
+    }
+
+    #[test]
+    fn simplified_and_traditional_chinese_are_told_apart() {
+        let simplified = vec!["我爱你，这是一个美丽的夜晚".to_owned()];
+        assert!(!translatable_sheet(&simplified, "zh-CN"));
+        assert!(translatable_sheet(&simplified, "zh-TW"));
+        let traditional = vec!["我愛你，這是一個美麗的夜晚".to_owned()];
+        assert!(!translatable_sheet(&traditional, "zh-TW"));
+        assert!(translatable_sheet(&traditional, "zh-CN"));
     }
 
     #[test]
