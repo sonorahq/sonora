@@ -255,8 +255,9 @@ impl Lyrics {
         cx.background_executor().spawn(async move {
             let cached = cached.await.unwrap_or_default();
             let providers = cached.pending(asked, &query, &enabled);
+            let requested: Vec<&str> = providers.iter().map(|provider| provider.name()).collect();
             let mut hits = cached.held(&enabled, &providers);
-            let answered = match providers.is_empty() {
+            let mut answered = match providers.is_empty() {
                 true => None,
                 false => {
                     let mut search = Search::start(&io, providers, query.clone(), Vec::new());
@@ -273,13 +274,10 @@ impl Lyrics {
             let all_failed = answered
                 .as_ref()
                 .is_some_and(|answered| answered.is_empty());
-            match (all_failed, &answered) {
-                (true, _) => hits = cached.held(&enabled, &[]),
-                // an older sheet waiting on its source for a language is kept when that source fails
-                (false, Some(answered)) => {
-                    hits.extend(cached.unanswered_language_hits(&enabled, answered))
-                }
-                (false, None) => {}
+            if all_failed {
+                hits = cached.held(&enabled, &[]);
+            } else if let Some(answered) = &mut answered {
+                hits.extend(cached.missing_language_hits(&enabled, &requested, &hits, answered));
             }
 
             let instrumental = lyrics::instrumental(&query, &hits);
@@ -984,17 +982,17 @@ impl Lyrics {
                 .ok();
             }
 
-            let answered = search.answered().await;
-            if ranked.is_empty()
-                && let Ok(answered) = &answered
-            {
-                let held = cached.unanswered_language_hits(&enabled, answered);
+            let mut answered = search.answered().await;
+            if let Ok(answered) = &mut answered {
+                let held = cached.missing_language_hits(&enabled, &requested, &hits, answered);
                 if !held.is_empty() {
+                    let mut combined = hits.clone();
+                    combined.extend(held);
                     let order = ranking.clone();
                     (ranked, instrumental) = background
                         .spawn(async move {
-                            let instrumental = lyrics::instrumental(&order.query, &held);
-                            let ranked = order.order(held, &mut romanizer);
+                            let instrumental = lyrics::instrumental(&order.query, &combined);
+                            let ranked = order.order(combined, &mut romanizer);
                             (ranked, instrumental)
                         })
                         .await;
@@ -1294,15 +1292,26 @@ impl Found {
         self.language_pending.contains(&source) && hits.iter().all(|hit| hit.language.is_none())
     }
 
-    /// Older cached hits whose pending language lookup failed, so that failure does not leave the
-    /// listener without the lyrics they were waiting to translate.
-    fn unanswered_language_hits(&self, enabled: &[&str], answered: &[&str]) -> Vec<LyricsHit> {
-        self.hits
+    /// Older hits survive a language refresh that failed or returned no replacement. An empty
+    /// answer stays uncovered so it can be refreshed again and is not saved as a new answer.
+    fn missing_language_hits(
+        &self,
+        enabled: &[&str],
+        requested: &[&str],
+        hits: &[LyricsHit],
+        answered: &mut Vec<&'static str>,
+    ) -> Vec<LyricsHit> {
+        let held: Vec<LyricsHit> = self
+            .hits
             .iter()
-            .filter(|hit| self.language_pending(hit))
-            .filter(|hit| enabled.contains(&hit.source) && !answered.contains(&hit.source))
+            .filter(|hit| hit.language.is_none() && crate::sheets::GAINED.contains(&hit.source))
+            .filter(|hit| !self.answered.contains(&hit.source))
+            .filter(|hit| enabled.contains(&hit.source) && requested.contains(&hit.source))
+            .filter(|hit| !hits.iter().any(|fresh| fresh.source == hit.source))
             .cloned()
-            .collect()
+            .collect();
+        answered.retain(|source| !held.iter().any(|hit| hit.source == *source));
+        held
     }
 
     /// Sources that still need asking. Retry empty answers when none can be shown.
@@ -1622,21 +1631,71 @@ mod tests {
     }
 
     #[test]
-    fn cached_lyrics_survive_a_failed_source_but_not_an_empty_answer() {
+    fn older_lyrics_survive_a_failed_or_empty_refresh_even_with_another_hit() {
         let cached = hit(lyrics::LRC_RED, lyrics::plain("line"));
         let other = hit("LRCLIB", lyrics::plain("other"));
-        let found = Found::cached(vec![cached.clone(), other], Vec::new());
+        let mut found = Found::cached(vec![cached.clone(), other.clone()], Vec::new());
+        let requested = &[lyrics::LRC_RED];
+        let enabled = &[lyrics::LRC_RED, "LRCLIB"];
 
+        let mut answered = vec![lyrics::LRC_RED, "LRCLIB"];
         assert_eq!(
-            found.unanswered_language_hits(&[lyrics::LRC_RED, "LRCLIB"], &[]),
-            [cached]
+            found.missing_language_hits(
+                enabled,
+                requested,
+                std::slice::from_ref(&other),
+                &mut answered
+            ),
+            std::slice::from_ref(&cached)
+        );
+        assert_eq!(answered, ["LRCLIB"]);
+        found.language_checked(requested);
+        assert_eq!(
+            found.missing_language_hits(enabled, requested, &[other], &mut answered),
+            std::slice::from_ref(&cached)
         );
         assert!(
             found
-                .unanswered_language_hits(&[lyrics::LRC_RED], &[lyrics::LRC_RED])
+                .missing_language_hits(enabled, requested, &[cached], &mut answered)
                 .is_empty()
         );
-        assert!(found.unanswered_language_hits(&[], &[]).is_empty());
+        assert!(
+            found
+                .missing_language_hits(&[], requested, &[], &mut answered)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn restored_synced_lyrics_outrank_an_available_plain_sheet() {
+        let cached = hit(
+            lyrics::LRC_RED,
+            Sheet::Synced {
+                lines: vec![LyricsLine {
+                    text: "a timed lyric".to_owned(),
+                    ..Default::default()
+                }]
+                .into(),
+            },
+        );
+        let plain = hit("LRCLIB", lyrics::plain("another lyric"));
+        let found = Found::cached(vec![cached, plain.clone()], vec!["LRCLIB"]);
+        let mut hits = vec![plain];
+        let mut answered = vec!["LRCLIB"];
+        hits.extend(found.missing_language_hits(
+            &[lyrics::LRC_RED, "LRCLIB"],
+            &[lyrics::LRC_RED],
+            &hits,
+            &mut answered,
+        ));
+        let query = LyricsQuery {
+            title: "title".into(),
+            artist: "artist".into(),
+            ..Default::default()
+        };
+
+        let ranked = lyrics::rank(&query, hits);
+        assert_eq!(ranked.first().map(|hit| hit.source), Some(lyrics::LRC_RED));
     }
 
     #[test]
