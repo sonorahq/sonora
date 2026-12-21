@@ -665,7 +665,7 @@ fn align_ai(name: &str, answer: &str, count: usize) -> anyhow::Result<Vec<Option
 
 /// Whether a custom server address may carry the saved key: HTTPS anywhere, or
 /// plain HTTP only on this machine, where nothing crosses a network.
-fn secure_base_url(base: &str) -> bool {
+pub fn secure_base_url(base: &str) -> bool {
     reqwest::Url::parse(base.trim()).is_ok_and(|url| secure_url(&url))
 }
 

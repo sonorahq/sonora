@@ -489,6 +489,7 @@ settings-translation-provider-openai-compatible = سازگار با OpenAI
 settings-translation-no-key-needed = Google Translate به کلید نیاز ندارد
 settings-translation-key = کلید API
 settings-translation-key-hint = کلید API را وارد کنید، بعد ذخیره را بزنید
+settings-translation-key-delete = حذف کلید
 settings-translation-key-saved = برای این ارائه‌دهنده کلیدی ذخیره شده است
 settings-translation-base-url = نشانی سرور
 settings-translation-base-url-detail = برای این سرویس لازم است. وقتی سرویس ترجمه مستقیم باز نمی‌شود نشانی رلهٔ خودتان را بگذارید؛ نشانی باید https باشد

@@ -2846,6 +2846,33 @@ impl AppSettings {
         })
     }
 
+    /// Removes the saved key for the translation provider from the OS
+    /// keychain, and any plaintext copy in the old keys file.
+    pub fn delete_translation_key(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        let Some(url) = provider.keychain_url() else {
+            return;
+        };
+        let lock = self.translation_key_lock.clone();
+        cx.spawn(async move |this, cx| {
+            let _guard = lock.lock().await;
+            let deleted = cx.update(|cx| cx.delete_credentials(url)).await;
+            this.update(cx, |this, cx| match deleted {
+                Ok(()) => {
+                    this.set_translation_key_saved(provider, false);
+                    this.translation_key_revision = this.translation_key_revision.wrapping_add(1);
+                    remove_legacy_translation_key(provider);
+                    cx.notify();
+                }
+                Err(_) => {
+                    log::warn!("translation: the keychain would not delete a {provider:?} key");
+                    Toasts::show(Outcome::Failed, "toast-translation-key-save-failed", cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn set_adaptive_menu(&mut self, adaptive_menu: bool, cx: &mut Context<Self>) {
         self.values.general.adaptive_menu = adaptive_menu;
         self.schedule_save(cx);

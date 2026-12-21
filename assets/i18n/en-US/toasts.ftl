@@ -285,4 +285,7 @@ toast-translation-failed-openai = Lyrics translation with OpenAI failed. Check t
 toast-translation-failed-openai-compatible = Lyrics translation with the OpenAI-compatible service failed. Check the key and server address in Settings.
 toast-translation-failed-model = Lyrics translation failed. The model is not available.
 toast-translation-failed-network = Lyrics translation failed. Check your internet connection.
+toast-translation-base-url-invalid = The server address must be https, or http on this computer only. Nothing was saved.
+toast-translation-server-incomplete = The server address and model are both required for this provider.
+toast-translation-server-changed = Server address changed. The saved key will now be sent to the new server.
 toast-translation-key-save-failed = The API key could not be saved.

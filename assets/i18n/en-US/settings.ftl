@@ -491,6 +491,7 @@ settings-translation-provider-openai-compatible = OpenAI-compatible
 settings-translation-no-key-needed = Google Translate needs no key
 settings-translation-key = API key
 settings-translation-key-hint = Enter the API key, then press Save
+settings-translation-key-delete = Delete key
 settings-translation-key-saved = A key is saved for this provider
 settings-translation-base-url = Server address
 settings-translation-base-url-detail = Required for this provider. Use your own relay address when the translation service is not directly reachable; the address must be https

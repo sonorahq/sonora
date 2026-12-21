@@ -6,7 +6,7 @@ use gpui::{
 use i18n::{Language, t};
 use music::{WritingSystem, translate::Provider};
 use router::{Destination, SettingsPage, navigate};
-use state::{AppSettings, LYRICS_SOURCES};
+use state::{AppSettings, LYRICS_SOURCES, Outcome, Toasts};
 use ui::{
     ActiveTheme as _, Button, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE, MenuItem, Picker,
     Switch, drop_gap, drop_marker, grip, tabular,
@@ -569,13 +569,30 @@ impl SettingsView {
     /// provider picked above; otherwise the field's hint asks for one.
     pub(super) fn translation_key_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let settings = self.settings.read(cx);
-        let saved = settings.translation_key_saved(settings.translation_provider());
+        let provider = settings.translation_provider();
+        let saved = settings.translation_key_saved(provider);
+        let mut field = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w(Picker::WIDE)
+            .child(div().flex_1().min_w_0().child(self.translation_key.clone()));
+        if saved {
+            field = field.child(
+                Button::new("translation-key-delete")
+                    .secondary()
+                    .small()
+                    .label(t!("settings-translation-key-delete"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            settings.delete_translation_key(provider, cx)
+                        });
+                    })),
+            );
+        }
         let row = Row::new(
             t!("settings-translation-key"),
-            div()
-                .w(Picker::WIDE)
-                .child(self.translation_key.clone())
-                .into_any_element(),
+            field.into_any_element(),
         );
         let row = match saved {
             true => row.detail(t!("settings-translation-key-saved")),
@@ -637,6 +654,22 @@ impl SettingsView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let provider = this.settings.read(cx).translation_provider();
                         let custom = provider == Provider::OpenAiCompatible;
+                        if custom {
+                            let base_url =
+                                this.translation_base_url.read(cx).text().trim().to_owned();
+                            if !base_url.is_empty()
+                                && !music::translate::secure_base_url(&base_url)
+                            {
+                                // Nothing is saved, the key included: an address
+                                // that cannot carry the key safely is refused
+                                // here, not at the next translation.
+                                return Toasts::show(
+                                    Outcome::Failed,
+                                    "toast-translation-base-url-invalid",
+                                    cx,
+                                );
+                            }
+                        }
                         let key = this.translation_key.read(cx).text().trim().to_owned();
                         if !key.is_empty() {
                             // The key goes to the OS keychain; a failure there is
@@ -667,16 +700,36 @@ impl SettingsView {
                             let base_url =
                                 this.translation_base_url.read(cx).text().trim().to_owned();
                             let model = this.translation_model.read(cx).text().trim().to_owned();
+                            let (old_base, key_saved) = {
+                                let settings = this.settings.read(cx);
+                                (
+                                    settings.translation_base_url().to_owned(),
+                                    settings.translation_key_saved(provider),
+                                )
+                            };
+                            // An emptied field clears what was saved before, so
+                            // an address or model can be removed again.
                             this.settings.update(cx, |settings, cx| {
-                                // An emptied field keeps what was saved before, the
-                                // way an empty key keeps the key already saved.
-                                if !base_url.is_empty() {
-                                    settings.set_translation_base_url(&base_url, cx);
-                                }
-                                if !model.is_empty() {
-                                    settings.set_translation_model(&model, cx);
-                                }
+                                settings.set_translation_base_url(&base_url, cx);
+                                settings.set_translation_model(&model, cx);
                             });
+                            if base_url.is_empty() || model.is_empty() {
+                                Toasts::show(
+                                    Outcome::Info,
+                                    "toast-translation-server-incomplete",
+                                    cx,
+                                );
+                            } else if key_saved
+                                && this.translation_key.read(cx).text().trim().is_empty()
+                                && base_url != old_base
+                            {
+                                // The saved key now goes to a different server.
+                                Toasts::show(
+                                    Outcome::Info,
+                                    "toast-translation-server-changed",
+                                    cx,
+                                );
+                            }
                         }
                         cx.notify();
                     })),
