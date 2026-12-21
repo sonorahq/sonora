@@ -6,5 +6,5 @@ mod sheet;
 mod translator;
 
 pub use language::Language;
-pub use sheet::{fill, texts};
+pub use sheet::{fill, texts, translations};
 pub use translator::Translator;

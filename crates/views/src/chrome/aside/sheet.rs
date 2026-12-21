@@ -219,7 +219,7 @@ pub(crate) struct LyricsSheet {
     pinned: bool,
     nudged: Option<Instant>,
     verse_of: Option<TrackId>,
-    verse_take: u64,
+    verse_take: Take,
     placing: bool,
     /// The verse the sheet was last put on without a glide, and the offset it was put at. While
     /// that verse is still the one followed, the sheet is put again whenever layout moves the
@@ -413,7 +413,7 @@ impl LyricsSheet {
             pinned: true,
             nudged: None,
             verse_of: None,
-            verse_take: 0,
+            verse_take: (0, 0),
             placing: false,
             put: None,
             drawn: Instant::now(),
@@ -815,7 +815,10 @@ impl LyricsSheet {
         }
         let following =
             (self.verse_of.as_ref() != lyrics.following()).then(|| lyrics.following().cloned());
-        let take = lyrics.revision();
+        let take = (lyrics.revision(), lyrics.decoration());
+        // Rows are cached by their look, which has no room for text. Either counter moving makes
+        // the sum move, as neither goes back, so a row drawn from older lyrics never replays.
+        let look_take = take.0.wrapping_add(take.1);
         let settings = self.settings.read(cx);
         let karaoke_effects = settings.karaoke_lyrics() && effects();
         let romanization_scripts = settings
@@ -865,7 +868,7 @@ impl LyricsSheet {
             scroll.set_offset(gpui::point(scroll.offset().x, px(0.)));
             self.verse_bar
                 .update(cx, |bar, _| bar.remember_offset(scroll.offset().y));
-        } else if self.verse_take != take {
+        } else if reanchors(self.verse_take, take) {
             self.verse_take = take;
             let readings = readings(lines.as_deref());
             // Nothing was on screen before, so there is no change to play: the
@@ -898,6 +901,16 @@ impl LyricsSheet {
             }
             self.adopting = self.showed;
             self.anchor_verse();
+        } else if self.verse_take != take {
+            // A translation changes how tall the rows are and nothing else, so the sheet is
+            // measured again where it stands, as a new width does.
+            self.verse_take = take;
+            self.forget_measurements();
+            self.reflowed = true;
+            if self.pinned {
+                self.aiming = true;
+            }
+            window.request_animation_frame();
         }
         self.showed = shown;
 
@@ -1318,7 +1331,7 @@ impl LyricsSheet {
                     let look = RowLook {
                         index,
                         row,
-                        take,
+                        take: look_take,
                         active,
                         growing,
                         shrinking,
@@ -2198,6 +2211,15 @@ fn credit_link(id: &'static str, text: SharedString, url: SharedString) -> AnyEl
         .into_any_element()
 }
 
+/// The revision and the decoration of the lyrics a sheet was put up from.
+type Take = (u64, u64);
+
+/// Whether the lyrics moved on to other lines, which anchor the sheet again, and not only gained
+/// text on the lines they had, as a translation does, which leaves the reader's scroll alone.
+fn reanchors((seen, _): Take, (now, _): Take) -> bool {
+    seen != now
+}
+
 /// Each line of a sheet as it [reads](reading).
 fn readings(lines: Option<&[LyricsLine]>) -> Vec<String> {
     (lines.unwrap_or_default().iter())
@@ -2252,6 +2274,18 @@ mod tests {
 
     fn sheet(lines: &[&str]) -> Vec<String> {
         lines.iter().map(|line| reading(line)).collect()
+    }
+
+    #[test]
+    fn a_translation_alone_does_not_anchor_the_sheet_again() {
+        assert!(!reanchors((3, 0), (3, 1)));
+        assert!(!reanchors((3, 2), (3, 2)));
+    }
+
+    #[test]
+    fn other_lines_anchor_the_sheet_again_even_with_a_translation_in_the_same_frame() {
+        assert!(reanchors((3, 0), (4, 0)));
+        assert!(reanchors((3, 0), (4, 1)));
     }
 
     #[test]

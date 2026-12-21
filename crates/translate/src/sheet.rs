@@ -48,6 +48,31 @@ pub fn fill(lyrics: &mut Lyrics, translated: Vec<String>) {
     }
 }
 
+/// The translations `lyrics` carries, in the order `texts` lists its texts and blank where a text
+/// has none, so `fill` puts them back on a sheet with the same texts.
+pub fn translations(lyrics: &Lyrics) -> Vec<String> {
+    match lyrics {
+        Lyrics::Plain {
+            text, translated, ..
+        } => {
+            let mut given = translated.as_deref().unwrap_or_default().lines();
+            text.lines()
+                .map(|_| given.next().unwrap_or_default().to_owned())
+                .collect()
+        }
+        Lyrics::Synced { lines } => lines
+            .iter()
+            .flat_map(|line| {
+                std::iter::once(line.translated.clone().unwrap_or_default()).chain(
+                    line.secondary
+                        .iter()
+                        .map(|lane| lane.translated.clone().unwrap_or_default()),
+                )
+            })
+            .collect(),
+    }
+}
+
 /// A translation worth showing under `original`: one that says something the line does not.
 fn kept(original: &str, translated: Option<String>) -> Option<String> {
     translated.filter(|text| !text.trim().is_empty() && text.trim() != original.trim())
@@ -112,5 +137,105 @@ mod tests {
             unreachable!()
         };
         assert_eq!(translated.as_deref(), Some("Hasta el amanecer\n\n"));
+    }
+
+    #[test]
+    fn translations_give_back_what_fill_put_on_a_synced_sheet() {
+        let mut sheet = Lyrics::Synced {
+            lines: vec![
+                LyricsLine {
+                    text: "君の名前を呼んだ".to_owned(),
+                    secondary: vec![LyricsLane {
+                        text: "呼んだ".to_owned(),
+                        ..LyricsLane::default()
+                    }],
+                    ..LyricsLine::default()
+                },
+                LyricsLine {
+                    text: "OK".to_owned(),
+                    ..LyricsLine::default()
+                },
+            ]
+            .into(),
+        };
+        fill(
+            &mut sheet,
+            vec!["Llamé tu nombre".into(), "Llamé".into(), "OK".into()],
+        );
+
+        let given = translations(&sheet);
+
+        assert_eq!(given, ["Llamé tu nombre", "Llamé", ""]);
+        let mut bare = sheet.clone();
+        fill(&mut bare, Vec::new());
+        fill(&mut bare, given);
+        assert_eq!(bare, sheet);
+    }
+
+    #[test]
+    fn translations_give_back_what_fill_put_on_a_plain_sheet() {
+        let mut sheet = Lyrics::Plain {
+            text: "夜明けまで\n\nOK\nもう一度".to_owned(),
+            romanized: None,
+            translated: None,
+        };
+        fill(
+            &mut sheet,
+            vec![
+                "Hasta el amanecer".into(),
+                String::new(),
+                "OK".into(),
+                "Otra vez".into(),
+            ],
+        );
+
+        let given = translations(&sheet);
+
+        assert_eq!(given, ["Hasta el amanecer", "", "", "Otra vez"]);
+        let mut bare = sheet.clone();
+        fill(&mut bare, Vec::new());
+        assert!(translations(&bare).iter().all(String::is_empty));
+        fill(&mut bare, given);
+        assert_eq!(bare, sheet);
+    }
+
+    #[test]
+    fn filling_keeps_a_romanization_on_either_sheet() {
+        let romanized = Some(music::RomanizedText {
+            text: "yoake".to_owned(),
+            ..Default::default()
+        });
+        let mut synced = Lyrics::Synced {
+            lines: vec![LyricsLine {
+                text: "夜明け".to_owned(),
+                romanized: romanized.clone(),
+                ..LyricsLine::default()
+            }]
+            .into(),
+        };
+        let mut plain = Lyrics::Plain {
+            text: "夜明け".to_owned(),
+            romanized: romanized.clone(),
+            translated: None,
+        };
+
+        fill(&mut synced, vec!["Amanecer".into()]);
+        fill(&mut plain, vec!["Amanecer".into()]);
+
+        let Lyrics::Synced { lines } = &synced else {
+            unreachable!()
+        };
+        assert_eq!(lines[0].romanized, romanized);
+        assert_eq!(lines[0].translated.as_deref(), Some("Amanecer"));
+        let Lyrics::Plain {
+            romanized: kept,
+            translated,
+            ..
+        } = &plain
+        else {
+            unreachable!()
+        };
+        assert_eq!(*kept, romanized);
+        assert_eq!(translated.as_deref(), Some("Amanecer"));
     }
 }

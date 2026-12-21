@@ -206,7 +206,7 @@ impl Translations {
 
     fn put(&mut self, put: Put, cx: &mut Context<Self>) {
         self.lyrics.update(cx, |lyrics, cx| {
-            lyrics.translated(&put.identity, &put.texts, put.translations, cx)
+            lyrics.translated(&put.identity, &put.texts, put.translations, cx);
         });
     }
 }

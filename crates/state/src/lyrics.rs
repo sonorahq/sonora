@@ -37,6 +37,10 @@ pub struct Lyrics {
     picked: bool,
     settled: bool,
     revision: u64,
+    /// Moves on when the sheet on show only gained text on its lines, as a translation does, and
+    /// not [`Self::revision`], which moves when another sheet or other lines are put up. A view
+    /// that keeps the reader's scroll through the first redraws its rows, not its place.
+    decoration: u64,
     following: Option<TrackId>,
     following_query: Option<LyricsQuery>,
     /// The answers looked at most recently, newest first.
@@ -168,6 +172,7 @@ impl Lyrics {
             picked: false,
             settled: false,
             revision: 0,
+            decoration: 0,
             following: None,
             following_query: None,
             recent: VecDeque::new(),
@@ -281,6 +286,10 @@ impl Lyrics {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub fn decoration(&self) -> u64 {
+        self.decoration
     }
 
     pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -542,23 +551,11 @@ impl Lyrics {
                 })
                 .await;
             this.update(cx, |this, cx| {
-                let current = this.hits.len() == shown.len()
-                    && this
-                        .hits
-                        .iter()
-                        .zip(&shown)
-                        .all(|(now, then)| unchanged(&now.lyrics, &then.lyrics));
-                // a script turned on that no sheet on screen is written in changes nothing, and
-                // must not put the sheet up again
-                let fresh = hits
-                    .iter()
-                    .zip(&shown)
-                    .any(|(romanized, then)| !unchanged(&romanized.lyrics, &then.lyrics));
-                if !current || !fresh {
+                let Some(put) = romanized_onto(&this.hits, &shown, hits) else {
                     return;
-                }
-                for (now, romanized) in this.hits.iter_mut().zip(hits) {
-                    now.lyrics = romanized.lyrics;
+                };
+                for (now, lyrics) in this.hits.iter_mut().zip(put) {
+                    now.lyrics = lyrics;
                 }
                 this.revision = this.revision.wrapping_add(1);
                 cx.notify();
@@ -602,32 +599,32 @@ impl Lyrics {
     /// Gives the lines of the sheet on screen their `translations`, in the order
     /// `translate::texts` lists them, as long as that sheet is still the one `identity` names
     /// and still reads `texts`, the lines they were made from. No translations clear the ones
-    /// it has. Answers the revision the sheet is at afterwards.
+    /// it has. That moves [`Self::decoration`] and leaves [`Self::revision`], since the lines
+    /// stay the ones on screen.
     pub(crate) fn translated(
         &mut self,
         identity: &Identity,
         texts: &[String],
         translations: Vec<String>,
         cx: &mut Context<Self>,
-    ) -> u64 {
+    ) {
         let Some(hit) = self.hits.get_mut(self.chosen) else {
-            return self.revision;
+            return;
         };
         let Some(following) = self.following.as_ref() else {
-            return self.revision;
+            return;
         };
         if Identity::new(following, hit) != *identity || translate::texts(&hit.lyrics) != texts {
-            return self.revision;
+            return;
         }
         let mut lyrics = hit.lyrics.clone();
         translate::fill(&mut lyrics, translations);
         if lyrics == hit.lyrics {
-            return self.revision;
+            return;
         }
         hit.lyrics = lyrics;
-        self.revision = self.revision.wrapping_add(1);
+        self.decoration = self.decoration.wrapping_add(1);
         cx.notify();
-        self.revision
     }
 
     /// The answer held in memory for `id`, which becomes the most recently used.
@@ -1338,16 +1335,42 @@ fn asks(query: &LyricsQuery, track: &Track, provider: Option<&'static str>, id: 
         }
 }
 
-/// Whether a sheet on screen is still the one a romanization was started from: the same lines,
-/// or the same text.
-fn unchanged(now: &music::Lyrics, then: &music::Lyrics) -> bool {
-    match (now, then) {
-        (music::Lyrics::Synced { lines: now }, music::Lyrics::Synced { lines: then }) => {
-            Arc::ptr_eq(now, then)
-        }
-        (now @ music::Lyrics::Plain { .. }, then @ music::Lyrics::Plain { .. }) => now == then,
-        _ => false,
+/// `lyrics` without the translation it carries, which arrives on a sheet of its own accord.
+fn untranslated(lyrics: &music::Lyrics) -> music::Lyrics {
+    let mut bare = lyrics.clone();
+    translate::fill(&mut bare, Vec::new());
+    bare
+}
+
+/// The lyrics a romanization finished in the background puts on the sheets on screen, or none
+/// when it must not be applied. `shown` is what it was started from and `romanized` what it made
+/// of it. They apply only while `now` still reads as `shown` apart from translations, which
+/// arrive meanwhile and which they keep, and only when at least one sheet gained a romanization.
+fn romanized_onto(
+    now: &[LyricsHit],
+    shown: &[LyricsHit],
+    romanized: Vec<LyricsHit>,
+) -> Option<Vec<music::Lyrics>> {
+    let current = now.len() == shown.len()
+        && now
+            .iter()
+            .zip(shown)
+            .all(|(now, then)| untranslated(&now.lyrics) == untranslated(&then.lyrics));
+    // a script turned on that no sheet on screen is written in changes nothing, and must not
+    // put the sheet up again
+    let fresh = romanized
+        .iter()
+        .zip(shown)
+        .any(|(romanized, then)| untranslated(&romanized.lyrics) != untranslated(&then.lyrics));
+    if !current || !fresh || romanized.len() != now.len() {
+        return None;
     }
+    let put = romanized.into_iter().zip(now).map(|(romanized, now)| {
+        let mut lyrics = romanized.lyrics;
+        translate::fill(&mut lyrics, translate::translations(&now.lyrics));
+        lyrics
+    });
+    Some(put.collect())
 }
 
 fn state_for(hits: &[LyricsHit], instrumental: bool) -> LyricsState {
@@ -1414,7 +1437,7 @@ mod tests {
     use tokio::sync::oneshot;
     use tokio::time::timeout;
 
-    use super::{Search, keep_displayed_first, may_send};
+    use super::{Search, keep_displayed_first, may_send, romanized_onto};
     use crate::Io;
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
@@ -1559,5 +1582,112 @@ mod tests {
         assert!(!may_send(&song, true, true, true), "offline");
         assert!(may_send(&file, true, false, true));
         assert!(!may_send(&file, true, false, false), "file without lookup");
+    }
+
+    fn line(text: &str) -> LyricsLine {
+        LyricsLine {
+            text: text.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    fn roman(text: &str) -> Option<music::RomanizedText> {
+        Some(music::RomanizedText {
+            text: text.to_owned(),
+            ..Default::default()
+        })
+    }
+
+    /// A synced sheet of two lines, the second with a lane, in the stage a test asks for.
+    fn synced(romanized: bool, translated: bool) -> LyricsHit {
+        let mut lines = vec![line("夜明け"), line("OK")];
+        lines[1].secondary.push(music::LyricsLane {
+            text: "もう".to_owned(),
+            ..Default::default()
+        });
+        if romanized {
+            lines[0].romanized = roman("yoake");
+            lines[1].secondary[0].romanized = roman("mou");
+        }
+        if translated {
+            lines[0].translated = Some("Amanecer".to_owned());
+            lines[1].secondary[0].translated = Some("Ya".to_owned());
+        }
+        hit(
+            "source",
+            Sheet::Synced {
+                lines: lines.into(),
+            },
+        )
+    }
+
+    fn plain(romanized: bool, translated: bool) -> LyricsHit {
+        hit(
+            "source",
+            Sheet::Plain {
+                text: "夜明け\nOK".to_owned(),
+                romanized: romanized.then(|| music::RomanizedText {
+                    text: "yoake\n".to_owned(),
+                    ..Default::default()
+                }),
+                translated: translated.then(|| "Amanecer\n".to_owned()),
+            },
+        )
+    }
+
+    #[test]
+    fn a_romanization_finished_after_a_translation_keeps_it_on_a_synced_sheet() {
+        let shown = [synced(false, false)];
+        // the translation arrived as a new sheet, which is how `fill` puts it
+        let now = [synced(false, true)];
+
+        let put = romanized_onto(&now, &shown, vec![synced(true, false)]);
+
+        assert_eq!(put, Some(vec![synced(true, true).lyrics]));
+    }
+
+    #[test]
+    fn a_romanization_finished_after_a_translation_keeps_it_on_a_plain_sheet() {
+        let shown = [plain(false, false)];
+        let now = [plain(false, true)];
+
+        let put = romanized_onto(&now, &shown, vec![plain(true, false)]);
+
+        assert_eq!(put, Some(vec![plain(true, true).lyrics]));
+    }
+
+    #[test]
+    fn a_romanization_started_from_a_translated_sheet_still_applies() {
+        let shown = [synced(false, true)];
+
+        let put = romanized_onto(&shown, &shown, vec![synced(true, true)]);
+
+        assert_eq!(put, Some(vec![synced(true, true).lyrics]));
+    }
+
+    #[test]
+    fn a_romanization_of_another_sheet_is_not_applied() {
+        let shown = [synced(false, false)];
+        let mut other = synced(false, true);
+        let Sheet::Synced { lines } = &mut other.lyrics else {
+            unreachable!()
+        };
+        let mut edited = lines.to_vec();
+        edited[1].text = "OKAY".to_owned();
+        *lines = edited.into();
+
+        let put = romanized_onto(&[other], &shown, vec![synced(true, false)]);
+
+        assert_eq!(put, None);
+    }
+
+    #[test]
+    fn a_romanization_that_adds_nothing_is_not_applied() {
+        let shown = [synced(false, false)];
+        let now = [synced(false, true)];
+
+        let put = romanized_onto(&now, &shown, vec![synced(false, false)]);
+
+        assert_eq!(put, None);
     }
 }
