@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Output devices stay listed while Direct to hardware holds a DAC on Linux.
 - Plain lyrics scroll smoothly instead of a pixel at a time.
 - Stay awake while playing keeps Linux Mint and MATE from suspending.
 - Soloist no longer stutters in a loop after sleep or a network change.
