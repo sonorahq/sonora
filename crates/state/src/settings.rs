@@ -1464,8 +1464,11 @@ pub struct AppSettings {
     /// Bumped on every successful key save, so replacing a rejected key with a
     /// valid one is a change observers can see, not only key presence.
     translation_key_revision: u64,
-    /// The keychain read now running, if any. Saves detach instead, so a save
-    /// never cancels the startup read or an earlier save.
+    /// Serializes every keychain read, save, and delete, so a slow startup
+    /// read can never overwrite a key saved while it ran, and two saves land
+    /// in the order they were asked for.
+    translation_key_lock: Arc<futures::lock::Mutex<()>>,
+    /// The startup keychain read, kept so it is not cancelled.
     translation_key_task: Option<Task<()>>,
 }
 
@@ -1591,6 +1594,7 @@ impl AppSettings {
             failing: false,
             translation_keys_saved: [false; 3],
             translation_key_revision: 0,
+            translation_key_lock: Arc::new(futures::lock::Mutex::new(())),
             translation_key_task: None,
         }
     }
@@ -1927,7 +1931,9 @@ impl AppSettings {
     /// keychain and removing that file. Only whether a key exists is kept here;
     /// the key itself is read again when a translation runs.
     pub fn load_translation_keys(&mut self, cx: &mut Context<Self>) {
+        let lock = self.translation_key_lock.clone();
         self.translation_key_task = Some(cx.spawn(async move |this, cx| {
+            let _guard = lock.lock().await;
             for provider in [
                 Provider::Gemini,
                 Provider::OpenAI,
@@ -1937,8 +1943,12 @@ impl AppSettings {
                     continue;
                 };
                 let read = cx.update(|cx| cx.read_credentials(url)).await;
-                let mut saved = matches!(&read, Ok(Some((_, key))) if !key.is_empty());
-                if !saved {
+                let mut saved = matches!(&read, Ok(Some((_, key))) if !key.trim().is_empty());
+                if saved {
+                    // The keychain already holds a key, so a plaintext copy
+                    // left in the old file must not stay on disk.
+                    remove_legacy_translation_key(provider);
+                } else {
                     // A key file from before the keychain: move it over, then
                     // remove it, so the key lives in one place only.
                     if let Some(key) = legacy_translation_key(provider) {
@@ -2809,8 +2819,11 @@ impl AppSettings {
             return Task::ready(false);
         }
         // Detached from the shared slot: storing it there would cancel the
-        // startup keychain read or an earlier save still writing.
+        // startup keychain read or an earlier save still writing. The lock
+        // still orders it after both.
+        let lock = self.translation_key_lock.clone();
         cx.spawn(async move |this, cx| {
+            let _guard = lock.lock().await;
             let written = cx
                 .update(|cx| cx.write_credentials(url, provider.name(), key.as_bytes()))
                 .await;
@@ -4450,7 +4463,7 @@ fn legacy_translation_key(provider: Provider) -> Option<String> {
     };
     let body = fs::read(music::credentials::dir("translation").join("keys.json")).ok()?;
     let keys: BTreeMap<String, String> = serde_json::from_slice(&body).ok()?;
-    keys.get(slot).filter(|key| !key.trim().is_empty()).cloned()
+    keys.get(slot).map(|key| key.trim().to_owned()).filter(|key| !key.is_empty())
 }
 
 /// Removes `provider`'s key from the old keys file once the keychain holds it,
@@ -4467,6 +4480,9 @@ fn remove_legacy_translation_key(provider: Provider) {
         return;
     };
     let Ok(mut keys) = serde_json::from_slice::<BTreeMap<String, String>>(&body) else {
+        // An unreadable keys file can only hold plaintext keys nobody can
+        // move; it does not stay on disk.
+        music::credentials::remove(&path);
         return;
     };
     if keys.remove(slot).is_none() {
