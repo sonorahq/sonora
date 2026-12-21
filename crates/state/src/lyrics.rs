@@ -230,6 +230,11 @@ impl Lyrics {
                 this.abort_translation();
                 this.translate_generation = this.translate_generation.wrapping_add(1);
                 this.translate_failed_for = None;
+                // A translation identity change in the same breath still
+                // clears the old setup's translations from what is held.
+                if provider_changed || target_changed || base_or_model_changed || key_replaced {
+                    this.clear_translations(cx);
+                }
                 this.forget(cx);
                 this.follow(cx);
                 return;
@@ -781,11 +786,20 @@ impl Lyrics {
             let found = store
                 .get(&key, &known)
                 .or_else(|| local.then(|| store.get_prefix(&format!("{key}:"), &known))?);
-            found.map(|(hits, answered)| Found {
+            found.map(|(mut hits, answered)| {
+                // Rows written before translations moved under their own key
+                // can carry one in the track's row, in whatever language was
+                // chosen then. Drop it: the stored translation for the setup
+                // now chosen re-attaches by its own key.
+                for hit in &mut hits {
+                    drop_translations(&mut hit.lyrics);
+                }
+                Found {
                 hits,
                 answered,
                 stamp: 0,
                 shown: None,
+                }
             })
         })
     }
@@ -1275,8 +1289,21 @@ impl Lyrics {
                 }
             }
             if !found.hits.is_empty() {
+                // The track's own row never carries a translation: retained
+                // hits may hold one, and saved there it would outlive the
+                // language and provider it belongs to. Translations live
+                // under their own key.
+                let stripped: Vec<LyricsHit> = found
+                    .hits
+                    .iter()
+                    .map(|hit| {
+                        let mut hit = hit.clone();
+                        drop_translations(&mut hit.lyrics);
+                        hit
+                    })
+                    .collect();
                 self.unsaved
-                    .push(Sheets::unsaved(key, &found.hits, &found.answered));
+                    .push(Sheets::unsaved(key, &stripped, &found.answered));
                 self.schedule_save(cx);
             }
         }
@@ -1957,6 +1984,10 @@ fn same(left: &LyricsHit, right: &LyricsHit) -> bool {
         && left.album == right.album
         && left.duration == right.duration
         && left.lyrics.worded() == right.lyrics.worded()
+        // The words themselves are part of the identity: two sheets from one
+        // source with the same metadata but different lyrics are different
+        // sheets, and a translation must land on the one it was made from.
+        && lyrics::fingerprint(&left.lyrics) == lyrics::fingerprint(&right.lyrics)
 }
 
 /// Whether a sheet already carries a translation: any translated line, or a translated
@@ -2276,7 +2307,7 @@ mod tests {
 
     use music::TrackId;
 
-    use super::{attach_translation, keep_displayed_first, lyrics_key, translated};
+    use super::{attach_translation, drop_translations, keep_displayed_first, lyrics_key, same, translated};
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
         LyricsHit {
@@ -2312,6 +2343,25 @@ mod tests {
         keep_displayed_first(&mut final_ranking, Some(&displayed));
 
         assert_eq!(final_ranking.first(), Some(&displayed));
+    }
+
+    #[test]
+    fn sheets_with_different_words_are_not_the_same_sheet() {
+        let one = hit("source", lyrics::plain("first words"));
+        let two = hit("source", lyrics::plain("other words"));
+        assert!(!same(&one, &two));
+        assert!(same(&one, &one.clone()));
+    }
+
+    #[test]
+    fn dropping_a_translation_leaves_the_words() {
+        let mut sheet = Sheet::Plain {
+            text: "words".to_owned(),
+            romanized: None,
+            translated: Some("ترجمه".to_owned()),
+        };
+        drop_translations(&mut sheet);
+        assert!(!translated(&sheet));
     }
 
     #[test]
