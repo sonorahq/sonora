@@ -3,6 +3,7 @@
 //! enough is queued. Nothing here decodes or reaches the network, so the audio thread never
 //! waits on either.
 
+use std::collections::VecDeque;
 use std::num::NonZero;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,7 +14,7 @@ use ardftsrc::RealtimeResampler;
 use rodio::{ChannelCount, SampleRate, Source};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::audio::{Chain, PublishedFormat};
+use crate::audio::{Chain, Chained, PublishedFormat, Volume};
 use crate::output::{self, Output};
 
 /// How many packets stay queued before a write blocks. This is what paces the decoder to real
@@ -330,11 +331,159 @@ impl Drop for Chunk {
     }
 }
 
+/// Where paced samples go when an engine plays with no output device: a headless process, a
+/// test, or a caller that hands the samples to a pipe, a file or a platform player of its own.
+/// Samples arrive resampled to [`Emit::rate`] and already run through the engine's equalizer,
+/// volume, spectrum and meter, exactly as a device would hear them. No thread of the caller's
+/// should block in [`Emit::write`] for long; return `true` from [`Emit::full`] to hold the
+/// decoder back instead.
+pub trait Emit: Send + 'static {
+    /// The rate every write runs at. Packets at another rate are resampled to it first.
+    fn rate(&self) -> u32;
+
+    /// Interleaved samples at `rate`, `channels` wide, ready to hand on. Writes stop while the
+    /// queue is paused and resume at `play`, so a cleared position is never written.
+    fn write(&mut self, samples: &[f32], channels: u16, rate: u32);
+
+    /// Whether writes must wait, so the decoder should queue no more for now.
+    fn full(&self) -> bool {
+        false
+    }
+
+    /// Playback started, through [`Paced::play`].
+    fn play(&mut self) {}
+
+    /// Playback paused, through [`Paced::pause`].
+    fn pause(&mut self) {}
+
+    /// Whether the sink can no longer take samples, which the engine reports as a lost output.
+    fn failed(&self) -> bool {
+        false
+    }
+}
+
+/// The chunks an emit queue holds, as one source the chain pulls samples from. It is shared
+/// between the queue that appends to it and the chain that drains it, both on the audio thread,
+/// and dry between packets rather than silent, so an emit sink is written only what was played.
+#[derive(Clone)]
+struct ChunkSource {
+    chunks: Arc<Mutex<VecDeque<Chunk>>>,
+    /// Format of the last chunk seen, reported while the queue is dry.
+    last: Arc<Mutex<(u16, u32)>>,
+}
+
+impl ChunkSource {
+    fn new() -> Self {
+        Self {
+            chunks: Arc::default(),
+            last: Arc::new(Mutex::new((2, 48_000))),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Chunk>> {
+        self.chunks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Appends one chunk for the chain to hear.
+    fn push(&self, chunk: Chunk) {
+        self.lock().push_back(chunk);
+    }
+
+    /// The format and remaining samples of the chunk the chain hears next, and `None` once the
+    /// queue is dry. A chunk spent or retired by a clear is dropped here, so its samples are
+    /// never written and what it played is handed in on the drop.
+    fn front(&self) -> Option<(u16, u32, usize)> {
+        let mut chunks = self.lock();
+        loop {
+            let front = chunks.front()?;
+            let spent = front.at >= front.samples.len();
+            let retired = front.generation.load(Ordering::Relaxed) != front.born;
+            if spent || retired {
+                chunks.pop_front();
+                continue;
+            }
+            return Some((
+                front.channels.get(),
+                front.rate.get(),
+                front.samples.len() - front.at,
+            ));
+        }
+    }
+}
+
+impl Iterator for ChunkSource {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        loop {
+            let step = {
+                let mut chunks = self.lock();
+                let front = chunks.front_mut()?;
+                let format = (front.channels.get(), front.rate.get());
+                (front.next(), format)
+            };
+            match step.0 {
+                Some(sample) => {
+                    *self.last.lock().unwrap_or_else(PoisonError::into_inner) = step.1;
+                    return Some(sample);
+                }
+                None => {
+                    self.lock().pop_front();
+                }
+            }
+        }
+    }
+}
+
+impl Source for ChunkSource {
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+
+    fn current_span_len(&self) -> Option<usize> {
+        self.front().map(|(_, _, left)| left).or(Some(0))
+    }
+
+    fn channels(&self) -> ChannelCount {
+        let channels = match self.front() {
+            Some((channels, _, _)) => channels,
+            None => self.last.lock().unwrap_or_else(PoisonError::into_inner).0,
+        };
+        ChannelCount::new(channels).unwrap_or_else(|| ChannelCount::new(2).unwrap())
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        let rate = match self.front() {
+            Some((_, rate, _)) => rate,
+            None => self.last.lock().unwrap_or_else(PoisonError::into_inner).1,
+        };
+        SampleRate::new(rate).unwrap_or_else(|| SampleRate::new(48_000).unwrap())
+    }
+}
+
+/// What a paced queue feeds: the shared device stream, or an [`Emit`] sink with no device.
+enum Target {
+    Player(Arc<rodio::Player>),
+    Emit(Box<EmitTarget>),
+}
+
+/// An emit sink and the chain that feeds it, pulled only while playing through it.
+struct EmitTarget {
+    sink: Box<dyn Emit>,
+    /// Chunks waiting for the chain, shared with the chain's own source.
+    source: ChunkSource,
+    chain: Chained<ChunkSource>,
+    playing: bool,
+}
+
 /// The shared rodio output with a paced queue in front of it. A write blocks once enough is
 /// queued, which keeps a decoder in step with playback. A write on an output that has to reopen
 /// reports it gone; the output also says so on `changed` itself, playing or not.
 pub struct Paced {
-    output: Output,
+    /// `None` when the queue feeds an [`Emit`] sink instead of a device.
+    output: Option<Output>,
+    /// The chain's volume, shared with the output's chain or the emit chain as built.
+    volume: Volume,
     queue: Queue,
     changed: UnboundedSender<()>,
 }
@@ -343,8 +492,9 @@ pub struct Paced {
 /// once. A packet at another rate goes through the resampler, and one at the device's rate goes in
 /// as it is.
 struct Queue {
-    player: Arc<rodio::Player>,
-    /// Where every chunk appended to `player` publishes its format.
+    /// The device player, or the emit sink no device plays through.
+    target: Target,
+    /// Where every chunk appended to `target` publishes its format.
     format: PublishedFormat,
     /// The rate the device runs at.
     rate: u32,
@@ -363,6 +513,7 @@ struct Queue {
 impl Paced {
     /// Claims the output device, paused until the caller starts it.
     pub fn open(cue: Cue, chain: Chain, changed: UnboundedSender<()>) -> Result<Self> {
+        let volume = chain.volume.clone();
         let output = Output::open(chain, changed.clone())?;
         output.sink().pause();
         let queue = Queue::new(
@@ -372,21 +523,49 @@ impl Paced {
             cue,
         );
         Ok(Self {
-            output,
+            output: Some(output),
+            volume,
             queue,
             changed,
         })
     }
 
-    pub fn play(&mut self) -> Result<(), Gone> {
-        if self.output.failed() {
-            return Err(self.disconnected());
+    /// Feeds an [`Emit`] sink instead of a device, paused until the caller starts it. The chain
+    /// runs exactly as it does for a device, so the sink hears the equalizer, the volume and
+    /// the meter each engine already maintains, and a cue clear retires queued audio unwritten.
+    pub fn open_emit(
+        cue: Cue,
+        chain: Chain,
+        changed: UnboundedSender<()>,
+        emit: Box<dyn Emit>,
+    ) -> Self {
+        let volume = chain.volume.clone();
+        let queue = Queue::new_emit(chain, cue, emit);
+        Self {
+            output: None,
+            volume,
+            queue,
+            changed,
         }
-        self.queue.draining = false;
-        self.output.play();
-        // a stream that paused on a device the system no longer plays on retires as it wakes
-        if self.output.failed() {
-            return Err(self.disconnected());
+    }
+
+    pub fn play(&mut self) -> Result<(), Gone> {
+        match &self.output {
+            Some(output) if output.failed() => return Err(self.disconnected()),
+            Some(output) => {
+                self.queue.draining = false;
+                output.play();
+                // a stream that paused on a device the system no longer plays on retires as it wakes
+                if output.failed() {
+                    return Err(self.disconnected());
+                }
+            }
+            None => {
+                if self.queue.emit_failed() {
+                    return Err(self.disconnected());
+                }
+                self.queue.emit_play();
+            }
         }
         Ok(())
     }
@@ -394,19 +573,42 @@ impl Paced {
     /// Holds the output silent until `play`. After a clear nothing queued can sound any more, so
     /// the player runs on to let the retired chunks out, and its chain idles rather than
     /// filtering the silence of a paused player for as long as another engine plays. The first
-    /// chunk queued after that pauses the player again.
+    /// chunk queued after that pauses the player again. An emit sink simply stops being
+    /// written to, and what a clear retired is dropped when it next drains.
     pub fn pause(&mut self) {
-        match self.queue.cue.cleared() {
-            true => {
-                self.output.rest();
-                self.queue.drain();
-            }
-            false => self.output.pause(),
+        match &self.output {
+            Some(output) => match self.queue.cue.cleared() {
+                true => {
+                    output.rest();
+                    self.queue.drain();
+                }
+                false => output.pause(),
+            },
+            None => self.queue.emit_pause(),
         }
     }
 
     pub fn set_volume(&self, gain: f32) {
-        self.output.set_volume(gain);
+        match &self.output {
+            Some(output) => output.set_volume(gain),
+            None => self.volume.set(gain),
+        }
+    }
+
+    /// Services an emit sink, which no device thread drains or watches the way a device's
+    /// stream does: writes what is queued while it has room, so audio left pending when it
+    /// filled is resumed without waiting for another packet. A sink that has failed is a lost
+    /// output, reported even while paused or full, when no write or play would notice it. A
+    /// device queue needs neither, and its loss is reported by the stream itself.
+    pub fn service(&mut self) -> Result<(), Gone> {
+        if self.output.is_some() {
+            return Ok(());
+        }
+        self.queue.drain_emit();
+        match self.queue.emit_failed() {
+            true => Err(self.disconnected()),
+            false => Ok(()),
+        }
     }
 
     /// An empty sample buffer with room for `wanted` samples, for the next packet. It is one
@@ -424,7 +626,7 @@ impl Paced {
     /// some audio back until more is written or `flush` lets it out, so that is not always the
     /// packet's length.
     pub fn write(&mut self, packet: Packet) -> Result<usize, Gone> {
-        if self.output.failed() {
+        if self.output.as_ref().is_some_and(|output| output.failed()) || self.queue.emit_failed() {
             return Err(self.disconnected());
         }
         Ok(self.queue.write(packet))
@@ -448,16 +650,22 @@ impl Paced {
         self.queue.held_back()
     }
 
-    /// The rate the device runs at. A packet at any other rate is resampled before it is heard.
+    /// The rate the device runs at, or the emit sink runs at. A packet at any other rate is
+    /// resampled before it is heard.
     pub fn rate(&self) -> u32 {
-        self.output.rate()
+        self.output
+            .as_ref()
+            .map_or_else(|| self.queue.rate, |output| output.rate())
     }
 
     /// Has a direct output run at the rate a track made at `rate` Hz plays best at, as the track
     /// starts being heard, when following each track's rate is on. Every packet is resampled to
     /// the device's rate either way, so a device that refuses, or a shared one, changes nothing.
+    /// An emit sink runs at one rate throughout, so there is nothing to follow.
     pub fn follow_rate(&self, rate: u32) {
-        output::follow_track_rate(rate);
+        if self.output.is_some() {
+            output::follow_track_rate(rate);
+        }
     }
 
     /// The short wait between looks at the queue, for a writer that has to see the moment a
@@ -473,26 +681,55 @@ impl Paced {
     }
 }
 
+/// A resampler between two rates that start equal: the input format is a placeholder, each
+/// packet starts a span in its own, so the config is valid at any non-zero rate from the start.
+fn resampler_at(rate: u32) -> RealtimeResampler {
+    let config = ardftsrc::PRESET_GOOD
+        .with_input_rate(rate as usize)
+        .with_output_rate(rate as usize)
+        .with_channels(2);
+    RealtimeResampler::new(config)
+        .expect("PRESET_GOOD at a non-zero rate, in stereo, is a valid config")
+}
+
 impl Queue {
     /// A queue for `player`, whose chunks publish into `format`, on a device that runs at `rate`.
     fn new(player: Arc<rodio::Player>, format: PublishedFormat, rate: u32, cue: Cue) -> Self {
-        // the input format is a placeholder: each packet starts a span in its own
-        let config = ardftsrc::PRESET_GOOD
-            .with_input_rate(rate as usize)
-            .with_output_rate(rate as usize)
-            .with_channels(2);
-        // rodio refuses a zero rate when the output opens, so the config is always valid
-        let resampler = RealtimeResampler::new(config)
-            .expect("PRESET_GOOD at the device's non-zero rate, in stereo, is a valid config");
         let generation = cue.generation.load(Ordering::Relaxed);
         Self {
-            player,
+            target: Target::Player(player),
             format,
             rate,
             cue,
             live: Arc::default(),
             spares: Spares::new(),
-            resampler,
+            resampler: resampler_at(rate),
+            generation,
+            draining: false,
+        }
+    }
+
+    /// A queue for an emit sink that runs at the sink's rate, its chunks publishing into a
+    /// format of their own and heard through `chain` only when the sink is playing.
+    fn new_emit(chain: Chain, cue: Cue, sink: Box<dyn Emit>) -> Self {
+        let format = PublishedFormat::default();
+        let rate = sink.rate();
+        let generation = cue.generation.load(Ordering::Relaxed);
+        let source = ChunkSource::new();
+        let chained = chain.apply(source.clone(), format.clone(), rate, false);
+        Self {
+            target: Target::Emit(Box::new(EmitTarget {
+                sink,
+                source,
+                chain: chained,
+                playing: false,
+            })),
+            format,
+            rate,
+            cue,
+            live: Arc::default(),
+            spares: Spares::new(),
+            resampler: resampler_at(rate),
             generation,
             draining: false,
         }
@@ -501,8 +738,59 @@ impl Queue {
     /// Lets the player run while the output is paused, so the chunks a clear retired play out
     /// and the chain idles. The next chunk appended pauses it again, to wait for `play`.
     fn drain(&mut self) {
-        self.player.play();
-        self.draining = true;
+        if let Target::Player(player) = &self.target {
+            player.play();
+            self.draining = true;
+        }
+    }
+
+    /// Whether an emit sink has failed, which a player queue never reports on its own.
+    fn emit_failed(&self) -> bool {
+        matches!(&self.target, Target::Emit(target) if target.sink.failed())
+    }
+
+    /// Starts writing to an emit sink, and writes what is already queued.
+    fn emit_play(&mut self) {
+        if let Target::Emit(target) = &mut self.target {
+            target.playing = true;
+            target.sink.play();
+        }
+        self.drain_emit();
+    }
+
+    /// Stops writing to an emit sink until `emit_play`.
+    fn emit_pause(&mut self) {
+        if let Target::Emit(target) = &mut self.target {
+            target.playing = false;
+            target.sink.pause();
+        }
+    }
+
+    /// Writes what the chain hears next to an emit sink, a chunk at a time so every write
+    /// carries one format, until the queue is dry or the sink is full.
+    fn drain_emit(&mut self) {
+        loop {
+            let Target::Emit(target) = &mut self.target else {
+                return;
+            };
+            if !target.playing || target.sink.full() || target.sink.failed() {
+                return;
+            }
+            let Some((channels, rate, left)) = target.source.front() else {
+                return;
+            };
+            let mut batch: Vec<f32> = Vec::with_capacity(left.min(8192));
+            while batch.len() < left.min(8192) {
+                match target.chain.next() {
+                    Some(sample) => batch.push(sample),
+                    None => break,
+                }
+            }
+            if batch.is_empty() {
+                return;
+            }
+            target.sink.write(&batch, channels, rate);
+        }
     }
 
     /// `Paced::write` past the check on the output.
@@ -544,6 +832,7 @@ impl Queue {
 
     fn full(&self) -> bool {
         self.live.load(Ordering::Relaxed) > QUEUED_CHUNKS
+            || matches!(&self.target, Target::Emit(target) if target.sink.full())
     }
 
     /// `Paced::flush`, for audio written in cue generation `born`.
@@ -589,15 +878,13 @@ impl Queue {
     }
 
     /// Puts `packet` on the player as one chunk of cue generation `born`, and returns how many
-    /// samples it holds.
+    /// samples it holds. An emit queue holds the chunk for its chain and writes what the chain
+    /// hears straight away, unless the sink is paused or full.
     fn append(&mut self, packet: Packet, born: u32) -> usize {
         let queued = packet.samples.len();
         if queued == 0 {
             self.spares.keep(packet.samples);
             return 0;
-        }
-        if std::mem::take(&mut self.draining) {
-            self.player.pause();
         }
         let chunk = Chunk::new(
             packet,
@@ -607,7 +894,19 @@ impl Queue {
             &self.live,
             &self.spares,
         );
-        self.player.append(chunk);
+        let draining = std::mem::take(&mut self.draining);
+        match &mut self.target {
+            Target::Player(player) => {
+                if draining {
+                    player.pause();
+                }
+                player.append(chunk);
+            }
+            Target::Emit(target) => target.source.push(chunk),
+        }
+        if matches!(&self.target, Target::Emit(target) if target.playing) {
+            self.drain_emit();
+        }
         queued
     }
 
@@ -664,6 +963,212 @@ mod tests {
     use crate::audio::{Meter, Volume};
     use crate::equalizer::{Curve, EqualizerWriter};
     use crate::spectrum::{Analyzer, Spectrum};
+
+    /// Every write an emit sink was handed, with the format it was handed at.
+    type Written = Arc<Mutex<Vec<(Vec<f32>, u16, u32)>>>;
+
+    /// An emit sink that only remembers, at the rate it is handed everything.
+    struct Remember {
+        written: Written,
+    }
+
+    impl Emit for Remember {
+        fn rate(&self) -> u32 {
+            48_000
+        }
+
+        fn write(&mut self, samples: &[f32], channels: u16, rate: u32) {
+            self.written
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((samples.to_vec(), channels, rate));
+        }
+    }
+
+    /// An emit queue writes nothing while paused, and on `play` writes what was queued through
+    /// the chain unchanged at unity gain, at the sink's rate and the packet's channels.
+    #[test]
+    fn an_emit_sink_hears_the_chain_only_while_playing() {
+        let (cue, _) = Cue::new();
+        let (changed, _) = unbounded_channel();
+        let written: Written = Arc::default();
+        let chain = Chain {
+            volume: Volume::new(1.0),
+            equalizer: EqualizerWriter::new(false, Curve::bands(&[])).reader(),
+            spectrum: Spectrum::new(),
+            meter: Meter::default(),
+            analyzer: Analyzer::default(),
+        };
+        let mut paced = Paced::open_emit(
+            cue,
+            chain,
+            changed,
+            Box::new(Remember {
+                written: written.clone(),
+            }),
+        );
+        let tone: Vec<f32> = (0..512).flat_map(|i| [i as f32 * 0.001, 0.]).collect();
+        paced
+            .write(packet(tone.clone(), 2, 48_000).unwrap())
+            .unwrap();
+        assert!(written.lock().unwrap().is_empty());
+
+        paced.play().unwrap();
+        let heard = written.lock().unwrap();
+        let joined: Vec<f32> = heard
+            .iter()
+            .flat_map(|(samples, _, _)| samples.clone())
+            .collect();
+        assert_eq!(joined, tone);
+        assert!(
+            heard
+                .iter()
+                .all(|(_, channels, rate)| *channels == 2 && *rate == 48_000)
+        );
+    }
+
+    /// A chain at unity gain with the equalizer off, as a device would hear it unchanged.
+    fn unity_chain() -> Chain {
+        Chain {
+            volume: Volume::new(1.0),
+            equalizer: EqualizerWriter::new(false, Curve::bands(&[])).reader(),
+            spectrum: Spectrum::new(),
+            meter: Meter::default(),
+            analyzer: Analyzer::default(),
+        }
+    }
+
+    /// An emit sink that fills on its first write and stays full until it is unbarred, unless
+    /// the barring was given up first.
+    struct Gated {
+        written: Written,
+        barred: Arc<std::sync::atomic::AtomicBool>,
+        armed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Emit for Gated {
+        fn rate(&self) -> u32 {
+            48_000
+        }
+
+        fn full(&self) -> bool {
+            self.barred.load(Ordering::SeqCst)
+        }
+
+        fn write(&mut self, samples: &[f32], channels: u16, rate: u32) {
+            self.written
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((samples.to_vec(), channels, rate));
+            if self.armed.load(Ordering::SeqCst) {
+                self.barred.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Pending samples a full sink left behind are written in full once it has room again and
+    /// the queue is serviced, with no further packet written in between.
+    #[test]
+    fn a_full_emit_sink_resumes_its_pending_samples_on_service() {
+        let (cue, _) = Cue::new();
+        let (changed, _) = unbounded_channel();
+        let written: Written = Arc::default();
+        let barred = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let armed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut paced = Paced::open_emit(
+            cue,
+            unity_chain(),
+            changed,
+            Box::new(Gated {
+                written: written.clone(),
+                barred: barred.clone(),
+                armed: armed.clone(),
+            }),
+        );
+        let tone: Vec<f32> = (0..24_576).map(|i| (i % 977) as f32 * 0.001).collect();
+        paced
+            .write(packet(tone.clone(), 2, 48_000).unwrap())
+            .unwrap();
+        paced.play().unwrap();
+        let heard: usize = written
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(samples, _, _)| samples.len())
+            .sum();
+        assert_eq!(
+            heard, 8192,
+            "only the first batch fits before the sink fills"
+        );
+
+        armed.store(false, Ordering::SeqCst);
+        barred.store(false, Ordering::SeqCst);
+        paced.service().unwrap();
+        let heard = written.lock().unwrap();
+        let joined: Vec<f32> = heard
+            .iter()
+            .flat_map(|(samples, _, _)| samples.clone())
+            .collect();
+        assert_eq!(joined, tone);
+    }
+
+    /// An emit sink that remembers its writes and can be failed on demand.
+    struct Dead {
+        written: Written,
+        failed: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Emit for Dead {
+        fn rate(&self) -> u32 {
+            48_000
+        }
+
+        fn write(&mut self, samples: &[f32], channels: u16, rate: u32) {
+            self.written
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((samples.to_vec(), channels, rate));
+        }
+
+        fn failed(&self) -> bool {
+            self.failed.load(Ordering::SeqCst)
+        }
+    }
+
+    /// A sink that fails while paused is reported by servicing the queue, before any play or
+    /// write would notice, and the loss is announced on the changed channel as a lost output.
+    #[test]
+    fn a_failed_emit_sink_is_reported_while_paused() {
+        let (cue, _) = Cue::new();
+        let (changed, mut lost) = unbounded_channel();
+        let written: Written = Arc::default();
+        let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut paced = Paced::open_emit(
+            cue,
+            unity_chain(),
+            changed,
+            Box::new(Dead {
+                written: written.clone(),
+                failed: failed.clone(),
+            }),
+        );
+        paced
+            .write(packet(vec![0.25; 512], 2, 48_000).unwrap())
+            .unwrap();
+        paced.service().unwrap();
+        assert!(
+            written.lock().unwrap().is_empty(),
+            "nothing writes while paused"
+        );
+
+        failed.store(true, Ordering::SeqCst);
+        assert!(paced.service().is_err());
+        assert!(
+            lost.try_recv().is_ok(),
+            "the loss is announced as a lost output"
+        );
+        assert!(written.lock().unwrap().is_empty());
+    }
 
     /// A stereo track comes out the same whichever way the mono one before it stopped: on its
     /// own, or cut short by a skip with more of its packets still queued. A sample counted into
