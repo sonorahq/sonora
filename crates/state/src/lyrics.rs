@@ -1018,9 +1018,20 @@ impl Lyrics {
             };
             let mut cached = cached;
             if let Some(found) = cached.as_mut() {
-                let (held, id, query) = (found.clone(), id.clone(), query.clone());
+                let (mut held, id, query) = (found.clone(), id.clone(), query.clone());
+                let identity = identity.clone();
                 // the copy shown below has to carry the stamp, so its ranking is kept with it
                 let stamp = this.update(cx, |this, cx| {
+                    // The setup may have moved while the stored answer was
+                    // read: a translation from the old setup is not held
+                    // again under the new one.
+                    let current = this.settings.read(cx).translation_request();
+                    if (current.cache_identity(), current.target) != identity {
+                        strip_translations(&mut held.hits);
+                        if let Some(shown) = held.shown.as_mut() {
+                            strip_translations(&mut Arc::make_mut(shown).hits);
+                        }
+                    }
                     let stamp = this.hold(id.clone(), held);
                     // An answer read ahead of its song is ranked for the screen at once, so a
                     // skip to it finds it ready while a source is still being asked.
@@ -1036,12 +1047,22 @@ impl Lyrics {
             let cached = cached.unwrap_or_default();
             let providers = cached.pending(asked, &query, &enabled);
             if providers.is_empty() {
-                this.update(cx, |this, cx| match this.finished(&id) {
-                    true => {
-                        log::debug!("lyrics: showing the stored answer");
-                        this.show(&id, &cached, &query, cx);
+                let mut cached = cached;
+                this.update(cx, |this, cx| {
+                    let current = this.settings.read(cx).translation_request();
+                    if (current.cache_identity(), current.target) != identity {
+                        strip_translations(&mut cached.hits);
+                        if let Some(shown) = cached.shown.as_mut() {
+                            strip_translations(&mut Arc::make_mut(shown).hits);
+                        }
                     }
-                    false => this.prepare(&id, &query, cx),
+                    match this.finished(&id) {
+                        true => {
+                            log::debug!("lyrics: showing the stored answer");
+                            this.show(&id, &cached, &query, cx);
+                        }
+                        false => this.prepare(&id, &query, cx),
+                    }
                 })
                 .ok();
                 return;
@@ -1139,9 +1160,7 @@ impl Lyrics {
                     // its translations after the setup moved.
                     let current = this.settings.read(cx).translation_request();
                     if (current.cache_identity(), current.target) != identity {
-                        for hit in &mut painted {
-                            drop_translations(&mut hit.lyrics);
-                        }
+                        strip_translations(&mut painted);
                         if let Some(anchor) = anchor.as_mut() {
                             drop_translations(&mut anchor.lyrics);
                         }
@@ -1154,11 +1173,14 @@ impl Lyrics {
             let answered = join(worker).await;
 
             this.update(cx, |this, cx| {
+                let mut cached = cached;
                 let current_request = this.settings.read(cx).translation_request();
                 if (current_request.cache_identity(), current_request.target) != identity {
-                    for hit in &mut ranked {
-                        drop_translations(&mut hit.lyrics);
-                    }
+                    strip_translations(&mut ranked);
+                    // Retained sheets from before the change are held again
+                    // below; their old translations must not come back with
+                    // them and show under the new setup.
+                    strip_translations(&mut cached.hits);
                     if let Some(displayed) = displayed.as_mut() {
                         drop_translations(&mut displayed.lyrics);
                     }
@@ -2185,6 +2207,13 @@ fn translation_key(
     )
 }
 
+/// Drops every translation in `hits`, leaving the lyrics themselves alone.
+fn strip_translations(hits: &mut [LyricsHit]) {
+    for hit in hits {
+        drop_translations(&mut hit.lyrics);
+    }
+}
+
 /// Drops a sheet's translation, leaving the lyrics themselves alone.
 fn drop_translations(lyrics: &mut music::Lyrics) {
     match lyrics {
@@ -2368,7 +2397,7 @@ mod tests {
 
     use super::{
         attach_translation, drop_translations, keep_displayed_first, lyrics_key,
-        merge_romanization, same, translated,
+        merge_romanization, same, strip_translations, translated,
     };
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
@@ -2424,6 +2453,24 @@ mod tests {
         };
         drop_translations(&mut sheet);
         assert!(!translated(&sheet));
+    }
+
+    #[test]
+    fn stripping_translations_leaves_every_sheet_untranslated() {
+        // A setup change mid-fetch strips the sheets it captured, retained
+        // ones included, so no old translation is held or shown again.
+        let mut hits = vec![
+            hit("a", lyrics::plain("hello")),
+            hit("b", lyrics::plain("world")),
+        ];
+        for hit in &mut hits {
+            if let music::Lyrics::Plain { translated, .. } = &mut hit.lyrics {
+                *translated = Some("سلام".into());
+            }
+        }
+        assert!(hits.iter().all(|hit| translated(&hit.lyrics)));
+        strip_translations(&mut hits);
+        assert!(hits.iter().all(|hit| !translated(&hit.lyrics)));
     }
 
     #[test]
