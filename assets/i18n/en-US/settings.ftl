@@ -355,9 +355,15 @@ settings-stay-awake-detail = Prevent sleep while playing and keep the display on
 settings-sleep-off = Off
 settings-sleep-end-of-track = End of track
 settings-sleep-minutes = { $count } mins
+# SoundCloud refuses Sonora on Windows and macOS even with the module
+-protected-tracks = { PLATFORM() ->
+    [windows] Apple Music tracks
+    [macos] Apple Music tracks
+   *[other] Apple Music tracks and label releases on SoundCloud
+}
 settings-widevine = Widevine module
-settings-widevine-detail = Apple Music tracks and label releases on SoundCloud are encrypted and need Google's Widevine module. Sonora uses one it downloaded from Google with your consent, or else the copy a browser here already has.
-settings-widevine-none = Apple Music tracks and label releases on SoundCloud are encrypted and need Google's Widevine module. No browser here has one, so Sonora can download it from Google with your consent.
+settings-widevine-detail = { -protected-tracks } are encrypted and need Google's Widevine module. Sonora uses one it downloaded from Google with your consent, or else the copy a browser here already has.
+settings-widevine-none = { -protected-tracks } are encrypted and need Google's Widevine module. No browser here has one, so Sonora can download it from Google with your consent.
 settings-widevine-asking = Waiting for your answer
 settings-widevine-installed = Found in a browser
 settings-widevine-fetched = Downloaded from Google
@@ -402,8 +408,8 @@ soloist-problem-account-detail = That Spotify app is signed in as { $name }, not
 soloist-problem-waited = Nobody picked the device
 soloist-problem-waited-detail = Pairing waits ten minutes. Try again with a Spotify app at hand.
 soloist-problem-pairing = Pairing failed
-widevine-prompt-wanted = Apple Music tracks and label releases on SoundCloud are encrypted and need Google's Widevine module. No browser on this computer has one. Sonora can download it from Google's servers, the same file Chrome installs, and keep it in its own folder.
-widevine-prompt-replace = Apple Music tracks and label releases on SoundCloud are encrypted and need Google's Widevine module. A browser on this computer has one, and Sonora can download Google's own copy to use instead, the same file Chrome installs, kept in its own folder.
+widevine-prompt-wanted = { -protected-tracks } are encrypted and need Google's Widevine module. No browser on this computer has one. Sonora can download it from Google's servers, the same file Chrome installs, and keep it in its own folder.
+widevine-prompt-replace = { -protected-tracks } are encrypted and need Google's Widevine module. A browser on this computer has one, and Sonora can download Google's own copy to use instead, the same file Chrome installs, kept in its own folder.
 widevine-prompt-terms = Version { $version } is downloaded. Installing it means accepting Google's terms for the module:
 widevine-prompt-download = Download
 widevine-prompt-accept = Accept and install
