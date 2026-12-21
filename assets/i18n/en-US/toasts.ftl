@@ -99,6 +99,9 @@ toast-nothing-available = None of these songs are available to stream
 toast-playback-stopped = Playback stopped after several tracks in a row could not be played
 toast-track-timed-out = { $name } timed out. Check your connection
 toast-playback-timed-out = Playback stopped after several tracks in a row could not be played. The last one timed out, so check your connection
+# Only SoundCloud turns Sonora down this way, and only on Windows and macOS
+toast-track-unverified = SoundCloud doesn't let Sonora play { $name } on Windows or macOS
+toast-playback-unverified = Playback stopped. SoundCloud doesn't let Sonora play these songs on Windows or macOS
 toast-widevine-failed = Playback failed
 toast-widevine-borrowed = Try updating Widevine
 toast-throttled = { $name } is limiting playback for now. Trying again in a moment

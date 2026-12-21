@@ -23,6 +23,10 @@ pub struct Credentials {
     /// is next opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_name: Option<String>,
+    /// The name the user gave the connection, which the account goes by in place of the
+    /// server's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// A fresh device id, made once per sign-in.

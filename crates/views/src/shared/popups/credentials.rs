@@ -72,15 +72,16 @@ impl Credentials {
 
     /// The sign-in typed for the account `slug`, or `None` while a field it needs is missing.
     /// A Jellyfin account may have no password, and leaving out both the username and the
-    /// password signs in to Jellyfin by Quick Connect. An edit of a stored sign-in (`editing`)
-    /// may leave the password empty to keep the stored one.
+    /// password of a new Jellyfin sign-in asks for Quick Connect. An edit of a stored sign-in
+    /// (`editing`) may leave the password empty to keep the stored one.
     pub(crate) fn filled(&self, slug: &str, editing: bool, cx: &App) -> Option<SignIn> {
         let server = self.server.read(cx).text().to_string();
         let username = self.username.read(cx).text().to_string();
         let password = self.password.read(cx).text().to_string();
         let name = self.name.read(cx).text().trim().to_string();
         let jellyfin = music::credentials::kind(slug) == "jellyfin";
-        let quick_connect = jellyfin && username.trim().is_empty() && password.is_empty();
+        let quick_connect =
+            jellyfin && !editing && username.trim().is_empty() && password.is_empty();
         let missing = server.trim().is_empty()
             || (username.trim().is_empty() && !quick_connect)
             || (password.is_empty() && !jellyfin && !editing);
@@ -111,9 +112,9 @@ impl Credentials {
     }
 }
 
-/// The dialog that asks for a server's address and the account on it. A Jellyfin server also
-/// offers Quick Connect, which needs only the address. A Subsonic server also takes a name for
-/// the connection, and the same dialog edits a stored Subsonic sign-in.
+/// The dialog that asks for a server's address, the account on it and a name for the
+/// connection. A new Jellyfin sign-in also offers Quick Connect, which needs only the address.
+/// The same dialog edits a stored sign-in.
 #[derive(IntoElement)]
 pub(crate) struct CredentialsPrompt {
     fields: Credentials,
@@ -175,7 +176,6 @@ impl RenderOnce for CredentialsPrompt {
             cancel,
         } = self;
         let jellyfin = music::credentials::kind(provider) == "jellyfin";
-        let named = music::credentials::kind(provider) == "subsonic";
         let (title, detail) = match (editing, jellyfin) {
             (true, _) => (t!("login-server-edit-title"), None),
             (false, true) => (
@@ -188,14 +188,16 @@ impl RenderOnce for CredentialsPrompt {
             true => t!("common-save"),
             false => t!("login-server-submit"),
         };
-        // the sign-in itself, which needs the password everywhere but on Jellyfin. On Jellyfin
-        // empty account fields ask for Quick Connect, which keeps it in reach of Enter.
+        // the sign-in itself, which needs the password everywhere but on Jellyfin. On a new
+        // Jellyfin sign-in empty account fields ask for Quick Connect, which keeps it in reach of
+        // Enter.
         let sign_in: Action = {
             let fields = fields.clone();
             let submit = submit.clone();
             Rc::new(move |_, window, cx| {
                 let blank = |field: &Entity<Input>| field.read(cx).text().is_empty();
-                let quick = jellyfin && blank(&fields.username) && blank(&fields.password);
+                let quick =
+                    jellyfin && !editing && blank(&fields.username) && blank(&fields.password);
                 let needed = match (jellyfin, quick, editing) {
                     (true, true, _) => vec![&fields.server],
                     (true, false, _) | (false, _, true) => vec![&fields.server, &fields.username],
@@ -248,7 +250,7 @@ impl RenderOnce for CredentialsPrompt {
                     .field(
                         Field::new(&fields.username, cx)
                             .label(t!("login-username-hint"))
-                            .required(!jellyfin),
+                            .required(!jellyfin || editing),
                     )
                     .field(
                         Field::new(&fields.password, cx)
@@ -256,9 +258,7 @@ impl RenderOnce for CredentialsPrompt {
                             .required(!jellyfin && !editing)
                             .when(editing, |field| field.note(t!("login-password-keep"))),
                     )
-                    .when(named, |form| {
-                        form.field(Field::new(&fields.name, cx).label(t!("login-connection-name")))
-                    })
+                    .field(Field::new(&fields.name, cx).label(t!("login-connection-name")))
                     .on_submit(move |_, window, cx| submitted(&(), window, cx))
                     .on_dismiss(dismiss.clone()),
             )

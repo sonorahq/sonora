@@ -1628,13 +1628,16 @@ impl Session {
 
     fn failed(&mut self, error: &Error, cx: &mut Context<Self>) {
         let failure = Failure::new(error);
-        Network::failed(&format!("{error:#}"), cx);
         if let Some(failed) = self.awaiting.or(self.active) {
             self.error = Some((failed, failure.clone()));
         }
         // Only a restore may end up offline. A sign-in the user is watching says what went
-        // wrong on the page they started it from.
+        // wrong on the page they started it from, since a mistyped address reads the same as a
+        // lost connection and must not stop the account still in use.
         let restoring = self.awaiting.is_none();
+        if restoring {
+            Network::failed(&format!("{error:#}"), cx);
+        }
         self.awaiting = None;
         if let Some(resume) = self.resume.take() {
             self.active = Some(resume.index);

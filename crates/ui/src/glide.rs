@@ -73,6 +73,9 @@ struct Drift {
     /// somewhere else carries the glide along by as much, so a hold that kept content in place
     /// mid-glide is not undone.
     placed: Option<Point<Pixels>>,
+    /// The whole-pixel offset a fine placement wrote and the fraction of a pixel it left for the
+    /// compositor to draw. It counts only while the scroll still stands at that offset.
+    rest: Option<(Point<Pixels>, Point<Pixels>)>,
 }
 
 #[derive(Clone)]
@@ -143,6 +146,7 @@ impl Glide {
             drift.velocity = Point::default();
             drift.eased = None;
             drift.placed = Some(drift.shown);
+            drift.rest = None;
             scroll.set_offset(drift.shown);
         }
         self.schedule_frame(scroll, window);
@@ -154,10 +158,11 @@ impl Glide {
             match drift.gliding {
                 true => drift.carry(scroll),
                 false => {
-                    drift.shown = scroll.offset();
-                    drift.placed = Some(drift.shown);
+                    drift.shown = scroll.offset() + drift.resting(scroll);
+                    drift.placed = Some(scroll.offset());
                 }
             }
+            drift.rest = None;
             drift.target = held(to, scroll);
             drift.gliding = true;
             let springing = self.spring.is_some();
@@ -180,9 +185,19 @@ impl Glide {
             drift.velocity = Point::default();
             drift.beat = None;
             drift.eased = None;
+            drift.rest = None;
             drift.shown
         };
         scroll.set_offset(landed);
+    }
+
+    /// Puts the scroll at `to` like [`Self::jump`], with the layout on the nearest whole device
+    /// pixel it can reach and the fraction left over drawn through [`Self::presentation`]. A view
+    /// that creeps less than a pixel a frame moves smoothly this way, where a jump would step.
+    pub fn jump_fine(&self, scroll: &impl ScrollPosition, to: Point<Pixels>, window: &Window) {
+        let to = held(to, scroll);
+        self.jump(scroll, landing(to, scroll, window));
+        self.drift.borrow_mut().rest = Some((scroll.offset(), to - scroll.offset()));
     }
 
     /// Stops a glide under way where the scroll stands now, for input that places the view
@@ -222,7 +237,7 @@ impl Glide {
 
         match drift.gliding && drift.springing {
             true => drift.shown - scroll.offset(),
-            false => Point::default(),
+            false => drift.resting(scroll),
         }
     }
 
@@ -333,6 +348,15 @@ impl Glide {
 }
 
 impl Drift {
+    /// The fraction of a pixel a fine placement left to draw, or none once anything else moved
+    /// the scroll.
+    fn resting(&self, scroll: &impl ScrollPosition) -> Point<Pixels> {
+        match self.rest {
+            Some((laid, fraction)) if laid == scroll.offset() => fraction,
+            _ => Point::default(),
+        }
+    }
+
     /// Carries the glide along by as far as something else moved the scroll since the glide last
     /// wrote it, and takes the scroll where it is now as the glide's own.
     fn carry<S: ScrollPosition>(&mut self, scroll: &S) {
