@@ -430,9 +430,11 @@ impl Discord {
         }
 
         let provider = track.id.as_ref().and_then(|id| session.provider_for(id));
-        let named = provider.and_then(|provider| {
-            listening(settings.discord_name(), track, provider.listening_to())
-        });
+        let named = listening(
+            settings.discord_name(),
+            track,
+            provider.map(|provider| provider.listening_to()),
+        );
         let hidden = settings.discord_without_details();
         let badge = self.badge(settings.discord_badge(), track, provider, hidden, cx);
         if hidden {
@@ -915,14 +917,14 @@ fn shareable(url: &str) -> bool {
 }
 
 /// What the status calls itself for `name`, or `None` to leave Discord's own name, which is
-/// Sonora. `provider` is what the provider the track came from calls listening to it. A value
-/// the track leaves empty, such as an album artist the provider does not name, says Music
-/// rather than borrowing another field.
-fn listening(name: DiscordName, track: &Track, provider: &str) -> Option<String> {
+/// Sonora. `provider` is what the provider the track came from calls listening to it, and is
+/// `None` for a radio station, which no provider plays. A value the track leaves empty, such as
+/// an album artist the provider does not name, says Music rather than borrowing another field.
+fn listening(name: DiscordName, track: &Track, provider: Option<&str>) -> Option<String> {
     let music = || Some(MUSIC.to_owned());
     match name {
         DiscordName::Sonora => None,
-        DiscordName::Provider => Some(provider.to_owned()),
+        DiscordName::Provider => provider.map(str::to_owned),
         DiscordName::Music => music(),
         DiscordName::Title => fit_text(&track.name).or_else(music),
         DiscordName::Artist => fit_text(&track.artists).or_else(music),
@@ -994,26 +996,34 @@ mod tests {
     #[test]
     fn the_album_artist_names_the_status() {
         let track = track("New Order, Arthur Baker", "New Order");
-        let name = listening(DiscordName::AlbumArtist, &track, "Spotify");
+        let name = listening(DiscordName::AlbumArtist, &track, Some("Spotify"));
         assert_eq!(name.as_deref(), Some("New Order"));
     }
 
     #[test]
     fn a_missing_album_artist_says_music_rather_than_the_track_artists() {
         let track = track("New Order, Arthur Baker", "  ");
-        let name = listening(DiscordName::AlbumArtist, &track, "Spotify");
+        let name = listening(DiscordName::AlbumArtist, &track, Some("Spotify"));
         assert_eq!(name.as_deref(), Some(MUSIC));
     }
 
     #[test]
     fn the_track_artists_still_name_the_status() {
         let track = track("New Order, Arthur Baker", "New Order");
-        let name = listening(DiscordName::Artist, &track, "Spotify");
+        let name = listening(DiscordName::Artist, &track, Some("Spotify"));
         assert_eq!(name.as_deref(), Some("New Order, Arthur Baker"));
-        let both = listening(DiscordName::ArtistTitle, &track, "Spotify");
+        let both = listening(DiscordName::ArtistTitle, &track, Some("Spotify"));
         assert_eq!(
             both.as_deref(),
             Some("New Order, Arthur Baker - Blue Monday")
         );
+    }
+
+    #[test]
+    fn a_radio_station_is_named_without_a_provider() {
+        let track = track("Bobby West", "");
+        let name = listening(DiscordName::Artist, &track, None);
+        assert_eq!(name.as_deref(), Some("Bobby West"));
+        assert_eq!(listening(DiscordName::Provider, &track, None), None);
     }
 }
