@@ -512,8 +512,15 @@ pub fn init(
             cx,
         )
     });
-    let translations =
-        cx.new(|cx| Translations::new(lyrics.clone(), settings.clone(), io.clone(), cx));
+    let translations = cx.new(|cx| {
+        Translations::new(
+            lyrics.clone(),
+            settings.clone(),
+            session.clone(),
+            io.clone(),
+            cx,
+        )
+    });
     let cover = cx.new(|cx| Cover::new(session.clone(), playback.clone(), io.clone(), cx));
     let portraits = cx.new(|cx| Portraits::new(session.clone(), io.clone(), cx));
     let reposts = cx.new(|cx| Reposts::new(session.clone(), io.clone(), cx));

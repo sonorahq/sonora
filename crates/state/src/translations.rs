@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -8,16 +8,23 @@ use sha2::{Digest as _, Sha256};
 use translate::{Language, Translator};
 
 use crate::lyrics::Identity;
-use crate::{AppSettings, Io, Lyrics, join};
+use crate::{AppSettings, Io, Lyrics, Session, SessionEvent, join};
 
 /// How many translated songs the cache keeps.
 const KEEP: usize = 2000;
 /// Names the translator in the key a translation is kept under, so a translation made another
 /// way is never taken for one of its own.
 const VERSION: &str = "google/1";
-/// How long a song whose translation failed waits before it is asked for again, so an endpoint
-/// that refuses for a while is not asked over and over.
-const RETRY: Duration = Duration::from_secs(60);
+/// How long a translation that failed waits before each of its retries, so an endpoint that
+/// refuses for a while is not asked over and over. After the last one it is not asked again
+/// until the sheet, the language or the settings change.
+const BACKOFF: [Duration; 3] = [
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(240),
+];
+/// How many translations made this session are held in memory. The cache keeps the rest.
+const HELD: usize = 16;
 
 /// Translates the lyrics on screen into the listener's language through Google Translate, when
 /// they ask for it. The song playing is translated first, then the next one in the queue, and
@@ -29,6 +36,8 @@ pub struct Translations {
     translator: Arc<Translator>,
     store: storage::Cache,
     controller: Controller<Task<()>>,
+    /// Wakes `follow` when the wait of a failed translation ends.
+    retry: Option<Task<()>>,
 }
 
 /// A sheet to translate: its texts in the order `translate::texts` lists them, the language
@@ -51,7 +60,6 @@ struct Sheet<'a> {
 
 /// What the translator decides on: the settings and the lyrics as they are when it looks.
 struct Scene<'a> {
-    revision: u64,
     /// Whether the listener asked for translated lyrics.
     translation: bool,
     /// The language to translate into, when there is one.
@@ -70,11 +78,21 @@ struct Put {
     translations: Vec<String>,
 }
 
-/// What a decision asks the caller to do: put up a translation, and start a job.
+/// What a decision asks the caller to do: put up a translation, start a job, and look again
+/// after a wait.
 #[derive(Default)]
 struct Moves {
     put: Option<Put>,
     start: Option<Job>,
+    /// When a sheet that may be sent waits for a retry, how long until its wait ends.
+    wake: Option<Duration>,
+}
+
+/// A job that failed: how many times, and when it may be asked for again, which is never once
+/// the retries are used up.
+struct Failure {
+    count: usize,
+    retry_at: Option<Instant>,
 }
 
 /// The translation running, and the job it is for. Dropping it stops the request.
@@ -87,15 +105,13 @@ struct Working<G> {
 /// running job when dropped.
 struct Controller<G> {
     working: Option<Working<G>>,
-    /// Translations made this session, by the key of their job, with the sheet each was made
-    /// for. The key covers only the lines and the language, so another hit with the same lines
-    /// does not take one over.
-    held: HashMap<String, (Identity, Vec<String>)>,
-    /// When each job that failed did, so it is not asked for again before `RETRY` has passed.
-    failed: HashMap<String, Instant>,
-    /// What a translation was last looked at for: the lyrics revision, the language it goes
-    /// into and the sheet on screen, so the sheet coming back translated does not start another.
-    started: Option<(u64, Option<Language>, Option<Identity>)>,
+    /// The last `HELD` translations made this session, newest first, by the key of their job,
+    /// with the sheet each was made for. The key covers only the lines and the language, so
+    /// another hit with the same lines does not take one over.
+    held: VecDeque<(String, Identity, Vec<String>)>,
+    /// The jobs a sheet on screen or next asks for that failed, by key, so each waits its
+    /// `BACKOFF` before it is asked for again. One nobody asks for any more is forgotten.
+    failed: HashMap<String, Failure>,
 }
 
 impl Translations {
@@ -103,12 +119,20 @@ impl Translations {
     pub fn new(
         lyrics: Entity<Lyrics>,
         settings: Entity<AppSettings>,
+        session: Entity<Session>,
         io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&lyrics, |this, _, cx| this.follow(cx)).detach();
         cx.observe(&settings, |this, _, cx| this.follow(cx))
             .detach();
+        cx.subscribe(&session, |this, _, event, _| {
+            if matches!(event, SessionEvent::SignedOut) {
+                this.controller.clear();
+                this.retry = None;
+            }
+        })
+        .detach();
         Self {
             lyrics,
             settings,
@@ -116,6 +140,7 @@ impl Translations {
             translator: Arc::new(Translator::new(music::tls::client())),
             store: storage::Cache::standard(),
             controller: Controller::new(),
+            retry: None,
         }
     }
 
@@ -127,12 +152,19 @@ impl Translations {
     }
 
     /// Translates the sheet on screen, then the next song's, for as long as the settings let
-    /// their lyrics go to Google, and stops what they no longer let.
+    /// their lyrics go to Google, and stops what they no longer let. A translation that failed is
+    /// looked at again when its wait ends.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let moves = {
             let scene = scene(&self.lyrics, &self.settings, cx);
             self.controller.follow(&scene, Instant::now())
         };
+        self.retry = moves.wake.map(|after| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                this.update(cx, |this, cx| this.follow(cx)).ok();
+            })
+        });
         if let Some(put) = moves.put {
             self.put(put, cx);
         }
@@ -224,25 +256,35 @@ impl<G> Controller<G> {
     fn new() -> Self {
         Self {
             working: None,
-            held: HashMap::new(),
+            held: VecDeque::new(),
             failed: HashMap::new(),
-            started: None,
         }
+    }
+
+    /// Stops the translation running and forgets every one held and every one that failed.
+    fn clear(&mut self) {
+        self.working = None;
+        self.held.clear();
+        self.failed.clear();
     }
 
     /// Decides what to do with the scene as it is: stops what the settings no longer allow or
     /// no sheet asks for, gives the sheet on screen a translation held for it, and picks the
     /// job to start, the sheet on screen's first and the next song's when nothing else runs.
+    /// It looks at the whole scene each time, so asking again once a wait ends needs only a call.
     fn follow(&mut self, scene: &Scene, now: Instant) -> Moves {
         if !scene.translation {
             self.working = None;
-            self.started = None;
             self.failed.clear();
             return Moves::default();
         }
         let [shown, ahead] = scene.live();
         let wanted_shown = shown.and_then(|sheet| sheet.job(scene.target));
         let wanted_ahead = ahead.and_then(|sheet| sheet.job(scene.target));
+        let wanted = [wanted_shown.as_ref(), wanted_ahead.as_ref()];
+        // a job nobody asks for any more starts over, with all its retries, if asked again
+        self.failed
+            .retain(|key, _| wanted.iter().flatten().any(|job| job.key == *key));
         // whatever started a job, it stops once no sheet that may be sent asks for it
         if self.working.as_ref().is_some_and(|working| {
             Some(&working.job) != wanted_shown.as_ref()
@@ -251,33 +293,38 @@ impl<G> Controller<G> {
             self.working = None;
         }
         let mut moves = Moves::default();
-        let looked = (scene.revision, scene.target, shown.map(Sheet::identity));
-        if self.started.as_ref() != Some(&looked) {
-            self.started = Some(looked);
-            if let Some(sheet) = shown {
-                match &wanted_shown {
-                    None => moves.put = Some(sheet.put(Vec::new())),
-                    Some(job) => {
-                        if let Some(held) = self.holds(job) {
-                            moves.put = Some(sheet.put(held.clone()));
-                        } else if !self.waits(&job.key, now) && !self.runs(job) {
-                            // a translation into the language asked for before goes, rather
-                            // than wait under it
-                            moves.put = Some(sheet.put(Vec::new()));
+        if let Some(sheet) = shown {
+            match &wanted_shown {
+                None => moves.put = Some(sheet.put(Vec::new())),
+                Some(job) => match self.holds(job) {
+                    Some(held) => moves.put = Some(sheet.put(held.clone())),
+                    None => {
+                        // a translation into the language asked for before goes, rather than
+                        // wait under it, and so does one that waits for a retry
+                        moves.put = Some(sheet.put(Vec::new()));
+                        if !self.waits(&job.key, now) && !self.runs(job) {
                             moves.start = Some(job.clone());
                         }
                     }
-                }
+                },
             }
         }
         if moves.start.is_none()
             && self.working.is_none()
-            && let Some(job) = wanted_ahead
+            && let Some(job) = wanted_ahead.as_ref()
             && !self.waits(&job.key, now)
-            && self.holds(&job).is_none()
+            && self.holds(job).is_none()
         {
-            moves.start = Some(job);
+            moves.start = Some(job.clone());
         }
+        moves.wake = wanted
+            .into_iter()
+            .flatten()
+            .filter(|job| self.holds(job).is_none())
+            .filter_map(|job| self.failed.get(&job.key)?.retry_at)
+            .filter(|retry_at| *retry_at > now)
+            .map(|retry_at| retry_at - now)
+            .min();
         moves
     }
 
@@ -315,35 +362,40 @@ impl<G> Controller<G> {
         }
         match outcome {
             Ok(translations) => {
-                self.held.insert(
-                    job.key.clone(),
-                    (job.identity.clone(), translations.clone()),
-                );
+                self.failed.remove(&job.key);
+                self.held
+                    .retain(|(key, identity, _)| !(*key == job.key && *identity == job.identity));
+                self.held
+                    .push_front((job.key.clone(), job.identity.clone(), translations.clone()));
+                self.held.truncate(HELD);
                 shown
                     .filter(|_| for_shown)
                     .map(|sheet| sheet.put(translations))
             }
             Err(error) => {
                 log::warn!("translation: cannot translate the lyrics: {error:#}");
-                self.failed.insert(job.key.clone(), now);
+                let count = self.failed.get(&job.key).map_or(0, |failed| failed.count) + 1;
+                let retry_at = BACKOFF.get(count - 1).map(|wait| now + *wait);
+                self.failed
+                    .insert(job.key.clone(), Failure { count, retry_at });
                 None
             }
         }
     }
 
-    /// Whether the job under `key` failed too recently to be asked for again.
+    /// Whether the job under `key` failed and its wait is not over, or its retries are used up.
     fn waits(&self, key: &str, now: Instant) -> bool {
         self.failed
             .get(key)
-            .is_some_and(|failed| now.saturating_duration_since(*failed) < RETRY)
+            .is_some_and(|failed| failed.retry_at.is_none_or(|retry_at| now < retry_at))
     }
 
     /// The translation held for `job`, when it was made for the same sheet.
     fn holds(&self, job: &Job) -> Option<&Vec<String>> {
         self.held
-            .get(&job.key)
-            .filter(|(identity, _)| *identity == job.identity)
-            .map(|(_, translations)| translations)
+            .iter()
+            .find(|(key, identity, _)| *key == job.key && *identity == job.identity)
+            .map(|(.., translations)| translations)
     }
 
     /// Whether `job` is the one running.
@@ -393,7 +445,6 @@ fn scene<'a>(lyrics: &'a Entity<Lyrics>, settings: &Entity<AppSettings>, cx: &'a
     };
     let translation = settings.translated_lyrics();
     Scene {
-        revision: lyrics.revision(),
         translation,
         target: Language::from_tag(locale.id()),
         shown: translation
@@ -451,7 +502,7 @@ mod tests {
     use tokio::sync::oneshot;
     use translate::Language;
 
-    use super::{Controller, Scene, Sheet};
+    use super::{Controller, HELD, Scene, Sheet};
     use crate::{Aborting, Io};
 
     fn spanish() -> Language {
@@ -485,7 +536,6 @@ mod tests {
 
     fn scene<'a>(shown: Option<Sheet<'a>>, ahead: Option<Sheet<'a>>) -> Scene<'a> {
         Scene {
-            revision: 1,
             translation: true,
             target: Some(spanish()),
             shown,
@@ -644,7 +694,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(put.translations, ["hola", "mundo"]);
-        assert_eq!(controller.held[&job.key].1, ["hola", "mundo"]);
+        assert_eq!(*controller.holds(&job).unwrap(), ["hola", "mundo"]);
         assert!(controller.working.is_none());
     }
 
@@ -667,8 +717,7 @@ mod tests {
                 )
                 .unwrap();
 
-            let mut other = scene(Some(sheet(&id, &now)), None);
-            other.revision = 2;
+            let other = scene(Some(sheet(&id, &now)), None);
             let moves = controller.follow(&other, Instant::now());
 
             let put = moves.put.unwrap();
@@ -683,6 +732,35 @@ mod tests {
                 "the hit is not translated for itself"
             );
         }
+    }
+
+    #[test]
+    fn two_sheets_with_the_same_lines_of_different_tracks_are_both_held_without_looping() {
+        let io = Io::new().unwrap();
+        let (shown_id, ahead_id, hit) = (track("a"), track("b"), hit("lrclib", None));
+        let live = scene(Some(sheet(&shown_id, &hit)), Some(sheet(&ahead_id, &hit)));
+        let mut controller = Controller::new();
+        let now = Instant::now();
+
+        let (shown_job, _dropped) = started(&mut controller, &live, &io);
+        controller.finished(
+            &shown_job,
+            Ok(vec!["hola".into(), "mundo".into()]),
+            &live,
+            now,
+        );
+        let (ahead_job, _dropped) = started(&mut controller, &live, &io);
+        controller.finished(
+            &ahead_job,
+            Ok(vec!["hola".into(), "mundo".into()]),
+            &live,
+            now,
+        );
+        let moves = controller.follow(&live, now);
+
+        assert_ne!(shown_job.identity, ahead_job.identity);
+        assert!(moves.start.is_none(), "a held sheet is asked for again");
+        assert_eq!(moves.put.unwrap().translations, ["hola", "mundo"]);
     }
 
     #[test]
@@ -750,6 +828,217 @@ mod tests {
         live.ahead = Some(sheet(&next.0, &next.1));
 
         assert!(controller.follow(&live, Instant::now()).start.is_none());
+    }
+
+    /// Starts the job the controller asks for at `at`, if any, with a guard standing in for Google.
+    fn retried(
+        controller: &mut Controller<Aborting<()>>,
+        scene: &Scene,
+        io: &Io,
+        at: Instant,
+    ) -> Option<super::Job> {
+        let job = controller.follow(scene, at).start?;
+        controller.running(job.clone(), running(io).0);
+        Some(job)
+    }
+
+    #[test]
+    fn a_failed_translation_is_asked_for_again_when_its_wait_ends_without_any_other_notice() {
+        let io = Io::new().unwrap();
+        let (id, hit) = (track("a"), hit("lrclib", None));
+        let live = scene(Some(sheet(&id, &hit)), None);
+        let mut controller = Controller::new();
+        let (job, _dropped) = started(&mut controller, &live, &io);
+        let t0 = Instant::now();
+        controller.finished(&job, Err(anyhow!("refused")), &live, t0);
+
+        let early = controller.follow(&live, t0 + Duration::from_secs(59));
+        let due = controller.follow(&live, t0 + Duration::from_secs(60));
+
+        assert!(early.start.is_none());
+        assert_eq!(due.start, Some(job));
+    }
+
+    #[test]
+    fn a_translation_that_keeps_failing_is_asked_for_three_more_times_and_then_stops() {
+        let io = Io::new().unwrap();
+        let (id, hit) = (track("a"), hit("lrclib", None));
+        let live = scene(Some(sheet(&id, &hit)), None);
+        let mut controller = Controller::new();
+        let (job, _dropped) = started(&mut controller, &live, &io);
+        let mut at = Instant::now();
+        controller.finished(&job, Err(anyhow!("refused")), &live, at);
+
+        for wait in [60, 120, 240] {
+            let wait = Duration::from_secs(wait);
+            assert!(
+                retried(
+                    &mut controller,
+                    &live,
+                    &io,
+                    at + wait - Duration::from_secs(1)
+                )
+                .is_none()
+            );
+            at += wait;
+            assert_eq!(retried(&mut controller, &live, &io, at), Some(job.clone()));
+            controller.finished(&job, Err(anyhow!("refused")), &live, at);
+        }
+
+        let later = at + Duration::from_secs(24 * 60 * 60);
+        assert!(retried(&mut controller, &live, &io, later).is_none());
+    }
+
+    #[test]
+    fn a_translation_that_stopped_is_asked_for_again_once_the_sheet_changes() {
+        let io = Io::new().unwrap();
+        let (id, hit) = (track("a"), hit("lrclib", None));
+        let (other_id, other) = (
+            track("b"),
+            LyricsHit {
+                lyrics: lyrics::plain("other\nlines"),
+                ..self::hit("lrclib", None)
+            },
+        );
+        let live = scene(Some(sheet(&id, &hit)), None);
+        let mut controller = Controller::new();
+        let (job, _dropped) = started(&mut controller, &live, &io);
+        let t0 = Instant::now();
+        let mut at = t0;
+        controller.finished(&job, Err(anyhow!("refused")), &live, at);
+        for wait in [60, 120, 240] {
+            at += Duration::from_secs(wait);
+            retried(&mut controller, &live, &io, at).unwrap();
+            controller.finished(&job, Err(anyhow!("refused")), &live, at);
+        }
+        assert!(controller.follow(&live, at).start.is_none());
+
+        // another sheet, and back
+        let elsewhere = scene(Some(sheet(&other_id, &other)), None);
+        controller.follow(&elsewhere, at);
+        assert!(controller.failed.is_empty());
+        assert_eq!(controller.follow(&live, at).start, Some(job));
+    }
+
+    #[test]
+    fn a_new_target_takes_the_old_translation_off_and_starts_over_even_after_it_failed_before() {
+        let io = Io::new().unwrap();
+        let (id, hit) = (track("a"), hit("lrclib", None));
+        let mut live = scene(Some(sheet(&id, &hit)), None);
+        let mut controller = Controller::new();
+        let (spanish_job, _dropped) = started(&mut controller, &live, &io);
+        let t0 = Instant::now();
+        controller.finished(
+            &spanish_job,
+            Ok(vec!["hola".into(), "mundo".into()]),
+            &live,
+            t0,
+        );
+        live.target = Some(french());
+        let (french_job, _dropped) = started(&mut controller, &live, &io);
+        controller.finished(&french_job, Err(anyhow!("refused")), &live, t0);
+
+        live.target = Some(spanish());
+        let back = controller.follow(&live, t0 + Duration::from_secs(1));
+        assert_eq!(back.put.unwrap().translations, ["hola", "mundo"]);
+        live.target = Some(french());
+        let again = controller.follow(&live, t0 + Duration::from_secs(2));
+
+        assert!(again.put.unwrap().translations.is_empty());
+        assert_eq!(again.start, Some(french_job));
+    }
+
+    #[test]
+    fn changing_the_target_stops_the_running_translation_and_starts_the_new_one() {
+        let io = Io::new().unwrap();
+        let (id, hit) = (track("a"), hit("lrclib", None));
+        let mut live = scene(Some(sheet(&id, &hit)), None);
+        let mut controller = Controller::new();
+        let (old, dropped) = started(&mut controller, &live, &io);
+
+        live.target = Some(french());
+        let moves = controller.follow(&live, Instant::now());
+
+        assert_ne!(moves.start.as_ref(), Some(&old));
+        assert_eq!(moves.start.unwrap().into, french());
+        assert!(aborted(&io, dropped));
+    }
+
+    #[test]
+    fn the_translations_held_stay_under_a_limit_and_keep_the_newest() {
+        let io = Io::new().unwrap();
+        let id = track("a");
+        let mut controller = Controller::new();
+        let mut newest = None;
+        for n in 0..HELD + 5 {
+            let sheet_hit = LyricsHit {
+                lyrics: lyrics::plain(format!("line {n}")),
+                ..hit("lrclib", None)
+            };
+            let live = scene(Some(sheet(&id, &sheet_hit)), None);
+            let (job, _dropped) = started(&mut controller, &live, &io);
+            controller.finished(&job, Ok(vec!["hola".into()]), &live, Instant::now());
+            newest = Some(job);
+        }
+
+        assert_eq!(controller.held.len(), HELD);
+        assert!(controller.holds(&newest.unwrap()).is_some());
+    }
+
+    #[test]
+    fn a_failed_translation_asks_to_be_woken_when_its_wait_ends_and_not_after_it_stopped() {
+        let io = Io::new().unwrap();
+        let (id, hit) = (track("a"), hit("lrclib", None));
+        let mut live = scene(Some(sheet(&id, &hit)), None);
+        let mut controller = Controller::new();
+        let (job, _dropped) = started(&mut controller, &live, &io);
+        let mut at = Instant::now();
+        controller.finished(&job, Err(anyhow!("refused")), &live, at);
+
+        let waiting = controller.follow(&live, at + Duration::from_secs(10));
+        assert_eq!(waiting.wake, Some(Duration::from_secs(50)));
+
+        // a wait for a language nobody asks for any more wakes nothing, and starts over
+        live.target = Some(french());
+        assert_eq!(controller.follow(&live, at).wake, None);
+        live.target = Some(spanish());
+        let (job, _dropped) = started(&mut controller, &live, &io);
+        controller.finished(&job, Err(anyhow!("refused")), &live, at);
+
+        for wait in [60, 120, 240] {
+            at += Duration::from_secs(wait);
+            let due = controller.follow(&live, at);
+            assert_eq!(due.wake, None);
+            controller.running(due.start.unwrap(), running(&io).0);
+            controller.finished(&job, Err(anyhow!("refused")), &live, at);
+        }
+        assert_eq!(controller.follow(&live, at).wake, None);
+    }
+
+    #[test]
+    fn signing_out_stops_the_translation_and_forgets_what_it_held_and_what_failed() {
+        let io = Io::new().unwrap();
+        let id = track("a");
+        let with = |text: &str| LyricsHit {
+            lyrics: lyrics::plain(text),
+            ..hit("lrclib", None)
+        };
+        let (held, failed, running_hit) = (with("one"), with("two"), with("three"));
+        let mut controller = Controller::new();
+        let live = scene(Some(sheet(&id, &held)), None);
+        let (job, _dropped) = started(&mut controller, &live, &io);
+        controller.finished(&job, Ok(vec!["hola".into()]), &live, Instant::now());
+        let live = scene(Some(sheet(&id, &failed)), None);
+        let (job, _dropped) = started(&mut controller, &live, &io);
+        controller.finished(&job, Err(anyhow!("refused")), &live, Instant::now());
+        let live = scene(Some(sheet(&id, &failed)), Some(sheet(&id, &running_hit)));
+        let (_, dropped) = started(&mut controller, &live, &io);
+        assert!(!controller.held.is_empty() && !controller.failed.is_empty());
+
+        controller.clear();
+
+        assert!(aborted(&io, dropped));
+        assert!(controller.held.is_empty() && controller.failed.is_empty());
     }
 
     #[test]
