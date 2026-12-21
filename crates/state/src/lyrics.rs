@@ -625,7 +625,7 @@ impl Lyrics {
         // A replay ranks an untranslated copy over the translated sheet that
         // was on screen: keep its translation instead of dropping it and
         // spending another request.
-        if let Some(before) = before.filter(|lyrics| translated(lyrics))
+        if let Some(before) = before.filter(translated)
             && let Some(hit) = self.hits.get_mut(self.chosen)
             && !translated(&hit.lyrics)
             && lyrics::fingerprint(&hit.lyrics) == lyrics::fingerprint(&before)
