@@ -465,7 +465,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Dálkové ovládání Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Relace
-settings-sessions-button = Zobrazit tlačítko Relací
 settings-sessions-official = Používat oficiální server Sonora Sessions
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Adaptivní kontextová nabídka

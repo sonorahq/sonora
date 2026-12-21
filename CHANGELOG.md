@@ -11,11 +11,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Edit a Jellyfin server's address or sign-in, and give it a name.
 - Windows media widgets can toggle shuffle and repeat.
+- Remove or move the sidebar's Pinned section in Customize panels.
+- Remove either sidebar's button in Customize panels.
+- Move or remove the volume and Now playing in the player bar.
+- Right-click a bar's button to remove it from the bar.
+- Add an output device button to the title bar or player bar.
 
 ### Changed
 
 - Plain lyrics you scroll yourself stay put until you press follow.
 - The mini player's heart sits beside its close button.
+- Show or hide the Sessions button from Customize panels, not Settings.
+- The sidebar no longer shows a Library heading or gap.
 
 ### Fixed
 

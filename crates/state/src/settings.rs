@@ -2422,15 +2422,6 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_sessions_button(&mut self, shown: bool, cx: &mut Context<Self>) {
-        let mut panels = self.panels();
-        match shown {
-            true => _ = panels.show(Item::Sessions),
-            false => panels.hide(Item::Sessions),
-        }
-        self.set_panels(panels, cx);
-    }
-
     pub fn set_panels(&mut self, panels: Panels, cx: &mut Context<Self>) {
         let stored = Some(panels.stored());
         if self.values.panels == stored {
