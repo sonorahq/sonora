@@ -8,8 +8,9 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use reqwest::Url;
+use music::UnverifiedHost;
 use reqwest::header::{CONTENT_TYPE, ORIGIN, REFERER};
+use reqwest::{StatusCode, Url};
 use widevine::Cdm;
 
 /// Where the web player asks for a Widevine license.
@@ -75,6 +76,11 @@ async fn exchange(http: &reqwest::Client, challenge: Vec<u8>, token: &str) -> Re
         .map_err(reqwest::Error::without_url)
         .context("cannot reach soundcloud's license server")?;
     let status = response.status();
+    // A bad token is a 401. A 403 turns down the challenge itself, and on Windows that is the
+    // missing host verification.
+    if cfg!(windows) && status == StatusCode::FORBIDDEN {
+        return Err(UnverifiedHost.into());
+    }
     if !status.is_success() {
         bail!("soundcloud's license server answered {status}");
     }

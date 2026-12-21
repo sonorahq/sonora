@@ -15,7 +15,7 @@ use music::vault::Vault;
 use music::{
     Analyzer, Ask, Contributor, Features, ItemId, Meter, MusicApi, PlaybackConfig,
     PlaybackEvent as BackendEvent, PlaybackEvents, PlaybackFactory, Player, Quality, RadioSeed,
-    Spectrum, Track, TrackId, TrackSignal, Transcode, Tuning,
+    Spectrum, Track, TrackId, TrackSignal, Transcode, Tuning, Unplayable,
 };
 use ui::{Pin, PinKind};
 
@@ -4534,7 +4534,7 @@ impl Playback {
                 self.state = PlaybackState::Loading;
                 log::warn!("playback: the provider went stale, waiting for a reconnect");
             }
-            BackendEvent::Unavailable { timed_out, .. } => {
+            BackendEvent::Unavailable { cause, .. } => {
                 let failed = self.track.take();
                 self.fails += 1;
                 self.given_up = failed.as_ref().and_then(|track| track.id.clone());
@@ -4555,16 +4555,15 @@ impl Playback {
                 match exhausted {
                     true => {
                         log::warn!("playback: {FAILURE_LIMIT} tracks failed in a row, stopping");
-                        match timed_out || !self.module_suspect(cx) {
-                            true => Toasts::show(
-                                Outcome::Failed,
-                                match timed_out {
-                                    true => "toast-playback-timed-out",
-                                    false => "toast-playback-stopped",
-                                },
-                                cx,
-                            ),
-                            false => {
+                        let stopped = match cause {
+                            Unplayable::TimedOut => Some("toast-playback-timed-out"),
+                            Unplayable::Unverified => Some("toast-playback-unverified"),
+                            Unplayable::Failed if self.module_suspect(cx) => None,
+                            Unplayable::Failed => Some("toast-playback-stopped"),
+                        };
+                        match stopped {
+                            Some(key) => Toasts::show(Outcome::Failed, key, cx),
+                            None => {
                                 let toast = Toast::new(Outcome::Failed, "toast-widevine-failed")
                                     .note("toast-widevine-borrowed")
                                     .open("nav-settings", Target::PlaybackSettings)
@@ -4575,9 +4574,10 @@ impl Playback {
                     }
                     false => Toasts::linked(
                         Outcome::Failed,
-                        match timed_out {
-                            true => "toast-track-timed-out",
-                            false => "toast-track-unplayable",
+                        match cause {
+                            Unplayable::TimedOut => "toast-track-timed-out",
+                            Unplayable::Unverified => "toast-track-unverified",
+                            Unplayable::Failed => "toast-track-unplayable",
                         },
                         name,
                         target,
