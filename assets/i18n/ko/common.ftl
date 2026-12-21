@@ -8,6 +8,7 @@ common-not-available = 사용할 수 없음
 common-unavailable = { $name } (사용 불가)
 common-cancel = 취소
 common-save = 저장
+common-required = 필수
 common-delete = 삭제
 common-play = 재생
 common-more = 더보기

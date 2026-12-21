@@ -11,15 +11,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Lyrics can be translated into the language chosen in Settings → Lyrics, showing the translation under each line. Translation is off until it is turned on there.
 - Edit a Jellyfin server's address or sign-in, and give it a name.
+- Windows media widgets can toggle shuffle and repeat.
 
 ### Changed
 
 - Plain lyrics you scroll yourself stay put until you press follow.
+- The mini player's heart sits beside its close button.
 
 ### Fixed
 
 - Plain lyrics scroll smoothly instead of a pixel at a time.
 - Stay awake while playing keeps Linux Mint and MATE from suspending.
+- Soloist no longer stutters in a loop after sleep or a network change.
 
 ## [0.55.1] - 2026-12-20
 
