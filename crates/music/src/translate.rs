@@ -767,6 +767,25 @@ async fn translate_google(
     }
     if let Some((kind, _)) = first_failure {
         log::warn!("lyrics: google translation is partial: {}", kind.token());
+        // A partial answer from a request that never completed is worth one
+        // more try for the missing lines only, instead of keeping the gap
+        // for good.
+        if kind.is_retryable() {
+            let missing: Vec<usize> = translated
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.is_none())
+                .map(|(index, _)| index)
+                .collect();
+            for index in missing {
+                if let Ok(body) = google_answer(http, wanted[index].1, target).await
+                    && let Some(answer) =
+                        parse_google_body(&body).and_then(|answer| single_line(&answer))
+                {
+                    translated[index] = Some(answer);
+                }
+            }
+        }
     }
     Ok(translated)
 }
@@ -869,7 +888,8 @@ async fn google_answer(http: &reqwest::Client, text: &str, target: &str) -> anyh
 fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     let asked = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
     let seconds = asked.trim().parse::<u64>().ok()?;
-    Some(Duration::from_secs(seconds))
+    // Capped: a hostile or broken server must not park the retry for hours.
+    Some(Duration::from_secs(seconds.min(120)))
 }
 
 /// The classified error an error status answers, carrying the wait the provider
@@ -945,9 +965,11 @@ async fn translate_gemini(
 ) -> anyhow::Result<Vec<Option<String>>> {
     let key = request
         .api_key
-        .clone()
-        .filter(|key| !key.trim().is_empty())
-        .context("Gemini needs an API key in Settings")?;
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .context("Gemini needs an API key in Settings")?
+        .to_owned();
     // Gemini always uses its own model: the model name in Settings belongs to the
     // OpenAI-compatible provider, and a stale one here used to ask for a model that
     // does not exist.
@@ -1047,10 +1069,15 @@ async fn translate_openai(
         }
         _ => OPENAI_MODEL,
     };
+    // A blank key is no key, and a key pasted with spaces around it is the
+    // key without them: neither should read as a rejected key.
     let key = request
         .api_key
-        .clone()
-        .with_context(|| format!("{name} needs an API key in Settings"))?;
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .with_context(|| format!("{name} needs an API key in Settings"))?
+        .to_owned();
     let base = base.trim_end_matches('/');
     let base = base.strip_suffix("/chat/completions").unwrap_or(base);
     let url = format!("{base}/chat/completions");
