@@ -16,7 +16,7 @@ const CAPACITY: usize = 500;
 /// in `GAINED` are asked again.
 const GENERATION: u32 = 1;
 /// The sources that began reporting the language of their sheets in generation 1.
-const GAINED: [&str; 2] = [lyrics::LRC_RED, lyrics::UNISON];
+pub(super) const GAINED: [&str; 2] = [lyrics::LRC_RED, lyrics::UNISON];
 
 /// Everything the services said about one track. A service in `answered` replied, even if it had
 /// nothing, so a lookup asks it again only while nothing usable is stored. One that failed is

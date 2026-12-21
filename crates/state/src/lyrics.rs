@@ -477,10 +477,13 @@ impl Lyrics {
                 .background_executor()
                 .spawn(async move { Arc::new(ranking.show(&hits)) })
                 .await;
-            this.update(cx, |this, _| {
+            this.update(cx, |this, cx| {
                 this.preparing
                     .retain(|(held, at, _)| *held != key || *at != stamp);
                 this.remember(&key, stamp, shown);
+                if this.following.as_ref() != Some(&key) {
+                    cx.notify();
+                }
             })
             .ok();
         });
@@ -583,6 +586,14 @@ impl Lyrics {
             .then_some((held, hit))
     }
 
+    /// Whether the language of `hit` is still being recovered from an older cached answer.
+    pub(crate) fn language_pending(&self, id: &TrackId, hit: &LyricsHit) -> bool {
+        self.recent
+            .iter()
+            .find(|(held, _)| held == id)
+            .is_some_and(|(_, found)| found.language_pending(hit))
+    }
+
     /// Whether the lyrics of `id` may be sent to a service to translate them now. Read from the
     /// settings entity, not from the copies this entity keeps, since the translator asks from
     /// its own observer of the settings.
@@ -661,12 +672,9 @@ impl Lyrics {
             .collect();
         let store = self.store.clone();
         cx.background_executor().spawn(async move {
-            store.get(&key, &known).map(|(hits, answered)| Found {
-                hits,
-                answered,
-                stamp: 0,
-                shown: None,
-            })
+            store
+                .get(&key, &known)
+                .map(|(hits, answered)| Found::cached(hits, answered))
         })
     }
 
@@ -898,6 +906,19 @@ impl Lyrics {
             let mut synced = false;
 
             while let Some((from, found)) = search.next().await {
+                if let Some(source) = from.filter(|source| cached.language_reply(source, &found)) {
+                    this.update(cx, |this, cx| {
+                        if let Some((_, found)) = this
+                            .recent
+                            .iter_mut()
+                            .find(|(held, found)| *held == id && found.stamp == cached.stamp)
+                            && found.language_checked(&[source])
+                        {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                }
                 pending.retain(|name| Some(*name) != from);
                 // Reshaping a karaoke sheet and romanizing what survives the ranking can take
                 // milliseconds, so it never runs on the main thread. The romanizer goes along,
@@ -939,6 +960,22 @@ impl Lyrics {
             }
 
             let answered = search.answered().await;
+            if ranked.is_empty()
+                && let Ok(answered) = &answered
+            {
+                let held = cached.unanswered_language_hits(&enabled, answered);
+                if !held.is_empty() {
+                    let order = ranking.clone();
+                    (ranked, instrumental) = background
+                        .spawn(async move {
+                            let instrumental = lyrics::instrumental(&order.query, &held);
+                            let ranked = order.order(held, &mut romanizer);
+                            (ranked, instrumental)
+                        })
+                        .await;
+                    displayed = ranked.first().cloned();
+                }
+            }
 
             this.update(cx, |this, cx| {
                 let current = this.finished(&id);
@@ -953,6 +990,8 @@ impl Lyrics {
                                     && requested.contains(&hit.source)
                                     && !answered.contains(&hit.source)
                             });
+                        let mut cached = cached;
+                        cached.language_checked(&requested);
                         let stamp = this.keep(id.clone(), key, cached, &hits, answered, cx);
                         match stamp {
                             Some(stamp) if reusable => this.remember(
@@ -980,15 +1019,24 @@ impl Lyrics {
                                 ranking.scripts,
                                 cx,
                             );
+                        } else {
+                            cx.notify();
                         }
                     }
                     Err(error) => {
+                        if let Some((_, found)) = this
+                            .recent
+                            .iter_mut()
+                            .find(|(held, found)| *held == id && found.stamp == cached.stamp)
+                        {
+                            found.language_checked(&requested);
+                        }
                         log::warn!("lyrics: cannot look up {}: {error:#}", track.name);
                         let reason = crate::blamed(&error, cx);
                         if current {
                             this.state = LyricsState::Failed(reason);
-                            cx.notify();
                         }
+                        cx.notify();
                     }
                 }
             })
@@ -1173,6 +1221,9 @@ fn same(left: &LyricsHit, right: &LyricsHit) -> bool {
 struct Found {
     hits: Vec<LyricsHit>,
     answered: Vec<&'static str>,
+    /// Cached sources whose older answer must be checked for a language before it is sent for
+    /// translation. They stop waiting after the source answers or fails in this lookup.
+    language_pending: Vec<&'static str>,
     /// Given when the answer is held in memory, so a ranking made ahead is only kept with the
     /// answer it was made from.
     stamp: u64,
@@ -1182,6 +1233,53 @@ struct Found {
 }
 
 impl Found {
+    /// Restores cached answers, retaining which older sources still need a language lookup.
+    fn cached(hits: Vec<LyricsHit>, answered: Vec<&'static str>) -> Self {
+        let language_pending = hits
+            .iter()
+            .filter(|hit| hit.language.is_none())
+            .map(|hit| hit.source)
+            .filter(|source| crate::sheets::GAINED.contains(source) && !answered.contains(source))
+            .collect();
+        Self {
+            hits,
+            answered,
+            language_pending,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a cached hit still needs its source checked for a language.
+    fn language_pending(&self, hit: &LyricsHit) -> bool {
+        hit.language.is_none() && self.language_pending.contains(&hit.source)
+    }
+
+    /// Stops waiting for sources asked in a completed lookup, even when they failed or returned
+    /// no language, so an unavailable source cannot suppress translation indefinitely.
+    fn language_checked(&mut self, requested: &[&str]) -> bool {
+        let before = self.language_pending.len();
+        self.language_pending
+            .retain(|source| !requested.contains(source));
+        self.language_pending.len() != before
+    }
+
+    /// Releases an older cached source as soon as its reply has no language, without waiting for
+    /// other sources. A tagged reply stays pending until the fresh ranking replaces the old one.
+    fn language_reply(&self, source: &str, hits: &[LyricsHit]) -> bool {
+        self.language_pending.contains(&source) && hits.iter().all(|hit| hit.language.is_none())
+    }
+
+    /// Older cached hits whose pending language lookup failed, so that failure does not leave the
+    /// listener without the lyrics they were waiting to translate.
+    fn unanswered_language_hits(&self, enabled: &[&str], answered: &[&str]) -> Vec<LyricsHit> {
+        self.hits
+            .iter()
+            .filter(|hit| self.language_pending(hit))
+            .filter(|hit| enabled.contains(&hit.source) && !answered.contains(&hit.source))
+            .cloned()
+            .collect()
+    }
+
     /// Sources that still need asking. Retry empty answers when none can be shown.
     fn pending(
         &self,
@@ -1437,7 +1535,7 @@ mod tests {
     use tokio::sync::oneshot;
     use tokio::time::timeout;
 
-    use super::{Search, keep_displayed_first, may_send, romanized_onto};
+    use super::{Found, Search, keep_displayed_first, may_send, romanized_onto};
     use crate::Io;
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
@@ -1448,6 +1546,64 @@ mod tests {
             artist: "artist".to_owned(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn cached_lyrics_wait_for_their_source_to_refresh_the_language() {
+        let cached = hit(lyrics::LRC_RED, lyrics::plain("line"));
+        let found = Found::cached(vec![cached.clone()], vec!["LRCLIB"]);
+
+        assert!(found.language_pending(&cached));
+        assert!(!found.language_pending(&hit("LRCLIB", lyrics::plain("line"))));
+        let mut tagged = cached;
+        tagged.language = Some("es".to_owned());
+        assert!(!found.language_pending(&tagged));
+    }
+
+    #[test]
+    fn a_completed_or_failed_refresh_allows_unknown_language() {
+        let cached = hit(lyrics::UNISON, lyrics::plain("line"));
+        let mut found = Found::cached(vec![cached.clone()], Vec::new());
+        assert!(found.language_pending(&cached));
+
+        found.language_checked(&[lyrics::UNISON]);
+
+        assert!(!found.language_pending(&cached));
+        let answered = Found::cached(vec![cached.clone()], vec![lyrics::UNISON]);
+        assert!(!answered.language_pending(&cached));
+    }
+
+    #[test]
+    fn a_source_without_a_language_releases_its_lyrics_without_waiting_for_other_sources() {
+        let cached = hit(lyrics::LRC_RED, lyrics::plain("line"));
+        let mut found = Found::cached(vec![cached.clone()], Vec::new());
+        let mut tagged = cached.clone();
+        tagged.language = Some("es".to_owned());
+
+        assert!(!found.language_reply(lyrics::LRC_RED, &[tagged]));
+        assert!(found.language_pending(&cached));
+        assert!(!found.language_reply(lyrics::UNISON, &[]));
+        assert!(found.language_reply(lyrics::LRC_RED, &[]));
+        assert!(found.language_checked(&[lyrics::LRC_RED]));
+        assert!(!found.language_pending(&cached));
+    }
+
+    #[test]
+    fn cached_lyrics_survive_a_failed_source_but_not_an_empty_answer() {
+        let cached = hit(lyrics::LRC_RED, lyrics::plain("line"));
+        let other = hit("LRCLIB", lyrics::plain("other"));
+        let found = Found::cached(vec![cached.clone(), other], Vec::new());
+
+        assert_eq!(
+            found.unanswered_language_hits(&[lyrics::LRC_RED, "LRCLIB"], &[]),
+            [cached]
+        );
+        assert!(
+            found
+                .unanswered_language_hits(&[lyrics::LRC_RED], &[lyrics::LRC_RED])
+                .is_empty()
+        );
+        assert!(found.unanswered_language_hits(&[], &[]).is_empty());
     }
 
     #[test]

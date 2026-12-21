@@ -441,7 +441,7 @@ fn scene<'a>(lyrics: &'a Entity<Lyrics>, settings: &Entity<AppSettings>, cx: &'a
     let sheet = |id: &'a TrackId, hit: &'a LyricsHit| Sheet {
         id,
         hit,
-        sendable: lyrics.may_translate(id, cx),
+        sendable: lyrics.may_translate(id, cx) && !lyrics.language_pending(id, hit),
     };
     let translation = settings.translated_lyrics();
     Scene {
