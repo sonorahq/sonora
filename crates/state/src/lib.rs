@@ -49,6 +49,7 @@ mod session;
 mod settings;
 mod sheets;
 mod signal;
+mod smart;
 mod snapshot;
 mod soloist;
 mod song;
@@ -92,7 +93,7 @@ pub use listening::{
 pub use logging::log_file;
 pub use logic::live::ListenMode;
 pub use lyrics::{Lyrics, LyricsState};
-pub use music::connect::{Elsewhere, Repeat};
+pub use music::connect::{Elsewhere, Repeat, Shuffle};
 pub use network::{Network, Reconnected};
 pub use outline::{Filed, Folder, Outline};
 pub use outputs::Outputs;
@@ -100,8 +101,7 @@ pub use overload::OutputLevel;
 pub use panels::{Item, Panels, Slot, Variant};
 pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{
-    Origin, Playback, PlaybackState, PositionTick, ShuffleMode, Sleep, Unreachable, VOLUME_STEP,
-    Whence,
+    Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
 };
 pub use portraits::Portraits;
 pub use profile::Profile;
@@ -129,6 +129,7 @@ pub use settings::{
     window_placement,
 };
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
+pub use smart::SmartShuffle;
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
 pub use sponsorblock::SponsorBlock;
@@ -327,6 +328,9 @@ pub struct Sonora {
     /// Takes songs marked as made by AI out of the queue. Nothing reads it; it is held so that
     /// it keeps watching the queue.
     pub ai_filter: Entity<AiFilter>,
+    /// Mixes recommendations into the queue while smart shuffle is on. Nothing reads it; it is
+    /// held so that it keeps watching the queue.
+    pub smart_shuffle: Entity<SmartShuffle>,
     /// The window that mints YouTube's proof-of-origin token. Nothing reads it; it is held so
     /// that it keeps ticking.
     pub potoken: Entity<potoken::PoToken>,
@@ -421,6 +425,16 @@ pub fn init(
     });
     let ai_filter = cx.new(|cx| {
         AiFilter::new(
+            playback.clone(),
+            queue.clone(),
+            session.clone(),
+            settings.clone(),
+            &network,
+            cx,
+        )
+    });
+    let smart_shuffle = cx.new(|cx| {
+        SmartShuffle::new(
             playback.clone(),
             queue.clone(),
             session.clone(),
@@ -558,6 +572,7 @@ pub fn init(
         ahead,
         sponsorblock,
         ai_filter,
+        smart_shuffle,
         session,
         control,
         comments,

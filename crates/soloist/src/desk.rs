@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
 use music::connect::{
-    Collection, Command, QueueWindow, QueuedTrack, RECENT_QUEUE_LIMIT, Repeat, Snapshot, Start,
-    UPCOMING_QUEUE_LIMIT,
+    Collection, Command, QueueWindow, QueuedTrack, RECENT_QUEUE_LIMIT, Repeat, Shuffle, Snapshot,
+    Start, UPCOMING_QUEUE_LIMIT,
 };
 use music::{PlaybackEvent, TrackId};
 
@@ -924,7 +924,7 @@ impl Desk {
                     upcoming,
                     position: at,
                     playing: true,
-                    shuffle: Some(false),
+                    shuffle: Some(Shuffle::Off),
                     repeat: Some(self.repeat),
                     ..Default::default()
                 };
@@ -1445,7 +1445,7 @@ impl Desk {
         }
         if shuffle {
             log::debug!("soloist: another app switched shuffle on");
-            self.emit(PlaybackEvent::Commanded(Command::Shuffle(true)));
+            self.emit(PlaybackEvent::Commanded(Command::Shuffle(Shuffle::On)));
         }
         if repeat != self.repeat {
             log::debug!("soloist: another app switched repeat to {repeat:?}");

@@ -1483,7 +1483,9 @@ impl Devices {
             }
             Command::Seek(at) => self.seek(at, cx),
             Command::Volume(level) => self.here(cx, |playback, cx| playback.set_volume(level, cx)),
-            Command::Shuffle(on) => self.queue.update(cx, |queue, cx| queue.set_shuffle(on, cx)),
+            Command::Shuffle(mode) => self
+                .queue
+                .update(cx, |queue, cx| queue.set_shuffle_mode(mode, cx)),
             Command::Repeat(mode) => self.here(cx, |playback, cx| playback.set_repeat(mode, cx)),
             Command::Enqueue { id, added_by } => self.enqueue(id, added_by, cx),
             Command::Start(start) => self.start(start, cx),
@@ -1666,7 +1668,9 @@ impl Devices {
                             let queue = this.queue.clone();
                             this.here(cx, |playback, cx| {
                                 if let Some(shuffle) = state.shuffle {
-                                    queue.update(cx, |queue, cx| queue.set_shuffle(shuffle, cx));
+                                    queue.update(cx, |queue, cx| {
+                                        queue.set_shuffle_mode(shuffle, cx);
+                                    });
                                 }
                                 if let Some(repeat) = state.repeat {
                                     playback.set_repeat(repeat, cx);
@@ -1813,7 +1817,7 @@ impl Devices {
             position: playback.live_position(),
             duration: track.duration,
             volume: playback.volume(),
-            shuffle: Some(queue.shuffle()),
+            shuffle: Some(queue.shuffle_mode()),
             repeat: Some(playback.repeat()),
             stamp: Some(SystemTime::now()),
         })

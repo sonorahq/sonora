@@ -13,7 +13,7 @@ use anyhow::{Context as _, Result};
 use futures::{SinkExt as _, StreamExt as _};
 use music::connect::{
     Command, Connect, Device, DeviceKind, Elsewhere, Event, Invite, QueuedTrack, Repeat, Request,
-    Roster, Snapshot, Start,
+    Roster, Shuffle, Snapshot, Start,
 };
 use reqwest::Method;
 use serde::Deserialize;
@@ -297,7 +297,7 @@ impl Session {
                 .play_state
                 .shuffle_mode
                 .as_deref()
-                .map(|mode| mode == "Shuffle"),
+                .map(|mode| (mode == "Shuffle").into()),
             repeat: self.play_state.repeat_mode.as_deref().map(repeat),
             stamp: Some(self.seen.unwrap_or_else(SystemTime::now)),
         })
@@ -446,7 +446,9 @@ fn general(data: &serde_json::Value, shared: &Shared) -> Vec<Command> {
             true => mute(shared, volume),
             false => unmute(shared),
         }),
-        Some("SetShuffleQueue") => Some(Command::Shuffle(argument("ShuffleMode") == "Shuffle")),
+        Some("SetShuffleQueue") => Some(Command::Shuffle(
+            (argument("ShuffleMode") == "Shuffle").into(),
+        )),
         Some("SetRepeatMode") => Some(Command::Repeat(repeat(&argument("RepeatMode")))),
         _ => None,
     };
@@ -540,7 +542,7 @@ async fn play(client: &JellyfinClient, data: &serde_json::Value) -> Vec<Command>
         volume: 1.,
         // shuffle rides with the start, since a separate command would change the queue under
         // the load the start is waiting on and the start would then give up
-        shuffle: (how == "PlayShuffle").then_some(true),
+        shuffle: (how == "PlayShuffle").then_some(Shuffle::On),
         ..Snapshot::default()
     };
     vec![Command::Start(Start {
@@ -674,8 +676,8 @@ async fn control(client: &JellyfinClient, session: &str, command: Command) -> Re
             );
             (path, Some(body))
         }
-        Command::Shuffle(on) => {
-            let mode = match on {
+        Command::Shuffle(mode) => {
+            let mode = match mode.shuffles() {
                 true => "Shuffle",
                 false => "Sorted",
             };

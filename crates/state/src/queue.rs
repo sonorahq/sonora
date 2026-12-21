@@ -4,10 +4,10 @@ use std::rc::{Rc, Weak};
 
 use gpui::{App, Context, Entity};
 use logic::queue::{Order, Removed};
-use music::connect::QueuedTrack;
+use music::connect::{QueuedTrack, Shuffle};
 use music::{Track, TrackId};
 
-use crate::{AppSettings, Origin, Outcome, Session, SessionEvent, Toast, Toasts};
+use crate::{AppSettings, Origin, Outcome, Session, SessionEvent, Toast, Toasts, Whence};
 
 mod view;
 pub use logic::queue::{QueueKind, QueuePlacement, QueuePosition, QueueSections, QueueSlot, Stub};
@@ -120,13 +120,33 @@ impl Queue {
             .update(cx, |settings, cx| settings.set_resume(resume, cx));
     }
 
+    /// Turns shuffle on or off. A queue that already shuffles keeps the way it does.
     pub fn set_shuffle(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.order.shuffle() == on {
+        if self.order.shuffle() != on {
+            self.set_shuffle_mode(on.into(), cx);
+        }
+    }
+
+    /// Switches how the queue shuffles and remembers it for the next launch.
+    pub fn set_shuffle_mode(&mut self, mode: Shuffle, cx: &mut Context<Self>) {
+        if self.order.shuffle_mode() == mode {
             return;
         }
         self.settings
-            .update(cx, |settings, cx| settings.set_shuffle(on, cx));
-        self.edit(cx, |order| order.set_shuffle(on));
+            .update(cx, |settings, cx| settings.set_shuffle(mode, cx));
+        self.edit(cx, |order| order.set_shuffle_mode(mode));
+    }
+
+    /// The collection smart shuffle can mix recommendations into, or `None` when the queue plays
+    /// anything but a playlist or the saved songs, or its provider has nothing to recommend from.
+    pub fn smart_origin(&self, cx: &App) -> Option<&Origin> {
+        self.order
+            .context_origin()
+            .filter(|origin| matches!(origin.whence, Whence::Playlist | Whence::Saved))
+            .filter(|origin| {
+                let session = self.session.read(cx);
+                logic::smart::offered(session.features_of(origin.shelf()))
+            })
     }
 
     /// Notes the provider's station playback keeps this queue going from, or that it has none, so
@@ -153,7 +173,7 @@ impl Queue {
     }
 
     /// Mixes `tracks` into what is ahead as smart shuffle's recommendations from `origin`.
-    pub fn recommend(&mut self, tracks: Vec<Track>, origin: Origin, cx: &mut Context<Self>) {
+    pub(crate) fn recommend(&mut self, tracks: Vec<Track>, origin: Origin, cx: &mut Context<Self>) {
         self.edit(cx, |order| order.recommend(tracks, origin));
     }
 

@@ -2,7 +2,7 @@ use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, SharedString, Window, div};
 use i18n::t;
-use state::{Held, ListenMode, Playback, Repeat, ShuffleMode, Sonora};
+use state::{Held, ListenMode, Playback, Repeat, Shuffle, Sonora};
 use ui::{ActiveTheme as _, Button, Side};
 
 use crate::shared::ambient;
@@ -193,7 +193,7 @@ pub(crate) fn toggle(
 fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let theme = *cx.theme();
     let mode = playback.read(cx).shown_shuffle_mode(cx);
-    let on = mode != ShuffleMode::Off;
+    let on = mode.shuffles();
     let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();
 
@@ -202,16 +202,16 @@ fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         .when(frosted, Button::frosted)
         .small()
         .icon(match mode {
-            ShuffleMode::Smart => "icons/shuffle-smart.svg",
+            Shuffle::Smart => "icons/shuffle-smart.svg",
             _ => "icons/shuffle.svg",
         })
         .blending()
         .indicator(on)
         .aria_toggled(Toggled::from(on))
         .tooltip_above(match mode {
-            ShuffleMode::Off => "player-shuffle",
-            ShuffleMode::On => "player-shuffle-on",
-            ShuffleMode::Smart => "player-shuffle-smart",
+            Shuffle::Off => "player-shuffle",
+            Shuffle::On => "player-shuffle-on",
+            Shuffle::Smart => "player-shuffle-smart",
         })
         .tint(match on {
             true => theme.primary,

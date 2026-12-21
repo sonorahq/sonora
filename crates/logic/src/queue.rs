@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use music::connect::QueuedTrack;
+use music::connect::{QueuedTrack, Shuffle};
 use music::{ArtistRef, ItemId, ReleaseDate, Track, TrackId, TrackMeta};
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +20,9 @@ const PAST_LIMIT: usize = 500;
 const KEPT_PAST: usize = 20;
 const KEPT_UPCOMING: usize = 200;
 /// How many of the collection's songs play between two of smart shuffle's recommendations.
-pub const SMART_SPACING: usize = 3;
+const SMART_SPACING: usize = 3;
+/// How far ahead smart shuffle's recommendations reach before no more are wanted, in songs.
+const SMART_REACH: usize = 4 * SMART_SPACING;
 
 /// A queue as it is saved for the next launch. `O` is how the app names the collection a track
 /// was queued from.
@@ -508,8 +510,10 @@ pub struct Order<O> {
     source: Vec<Entry<O>>,
     /// Derived runs are rebuilt on edits, so playback-clock redraws never scan the playlist.
     pub sections: QueueSections,
-    shuffle: bool,
+    shuffle: Shuffle,
     revision: u64,
+    /// Counts the times the order was laid out afresh from a collection.
+    round: u64,
     /// Counts the times the suggestions were replaced or dropped.
     suggested: u64,
     /// The collection the owner keeps this order going from as a provider's station.
@@ -517,33 +521,52 @@ pub struct Order<O> {
 }
 
 impl<O: Clone + PartialEq> Order<O> {
-    /// An empty order that shuffles what it is given when `shuffle` is on.
-    pub fn new(shuffle: bool) -> Self {
+    /// An empty order that shuffles what it is given the way `shuffle` says.
+    pub fn new(shuffle: impl Into<Shuffle>) -> Self {
         Self {
             past: Vec::new(),
             current: None,
             upcoming: VecDeque::new(),
             source: Vec::new(),
             sections: QueueSections::new(0, false, []),
-            shuffle,
+            shuffle: shuffle.into(),
             revision: 0,
+            round: 0,
             suggested: 0,
             following: None,
         }
     }
 
+    /// Whether what is ahead is shuffled, smartly or not.
     pub fn shuffle(&self) -> bool {
+        self.shuffle.shuffles()
+    }
+
+    pub fn shuffle_mode(&self) -> Shuffle {
         self.shuffle
     }
 
-    /// Turns shuffle on or off and reorders what is ahead. A finished queue keeps its history as
-    /// it is, since starting it over applies the new order.
+    /// Turns shuffle on or off. An order that already shuffles keeps the way it does.
     pub fn set_shuffle(&mut self, on: bool) {
-        if self.shuffle == on {
+        if self.shuffle() != on {
+            self.set_shuffle_mode(on.into());
+        }
+    }
+
+    /// Switches how the order shuffles and reorders what is ahead when it starts or stops
+    /// shuffling. Plain and smart shuffle share one order, so moving between them only drops the
+    /// recommendations. A finished queue keeps its history as it is, since starting it over
+    /// applies the new order.
+    pub fn set_shuffle_mode(&mut self, mode: Shuffle) {
+        if self.shuffle == mode {
             return;
         }
-        self.shuffle = on;
-        if self.current.is_some() || self.past.is_empty() {
+        let reorders = self.shuffle() != mode.shuffles();
+        self.shuffle = mode;
+        if mode != Shuffle::Smart {
+            self.upcoming.retain(|entry| !entry.recommended);
+        }
+        if reorders && (self.current.is_some() || self.past.is_empty()) {
             self.reorder();
         }
         self.changed();
@@ -554,13 +577,11 @@ impl<O: Clone + PartialEq> Order<O> {
     /// on again reshuffles the whole queue. Unshuffling queues every song the collection lacks
     /// by hand again, ahead of the collection.
     fn reorder(&mut self) {
-        let shuffle = self.shuffle;
+        let shuffle = self.shuffle();
         let known: HashSet<&str> = self.source.iter().map(|entry| entry.uid.as_str()).collect();
         let mut suggested = VecDeque::new();
         let mut manual = VecDeque::new();
         self.upcoming.retain(|entry| match entry.kind {
-            // smart shuffle mixes its picks into a shuffled collection only
-            _ if entry.recommended && !shuffle => false,
             QueueKind::Context if shuffle || known.contains(entry.uid.as_str()) => true,
             QueueKind::Queued if shuffle => true,
             QueueKind::Context | QueueKind::Queued => {
@@ -790,6 +811,12 @@ impl<O: Clone + PartialEq> Order<O> {
     /// The underlying collection, retained while a hand-queued track is playing.
     pub fn context_origin(&self) -> Option<&O> {
         self.source.iter().find_map(|entry| entry.origin.as_ref())
+    }
+
+    /// The collection's own songs in its order, without what was queued by hand, suggested or
+    /// recommended.
+    pub fn collection(&self) -> impl Iterator<Item = &Track> {
+        self.source.iter().map(|entry| entry.track.as_ref())
     }
 
     /// Where the current track sits in the collection the queue was started from. `None` when it
@@ -1041,7 +1068,8 @@ impl<O: Clone + PartialEq> Order<O> {
         self.current = past.pop();
         let listening =
             crate::live::ListenMode::of(self.current.as_ref().map(|entry| entry.track.as_ref()));
-        if self.shuffle && listening.reorders() {
+        self.round += 1;
+        if self.shuffle() && listening.reorders() {
             self.reorder();
             past.clear();
         }
@@ -1061,7 +1089,8 @@ impl<O: Clone + PartialEq> Order<O> {
         let mut past = source;
         self.upcoming = past.split_off(split).into();
         self.suggested += 1;
-        if self.shuffle {
+        self.round += 1;
+        if self.shuffle() {
             self.reorder();
             past.clear();
         }
@@ -1321,11 +1350,25 @@ impl<O: Clone + PartialEq> Order<O> {
         self.changed();
     }
 
+    /// Counts the times the order was laid out afresh from a collection, by a start, a reset or
+    /// a new loop. None of them keeps a recommendation, so each needs new ones.
+    pub fn round(&self) -> u64 {
+        self.round
+    }
+
+    /// Whether smart shuffle needs more recommendations: the ones ahead reach fewer than
+    /// [`SMART_REACH`] songs, and enough of the collection follows them to take another.
+    pub fn wants_recommendations(&self) -> bool {
+        self.shuffle == Shuffle::Smart
+            && self.mixed_end() < SMART_REACH
+            && self.unmixed() >= SMART_SPACING
+    }
+
     /// Mixes `tracks` into what is ahead as smart shuffle's recommendations, one after every
     /// [`SMART_SPACING`] of the collection's songs, carrying on after the ones mixed in before.
-    /// Only a shuffled order takes them, and what does not fit before the suggestions is dropped.
+    /// Only smart shuffle takes them, and what does not fit before the suggestions is dropped.
     pub fn recommend(&mut self, tracks: Vec<Track>, origin: O) {
-        if !self.shuffle {
+        if self.shuffle != Shuffle::Smart {
             return;
         }
         let mut tracks = tracks.into_iter().peekable();
@@ -1363,7 +1406,7 @@ impl<O: Clone + PartialEq> Order<O> {
     /// How many of the collection's songs are ahead after the last recommendation smart shuffle
     /// mixed in, which is how far its recommendations still have to reach. Songs added by hand
     /// are not the collection's and unavailable ones are skipped, so neither counts.
-    pub fn unmixed(&self) -> usize {
+    fn unmixed(&self) -> usize {
         let known: HashSet<&str> = self.source.iter().map(|entry| entry.uid.as_str()).collect();
         self.upcoming
             .range(self.mixed_end()..self.context_end())
@@ -1373,7 +1416,7 @@ impl<O: Clone + PartialEq> Order<O> {
 
     /// The gap right after the last recommendation ahead, or the start when there is none, which
     /// says how far ahead smart shuffle's recommendations reach.
-    pub fn mixed_end(&self) -> usize {
+    fn mixed_end(&self) -> usize {
         self.upcoming
             .iter()
             .rposition(|entry| entry.recommended)
@@ -1552,7 +1595,7 @@ impl<O: Clone + PartialEq> Order<O> {
                 }
                 continue;
             }
-            if (entry.recommended && !self.shuffle)
+            if (entry.recommended && self.shuffle != Shuffle::Smart)
                 || (entry.kind == QueueKind::Suggested && batch != self.suggested)
                 || self.current_uid() == Some(&entry.uid)
                 || self.past.iter().any(|played| played.uid == entry.uid)
@@ -1736,6 +1779,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use music::connect::Shuffle;
     use music::{ArtistRef, ItemId, Track, TrackId};
 
     use super::{
@@ -2325,7 +2369,7 @@ mod tests {
     }
 
     fn with_smart_pick() -> Order<()> {
-        let mut order = Order::new(true);
+        let mut order = Order::new(Shuffle::Smart);
         let songs = (0..=super::SMART_SPACING)
             .map(|index| track(&index.to_string()))
             .collect();
@@ -2345,6 +2389,23 @@ mod tests {
         order.set_shuffle(false);
         order.put_back(vec![removed]);
         assert!(!held(&order).iter().any(|name| name == "pick"));
+    }
+
+    #[test]
+    fn plain_shuffle_drops_the_picks_and_keeps_the_order() {
+        let mut order = with_smart_pick();
+        let mut original = held(&order);
+        original.retain(|name| name != "pick");
+        order.set_shuffle_mode(Shuffle::On);
+        assert_eq!(held(&order), original);
+    }
+
+    #[test]
+    fn shuffle_switched_on_again_stays_smart() {
+        let mut order = with_smart_pick();
+        order.set_shuffle(true);
+        assert_eq!(order.shuffle_mode(), Shuffle::Smart);
+        assert!(held(&order).iter().any(|name| name == "pick"));
     }
 
     #[test]
