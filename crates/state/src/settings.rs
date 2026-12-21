@@ -1212,6 +1212,7 @@ struct StateValues {
     pinned: Vec<Held>,
     sidebar_pinned_open: bool,
     sidebar_full_library: bool,
+    sidebar_covers: bool,
     sidebar_pin_sort: String,
     sidebar_pin_reversed: bool,
     resume: Option<Resume>,
@@ -1256,6 +1257,7 @@ impl Default for StateValues {
             pinned: Vec::new(),
             sidebar_pinned_open: false,
             sidebar_full_library: false,
+            sidebar_covers: true,
             sidebar_pin_sort: String::new(),
             sidebar_pin_reversed: false,
             resume: None,
@@ -2957,6 +2959,15 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
+    pub fn sidebar_covers(&self) -> bool {
+        self.state.sidebar_covers
+    }
+
+    pub fn set_sidebar_covers(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.state.sidebar_covers = show;
+        self.schedule_state_save(cx);
+    }
+
     pub fn sidebar_pin_sort(&self) -> Option<PinSort> {
         PinSort::from_id(&self.state.sidebar_pin_sort)
     }
@@ -4403,7 +4414,8 @@ mod tests {
 
     #[test]
     fn the_pinned_section_starts_closed_in_the_dragged_order() {
-        let state = StateValues::default();
+        let state: StateValues = serde_json::from_str("{}").unwrap();
+        assert!(state.sidebar_covers);
         assert!(!state.sidebar_pinned_open);
         assert!(!state.sidebar_full_library);
         assert!(!state.sidebar_pin_reversed);
@@ -4501,6 +4513,7 @@ mod tests {
             volume: 0.2,
             provider: Some("youtube".to_owned()),
             sidebar_right_open: true,
+            sidebar_covers: false,
             pinned: vec![held("spotify", "album")],
             ..StateValues::default()
         };
@@ -4511,6 +4524,7 @@ mod tests {
         assert_eq!(loaded.volume, 0.2);
         assert_eq!(loaded.provider.as_deref(), Some("youtube"));
         assert!(loaded.sidebar_right_open);
+        assert!(!loaded.sidebar_covers);
         assert_eq!(loaded.pinned.len(), 1);
     }
 
