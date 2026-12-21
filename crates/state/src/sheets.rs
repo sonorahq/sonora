@@ -11,6 +11,12 @@ use serde::{Deserialize, Serialize};
 const VERSION: u32 = 7;
 const PASSING: bool = cfg!(debug_assertions);
 const CAPACITY: usize = 500;
+/// Bumped when a source starts reporting more about its sheets. Raising `VERSION` would drop
+/// every stored sheet, so a sheet written under an older generation is kept and only the sources
+/// in `GAINED` are asked again.
+const GENERATION: u32 = 1;
+/// The sources that began reporting the language of their sheets in generation 1.
+const GAINED: [&str; 2] = [lyrics::LRC_RED, lyrics::UNISON];
 
 /// Everything the services said about one track. A service in `answered` replied, even if it had
 /// nothing, so a lookup asks it again only while nothing usable is stored. One that failed is
@@ -22,6 +28,9 @@ struct Kept {
     answered: Vec<String>,
     #[serde(default)]
     hits: Vec<Held>,
+    /// The `GENERATION` this was stored under. Sheets from before it existed read as 0.
+    #[serde(default)]
+    generation: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,20 +90,7 @@ impl Sheets {
             .lyrics(key, VERSION)
             .inspect_err(|error| log::warn!("lyrics: cannot read the cached sheet: {error:#}"))
             .ok()??;
-        let kept: Kept = serde_json::from_str(&value)
-            .inspect_err(|error| log::warn!("lyrics: cannot read the cached sheet: {error}"))
-            .ok()?;
-        let answered = kept
-            .answered
-            .iter()
-            .filter_map(|source| known.iter().copied().find(|name| name == source))
-            .collect();
-        let hits = kept
-            .hits
-            .into_iter()
-            .filter_map(|held| held.hit(known))
-            .collect();
-        Some((hits, answered))
+        read(&value, known)
     }
 
     /// An answer to store under `key`, stamped with the time it was found.
@@ -105,6 +101,7 @@ impl Sheets {
                 stored: now(),
                 answered: answered.iter().map(|name| (*name).to_owned()).collect(),
                 hits: hits.iter().map(Held::of).collect(),
+                generation: GENERATION,
             },
         }
     }
@@ -179,6 +176,26 @@ impl Held {
     }
 }
 
+/// Parses one stored sheet, limited to the sources in `known`. An older sheet keeps its hits, but
+/// the sources that have since gained a field are left out of the answered ones to be asked again.
+fn read(value: &str, known: &[&'static str]) -> Option<(Vec<LyricsHit>, Vec<&'static str>)> {
+    let kept: Kept = serde_json::from_str(value)
+        .inspect_err(|error| log::warn!("lyrics: cannot read the cached sheet: {error}"))
+        .ok()?;
+    let answered = kept
+        .answered
+        .iter()
+        .filter(|source| kept.generation >= GENERATION || !GAINED.contains(&source.as_str()))
+        .filter_map(|source| known.iter().copied().find(|name| name == source))
+        .collect();
+    let hits = kept
+        .hits
+        .into_iter()
+        .filter_map(|held| held.hit(known))
+        .collect();
+    Some((hits, answered))
+}
+
 fn legacy_path() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -208,4 +225,56 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use music::LyricsHit;
+
+    use super::{Sheets, read};
+
+    const KNOWN: [&str; 3] = [lyrics::LRC_RED, lyrics::UNISON, "LRCLIB"];
+
+    fn hit(source: &'static str, language: Option<&str>) -> LyricsHit {
+        LyricsHit {
+            source,
+            trust: 1,
+            lyrics: Default::default(),
+            instrumental: false,
+            title: "Song".to_owned(),
+            artist: "Artist".to_owned(),
+            album: None,
+            duration: None,
+            writers: Vec::new(),
+            attribution: None,
+            language: language.map(str::to_owned),
+        }
+    }
+
+    /// The JSON a build from before the metadata generation wrote: the same sheet without it.
+    fn stored(old: bool) -> String {
+        let hits = [hit(lyrics::LRC_RED, None), hit("LRCLIB", None)];
+        let unsaved = Sheets::unsaved("key".to_owned(), &hits, &KNOWN);
+        let mut value = serde_json::to_value(&unsaved.kept).unwrap();
+        if old {
+            value.as_object_mut().unwrap().remove("generation");
+        }
+        value.to_string()
+    }
+
+    #[test]
+    fn an_older_sheet_keeps_its_hits_but_asks_the_language_sources_again() {
+        let (hits, answered) = read(&stored(true), &KNOWN).unwrap();
+
+        assert_eq!(hits.len(), 2);
+        assert_eq!(answered, ["LRCLIB"]);
+    }
+
+    #[test]
+    fn a_current_sheet_keeps_every_answer() {
+        let (hits, answered) = read(&stored(false), &KNOWN).unwrap();
+
+        assert_eq!(hits.len(), 2);
+        assert_eq!(answered, KNOWN);
+    }
 }
