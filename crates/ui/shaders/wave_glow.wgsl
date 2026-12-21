@@ -13,7 +13,7 @@
 
 /// How many straight pieces stand in for a span of the spline. The glow's blur hides what that
 /// takes off its curves.
-const PIECES: u32 = 16u;
+const PIECES: u32 = 8u;
 
 /// The point at `t` along the cubic from `a` to `d` with control points `b` and `c`.
 fn cubic_at(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, d: vec2<f32>, t: f32) -> vec2<f32> {

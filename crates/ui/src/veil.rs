@@ -3,9 +3,8 @@ use gpui::{Corners, Div, Hsla, Pixels, Window, div};
 
 use crate::snapped;
 
-/// How many strips the blur fades in through. They cost nothing beyond a quad each, so more of
-/// them only make the crossfade smoother.
-const STRIPS: usize = 64;
+/// How many strips the blur fades in through.
+const STRIPS: usize = 32;
 /// How steeply a steep haze rises from the clear edge, as the exponent in `1 - (1 - t)^RISE`.
 const RISE: f32 = 2.5;
 
