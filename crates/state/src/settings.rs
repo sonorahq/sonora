@@ -1989,7 +1989,13 @@ impl AppSettings {
                                 Err(_) => TranslationKeyState::Unknown,
                             }
                         }
-                        None => TranslationKeyState::Missing,
+                        None => {
+                            // No usable key for this provider: a corrupt or
+                            // partial old file is cleaned up here, keeping
+                            // any other provider's valid key for its turn.
+                            remove_legacy_translation_key(provider);
+                            TranslationKeyState::Missing
+                        }
                     },
                     // The keychain would not answer. That is not proof no
                     // key is saved: nothing is migrated over whatever it
@@ -4517,48 +4523,71 @@ fn place_lyrics_provider(
     true
 }
 
+/// The slot a provider's key occupied in the old keys file.
+fn legacy_slot(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Google => None,
+        Provider::Gemini => Some("gemini"),
+        Provider::OpenAI => Some("openai"),
+        Provider::OpenAiCompatible => Some("openai-compatible"),
+    }
+}
+
+/// The usable keys in an old keys file's contents, by slot. A corrupt or
+/// partial file still yields the keys that are intact: one provider's broken
+/// entry never takes the others down with it.
+fn legacy_keys(body: &[u8]) -> BTreeMap<String, String> {
+    let Ok(serde_json::Value::Object(entries)) = serde_json::from_slice(body) else {
+        return BTreeMap::new();
+    };
+    entries
+        .into_iter()
+        .filter(|(slot, _)| {
+            matches!(slot.as_str(), "gemini" | "openai" | "openai-compatible")
+        })
+        .filter_map(|(slot, value)| {
+            let key = value.as_str()?.trim().to_owned();
+            (!key.is_empty()).then_some((slot, key))
+        })
+        .collect()
+}
+
+/// What stays in the old keys file after `slot` is taken out: the other
+/// providers' usable keys, or nothing, when the file itself should go. A
+/// file that does not read as an object holds no usable key and goes whole.
+fn legacy_keys_after_removing(body: &[u8], slot: &str) -> Option<BTreeMap<String, String>> {
+    let mut keys = legacy_keys(body);
+    keys.remove(slot);
+    (!keys.is_empty()).then_some(keys)
+}
+
 /// The key an older Sonora kept for `provider` in its keys file, if any. The file
 /// is only read here, to move the key into the OS keychain; nothing writes it.
 fn legacy_translation_key(provider: Provider) -> Option<String> {
-    let slot = match provider {
-        Provider::Google => return None,
-        Provider::Gemini => "gemini",
-        Provider::OpenAI => "openai",
-        Provider::OpenAiCompatible => "openai-compatible",
-    };
+    let slot = legacy_slot(provider)?;
     let body = fs::read(music::credentials::dir("translation").join("keys.json")).ok()?;
-    let keys: BTreeMap<String, String> = serde_json::from_slice(&body).ok()?;
-    keys.get(slot)
-        .map(|key| key.trim().to_owned())
-        .filter(|key| !key.is_empty())
+    legacy_keys(&body).remove(slot)
 }
 
 /// Removes `provider`'s key from the old keys file once the keychain holds it,
-/// removing the file itself when no key is left in it.
+/// removing the file itself when no usable key is left in it. Other
+/// providers' keys stay for their own migration, and a corrupt file, which
+/// holds nothing usable, does not stay on disk.
 fn remove_legacy_translation_key(provider: Provider) {
-    let slot = match provider {
-        Provider::Google => return,
-        Provider::Gemini => "gemini",
-        Provider::OpenAI => "openai",
-        Provider::OpenAiCompatible => "openai-compatible",
+    let Some(slot) = legacy_slot(provider) else {
+        return;
     };
     let path = music::credentials::dir("translation").join("keys.json");
     let Ok(body) = fs::read(&path) else {
         return;
     };
-    let Ok(mut keys) = serde_json::from_slice::<BTreeMap<String, String>>(&body) else {
-        // An unreadable keys file can only hold plaintext keys nobody can
-        // move; it does not stay on disk.
-        music::credentials::remove(&path);
-        return;
-    };
-    if keys.remove(slot).is_none() {
-        return;
-    }
-    if keys.is_empty() {
-        music::credentials::remove(&path);
-    } else if let Ok(body) = serde_json::to_vec(&keys) {
-        music::credentials::write(&path, &body).ok();
+    match legacy_keys_after_removing(&body, slot) {
+        None => music::credentials::remove(&path),
+        Some(keys) => {
+            if let Ok(body) = serde_json::to_vec(&keys) {
+                music::credentials::write(&path, &body).ok();
+            }
+        }
     }
 }
 
@@ -4585,6 +4614,32 @@ mod tests {
             settings.translation_key_state(Provider::Google),
             TranslationKeyState::Missing
         );
+    }
+
+    #[test]
+    fn a_corrupt_legacy_key_file_keeps_the_intact_keys() {
+        // One broken entry and one unknown field: the intact keys still
+        // migrate, and removing one provider leaves the other's key.
+        let body = br#"{"gemini": 42, "openai": " sk-openai ", "other": "x",
+            "openai-compatible": "sk-custom"}"#;
+        let keys = legacy_keys(body);
+        assert_eq!(keys.get("openai").map(String::as_str), Some("sk-openai"));
+        assert_eq!(
+            keys.get("openai-compatible").map(String::as_str),
+            Some("sk-custom")
+        );
+        assert!(!keys.contains_key("gemini"));
+        let left = legacy_keys_after_removing(body, "openai").unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(left.contains_key("openai-compatible"));
+        // Nothing usable left, or nothing readable at all: the file goes.
+        assert!(legacy_keys_after_removing(body, "openai-compatible").is_some());
+        assert_eq!(
+            legacy_keys_after_removing(br#"{"gemini": 42}"#, "gemini"),
+            None
+        );
+        assert_eq!(legacy_keys_after_removing(b"not json", "gemini"), None);
+        assert_eq!(legacy_keys_after_removing(br#"["gemini"]"#, "gemini"), None);
     }
 
     #[test]
