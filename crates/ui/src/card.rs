@@ -94,6 +94,7 @@ pub struct Card {
     chosen: bool,
     tucked: bool,
     glance: bool,
+    without_artwork: bool,
     action: Option<AnyElement>,
     /// Whether the hover action takes no room until the card is hovered.
     collapsed: bool,
@@ -144,6 +145,7 @@ impl Card {
             chosen: false,
             tucked: false,
             glance: false,
+            without_artwork: false,
             action: None,
             collapsed: false,
             drag_start: None,
@@ -250,6 +252,12 @@ impl Card {
     pub fn collapsed_action(mut self, action: impl IntoElement) -> Self {
         self.action = Some(action.into_any_element());
         self.collapsed = true;
+        self
+    }
+
+    /// Starts a list row at its title and keeps the play control at the other end.
+    pub fn without_artwork(mut self) -> Self {
+        self.without_artwork = true;
         self
     }
 
@@ -472,6 +480,7 @@ impl RenderOnce for Card {
             chosen,
             tucked,
             glance,
+            without_artwork,
             action,
             collapsed,
             drag_start,
@@ -482,6 +491,8 @@ impl RenderOnce for Card {
         let inset = theme.metrics.pad;
         let height = snapped(theme.metrics.list_row, window);
         let listed = art.is_none() && tile.is_none();
+        let text_only = listed && !glance && without_artwork;
+        let end_play = text_only && play.is_some();
         // The play button wears the cover's own colours once the cache has the art,
         // and the theme's primary until then.
         let play_fill =
@@ -517,6 +528,7 @@ impl RenderOnce for Card {
         let overrides = std::mem::take(base.style());
 
         let leading = match loading {
+            _ if text_only => gpui::Empty.into_any_element(),
             true => Skeleton::new()
                 .size(art)
                 .when(circle, Skeleton::circle)
@@ -562,7 +574,7 @@ impl RenderOnce for Card {
                 )
                 .into_any_element(),
         };
-        let numbered = number.is_some() && !loading;
+        let plain = text_only || (number.is_some() && !loading);
         let leading = match number.filter(|_| !loading) {
             None => leading,
             Some(number) => div()
@@ -652,8 +664,7 @@ impl RenderOnce for Card {
                                     .justify_center()
                                     .rounded(corner)
                                     .cursor_pointer()
-                                    // a number has no picture for a veil to dim
-                                    .when(!numbered, |this| this.bg(theme.overlay))
+                                    .when(!plain, |this| this.bg(theme.overlay))
                                     .role(gpui::accesskit::Role::Button)
                                     .aria_label(i18n::lookup(hint, None))
                                     .tip(hint, Perch::Below)
@@ -662,7 +673,7 @@ impl RenderOnce for Card {
                                             .path(icons::path(glyph))
                                             .size(size)
                                             .flex_none()
-                                            .text_color(match numbered {
+                                            .text_color(match plain {
                                                 true => tint.unwrap_or(theme.foreground),
                                                 false => theme.overlay_foreground,
                                             }),
@@ -771,6 +782,11 @@ impl RenderOnce for Card {
                 .child(meta),
         });
 
+        let (leading, end) = match (text_only, end_play) {
+            (false, _) => (Some(leading), None),
+            (true, true) => (None, Some(leading)),
+            (true, false) => (None, None),
+        };
         let pressable = press.is_some();
         let card = base
             // A card that opens something reads as one button named for its
@@ -830,16 +846,18 @@ impl RenderOnce for Card {
                     menu(event, window, cx);
                 })
             })
-            .child(match drag_start.clone() {
-                Some(drag_start) => div()
-                    .flex_none()
-                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                        drag_start(event, window, cx)
-                    })
-                    .child(leading)
-                    .into_any_element(),
-                None => leading,
-            })
+            .children(leading.map(|leading| {
+                match drag_start.clone() {
+                    Some(drag_start) => div()
+                        .flex_none()
+                        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                            drag_start(event, window, cx)
+                        })
+                        .child(leading)
+                        .into_any_element(),
+                    None => leading,
+                }
+            }))
             .child(
                 div()
                     .flex()
@@ -881,6 +899,18 @@ impl RenderOnce for Card {
                         },
                     ),
             )
+            .children(end.map(|control| {
+                div()
+                    .id("card-end-play")
+                    .flex_none()
+                    .when(!playing, |this| {
+                        this.overflow_hidden()
+                            .w_0()
+                            .ml_neg_3()
+                            .group_hover(CARD_GROUP, |style| style.w_auto().ml_0())
+                    })
+                    .child(control)
+            }))
             .children(
                 trailing
                     .filter(|_| !glance)
@@ -940,5 +970,47 @@ impl RenderOnce for Card {
             Some(color) => card.bg(color),
             None => card,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Modifiers, Render, TestAppContext, point};
+
+    use super::*;
+    use crate::theme::Theme;
+
+    #[derive(Default)]
+    struct Row {
+        plays: usize,
+        opens: usize,
+    }
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(200.)).child(
+                Card::new("album", "Abbey Road")
+                    .without_artwork()
+                    .play(false, cx.listener(|row, _, _, _| row.plays += 1))
+                    .press(cx.listener(|row, _, _, _| row.opens += 1)),
+            )
+        }
+    }
+
+    #[gpui::test]
+    async fn a_row_without_artwork_plays_at_the_end_and_opens_at_the_start(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (row, cx) = cx.add_window_view(|_, _| Row::default());
+        let plain = Modifiers::default();
+        let start = point(px(20.), px(24.));
+        let end = point(px(180.), px(24.));
+        cx.simulate_mouse_move(start, None, plain);
+        cx.simulate_mouse_move(end, None, plain);
+        cx.simulate_click(end, plain);
+        assert_eq!(row.read_with(cx, |row, _| (row.plays, row.opens)), (1, 0));
+        cx.simulate_click(start, plain);
+        assert_eq!(row.read_with(cx, |row, _| (row.plays, row.opens)), (1, 1));
     }
 }

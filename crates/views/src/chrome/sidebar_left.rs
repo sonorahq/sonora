@@ -552,6 +552,7 @@ impl SidebarLeft {
         let chosen = self.pins.read(cx).sort(cx);
         let reversed = self.pins.read(cx).reversed(cx);
         let full = self.settings.read(cx).sidebar_full_library();
+        let covers = self.settings.read(cx).sidebar_covers();
         let arrow = match reversed {
             true => "icons/chevron-down.svg",
             false => "icons/chevron-up.svg",
@@ -595,6 +596,17 @@ impl SidebarLeft {
                     });
                 }
             }),
+        )
+        .item(
+            MenuItem::new("sidebar-covers", i18n::lookup("nav-show-covers", None))
+                .checked(covers)
+                .on_click({
+                    let settings = self.settings.clone();
+                    move |_, _, cx| {
+                        settings
+                            .update(cx, |settings, cx| settings.set_sidebar_covers(!covers, cx));
+                    }
+                }),
         )
         .into_any_element()
     }
@@ -649,18 +661,25 @@ impl SidebarLeft {
         let played = origin.clone().filter(|_| starts);
 
         let folded = self.folded();
+        let covers = folded || self.settings.read(cx).sidebar_covers();
         let key = format!("{}-{}", pin.kind.key(), pin.id);
         let card = Card::new(SharedString::from(format!("pinned-{key}")), pin.label())
             .aria_description(i18n::lookup(pin.kind.key(), None))
-            .cover(pin.cover.clone())
-            .fallback(pin.kind.icon())
-            .when(pin.kind.round(), Card::circle)
-            .when(pin.kind == PinKind::Liked, Card::accent)
+            .when_else(
+                covers,
+                |card| {
+                    card.cover(pin.cover.clone())
+                        .fallback(pin.kind.icon())
+                        .when(pin.kind.round(), Card::circle)
+                        .when(pin.kind == PinKind::Liked, Card::accent)
+                        .when(pin.kind == PinKind::Folder && pin.cover.is_some(), |card| {
+                            card.glyph(pin.kind.icon())
+                        })
+                },
+                Card::without_artwork,
+            )
             .when(live, Card::stops)
             .when(folded, Card::glance)
-            .when(pin.kind == PinKind::Folder && pin.cover.is_some(), |card| {
-                card.glyph(pin.kind.icon())
-            })
             .when(plays, |card| {
                 card.play(
                     playing,

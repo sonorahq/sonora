@@ -663,6 +663,26 @@ async fn icon_button_with_trailing_tooltip_names_itself(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+async fn a_card_without_artwork_keeps_its_name_and_action(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Card::new("album", "Abbey Road")
+            .without_artwork()
+            .play(false, |_, _, _| {})
+            .press(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        snapshot("text-card", &element)
+    });
+    let lines = rendered(&lines, "text-card");
+    assert!(
+        lines.iter().any(|line| line.contains("role=Button")
+            && line.contains("name=Some(\"Abbey Road\")")
+            && line.contains("click=true")),
+        "missing album action: {lines:?}"
+    );
+}
+
+#[gpui::test]
 async fn glance_card_keeps_its_title_as_name(cx: &mut TestAppContext) {
     let lines = open_probe(cx, |window, cx| {
         let element = Card::new("album", "Abbey Road")

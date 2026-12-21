@@ -295,6 +295,7 @@ nav-nothing-pinned = Nothing here
 nav-pins-alphabetical = Alphabetical
 nav-pins-kind = By type
 nav-show-full-library = Show full library
+nav-show-covers = Show cover art
 nav-return-top = Back to top
 
 # power
