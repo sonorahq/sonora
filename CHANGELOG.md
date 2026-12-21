@@ -138,6 +138,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Songs a guest queues in a Spotify Jam go to the Jam's shared queue instead of only their own device.
 - A first launch opens the sign-in page again instead of starting YouTube Music as a guest.
 - Apple Music shows every album in your library and favorites, including ones Apple lists with only a name.
 - On Linux, Sonora names its audio stream, so volume mixers list it as Sonora and remember its volume, and Discord screen share can find it.
