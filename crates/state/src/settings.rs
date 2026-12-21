@@ -1408,10 +1408,18 @@ impl StateStore {
     }
 }
 
+/// The running translation and the sheet whose permissions it needs.
+struct TranslationPermission {
+    permission: translate::Permission,
+    identity: crate::lyrics::Identity,
+}
+
 /// Preferences from `settings.toml` and runtime state from `state.sqlite`, each saved on its own
 /// debounce. `broken` protects a file that does not read from being overwritten with defaults.
 pub struct AppSettings {
     values: Values,
+    /// Revoked before a setting can withdraw permission from a running translation.
+    translation_permission: Option<TranslationPermission>,
     state: StateValues,
     path: PathBuf,
     /// Every equalizer profile, the unnamed one included. Named ones are saved as files.
@@ -1548,6 +1556,7 @@ impl AppSettings {
 
         Self {
             values,
+            translation_permission: None,
             state,
             path,
             profiles,
@@ -2411,6 +2420,9 @@ impl AppSettings {
     }
 
     pub fn set_offline_mode(&mut self, offline_mode: bool, cx: &mut Context<Self>) {
+        if offline_mode && !self.values.library.offline {
+            self.revoke_translation();
+        }
         self.values.library.offline = offline_mode;
         self.schedule_save(cx);
     }
@@ -2553,11 +2565,23 @@ impl AppSettings {
     }
 
     pub fn set_lyrics_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !enabled && self.values.lyrics.enabled {
+            self.revoke_translation();
+        }
         self.values.lyrics.enabled = enabled;
         self.schedule_save(cx);
     }
 
     pub fn set_lyrics_for_local_files(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !enabled
+            && self.values.lyrics.local_files
+            && self
+                .translation_permission
+                .as_ref()
+                .is_some_and(|job| job.identity.is_local())
+        {
+            self.revoke_translation();
+        }
         self.values.lyrics.local_files = enabled;
         self.schedule_save(cx);
     }
@@ -2594,6 +2618,9 @@ impl AppSettings {
     }
 
     pub fn set_lyrics_provider(&mut self, provider: &str, enabled: bool, cx: &mut Context<Self>) {
+        if !enabled {
+            self.revoke_translation_from(provider);
+        }
         self.values.lyrics.sources.retain(|name| name != provider);
         if enabled {
             self.values.lyrics.sources.push(provider.to_owned());
@@ -2628,6 +2655,9 @@ impl AppSettings {
     }
 
     pub fn set_translated_lyrics(&mut self, translated: bool, cx: &mut Context<Self>) {
+        if !translated && self.values.lyrics.translated {
+            self.revoke_translation();
+        }
         self.values.lyrics.translated = translated;
         self.schedule_save(cx);
     }
@@ -2638,8 +2668,11 @@ impl AppSettings {
         language: Option<i18n::Language>,
         cx: &mut Context<Self>,
     ) {
-        self.values.lyrics.translation_language =
-            language.map_or(i18n::AUTO, i18n::Language::id).to_owned();
+        let language = language.map_or(i18n::AUTO, i18n::Language::id).to_owned();
+        if language != self.values.lyrics.translation_language {
+            self.revoke_translation();
+        }
+        self.values.lyrics.translation_language = language;
         self.schedule_save(cx);
     }
 
@@ -2953,7 +2986,13 @@ impl AppSettings {
     }
 
     pub fn set_language(&mut self, language: impl Into<String>, cx: &mut Context<Self>) {
-        self.values.general.language = language.into();
+        let language = language.into();
+        if self.values.lyrics.translation_language == i18n::AUTO
+            && self.values.general.language != language
+        {
+            self.revoke_translation();
+        }
+        self.values.general.language = language;
         i18n::set(i18n::resolve(&self.values.general.language));
         cx.refresh_windows();
         self.schedule_save(cx);
@@ -3406,6 +3445,50 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
+    /// Tracks the active translation so a permission change revokes it before observers run.
+    pub(crate) fn guard_translation(
+        &mut self,
+        permission: translate::Permission,
+        identity: crate::lyrics::Identity,
+    ) {
+        let job = TranslationPermission {
+            permission,
+            identity,
+        };
+        if let Some(previous) = self.translation_permission.replace(job) {
+            previous.permission.revoke();
+        }
+    }
+
+    /// Stops the running job before a setting withdraws its permission.
+    fn revoke_translation(&mut self) {
+        if let Some(job) = self.translation_permission.take() {
+            job.permission.revoke();
+        }
+    }
+
+    /// Stops only a job whose lyrics source was switched off.
+    fn revoke_translation_from(&mut self, source: &str) {
+        if self
+            .translation_permission
+            .as_ref()
+            .is_some_and(|job| job.identity.source() == source)
+        {
+            self.revoke_translation();
+        }
+    }
+
+    /// A reload must revoke before replacing the values, just like the settings controls do.
+    fn revoke_translation_for(&mut self, values: &Values) {
+        if self
+            .translation_permission
+            .as_ref()
+            .is_some_and(|job| translation_settings_changed(&self.values, values, &job.identity))
+        {
+            self.revoke_translation();
+        }
+    }
+
     /// Wakes observers and debounces a `settings.toml` write.
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
         cx.notify();
@@ -3765,6 +3848,7 @@ impl AppSettings {
         };
 
         log::info!("settings: reloaded {}", self.path.display());
+        self.revoke_translation_for(&values);
         let previous = std::mem::replace(&mut self.values, values);
         self.disk = Some(bytes);
         self.writable = true;
@@ -3788,6 +3872,24 @@ impl AppSettings {
         }
         cx.refresh_windows();
     }
+}
+
+/// Whether an external settings reload changes what a translation job is allowed to send.
+fn translation_settings_changed(
+    before: &Values,
+    after: &Values,
+    identity: &crate::lyrics::Identity,
+) -> bool {
+    let source = identity.source();
+    (!before.library.offline && after.library.offline)
+        || (before.lyrics.enabled && !after.lyrics.enabled)
+        || (before.lyrics.local_files && !after.lyrics.local_files && identity.is_local())
+        || (before.lyrics.translated && !after.lyrics.translated)
+        || (before.lyrics.sources.iter().any(|name| name == source)
+            && !after.lyrics.sources.iter().any(|name| name == source))
+        || before.lyrics.translation_language != after.lyrics.translation_language
+        || (before.lyrics.translation_language == i18n::AUTO
+            && before.general.language != after.general.language)
 }
 
 /// The saved window frame and its display, if its centre still lands on a connected display.
@@ -4331,6 +4433,69 @@ mod tests {
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
         let after = AppSettings::load_from(path, store);
         assert_eq!(after.page_width(), PageWidth::Wide);
+    }
+
+    #[test]
+    fn reloading_translation_permissions_cancels_the_active_job() {
+        let root = tempfile::tempdir().unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let mut settings = AppSettings::load_from(root.path().join("settings.toml"), store);
+        settings.values.lyrics.translated = true;
+        let changes: [fn(&mut Values); 7] = [
+            |values| values.library.offline = !values.library.offline,
+            |values| values.lyrics.enabled = !values.lyrics.enabled,
+            |values| values.lyrics.local_files = !values.lyrics.local_files,
+            |values| values.lyrics.translated = !values.lyrics.translated,
+            |values| values.lyrics.sources.clear(),
+            |values| values.lyrics.translation_language = "es".into(),
+            |values| values.general.language = "es".into(),
+        ];
+        let identity = crate::lyrics::Identity::new(
+            &music::TrackId::Local("song.flac".into()),
+            &music::LyricsHit {
+                source: "LrcLib",
+                ..Default::default()
+            },
+        );
+        for (index, change) in changes.into_iter().enumerate() {
+            let permission = translate::Permission::default();
+            settings.guard_translation(permission.clone(), identity.clone());
+            let mut changed = settings.values.clone();
+            change(&mut changed);
+            settings.revoke_translation_for(&changed);
+            assert!(permission.is_revoked(), "setting change {index}");
+        }
+        let permission = translate::Permission::default();
+        settings.guard_translation(permission.clone(), identity);
+        let mut changed = settings.values.clone();
+        changed.lyrics.panel_scale += 0.1;
+        settings.revoke_translation_for(&changed);
+        assert!(!permission.is_revoked());
+    }
+
+    #[test]
+    fn unrelated_source_and_local_file_settings_do_not_cancel_a_remote_translation() {
+        let root = tempfile::tempdir().unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let mut settings = AppSettings::load_from(root.path().join("settings.toml"), store);
+        let identity = crate::lyrics::Identity::new(
+            &music::TrackId::Provider("song".into()),
+            &music::LyricsHit {
+                source: "LrcLib",
+                ..Default::default()
+            },
+        );
+        let permission = translate::Permission::default();
+        settings.guard_translation(permission.clone(), identity);
+        let mut changed = settings.values.clone();
+        changed.lyrics.sources.retain(|source| source == "LrcLib");
+        changed.lyrics.local_files = false;
+        settings.revoke_translation_for(&changed);
+        assert!(!permission.is_revoked());
+        settings.revoke_translation_from("Spotify");
+        assert!(!permission.is_revoked());
+        settings.revoke_translation_from("LrcLib");
+        assert!(permission.is_revoked());
     }
 
     #[test]

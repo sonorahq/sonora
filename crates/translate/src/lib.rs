@@ -7,4 +7,4 @@ mod translator;
 
 pub use language::Language;
 pub use sheet::{fill, texts, translations};
-pub use translator::Translator;
+pub use translator::{Permission, Translator};

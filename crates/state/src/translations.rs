@@ -1,12 +1,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Context, Entity, Task};
 use music::{LyricsHit, TrackId};
 use sha2::{Digest as _, Sha256};
-use translate::{Language, Translator};
+use translate::{Language, Permission, Translator};
 
 use crate::lyrics::Identity;
 use crate::{AppSettings, Io, Lyrics, Session, SessionEvent, join};
@@ -37,7 +36,7 @@ pub struct Translations {
     io: Io,
     translator: Arc<Translator>,
     store: storage::Cache,
-    controller: Controller<Task<()>>,
+    controller: Controller<Revoke<Task<()>>>,
     /// Wakes `follow` when the wait of a failed translation ends.
     retry: Option<Task<()>>,
 }
@@ -103,9 +102,11 @@ struct Working<G> {
     _guard: G,
 }
 
-/// Turns its flag off when dropped, so a translation the settings no longer allow sends nothing
-/// more even while its task is mid-poll and cannot be aborted yet.
-struct Revoke(Arc<AtomicBool>);
+/// Revokes permission synchronously before dropping the task that owns a translation job.
+struct Revoke<G> {
+    permission: Permission,
+    _task: G,
+}
 
 /// Decides what is translated and what is stopped, without GPUI. `G` is whatever ends the
 /// running job when dropped.
@@ -161,6 +162,7 @@ impl Translations {
     /// their lyrics go to Google, and stops what they no longer let. A translation that failed is
     /// looked at again when its wait ends.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        self.controller.discard_revoked(None);
         let moves = {
             let scene = scene(&self.lyrics, &self.settings, cx);
             self.controller.follow(&scene, Instant::now())
@@ -184,24 +186,35 @@ impl Translations {
     fn start(&mut self, job: Job, cx: &mut Context<Self>) {
         let translator = self.translator.clone();
         let store = self.store.clone();
-        let allowed = Arc::new(AtomicBool::new(true));
+        let permission = Permission::default();
+        self.settings.update(cx, |settings, _| {
+            settings.guard_translation(permission.clone(), job.identity.clone())
+        });
         let asking = self.io.spawn_aborting({
-            let (job, allowed) = (job.clone(), allowed.clone());
-            async move { translate_or_recall(&job, &translator, &store, &allowed).await }
+            let (job, permission) = (job.clone(), permission.clone());
+            async move { translate_or_recall(&job, &translator, &store, &permission).await }
         });
         let asked = job.clone();
-        let revoke = Revoke(allowed);
         let task = cx.spawn(async move |this, cx| {
-            let _revoke = revoke;
             let finished = join(asking).await;
             this.update(cx, |this, cx| this.finish(&asked, finished, cx))
                 .ok();
         });
-        self.controller.running(job, task);
+        self.controller.running(
+            job,
+            Revoke {
+                permission,
+                _task: task,
+            },
+        );
     }
 
     /// Takes in what `job` came back with, if the settings and the sheet still want it.
     fn finish(&mut self, job: &Job, finished: anyhow::Result<Vec<String>>, cx: &mut Context<Self>) {
+        if self.controller.discard_revoked(Some(job)) {
+            self.follow(cx);
+            return;
+        }
         let put = {
             let scene = scene(&self.lyrics, &self.settings, cx);
             self.controller
@@ -258,6 +271,19 @@ impl Sheet<'_> {
             texts: translate::texts(&self.hit.lyrics),
             translations,
         }
+    }
+}
+
+impl<G> Controller<Revoke<G>> {
+    /// Discards a cancelled job without treating cancellation as a retryable failure.
+    fn discard_revoked(&mut self, job: Option<&Job>) -> bool {
+        let revoked = self.working.as_ref().is_some_and(|working| {
+            job.is_none_or(|job| working.job == *job) && working._guard.permission.is_revoked()
+        });
+        if revoked {
+            self.working = None;
+        }
+        revoked
     }
 }
 
@@ -439,9 +465,9 @@ impl Job {
     }
 }
 
-impl Drop for Revoke {
+impl<G> Drop for Revoke<G> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.permission.revoke();
     }
 }
 
@@ -479,7 +505,7 @@ async fn translate_or_recall(
     job: &Job,
     translator: &Translator,
     store: &storage::Cache,
-    allowed: &AtomicBool,
+    permission: &Permission,
 ) -> anyhow::Result<Vec<String>> {
     let reading = {
         let (store, key) = (store.clone(), job.key.clone());
@@ -495,7 +521,7 @@ async fn translate_or_recall(
         return Ok(kept);
     }
     let lines: Vec<&str> = job.texts.iter().map(String::as_str).collect();
-    let translations = translator.translate(&lines, job.into, allowed).await?;
+    let translations = translator.translate(&lines, job.into, permission).await?;
     let stored = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
@@ -587,6 +613,47 @@ mod tests {
         let (guard, dropped) = running(io);
         controller.running(job.clone(), guard);
         (job, dropped)
+    }
+
+    #[test]
+    fn removing_a_job_revokes_its_permission_synchronously() {
+        let (id, hit) = (track("a"), hit("lrclib", None));
+        let mut live = scene(Some(sheet(&id, &hit)), None);
+        let mut controller = Controller::new();
+        let job = controller.follow(&live, Instant::now()).start.unwrap();
+        let permission = translate::Permission::default();
+        controller.running(
+            job,
+            super::Revoke {
+                permission: permission.clone(),
+                _task: (),
+            },
+        );
+
+        live.translation = false;
+        controller.follow(&live, Instant::now());
+        assert!(permission.is_revoked());
+    }
+
+    #[test]
+    fn a_revoked_job_can_restart_without_a_failure_backoff() {
+        let (id, hit) = (track("a"), hit("lrclib", None));
+        let live = scene(Some(sheet(&id, &hit)), None);
+        let mut controller = Controller::new();
+        let job = controller.follow(&live, Instant::now()).start.unwrap();
+        let permission = translate::Permission::default();
+        controller.running(
+            job.clone(),
+            super::Revoke {
+                permission: permission.clone(),
+                _task: (),
+            },
+        );
+
+        permission.revoke();
+        assert!(controller.discard_revoked(Some(&job)));
+        assert!(controller.failed.is_empty());
+        assert_eq!(controller.follow(&live, Instant::now()).start, Some(job));
     }
 
     #[test]

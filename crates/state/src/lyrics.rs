@@ -1421,6 +1421,14 @@ impl Identity {
             language: hit.language.clone(),
         }
     }
+
+    pub(crate) fn source(&self) -> &'static str {
+        self.source
+    }
+
+    pub(crate) fn is_local(&self) -> bool {
+        self.track.is_local()
+    }
 }
 
 /// Whether the lyrics of `id` may leave the device for a service: only while lyrics are on and

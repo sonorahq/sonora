@@ -1,4 +1,6 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::future::{Future, poll_fn};
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -12,9 +14,43 @@ const ENDPOINT: &str = "https://clients5.google.com/translate_a/t";
 /// How long one request may take, since the shared client sets no timeout.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Permission for a translation job to start requests. Revocation is shared by its clones.
+#[derive(Clone, Debug, Default)]
+pub struct Permission(Arc<Mutex<bool>>);
+
 /// Translates lyrics through Google Translate.
 pub struct Translator {
     http: reqwest::Client,
+}
+
+impl Permission {
+    /// Stops the job from starting another request; a request already started cannot be recalled.
+    pub fn revoke(&self) {
+        *self.0.lock().unwrap_or_else(|error| error.into_inner()) = true;
+    }
+
+    /// Whether this job has been stopped; an unavailable permission fails closed.
+    pub fn is_revoked(&self) -> bool {
+        self.0.lock().map_or(true, |revoked| *revoked)
+    }
+
+    /// Orders every poll of a request against revocation; no lock is held across an await.
+    async fn run<F: Future>(&self, request: F) -> Result<F::Output> {
+        let mut request = std::pin::pin!(request);
+        poll_fn(|cx| {
+            let revoked = match self.0.lock() {
+                Ok(revoked) => revoked,
+                Err(_) => {
+                    return Poll::Ready(Err(anyhow::anyhow!("translation permission unavailable")));
+                }
+            };
+            if *revoked {
+                return Poll::Ready(Err(anyhow::anyhow!("translation is no longer allowed")));
+            }
+            request.as_mut().poll(cx).map(Ok)
+        })
+        .await
+    }
 }
 
 impl Translator {
@@ -26,25 +62,25 @@ impl Translator {
     /// Translates `lines` into `into`, answering one line for each line given. The whole song goes
     /// in one request, so each line is read next to the ones around it. When the answer comes back
     /// with another number of lines, each line is asked for on its own instead, all in a second
-    /// request. A blank line stays blank and a line sung again is translated once. Once `allowed`
-    /// turns false no further request goes out, which a running task cannot promise on its own.
+    /// request. A blank line stays blank and a line sung again is translated once. Revoking
+    /// `permission` prevents either request from starting, but cannot recall one already started.
     pub async fn translate(
         &self,
         lines: &[&str],
         into: Language,
-        allowed: &AtomicBool,
+        permission: &Permission,
     ) -> Result<Vec<String>> {
         let (unique, places) = unique(lines);
         let mut translated = Vec::new();
         if !unique.is_empty() {
-            let song = self.ask(&[&unique.join("\n")], into, allowed).await?;
+            let song = self.ask(&[&unique.join("\n")], into, permission).await?;
             let whole: Option<Vec<String>> = song
                 .first()
                 .map(|text| text.lines().map(|line| line.trim().to_owned()).collect())
                 .filter(|whole: &Vec<String>| whole.len() == unique.len());
             translated = match whole {
                 Some(whole) => whole,
-                None => self.ask(&unique, into, allowed).await?,
+                None => self.ask(&unique, into, permission).await?,
             };
             anyhow::ensure!(
                 translated.len() == unique.len(),
@@ -68,14 +104,10 @@ impl Translator {
         &self,
         texts: &[&str],
         into: Language,
-        allowed: &AtomicBool,
+        permission: &Permission,
     ) -> Result<Vec<String>> {
-        anyhow::ensure!(
-            allowed.load(Ordering::Acquire),
-            "translation is no longer allowed"
-        );
         let form: Vec<(&str, &str)> = texts.iter().map(|text| ("q", *text)).collect();
-        let answer: Value = self
+        let request = self
             .http
             .post(ENDPOINT)
             .query(&[
@@ -84,9 +116,10 @@ impl Translator {
                 ("tl", into.code()),
             ])
             .form(&form)
-            .timeout(TIMEOUT)
-            .send()
-            .await
+            .timeout(TIMEOUT);
+        let answer: Value = permission
+            .run(async { request.send().await })
+            .await?
             .context("cannot reach google translate")?
             .error_for_status()?
             .json()
@@ -156,6 +189,81 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn revoked_permission_blocks_the_next_request() {
+        use std::future::Future as _;
+        use std::task::{Context, Poll, Waker};
+
+        let permission = Permission::default();
+        let sends = std::cell::Cell::new(0);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut first = std::pin::pin!(permission.run(async { sends.set(sends.get() + 1) }));
+        assert!(matches!(first.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
+        permission.revoke();
+        let mut second = std::pin::pin!(permission.run(async { sends.set(sends.get() + 1) }));
+        assert!(matches!(second.as_mut().poll(&mut cx), Poll::Ready(Err(_))));
+        assert_eq!(sends.get(), 1);
+    }
+
+    #[test]
+    fn revocation_stops_a_pending_request_before_it_is_polled_again() {
+        use std::future::Future as _;
+        use std::task::{Context, Poll, Waker};
+
+        let permission = Permission::default();
+        let polls = std::cell::Cell::new(0);
+        let request = std::future::poll_fn(|_| {
+            polls.set(polls.get() + 1);
+            Poll::<()>::Pending
+        });
+        let mut guarded = std::pin::pin!(permission.run(request));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(guarded.as_mut().poll(&mut cx).is_pending());
+        permission.revoke();
+        assert!(matches!(
+            guarded.as_mut().poll(&mut cx),
+            Poll::Ready(Err(_))
+        ));
+        assert_eq!(polls.get(), 1);
+    }
+
+    #[test]
+    fn revocation_is_ordered_after_an_in_progress_dispatch() {
+        let permission = Permission::default();
+        let dispatch = permission.clone();
+        let checking = permission.clone();
+        let (entered, entered_rx) = std::sync::mpsc::channel();
+        let (release, release_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            use std::future::Future as _;
+            use std::task::{Context, Poll, Waker};
+
+            let request = std::future::poll_fn(|_| {
+                assert!(matches!(
+                    checking.0.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                ));
+                entered.send(()).unwrap();
+                release_rx.recv().unwrap();
+                Poll::Ready(())
+            });
+            let mut guarded = std::pin::pin!(dispatch.run(request));
+            assert!(matches!(
+                guarded
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop())),
+                Poll::Ready(Ok(()))
+            ));
+        });
+        entered_rx.recv().unwrap();
+        let revoke = permission.clone();
+        let cancel = std::thread::spawn(move || revoke.revoke());
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        cancel.join().unwrap();
+        assert!(permission.is_revoked());
+    }
 
     #[test]
     fn a_line_sung_again_is_translated_once() {

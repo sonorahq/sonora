@@ -3,11 +3,10 @@
 //! default.
 
 use std::fs;
-use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
-use translate::{Language, Translator};
+use translate::{Language, Permission, Translator};
 
 const SAMPLE: &str = "\
 君の名前を呼んだ
@@ -42,7 +41,7 @@ async fn main() -> Result<()> {
 
     let started = Instant::now();
     let translated = Translator::new(reqwest::Client::new())
-        .translate(&lines, language, &AtomicBool::new(true))
+        .translate(&lines, language, &Permission::default())
         .await?;
     let elapsed = started.elapsed();
 
