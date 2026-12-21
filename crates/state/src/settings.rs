@@ -1961,9 +1961,7 @@ impl AppSettings {
                 };
                 let read = cx.update(|cx| cx.read_credentials(url)).await;
                 let state = match &read {
-                    Ok(Some((_, key)))
-                        if key.iter().any(|byte| !byte.is_ascii_whitespace()) =>
-                    {
+                    Ok(Some((_, key))) if key.iter().any(|byte| !byte.is_ascii_whitespace()) => {
                         // The keychain already holds a key, so a plaintext
                         // copy left in the old file must not stay on disk.
                         remove_legacy_translation_key(provider);
@@ -4542,9 +4540,7 @@ fn legacy_keys(body: &[u8]) -> BTreeMap<String, String> {
     };
     entries
         .into_iter()
-        .filter(|(slot, _)| {
-            matches!(slot.as_str(), "gemini" | "openai" | "openai-compatible")
-        })
+        .filter(|(slot, _)| matches!(slot.as_str(), "gemini" | "openai" | "openai-compatible"))
         .filter_map(|(slot, value)| {
             let key = value.as_str()?.trim().to_owned();
             (!key.is_empty()).then_some((slot, key))

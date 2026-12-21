@@ -1432,7 +1432,10 @@ impl Lyrics {
         // the key is saved. A translation already kept for this provider still
         // re-attaches from the cache, so picking the provider shows it at once
         // instead of waiting for a replay or the key.
-        if !may_send_translation(provider.needs_key(), settings.translation_key_saved(provider)) {
+        if !may_send_translation(
+            provider.needs_key(),
+            settings.translation_key_saved(provider),
+        ) {
             self.reattach_translations(cx);
             return;
         }
