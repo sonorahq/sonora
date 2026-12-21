@@ -38,7 +38,8 @@ impl Language {
 
     /// Whether lyrics a source tags with the language `tag`, such as `es`, `pt-BR` or `zh-Hant`,
     /// are written in this language already. Regions do not count, except that Chinese has to
-    /// name its script, or a region that tells it, to match either of the two Chinese.
+    /// name its script, or a region that tells it, to match either of the two Chinese. A named
+    /// script wins over the region.
     pub fn wrote(self, tag: &str) -> bool {
         let tag = tag.to_ascii_lowercase();
         let mut parts = tag.split(['-', '_']);
@@ -51,10 +52,17 @@ impl Language {
             return true;
         }
         let rest: Vec<&str> = parts.collect();
-        let traditional = rest
-            .iter()
-            .any(|part| ["hant", "tw", "hk", "mo"].contains(part));
-        let simplified = rest.iter().any(|part| ["hans", "cn", "sg"].contains(part));
+        let named = |script| rest.contains(&script);
+        let traditional = match (named("hant"), named("hans")) {
+            (true, _) => true,
+            (_, true) => false,
+            _ => rest.iter().any(|part| ["tw", "hk", "mo"].contains(part)),
+        };
+        let simplified = match (named("hans"), named("hant")) {
+            (true, _) => true,
+            (_, true) => false,
+            _ => rest.iter().any(|part| ["cn", "sg"].contains(part)),
+        };
         match self.tag {
             "zh-TW" => traditional,
             _ => simplified,
@@ -107,5 +115,15 @@ mod tests {
         assert!(traditional.wrote("zh-Hant-HK"));
         assert!(!traditional.wrote("zh"));
         assert!(!simplified.wrote("zh"));
+    }
+
+    #[test]
+    fn a_named_chinese_script_outranks_the_region() {
+        let simplified = Language::from_tag("zh-CN").unwrap();
+        let traditional = Language::from_tag("zh-TW").unwrap();
+        assert!(!simplified.wrote("zh-Hant-CN"));
+        assert!(!traditional.wrote("zh-Hans-TW"));
+        assert!(simplified.wrote("zh-CN"));
+        assert!(traditional.wrote("zh-TW"));
     }
 }
