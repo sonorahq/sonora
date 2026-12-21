@@ -1241,8 +1241,8 @@ impl Unplayable {
 }
 
 /// A license server refusing Sonora because Widevine has not verified the app around the module.
-/// Browsers carry a signature for that on Windows and Sonora has none, so every protected track
-/// of that provider fails there while its clear ones play.
+/// Browsers carry a signature for that on Windows and macOS and Sonora has none, so every
+/// protected track of that provider fails there while its clear ones play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnverifiedHost;
 

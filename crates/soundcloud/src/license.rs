@@ -76,9 +76,9 @@ async fn exchange(http: &reqwest::Client, challenge: Vec<u8>, token: &str) -> Re
         .map_err(reqwest::Error::without_url)
         .context("cannot reach soundcloud's license server")?;
     let status = response.status();
-    // A bad token is a 401. A 403 turns down the challenge itself, and on Windows that is the
-    // missing host verification.
-    if cfg!(windows) && status == StatusCode::FORBIDDEN {
+    // A bad token is a 401. A 403 turns down the challenge itself, and on Windows and macOS that
+    // is the missing host verification. Linux has no such verification.
+    if cfg!(any(windows, target_os = "macos")) && status == StatusCode::FORBIDDEN {
         return Err(UnverifiedHost.into());
     }
     if !status.is_success() {
