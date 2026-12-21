@@ -256,22 +256,30 @@ impl Lyrics {
             let cached = cached.await.unwrap_or_default();
             let providers = cached.pending(asked, &query, &enabled);
             let mut hits = cached.held(&enabled, &providers);
-            let all_failed = match providers.is_empty() {
-                true => false,
+            let answered = match providers.is_empty() {
+                true => None,
                 false => {
                     let mut search = Search::start(&io, providers, query.clone(), Vec::new());
                     while let Some((_, mut found)) = search.next().await {
                         hits.append(&mut found);
                     }
-                    search
+                    let answered = search
                         .answered()
                         .await
-                        .map_err(|error| LyricsState::Failed(error.to_string()))?
-                        .is_empty()
+                        .map_err(|error| LyricsState::Failed(error.to_string()))?;
+                    Some(answered)
                 }
             };
-            if all_failed {
-                hits = cached.held(&enabled, &[]);
+            let all_failed = answered
+                .as_ref()
+                .is_some_and(|answered| answered.is_empty());
+            match (all_failed, &answered) {
+                (true, _) => hits = cached.held(&enabled, &[]),
+                // an older sheet waiting on its source for a language is kept when that source fails
+                (false, Some(answered)) => {
+                    hits.extend(cached.unanswered_language_hits(&enabled, answered))
+                }
+                (false, None) => {}
             }
 
             let instrumental = lyrics::instrumental(&query, &hits);
