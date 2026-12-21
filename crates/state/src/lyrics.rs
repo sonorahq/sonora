@@ -795,10 +795,10 @@ impl Lyrics {
                     drop_translations(&mut hit.lyrics);
                 }
                 Found {
-                hits,
-                answered,
-                stamp: 0,
-                shown: None,
+                    hits,
+                    answered,
+                    stamp: 0,
+                    shown: None,
                 }
             })
         })
@@ -2307,7 +2307,9 @@ mod tests {
 
     use music::TrackId;
 
-    use super::{attach_translation, drop_translations, keep_displayed_first, lyrics_key, same, translated};
+    use super::{
+        attach_translation, drop_translations, keep_displayed_first, lyrics_key, same, translated,
+    };
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
         LyricsHit {
