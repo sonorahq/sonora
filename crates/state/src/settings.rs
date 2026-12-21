@@ -1460,7 +1460,7 @@ pub struct AppSettings {
     failing: bool,
     /// Which translation providers hold a key in the OS keychain, as last read or
     /// saved. The keys themselves never enter settings.
-    translation_keys_saved: [bool; 3],
+    translation_keys_saved: [TranslationKeyState; 3],
     /// Bumped on every successful key save, so replacing a rejected key with a
     /// valid one is a change observers can see, not only key presence.
     translation_key_revision: u64,
@@ -1470,6 +1470,17 @@ pub struct AppSettings {
     translation_key_lock: Arc<futures::lock::Mutex<()>>,
     /// The startup keychain read, kept so it is not cancelled.
     translation_key_task: Option<Task<()>>,
+}
+
+/// Whether a translation provider's key is in the OS keychain, as last read.
+/// `Unknown` is its own answer: a keychain that would not answer is not proof
+/// no key is saved, so the delete button stays and a legacy key is never
+/// written over whatever the keychain already holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranslationKeyState {
+    Unknown,
+    Saved,
+    Missing,
 }
 
 /// Emitted after settings reload or the selected custom palette changes.
@@ -1592,7 +1603,7 @@ impl AppSettings {
             watcher: None,
             reload: None,
             failing: false,
-            translation_keys_saved: [false; 3],
+            translation_keys_saved: [TranslationKeyState::Unknown; 3],
             translation_key_revision: 0,
             translation_key_lock: Arc::new(futures::lock::Mutex::new(())),
             translation_key_task: None,
@@ -1901,11 +1912,17 @@ impl AppSettings {
         &self.values.lyrics.translation_language
     }
 
-    /// Whether a key is saved for the translation provider in the OS keychain, as
-    /// last read or saved. Always false for Google.
+    /// Whether a key is known saved for the translation provider in the OS
+    /// keychain. Always false for Google, and false while the keychain has
+    /// not answered, so no translation is attempted on a guess.
     pub fn translation_key_saved(&self, provider: Provider) -> bool {
+        self.translation_key_state(provider) == TranslationKeyState::Saved
+    }
+
+    /// What the keychain last said about the provider's key.
+    pub fn translation_key_state(&self, provider: Provider) -> TranslationKeyState {
         match provider {
-            Provider::Google => false,
+            Provider::Google => TranslationKeyState::Missing,
             Provider::Gemini => self.translation_keys_saved[0],
             Provider::OpenAI => self.translation_keys_saved[1],
             Provider::OpenAiCompatible => self.translation_keys_saved[2],
@@ -1917,12 +1934,12 @@ impl AppSettings {
         self.translation_key_revision
     }
 
-    fn set_translation_key_saved(&mut self, provider: Provider, saved: bool) {
+    fn set_translation_key_saved(&mut self, provider: Provider, state: TranslationKeyState) {
         match provider {
             Provider::Google => {}
-            Provider::Gemini => self.translation_keys_saved[0] = saved,
-            Provider::OpenAI => self.translation_keys_saved[1] = saved,
-            Provider::OpenAiCompatible => self.translation_keys_saved[2] = saved,
+            Provider::Gemini => self.translation_keys_saved[0] = state,
+            Provider::OpenAI => self.translation_keys_saved[1] = state,
+            Provider::OpenAiCompatible => self.translation_keys_saved[2] = state,
         }
     }
 
@@ -1943,26 +1960,44 @@ impl AppSettings {
                     continue;
                 };
                 let read = cx.update(|cx| cx.read_credentials(url)).await;
-                let mut saved = matches!(&read, Ok(Some((_, key))) if key.iter().any(|byte| !byte.is_ascii_whitespace()));
-                if saved {
-                    // The keychain already holds a key, so a plaintext copy
-                    // left in the old file must not stay on disk.
-                    remove_legacy_translation_key(provider);
-                } else {
-                    // A key file from before the keychain: move it over, then
-                    // remove it, so the key lives in one place only.
-                    if let Some(key) = legacy_translation_key(provider) {
-                        let written = cx
-                            .update(|cx| cx.write_credentials(url, provider.name(), key.as_bytes()))
-                            .await;
-                        if written.is_ok() {
-                            saved = true;
-                            remove_legacy_translation_key(provider);
-                        }
+                let state = match &read {
+                    Ok(Some((_, key)))
+                        if key.iter().any(|byte| !byte.is_ascii_whitespace()) =>
+                    {
+                        // The keychain already holds a key, so a plaintext
+                        // copy left in the old file must not stay on disk.
+                        remove_legacy_translation_key(provider);
+                        TranslationKeyState::Saved
                     }
-                }
+                    Ok(_) => match legacy_translation_key(provider) {
+                        // A key file from before the keychain: move it over,
+                        // then remove it, so the key lives in one place only.
+                        Some(key) => {
+                            let written = cx
+                                .update(|cx| {
+                                    cx.write_credentials(url, provider.name(), key.as_bytes())
+                                })
+                                .await;
+                            match written {
+                                Ok(()) => {
+                                    remove_legacy_translation_key(provider);
+                                    TranslationKeyState::Saved
+                                }
+                                // The keychain would not take it: the old
+                                // file keeps the only copy for the next
+                                // launch, and the state stays unknown.
+                                Err(_) => TranslationKeyState::Unknown,
+                            }
+                        }
+                        None => TranslationKeyState::Missing,
+                    },
+                    // The keychain would not answer. That is not proof no
+                    // key is saved: nothing is migrated over whatever it
+                    // holds, and the state stays unknown.
+                    Err(_) => TranslationKeyState::Unknown,
+                };
                 this.update(cx, |this, cx| {
-                    this.set_translation_key_saved(provider, saved);
+                    this.set_translation_key_saved(provider, state);
                     cx.notify();
                 })
                 .ok();
@@ -2831,7 +2866,7 @@ impl AppSettings {
             this.update(cx, |this, cx| match written {
                 Ok(()) => {
                     log::info!("translation: saved a {provider:?} key in the keychain");
-                    this.set_translation_key_saved(provider, true);
+                    this.set_translation_key_saved(provider, TranslationKeyState::Saved);
                     this.translation_key_revision = this.translation_key_revision.wrapping_add(1);
                     remove_legacy_translation_key(provider);
                     cx.notify();
@@ -2858,12 +2893,15 @@ impl AppSettings {
             let deleted = cx.update(|cx| cx.delete_credentials(url)).await;
             this.update(cx, |this, cx| match deleted {
                 Ok(()) => {
-                    this.set_translation_key_saved(provider, false);
+                    this.set_translation_key_saved(provider, TranslationKeyState::Missing);
                     this.translation_key_revision = this.translation_key_revision.wrapping_add(1);
                     remove_legacy_translation_key(provider);
                     cx.notify();
                 }
                 Err(_) => {
+                    // The key may still be there; say so instead of hiding
+                    // the delete button behind a guessed "no key".
+                    this.set_translation_key_saved(provider, TranslationKeyState::Unknown);
                     log::warn!("translation: the keychain would not delete a {provider:?} key");
                     Toasts::show(Outcome::Failed, "toast-translation-key-save-failed", cx);
                 }
@@ -4529,6 +4567,25 @@ mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn an_unanswered_keychain_is_unknown_not_missing() {
+        // Before the startup read lands, and after a keychain error, the
+        // state is Unknown: no translation is attempted on a guess, and the
+        // delete button stays because a key may well be saved.
+        let root = tempfile::tempdir().unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = AppSettings::load_from(root.path().join("settings.toml"), store);
+        assert_eq!(
+            settings.translation_key_state(Provider::Gemini),
+            TranslationKeyState::Unknown
+        );
+        assert!(!settings.translation_key_saved(Provider::Gemini));
+        assert_eq!(
+            settings.translation_key_state(Provider::Google),
+            TranslationKeyState::Missing
+        );
+    }
 
     #[test]
     fn lyrics_translation_defaults_off() {

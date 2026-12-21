@@ -6,7 +6,7 @@ use gpui::{
 use i18n::{Language, t};
 use music::{WritingSystem, translate::Provider};
 use router::{Destination, SettingsPage, navigate};
-use state::{AppSettings, LYRICS_SOURCES, Outcome, Toasts};
+use state::{AppSettings, LYRICS_SOURCES, Outcome, Toasts, TranslationKeyState};
 use ui::{
     ActiveTheme as _, Button, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE, MenuItem, Picker,
     Switch, drop_gap, drop_marker, grip, tabular,
@@ -570,7 +570,10 @@ impl SettingsView {
     pub(super) fn translation_key_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let settings = self.settings.read(cx);
         let provider = settings.translation_provider();
-        let saved = settings.translation_key_saved(provider);
+        let state = settings.translation_key_state(provider);
+        // Unknown keeps the delete button: a keychain that would not answer
+        // is not proof no key is saved.
+        let saved = state != TranslationKeyState::Missing;
         let mut field = div()
             .flex()
             .items_center()
@@ -591,9 +594,9 @@ impl SettingsView {
             );
         }
         let row = Row::new(t!("settings-translation-key"), field.into_any_element());
-        let row = match saved {
-            true => row.detail(t!("settings-translation-key-saved")),
-            false => row,
+        let row = match state {
+            TranslationKeyState::Saved => row.detail(t!("settings-translation-key-saved")),
+            _ => row,
         };
         row.into_any_element()
     }
@@ -633,7 +636,7 @@ impl SettingsView {
         let settings = self.settings.read(cx);
         let provider = settings.translation_provider();
         let needs_key = provider.needs_key();
-        let saved = settings.translation_key_saved(provider);
+        let saved = settings.translation_key_state(provider) != TranslationKeyState::Missing;
         let nothing_typed = self.translation_key.read(cx).text().trim().is_empty();
         let disabled = needs_key && nothing_typed && !saved;
 

@@ -123,7 +123,7 @@ pub use session::{Failure, ProviderInfo, Session, SessionEvent, SessionState, So
 pub use settings::{
     AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
     LYRICS_SOURCES, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, RomanizationScripts,
-    SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
+    SYSTEM_FONT, SideTab, TranslationKeyState, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
     equalizer_profile_label, mini_player_placement, remember_mini_player, remember_window,
     window_placement,
 };
