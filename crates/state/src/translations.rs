@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Context, Entity, Task};
@@ -101,6 +102,10 @@ struct Working<G> {
     _guard: G,
 }
 
+/// Turns its flag off when dropped, so a translation the settings no longer allow sends nothing
+/// more even while its task is mid-poll and cannot be aborted yet.
+struct Revoke(Arc<AtomicBool>);
+
 /// Decides what is translated and what is stopped, without GPUI. `G` is whatever ends the
 /// running job when dropped.
 struct Controller<G> {
@@ -178,12 +183,15 @@ impl Translations {
     fn start(&mut self, job: Job, cx: &mut Context<Self>) {
         let translator = self.translator.clone();
         let store = self.store.clone();
+        let allowed = Arc::new(AtomicBool::new(true));
         let asking = self.io.spawn_aborting({
-            let job = job.clone();
-            async move { translate_or_recall(&job, &translator, &store).await }
+            let (job, allowed) = (job.clone(), allowed.clone());
+            async move { translate_or_recall(&job, &translator, &store, &allowed).await }
         });
         let asked = job.clone();
+        let revoke = Revoke(allowed);
         let task = cx.spawn(async move |this, cx| {
+            let _revoke = revoke;
             let finished = join(asking).await;
             this.update(cx, |this, cx| this.finish(&asked, finished, cx))
                 .ok();
@@ -430,6 +438,12 @@ impl Job {
     }
 }
 
+impl Drop for Revoke {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The translator's scene now, read from the settings and the lyrics themselves rather than
 /// from anything either copied, so a permission taken away is seen at once.
 fn scene<'a>(lyrics: &'a Entity<Lyrics>, settings: &Entity<AppSettings>, cx: &'a App) -> Scene<'a> {
@@ -464,6 +478,7 @@ async fn translate_or_recall(
     job: &Job,
     translator: &Translator,
     store: &storage::Cache,
+    allowed: &AtomicBool,
 ) -> anyhow::Result<Vec<String>> {
     let reading = {
         let (store, key) = (store.clone(), job.key.clone());
@@ -479,7 +494,7 @@ async fn translate_or_recall(
         return Ok(kept);
     }
     let lines: Vec<&str> = job.texts.iter().map(String::as_str).collect();
-    let translations = translator.translate(&lines, job.into).await?;
+    let translations = translator.translate(&lines, job.into, allowed).await?;
     let stored = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);

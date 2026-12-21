@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -25,19 +26,25 @@ impl Translator {
     /// Translates `lines` into `into`, answering one line for each line given. The whole song goes
     /// in one request, so each line is read next to the ones around it. When the answer comes back
     /// with another number of lines, each line is asked for on its own instead, all in a second
-    /// request. A blank line stays blank and a line sung again is translated once.
-    pub async fn translate(&self, lines: &[&str], into: Language) -> Result<Vec<String>> {
+    /// request. A blank line stays blank and a line sung again is translated once. Once `allowed`
+    /// turns false no further request goes out, which a running task cannot promise on its own.
+    pub async fn translate(
+        &self,
+        lines: &[&str],
+        into: Language,
+        allowed: &AtomicBool,
+    ) -> Result<Vec<String>> {
         let (unique, places) = unique(lines);
         let mut translated = Vec::new();
         if !unique.is_empty() {
-            let song = self.ask(&[&unique.join("\n")], into).await?;
+            let song = self.ask(&[&unique.join("\n")], into, allowed).await?;
             let whole: Option<Vec<String>> = song
                 .first()
                 .map(|text| text.lines().map(|line| line.trim().to_owned()).collect())
                 .filter(|whole: &Vec<String>| whole.len() == unique.len());
             translated = match whole {
                 Some(whole) => whole,
-                None => self.ask(&unique, into).await?,
+                None => self.ask(&unique, into, allowed).await?,
             };
             anyhow::ensure!(
                 translated.len() == unique.len(),
@@ -57,7 +64,16 @@ impl Translator {
     }
 
     /// Asks for each of `texts` in `into`, from whatever language Google finds them written in.
-    async fn ask(&self, texts: &[&str], into: Language) -> Result<Vec<String>> {
+    async fn ask(
+        &self,
+        texts: &[&str],
+        into: Language,
+        allowed: &AtomicBool,
+    ) -> Result<Vec<String>> {
+        anyhow::ensure!(
+            allowed.load(Ordering::Acquire),
+            "translation is no longer allowed"
+        );
         let form: Vec<(&str, &str)> = texts.iter().map(|text| ("q", *text)).collect();
         let answer: Value = self
             .http

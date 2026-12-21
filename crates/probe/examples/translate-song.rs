@@ -3,6 +3,7 @@
 //! default.
 
 use std::fs;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
@@ -41,7 +42,7 @@ async fn main() -> Result<()> {
 
     let started = Instant::now();
     let translated = Translator::new(reqwest::Client::new())
-        .translate(&lines, language)
+        .translate(&lines, language, &AtomicBool::new(true))
         .await?;
     let elapsed = started.elapsed();
 
