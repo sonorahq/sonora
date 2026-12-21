@@ -42,6 +42,7 @@ state = { path = "crates/state" }
 storage = { path = "crates/storage" }
 subsonic = { path = "crates/subsonic" }
 tidal = { path = "crates/tidal" }
+translate = { path = "crates/translate" }
 ui = { path = "crates/ui" }
 views = { path = "crates/views" }
 webview = { path = "crates/webview" }

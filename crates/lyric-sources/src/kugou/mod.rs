@@ -293,6 +293,7 @@ fn hit(song: &Song, krc: &str, title: &str) -> Option<LyricsHit> {
         duration: song.length(),
         writers: Vec::new(),
         attribution: None,
+        language: None,
     })
 }
 
@@ -338,6 +339,7 @@ fn read(line: &str) -> Option<LyricsLine> {
         words: (!words.is_empty()).then_some(words),
         text,
         romanized: None,
+        translated: None,
         secondary: Vec::new(),
         voice: Voice::Lead,
     })

@@ -37,7 +37,7 @@ impl LyricsProvider for LocalLyrics {
         };
         let path = path.to_path_buf();
         let read = tokio::task::spawn_blocking(move || read(&path));
-        let Some(lyrics) = read.await.context("local lyrics task panicked")?? else {
+        let Some((lyrics, language)) = read.await.context("local lyrics task panicked")?? else {
             return Ok(Vec::new());
         };
         Ok(vec![LyricsHit {
@@ -51,15 +51,16 @@ impl LyricsProvider for LocalLyrics {
             duration: Some(query.duration),
             writers: Vec::new(),
             attribution: None,
+            language,
         }])
     }
 }
 
 /// A lyrics file of the same name wins, since someone put it there for this track; the tags are
-/// the fallback when there is none, or when it holds no text.
-fn read(path: &Path) -> Result<Option<Lyrics>> {
+/// the fallback when there is none, or when it holds no text. A TTML document names its language.
+fn read(path: &Path) -> Result<Option<(Lyrics, Option<String>)>> {
     match sidecar(path) {
-        Some(lyrics) => Ok(Some(lyrics)),
+        Some(sheet) => Ok(Some(sheet)),
         None => tags::lyrics(path),
     }
 }
@@ -67,14 +68,14 @@ fn read(path: &Path) -> Result<Option<Lyrics>> {
 /// Lyrics from `Song.ttml` or `Song.lrc` beside `Song.flac`. A file that cannot be read or holds no
 /// text is logged or skipped rather than failing the lookup, so the next file and then the tags
 /// still get their turn.
-fn sidecar(path: &Path) -> Option<Lyrics> {
+fn sidecar(path: &Path) -> Option<(Lyrics, Option<String>)> {
     SIDECARS.iter().find_map(|extension| {
         let sidecar_path = path.with_extension(extension);
         match fs::read_to_string(&sidecar_path) {
             Ok(text) if extension.eq_ignore_ascii_case("ttml") => {
                 tags::ttml_lyrics(&sidecar_path, &text)
             }
-            Ok(text) => lrc_lyrics(&text),
+            Ok(text) => lrc_lyrics(&text).map(|lyrics| (lyrics, None)),
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => {
                 log::warn!("lyrics: cannot read {}: {error}", sidecar_path.display());
@@ -130,7 +131,9 @@ mod tests {
         let (_root, path) = track(&[]);
         fs::write(path.with_extension("ttml"), TIMED).unwrap();
 
-        assert_timed(read(&path).unwrap());
+        let (lyrics, language) = read(&path).unwrap().unzip();
+        assert_timed(lyrics);
+        assert_eq!(language.flatten().as_deref(), Some("en"));
     }
 
     #[test]
@@ -138,7 +141,9 @@ mod tests {
         let comment = format!("LYRICS={TIMED}");
         let (_root, path) = track(&[&comment]);
 
-        assert_timed(read(&path).unwrap());
+        let (lyrics, language) = read(&path).unwrap().unzip();
+        assert_timed(lyrics);
+        assert_eq!(language.flatten().as_deref(), Some("en"));
     }
 
     #[test]
@@ -146,7 +151,8 @@ mod tests {
         let (_root, path) = track(&["LYRICS=From the tags"]);
         fs::write(path.with_extension("ttml"), "<tt><body><p begin=\"1.0\">").unwrap();
 
-        let Some(Lyrics::Plain { text, .. }) = read(&path).unwrap() else {
+        let Some(Lyrics::Plain { text, .. }) = read(&path).unwrap().map(|(lyrics, _)| lyrics)
+        else {
             panic!("expected the plain lyrics of the tags");
         };
         assert_eq!(text, "From the tags");
@@ -157,7 +163,7 @@ mod tests {
         let (_root, path) = track(&[]);
         fs::write(path.with_extension("ttml"), "<tt><body></body></tt>").unwrap();
 
-        assert!(read(&path).unwrap().is_none());
+        assert!(read(&path).unwrap().map(|(lyrics, _)| lyrics).is_none());
     }
 
     fn assert_plain(lyrics: Option<Lyrics>, expected: &str) {
@@ -184,7 +190,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_timed(read(&path).unwrap());
+        assert_timed(read(&path).unwrap().map(|(lyrics, _)| lyrics));
     }
 
     #[test]
@@ -192,7 +198,10 @@ mod tests {
         let (_root, path) = track(&[]);
         fs::write(path.with_extension("lrc"), "First line\nSecond line\n").unwrap();
 
-        assert_plain(read(&path).unwrap(), "First line\nSecond line");
+        assert_plain(
+            read(&path).unwrap().map(|(lyrics, _)| lyrics),
+            "First line\nSecond line",
+        );
     }
 
     #[test]
@@ -200,13 +209,16 @@ mod tests {
         let (_root, path) = track(&["LYRICS=From the tags"]);
         fs::write(path.with_extension("lrc"), "From the file\n").unwrap();
 
-        assert_plain(read(&path).unwrap(), "From the file");
+        assert_plain(
+            read(&path).unwrap().map(|(lyrics, _)| lyrics),
+            "From the file",
+        );
     }
 
     #[test]
     fn a_missing_lrc_gives_nothing() {
         let (_root, path) = track(&[]);
 
-        assert!(read(&path).unwrap().is_none());
+        assert!(read(&path).unwrap().map(|(lyrics, _)| lyrics).is_none());
     }
 }

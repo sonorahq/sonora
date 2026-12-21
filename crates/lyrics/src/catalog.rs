@@ -15,6 +15,7 @@ pub fn hit(source: &'static str, query: &LyricsQuery, lyrics: Lyrics) -> LyricsH
         duration: (!query.duration.is_zero()).then_some(query.duration),
         writers: Vec::new(),
         attribution: None,
+        language: None,
     }
 }
 

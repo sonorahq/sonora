@@ -14,6 +14,8 @@ const ASIDES: [&str; 2] = ["x-translation", "x-roman"];
 pub struct Sheet {
     pub lyrics: Lyrics,
     pub writers: Vec<String>,
+    /// The language the sheet says its lyrics are in, from `xml:lang` on its root.
+    pub language: Option<String>,
 }
 
 pub fn parse(xml: &str) -> Result<Sheet> {
@@ -43,9 +45,16 @@ pub fn parse(xml: &str) -> Result<Sheet> {
         ),
     };
 
+    let language = document
+        .root_element()
+        .attribute((XML, "lang"))
+        .map(str::trim)
+        .filter(|language| !language.is_empty())
+        .map(str::to_owned);
     Ok(Sheet {
         lyrics,
         writers: writers(&document),
+        language,
     })
 }
 
@@ -101,6 +110,7 @@ fn line(paragraph: Node, lead: Option<&str>, singers: &HashMap<&str, bool>) -> O
         end: end.map(|end| end.max(start)),
         text,
         romanized: None,
+        translated: None,
         words: (!words.is_empty()).then_some(words),
         secondary,
         voice: voice(paragraph, lead, singers),
@@ -166,6 +176,7 @@ fn lane(span: Node) -> Option<LyricsLane> {
         end: stamp(span, "end").or_else(|| words.last().map(|word| word.end)),
         text,
         romanized: None,
+        translated: None,
         words: Some(words),
     })
 }
@@ -236,4 +247,17 @@ fn stamp(node: Node, name: &str) -> Option<Duration> {
         return None;
     }
     Duration::try_from_secs_f64(seconds.max(0.)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_language_comes_from_the_root() {
+        let tagged = r#"<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="ja"><body><div><p begin="1.000" end="2.000">君の名前を呼んだ</p></div></body></tt>"#;
+        assert_eq!(parse(tagged).unwrap().language.as_deref(), Some("ja"));
+        let untagged = r#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="1.000" end="2.000">Hola</p></div></body></tt>"#;
+        assert_eq!(parse(untagged).unwrap().language, None);
+    }
 }

@@ -91,13 +91,14 @@ impl LyricsProvider for SubsonicLyrics {
                 legacy
                     .value
                     .and_then(|text| legacy_sheet(&text))
+                    .map(|lyrics| (lyrics, None))
                     .into_iter()
                     .collect()
             }
         };
         Ok(sheets
             .into_iter()
-            .map(|lyrics| LyricsHit {
+            .map(|(lyrics, language)| LyricsHit {
                 source: NAME,
                 trust: TRUST,
                 lyrics,
@@ -108,6 +109,7 @@ impl LyricsProvider for SubsonicLyrics {
                 duration: (!query.duration.is_zero()).then_some(query.duration),
                 writers: Vec::new(),
                 attribution: None,
+                language,
             })
             .collect())
     }
@@ -121,14 +123,18 @@ fn identity(stored: &Credentials) -> Identity {
     )
 }
 
-/// The main-lane entries of a structured answer, each as the lyrics it holds. Translations and
-/// pronunciations are not shown.
-fn structured(entries: Vec<StructuredLyrics>) -> Vec<Lyrics> {
+/// The main-lane entries of a structured answer, each as the lyrics it holds and the language it
+/// names, unless that is unknown (`und` or `xxx`). Translations and pronunciations are not shown.
+fn structured(entries: Vec<StructuredLyrics>) -> Vec<(Lyrics, Option<String>)> {
     entries
         .into_iter()
         .filter(|entry| matches!(entry.kind.as_deref(), None | Some("main")))
-        .filter_map(sheet)
-        .filter(|lyrics| !lyrics.is_empty())
+        .filter_map(|entry| {
+            let language = Some(entry.lang.clone())
+                .filter(|lang| !lang.is_empty() && lang != "und" && lang != "xxx");
+            sheet(entry).map(|lyrics| (lyrics, language))
+        })
+        .filter(|(lyrics, _)| !lyrics.is_empty())
         .collect()
 }
 
@@ -155,6 +161,7 @@ fn sheet(entry: StructuredLyrics) -> Option<Lyrics> {
                             end: None,
                             text: line.value.trim().to_owned(),
                             romanized: None,
+                            translated: None,
                             words: None,
                             secondary: Vec::new(),
                             voice: Voice::Lead,
@@ -171,6 +178,7 @@ fn sheet(entry: StructuredLyrics) -> Option<Lyrics> {
                             .to_owned(),
                         end: group[0].end.map(|end| shifted(end, offset)),
                         romanized: None,
+                        translated: None,
                         voice: get_agent(
                             agents.map_or(&[], Vec::as_slice),
                             group[0].agent_id.as_deref(),
@@ -193,6 +201,7 @@ fn sheet(entry: StructuredLyrics) -> Option<Lyrics> {
                         end: None,
                         text: line.value.trim().to_owned(),
                         romanized: None,
+                        translated: None,
                         words: None,
                         secondary: Vec::new(),
                         voice: Voice::Lead,
@@ -312,6 +321,7 @@ fn parse_secondaries(cues: &[&CueLine], offset: f64) -> Vec<LyricsLane> {
             end,
             text: cue.value.as_deref().unwrap_or_default().trim().to_owned(),
             romanized: None,
+            translated: None,
             words: Some(words),
         });
     }

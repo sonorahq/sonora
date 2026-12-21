@@ -98,6 +98,7 @@ impl LyricsProvider for JellyfinLyrics {
             duration: (!query.duration.is_zero()).then_some(query.duration),
             writers: Vec::new(),
             attribution: None,
+            language: None,
         }])
     }
 }

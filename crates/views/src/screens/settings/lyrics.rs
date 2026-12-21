@@ -6,7 +6,7 @@ use gpui::{
 use i18n::t;
 use music::WritingSystem;
 use router::{Destination, SettingsPage, navigate};
-use state::{AppSettings, LYRICS_SOURCES};
+use state::{AppSettings, LYRICS_SOURCES, Translations};
 use ui::{
     ActiveTheme as _, Button, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE, MenuItem, Picker,
     Switch, drop_gap, drop_marker, grip, tabular,
@@ -40,6 +40,7 @@ impl SettingsView {
             Slot::BlurLyrics,
             Slot::ScrollPlainLyrics,
             Slot::Romanized,
+            Slot::Translated,
             Slot::PanelLyricsSize,
             Slot::FullscreenLyricsSize,
         ]));
@@ -442,6 +443,54 @@ impl SettingsView {
             );
 
         Row::new(t!("settings-romanized-lyrics"), action).into_any_element()
+    }
+
+    pub(super) fn translated_lyrics_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let settings = self.settings.read(cx);
+        let on = settings.translated_lyrics();
+        let chosen = settings.translation_language();
+        let current = match chosen {
+            Some(language) => SharedString::from(language.label()),
+            None => t!("settings-translation-language-interface"),
+        };
+        let choices = std::iter::once(None).chain(Translations::languages().map(Some));
+        let picker = Picker::new("translation-language", &self.popovers, current)
+            .name(t!("settings-translation-language"))
+            .width(Picker::REGULAR)
+            .items(choices.map(|language| {
+                let (id, label) = match language {
+                    Some(language) => (language.id(), SharedString::from(language.label())),
+                    None => (
+                        "translation-interface",
+                        t!("settings-translation-language-interface"),
+                    ),
+                };
+                MenuItem::new(id, label)
+                    .checked(chosen == language)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            settings.set_translation_language(language, cx);
+                        });
+                        this.popovers.close();
+                        cx.notify();
+                    }))
+            }));
+        let action = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(on, |this| this.child(picker))
+            .child(
+                Switch::new("translated-lyrics", on)
+                    .name(t!("settings-translated-lyrics"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            settings.set_translated_lyrics(!on, cx);
+                        });
+                    })),
+            );
+
+        Row::new(t!("settings-translated-lyrics"), action).into_any_element()
     }
 }
 

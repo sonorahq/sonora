@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Edit a Jellyfin server's address or sign-in, and give it a name.
 - Windows media widgets can toggle shuffle and repeat.
+- Translated lyrics show your language under each line, through Google Translate.
 
 ### Changed
 
@@ -26,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Touchpad volume swipes turn gently and follow natural scrolling.
 - Touchpad scrolling on Linux is faster, glides further and stops under resting fingers.
 - Screen readers and accessibility tools on Wayland see window bounds.
+- Turning off lyrics or going offline stops a song page's lyrics search.
 - Blurred visualizer bars no longer flicker dark along the bottom of the player.
 
 ## [0.55.1] - 2026-12-20

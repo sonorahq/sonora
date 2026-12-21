@@ -25,6 +25,7 @@ pub fn plain(text: impl Into<String>) -> Lyrics {
     Lyrics::Plain {
         text: lrc::untagged(&text.into()),
         romanized: None,
+        translated: None,
     }
 }
 
@@ -436,6 +437,7 @@ mod tests {
             duration: Some(Duration::from_secs(seconds)),
             writers: Vec::new(),
             attribution: None,
+            language: None,
         }
     }
 
@@ -445,6 +447,7 @@ mod tests {
             end: Some(Duration::from_secs(end)),
             text: text.to_owned(),
             romanized: None,
+            translated: None,
             words: None,
             secondary: Vec::new(),
             voice: Voice::Lead,

@@ -39,8 +39,8 @@ use super::verse::{
     karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise, line_has_passed,
     lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, own_sung_end, pace_limit,
     plain_lyrics, primary_karaoke_visible, progress_between, ramp, reads_right_to_left,
-    romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization, stepped, stepped_size,
-    sung_line, verse_gap, verse_sizes, wordless,
+    romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization, selected_translation,
+    stepped, stepped_size, sung_line, verse_gap, verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
@@ -122,6 +122,8 @@ pub(super) struct Sung {
     pub(super) karaoke: bool,
     pub(super) lane: Pixels,
     pub(super) scripts: Option<RomanizationScripts>,
+    /// Whether each line shows its translation under it.
+    pub(super) translated: bool,
     pub(super) theme: ui::Theme,
     /// The colour of the sung letters, which are drawn over the line's own letters. It fades
     /// out rather than towards the line's colour, so a finished line looks like every other.
@@ -165,6 +167,7 @@ pub(crate) struct VerseLook {
     pub(crate) lane: Pixels,
     pub(crate) karaoke: bool,
     pub(crate) scripts: Option<RomanizationScripts>,
+    pub(crate) translated: bool,
     /// How far out of focus the verse sits, from 0 for sharp to 1 at the sheet's edge.
     pub(crate) haze: f32,
 }
@@ -195,6 +198,7 @@ struct SheetLayout {
     verse: Pixels,
     lane: Pixels,
     scripts: Option<RomanizationScripts>,
+    translated: bool,
     rem: Pixels,
     scale: f32,
     font: u64,
@@ -212,7 +216,7 @@ pub(crate) struct LyricsSheet {
     pinned: bool,
     nudged: Option<Instant>,
     verse_of: Option<TrackId>,
-    verse_take: u64,
+    verse_take: Take,
     placing: bool,
     /// The verse the sheet was last put on without a glide, and the offset it was put at. While
     /// that verse is still the one followed, the sheet is put again whenever layout moves the
@@ -249,6 +253,8 @@ pub(crate) struct LyricsSheet {
     /// Whether the rows took new heights last frame, when the hold moved the scroll to keep the
     /// sheet in place. The rows do not lag behind that move, since the sheet did not slide.
     reflowed: bool,
+    /// Whether the last frame drew the translations, which change how tall the rows are.
+    showed_translations: bool,
     flying: bool,
     flew: bool,
     slid: Instant,
@@ -403,7 +409,7 @@ impl LyricsSheet {
             pinned: true,
             nudged: None,
             verse_of: None,
-            verse_take: 0,
+            verse_take: (0, 0),
             placing: false,
             put: None,
             drawn: Instant::now(),
@@ -428,6 +434,7 @@ impl LyricsSheet {
             lane_rooms: HashMap::new(),
             seen: px(0.),
             reflowed: false,
+            showed_translations: false,
             flying: false,
             flew: true,
             slid: Instant::now(),
@@ -804,12 +811,18 @@ impl LyricsSheet {
         }
         let following =
             (self.verse_of.as_ref() != lyrics.following()).then(|| lyrics.following().cloned());
-        let take = lyrics.revision();
+        let take = (lyrics.revision(), lyrics.decoration());
+        // Rows are cached by their look, which has no room for text. Either counter moving makes
+        // the sum move, as neither goes back, so a row drawn from older lyrics never replays.
+        let look_take = take.0.wrapping_add(take.1);
         let settings = self.settings.read(cx);
         let karaoke_effects = settings.karaoke_lyrics() && effects();
         let romanization_scripts = settings
             .romanized_lyrics()
             .then(|| settings.romanization_scripts());
+        let translated = settings.translated_lyrics();
+        let retoggled = std::mem::replace(&mut self.showed_translations, translated) != translated;
+        let mut retranslated = false;
         let scale = match self.panel.titled {
             true => settings.panel_lyrics_scale(),
             false => {
@@ -827,6 +840,7 @@ impl LyricsSheet {
             karaoke: karaoke_effects,
             lane: lane_size,
             scripts: romanization_scripts,
+            translated,
             theme,
             karaoke_tint: theme.foreground,
             rise: px(0.),
@@ -852,7 +866,7 @@ impl LyricsSheet {
             scroll.set_offset(gpui::point(scroll.offset().x, px(0.)));
             self.verse_bar
                 .update(cx, |bar, _| bar.remember_offset(scroll.offset().y));
-        } else if self.verse_take != take {
+        } else if reanchors(self.verse_take, take) {
             self.verse_take = take;
             let readings = readings(lines.as_deref());
             // Nothing was on screen before, so there is no change to play: the
@@ -885,6 +899,17 @@ impl LyricsSheet {
             }
             self.adopting = self.showed;
             self.anchor_verse();
+        } else if self.verse_take != take || retoggled {
+            // A translation changes how tall the rows are and nothing else, so the sheet is
+            // measured again where it stands, as a new width does.
+            self.verse_take = take;
+            self.forget_measurements();
+            self.reflowed = true;
+            retranslated = true;
+            if self.pinned {
+                self.aiming = true;
+            }
+            window.request_animation_frame();
         }
         self.showed = shown;
 
@@ -961,6 +986,7 @@ impl LyricsSheet {
             verse,
             lane: lane_size,
             scripts: romanization_scripts,
+            translated,
             rem: window.rem_size(),
             scale: window.scale_factor(),
             font: font_key(self.settings.read(cx).font()),
@@ -970,6 +996,13 @@ impl LyricsSheet {
         self.unlaid &= !laid;
         let slots = std::mem::take(&mut self.row_slots);
         let laid_rows = LaidRows::new(&scroll, self.unlaid, &slots);
+        // a lane under a backing vocal grows or shrinks with the romanization and translation
+        let relaned = self.sheet_layout.is_some_and(|then| {
+            (then.scripts, then.translated) != (layout.scripts, layout.translated)
+        });
+        if relaned {
+            self.lane_rooms.clear();
+        }
         self.sheet_layout = Some(layout);
         std::mem::swap(&mut self.settled, &mut self.was_settled);
         self.settled.clear();
@@ -1297,7 +1330,7 @@ impl LyricsSheet {
                     let look = RowLook {
                         index,
                         row,
-                        take,
+                        take: look_take,
                         active,
                         growing,
                         shrinking,
@@ -1374,9 +1407,15 @@ impl LyricsSheet {
             }
             (None, LyricsState::Ready) => {
                 match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
-                    Some(music::Lyrics::Plain { text, romanized }) => {
+                    Some(music::Lyrics::Plain {
+                        text,
+                        romanized,
+                        translated: translation,
+                    }) => {
                         let romanized = selected_romanization(romanized, romanization_scripts);
-                        let plain = plain_lyrics(text, romanized, wrap_width, &sung, window);
+                        let translation = selected_translation(translation, translated);
+                        let plain =
+                            plain_lyrics(text, romanized, translation, wrap_width, &sung, window);
                         Placed::alone(plain.px(verse_pad).into_any_element(), window)
                     }
                     _ => Placed::alone(wordless("lyrics-missing", "icons/mic-off.svg"), window),
@@ -1455,7 +1494,7 @@ impl LyricsSheet {
             under,
             kept,
             hold: !self.pinned || kept.is_some(),
-            rewrapped,
+            rewrapped: rewrapped || retranslated,
             bottom_inset: self.panel.bottom(cx),
             bar_clearance: self.panel.bar_clearance,
             gap: phrase_gap,
@@ -1787,6 +1826,7 @@ impl LyricsSheet {
                 lanes_room(
                     &line.secondary,
                     scripts,
+                    sung.translated,
                     lane_size,
                     line_height,
                     wrap_width,
@@ -1835,9 +1875,11 @@ impl LyricsSheet {
             }
         });
         let romanized = selected_romanization(&line.romanized, scripts);
-        // the romanization and the backing vocals under a line are read after it
+        let translation = selected_translation(&line.translated, sung.translated);
+        // the romanization, the translation and the backing vocals under a line are read after it
         let lanes_spoken = romanized
             .iter()
+            .chain(&translation)
             .chain(line.secondary.iter().map(|lane| &lane.text))
             .filter(|text| !text.is_empty())
             .map(String::as_str)
@@ -1863,6 +1905,9 @@ impl LyricsSheet {
             })
             .child(primary)
             .when_some(romanized, |this, text| {
+                this.child(romanized_lyrics_lane(text, lane_size, &theme))
+            })
+            .when_some(translation, |this, text| {
                 this.child(romanized_lyrics_lane(text, lane_size, &theme))
             })
             .children(lanes)
@@ -2153,6 +2198,15 @@ fn credit_link(id: &'static str, text: SharedString, url: SharedString) -> AnyEl
         .into_any_element()
 }
 
+/// The revision and the decoration of the lyrics a sheet was put up from.
+type Take = (u64, u64);
+
+/// Whether the lyrics moved on to other lines, which anchor the sheet again, and not only gained
+/// text on the lines they had, as a translation does, which leaves the reader's scroll alone.
+fn reanchors((seen, _): Take, (now, _): Take) -> bool {
+    seen != now
+}
+
 /// Each line of a sheet as it [reads](reading).
 fn readings(lines: Option<&[LyricsLine]>) -> Vec<String> {
     (lines.unwrap_or_default().iter())
@@ -2207,6 +2261,18 @@ mod tests {
 
     fn sheet(lines: &[&str]) -> Vec<String> {
         lines.iter().map(|line| reading(line)).collect()
+    }
+
+    #[test]
+    fn a_translation_alone_does_not_anchor_the_sheet_again() {
+        assert!(!reanchors((3, 0), (3, 1)));
+        assert!(!reanchors((3, 2), (3, 2)));
+    }
+
+    #[test]
+    fn other_lines_anchor_the_sheet_again_even_with_a_translation_in_the_same_frame() {
+        assert!(reanchors((3, 0), (4, 0)));
+        assert!(reanchors((3, 0), (4, 1)));
     }
 
     #[test]

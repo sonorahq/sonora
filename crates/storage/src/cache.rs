@@ -34,7 +34,13 @@ const SCHEMA: &str = "
         stored INTEGER NOT NULL,
         value TEXT NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS lyrics_stored ON lyrics (stored DESC);";
+    CREATE INDEX IF NOT EXISTS lyrics_stored ON lyrics (stored DESC);
+    CREATE TABLE IF NOT EXISTS translations (
+        key TEXT PRIMARY KEY,
+        stored INTEGER NOT NULL,
+        value TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS translations_stored ON translations (stored DESC);";
 
 const READ: &str = "SELECT value FROM snapshots WHERE key = ?";
 const WRITE: &str = "INSERT INTO snapshots (key, value, saved_at) VALUES (?, ?, ?)
@@ -43,6 +49,9 @@ const WRITE: &str = "INSERT INTO snapshots (key, value, saved_at) VALUES (?, ?, 
 /// Drops all but the most recently stored lyrics, walking `lyrics_stored` rather than sorting.
 const TRIM_LYRICS: &str = "DELETE FROM lyrics WHERE key NOT IN
      (SELECT key FROM lyrics ORDER BY stored DESC LIMIT ?)";
+/// Drops all but the most recently stored translations, the way `TRIM_LYRICS` does.
+const TRIM_TRANSLATIONS: &str = "DELETE FROM translations WHERE key NOT IN
+     (SELECT key FROM translations ORDER BY stored DESC LIMIT ?)";
 
 /// The cache every part of the app shares, so they share its connections too.
 static STANDARD: LazyLock<Cache> = LazyLock::new(|| {
@@ -214,6 +223,38 @@ impl Cache {
             .execute("DELETE FROM lyrics WHERE version <> ?", params![version])
             .context("cannot drop outdated cached lyrics")?;
         Ok(())
+    }
+
+    /// The translated lyrics stored under `key`, as the json they were written in.
+    pub fn translation(&self, key: &str) -> Result<Option<String>> {
+        let connection = self.open()?;
+        connection
+            .prepare_cached("SELECT value FROM translations WHERE key = ?")
+            .context("cannot read a cached translation")?
+            .query_row(params![key], |row| row.get(0))
+            .optional()
+            .context("cannot read a cached translation")
+    }
+
+    /// Stores translated lyrics under `key`, then drops all but the `keep` most recently stored.
+    pub fn keep_translation(&self, key: &str, stored: i64, value: &str, keep: usize) -> Result<()> {
+        let mut connection = self.open()?;
+        let transaction = connection
+            .transaction()
+            .context("cannot start writing a translation")?;
+        transaction
+            .execute(
+                "INSERT INTO translations (key, stored, value) VALUES (?, ?, ?)
+                 ON CONFLICT(key) DO UPDATE SET stored = excluded.stored, value = excluded.value",
+                params![key, stored, value],
+            )
+            .context("cannot write a cached translation")?;
+        transaction
+            .execute(TRIM_TRANSLATIONS, params![keep as i64])
+            .context("cannot trim cached translations")?;
+        transaction
+            .commit()
+            .context("cannot save a cached translation")
     }
 
     /// A connection with every cache table in place, lent from the pool until it is dropped. The

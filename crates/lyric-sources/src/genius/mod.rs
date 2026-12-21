@@ -246,6 +246,7 @@ fn hit(song: &Song, text: Option<&str>) -> Option<LyricsHit> {
             page: format!("{SITE}{}", song.path),
             submitter: None,
         }),
+        language: None,
     })
 }
 

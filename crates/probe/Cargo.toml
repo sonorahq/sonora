@@ -25,6 +25,7 @@ subsonic.workspace = true
 tempfile.workspace = true
 tidal.workspace = true
 tokio.workspace = true
+translate.workspace = true
 youtube.workspace = true
 ytmusic.workspace = true
 

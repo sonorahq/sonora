@@ -8,7 +8,7 @@ use music::{AlbumDetail, ArtistProfile, Comment, Contributor, Fans, Track, Track
 use tokio::task::AbortHandle;
 
 use crate::catalog::SongPage;
-use crate::{Io, LyricsState, Session, SessionEvent, Shelf, Sonora, Tally, join};
+use crate::{AppSettings, Io, LyricsState, Session, SessionEvent, Shelf, Sonora, Tally, join};
 
 /// How many songs the page offers to play after the open one.
 const SIMILAR_LIMIT: usize = 15;
@@ -31,6 +31,8 @@ pub struct SongDetail {
     task: Option<Task<()>>,
     request: Option<AbortHandle>,
     lyrics_task: Option<Task<()>>,
+    /// The lookup permissions last seen, so a change that takes one away cancels the request.
+    lyrics_permits: LyricsPermits,
     /// Who played the song the most, where its provider ranks fans.
     fans: Option<Fans>,
     /// The people the listener follows who liked the song.
@@ -58,6 +60,38 @@ pub struct SongDetail {
 
 impl EventEmitter<SongPageChanged> for SongDetail {}
 
+/// The settings that decide whether a song's lyrics may be looked up.
+#[derive(Clone, Copy)]
+struct LyricsPermits {
+    on: bool,
+    offline: bool,
+    local_files: bool,
+}
+
+impl LyricsPermits {
+    fn of(settings: &AppSettings) -> Self {
+        Self {
+            on: settings.lyrics_enabled(),
+            offline: settings.offline_mode(),
+            local_files: settings.lyrics_for_local_files(),
+        }
+    }
+
+    /// Moves to `now` and says whether that took away something a request for the song may rely
+    /// on, judged against the permissions seen last.
+    fn change(&mut self, now: Self, local: bool) -> bool {
+        std::mem::replace(self, now).revoked_by(now, local)
+    }
+
+    /// Whether moving to `now` takes away something a request for the song may rely on. Only
+    /// a lookup of a local file depends on the local files permission.
+    fn revoked_by(self, now: Self, local: bool) -> bool {
+        (self.on && !now.on)
+            || (!self.offline && now.offline)
+            || (local && self.local_files && !now.local_files)
+    }
+}
+
 impl SongDetail {
     pub fn new(session: Entity<Session>, io: Io, cx: &mut Context<Self>) -> Self {
         // counts that landed before every repost was read learn the listener's own once it is
@@ -70,6 +104,17 @@ impl SongDetail {
                 && tally.learn_reposts(&track, reposts)
             {
                 cx.notify();
+            }
+        })
+        .detach();
+        // a request already sent cannot be taken back, but no other goes out after a revocation
+        let settings = Sonora::global(cx).settings.clone();
+        let lyrics_permits = LyricsPermits::of(settings.read(cx));
+        cx.observe(&settings, |this, settings, cx| {
+            let now = LyricsPermits::of(settings.read(cx));
+            let local = this.id.as_ref().is_some_and(TrackId::is_local);
+            if this.lyrics_permits.change(now, local) {
+                this.cancel_lyrics(cx);
             }
         })
         .detach();
@@ -103,6 +148,7 @@ impl SongDetail {
             task: None,
             request: None,
             lyrics_task: None,
+            lyrics_permits,
             fans: None,
             likers: Vec::new(),
             tally: None,
@@ -574,4 +620,70 @@ impl SongDetail {
 fn empty_portraits() -> &'static HashMap<String, String> {
     static EMPTY: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
     EMPTY.get_or_init(HashMap::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LyricsPermits;
+
+    const ALLOWED: LyricsPermits = LyricsPermits {
+        on: true,
+        offline: false,
+        local_files: true,
+    };
+
+    #[test]
+    fn turning_lyrics_off_or_going_offline_revokes_the_lookup_of_any_song() {
+        for local in [false, true] {
+            let off = LyricsPermits {
+                on: false,
+                ..ALLOWED
+            };
+            let offline = LyricsPermits {
+                offline: true,
+                ..ALLOWED
+            };
+            assert!(ALLOWED.revoked_by(off, local));
+            assert!(ALLOWED.revoked_by(offline, local));
+        }
+    }
+
+    #[test]
+    fn losing_the_local_files_permission_revokes_only_the_lookup_of_a_local_file() {
+        let denied = LyricsPermits {
+            local_files: false,
+            ..ALLOWED
+        };
+
+        assert!(ALLOWED.revoked_by(denied, true));
+        assert!(!ALLOWED.revoked_by(denied, false));
+    }
+
+    #[test]
+    fn each_change_is_judged_against_the_last_one_seen() {
+        let off = LyricsPermits {
+            on: false,
+            ..ALLOWED
+        };
+        let mut seen = ALLOWED;
+
+        assert!(seen.change(off, false));
+        // the same settings arriving again, as any other setting changes, cancel nothing
+        assert!(!seen.change(off, false));
+        assert!(!seen.change(ALLOWED, false));
+        assert!(seen.change(off, false));
+    }
+
+    #[test]
+    fn a_change_that_grants_or_keeps_permissions_revokes_nothing() {
+        let off = LyricsPermits {
+            on: false,
+            offline: true,
+            local_files: false,
+        };
+
+        assert!(!ALLOWED.revoked_by(ALLOWED, true));
+        assert!(!off.revoked_by(ALLOWED, true));
+        assert!(!off.revoked_by(off, true));
+    }
 }

@@ -1149,6 +1149,10 @@ pub enum Lyrics {
         /// One line for each line of `text`, blank where that line needs no romanization.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         romanized: Option<RomanizedText>,
+        /// One line for each line of `text` in the listener's language, blank where that line
+        /// needs no translation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        translated: Option<String>,
     },
     Synced {
         lines: Arc<[LyricsLine]>,
@@ -1161,6 +1165,7 @@ impl Default for Lyrics {
         Self::Plain {
             text: String::new(),
             romanized: None,
+            translated: None,
         }
     }
 }
@@ -1204,6 +1209,9 @@ pub struct LyricsLine {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanized: Option<RomanizedText>,
+    /// The line in the listener's language, when they asked for translated lyrics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translated: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<LyricsWord>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1242,6 +1250,9 @@ pub struct LyricsLane {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanized: Option<RomanizedText>,
+    /// The line in the listener's language, when they asked for translated lyrics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translated: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<LyricsWord>>,
 }
@@ -1379,6 +1390,9 @@ pub struct LyricsHit {
     /// The page and submitter a community source asks to be credited with for this one sheet,
     /// on top of its own name.
     pub attribution: Option<LyricsAttribution>,
+    /// The language the lyrics are written in, as the source tags it, such as `ja` or `pt-BR`,
+    /// when the source says.
+    pub language: Option<String>,
 }
 
 /// Where a sheet from a community source lives and who submitted it, both of which the source

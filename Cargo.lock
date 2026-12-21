@@ -5916,6 +5916,7 @@ dependencies = [
  "tempfile",
  "tidal",
  "tokio",
+ "translate",
  "youtube",
  "ytmusic",
 ]
@@ -7629,6 +7630,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "toml_edit 0.25.21+spec-1.1.0",
+ "translate",
  "ui",
  "webview",
  "windows 0.62.2",
@@ -8491,6 +8493,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "translate"
+version = "0.55.1"
+dependencies = [
+ "anyhow",
+ "music",
+ "reqwest 0.13.5",
+ "serde_json",
 ]
 
 [[package]]

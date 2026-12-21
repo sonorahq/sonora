@@ -166,6 +166,7 @@ fn hit(found: Found) -> Option<LyricsHit> {
         duration,
         writers: Vec::new(),
         attribution: None,
+        language: None,
     })
 }
 
@@ -182,6 +183,7 @@ fn filed(text: &str) -> Option<Vec<LyricsLine>> {
             words: worded(line.words),
             text: line.text,
             romanized: None,
+            translated: None,
             secondary: Vec::new(),
             voice: Voice::Lead,
         })
