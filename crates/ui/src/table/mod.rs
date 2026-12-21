@@ -839,7 +839,10 @@ impl<S: TableSource> TableDelegate<S> {
             .filter(|(ix, _)| self.fills(*ix))
             .map(|(_, spec)| Toggle {
                 key: spec.key,
-                label: spec.label(),
+                label: match spec.width {
+                    Width::Thumb => t!("column-cover"),
+                    _ => spec.label(),
+                },
                 visible: !self.layout.hides(spec, cx.theme().metrics.stacks),
             })
             .collect()
@@ -3511,19 +3514,25 @@ mod tests {
     use crate::theme::Theme;
 
     #[derive(Clone, Copy, PartialEq)]
-    struct Name;
+    enum Song {
+        Cover,
+        Title,
+    }
 
     /// A bare list of movable rows, each a song pin named by its index, where any search keeps
     /// only the odd ones.
     struct Rows;
 
-    static COLUMNS: &[ColumnSpec<Name>] = &[ColumnSpec {
-        key: "title",
-        ..ColumnSpec::filling(Name)
-    }];
+    static COLUMNS: &[ColumnSpec<Song>] = &[
+        ColumnSpec::artwork(Song::Cover),
+        ColumnSpec {
+            key: "title",
+            ..ColumnSpec::filling(Song::Title)
+        },
+    ];
 
     impl TableSource for Rows {
-        type Field = Name;
+        type Field = Song;
 
         fn columns(&self) -> &'static [ColumnSpec<Self::Field>] {
             COLUMNS
@@ -3664,6 +3673,28 @@ mod tests {
             assert_eq!(table.row_count(), 500);
             assert_eq!(table.kept().len(), 1000);
             assert_eq!(table.kept()[..3], [0, 1, 2]);
+        });
+    }
+
+    #[gpui::test]
+    async fn artwork_has_a_name_in_the_menu_but_not_the_header(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Rows, px(800.), cx).with_column_menu(&["title"]);
+            let choices = table.choices(cx);
+            let [cover] = choices.as_slice() else {
+                panic!("only the cover should be offered");
+            };
+            assert_eq!(cover.label.as_ref(), "Cover");
+            assert!(cover.visible);
+            assert!(table.columns[0].spec.label().is_empty());
+
+            let mut layout = table.layout().clone();
+            layout.toggle(table.columns[0].spec, true);
+            table.set_layout(layout, cx);
+            assert!(!table.choices(cx)[0].visible);
+            assert_eq!(table.columns.len(), 1);
+            assert_eq!(table.columns[0].spec.key, "title");
         });
     }
 

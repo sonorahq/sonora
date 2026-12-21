@@ -156,6 +156,7 @@ tray-pause = Pause
 # table columns
 column-played-at = Played
 column-index = #
+column-cover = Cover
 column-title = Title
 column-artist = Artist
 column-album = Album

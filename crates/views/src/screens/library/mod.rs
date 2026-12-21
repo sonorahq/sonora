@@ -301,7 +301,7 @@ impl LibraryView {
             .shelved()
             .table(cx.weak_entity());
             let mut delegate = TableDelegate::new(source, width, cx)
-                .with_column_menu(&PINNED)
+                .with_column_menu(&["title"])
                 .with_sort(TrackField::AddedAt, RECENT, cx);
             TableMemory::of(Section::Songs.key()).recall(&settings, &mut delegate, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
