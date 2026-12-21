@@ -14,7 +14,7 @@ use music::connect::{
     Collection, Command, QueueWindow, QueuedTrack, RECENT_QUEUE_LIMIT, Repeat, Snapshot, Start,
     UPCOMING_QUEUE_LIMIT,
 };
-use music::{PlaybackEvent, TrackId};
+use music::{PlaybackEvent, TrackId, Unplayable};
 
 /// How close to its end a song counts as played out rather than left by someone.
 const END_SLACK: Duration = Duration::from_secs(2);
@@ -661,7 +661,7 @@ impl Desk {
         let Some(uri) = id.provider().map(|id| format!("{TRACK_PREFIX}{id}")) else {
             return self.emit(PlaybackEvent::Unavailable {
                 id: Some(id),
-                timed_out: false,
+                cause: Unplayable::Failed,
             });
         };
         self.seeking = false;
@@ -1066,7 +1066,7 @@ impl Desk {
         {
             self.emit(PlaybackEvent::Unavailable {
                 id: Some(want.id),
-                timed_out: false,
+                cause: Unplayable::Failed,
             });
         }
     }

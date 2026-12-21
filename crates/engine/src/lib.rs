@@ -27,7 +27,7 @@ use futures::future::BoxFuture;
 use music::vault::Shelf;
 use music::{
     Ask, Encoding, Fraction, Normalisation, PlaybackConfig, PlaybackEvent, PlaybackEvents,
-    PlaybackFactory, Player, TrackId, TrackSignal, Tuning,
+    PlaybackFactory, Player, TrackId, TrackSignal, Tuning, Unplayable,
 };
 use sound::audio::{Chain, Volume};
 use sound::decode::Decoded;
@@ -882,7 +882,7 @@ async fn engine_loop<F: Fetch>(
                                 _ if fetch.blocked(&error) => PlaybackEvent::Blocked,
                                 _ => PlaybackEvent::Unavailable {
                                     id: Some(id),
-                                    timed_out: music::trouble::timed_out(&format!("{error:#}")),
+                                    cause: Unplayable::of(&error),
                                 },
                             };
                             events.send(refusal).ok();
@@ -1424,7 +1424,7 @@ fn audio_loop<F: Fetch>(
                             events
                                 .send(PlaybackEvent::Unavailable {
                                     id: Some(id),
-                                    timed_out: false,
+                                    cause: Unplayable::Failed,
                                 })
                                 .ok();
                         }
@@ -1516,7 +1516,7 @@ fn audio_loop<F: Fetch>(
                         events
                             .send(PlaybackEvent::Unavailable {
                                 id: Some(join.ended),
-                                timed_out: false,
+                                cause: Unplayable::Failed,
                             })
                             .ok();
                         continue;
@@ -1550,7 +1550,7 @@ fn audio_loop<F: Fetch>(
                                     events
                                         .send(PlaybackEvent::Unavailable {
                                             id: Some(id),
-                                            timed_out: false,
+                                            cause: Unplayable::Failed,
                                         })
                                         .ok();
                                     continue;
