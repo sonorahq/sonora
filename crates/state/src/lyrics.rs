@@ -304,6 +304,7 @@ impl Lyrics {
         let translation_model = settings.read(cx).translation_model().to_owned();
         let translation_target = settings.read(cx).translation_target();
         let scripts = scripts_of(settings.read(cx));
+        let offline_mode = settings.read(cx).offline_mode();
         let store = Sheets::new(storage::Cache::standard());
         let moving = store.clone();
         let migration = cx
@@ -344,7 +345,7 @@ impl Lyrics {
             http: music::translate::translation_client().ok(),
             translate_task: None,
             translate_abort: Arc::default(),
-            translate_offline: Arc::new(AtomicBool::new(settings.clone().read(cx).offline_mode())),
+            translate_offline: Arc::new(AtomicBool::new(offline_mode)),
             translate_generation: 0,
             translate_failed_for: None,
             translation_enabled,
@@ -2492,5 +2493,4 @@ mod tests {
             Some("Toukyou")
         );
     }
-
 }
