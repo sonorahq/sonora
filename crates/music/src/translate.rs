@@ -353,8 +353,8 @@ fn language_name(tag: &str) -> &str {
         "cs" => "Czech",
         "pt-BR" => "Portuguese (Brazil)",
         "pt-PT" => "Portuguese (Portugal)",
-        "zh-CN" => "Chinese (Simplified)",
-        "zh-TW" => "Chinese (Traditional)",
+        "zh-CN" | "zh-Hans" => "Chinese (Simplified)",
+        "zh-TW" | "zh-Hant" => "Chinese (Traditional)",
         "zh" => "Chinese",
         "tr" => "Turkish",
         "sq" => "Albanian",
@@ -368,10 +368,45 @@ fn language_name(tag: &str) -> &str {
 /// The code the free Google endpoint wants for a language tag. Region variants of
 /// Chinese keep their region; every other tag is trimmed to its language part.
 fn google_code(tag: &str) -> &str {
+    // The endpoint names the Chinese variants by region, not by script.
+    match chinese_variant(tag) {
+        Some(ChineseVariant::Simplified) => return "zh-CN",
+        Some(ChineseVariant::Traditional) => return "zh-TW",
+        None => {}
+    }
     if tag.starts_with("zh-") {
         return tag;
     }
     tag.split(['-', '_']).next().unwrap_or(tag)
+}
+
+/// Which Chinese a tag asks for, by script subtag (`zh-Hans`, `zh-Hant`)
+/// or by region (`zh-CN`, `zh-TW`). The script subtag wins when both appear.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChineseVariant {
+    Simplified,
+    Traditional,
+}
+
+fn chinese_variant(tag: &str) -> Option<ChineseVariant> {
+    let subtags: Vec<String> = tag
+        .split(['-', '_'])
+        .map(|part| part.to_ascii_lowercase())
+        .collect();
+    if subtags.first().map(String::as_str) != Some("zh") {
+        return None;
+    }
+    if subtags.iter().any(|part| part == "hans") {
+        return Some(ChineseVariant::Simplified);
+    }
+    if subtags.iter().any(|part| part == "hant") {
+        return Some(ChineseVariant::Traditional);
+    }
+    match subtags.get(1).map(String::as_str) {
+        Some("cn" | "sg") => Some(ChineseVariant::Simplified),
+        Some("tw" | "hk" | "mo") => Some(ChineseVariant::Traditional),
+        _ => None,
+    }
 }
 
 /// Whether the target language's own script makes up most of every letter in
@@ -386,13 +421,16 @@ fn target_script_dominates(texts: &[String], target: &str) -> bool {
     let Some(wanted) = script_for_tag(target) else {
         return false;
     };
-    let (mut total, mut matching) = (0usize, 0usize);
+    let (mut total, mut matching, mut kana) = (0usize, 0usize, 0usize);
     let (mut simplified, mut traditional) = (0usize, 0usize);
     for letter in texts.iter().flat_map(|text| text.chars()) {
         if !letter.is_alphabetic() {
             continue;
         }
         total += 1;
+        if is_kana(letter) {
+            kana += 1;
+        }
         let system = if is_kana(letter) {
             WritingSystem::Japanese
         } else if latin(letter) {
@@ -416,10 +454,16 @@ fn target_script_dominates(texts: &[String], target: &str) -> bool {
     if total == 0 || matching * 2 <= total {
         return false;
     }
-    match target {
-        "zh-CN" | "zh-SG" => traditional <= simplified,
-        "zh-TW" | "zh-HK" | "zh-MO" => simplified <= traditional,
-        _ => true,
+    // Han characters alone are Chinese, not Japanese: a Japanese sheet
+    // carries kana through it, so a sheet with none, or a stray kana in a
+    // Chinese sheet, is still sent for a Japanese target.
+    if wanted == WritingSystem::Japanese && kana * 8 < total {
+        return false;
+    }
+    match chinese_variant(target) {
+        Some(ChineseVariant::Simplified) => traditional <= simplified,
+        Some(ChineseVariant::Traditional) => simplified <= traditional,
+        None => true,
     }
 }
 
@@ -1434,6 +1478,20 @@ mod tests {
         let traditional = vec!["我愛你，這是一個美麗的夜晚".to_owned()];
         assert!(!translatable_sheet(&traditional, "zh-TW"));
         assert!(translatable_sheet(&traditional, "zh-CN"));
+        // The script subtags name the same two variants.
+        assert!(!translatable_sheet(&simplified, "zh-Hans"));
+        assert!(translatable_sheet(&simplified, "zh-Hant"));
+        assert!(!translatable_sheet(&traditional, "zh-Hant"));
+        assert!(translatable_sheet(&traditional, "zh-Hans"));
+        assert_eq!(google_code("zh-Hans"), "zh-CN");
+        assert_eq!(google_code("zh-Hant"), "zh-TW");
+        assert_eq!(language_name("zh-Hans"), "Chinese (Simplified)");
+        assert_eq!(language_name("zh-Hant"), "Chinese (Traditional)");
+        // A Chinese sheet carries no kana, so it is not already Japanese;
+        // neither is one with a stray kana in it.
+        assert!(translatable_sheet(&simplified, "ja"));
+        let stray = vec!["我爱你这是一个美丽的夜晚あ".to_owned()];
+        assert!(translatable_sheet(&stray, "ja"));
     }
 
     #[test]
