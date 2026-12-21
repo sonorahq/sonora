@@ -281,9 +281,9 @@ impl MiniPlayer {
             })
     }
 
-    /// The title and artist with the heart right after them, as the fullscreen player has it,
-    /// and the close button, which brings the main window back. The rest of the row drags the
-    /// window. The heart keeps its room even for a station.
+    /// The title and artist, inset as far as the lyrics panel's own title, with the heart and the
+    /// close button, which brings the main window back, together at the far end. The title's part
+    /// of the row drags the window. The heart keeps its room even for a station.
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
         let track = self.playback.read(cx).shown_track(cx);
@@ -292,7 +292,10 @@ impl MiniPlayer {
             .flex_none()
             .items_center()
             .gap_1()
-            .p_2()
+            .pt_3()
+            .pb_2()
+            .pl_4()
+            .pr_2()
             .child(
                 self.grip(
                     div()
@@ -300,6 +303,7 @@ impl MiniPlayer {
                         .role(Role::Group)
                         .aria_label(t!("mini-player-title"))
                         .flex()
+                        .flex_1()
                         .min_w_0()
                         .min_h(theme.metrics.control_small)
                         .items_center()
@@ -308,7 +312,6 @@ impl MiniPlayer {
                 ),
             )
             .child(LikeButton::new(track.as_ref(), &self.playback, cx))
-            .child(self.grip(div().id("mini-drag-rest").flex_1().self_stretch(), cx))
             .child(
                 Button::new("mini-close")
                     .ghost()

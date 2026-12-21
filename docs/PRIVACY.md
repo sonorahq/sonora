@@ -36,7 +36,7 @@ The sources on by default are:
 - YouTube Music, searched as a guest with title and artist, even without a YouTube account
 - Spotify, searched with title and artist through the signed-in account, only when a Spotify account is signed in
 
-Kugou and NetEase are off by default. When turned on, they receive the title and artist. Subsonic, Jellyfin and Plex servers are asked only for lyrics of their own tracks.
+Kugou, NetEase and Genius are off by default. When turned on, they receive the title and artist. Subsonic, Jellyfin and Plex servers are asked only for lyrics of their own tracks.
 
 Lyrics can be turned off entirely, per source, or for local files alone in the settings. Offline mode stops all online lookups.
 

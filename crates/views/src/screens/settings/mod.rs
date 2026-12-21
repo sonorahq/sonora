@@ -316,6 +316,9 @@ pub struct SettingsView {
     /// The fields of a sign-in to a server of the user's own.
     credentials: Credentials,
     credentials_for: Option<&'static str>,
+    /// Whether the credentials dialog edits the stored sign-in of `credentials_for` rather than
+    /// making a new one.
+    editing_credentials: bool,
     secret: Entity<Input>,
     manual_secret: Option<(&'static str, &'static str)>,
     scrobbling: Entity<Scrobbling>,
@@ -560,6 +563,7 @@ impl SettingsView {
             deleting_theme: None,
             credentials: Credentials::new(cx),
             credentials_for: None,
+            editing_credentials: false,
             secret: cx.new(|cx| Input::new("login-cookie-hint", cx)),
             manual_secret: None,
             sign_in_for: None,

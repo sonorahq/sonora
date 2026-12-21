@@ -178,14 +178,14 @@ impl Links {
 
     /// Starts looking up the sono.rs link of `lookup` unless it is known or on its way, by its
     /// provider link `address` when there is one and by name otherwise. A song whose ISRC is
-    /// known needs no lookup.
+    /// known and that has no address needs no lookup.
     pub fn prefetch_universal(
         &mut self,
         lookup: Lookup,
         address: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if instant(&lookup).is_some() {
+        if instant(&lookup, address.as_deref()).is_some() {
             return;
         }
         let key = universal_key(&lookup, address.as_deref());
@@ -203,7 +203,7 @@ impl Links {
         address: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(url) = instant(&lookup) {
+        if let Some(url) = instant(&lookup, address.as_deref()) {
             self.copying = None;
             return copy_link(url, cx);
         }
@@ -408,12 +408,17 @@ fn is_bare_own_link(text: &str) -> bool {
     }
 }
 
-/// The universal link of a song whose ISRC is known, which needs no lookup.
-fn instant(lookup: &Lookup) -> Option<String> {
-    match lookup {
-        Lookup::Song(SongRef {
-            isrc: Some(isrc), ..
-        }) => Some(universal::song_link(isrc)),
+/// The universal link of a song whose ISRC is known and that has no `address` on a public
+/// service, which needs no lookup. A song with an address is asked for, since its service may
+/// list a hidden copy under an ISRC sono.rs cannot find.
+fn instant(lookup: &Lookup, address: Option<&str>) -> Option<String> {
+    match (lookup, address) {
+        (
+            Lookup::Song(SongRef {
+                isrc: Some(isrc), ..
+            }),
+            None,
+        ) => Some(universal::song_link(isrc)),
         _ => None,
     }
 }

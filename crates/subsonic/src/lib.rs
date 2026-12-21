@@ -17,8 +17,8 @@ use music::features::{
     SmartPlaylists, Transcodes,
 };
 use music::{
-    Arrival, Catalog, Features, Libraries, Library, MusicApi as _, MusicProvider, PlaybackFactory,
-    ProviderSession, RadioSeed, Shape, SignIn, credentials,
+    Arrival, Catalog, Connection, Features, Libraries, Library, MusicApi as _, MusicProvider,
+    PlaybackFactory, ProviderSession, RadioSeed, Shape, SignIn, credentials,
 };
 
 pub use client::SubsonicClient;
@@ -56,20 +56,41 @@ impl SubsonicProvider {
         Self { slug }
     }
 
+    /// Signs in to `server` and keeps the sign-in under `slug`. An empty password reuses the one
+    /// kept for `slug`, which is how an edit changes the address or the name alone. While the
+    /// server and username stay the same the kept libraries and cover signature stay too, so
+    /// covers keep their urls.
     async fn connect(
         slug: &'static str,
         server: String,
         username: String,
         password: String,
+        name: Option<String>,
     ) -> Result<ProviderSession> {
         let server = auth::normalize_server(&server)?;
-        let signature = auth::sign(&username, &password);
+        let kept = auth::load(slug);
+        let password = match (password.is_empty(), &kept) {
+            (true, Some(kept)) => kept.password.clone(),
+            (true, None) => anyhow::bail!("the subsonic password is empty"),
+            (false, _) => password,
+        };
+        let same = kept.filter(|kept| {
+            kept.server == server && kept.username == username && kept.password == password
+        });
+        let signature = same
+            .as_ref()
+            .and_then(|kept| kept.signature.clone())
+            .unwrap_or_else(|| auth::sign(&username, &password));
+        let libraries = same.map_or_else(Vec::new, |kept| kept.libraries);
+        let name = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty());
         let client = SubsonicClient::new(
             server.clone(),
             username.clone(),
             password.clone(),
             &signature,
-            Vec::new(),
+            libraries.iter().map(|library| library.id).collect(),
         )?;
         let profile = client
             .profile()
@@ -84,10 +105,10 @@ impl SubsonicProvider {
                 server,
                 username,
                 password,
+                name,
                 signature: Some(signature),
-                // a fresh sign-in starts on the whole server; libraries are chosen afterwards
                 library: None,
-                libraries: Vec::new(),
+                libraries,
             },
         )?;
         let api = Arc::new(client.clone());
@@ -263,6 +284,7 @@ impl MusicProvider for SubsonicProvider {
             server: String::new(),
             username: String::new(),
             password: String::new(),
+            name: None,
         }]
     }
 
@@ -274,9 +296,18 @@ impl MusicProvider for SubsonicProvider {
         auth::load(self.slug).map(|credentials| credentials.server)
     }
 
-    /// The username, since a Subsonic server has no name of its own to show.
+    fn connection(&self) -> Option<Connection> {
+        auth::load(self.slug).map(|credentials| Connection {
+            server: credentials.server,
+            username: credentials.username,
+            name: credentials.name,
+        })
+    }
+
+    /// The name the user gave the connection, or else the username, since a Subsonic server has
+    /// no name of its own to show.
     fn account_name(&self) -> Option<String> {
-        auth::load(self.slug).map(|credentials| credentials.username)
+        auth::load(self.slug).map(|credentials| credentials.name.unwrap_or(credentials.username))
     }
 
     /// The configured server's host, since a self-hosted library has no address in common with
@@ -326,6 +357,7 @@ impl MusicProvider for SubsonicProvider {
             server,
             username,
             password,
+            name,
         } = method
         else {
             anyhow::bail!("subsonic signs in with a server address, username and password")
@@ -333,10 +365,7 @@ impl MusicProvider for SubsonicProvider {
         if username.trim().is_empty() {
             anyhow::bail!("the subsonic username is empty");
         }
-        if password.is_empty() {
-            anyhow::bail!("the subsonic password is empty");
-        }
-        Self::connect(self.slug, server, username, password).await
+        Self::connect(self.slug, server, username, password, name).await
     }
 
     fn sign_out(&self) {

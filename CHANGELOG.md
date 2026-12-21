@@ -9,17 +9,42 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Edit a Jellyfin server's address or sign-in, and give it a name.
+- Windows media widgets can toggle shuffle and repeat.
+- Translated lyrics show your language under each line, through Google Translate.
+
+### Changed
+
+- Plain lyrics you scroll yourself stay put until you press follow.
+- The mini player's heart sits beside its close button.
+
+### Fixed
+
+- Plain lyrics scroll smoothly instead of a pixel at a time.
+- Stay awake while playing keeps Linux Mint and MATE from suspending.
+- Soloist no longer stutters in a loop after sleep or a network change.
+- Touchpad volume swipes turn gently and follow natural scrolling.
+- Touchpad scrolling on Linux is faster, glides further and stops under resting fingers.
+- Screen readers and accessibility tools on Wayland see window bounds.
+- Turning off lyrics or going offline stops a song page's lyrics search.
+
+## [0.55.1] - 2026-12-20
+
+### Added
+
 - Turn on a limiter in the advanced equalizer to boost without clipping.
+- Find lyrics from Genius, the crowd-annotated lyrics catalogue.
 - Radio stations show the logo uploaded for them on Navidrome.
 - Volume mixers on Linux show the song Sonora is playing.
-- Translated lyrics show your language under each line, through Google Translate.
+- Edit a Subsonic server's address or sign-in, and give it a name.
 
 ### Fixed
 
 - On macOS the mini player stays on top when you switch apps.
-- In Now playing the view picker glides smoothely.
+- In Now playing the view picker glides smoothly.
 - The mini player button is gone from the player bar unless you add it back.
-- Turning off lyrics or going offline stops a song page's lyrics search.
+- A see-through mini player shows the desktop instead of a white or black fill.
+- On wide windows the folded page header stays within the song list.
 
 ## [0.55.0] - 2026-12-18
 
@@ -3310,7 +3335,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.1...HEAD
+[0.55.1]: https://github.com/sonorahq/sonora/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/sonorahq/sonora/compare/v0.52.0...v0.53.0

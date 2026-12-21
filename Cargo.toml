@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.55.0"
+version = "0.55.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/sonorahq/sonora"
@@ -76,8 +76,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "db57a0a9606b454484316940813be1b80ab10b35" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "db57a0a9606b454484316940813be1b80ab10b35", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "e4dd6b1a3dcc29b4fe34c77511ecc6319b87312c" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "e4dd6b1a3dcc29b4fe34c77511ecc6319b87312c", features = [
     "font-kit",
     "wayland",
     "x11",

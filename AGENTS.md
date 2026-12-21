@@ -26,7 +26,7 @@ crates/
   scrobble/   scrobbling to Last.fm, Libre.fm, ListenBrainz, Maloja and teal.fm
   lyrics/     LRC and TTML parsing, romanisation and the ranking of what every source found
   lyric-sources/
-              the standalone lyrics sources: LRCLIB, NetEase, Kugou and lrc.red
+              the standalone lyrics sources: LRCLIB, NetEase, Kugou, lrc.red, Unison and Genius
   translate/  lyrics translation through Google Translate (no GPUI)
   artwork/    public cover lookup and upload for a track whose own art cannot be shared
   probe/      ignored live tests against real accounts, and the lyrics and translation
