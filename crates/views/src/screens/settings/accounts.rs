@@ -1002,7 +1002,10 @@ impl SettingsView {
                     leave: Some(self.sign_out_button(slug, slug, pending, cx)),
                 }
             }
-            (false, false) => Offer::SignIn(SignIn::offer(&options)),
+            (false, false) => Offer::SignIn {
+                tools: Vec::new(),
+                hint: SignIn::offer(&options),
+            },
         };
         // a guest already in use signs in to an account from its own card
         let press: Option<Press> = match (cancel, stored, active) {
@@ -1625,9 +1628,12 @@ pub(super) enum Offer {
         tools: Vec<AnyElement>,
         leave: Option<AnyElement>,
     },
-    /// A quiet word, as "Sign in", for a service with no account yet. The card's own click
-    /// answers it.
-    SignIn(SharedString),
+    /// A quiet word (`hint`), as "Sign in", for a service with no account yet. The card's own
+    /// click answers it, and the `tools` before it are buttons for another way in.
+    SignIn {
+        tools: Vec<AnyElement>,
+        hint: SharedString,
+    },
     /// The button that stops a sign-in in flight.
     Cancel(AnyElement),
     /// Controls of the caller's own, as a linked scrobbler's switch and disconnect button.
@@ -1681,11 +1687,11 @@ impl RenderOnce for ProviderCard {
         let theme = *cx.theme();
         let role = match offer {
             Offer::Choice { .. } => Role::RadioButton,
-            Offer::SignIn(_) => Role::Button,
+            Offer::SignIn { .. } => Role::Button,
             Offer::Cancel(_) | Offer::Control(_) => Role::Group,
         };
         let hint = match &offer {
-            Offer::SignIn(hint) => Some(hint.clone()),
+            Offer::SignIn { hint, .. } => Some(hint.clone()),
             _ => None,
         };
         let description = status
@@ -1734,10 +1740,17 @@ impl RenderOnce for ProviderCard {
                         .children(leave.filter(|_| active || hover > 0.)),
                 )
                 .into_any_element(),
-            Offer::SignIn(hint) => div()
-                .text_size(theme.text(Text::Label))
-                .text_color(mix(theme.muted_foreground, theme.foreground, hover))
-                .child(hint)
+            Offer::SignIn { tools, hint } => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(tools)
+                .child(
+                    div()
+                        .text_size(theme.text(Text::Label))
+                        .text_color(mix(theme.muted_foreground, theme.foreground, hover))
+                        .child(hint),
+                )
                 .into_any_element(),
             Offer::Cancel(control) | Offer::Control(control) => control,
         };

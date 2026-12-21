@@ -70,7 +70,7 @@ pub enum ScrobbleState {
     Linking,
     On(SharedString),
     /// Linked, but the service refuses the stored API key, so no listen gets through until the
-    /// key's owner fixes it upstream. Last.fm does this to keys whose owner has no Pro.
+    /// key's owner fixes it upstream or the account is linked again with another key.
     Refused,
     Failed(&'static str),
 }
@@ -121,6 +121,11 @@ impl ScrobbleRow {
 
     pub fn link(&self) -> Link {
         self.service.link()
+    }
+
+    /// The second way to link, for a service that has one.
+    pub fn alternative(&self) -> Option<Link> {
+        self.service.alternative()
     }
 
     pub fn signup(&self) -> Option<&'static str> {
