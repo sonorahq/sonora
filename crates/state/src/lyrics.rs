@@ -71,6 +71,9 @@ pub struct Lyrics {
     task: Option<Task<()>>,
     ahead: Option<Task<()>>,
     ahead_of: Option<TrackId>,
+    /// The upcoming track observers last heard about, so one moved up the queue with its lyrics
+    /// already ranked is translated ahead too.
+    upcoming_told: Option<TrackId>,
     /// Rankings being made off the main thread for answers held in memory, by track and stamp.
     preparing: Vec<(TrackId, u64, Task<()>)>,
     romanizing: Option<Task<()>>,
@@ -194,6 +197,7 @@ impl Lyrics {
             task: None,
             ahead: None,
             ahead_of: None,
+            upcoming_told: None,
             preparing: Vec::new(),
             romanizing: None,
             stamp: 0,
@@ -792,7 +796,20 @@ impl Lyrics {
     }
 
     fn prefetch(&mut self, cx: &mut Context<Self>) {
-        if !self.enabled || self.task.is_some() || self.ahead_settled(cx) {
+        if !self.enabled {
+            return;
+        }
+        let upcoming = self
+            .playback
+            .read(cx)
+            .shown_queue(cx)
+            .track(QueuePosition::Upcoming(0), cx)
+            .and_then(|track| track.id);
+        if upcoming != self.upcoming_told {
+            self.upcoming_told = upcoming;
+            cx.notify();
+        }
+        if self.task.is_some() || self.ahead_settled(cx) {
             return;
         }
         let queue = self.playback.read(cx).shown_queue(cx);
