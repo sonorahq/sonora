@@ -194,6 +194,7 @@ impl RadioStations {
                     address: draft.address,
                     homepage: draft.homepage,
                     cover: draft.cover,
+                    server_cover: None,
                 };
                 if let Some(kept) = self.own.iter_mut().find(|kept| kept.id == station.id) {
                     *kept = station.clone();
@@ -363,6 +364,7 @@ impl RadioStations {
                         address: draft.address,
                         homepage: draft.homepage,
                         cover: draft.cover,
+                        server_cover: None,
                     })
                     .collect();
                 self.own.extend(added.iter().cloned());
@@ -586,6 +588,7 @@ fn read(database: &Database) -> Result<Vec<RadioStation>> {
                 address: row.get(2)?,
                 homepage: row.get(3)?,
                 cover: row.get(4)?,
+                server_cover: None,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

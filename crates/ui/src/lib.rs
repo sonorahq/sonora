@@ -30,6 +30,7 @@ mod menu;
 mod metrics;
 mod modal;
 pub mod motion;
+mod notch;
 mod notice;
 mod option_card;
 mod otp;
@@ -114,7 +115,10 @@ pub use lazy::Lazy;
 pub use level_meter::LevelMeter;
 pub use linger::{Linger, lingers};
 pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuPress, MenuSearch, SubmenuState};
-pub use metrics::{LEADING, Metrics, Rounding, RowSize, Text, snapped, text_width, tucked};
+pub use metrics::{
+    LEADING, MAX_SCALE, MIN_SCALE, Metrics, Rounding, RowSize, SCALE_STEP, Text, snapped,
+    text_width, tucked,
+};
 pub use modal::{Modal, ModalFocus, corners};
 pub use motion::{
     Entrance, Fading, Glow, Glowed, Glowing, HoverFade, Motion, Motioned, PRESS_SCALE,
@@ -122,6 +126,7 @@ pub use motion::{
     css_ease_out, dim_span, ease_in_out_cubic, ease_in_out_expo, ease_out_cubic, ease_out_expo,
     ease_out_quad, entrance_span, glow_fill, mix, paced, smoothstep, spring,
 };
+pub use notch::{Notches, notch_travel};
 pub use notice::Notice;
 pub use option_card::OptionCard;
 pub use otp::{OtpInput, OtpSlots};

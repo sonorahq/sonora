@@ -1,9 +1,10 @@
 //! The parametric equalizer: the curve a user edits and the settings keep, the response that
-//! curve promises, and the presets. `stage` runs the filters and `shared` carries a curve from
-//! its one writer to every output.
+//! curve promises, and the presets. `stage` runs the filters, `limiter` holds the output under
+//! full scale, and `shared` carries a curve from its one writer to every output.
 
 pub mod apo;
 mod design;
+mod limiter;
 mod shared;
 mod stage;
 
@@ -12,6 +13,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 use design::{Biquad, Coefficients, Shape, phi};
+pub(crate) use limiter::Limiter;
 pub use shared::{Edit, Equalizer, EqualizerWriter};
 pub(crate) use stage::FilterStage;
 pub use stage::MAX_CHANNELS;

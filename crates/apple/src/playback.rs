@@ -21,7 +21,6 @@ use music::cenc::Media;
 use music::vault::Shelf;
 use music::{Ask, Encoding, PlaybackFactory, TrackId};
 use rodio::Source as _;
-use sound::aac::Aac;
 use sound::decode::{self, Decoded};
 use sound::trim;
 
@@ -162,7 +161,7 @@ impl Fetch for Apple {
         let id = track.provider()?;
         let media = &loaded.media;
         if media.is_plain() {
-            let mut builder = rodio::Decoder::builder()
+            let mut builder = decode::builder()
                 .with_data(decode::Media::new(media.reader()))
                 .with_seekable(true);
             if let Some(total) = media.total() {
@@ -191,8 +190,7 @@ impl Fetch for Apple {
             Some(entry) => media.reader_at(entry),
             None => media.reader(),
         };
-        let decoder = match rodio::Decoder::builder()
-            .with_symphonia_decoder::<Aac>()
+        let decoder = match decode::builder()
             .with_data(decode::Media::new(reader))
             .with_seekable(false)
             .build()

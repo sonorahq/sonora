@@ -8,6 +8,7 @@ common-not-available = 사용할 수 없음
 common-unavailable = { $name } (사용 불가)
 common-cancel = 취소
 common-save = 저장
+common-required = 필수
 common-delete = 삭제
 common-play = 재생
 common-more = 더보기
@@ -98,6 +99,7 @@ panels-slot-title-end = 제목 표시줄(끝)
 panels-slot-sidebar = 사이드바
 panels-slot-library = 사이드바 라이브러리
 panels-slot-player = 플레이어 바
+panels-slot-player-end = 플레이어 바(끝)
 library-liked-songs = 즐겨찾기
 library-no-songs = 즐겨찾기한 곡이 아직 없습니다.
 library-no-albums = 저장된 앨범이 아직 없습니다.
@@ -215,6 +217,7 @@ kind-album = 앨범
 kind-playlist = 플레이리스트
 kind-folder = 폴더
 kind-station = 라디오 방송국
+kind-provider-station = 방송국
 
 # song languages
 language-ar = 아랍어

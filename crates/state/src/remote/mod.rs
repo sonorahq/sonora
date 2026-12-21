@@ -38,6 +38,8 @@ const KEPT_COVERS: usize = 32;
 const COVER_TIMEOUT: Duration = Duration::from_secs(20);
 
 struct Attached {
+    /// The window the Windows controls hang off, so a new main or mini window takes them over.
+    hwnd: Option<usize>,
     _remote: Entity<Remote>,
 }
 
@@ -55,18 +57,23 @@ enum Command {
     Forward(Duration),
     Back(Duration),
     Volume(f64),
-    /// Only MPRIS carries shuffle and repeat, souvlaki has neither.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    /// MPRIS and the Windows transport controls carry shuffle and repeat, macOS has neither.
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
     Shuffle(bool),
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
     Repeat(Repeat),
 }
 
 /// Publishes what plays to the system media controls and carries their requests back. The
 /// window handle is only read on Windows, where the controls hang off the window.
 pub fn attach(hwnd: Option<*mut c_void>, cx: &mut App) {
-    if cx.has_global::<Attached>() {
-        return;
+    let window = hwnd.map(|hwnd| hwnd as usize);
+    if let Some(attached) = cx.try_global::<Attached>() {
+        if !cfg!(windows) || attached.hwnd == window {
+            return;
+        }
+        // The old controls hang off a window that is closing, so new ones replace them.
+        cx.remove_global::<Attached>();
     }
     let (sender, receiver) = mpsc::unbounded_channel();
     let controls = match Controls::new(hwnd, sender, cx) {
@@ -83,7 +90,10 @@ pub fn attach(hwnd: Option<*mut c_void>, cx: &mut App) {
     let io = Io::global(cx);
     let remote = cx.new(|cx| Remote::new(controls, receiver, playback, queue, cover, io, cx));
     remote.update(cx, |remote, cx| remote.publish(cx));
-    cx.set_global(Attached { _remote: remote });
+    cx.set_global(Attached {
+        hwnd: window,
+        _remote: remote,
+    });
 }
 
 pub struct Remote {
@@ -190,9 +200,9 @@ impl Remote {
                     shift(playback, playback.position().saturating_sub(step), cx)
                 }
                 Command::Volume(level) => playback.set_volume(level as f32, cx),
-                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
                 Command::Repeat(repeat) => playback.set_repeat(repeat, cx),
-                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
                 Command::Shuffle(on) => playback.set_shuffle(on, cx),
             });
     }

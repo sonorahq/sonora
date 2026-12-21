@@ -20,6 +20,7 @@ pub enum Edit {
 pub struct EqualizerWriter {
     shared: Arc<Shared>,
     enabled: bool,
+    limiter: bool,
     curve: Curve,
     tone: Tone,
     /// The curve the outputs play, `curve` under `tone`.
@@ -37,6 +38,8 @@ pub struct Equalizer(Arc<Shared>);
 #[derive(Clone, Copy)]
 pub(crate) struct Snapshot {
     pub enabled: bool,
+    /// Whether the output is limited under full scale while the equalizer is on.
+    pub limiter: bool,
     /// Bumped by every replacing edit, so a reader that missed the edit under later glides still
     /// replaces.
     pub replaces: u32,
@@ -50,6 +53,7 @@ struct Shared {
     /// Odd while a write is under way.
     seq: AtomicU32,
     enabled: AtomicBool,
+    limiter: AtomicBool,
     replaces: AtomicU32,
     preamp: AtomicU64,
     slots: [Slot; SLOTS],
@@ -69,10 +73,11 @@ const ENABLED_BIT: u64 = 1 << 8;
 const OCTAVES_BIT: u64 = 1 << 9;
 
 impl EqualizerWriter {
-    pub fn new(enabled: bool, curve: Curve) -> Self {
+    pub fn new(enabled: bool, limiter: bool, curve: Curve) -> Self {
         let shared = Arc::new(Shared {
             seq: AtomicU32::new(0),
             enabled: AtomicBool::new(false),
+            limiter: AtomicBool::new(false),
             replaces: AtomicU32::new(0),
             preamp: AtomicU64::new(0f64.to_bits()),
             slots: std::array::from_fn(|_| Slot::default()),
@@ -81,6 +86,7 @@ impl EqualizerWriter {
         let mut writer = Self {
             shared,
             enabled,
+            limiter,
             played: curve.toned(Tone::default()),
             curve,
             tone: Tone::default(),
@@ -101,6 +107,20 @@ impl EqualizerWriter {
 
     pub fn curve(&self) -> &Curve {
         &self.curve
+    }
+
+    /// Whether the output is limited under full scale while the equalizer is on.
+    pub fn limiter(&self) -> bool {
+        self.limiter
+    }
+
+    /// Turns the limiter on or off. The outputs crossfade to it, so the switch does not click.
+    pub fn set_limiter(&mut self, limiter: bool) {
+        if limiter == self.limiter {
+            return;
+        }
+        self.limiter = limiter;
+        self.publish(Edit::Glide);
     }
 
     pub fn tone(&self) -> Tone {
@@ -179,6 +199,7 @@ impl EqualizerWriter {
         shared.seq.fetch_add(1, Ordering::Relaxed);
         fence(Ordering::Release);
         shared.enabled.store(self.enabled, Ordering::Relaxed);
+        shared.limiter.store(self.limiter, Ordering::Relaxed);
         shared.preamp.store(preamp.to_bits(), Ordering::Relaxed);
         for (slot, filter) in shared.slots.iter().zip(&self.held) {
             slot.store(filter.as_ref());
@@ -201,6 +222,7 @@ impl Equalizer {
         }
         let snapshot = Snapshot {
             enabled: shared.enabled.load(Ordering::Relaxed),
+            limiter: shared.limiter.load(Ordering::Relaxed),
             replaces: shared.replaces.load(Ordering::Relaxed),
             preamp_db: f64::from_bits(shared.preamp.load(Ordering::Relaxed)),
             filters: std::array::from_fn(|i| shared.slots[i].load()),

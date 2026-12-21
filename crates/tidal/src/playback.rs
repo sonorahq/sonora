@@ -22,8 +22,7 @@ use music::{Ask, Encoding, PlaybackFactory, Quality, TrackId};
 use reqwest::header::HeaderMap;
 use rodio::Source as _;
 use serde::{Deserialize, Serialize};
-use sound::aac::Aac;
-use sound::decode::{Decoded, Media};
+use sound::decode::{self, Decoded, Media};
 use sound::ranged::{self, Address, Backoff, Failure, Resuming, Span};
 use sound::stream::{self, Reader, Stream};
 
@@ -740,8 +739,7 @@ fn landing(stream: &Stream<Long>, timeline: &Mutex<Timeline>, at: Duration) -> O
 
 /// A seekable decoder over the whole of a track that is one file.
 fn file_decoder(id: &str, stream: &Stream<Long>) -> Option<rodio::Decoder<'static, Media>> {
-    let builder = rodio::Decoder::builder()
-        .with_symphonia_decoder::<Aac>()
+    let builder = decode::builder()
         .with_data(Media::new(stream.reader()))
         .with_seekable(true);
     let builder = match stream.total() {

@@ -865,6 +865,8 @@ impl QueuePanel {
             Whence::CollectionRadio(RadioSeed::Playlist) => Destination::Playlist(id),
             Whence::CollectionRadio(RadioSeed::Artist) => Destination::Artist(id),
             Whence::Saved | Whence::Local => Destination::Library(LibraryTab::Songs),
+            // A station has no page, and Home is where its stations are listed.
+            Whence::Station => Destination::Home,
         };
         let name = match origin.whence {
             Whence::Saved => match Sonora::global(cx).library.read(cx).shape(Shelf::Streaming) {
@@ -875,7 +877,9 @@ impl QueuePanel {
             Whence::Radio | Whence::CollectionRadio(_) => {
                 t!("queue-from-radio", name = origin.name.as_deref()?)
             }
-            Whence::Album | Whence::Playlist | Whence::Artist => origin.name.clone()?,
+            Whence::Album | Whence::Playlist | Whence::Artist | Whence::Station => {
+                origin.name.clone()?
+            }
         };
 
         Some((name, place))
@@ -1074,6 +1078,7 @@ impl Render for QueuePanel {
             .child(
                 PanelHeader::new("queue-title")
                     .titled(self.panel.titled)
+                    .corner(self.panel.corner)
                     .when_some(controls, PanelHeader::controls),
             )
             .child(

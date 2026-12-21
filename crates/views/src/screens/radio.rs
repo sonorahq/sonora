@@ -256,7 +256,7 @@ impl RadioView {
             SharedString::from(format!("radio-station-{}", listed.key())),
             SharedString::from(listed.station.name.clone()),
         )
-        .cover(listed.station.cover.clone())
+        .cover(listed.station.artwork().map(str::to_owned))
         .fallback("icons/radio.svg")
         .tint(tint)
         .hint()

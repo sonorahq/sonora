@@ -15,7 +15,7 @@ pub(super) fn read(text: &str) -> Option<Linked> {
     let segments = link::segments(&url);
     let at = segments
         .iter()
-        .position(|part| matches!(*part, "album" | "song" | "artist" | "playlist"))?;
+        .position(|part| matches!(*part, "album" | "song" | "artist" | "playlist" | "station"))?;
     let id = segments.get(at + 1..)?.last()?.to_string();
     match segments[at] {
         "album" => match link::query(&url, "i") {
@@ -24,6 +24,38 @@ pub(super) fn read(text: &str) -> Option<Linked> {
         },
         "song" => Some(Linked::Track(id)),
         "artist" => Some(Linked::Artist(id)),
+        "station" => Some(Linked::Station(id)),
         _ => Some(Linked::Playlist(id)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_station_link_names_a_station() {
+        assert_eq!(
+            read(
+                "https://music.apple.com/de/station/peters-sender/ra.u-6e4d72dd33513ccc1abb70ff757aa95f"
+            ),
+            Some(Linked::Station(
+                "ra.u-6e4d72dd33513ccc1abb70ff757aa95f".into()
+            ))
+        );
+        assert_eq!(
+            read("https://music.apple.com/us/station/ra.978194965"),
+            Some(Linked::Station("ra.978194965".into()))
+        );
+    }
+
+    #[test]
+    fn a_playlist_still_opens_as_one() {
+        assert_eq!(
+            read("https://music.apple.com/de/playlist/today/pl.f4d106fed2bd41149aaacabb233eb5eb"),
+            Some(Linked::Playlist(
+                "pl.f4d106fed2bd41149aaacabb233eb5eb".into()
+            ))
+        );
     }
 }

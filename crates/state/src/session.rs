@@ -78,6 +78,16 @@ pub enum SessionState {
     Failed(Failure),
 }
 
+/// The session a sign-in started from, which a failed or cancelled sign-in goes back to.
+struct Resume {
+    index: usize,
+    /// The signed-in or offline state the session was in.
+    state: SessionState,
+    /// Where the account's server was, so a sign-in that moves it to another server replaces
+    /// the session rather than carrying the old server's queue and caches over.
+    location: Option<String>,
+}
+
 pub enum SessionEvent {
     SignedIn,
     SignedOut,
@@ -120,6 +130,9 @@ pub struct ProviderInfo {
     /// The accounts or channels the stored sign-in can act as without signing in again, the
     /// one in use marked. A switch between them is offered once there are two.
     pub identities: Vec<music::Identity>,
+    /// The stored sign-in to a server of the user's own, which settings offers to edit. `None`
+    /// for a slot with nothing stored and for a provider whose sign-in cannot be edited.
+    pub connection: Option<Box<music::Connection>>,
     pub active: bool,
     pub pending: bool,
     pub error: Option<Failure>,
@@ -142,7 +155,7 @@ pub struct Session {
     providers: Vec<Arc<dyn MusicProvider>>,
     active: Option<usize>,
     awaiting: Option<usize>,
-    resume: Option<(usize, UserProfile)>,
+    resume: Option<Resume>,
     /// The providers a restore has already given up on, so falling back never comes round to
     /// one of them again. A sign-in that lands empties it.
     passed: Vec<usize>,
@@ -505,6 +518,10 @@ impl Session {
                     identities: match stored[index] {
                         true => provider.identities(),
                         false => Vec::new(),
+                    },
+                    connection: match stored[index] {
+                        true => provider.connection().map(Box::new),
+                        false => None,
                     },
                     active: self.active == Some(index),
                     pending: self.awaiting == Some(index),
@@ -1096,7 +1113,13 @@ impl Session {
             return;
         };
         self.resume = match &self.state {
-            SessionState::SignedIn(profile) => self.active.map(|active| (active, profile.clone())),
+            SessionState::SignedIn(_) | SessionState::Offline(_) => {
+                self.active.map(|active| Resume {
+                    index: active,
+                    state: self.state.clone(),
+                    location: self.providers[active].location(),
+                })
+            }
             _ => None,
         };
         self.error = None;
@@ -1175,9 +1198,9 @@ impl Session {
         self.window_task = None;
         self.awaiting = None;
         self.error = None;
-        if let Some((index, profile)) = self.resume.take() {
-            self.active = Some(index);
-            self.state = SessionState::SignedIn(profile);
+        if let Some(resume) = self.resume.take() {
+            self.active = Some(resume.index);
+            self.state = resume.state;
             cx.notify();
             return;
         }
@@ -1443,10 +1466,15 @@ impl Session {
     fn signed_in(&mut self, session: ProviderSession, index: usize, cx: &mut Context<Self>) {
         let local = self.local_only;
         self.local_only = false;
-        let replaced = self
-            .resume
-            .take()
-            .is_some_and(|(held, profile)| held != index || profile.id != session.profile.id);
+        let location = self.providers[index].location();
+        let replaced = self.resume.take().is_some_and(|resume| {
+            resume.index != index
+                || resume.location != location
+                || match resume.state {
+                    SessionState::SignedIn(profile) => profile.id != session.profile.id,
+                    _ => false,
+                }
+        });
         if local || replaced {
             self.drop_previous_session(cx);
         }
@@ -1600,17 +1628,20 @@ impl Session {
 
     fn failed(&mut self, error: &Error, cx: &mut Context<Self>) {
         let failure = Failure::new(error);
-        Network::failed(&format!("{error:#}"), cx);
         if let Some(failed) = self.awaiting.or(self.active) {
             self.error = Some((failed, failure.clone()));
         }
         // Only a restore may end up offline. A sign-in the user is watching says what went
-        // wrong on the page they started it from.
+        // wrong on the page they started it from, since a mistyped address reads the same as a
+        // lost connection and must not stop the account still in use.
         let restoring = self.awaiting.is_none();
+        if restoring {
+            Network::failed(&format!("{error:#}"), cx);
+        }
         self.awaiting = None;
-        if let Some((index, profile)) = self.resume.take() {
-            self.active = Some(index);
-            self.state = SessionState::SignedIn(profile);
+        if let Some(resume) = self.resume.take() {
+            self.active = Some(resume.index);
+            self.state = resume.state;
             cx.notify();
             return;
         }

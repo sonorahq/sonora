@@ -48,7 +48,8 @@ const BRANCH: Option<&str> = match option_env!("SONORA_BRANCH") {
 /// Tells whether the page a refresh reloaded is still waiting for its data.
 pub(crate) type Busy = Box<dyn Fn(&App) -> bool>;
 
-/// The height of AppKit's traffic-light buttons, which the bar centres them by.
+/// The height of AppKit's traffic-light buttons in screen points, which the interface scale does
+/// not enlarge.
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS_SIZE: f32 = 14.;
 /// The extra room round corners leave before the traffic lights, since their wider curve
@@ -61,7 +62,8 @@ const TITLE_BAR_BORDER: f32 = 1.;
 /// Where hidden traffic lights go: past the window's left edge, where nothing draws or hits them.
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS_HIDDEN: f32 = -200.;
-/// The width of the three traffic lights and the gap the title bar leaves after them.
+/// The width of the three traffic lights and the gap the title bar leaves after them, in screen
+/// points like their height.
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS_SPAN: f32 = 65.;
 
@@ -380,8 +382,6 @@ impl TitleBar {
         // accounts or channels lists those. One with a single account switches at once, like
         // any other provider.
         let mut services: Vec<MenuItem> = Vec::new();
-        // a row that opens a submenu carries a tick and a chevron beside the provider's name
-        let mut submenus = false;
         for group in groups {
             let (kind, name) = (group[0].kind, group[0].name);
             let spare = spares
@@ -426,7 +426,6 @@ impl TitleBar {
             let rule = add
                 .as_ref()
                 .map(|_| MenuItem::separator(SharedString::from(format!("account-{kind}-rule"))));
-            submenus = true;
             services.push(
                 MenuItem::new(SharedString::from(format!("account-{kind}-group")), name)
                     .icon(ProviderMark::of(kind).logo())
@@ -466,10 +465,9 @@ impl TitleBar {
                 Picker::icon("account", &self.popovers, "icons/circle-user-round.svg")
                     .tooltip("tool-account")
                     .name(t!("tool-account"))
-                    .width(match submenus {
-                        true => Picker::WIDE,
-                        false => Picker::REGULAR,
-                    })
+                    // a row that opens a submenu carries a tick and a chevron beside the
+                    // provider's name, so the menu widens just enough for them
+                    .fit()
                     .items(own)
                     .items(own_rule)
                     .items(services)
@@ -555,7 +553,8 @@ impl Render for TitleBar {
         let controls = settings.window_controls() && !window_fullscreen;
         // Fullscreen hides the traffic lights, so the toggle sits as far from the left edge as
         // the right sidebar's toggle does from the right.
-        let inset = traffic_lights_inset(settings, height).filter(|_| !window_fullscreen);
+        let inset =
+            traffic_lights_inset(settings, height, window.zoom()).filter(|_| !window_fullscreen);
         let decorated = cfg!(not(target_os = "macos")) && controls;
         let leading = decorated && settings.controls_on_left();
         #[cfg(not(target_os = "macos"))]
@@ -719,40 +718,42 @@ impl Render for TitleBar {
 /// Where AppKit's traffic lights sit for the current settings and a title bar of `height`,
 /// measured from the window's top-left corner. They are centred in the bar and kept as far from
 /// the left edge as from the top, which centres them in the corner, with a little more room for
-/// round corners. Hidden controls are moved off the window, since AppKit rebuilds them.
+/// round corners. Hidden controls are moved off the window, since AppKit rebuilds them. `zoom`
+/// is the window's interface scale, which grows the bar but not AppKit's buttons.
 #[cfg(target_os = "macos")]
-pub fn traffic_lights(settings: &AppSettings, height: Pixels) -> gpui::Point<Pixels> {
+pub fn traffic_lights(settings: &AppSettings, height: Pixels, zoom: f32) -> gpui::Point<Pixels> {
     let left = match settings.window_controls() {
-        true => traffic_lights_left(settings, height),
+        true => traffic_lights_left(settings, height, zoom),
         false => gpui::px(TRAFFIC_LIGHTS_HIDDEN),
     };
-    gpui::point(left, traffic_lights_offset(height))
+    gpui::point(left, traffic_lights_offset(height, zoom))
 }
 
 #[cfg(target_os = "macos")]
-fn traffic_lights_left(settings: &AppSettings, height: Pixels) -> Pixels {
+fn traffic_lights_left(settings: &AppSettings, height: Pixels, zoom: f32) -> Pixels {
     let pad = match settings.window_rounding() {
-        ui::Rounding::Round => gpui::px(TRAFFIC_LIGHTS_ROUND_PAD),
+        ui::Rounding::Round => gpui::px(TRAFFIC_LIGHTS_ROUND_PAD / zoom),
         _ => Pixels::ZERO,
     };
-    traffic_lights_offset(height) + pad
+    traffic_lights_offset(height, zoom) + pad
 }
 
 #[cfg(target_os = "macos")]
-fn traffic_lights_offset(height: Pixels) -> Pixels {
-    let room = height - gpui::px(TITLE_BAR_BORDER + TRAFFIC_LIGHTS_SIZE);
+fn traffic_lights_offset(height: Pixels, zoom: f32) -> Pixels {
+    let room = height - gpui::px(TITLE_BAR_BORDER + TRAFFIC_LIGHTS_SIZE / zoom);
     room / 2.
 }
 
 /// How far past the traffic lights the title bar's content starts while macOS shows them, or
 /// `None` when it takes the same padding as the right edge.
-fn traffic_lights_inset(settings: &AppSettings, height: Pixels) -> Option<Pixels> {
+fn traffic_lights_inset(settings: &AppSettings, height: Pixels, zoom: f32) -> Option<Pixels> {
     #[cfg(target_os = "macos")]
     if settings.window_controls() {
-        return Some(traffic_lights_left(settings, height) + gpui::px(TRAFFIC_LIGHTS_SPAN));
+        let span = gpui::px(TRAFFIC_LIGHTS_SPAN / zoom);
+        return Some(traffic_lights_left(settings, height, zoom) + span);
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = (settings, height);
+    let _ = (settings, height, zoom);
     None
 }
 

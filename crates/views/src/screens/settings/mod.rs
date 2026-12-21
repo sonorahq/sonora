@@ -96,6 +96,8 @@ enum Slot {
     CommunityThemes,
     Icons,
     Corners,
+    /// How large the whole interface draws, as a stepper of percents.
+    Scale,
     /// The typeface and the text size, chosen in one row.
     Font,
     /// The image laid behind the whole window: its file's name, and the buttons that pick
@@ -313,6 +315,9 @@ pub struct SettingsView {
     /// The fields of a sign-in to a server of the user's own.
     credentials: Credentials,
     credentials_for: Option<&'static str>,
+    /// Whether the credentials dialog edits the stored sign-in of `credentials_for` rather than
+    /// making a new one.
+    editing_credentials: bool,
     secret: Entity<Input>,
     manual_secret: Option<(&'static str, &'static str)>,
     scrobbling: Entity<Scrobbling>,
@@ -557,6 +562,7 @@ impl SettingsView {
             deleting_theme: None,
             credentials: Credentials::new(cx),
             credentials_for: None,
+            editing_credentials: false,
             secret: cx.new(|cx| Input::new("login-cookie-hint", cx)),
             manual_secret: None,
             sign_in_for: None,
@@ -1174,6 +1180,7 @@ impl SettingsView {
                 )
                 .into(),
             ),
+            Slot::Scale => (t!("settings-scale"), t!("settings-scale-detail")),
             Slot::Motion => (t!("settings-motion"), t!("settings-motion-detail")),
             Slot::Pace => (t!("settings-pace"), t!("settings-pace-detail")),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -1417,6 +1424,7 @@ impl SettingsView {
             Slot::FullscreenLyricsSize => self.fullscreen_lyrics_size_row(cx),
             Slot::BlurLyrics => self.blur_lyrics_row(cx),
             Slot::ScrollPlainLyrics => self.scroll_plain_lyrics_row(cx),
+            Slot::Scale => self.scale_row(cx),
             Slot::Font => self.font_row(cx),
             Slot::Motion => self.motion_row(cx),
             Slot::Pace => self.pace_row(cx),

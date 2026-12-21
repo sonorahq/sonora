@@ -91,6 +91,8 @@
             || builtins.elem relative [
               "docs"
               "docs/THIRD-PARTY.md"
+              "scripts"
+              "scripts/install-licenses.sh"
             ];
         };
 
@@ -126,7 +128,6 @@
             else
               [ ];
 
-          inherit (pkgs.stdenv.hostPlatform) system;
           rustToolchain = pkgs.rust-bin.stable.${toolchainChannel}.minimal;
 
           # WebKit plays a page's media through GStreamer and aborts its web process when no
@@ -144,15 +145,15 @@
           # WebKit reads its font settings from org.gnome.desktop.interface, and a session without
           # GNOME lists no schema for it. The defaults it falls back on mismeasure text, which on
           # Google's sign-in page collapsed the whole layout into one narrow column.
-          gsettingsSchemas = lib.concatMapStringsSep ":" (
-            package: "${package}/share/gsettings-schemas/${package.name}"
-          ) (
-            with pkgs;
-            [
-              gsettings-desktop-schemas
-              gtk3
-            ]
-          );
+          gsettingsSchemas =
+            lib.concatMapStringsSep ":" (package: "${package}/share/gsettings-schemas/${package.name}")
+              (
+                with pkgs;
+                [
+                  gsettings-desktop-schemas
+                  gtk3
+                ]
+              );
 
           alsaPluginDirectory = pkgs.symlinkJoin {
             name = "sonora-alsa-plugins";
@@ -319,17 +320,7 @@
                       LICENSE_DIR="$out/share/licenses/sonora"
                     ''
                 }
-                install -Dm444 "$src/COPYING" "$LICENSE_DIR/LICENSE"
-                install -Dm444 "$src/docs/THIRD-PARTY.md" "$LICENSE_DIR/THIRD-PARTY.md"
-                install -Dm444 "$src/assets/fonts/LICENSE.txt" \
-                  "$LICENSE_DIR/sonora/LICENSE.Inter"
-                for licence in "$src/assets/icons"/*/LICENSE; do
-                  pack="$(basename "$(dirname "$licence")")"
-                  install -Dm444 "$licence" \
-                    "$LICENSE_DIR/icons/LICENSE.$pack"
-                done
-                install -Dm444 "$src/assets/icons/LICENSE" \
-                  "$LICENSE_DIR/icons/LICENSE"
+                bash "$src/scripts/install-licenses.sh" "$LICENSE_DIR"
 
                 ${lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
                   installShellCompletion --cmd sonora \

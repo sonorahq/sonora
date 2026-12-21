@@ -1,12 +1,13 @@
 use std::cell::Cell as Slot;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Context, DragMoveEvent, Empty, EntityId, ListState, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, ScrollHandle, SpringConfig, Task, WeakEntity, Window,
-    anchored, deferred, div, img, point, px,
+    MouseDownEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SpringConfig, Task,
+    WeakEntity, Window, anchored, deferred, div, img, point, px,
 };
 
 use crate::glide::Glide;
@@ -43,6 +44,11 @@ const ACTIVE: f32 = 0.55;
 const MIDDLE_SCROLL_DEADZONE: Pixels = px(8.);
 const MIDDLE_SCROLL_SPEED: f32 = 16.;
 const MIDDLE_SCROLL_MAX_SPEED: f32 = 200000.;
+/// How far inside a snap band a scroll may land and still count as at its end.
+const SNAP_SLACK: Pixels = px(0.5);
+/// The longest a middle-button auto-scroll takes to cross the snap band, however slowly it was
+/// moving when it came in.
+const SNAP_CROSSING: Duration = Duration::from_millis(250);
 /// The glyph drawn where a middle-button auto-scroll was pressed, as browsers do.
 const MIDDLE_SCROLL_MARKER: &str = "icons/scroll.svg";
 
@@ -117,6 +123,8 @@ struct Grab {
     owner: EntityId,
     start: Slot<Pixels>,
     offset: Slot<Pixels>,
+    /// Where the drag last put the region, which tells the way it is heading.
+    last: Slot<Pixels>,
 }
 
 /// One middle-button auto-scroll: `origin` is where the button went down and
@@ -130,6 +138,9 @@ struct MiddleGrip {
     last: Instant,
     armed: bool,
     dragged: bool,
+    /// The speed in pixels a second, signed down, the auto-scroll crosses the snap band at once
+    /// it has come in, while it is inside.
+    crossing: Option<f32>,
 }
 
 impl Render for Grab {
@@ -193,6 +204,17 @@ pub struct Scrollbar {
     /// The part of the offset `quantize` rounded off, which the next frame adds back so motion
     /// smaller than a device pixel per frame still adds up.
     remainder: Slot<Pixels>,
+    /// The offsets the reader's scroll glides through rather than lands in. See
+    /// [`Self::snap_past`].
+    snap_band: Option<Range<Pixels>>,
+    /// Whether the glide under way is one that carries a scroll through the snap band.
+    snapping: bool,
+    /// Where the region stood when the bar last checked it against the snap band, which tells
+    /// the way it has moved since.
+    checked: Pixels,
+    /// The way an auto-scroll that ended inside the snap band was crossing it, down when true,
+    /// which the region keeps to on its way out.
+    heading: Option<bool>,
 }
 
 impl Scrollbar {
@@ -222,6 +244,10 @@ impl Scrollbar {
             nudges: 0,
             middle_scroll: None,
             remainder: Slot::new(Pixels::ZERO),
+            snap_band: None,
+            snapping: false,
+            checked: Pixels::ZERO,
+            heading: None,
         }
     }
 
@@ -356,6 +382,7 @@ impl Scrollbar {
     /// no smoothing, but it is still theirs, and anything following the view has
     /// to know to stop.
     pub fn stirred(&mut self) {
+        self.taken_over();
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
@@ -365,7 +392,17 @@ impl Scrollbar {
         self.nudges = self.nudges.wrapping_add(1);
     }
 
+    /// Lets go of whatever carried the region through the snap band, since another scroll took
+    /// it over.
+    fn taken_over(&mut self) {
+        self.snapping = false;
+        if let Some(middle) = self.middle_scroll.as_mut() {
+            middle.crossing = None;
+        }
+    }
+
     pub fn nudge(&mut self, window: &mut Window) {
+        self.taken_over();
         self.following = false;
         self.nudges = self.nudges.wrapping_add(1);
         match &self.list {
@@ -375,6 +412,7 @@ impl Scrollbar {
     }
 
     pub fn aim(&mut self, to: Pixels, window: &mut Window) {
+        self.taken_over();
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.aim(list, point(Pixels::ZERO, to), window),
@@ -384,10 +422,29 @@ impl Scrollbar {
     }
 
     pub fn place(&mut self, at: Pixels) {
+        self.taken_over();
         let across = self.scroll.offset().x;
         match &self.list {
             Some(list) => self.glide.jump(list, point(Pixels::ZERO, at)),
             None => self.glide.jump(&self.scroll, point(across, at)),
+        }
+        self.seen = match &self.list {
+            Some(list) => list.scroll_px_offset_for_scrollbar().y,
+            None => self.scroll.offset().y,
+        };
+        self.following = true;
+    }
+
+    /// Puts the region at `at` like [`Self::place`], keeping the fraction of a pixel that layout
+    /// cannot show in [`Self::presentation`], for a region that creeps less than a pixel a frame.
+    pub fn place_fine(&mut self, at: Pixels, window: &Window) {
+        self.taken_over();
+        let across = self.scroll.offset().x;
+        match &self.list {
+            Some(list) => self.glide.jump_fine(list, point(Pixels::ZERO, at), window),
+            None => self
+                .glide
+                .jump_fine(&self.scroll, point(across, at), window),
         }
         self.seen = match &self.list {
             Some(list) => list.scroll_px_offset_for_scrollbar().y,
@@ -451,6 +508,82 @@ impl Scrollbar {
         }
     }
 
+    /// Keeps the region from standing inside the offsets of `band`. A scroll that would land
+    /// inside it, by whatever input, glides on through to the end it was heading for, in the same
+    /// motion. A region that cannot scroll as far as the band's end may rest at its foot.
+    pub fn snap_past(&mut self, band: Option<Range<Pixels>>) {
+        self.snap_band = band;
+    }
+
+    /// Takes a wheel or touchpad scroll the region has already moved by: a wheel's step glides
+    /// and a touchpad's lands as it is. When it would land inside the snap band, the region glides
+    /// on to the band's end in the scroll's direction instead. A touchpad scroll during that glide
+    /// is carried along by it rather than stopping it.
+    pub fn heard(&mut self, event: &ScrollEvent, window: &mut Window) {
+        let delta = event.delta.pixel_delta(window.line_height()).y;
+        let carried = event.delta.precise() && self.snapping && self.glide.gliding();
+        let landing = match event.delta.precise() {
+            true => {
+                if !carried {
+                    self.stirred();
+                }
+                self.offset()
+            }
+            false => {
+                self.nudge(window);
+                -self.goal()
+            }
+        };
+        if delta == Pixels::ZERO {
+            return;
+        }
+        // Fingers that leave the band take the scroll back from the glide.
+        if !self.snap_through(landing, delta < Pixels::ZERO, window) && carried {
+            self.stirred();
+        }
+    }
+
+    /// Glides on to the end of the snap band the way `down` points when the reader's scroll would
+    /// land at `to` inside it. Returns whether it did, in which case `to` is never applied.
+    fn snap_through(&mut self, to: Pixels, down: bool, window: &mut Window) -> bool {
+        let Some(band) = self.snap_band.clone() else {
+            return false;
+        };
+        // A region too short to scroll through the whole band rests at its foot.
+        let band = band.start..band.end.min(self.hidden());
+        let Some(goal) = snapped_past(to, band, down, window.scale_factor()) else {
+            return false;
+        };
+        self.aim(-goal, window);
+        self.snapping = true;
+        // The glide is the reader's own scroll carried on, so the bar shows for it as for any.
+        self.following = false;
+        true
+    }
+
+    /// Carries a region that came to stand inside the snap band by any way at all, a
+    /// middle-button auto-scroll, a jump or a resize among them, on to the end it was moving
+    /// toward, or to the nearer end when it did not move. A glide under way lands first, and a
+    /// middle-button auto-scroll crosses the band at its own speed.
+    fn keep_out_of_band(&mut self, window: &mut Window) {
+        let offset = self.offset();
+        let was = std::mem::replace(&mut self.checked, offset);
+        let heading = self.heading.take();
+        let Some(band) = self.snap_band.clone() else {
+            return;
+        };
+        let band = band.start..band.end.min(self.hidden());
+        if self.glide.gliding() || self.middle_scroll.is_some_and(|m| m.crossing.is_some()) {
+            return;
+        }
+        let down = match (heading, offset == was) {
+            (Some(down), _) => down,
+            (None, true) => offset - band.start > band.end - offset,
+            (None, false) => offset > was,
+        };
+        self.snap_through(offset, down, window);
+    }
+
     /// How far down the region is scrolled, whichever kind of scrolling it does.
     pub fn offset(&self) -> Pixels {
         self.target().offset()
@@ -488,6 +621,7 @@ impl Scrollbar {
             last: Instant::now(),
             armed: false,
             dragged: false,
+            crossing: None,
         });
         self.schedule_middle_scroll(window, cx);
         true
@@ -510,15 +644,27 @@ impl Scrollbar {
         self.schedule_middle_scroll(window, cx);
     }
 
-    pub fn middle_scroll_cancel(&mut self) {
-        self.middle_scroll = None;
+    /// Ends middle-button auto-scrolling. One that ends while crossing the snap band leaves the
+    /// region to glide on out of it the same way.
+    pub fn middle_scroll_cancel(&mut self, cx: &mut Context<Self>) {
+        let Some(middle) = self.middle_scroll.take() else {
+            return;
+        };
+        if let Some(crossing) = middle.crossing {
+            self.heading = Some(crossing > 0.);
+            cx.notify();
+        }
     }
 
     /// Answers a middle-button release at `position` the way a browser does. A press
     /// that was held and dragged ends with the release, while a plain click leaves the
     /// mode on until the next press. The release position counts as a drag too, since
     /// a pointer that left the window sends no moves. Returns whether the mode ended.
-    pub fn middle_scroll_release(&mut self, position: Point<Pixels>) -> bool {
+    pub fn middle_scroll_release(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(middle) = self.middle_scroll else {
             return false;
         };
@@ -527,7 +673,7 @@ impl Scrollbar {
         if !dragged {
             return false;
         }
-        self.middle_scroll = None;
+        self.middle_scroll_cancel(cx);
         true
     }
 
@@ -553,27 +699,72 @@ impl Scrollbar {
         let now = Instant::now();
         let elapsed = now.duration_since(middle.last).as_secs_f32().clamp(0., 0.1);
         middle.last = now;
+        // A glide carrying the region through the snap band runs its course first.
+        if self.snapping && self.glide.gliding() {
+            middle.crossing = None;
+            self.middle_scroll = Some(middle);
+            self.schedule_middle_scroll(window, cx);
+            return;
+        }
 
         let distance = middle.current - middle.origin.y;
         let direction = distance.signum();
         let distance = distance.abs() - MIDDLE_SCROLL_DEADZONE;
-        if distance <= Pixels::ZERO || elapsed <= 0. {
+        let speed = match distance > Pixels::ZERO {
+            true => {
+                direction
+                    * (distance.as_f32() * MIDDLE_SCROLL_SPEED * 2.).min(MIDDLE_SCROLL_MAX_SPEED)
+            }
+            false => 0.,
+        };
+        let target = self.target();
+        let hidden = self.maximum.unwrap_or_else(|| target.hidden());
+        let band = self
+            .snap_band
+            .clone()
+            .map(|band| band.start..band.end.min(hidden));
+        // Inside the snap band the scroll keeps the way and at least the speed it came in with.
+        let velocity = match middle.crossing.filter(|_| band.is_some()) {
+            Some(crossing)
+                if speed.signum() != crossing.signum() || speed.abs() < crossing.abs() =>
+            {
+                crossing
+            }
+            _ => speed,
+        };
+        if velocity == 0. {
             self.middle_scroll = Some(middle);
             return;
         }
 
-        let speed = (distance.as_f32() * MIDDLE_SCROLL_SPEED * 2.).min(MIDDLE_SCROLL_MAX_SPEED);
-        let target = self.target();
-        let hidden = self.maximum.unwrap_or_else(|| target.hidden());
-        let offset =
-            (target.offset() + px(direction * speed * elapsed)).clamp(Pixels::ZERO, hidden);
-        if offset != target.offset() {
+        let mut offset = (target.offset() + px(velocity * elapsed)).clamp(Pixels::ZERO, hidden);
+        // The crossing carries the region only to the band's end, and the pointer's own speed
+        // takes it on from there.
+        if let Some(band) = band.as_ref().filter(|_| velocity != speed) {
+            let scale = window.scale_factor();
+            offset = match velocity > 0. {
+                true => offset.min(px((band.end.as_f32() * scale).ceil() / scale)),
+                false => offset.max(px((band.start.as_f32() * scale).floor() / scale)),
+            };
+        }
+        middle.crossing = band
+            // The whole band counts here, not just past the slack, so the crossing holds from
+            // the first frame inside it even when quantizing moves the offset a fraction on.
+            .filter(|band| offset > band.start && offset < band.end)
+            .map(|band| {
+                let least = (band.end - band.start).as_f32() / SNAP_CROSSING.as_secs_f32();
+                middle
+                    .crossing
+                    .unwrap_or_else(|| velocity.signum() * velocity.abs().max(least))
+            });
+        let moving = offset != target.offset();
+        if moving {
             target.set_offset(offset);
             self.moved(offset, cx);
-            self.middle_scroll = Some(middle);
+        }
+        self.middle_scroll = Some(middle);
+        if moving || elapsed <= 0. || middle.crossing.is_some() {
             self.schedule_middle_scroll(window, cx);
-        } else {
-            self.middle_scroll = Some(middle);
         }
     }
 
@@ -660,6 +851,7 @@ impl Scrollbar {
     }
 
     fn moved(&mut self, offset: Pixels, cx: &mut Context<Self>) {
+        self.snapping = false;
         if let Some(list) = &self.list {
             self.glide.jump(list, list.scroll_px_offset_for_scrollbar());
             self.following = false;
@@ -678,13 +870,32 @@ impl Scrollbar {
     }
 }
 
+/// Where a scroll landing at `offset` has to glide on to so it rests outside `band`, if
+/// anywhere: the band's lower end when `down`, else its upper end, each on the whole device pixel
+/// just past it so whatever follows the band stands fully at that end.
+fn snapped_past(offset: Pixels, band: Range<Pixels>, down: bool, scale: f32) -> Option<Pixels> {
+    if !within(offset, &band) {
+        return None;
+    }
+    let goal = match down {
+        true => (band.end.as_f32() * scale).ceil(),
+        false => (band.start.as_f32() * scale).floor(),
+    };
+    Some(px(goal / scale).max(Pixels::ZERO))
+}
+
+/// Whether a region at `offset` stands inside `band` rather than at or past one of its ends.
+fn within(offset: Pixels, band: &Range<Pixels>) -> bool {
+    offset > band.start + SNAP_SLACK && offset < band.end - SNAP_SLACK
+}
+
 impl MiddleScroll {
     /// Makes `scrollbar` the only active middle-button auto-scroll target.
     pub fn activate(scrollbar: &gpui::Entity<Scrollbar>, cx: &mut App) {
         let previous = cx.default_global::<MiddleScroll>().0.take();
         if let Some(previous) = previous.filter(|previous| previous != scrollbar) {
             previous
-                .update(cx, |scrollbar, _| scrollbar.middle_scroll_cancel())
+                .update(cx, |scrollbar, cx| scrollbar.middle_scroll_cancel(cx))
                 .ok();
         }
         cx.default_global::<MiddleScroll>().0 = Some(scrollbar.downgrade());
@@ -696,7 +907,7 @@ impl MiddleScroll {
             return false;
         };
         active
-            .update(cx, |scrollbar, _| scrollbar.middle_scroll_cancel())
+            .update(cx, |scrollbar, cx| scrollbar.middle_scroll_cancel(cx))
             .ok();
         true
     }
@@ -708,7 +919,9 @@ impl MiddleScroll {
             return false;
         };
         let ended = active
-            .update(cx, |scrollbar, _| scrollbar.middle_scroll_release(position))
+            .update(cx, |scrollbar, cx| {
+                scrollbar.middle_scroll_release(position, cx)
+            })
             .unwrap_or(true);
         if ended {
             cx.default_global::<MiddleScroll>().0 = None;
@@ -732,6 +945,7 @@ impl MiddleScroll {
 impl Render for Scrollbar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.revive(window);
+        self.keep_out_of_band(window);
         let target = self.target();
         let viewport = target.viewport();
         let hidden = self.maximum.unwrap_or_else(|| target.hidden());
@@ -855,7 +1069,7 @@ impl Render for Scrollbar {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     let local = event.position.y
                         - jump.top()
                         - this.track_inset
@@ -864,6 +1078,9 @@ impl Render for Scrollbar {
                     let fraction = (local / travel).clamp(0., 1.);
                     let offset = hidden * fraction;
                     this.stirred();
+                    if this.snap_through(offset, offset > this.offset(), window) {
+                        return;
+                    }
                     jump.set_offset(offset);
                     this.moved(offset, cx);
                 }),
@@ -904,14 +1121,15 @@ impl Render for Scrollbar {
                             owner,
                             start: Slot::new(Pixels::ZERO),
                             offset: Slot::new(offset),
+                            last: Slot::new(offset),
                         },
                         |grab, _, window, cx| {
                             grab.start.set(window.mouse_position().y);
                             cx.new(|_| grab.clone())
                         },
                     )
-                    .on_drag_move(
-                        cx.listener(move |this, event: &DragMoveEvent<Grab>, _, cx| {
+                    .on_drag_move(cx.listener(
+                        move |this, event: &DragMoveEvent<Grab>, window, cx| {
                             let (start, base) = {
                                 let grab = event.drag(cx);
                                 if grab.owner != owner {
@@ -922,10 +1140,14 @@ impl Render for Scrollbar {
                             let moved = event.event.position.y - start;
                             let scrolled = base + moved * (hidden / travel);
                             let clamped = scrolled.clamp(Pixels::ZERO, hidden);
+                            let was = event.drag(cx).last.replace(clamped);
+                            if clamped == was || this.snap_through(clamped, clamped > was, window) {
+                                return;
+                            }
                             drag.set_offset(clamped);
                             this.moved(clamped, cx);
-                        }),
-                    )
+                        },
+                    ))
                     .glowed(theme.muted_foreground.opacity(ACTIVE * shown))
                     .on_hover(move |hovered, _, cx| {
                         bar.update(cx, |this, cx| {
@@ -991,5 +1213,38 @@ impl Render for Scrollbar {
             })
             .children(mark)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_landing_inside_the_band_glides_on_the_way_it_was_going() {
+        let band = px(100.)..px(160.);
+        assert_eq!(
+            snapped_past(px(110.), band.clone(), true, 1.),
+            Some(px(160.))
+        );
+        assert_eq!(snapped_past(px(150.), band, false, 1.), Some(px(100.)));
+        // The ends land on whole device pixels past the band, at a scale of 1.25 here.
+        assert_eq!(
+            snapped_past(px(130.), px(100.3)..px(160.3), true, 1.25),
+            Some(px(160.8))
+        );
+        assert_eq!(
+            snapped_past(px(130.), px(100.3)..px(160.3), false, 1.25),
+            Some(px(100.))
+        );
+    }
+
+    #[test]
+    fn a_landing_at_or_outside_the_band_stays() {
+        let band = px(100.)..px(160.);
+        assert_eq!(snapped_past(px(40.), band.clone(), true, 1.), None);
+        assert_eq!(snapped_past(px(100.2), band.clone(), true, 1.), None);
+        assert_eq!(snapped_past(px(159.8), band.clone(), false, 1.), None);
+        assert_eq!(snapped_past(px(400.), band, false, 1.), None);
     }
 }

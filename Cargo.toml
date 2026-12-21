@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.54.0"
+version = "0.55.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/sonorahq/sonora"
@@ -75,8 +75,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "469cee3ae1d5b6156f77a36ec01c3a60b94b6997" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "469cee3ae1d5b6156f77a36ec01c3a60b94b6997", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "863918372b0be02a0034968acaaf3ae2c1238dd0" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "863918372b0be02a0034968acaaf3ae2c1238dd0", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -233,6 +233,8 @@ symphonia = { version = "0.6.1", default-features = false, features = [
     "ogg",
     "isomp4",
 ] }
+# The decoder rodio's `symphonia-libopus` feature brings, named so `sound::opus` can wrap it.
+symphonia-adapter-libopus = "0.3"
 tempfile = "3.27"
 toml_edit = "0.25"
 tray-icon = { version = "0.28", default-features = false }
@@ -248,7 +250,8 @@ prost-types = "0.14"
 pulseaudio = "0.3.2"
 # Without a provider of its own, so reqwest stops compiling aws-lc-rs beside the ring every client
 # uses. The fork's sonora branch adds the feature, which upstream PR #12 (branch tls-features)
-# proposes, and several music folders per request (sonorahq/opensubsonic-rs, branch sonora).
+# proposes, several music folders per request and the cover art of radio stations
+# (sonorahq/opensubsonic-rs, branch sonora).
 opensubsonic = { version = "0.7", default-features = false, features = ["rustls-no-provider"] }
 tokio = { version = "1.54", features = [
     "rt-multi-thread",
@@ -287,13 +290,19 @@ symphonia-format-mkv = { git = "https://github.com/sonorahq/Symphonia", rev = "b
 symphonia-format-ogg = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
 symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
 # RustAudio/rodio#920, which moves rodio to Symphonia 0.6, with its seeks fixed to keep the channel
-# order and to end the track when a seek lands past what the demuxer can reach.
-rodio = { git = "https://github.com/sonorahq/rodio", rev = "aae5ad20127b258f293c1a073d3692bfa81c52ac" }
+# order and to end the track when a seek lands past what the demuxer can reach, and the cpal stream
+# under a device sink handed out so the PulseAudio stream can be renamed.
+rodio = { git = "https://github.com/sonorahq/rodio", rev = "d746358c795fd905a80ee1a28fca2dce14d5205b" }
 # cpal 0.18.2 plus RustAudio/cpal#1409, which lets the PulseAudio host name the application and
 # its streams instead of `cpal-pulseaudio-<pid>`, so Discord's screen share and volume mixers see
-# Sonora.
-cpal = { git = "https://github.com/sonorahq/cpal", rev = "a37ee787063ba91ba78d3c5edd54b5a1fc44036d" }
-opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "addaa7a4a17b796cc3b6d4bcdea2aa9559d6132c" }
+# Sonora, a rename of a PulseAudio stream while it plays, and an AVFoundation output on macOS,
+# which Spatialize Stereo needs.
+cpal = { git = "https://github.com/sonorahq/cpal", rev = "1be948b02370287ca34d83690c8f3405826de42e" }
+# pulseaudio 0.3.2 renaming a stream by its channel, which is how servers look it up, rather than
+# its sink-input index, so volume mixers can show the playing song. It also reads the negative
+# sink states pipewire-pulse sends for a sink in error, which otherwise fail the whole device list.
+pulseaudio = { git = "https://github.com/sonorahq/pulseaudio-rs", rev = "76a8baadf81ebe07b3fdef1bf8c67fb243477ca7" }
+opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "4033840b99116569af71ee5868f5ecc37e22c076" }
 
 [workspace.lints.clippy]
 redundant_clone = "warn"

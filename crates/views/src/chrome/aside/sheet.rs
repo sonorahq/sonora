@@ -15,7 +15,7 @@ use gpui::{
     StyleRefinement, Task, Window, canvas, div, ease_in_out, px,
 };
 use i18n::t;
-use music::{LyricsAttribution, LyricsHit, LyricsLine, TrackId};
+use music::{LyricsAttribution, LyricsHit, LyricsLine};
 use state::{
     AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, RomanizationScripts,
     Sonora,
@@ -86,9 +86,6 @@ const AWAY: Duration = Duration::from_secs(1);
 const PUT_REST: f32 = 0.5;
 /// How long before the song ends a plain sheet scrolling along with it reaches its end.
 const PLAIN_TAIL: Duration = Duration::from_secs(10);
-/// How far a scrolling plain sheet may move between frames, in pixels, and still count as its
-/// own step rather than the reader's scroll.
-const PLAIN_REST: f32 = 0.5;
 /// The longest step, in pixels, a plain sheet following the song takes at once. A longer one,
 /// after a seek or a return to the song, glides there.
 const PLAIN_STEP: f32 = 2.;
@@ -214,7 +211,8 @@ pub(crate) struct LyricsSheet {
     nudges: u64,
     pinned: bool,
     nudged: Option<Instant>,
-    verse_of: Option<TrackId>,
+    /// The song the sheet was laid out for, as [`state::Lyrics::song`] counts them.
+    verse_of: u64,
     verse_take: u64,
     placing: bool,
     /// The verse the sheet was last put on without a glide, and the offset it was put at. While
@@ -224,12 +222,9 @@ pub(crate) struct LyricsSheet {
     put: Option<(usize, Pixels)>,
     /// When the verses were last followed, which tells a sheet that was off screen for a while.
     drawn: Instant,
-    /// How far the reader scrolled a plain sheet away from where the song puts it, which it
-    /// keeps while it goes on scrolling at the song's pace.
-    plain_shift: Pixels,
-    /// Where a plain sheet scrolling with the song stood last frame, so a move between frames
-    /// tells the reader's scroll apart from the sheet's own.
-    plain_at: Option<Pixels>,
+    /// Whether a plain sheet scrolling with the song has been laid out since it last started
+    /// following, since its reach is only known once it has.
+    plain_laid: bool,
     pub(super) panel: PanelFrame,
     aiming: bool,
     rested: Option<Pixels>,
@@ -408,13 +403,12 @@ impl LyricsSheet {
             nudges: 0,
             pinned: true,
             nudged: None,
-            verse_of: None,
+            verse_of: 0,
             verse_take: 0,
             placing: false,
             put: None,
             drawn: Instant::now(),
-            plain_shift: Pixels::ZERO,
-            plain_at: None,
+            plain_laid: false,
             panel,
             aiming: false,
             rested: None,
@@ -809,8 +803,7 @@ impl LyricsSheet {
                 self.credit = Some(Credit::new(hit, language));
             }
         }
-        let following =
-            (self.verse_of.as_ref() != lyrics.following()).then(|| lyrics.following().cloned());
+        let following = (self.verse_of != lyrics.song()).then(|| lyrics.song());
         let take = lyrics.revision();
         let settings = self.settings.read(cx);
         let karaoke_effects = settings.karaoke_lyrics() && effects();
@@ -915,11 +908,14 @@ impl LyricsSheet {
             };
             self.pin_verse(focus, window, cx);
         }
+        // A song of no known length, such as one a station plays, gives plain lyrics nowhere to
+        // scroll to, so they stay put like lyrics that never follow the song.
         let plain = state == LyricsState::Ready
             && matches!(
                 self.lyrics.read(cx).current().map(|hit| &hit.lyrics),
                 Some(music::Lyrics::Plain { .. })
-            );
+            )
+            && !self.playback.read(cx).shown_time(cx).1.is_zero();
         match plain && self.settings.read(cx).scroll_plain_lyrics() {
             true => self.scroll_plain(position, singing, window, cx),
             false if lines.is_none() => {
@@ -1943,13 +1939,12 @@ impl LyricsSheet {
         self.rested = None;
         self.followed = None;
         self.nudged = None;
-        self.plain_shift = Pixels::ZERO;
-        self.plain_at = None;
+        self.plain_laid = false;
     }
 
     /// Scrolls a plain sheet along with the song, so its end comes into view `PLAIN_TAIL` before
-    /// the song ends. A reader who scrolls it moves it off that place, and it goes on at the same
-    /// pace from where they left it until the follow button brings it back.
+    /// the song ends. A reader who scrolls it stops it where they left it until the follow button
+    /// brings it back.
     fn scroll_plain(
         &mut self,
         position: Duration,
@@ -1960,14 +1955,20 @@ impl LyricsSheet {
         let (_, total) = self.playback.read(cx).shown_time(cx);
         let bar = self.verse_bar.read(cx);
         let (nudges, gliding, scroll) = (bar.nudges(), bar.gliding(), bar.scroll().clone());
+        let at = -(scroll.offset().y + bar.presentation().y);
+        let stirred = std::mem::replace(&mut self.nudges, nudges) != nudges;
+        if stirred {
+            self.pinned = false;
+        }
+        if !self.pinned {
+            return;
+        }
         // A new sheet is laid out only after this frame, so its reach is read again on the next.
-        if self.plain_at.is_none() {
+        if !std::mem::replace(&mut self.plain_laid, true) {
             window.request_animation_frame();
         }
         let reach = scroll.max_offset().y;
         if reach <= Pixels::ZERO || total.is_zero() {
-            self.nudges = nudges;
-            self.plain_at = Some(Pixels::ZERO);
             return;
         }
         let span = total.saturating_sub(PLAIN_TAIL);
@@ -1978,34 +1979,17 @@ impl LyricsSheet {
         if singing && along < 1. {
             self.keep_moving(window, cx);
         }
-        let at = -scroll.offset().y;
-        let due = reach * along;
-        let stirred = self.nudges != nudges;
-        self.nudges = nudges;
-        // A wheel glide goes on moving the sheet for a while after the last nudge.
-        let moved = !self.pinned
-            && (gliding
-                || self
-                    .plain_at
-                    .is_some_and(|was| f32::from(at - was).abs() > PLAIN_REST));
-        if stirred || moved {
-            self.pinned = false;
-            self.plain_shift = at - due;
-            self.plain_at = Some(at);
-            return;
-        }
-        let goal = snapped((due + self.plain_shift).clamp(Pixels::ZERO, reach), window);
+        let goal = (reach * along).clamp(Pixels::ZERO, reach);
         let gap = f32::from(goal - at).abs();
-        let glide = self.pinned
-            && gap > PLAIN_STEP
+        // A glide under way keeps chasing the moving goal rather than being cut short by a step.
+        let glide = (gliding || gap > PLAIN_STEP)
             && px(gap) < scroll.bounds().size.height
             && !cx.reduce_motion();
         self.verse_bar.update(cx, |bar, _| match glide {
             true => bar.aim(-goal, window),
-            false if gap > 0. => bar.place(-goal),
+            false if gap > 0. => bar.place_fine(-goal, window),
             false => {}
         });
-        self.plain_at = Some(goal);
     }
 
     /// Seeks to a verse and holds the panel on `row`, since until the clock reports the new

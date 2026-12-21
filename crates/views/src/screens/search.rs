@@ -9,7 +9,7 @@ use gpui::{
 };
 use i18n::t;
 use input::{OpenSearch, SEARCH_CONTEXT, SearchQueue};
-use music::{Album, Playlist, SavedArtist, Track};
+use music::{Album, Playlist, SavedArtist, Station, Track};
 use router::Destination;
 use state::{
     AlbumHit, AppSettings, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit,
@@ -46,7 +46,7 @@ const SUGGESTED: usize = 6;
 /// How many placeholder rows stand in while the first suggestions load.
 const SUGGESTED_WAITING: usize = 3;
 const ROW_GAP: f32 = 0.25;
-const SONGS: &[Kind] = &[Kind::Song, Kind::Station];
+const SONGS: &[Kind] = &[Kind::Song, Kind::Radio, Kind::Station];
 const ARTISTS: &[Kind] = &[Kind::Artist];
 const RELEASES: &[Kind] = &[Kind::Album, Kind::Playlist];
 use crate::shared::tracks::{PlaybackStatus, playback_status};
@@ -59,20 +59,22 @@ enum HitMenu {
     Album(AlbumHit),
     Playlist(PlaylistHit),
     Artist(ArtistHit),
-    Station(Listed),
+    Radio(Listed),
+    Station(Box<Station>),
 }
 
 impl HitMenu {
-    /// The menu target of `hit`. A station has one only while it is still listed, since its
-    /// menu changes and removes it.
+    /// The menu target of `hit`. A radio station has one only while it is still listed, since
+    /// its menu changes and removes it.
     fn of(hit: &Hit, cx: &App) -> Option<Self> {
         match hit {
-            Hit::Station(station) => Sonora::global(cx)
+            Hit::Radio(station) => Sonora::global(cx)
                 .radio_stations
                 .read(cx)
                 .of(&station.track())
                 .cloned()
-                .map(Self::Station),
+                .map(Self::Radio),
+            Hit::Station(station) => Some(Self::Station(station.clone())),
             Hit::Song(track) => Some(Self::Song(track.clone())),
             Hit::Album(album) => Some(Self::Album(album.clone())),
             Hit::Playlist(list) => Some(Self::Playlist(list.clone())),
@@ -834,7 +836,7 @@ impl SearchView {
     /// to the top of the search history.
     fn open_hit(&mut self, hit: Hit, cx: &mut Context<Self>) {
         match hit {
-            Hit::Song(_) | Hit::Station(_) => hit.toggle(&self.playback, cx),
+            Hit::Song(_) | Hit::Radio(_) | Hit::Station(_) => hit.toggle(&self.playback, cx),
             Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
                 hit.remember(cx);
                 hit.open_page(cx);
@@ -971,10 +973,10 @@ impl SearchView {
     /// it would, and hands the keyboard to the page.
     fn transport(&self, hit: &Hit, me: &WeakEntity<Self>, cx: &App) -> Option<(bool, Play)> {
         let playing = match hit {
-            Hit::Song(_) | Hit::Station(_) => {
+            Hit::Song(_) | Hit::Radio(_) => {
                 self.current(hit) && self.playback_status.1 == Some(true)
             }
-            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => {
                 self.playback.read(cx).engaged(&hit.origin()?, cx)
             }
         };
@@ -999,6 +1001,7 @@ impl SearchView {
             Hit::Artist(artist) => (Kind::Artist, artist.name.clone(), &[][..]),
             Hit::Album(album) => (Kind::Album, album.name.clone(), &album.artist_refs[..]),
             Hit::Playlist(list) => (Kind::Playlist, list.name.clone(), &[][..]),
+            Hit::Radio(station) => (Kind::Radio, station.name.clone(), &[][..]),
             Hit::Station(station) => (Kind::Station, station.name.clone(), &[][..]),
         };
 
@@ -1007,8 +1010,11 @@ impl SearchView {
             .art(theme.metrics.cover * 0.45)
             .cover(cover(hit))
             .when(matches!(kind, Kind::Artist), Card::circle)
-            .when(matches!(kind, Kind::Station), |card| {
+            .when(matches!(kind, Kind::Radio), |card| {
                 card.fallback("icons/radio.svg").stops()
+            })
+            .when(matches!(kind, Kind::Station), |card| {
+                card.fallback(ui::PinKind::Station.icon())
             })
             .eyebrow(kind.noun())
             .size(Text::Title)
@@ -1134,11 +1140,11 @@ impl SearchView {
 
     fn column(&self, kind: Kind, window: &Window, cx: &Context<Self>) -> AnyElement {
         let (id, title, only) = match kind {
-            Kind::Song | Kind::Station => {
+            Kind::Song | Kind::Radio | Kind::Station => {
                 let tuned = self
                     .result_hits(false, cx)
                     .iter()
-                    .any(|hit| hit.kind() == Kind::Station);
+                    .any(|hit| matches!(hit.kind(), Kind::Radio | Kind::Station));
                 let title = match tuned {
                     true => t!("search-songs-stations"),
                     false => t!("nav-songs"),
@@ -1252,7 +1258,7 @@ impl SearchView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (id, bar) = match only {
-            [Kind::Song, Kind::Station] => ("search-songs", &self.songs),
+            [Kind::Song, Kind::Radio, Kind::Station] => ("search-songs", &self.songs),
             [Kind::Artist] => ("search-artists", &self.artists),
             [Kind::Album, Kind::Playlist] => ("search-albums", &self.albums),
             _ => ("search-all", &self.mixed),
@@ -1361,7 +1367,7 @@ fn kinds(column: usize, stacked: bool) -> &'static [Kind] {
 
 fn column_of(only: &[Kind]) -> usize {
     match only {
-        [Kind::Song, Kind::Station] => 0,
+        [Kind::Song, Kind::Radio, Kind::Station] => 0,
         [Kind::Artist] => 1,
         [Kind::Album, Kind::Playlist] => 2,
         _ => 0,
@@ -1374,7 +1380,8 @@ fn seat(kind: Kind) -> usize {
         Kind::Artist => 1,
         Kind::Album => 2,
         Kind::Playlist => 3,
-        Kind::Station => 4,
+        Kind::Radio => 4,
+        Kind::Station => 5,
     }
 }
 
@@ -1390,7 +1397,7 @@ fn pressed(
     move |_, window, cx| {
         me.update(cx, |this, cx| {
             hit.enter(&this.playback, cx);
-            if matches!(hit, Hit::Song(_) | Hit::Station(_)) {
+            if matches!(hit, Hit::Song(_) | Hit::Radio(_) | Hit::Station(_)) {
                 this.leave_field(window, cx);
             }
         })
@@ -1468,6 +1475,7 @@ fn cover(hit: &Hit) -> Option<String> {
         Hit::Artist(artist) => artist.cover.clone(),
         Hit::Album(album) => album.cover.clone(),
         Hit::Playlist(list) => list.cover.clone(),
+        Hit::Radio(station) => station.artwork().map(str::to_owned),
         Hit::Station(station) => station.cover.clone(),
     }
 }
@@ -1502,7 +1510,13 @@ impl SearchView {
                     false,
                     cx,
                 ),
-                HitMenu::Station(listed) => station_menu(listed, cx),
+                HitMenu::Radio(listed) => station_menu(listed, cx),
+                HitMenu::Station(station) => Item::Station(station.as_ref().clone()).menu(
+                    &self.track_menu,
+                    self.playback.clone(),
+                    false,
+                    cx,
+                ),
             };
 
             Popup::new(*position, menu).on_close(cx.listener(|this, _, window, cx| {

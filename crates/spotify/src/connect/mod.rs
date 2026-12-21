@@ -313,13 +313,17 @@ impl Worker {
                     .confirmed_transfer_state
                     .is_none_or(|sent| sent.elapsed() > TRANSFER_STATE_AGE))
         {
-            if !blocked {
-                self.put(PutStateReason::PlayerStateChanged).await;
-            }
+            let cluster = match blocked {
+                true => None,
+                false => self.put(PutStateReason::PlayerStateChanged).await,
+            };
             if blocked || self.confirmed_transfer_state.is_none() {
-                log::warn!(
-                    "connect: cannot move playback without confirmation of the current state"
-                );
+                match (cluster, self.now.clone()) {
+                    (Some(_), Some(now)) => self.hand_over(&to, &now).await,
+                    _ => log::warn!(
+                        "connect: cannot move playback without confirmation of the current state"
+                    ),
+                }
                 return;
             }
         }
@@ -340,6 +344,29 @@ impl Worker {
             }
             Ok(()) => {}
             Err(error) => log::warn!("connect: cannot move playback: {error}"),
+        }
+    }
+
+    /// Starts this app's queue on another device with a play command. Spotify stops naming a
+    /// device that sat paused for long as the active one and refuses a paused one its claim, so
+    /// a transfer from it is never confirmed. The device starts paused when this app is paused.
+    async fn hand_over(&mut self, to: &str, now: &Snapshot) {
+        let start = Start {
+            state: Arc::new(now.handed_over()),
+            preserve_queue: true,
+            restart: true,
+        };
+        let connection = self.session.connection_id();
+        let device = self
+            .session
+            .api()
+            .connect_device(self.session.device_id(), to, &connection);
+        match play_from(&device, &start, self.session.username(), "")
+            .await
+            .map_err(sign_in_error)
+        {
+            Ok(()) => self.claimed_at = None,
+            Err(error) => log::warn!("connect: cannot start playback on {to}: {error}"),
         }
     }
 

@@ -379,6 +379,27 @@ async fn labelled_field_reads_as_a_group_named_for_its_label(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+async fn required_field_says_so_beside_its_label(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let control = cx.new(|cx| Input::new("common-search", cx));
+        let element = Field::new(&control, cx)
+            .label("Server address")
+            .required(true)
+            .render(window, cx)
+            .into_element();
+        snapshot("required", &element)
+    });
+    let lines = rendered(&lines, "required");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("name=Some(\"Server address\")")
+                && line.contains("description=Some(\"Required\")")),
+        "required field never tells screen readers it is required: {lines:?}"
+    );
+}
+
+#[gpui::test]
 async fn spoken_text_names_itself_from_its_value(cx: &mut TestAppContext) {
     let lines = open_probe(cx, |window, cx| {
         let element = Label::new("0.45.0")

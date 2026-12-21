@@ -311,6 +311,8 @@ pub enum OriginKind {
     PlaylistRadio,
     /// The radio of the artist the id names.
     ArtistRadio,
+    /// A station of the provider's own, which plays on without end.
+    Station,
     /// The liked songs of the library.
     Liked,
     /// The local library.

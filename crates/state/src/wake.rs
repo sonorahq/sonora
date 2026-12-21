@@ -1,3 +1,12 @@
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+use ashpd::{
+    desktop::{
+        Request,
+        inhibit::{InhibitFlags, InhibitOptions, InhibitProxy},
+    },
+    enumflags2::BitFlags,
+    zbus,
+};
 use gpui::{Context, Entity};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use tokio::sync::watch;
@@ -8,6 +17,19 @@ use crate::{AppSettings, Io, Playback, PlaybackState};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The session manager GTK applications inhibit through outside a sandbox. GNOME, Cinnamon and
+/// MATE all answer to this name.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+const SESSION_MANAGER: &str = "org.gnome.SessionManager";
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+const SESSION_MANAGER_PATH: &str = "/org/gnome/SessionManager";
+
+/// The application id the session manager lists the inhibitor under. A Flatpak cannot reach the
+/// session manager, so this is always the unsandboxed id.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+const SESSION_APP_ID: &str = "sonora";
+
 /// What the platform is asked to keep awake. The display is only wanted along with the system.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Want {
@@ -15,7 +37,7 @@ struct Want {
     display: bool,
 }
 
-/// Why the Linux portal holds no inhibitor after a request.
+/// Why Linux holds no inhibitor after a request, as the portal answered it.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 enum NotHeld {
     /// The backend refused the flags, as a GNOME portal without gnome-session does for anything
@@ -25,8 +47,29 @@ enum NotHeld {
     Failed,
 }
 
+/// An inhibitor Linux holds, released the same way it was taken.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+enum Lock {
+    Portal(Box<Request<()>>),
+    /// A session manager cookie, taken when the portal holds nothing. Cinnamon's xapp backend
+    /// refuses everything but idle once it has fallen back to `org.freedesktop.ScreenSaver`,
+    /// while cinnamon-session still honours suspend.
+    Session(u32),
+}
+
+/// The bus connections the Linux inhibitor reuses, each reached on first use. The session
+/// manager drops an inhibitor when the connection that took it closes, so `session` is kept
+/// for as long as the inhibitor task runs.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[derive(Default)]
+struct Buses {
+    portal: Option<InhibitProxy>,
+    session: Option<zbus::Connection>,
+}
+
 /// Keeps the system awake while music plays, and the display on while it plays in the focused
-/// fullscreen view. Linux asks the desktop portal from tokio, so the lock lands a moment later.
+/// fullscreen view. Linux asks the desktop portal, or the session manager when the portal
+/// refuses, from tokio, so the lock lands a moment later.
 pub struct Wake {
     settings: Entity<AppSettings>,
     playback: Entity<Playback>,
@@ -205,23 +248,23 @@ fn hold_one(held: &mut Option<objc2_io_kit::IOPMAssertionID>, on: bool, kind: &s
     }
 }
 
-/// Holds the portal inhibitor that matches the latest `Want` until the sender drops. The new
-/// inhibitor is taken before the old one is released. A failed request is retried every `RETRY`
-/// while the old one stays held, and a refused one waits for the next `Want`.
+/// Holds the inhibitor that matches the latest `Want` until the sender drops. The new inhibitor
+/// is taken before the old one is released. A failed request is retried every `RETRY` while the
+/// old one stays held, and a refused one waits for the next `Want`.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 async fn inhibit(mut receiver: watch::Receiver<Want>) {
-    let mut proxy = None;
+    let mut buses = Buses::default();
     let mut held = None;
     loop {
         let want = *receiver.borrow_and_update();
         let mut failed = false;
         match want.system || want.display {
-            true => match acquire(&mut proxy, want).await {
-                Ok(request) => release(held.replace(request)).await,
+            true => match buses.acquire(want).await {
+                Ok(lock) => buses.release(held.replace(lock)).await,
                 Err(NotHeld::Refused) => {}
                 Err(NotHeld::Failed) => failed = true,
             },
-            false => release(held.take()).await,
+            false => buses.release(held.take()).await,
         }
         let changed = match failed {
             true => tokio::select! {
@@ -234,64 +277,117 @@ async fn inhibit(mut receiver: watch::Receiver<Want>) {
             break;
         }
     }
-    release(held).await;
+    buses.release(held).await;
 }
 
-/// Asks the portal for an inhibitor matching `want`, reaching the portal first if `proxy` is
-/// empty. A failed call clears `proxy` so the next attempt reconnects. The portal reports a
-/// refusal in the response signal rather than as a call error, so the response is checked too.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-async fn acquire(
-    proxy: &mut Option<ashpd::desktop::inhibit::InhibitProxy>,
-    want: Want,
-) -> Result<ashpd::desktop::Request<()>, NotHeld> {
-    use ashpd::desktop::inhibit::{InhibitFlags, InhibitOptions, InhibitProxy};
-    use ashpd::enumflags2::BitFlag;
-
-    if proxy.is_none() {
-        match InhibitProxy::new().await {
-            Ok(reached) => *proxy = Some(reached),
-            Err(error) => {
-                log::warn!("wake: cannot reach the inhibit portal: {error}");
-                return Err(NotHeld::Failed);
+impl Buses {
+    /// Takes an inhibitor matching `want` from the portal, or from the session manager when the
+    /// portal does not hold one. A failure is logged only when both sources failed.
+    async fn acquire(&mut self, want: Want) -> Result<Lock, NotHeld> {
+        let mut flags = BitFlags::<InhibitFlags>::empty();
+        if want.system {
+            flags.insert(InhibitFlags::Suspend);
+        }
+        if want.display {
+            flags.insert(InhibitFlags::Idle);
+        }
+        let reason = i18n::t!("wake-reason");
+        let reason: &str = reason.as_ref();
+        let (not_held, portal) = match self.portal(flags, reason).await {
+            Ok(request) => return Ok(Lock::Portal(Box::new(request))),
+            Err(error) => error,
+        };
+        match self.session(flags.bits(), reason).await {
+            Ok(cookie) => {
+                log::debug!(
+                    "wake: the portal would not inhibit {flags:?} ({portal}), the session manager did"
+                );
+                Ok(Lock::Session(cookie))
+            }
+            Err(session) => {
+                log::warn!(
+                    "wake: cannot inhibit {flags:?}: the portal answered {portal}, the session manager {session}"
+                );
+                Err(not_held)
             }
         }
     }
-    let Some(reached) = proxy.as_ref() else {
-        return Err(NotHeld::Failed);
-    };
-    let mut flags = InhibitFlags::empty();
-    if want.system {
-        flags.insert(InhibitFlags::Suspend);
-    }
-    if want.display {
-        flags.insert(InhibitFlags::Idle);
-    }
-    let reason = i18n::t!("wake-reason");
-    let options = InhibitOptions::default().set_reason(reason.as_ref());
-    let request = match reached.inhibit(None, flags, options).await {
-        Ok(request) => request,
-        Err(error) => {
-            log::warn!("wake: cannot inhibit: {error}");
-            *proxy = None;
-            return Err(NotHeld::Failed);
-        }
-    };
-    match request.response() {
-        Ok(()) => Ok(request),
-        Err(error) => {
-            log::warn!("wake: the portal refused to inhibit {flags:?}: {error}");
-            Err(NotHeld::Refused)
-        }
-    }
-}
 
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
-async fn release(request: Option<ashpd::desktop::Request<()>>) {
-    let Some(request) = request else {
-        return;
-    };
-    if let Err(error) = request.close().await {
-        log::warn!("wake: cannot release the inhibitor: {error}");
+    /// Asks the portal for an inhibitor with `flags`, reaching the portal first if needed. A
+    /// failed call drops the proxy so the next attempt reconnects. The portal reports a refusal
+    /// in the response signal rather than as a call error, so the response is checked too.
+    async fn portal(
+        &mut self,
+        flags: BitFlags<InhibitFlags>,
+        reason: &str,
+    ) -> Result<Request<()>, (NotHeld, String)> {
+        let proxy = match self.portal.take() {
+            Some(proxy) => proxy,
+            None => InhibitProxy::new()
+                .await
+                .map_err(|error| (NotHeld::Failed, error.to_string()))?,
+        };
+        let options = InhibitOptions::default().set_reason(reason);
+        let request = proxy
+            .inhibit(None, flags, options)
+            .await
+            .map_err(|error| (NotHeld::Failed, error.to_string()))?;
+        self.portal = Some(proxy);
+        match request.response() {
+            Ok(()) => Ok(request),
+            Err(error) => Err((NotHeld::Refused, error.to_string())),
+        }
+    }
+
+    /// Asks the session manager for an inhibitor with the portal's `flags`, which share its bit
+    /// values, and returns the cookie that releases it.
+    async fn session(&mut self, flags: u32, reason: &str) -> zbus::Result<u32> {
+        let connection = match &self.session {
+            Some(connection) => connection.clone(),
+            None => {
+                let connection = zbus::Connection::session().await?;
+                self.session = Some(connection.clone());
+                connection
+            }
+        };
+        let reply = connection
+            .call_method(
+                Some(SESSION_MANAGER),
+                SESSION_MANAGER_PATH,
+                Some(SESSION_MANAGER),
+                "Inhibit",
+                &(SESSION_APP_ID, 0u32, reason, flags),
+            )
+            .await?;
+        reply.body().deserialize()
+    }
+
+    async fn release(&self, lock: Option<Lock>) {
+        match lock {
+            None => {}
+            Some(Lock::Portal(request)) => {
+                if let Err(error) = request.close().await {
+                    log::warn!("wake: cannot release the portal inhibitor: {error}");
+                }
+            }
+            Some(Lock::Session(cookie)) => {
+                let Some(connection) = &self.session else {
+                    return;
+                };
+                let released = connection
+                    .call_method(
+                        Some(SESSION_MANAGER),
+                        SESSION_MANAGER_PATH,
+                        Some(SESSION_MANAGER),
+                        "Uninhibit",
+                        &cookie,
+                    )
+                    .await;
+                if let Err(error) = released {
+                    log::warn!("wake: cannot release the session manager inhibitor: {error}");
+                }
+            }
+        }
     }
 }

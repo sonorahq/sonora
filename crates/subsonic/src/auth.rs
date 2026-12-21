@@ -10,6 +10,9 @@ pub struct Credentials {
     pub server: String,
     pub username: String,
     pub password: String,
+    /// What the user calls this connection, shown in place of the username.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The token and salt every cover url is signed with. Made once at sign-in and kept, so a
     /// cover keeps one url across launches and the image caches can hold it.
     #[serde(default)]
@@ -140,6 +143,7 @@ mod tests {
             server: "https://music.example.com".to_owned(),
             username: "ada".to_owned(),
             password: "secret".to_owned(),
+            name: None,
             signature: Some(Signature {
                 token: "abc".to_owned(),
                 salt: "xyz".to_owned(),

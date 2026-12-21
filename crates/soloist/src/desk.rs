@@ -991,7 +991,8 @@ impl Desk {
 
     /// Asks Soloist for the wanted track by its uri, in place of a Connect start that Spotify
     /// turned down or that played nothing. Soloist's next songs are put in Sonora's order once it
-    /// plays.
+    /// plays, unless a reorder of this song was already refused, since retrying it would restart
+    /// the song over and over while Connect stays down.
     fn by_uri(&mut self) {
         let Some(want) = self
             .want
@@ -1003,7 +1004,9 @@ impl Desk {
         want.within = None;
         want.ask(Route::Uri);
         let uri = want.uri.clone();
+        let tried = self.requeued.take();
         self.begin();
+        self.requeued = tried;
         if self.ready {
             self.command(Sent::Start, json!({"command": "play", "uri": uri}));
         }
@@ -2340,6 +2343,42 @@ mod tests {
         assert_eq!(next[0].uid.as_deref(), Some("context0"));
         desk.written((serial, Written::Queue(Err(anyhow::anyhow!("refused")))));
         assert!(desk.want.as_ref().is_some_and(Want::started));
+    }
+
+    /// Replays #2420, where Connect answered every write with 404 after a network switch, and
+    /// checks that the song started over by its uri does not try the refused reorder again,
+    /// which restarted it every half second.
+    #[test]
+    fn refused_reorder_restarts_the_song_once() {
+        let (mut desk, _) = playing("current", &["next", "later"], 3_000);
+        let reported = [("later", "context"), ("next", "context")];
+        for _ in 0..2 {
+            queue(&mut desk, &reported);
+        }
+        let Some((serial, Write::Queue { .. })) = desk.write.take() else {
+            panic!("expected a reorder");
+        };
+        desk.written((serial, Written::Queue(Err(anyhow::anyhow!("404")))));
+        let Some((serial, Write::Start(_))) = desk.write.take() else {
+            panic!("expected a connect restart with the new order");
+        };
+        desk.outbox.clear();
+        desk.written((serial, Written::Play(Err(anyhow::anyhow!("404")))));
+        let plays = |desk: &Desk| {
+            desk.outbox
+                .iter()
+                .filter(|command| command["command"] == "play")
+                .count()
+        };
+        assert_eq!(plays(&desk), 1);
+        desk.message(r#"{"type":"command_result"}"#);
+        report(&mut desk, "current", "playlist");
+        assert!(desk.want.as_ref().is_some_and(Want::started));
+        for _ in 0..2 {
+            queue(&mut desk, &reported);
+        }
+        assert!(desk.write.is_none(), "the refused reorder was tried again");
+        assert_eq!(plays(&desk), 1);
     }
 
     /// Replays the reports of a lab run on 2026-12-09, where songs the account kept queued by hand

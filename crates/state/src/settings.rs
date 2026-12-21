@@ -419,7 +419,7 @@ const DEFAULT_STARTUP: &str = "home";
 pub const SYSTEM_FONT: &str = "auto";
 /// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
 /// install prefers them.
-pub const LYRICS_SOURCES: [&str; 11] = [
+pub const LYRICS_SOURCES: [&str; 12] = [
     LOCAL,
     "Subsonic",
     "Jellyfin",
@@ -431,6 +431,7 @@ pub const LYRICS_SOURCES: [&str; 11] = [
     "LrcLib",
     "Kugou",
     "NetEase",
+    "Genius",
 ];
 
 /// A pin together with the provider it belongs to. The pin is flattened so the stored JSON
@@ -532,6 +533,9 @@ struct Appearance {
     /// How wide pages stretch on a wide window, by its id. See `PageWidth`.
     page_width: String,
     font_size: f32,
+    /// How many times larger than the display's own scale the whole interface draws, icons
+    /// and spacing included.
+    interface_scale: f32,
     /// Whether the app paints its frosted treatments. The key kept its old name, which stood
     /// for a blurred desktop behind the window, so a stored preference carries over.
     blur: bool,
@@ -658,6 +662,9 @@ struct Output {
 #[serde(default)]
 struct Equalizer {
     enabled: bool,
+    /// Whether the output is limited under full scale while the equalizer is on, so a boost can
+    /// play without a preamp turning everything down.
+    limiter: bool,
     /// The name of the profile that plays, empty for the unnamed one presets load into. An older
     /// Sonora stored a position here, which reads as empty.
     #[serde(deserialize_with = "read_profile_name")]
@@ -990,6 +997,7 @@ impl Default for Appearance {
             row_size: RowSize::default().id().to_owned(),
             page_width: PageWidth::default().id().to_owned(),
             font_size: DEFAULT_FONT_SIZE,
+            interface_scale: 1.,
             blur: true,
             fullscreen_controls_autohide: FullscreenControlsAutohide::Automatic.id().to_owned(),
             backdrops: true,
@@ -1085,7 +1093,7 @@ impl Default for Lyrics {
     fn default() -> Self {
         Self {
             enabled: true,
-            // Kugou and NetEase, the last two, start switched off.
+            // Kugou, NetEase and Genius, the last three, start switched off.
             sources: {
                 // sorted, as switching a source keeps them
                 let mut sources: Vec<String> = LYRICS_SOURCES[..9]
@@ -1210,6 +1218,7 @@ struct StateValues {
     sidebar_pin_reversed: bool,
     resume: Option<Resume>,
     window: Option<Frame>,
+    mini_player: Option<Frame>,
     system_theme: String,
     /// The variant last chosen in each theme family, by family id.
     theme_variants: HashMap<String, String>,
@@ -1254,6 +1263,7 @@ impl Default for StateValues {
             sidebar_pin_reversed: false,
             resume: None,
             window: None,
+            mini_player: None,
             system_theme: ThemeKind::Dark.id().to_owned(),
             theme_variants: HashMap::new(),
             picks: Vec::new(),
@@ -1417,6 +1427,7 @@ pub struct AppSettings {
     /// Set from a runtime state change until the debounce stages it for writing.
     state_changed: bool,
     watch: Option<Subscription>,
+    mini_watch: Option<Subscription>,
     writable: bool,
     /// What `settings.toml` held when it was last read or written, so the watcher can tell our
     /// own writes from another program's and a save can edit the text in place.
@@ -1546,6 +1557,7 @@ impl AppSettings {
             save_position: None,
             state_changed: false,
             watch: None,
+            mini_watch: None,
             writable,
             disk,
             broken,
@@ -2241,6 +2253,14 @@ impl AppSettings {
             .appearance
             .font_size
             .clamp(ui::MIN_FONT, ui::MAX_FONT)
+    }
+
+    /// How many times larger than the display's own scale the window draws everything.
+    pub fn interface_scale(&self) -> f32 {
+        self.values
+            .appearance
+            .interface_scale
+            .clamp(ui::MIN_SCALE, ui::MAX_SCALE)
     }
 
     /// Whether the window's fills are thinned to show what is behind them: the background
@@ -3291,6 +3311,13 @@ impl AppSettings {
         self.set_font_size(DEFAULT_FONT_SIZE, cx);
     }
 
+    /// Keeps `scale` to two decimals, so the file holds `1.1` rather than a float's tail.
+    pub fn set_interface_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
+        let scale = (scale.clamp(ui::MIN_SCALE, ui::MAX_SCALE) * 100.).round() / 100.;
+        self.values.appearance.interface_scale = scale;
+        self.schedule_save(cx);
+    }
+
     /// Makes the window see-through to the desktop or opaque. A window with a background
     /// image shows that instead, at its own transparency, so this waits until the image goes.
     pub fn set_transparent(&mut self, transparent: bool, cx: &mut Context<Self>) {
@@ -3340,6 +3367,23 @@ impl AppSettings {
         self.state.window = Some(frame);
         // Nothing draws the stored frame, so a move or resize wakes no observer.
         self.save_state_quietly(cx);
+    }
+
+    /// Saves the mini player's frame separately from the main window.
+    pub fn watch_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_mini_frame(window, cx);
+        self.mini_watch = Some(cx.observe_window_bounds(window, |this, window, cx| {
+            this.keep_mini_frame(window, cx);
+        }));
+    }
+
+    fn keep_mini_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let frame = Frame::of(window);
+        if !frame.sane() || self.state.mini_player == Some(frame) {
+            return;
+        }
+        self.state.mini_player = Some(frame);
+        self.schedule_state_save(cx);
     }
 
     /// Wakes observers and debounces a `settings.toml` write.
@@ -3745,6 +3789,37 @@ pub fn window_placement(least: Size<Pixels>, cx: &App) -> Option<(WindowBounds, 
 pub fn remember_window(window: &mut Window, cx: &mut App) {
     let settings = Sonora::global(cx).settings.clone();
     settings.update(cx, |settings, cx| settings.watch_window(window, cx));
+}
+
+/// Restores the mini player on a connected display, keeping its frame inside the usable area.
+pub fn mini_player_placement(least: Size<Pixels>, cx: &App) -> Option<(WindowBounds, DisplayId)> {
+    let frame = Sonora::global(cx).settings.read(cx).state.mini_player?;
+    if !frame.sane() {
+        return None;
+    }
+    let mut bounds = frame.placement(least).get_bounds();
+    let display = cx
+        .displays()
+        .into_iter()
+        .find(|display| display.bounds().contains(&bounds.center()))?;
+    let area = display.visible_bounds();
+    bounds.size.width = bounds.size.width.min(area.size.width);
+    bounds.size.height = bounds.size.height.min(area.size.height);
+    bounds.origin.x = bounds.origin.x.clamp(
+        area.origin.x,
+        (area.right() - bounds.size.width).max(area.origin.x),
+    );
+    bounds.origin.y = bounds.origin.y.clamp(
+        area.origin.y,
+        (area.bottom() - bounds.size.height).max(area.origin.y),
+    );
+    Some((WindowBounds::Windowed(bounds), display.id()))
+}
+
+/// Starts saving the mini player's position and size for the next launch.
+pub fn remember_mini_player(window: &mut Window, cx: &mut App) {
+    let settings = Sonora::global(cx).settings.clone();
+    settings.update(cx, |settings, cx| settings.watch_mini_player(window, cx));
 }
 
 /// Whether reloading `current` from disk would replace `ours`. A file that does not read is left
@@ -4254,7 +4329,8 @@ mod tests {
                 "YouTube Music",
                 "LrcLib",
                 "Kugou",
-                "NetEase"
+                "NetEase",
+                "Genius"
             ]
             .map(str::to_owned)
         );
