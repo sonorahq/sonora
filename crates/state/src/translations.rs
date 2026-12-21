@@ -27,9 +27,10 @@ const BACKOFF: [Duration; 3] = [
 /// How many translations made this session are held in memory. The cache keeps the rest.
 const HELD: usize = 16;
 
-/// Translates the lyrics on screen into the listener's language through Google Translate, when
-/// they ask for it. The song playing is translated first, then the next one in the queue, and
-/// every translation is kept in the cache, so a song asks once.
+/// Translates the lyrics into the listener's language through Google Translate, when they ask
+/// for it, whether or not the lyrics are on screen. The song playing is translated first, then the
+/// next one in the queue, and the last `KEEP` translations stay in the cache, so a song asks again
+/// only once the cache dropped its own.
 pub struct Translations {
     lyrics: Entity<Lyrics>,
     settings: Entity<AppSettings>,
