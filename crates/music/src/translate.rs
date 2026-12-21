@@ -81,12 +81,22 @@ impl TranslateRequest {
     /// setup's words. The API key is never part of it.
     pub fn cache_identity(&self) -> String {
         match self.provider {
-            Provider::OpenAiCompatible => format!(
-                "{}:{}:{}",
-                self.provider.slug(),
-                self.base_url.trim().trim_end_matches('/'),
-                self.model.trim()
-            ),
+            // The address and model are length-prefixed: joined with a plain
+            // separator, one setup's address could run into the other's model
+            // (`/v1` + `foo:bar` against `/v1:foo` + `bar`) and the two would
+            // share one cache identity.
+            Provider::OpenAiCompatible => {
+                let base = self.base_url.trim().trim_end_matches('/');
+                let model = self.model.trim();
+                format!(
+                    "{}:{}:{}:{}:{}",
+                    self.provider.slug(),
+                    base.len(),
+                    base,
+                    model.len(),
+                    model
+                )
+            }
             provider => provider.slug().to_owned(),
         }
     }
@@ -810,13 +820,8 @@ async fn google_answer(http: &reqwest::Client, text: &str, target: &str) -> anyh
         .send()
         .await
         .context("Google Translate request failed")?;
-    let status = response.status();
-    if status.is_client_error() || status.is_server_error() {
-        let delay = retry_after(response.headers());
-        return Err(anyhow::Error::new(KindedError(
-            FailureKind::Status(status.as_u16()),
-            delay,
-        )));
+    if let Some(error) = status_error(response.status(), response.headers()) {
+        return Err(error);
     }
     response
         .text()
@@ -831,6 +836,37 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     let asked = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
     let seconds = asked.trim().parse::<u64>().ok()?;
     Some(Duration::from_secs(seconds))
+}
+
+/// The classified error an error status answers, carrying the wait the provider
+/// asked for. The headers are read here, before the response is consumed: the
+/// usual `error_for_status` helper drops them, and a rate limit's `Retry-After`
+/// would be lost with them. `None` means the status is not an error.
+fn status_error(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+) -> Option<anyhow::Error> {
+    (status.is_client_error() || status.is_server_error()).then(|| {
+        anyhow::Error::new(KindedError(
+            FailureKind::Status(status.as_u16()),
+            retry_after(headers),
+        ))
+    })
+}
+
+/// Reads an AI provider's JSON answer, answering a classified error carrying
+/// any wait the provider asked for when the status is an error.
+async fn checked_json(
+    response: reqwest::Response,
+    name: &str,
+) -> anyhow::Result<serde_json::Value> {
+    if let Some(error) = status_error(response.status(), response.headers()) {
+        return Err(error);
+    }
+    response
+        .json::<serde_json::Value>()
+        .await
+        .with_context(|| format!("{name} request failed"))
 }
 
 /// Reads the translation out of a Google response body. The usual shape is an array whose
@@ -887,7 +923,7 @@ async fn translate_gemini(
         instruction(language_name(request.target_tag())),
         join_lines(wanted)
     );
-    let body = http
+    let response = http
         .post(url)
         .header("x-goog-api-key", key)
         .json(&serde_json::json!({
@@ -896,12 +932,8 @@ async fn translate_gemini(
         }))
         .send()
         .await
-        .context("Gemini request failed")?
-        .error_for_status()
-        .context("Gemini request failed")?
-        .json::<serde_json::Value>()
-        .await
         .context("Gemini request failed")?;
+    let body = checked_json(response, "Gemini").await?;
     let candidate = body
         .get("candidates")
         .and_then(serde_json::Value::as_array)
@@ -1002,35 +1034,51 @@ async fn translate_openai(
     if provider == Provider::OpenAI && model.starts_with("gpt-6") {
         payload["reasoning_effort"] = serde_json::json!("none");
     }
-    let body = http
+    let response = http
         .post(url)
         .bearer_auth(key)
         .json(&payload)
         .send()
         .await
-        .with_context(|| format!("{name} request failed"))?
-        .error_for_status()
-        .with_context(|| format!("{name} request failed"))?
-        .json::<serde_json::Value>()
-        .await
         .with_context(|| format!("{name} request failed"))?;
-    let content = body
+    let body = checked_json(response, name).await?;
+    let answer = openai_answer(&body, name)?;
+    align_ai(name, &answer, wanted.len())
+}
+
+/// Reads the answer out of an OpenAI-shaped response body. A cut-short answer
+/// is refused before its text is read: `finish_reason: "length"` means the
+/// provider ran out of output room, so the text can end mid-sentence while
+/// still holding the wanted number of lines, and caching it would keep the
+/// incomplete translation. A content-filtered answer is refused the same way,
+/// as the Gemini path refuses a blocked one.
+fn openai_answer(body: &serde_json::Value, name: &str) -> anyhow::Result<String> {
+    let choice = body
         .get("choices")
         .and_then(serde_json::Value::as_array)
         .and_then(|choices| choices.first())
-        .and_then(|choice| choice.get("message"))
+        .with_context(|| format!("{name} answered in an unexpected shape"))?;
+    if matches!(
+        choice
+            .get("finish_reason")
+            .and_then(serde_json::Value::as_str),
+        Some("length") | Some("content_filter")
+    ) {
+        return Err(anyhow::Error::new(KindedError(FailureKind::Blocked, None)));
+    }
+    let content = choice
+        .get("message")
         .and_then(|message| message.get("content"))
         .with_context(|| format!("{name} answered in an unexpected shape"))?;
     // The answer is usually one string; some endpoints send its parts instead.
-    let answer: String = match content {
-        serde_json::Value::String(text) => text.clone(),
-        serde_json::Value::Array(parts) => parts
+    match content {
+        serde_json::Value::String(text) => Ok(text.clone()),
+        serde_json::Value::Array(parts) => Ok(parts
             .iter()
             .filter_map(|part| part.get("text").and_then(serde_json::Value::as_str))
-            .collect(),
+            .collect()),
         _ => anyhow::bail!("{} answered in an unexpected shape", name),
-    };
-    align_ai(name, &answer, wanted.len())
+    }
 }
 
 #[cfg(test)]
@@ -1111,6 +1159,65 @@ mod tests {
         };
         assert_eq!(gemini.cache_identity(), rekeyed.cache_identity());
         assert!(!rekeyed.cache_identity().contains("secret"));
+        // An address and model that would run together under a plain
+        // separator still tell their setups apart.
+        let colon_model = TranslateRequest {
+            provider: Provider::OpenAiCompatible,
+            base_url: "https://relay.example/v1".to_owned(),
+            model: "foo:bar".to_owned(),
+            ..TranslateRequest::default()
+        };
+        let colon_base = TranslateRequest {
+            provider: Provider::OpenAiCompatible,
+            base_url: "https://relay.example/v1:foo".to_owned(),
+            model: "bar".to_owned(),
+            ..TranslateRequest::default()
+        };
+        assert_ne!(colon_model.cache_identity(), colon_base.cache_identity());
+    }
+
+    #[test]
+    fn an_error_status_keeps_the_wait_the_provider_asked_for() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::RETRY_AFTER,
+            reqwest::header::HeaderValue::from_static("120"),
+        );
+        let error = status_error(reqwest::StatusCode::TOO_MANY_REQUESTS, &headers)
+            .expect("a 429 is an error status");
+        assert_eq!(
+            classify_error(&error, &TranslateRequest::default()),
+            FailureKind::Status(429)
+        );
+        assert_eq!(failure_delay(&error), Some(Duration::from_secs(120)));
+        assert!(status_error(reqwest::StatusCode::OK, &headers).is_none());
+    }
+
+    #[test]
+    fn a_cut_short_openai_answer_is_refused() {
+        // The wanted number of lines is there, but the second ends
+        // mid-sentence: the answer is refused, never aligned or cached.
+        let body = serde_json::json!({
+            "choices": [{
+                "finish_reason": "length",
+                "message": { "content": "Bonjour le monde\nJe me" },
+            }],
+        });
+        let error = openai_answer(&body, "OpenAI").expect_err("a truncated answer fails");
+        assert_eq!(
+            classify_error(&error, &TranslateRequest::default()),
+            FailureKind::Blocked
+        );
+        let body = serde_json::json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": { "content": "Bonjour le monde\nJe me souviens" },
+            }],
+        });
+        assert_eq!(
+            openai_answer(&body, "OpenAI").unwrap(),
+            "Bonjour le monde\nJe me souviens"
+        );
     }
 
     #[test]
