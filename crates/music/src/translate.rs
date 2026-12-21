@@ -451,8 +451,6 @@ fn system_of(letter: char) -> WritingSystem {
     }
 }
 
-
-
 fn latin(letter: char) -> bool {
     matches!(
         letter as u32,

@@ -590,10 +590,7 @@ impl SettingsView {
                     })),
             );
         }
-        let row = Row::new(
-            t!("settings-translation-key"),
-            field.into_any_element(),
-        );
+        let row = Row::new(t!("settings-translation-key"), field.into_any_element());
         let row = match saved {
             true => row.detail(t!("settings-translation-key-saved")),
             false => row,
@@ -657,8 +654,7 @@ impl SettingsView {
                         if custom {
                             let base_url =
                                 this.translation_base_url.read(cx).text().trim().to_owned();
-                            if !base_url.is_empty()
-                                && !music::translate::secure_base_url(&base_url)
+                            if !base_url.is_empty() && !music::translate::secure_base_url(&base_url)
                             {
                                 // Nothing is saved, the key included: an address
                                 // that cannot carry the key safely is refused
@@ -724,11 +720,7 @@ impl SettingsView {
                                 && base_url != old_base
                             {
                                 // The saved key now goes to a different server.
-                                Toasts::show(
-                                    Outcome::Info,
-                                    "toast-translation-server-changed",
-                                    cx,
-                                );
+                                Toasts::show(Outcome::Info, "toast-translation-server-changed", cx);
                             }
                         }
                         cx.notify();

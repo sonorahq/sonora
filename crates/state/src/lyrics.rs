@@ -344,7 +344,7 @@ impl Lyrics {
             http: music::translate::translation_client().ok(),
             translate_task: None,
             translate_abort: Arc::default(),
-            translate_offline: Arc::new(AtomicBool::new(settings.read(cx).offline_mode())),
+            translate_offline: Arc::new(AtomicBool::new(settings.clone().read(cx).offline_mode())),
             translate_generation: 0,
             translate_failed_for: None,
             translation_enabled,
@@ -1822,8 +1822,8 @@ impl Lyrics {
         );
         let mut changed = false;
         if let Some(hit) = self.hits.iter_mut().find(|hit| same(hit, &untranslated)) {
-            hit.lyrics = attach_translation(&hit.lyrics, &translated)
-                .unwrap_or_else(|| translated.clone());
+            hit.lyrics =
+                attach_translation(&hit.lyrics, &translated).unwrap_or_else(|| translated.clone());
             changed = true;
         }
         if let Some((_, found)) = self
@@ -1832,8 +1832,7 @@ impl Lyrics {
             .find(|(held, _)| held.to_string() == id)
             && let Some(hit) = found.hits.iter_mut().find(|hit| same(hit, &untranslated))
         {
-            hit.lyrics =
-                attach_translation(&hit.lyrics, &translated).unwrap_or(translated);
+            hit.lyrics = attach_translation(&hit.lyrics, &translated).unwrap_or(translated);
             changed = true;
         }
         self.unsaved.push(pending);
@@ -1954,8 +1953,7 @@ impl Lyrics {
                             found.hits.iter_mut().find(|hit| same(hit, &untranslated))
                         && !translated(&hit.lyrics)
                     {
-                        hit.lyrics =
-                            attach_translation(&hit.lyrics, &lyrics).unwrap_or(lyrics);
+                        hit.lyrics = attach_translation(&hit.lyrics, &lyrics).unwrap_or(lyrics);
                     }
                 }
                 if changed {
@@ -2084,10 +2082,7 @@ fn stored_translation(
 /// Copies only the romanization from `romanized` onto `current`, keeping any
 /// translation `current` already carries. `None` when the shapes cannot line
 /// up.
-fn merge_romanization(
-    current: &music::Lyrics,
-    romanized: &music::Lyrics,
-) -> Option<music::Lyrics> {
+fn merge_romanization(current: &music::Lyrics, romanized: &music::Lyrics) -> Option<music::Lyrics> {
     match (current, romanized) {
         (
             music::Lyrics::Plain {
@@ -2371,7 +2366,8 @@ mod tests {
     use music::TrackId;
 
     use super::{
-        attach_translation, drop_translations, merge_romanization, keep_displayed_first, lyrics_key, same, translated,
+        attach_translation, drop_translations, keep_displayed_first, lyrics_key,
+        merge_romanization, same, translated,
     };
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {

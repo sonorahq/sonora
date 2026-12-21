@@ -1943,7 +1943,7 @@ impl AppSettings {
                     continue;
                 };
                 let read = cx.update(|cx| cx.read_credentials(url)).await;
-                let mut saved = matches!(&read, Ok(Some((_, key))) if !key.trim().is_empty());
+                let mut saved = matches!(&read, Ok(Some((_, key))) if key.iter().any(|byte| !byte.is_ascii_whitespace()));
                 if saved {
                     // The keychain already holds a key, so a plaintext copy
                     // left in the old file must not stay on disk.
@@ -4490,7 +4490,9 @@ fn legacy_translation_key(provider: Provider) -> Option<String> {
     };
     let body = fs::read(music::credentials::dir("translation").join("keys.json")).ok()?;
     let keys: BTreeMap<String, String> = serde_json::from_slice(&body).ok()?;
-    keys.get(slot).map(|key| key.trim().to_owned()).filter(|key| !key.is_empty())
+    keys.get(slot)
+        .map(|key| key.trim().to_owned())
+        .filter(|key| !key.is_empty())
 }
 
 /// Removes `provider`'s key from the old keys file once the keychain holds it,
