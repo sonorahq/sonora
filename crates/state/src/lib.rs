@@ -145,7 +145,9 @@ pub use wake::Wake;
 pub use window_shape::{apply_window_rounding, install_rounded_window_hook};
 
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -218,6 +220,17 @@ impl Io {
         self.runtime.spawn(future)
     }
 
+    /// Like [`Self::spawn`], but the task ends with the returned guard. Await the guard for the
+    /// result. Dropping it, as happens when the `Task` that owns it is dropped, aborts the
+    /// work, so a lookup cancelled by the listener leaves no request alive.
+    pub(crate) fn spawn_aborting<F>(&self, future: F) -> Aborting<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        Aborting(self.spawn(future))
+    }
+
     /// Loads on tokio and applies the result on the entity's thread. The caller retains the task.
     pub fn load<E: 'static, T: Send + 'static>(
         &self,
@@ -247,8 +260,27 @@ impl Io {
     }
 }
 
-pub(crate) async fn join<T>(handle: JoinHandle<Result<T>>) -> Result<T> {
+pub(crate) async fn join<T>(
+    handle: impl Future<Output = Result<Result<T>, tokio::task::JoinError>>,
+) -> Result<T> {
     handle.await?
+}
+
+/// A tokio task that is aborted when this is dropped, unless it has finished.
+pub(crate) struct Aborting<T>(JoinHandle<T>);
+
+impl<T> Future for Aborting<T> {
+    type Output = Result<T, tokio::task::JoinError>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.0).poll(cx)
+    }
+}
+
+impl<T> Drop for Aborting<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// Waits for library work to go quiet before taking the allocator lock on a blocking thread.
@@ -600,4 +632,29 @@ pub fn init(
         wake,
         autostart,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::Io;
+
+    #[test]
+    fn dropping_the_guard_aborts_the_future() {
+        let io = Io::new().unwrap();
+        let (probe, dropped) = tokio::sync::oneshot::channel::<()>();
+        let guard = io.spawn_aborting(async move {
+            let _probe = probe;
+            std::future::pending::<()>().await
+        });
+
+        drop(guard);
+
+        // the future never ends by itself, so its probe only goes away when it is aborted
+        let waited = io
+            .handle()
+            .block_on(async { tokio::time::timeout(Duration::from_secs(5), dropped).await });
+        assert!(matches!(waited, Ok(Err(_))), "the future is still alive");
+    }
 }

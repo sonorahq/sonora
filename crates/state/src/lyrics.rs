@@ -4,13 +4,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use logic::lyrics::{awaits_better, gather, ordered_with_romanizer};
+use logic::lyrics::{Reply, awaits_better, gather, ordered_with_romanizer};
 use lyrics::LOCAL;
 use lyrics::romanize::{Romanizer, Scripts};
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey, WritingSystem};
 
 use crate::sheets::{Sheets, Unsaved};
-use crate::{AppSettings, Io, Playback, Queue, QueuePosition, Session, SessionEvent, join};
+use crate::{
+    Aborting, AppSettings, Io, Playback, Queue, QueuePosition, Session, SessionEvent, join,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LyricsState {
@@ -248,13 +250,12 @@ impl Lyrics {
             let all_failed = match providers.is_empty() {
                 true => false,
                 false => {
-                    let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
-                    let search = query.clone();
-                    let worker = io.spawn(async move { gather(providers, search, sender).await });
-                    while let Some((_, mut found)) = incoming.recv().await {
+                    let mut search = Search::start(&io, providers, query.clone(), Vec::new());
+                    while let Some((_, mut found)) = search.next().await {
                         hits.append(&mut found);
                     }
-                    join(worker)
+                    search
+                        .answered()
                         .await
                         .map_err(|error| LyricsState::Failed(error.to_string()))?
                         .is_empty()
@@ -864,14 +865,10 @@ impl Lyrics {
 
             // The cached hits from enabled sources go in first, as if they had just arrived.
             let held = cached.held(&enabled, &providers);
-            let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
-            if !held.is_empty() {
-                sender.send((None, held)).ok();
-            }
             let requested: Vec<&'static str> =
                 providers.iter().map(|provider| provider.name()).collect();
             let mut pending = requested.clone();
-            let worker = io.spawn(async move { gather(providers, query, sender).await });
+            let mut search = Search::start(&io, providers, query, held);
             let background = cx.background_executor().clone();
             let mut romanizer = Romanizer::new(ranking.scripts);
             let mut hits = Vec::new();
@@ -880,7 +877,7 @@ impl Lyrics {
             let mut displayed: Option<LyricsHit> = None;
             let mut synced = false;
 
-            while let Some((from, found)) = incoming.recv().await {
+            while let Some((from, found)) = search.next().await {
                 pending.retain(|name| Some(*name) != from);
                 // Reshaping a karaoke sheet and romanizing what survives the ranking can take
                 // milliseconds, so it never runs on the main thread. The romanizer goes along,
@@ -921,7 +918,7 @@ impl Lyrics {
                 .ok();
             }
 
-            let answered = join(worker).await;
+            let answered = search.answered().await;
 
             this.update(cx, |this, cx| {
                 let current = this.finished(&id);
@@ -1312,6 +1309,40 @@ fn state_for(hits: &[LyricsHit], instrumental: bool) -> LyricsState {
     }
 }
 
+/// A lookup of providers running on tokio. Dropping it, as happens when the `Task` that owns it
+/// is dropped, aborts the requests still in flight.
+struct Search {
+    replies: tokio::sync::mpsc::UnboundedReceiver<Reply>,
+    worker: Aborting<anyhow::Result<Vec<&'static str>>>,
+}
+
+impl Search {
+    /// Asks `providers` for `query`. `held` hits, if any, are the first reply.
+    fn start(
+        io: &Io,
+        providers: Vec<Arc<dyn LyricsProvider>>,
+        query: LyricsQuery,
+        held: Vec<LyricsHit>,
+    ) -> Self {
+        let (sender, replies) = tokio::sync::mpsc::unbounded_channel();
+        if !held.is_empty() {
+            sender.send((None, held)).ok();
+        }
+        let worker = io.spawn_aborting(gather(providers, query, sender));
+        Self { replies, worker }
+    }
+
+    /// The next reply, or none once every provider has answered or failed.
+    async fn next(&mut self) -> Option<Reply> {
+        self.replies.recv().await
+    }
+
+    /// The providers that answered. Call it once [`Self::next`] has run out.
+    async fn answered(self) -> anyhow::Result<Vec<&'static str>> {
+        join(self.worker).await
+    }
+}
+
 fn query_for(track: &Track, key: Option<TrackKey>) -> LyricsQuery {
     LyricsQuery {
         title: track.name.clone(),
@@ -1324,11 +1355,16 @@ fn query_for(track: &Track, key: Option<TrackKey>) -> LyricsQuery {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use music::{Lyrics as Sheet, LyricsHit, LyricsLine, LyricsWord};
+    use async_trait::async_trait;
+    use music::{Lyrics as Sheet, LyricsHit, LyricsLine, LyricsProvider, LyricsQuery, LyricsWord};
+    use tokio::sync::oneshot;
+    use tokio::time::timeout;
 
-    use super::keep_displayed_first;
+    use super::{Search, keep_displayed_first};
+    use crate::Io;
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
         LyricsHit {
@@ -1364,5 +1400,101 @@ mod tests {
         keep_displayed_first(&mut final_ranking, Some(&displayed));
 
         assert_eq!(final_ranking.first(), Some(&displayed));
+    }
+
+    /// A provider whose request never ends. It tells when its request starts and, through
+    /// `alive`, when the provider is dropped, which happens once the request is aborted.
+    struct Silent {
+        started: Mutex<Option<oneshot::Sender<()>>>,
+        _alive: oneshot::Sender<()>,
+    }
+
+    #[async_trait]
+    impl LyricsProvider for Silent {
+        fn name(&self) -> &'static str {
+            "silent"
+        }
+
+        async fn search(&self, _: &LyricsQuery) -> anyhow::Result<Vec<LyricsHit>> {
+            if let Some(started) = self.started.lock().unwrap().take() {
+                started.send(()).ok();
+            }
+            std::future::pending().await
+        }
+    }
+
+    /// A real `Search` waiting on a `Silent` provider.
+    struct Waiting {
+        io: Io,
+        search: Search,
+        gone: oneshot::Receiver<()>,
+    }
+
+    impl Waiting {
+        fn start() -> Self {
+            let io = Io::new().unwrap();
+            let (started, requested) = oneshot::channel();
+            let (alive, gone) = oneshot::channel();
+            let provider = Silent {
+                started: Mutex::new(Some(started)),
+                _alive: alive,
+            };
+            let providers: Vec<Arc<dyn LyricsProvider>> = vec![Arc::new(provider)];
+            let search = Search::start(&io, providers, LyricsQuery::default(), Vec::new());
+            let request = io
+                .handle()
+                .block_on(async { timeout(WAIT, requested).await });
+            assert!(matches!(request, Ok(Ok(()))), "the request never started");
+            Self { io, search, gone }
+        }
+    }
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn dropping_the_worker_stops_a_request_whose_replies_are_still_wanted() {
+        let Waiting { io, search, gone } = Waiting::start();
+        let Search { worker, replies } = search;
+
+        drop(worker);
+
+        let waited = io.handle().block_on(async { timeout(WAIT, gone).await });
+        assert!(matches!(waited, Ok(Err(_))), "the request is still alive");
+        drop(replies);
+    }
+
+    /// `fetch` and `for_song` own their `Search` in the future of the `Task` the caller keeps,
+    /// so dropping that `Task` drops it.
+    #[test]
+    fn dropping_a_search_in_flight_stops_its_request() {
+        let Waiting {
+            io,
+            mut search,
+            gone,
+        } = Waiting::start();
+        let task = io.spawn(async move {
+            while search.next().await.is_some() {}
+            search.answered().await
+        });
+
+        task.abort();
+
+        let waited = io.handle().block_on(async { timeout(WAIT, gone).await });
+        assert!(matches!(waited, Ok(Err(_))), "the request is still alive");
+    }
+
+    #[test]
+    fn held_hits_are_replied_before_any_provider_answers() {
+        let io = Io::new().unwrap();
+        let held = vec![hit("held", lyrics::plain("line"))];
+        let mut search = Search::start(&io, Vec::new(), LyricsQuery::default(), held.clone());
+
+        let (first, answered) = io.handle().block_on(async {
+            let first = search.next().await;
+            (first, search.answered().await)
+        });
+
+        assert_eq!(first, Some((None, held)));
+        assert!(answered.unwrap().is_empty());
     }
 }
