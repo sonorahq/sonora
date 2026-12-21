@@ -98,7 +98,7 @@ impl LyricsProvider for LrcLib {
             .http
             .get(ENDPOINT)
             .query(&[
-                ("track_name", query.title.as_str()),
+                ("track_name", query.search_title()),
                 ("artist_name", query.artist.as_str()),
             ])
             .header("User-Agent", AGENT)

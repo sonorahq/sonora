@@ -28,6 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Touchpad scrolling on Linux is faster, glides further and stops under resting fingers.
 - Screen readers and accessibility tools on Wayland see window bounds.
 - Blurred visualizer bars no longer flicker dark along the bottom of the player.
+- Lyrics are found for songs whose titles carry featured-artist or version tags.
 
 ## [0.55.1] - 2026-12-20
 

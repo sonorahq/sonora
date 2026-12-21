@@ -179,7 +179,7 @@ impl LyricsProvider for Kugou {
     }
 
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>> {
-        let wanted = format!("{} {}", query.artist, query.title);
+        let wanted = format!("{} {}", query.artist, query.search_title());
         let songs = shortlist(self.songs(&wanted).await?, query.duration);
 
         let mut tasks = JoinSet::new();

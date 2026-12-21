@@ -117,7 +117,7 @@ impl LyricsProvider for Unison {
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>> {
         let duration = query.duration.as_secs().to_string();
         let mut named = vec![
-            ("song", query.title.as_str()),
+            ("song", query.search_title()),
             ("artist", query.artist.as_str()),
         ];
         if !query.duration.is_zero() {

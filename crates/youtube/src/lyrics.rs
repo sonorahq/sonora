@@ -69,7 +69,7 @@ impl LyricsProvider for YouTubeLyrics {
         // goes out signed out so it stays out of the account's search history.
         let tracks = self
             .api
-            .search_songs_with(&format!("{} {}", query.title, query.artist), false)
+            .search_songs_with(&format!("{} {}", query.search_title(), query.artist), false)
             .await?
             .into_iter()
             .map(super::wire::track)

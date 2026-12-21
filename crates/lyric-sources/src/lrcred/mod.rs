@@ -35,7 +35,7 @@ impl LrcRed {
     async fn find(&self, query: &LyricsQuery, album: Option<&str>) -> Result<Vec<Match>> {
         let duration = query.duration.as_secs().to_string();
         let mut params = vec![
-            ("track", query.title.as_str()),
+            ("track", query.search_title()),
             ("artist", query.artist.as_str()),
         ];
         if let Some(album) = album {

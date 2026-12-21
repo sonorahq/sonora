@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use music::features::IsrcLookup;
-use music::{MusicApi, SongRef, Track};
+use music::{MusicApi, SongRef, Track, bare_title};
 
 /// How far a found song's length may stray from the shared one before it is taken for another
 /// recording, such as a radio edit or an extended mix.
@@ -128,7 +128,7 @@ pub async fn find(song: &SongRef, here: Here<'_>) -> Result<Option<Hit>> {
 /// The search that finds `song` by name: its main artist and its title without decoration, the
 /// way a person would type it. Decoration such as a featured artist often hides the song.
 fn query(song: &SongRef) -> String {
-    let title = bare(&song.title);
+    let title = bare_title(&song.title);
     match song.artist() {
         "" => title.to_owned(),
         artist => format!("{artist} {title}"),
@@ -294,11 +294,11 @@ impl Title {
     /// Splits `title` into the text outside brackets and before a ` - `, which names the song,
     /// and the rest, with the version words found in it.
     fn read(title: &str) -> Self {
-        let bare = bare(title);
+        let bare = bare_title(title);
         let decoration = &title[bare.len()..];
         let aside = title
             .split_once(" - ")
-            .map(|(_, rest)| fold(self::bare(rest)))
+            .map(|(_, rest)| fold(bare_title(rest)))
             .filter(|aside| !aside.is_empty());
         Self {
             base: fold(bare),
@@ -331,18 +331,6 @@ fn markers(text: &str) -> BTreeSet<&'static str> {
         })
         .copied()
         .collect()
-}
-
-/// `title` up to its first bracket or ` - `, so `Song (feat. X) - Live` names `Song`. A title
-/// that opens with a bracket keeps its whole text, since nothing before it names the song.
-fn bare(title: &str) -> &str {
-    let end = [title.find(" - "), title.find(['(', '['])]
-        .into_iter()
-        .flatten()
-        .filter(|&end| !title[..end].trim().is_empty())
-        .min()
-        .unwrap_or(title.len());
-    title[..end].trim_end()
 }
 
 /// Whether two folded names are the same: equal, or one holding the other where the shorter is
@@ -671,6 +659,6 @@ mod tests {
     fn the_query_drops_decoration() {
         let wanted = song("Song (feat. Someone) - Radio Edit", "Artist", 200);
         assert_eq!(query(&wanted), "Artist Song");
-        assert_eq!(bare("(Interlude)"), "(Interlude)");
+        assert_eq!(bare_title("(Interlude)"), "(Interlude)");
     }
 }

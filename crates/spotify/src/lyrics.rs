@@ -50,8 +50,11 @@ impl LyricsProvider for SpotifyLyrics {
                 .into_iter()
                 .collect());
         }
-        let tracks =
-            search::lyric_tracks(&session, &format!("{} {}", query.title, query.artist)).await?;
+        let tracks = search::lyric_tracks(
+            &session,
+            &format!("{} {}", query.search_title(), query.artist),
+        )
+        .await?;
         let candidates = catalog::candidates(SOURCE, query, tracks);
         let session = &session;
         let results = join_all(candidates.into_iter().map(|(id, mut hit)| async move {

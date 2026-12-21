@@ -136,7 +136,7 @@ impl LyricsProvider for Genius {
     }
 
     async fn search(&self, query: &LyricsQuery) -> Result<Vec<LyricsHit>> {
-        let wanted = format!("{} {}", query.title, query.artist);
+        let wanted = format!("{} {}", query.search_title(), query.artist);
         let response = self
             .http
             .get(SEARCH)

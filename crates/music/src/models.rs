@@ -1358,6 +1358,13 @@ impl LyricsQuery {
         self.track.as_ref().filter(|track| track.kind == provider)
     }
 
+    /// The title up to its first bracket or ` - `, so `Song (feat. X) - Live` names `Song`. A
+    /// title that opens with a bracket keeps its whole text, since nothing before it names the
+    /// song.
+    pub fn search_title(&self) -> &str {
+        bare_title(&self.title)
+    }
+
     /// Whether `other` asks about the same song. Lengths a couple of seconds apart count as one,
     /// since a player learns the exact length from the decoder only after a song starts, and the
     /// lyrics found for the listed length still fit it.
@@ -1447,6 +1454,18 @@ pub enum PinOutcome {
     Accepted,
     LimitReached,
     Outside,
+}
+
+/// `title` up to its first bracket or ` - `, so `Song (feat. X) - Live` names `Song`. A title
+/// that opens with a bracket keeps its whole text, since nothing before it names the song.
+pub fn bare_title(title: &str) -> &str {
+    let end = [title.find(" - "), title.find(['(', '['])]
+        .into_iter()
+        .flatten()
+        .filter(|&end| !title[..end].trim().is_empty())
+        .min()
+        .unwrap_or(title.len());
+    title[..end].trim_end()
 }
 
 /// Awaits one kind of a search and hands a copy of what it found to `preview`, unless nobody

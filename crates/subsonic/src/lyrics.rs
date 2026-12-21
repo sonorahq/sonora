@@ -87,7 +87,9 @@ impl LyricsProvider for SubsonicLyrics {
             Ok(list) => structured(list.structured_lyrics),
             Err(error) => {
                 log::info!("subsonic: no structured lyrics, asking by name: {error:#}");
-                let legacy = client.lyrics_by_name(&query.artist, &query.title).await?;
+                let legacy = client
+                    .lyrics_by_name(&query.artist, query.search_title())
+                    .await?;
                 legacy
                     .value
                     .and_then(|text| legacy_sheet(&text))
