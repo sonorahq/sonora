@@ -6047,7 +6047,7 @@ dependencies = [
 [[package]]
 name = "pulseaudio"
 version = "0.3.2"
-source = "git+https://github.com/sonorahq/pulseaudio-rs?rev=6c8795716b8ef598425c204806064170602f89ab#6c8795716b8ef598425c204806064170602f89ab"
+source = "git+https://github.com/sonorahq/pulseaudio-rs?rev=76a8baadf81ebe07b3fdef1bf8c67fb243477ca7#76a8baadf81ebe07b3fdef1bf8c67fb243477ca7"
 dependencies = [
  "bitflags",
  "byteorder",
