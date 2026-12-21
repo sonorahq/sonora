@@ -253,6 +253,8 @@ pub(crate) struct LyricsSheet {
     /// Whether the rows took new heights last frame, when the hold moved the scroll to keep the
     /// sheet in place. The rows do not lag behind that move, since the sheet did not slide.
     reflowed: bool,
+    /// Whether the last frame drew the translations, which change how tall the rows are.
+    showed_translations: bool,
     flying: bool,
     flew: bool,
     slid: Instant,
@@ -432,6 +434,7 @@ impl LyricsSheet {
             lane_rooms: HashMap::new(),
             seen: px(0.),
             reflowed: false,
+            showed_translations: false,
             flying: false,
             flew: true,
             slid: Instant::now(),
@@ -818,6 +821,8 @@ impl LyricsSheet {
             .romanized_lyrics()
             .then(|| settings.romanization_scripts());
         let translated = settings.translated_lyrics();
+        let retoggled = std::mem::replace(&mut self.showed_translations, translated) != translated;
+        let mut retranslated = false;
         let scale = match self.panel.titled {
             true => settings.panel_lyrics_scale(),
             false => {
@@ -894,12 +899,13 @@ impl LyricsSheet {
             }
             self.adopting = self.showed;
             self.anchor_verse();
-        } else if self.verse_take != take {
+        } else if self.verse_take != take || retoggled {
             // A translation changes how tall the rows are and nothing else, so the sheet is
             // measured again where it stands, as a new width does.
             self.verse_take = take;
             self.forget_measurements();
             self.reflowed = true;
+            retranslated = true;
             if self.pinned {
                 self.aiming = true;
             }
@@ -1488,7 +1494,7 @@ impl LyricsSheet {
             under,
             kept,
             hold: !self.pinned || kept.is_some(),
-            rewrapped,
+            rewrapped: rewrapped || retranslated,
             bottom_inset: self.panel.bottom(cx),
             bar_clearance: self.panel.bar_clearance,
             gap: phrase_gap,
