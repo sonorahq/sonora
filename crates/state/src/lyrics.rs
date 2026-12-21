@@ -567,25 +567,45 @@ impl Lyrics {
         }));
     }
 
-    /// The answers the next song in the queue will show, best first, once they have been looked
-    /// up and ranked ahead of it.
-    pub(crate) fn upcoming(&self, cx: &App) -> Option<&[LyricsHit]> {
+    /// The track the next song in the queue is and the sheet it will show first, once it has
+    /// been looked up and ranked ahead of it. Nothing while that ranking is not what the
+    /// settings make now, its source is turned off, or its lyrics may not be sent to a service.
+    pub(crate) fn upcoming(&self, cx: &App) -> Option<(&TrackId, &LyricsHit)> {
         let queue = self.playback.read(cx).shown_queue(cx);
         let track = queue.track(QueuePosition::Upcoming(0), cx)?;
         let id = track.id.as_ref()?;
-        let (_, found) = self.recent.iter().find(|(held, _)| held == id)?;
+        let (held, found) = self.recent.iter().find(|(held, _)| held == id)?;
         let shown = found.shown.as_ref()?;
-        Some(&shown.hits)
-            .filter(|hits| !hits.is_empty())
-            .map(Vec::as_slice)
+        if !self.ranks_now(&shown.ranking, &track, id, cx) || !self.may_translate(id, cx) {
+            return None;
+        }
+        let settings = self.settings.read(cx);
+        let hit = shown.hits.first()?;
+        settings
+            .lyrics_provider_enabled(hit.source)
+            .then_some((held, hit))
+    }
+
+    /// Whether the lyrics of `id` may be sent to a service to translate them now. Read from the
+    /// settings entity, not from the copies this entity keeps, since the translator asks from
+    /// its own observer of the settings.
+    pub(crate) fn may_translate(&self, id: &TrackId, cx: &App) -> bool {
+        let settings = self.settings.read(cx);
+        may_send(
+            id,
+            settings.lyrics_enabled(),
+            settings.offline_mode(),
+            settings.lyrics_for_local_files(),
+        )
     }
 
     /// Gives the lines of the sheet on screen their `translations`, in the order
-    /// `translate::texts` lists them, as long as the sheet still reads `texts`, the lines they
-    /// were made from. No translations clear the ones it has. Answers the revision the sheet is
-    /// at afterwards.
+    /// `translate::texts` lists them, as long as that sheet is still the one `identity` names
+    /// and still reads `texts`, the lines they were made from. No translations clear the ones
+    /// it has. Answers the revision the sheet is at afterwards.
     pub(crate) fn translated(
         &mut self,
+        identity: &Identity,
         texts: &[String],
         translations: Vec<String>,
         cx: &mut Context<Self>,
@@ -593,7 +613,10 @@ impl Lyrics {
         let Some(hit) = self.hits.get_mut(self.chosen) else {
             return self.revision;
         };
-        if translate::texts(&hit.lyrics) != texts {
+        let Some(following) = self.following.as_ref() else {
+            return self.revision;
+        };
+        if Identity::new(following, hit) != *identity || translate::texts(&hit.lyrics) != texts {
             return self.revision;
         }
         let mut lyrics = hit.lyrics.clone();
@@ -1260,6 +1283,32 @@ struct Shown {
     ranking: Ranking,
 }
 
+/// Which sheet a translation is for: the track, the source that gave the sheet and the language
+/// that source tags it in. The lines alone do not tell, since two sources can share them while
+/// only one says they are in the listener's language already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Identity {
+    track: TrackId,
+    source: &'static str,
+    language: Option<String>,
+}
+
+impl Identity {
+    pub(crate) fn new(track: &TrackId, hit: &LyricsHit) -> Self {
+        Self {
+            track: track.clone(),
+            source: hit.source,
+            language: hit.language.clone(),
+        }
+    }
+}
+
+/// Whether the lyrics of `id` may leave the device for a service: only while lyrics are on and
+/// Sonora is online, and a local file's only when the listener lets its metadata go online.
+fn may_send(id: &TrackId, lyrics: bool, offline: bool, local_search: bool) -> bool {
+    lyrics && !offline && (!id.is_local() || local_search)
+}
+
 /// The writing systems the listener reads romanized, none while romanization is off.
 fn scripts_of(settings: &AppSettings) -> Scripts {
     match settings.romanized_lyrics() {
@@ -1359,11 +1408,13 @@ mod tests {
     use std::time::Duration;
 
     use async_trait::async_trait;
-    use music::{Lyrics as Sheet, LyricsHit, LyricsLine, LyricsProvider, LyricsQuery, LyricsWord};
+    use music::{
+        Lyrics as Sheet, LyricsHit, LyricsLine, LyricsProvider, LyricsQuery, LyricsWord, TrackId,
+    };
     use tokio::sync::oneshot;
     use tokio::time::timeout;
 
-    use super::{Search, keep_displayed_first};
+    use super::{Search, keep_displayed_first, may_send};
     use crate::Io;
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
@@ -1496,5 +1547,17 @@ mod tests {
 
         assert_eq!(first, Some((None, held)));
         assert!(answered.unwrap().is_empty());
+    }
+
+    #[test]
+    fn lyrics_leave_the_device_only_while_lyrics_are_on_and_online_and_a_file_may_look_up() {
+        let song = TrackId::Provider("song".to_owned());
+        let file = TrackId::Local("/music/song.flac".into());
+
+        assert!(may_send(&song, true, false, false));
+        assert!(!may_send(&song, false, false, true), "lyrics off");
+        assert!(!may_send(&song, true, true, true), "offline");
+        assert!(may_send(&file, true, false, true));
+        assert!(!may_send(&file, true, false, false), "file without lookup");
     }
 }
