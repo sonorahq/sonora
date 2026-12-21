@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
@@ -86,6 +87,10 @@ pub struct Lyrics {
     /// Aborts the translation request running on the IO runtime, so turning
     /// offline mode on stops sends already in flight, not only new ones.
     translate_abort: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
+    /// Offline mode as the settings last said, readable from the IO runtime:
+    /// a worker spawned in the same moment offline turns on checks this
+    /// before it sends, closing the gap before its abort handle is kept.
+    translate_offline: Arc<AtomicBool>,
     /// Counts every translation run. A run whose number no longer matches was
     /// superseded, and its answer is dropped without touching the slot.
     translate_generation: u64,
@@ -173,6 +178,7 @@ impl Lyrics {
             let worded_first = settings.lyrics_word_synced_first();
             let local_online = settings.lyrics_for_local_files();
             let offline = settings.offline_mode();
+            this.translate_offline.store(offline, Ordering::SeqCst);
             let scripts = scripts_of(settings);
             let turned_on = !this.scripts.covers(scripts);
             this.scripts = scripts;
@@ -338,6 +344,7 @@ impl Lyrics {
             http: music::translate::translation_client().ok(),
             translate_task: None,
             translate_abort: Arc::default(),
+            translate_offline: Arc::new(AtomicBool::new(settings.read(cx).offline_mode())),
             translate_generation: 0,
             translate_failed_for: None,
             translation_enabled,
@@ -612,7 +619,19 @@ impl Lyrics {
     fn put(&mut self, shown: &Shown, cx: &mut Context<Self>) {
         self.task = None;
         self.settled = true;
+        let before = self.current().map(|hit| hit.lyrics.clone());
         self.pin(shown.hits.clone(), None);
+        // A replay ranks an untranslated copy over the translated sheet that
+        // was on screen: keep its translation instead of dropping it and
+        // spending another request.
+        if let Some(before) = before.filter(|lyrics| translated(lyrics))
+            && let Some(hit) = self.hits.get_mut(self.chosen)
+            && !translated(&hit.lyrics)
+            && lyrics::fingerprint(&hit.lyrics) == lyrics::fingerprint(&before)
+            && let Some(merged) = attach_translation(&hit.lyrics, &before)
+        {
+            hit.lyrics = merged;
+        }
         self.state = state_for(&self.hits, shown.instrumental);
         cx.notify();
         self.catch_up(shown.ranking.scripts, cx);
@@ -720,23 +739,25 @@ impl Lyrics {
                 })
                 .await;
             this.update(cx, |this, cx| {
-                let current = this.hits.len() == shown.len()
-                    && this
-                        .hits
-                        .iter()
-                        .zip(&shown)
-                        .all(|(now, then)| unchanged(&now.lyrics, &then.lyrics));
-                // a script turned on that no sheet on screen is written in changes nothing, and
-                // must not put the sheet up again
-                let fresh = hits
-                    .iter()
-                    .zip(&shown)
-                    .any(|(romanized, then)| !unchanged(&romanized.lyrics, &then.lyrics));
-                if !current || !fresh {
-                    return;
+                // Merge, never replace: a translation that landed while this
+                // ran stays, and only the romanization is copied over, onto
+                // the same words it was made from.
+                let mut fresh = false;
+                for (now, (then, romanized)) in
+                    this.hits.iter_mut().zip(shown.iter().zip(hits.iter()))
+                {
+                    if lyrics::fingerprint(&now.lyrics) != lyrics::fingerprint(&then.lyrics) {
+                        continue;
+                    }
+                    if let Some(merged) = merge_romanization(&now.lyrics, &romanized.lyrics)
+                        && merged != now.lyrics
+                    {
+                        now.lyrics = merged;
+                        fresh = true;
+                    }
                 }
-                for (now, romanized) in this.hits.iter_mut().zip(hits) {
-                    now.lyrics = romanized.lyrics;
+                if !fresh {
+                    return;
                 }
                 this.revision = this.revision.wrapping_add(1);
                 cx.notify();
@@ -1414,6 +1435,8 @@ impl Lyrics {
             .collect();
         let io = self.io.clone();
         let abort_slot = self.translate_abort.clone();
+        let offline_flag = self.translate_offline.clone();
+        let retry_offline_flag = self.translate_offline.clone();
         let http = self.http.clone();
         let store = self.store.clone();
         let lyrics = hit.lyrics.clone();
@@ -1450,6 +1473,9 @@ impl Lyrics {
                     &provider_names,
                 ) {
                     return Ok(stored);
+                }
+                if offline_flag.load(Ordering::SeqCst) {
+                    anyhow::bail!("offline mode");
                 }
                 let http = match http {
                     Some(http) => http,
@@ -1524,6 +1550,9 @@ impl Lyrics {
             let kind_request = request.clone();
             let retry_lyrics = lyrics.clone();
             let worker = io.spawn(async move {
+                if retry_offline_flag.load(Ordering::SeqCst) {
+                    anyhow::bail!("offline mode");
+                }
                 let http = music::translate::translation_client()?;
                 music::translate::translate_sheet(&retry_lyrics, &request, &http).await
             });
@@ -1707,7 +1736,9 @@ impl Lyrics {
         let Some(current) = self.current() else {
             return Some("sheet-changed");
         };
-        if &current.lyrics != lyrics {
+        // Romanization landing meanwhile is the same sheet, not a change:
+        // the words are the identity.
+        if lyrics::fingerprint(&current.lyrics) != lyrics::fingerprint(lyrics) {
             return Some("sheet-changed");
         }
         if translated(&current.lyrics) {
@@ -1791,7 +1822,8 @@ impl Lyrics {
         );
         let mut changed = false;
         if let Some(hit) = self.hits.iter_mut().find(|hit| same(hit, &untranslated)) {
-            hit.lyrics = translated.clone();
+            hit.lyrics = attach_translation(&hit.lyrics, &translated)
+                .unwrap_or_else(|| translated.clone());
             changed = true;
         }
         if let Some((_, found)) = self
@@ -1800,7 +1832,8 @@ impl Lyrics {
             .find(|(held, _)| held.to_string() == id)
             && let Some(hit) = found.hits.iter_mut().find(|hit| same(hit, &untranslated))
         {
-            hit.lyrics = translated;
+            hit.lyrics =
+                attach_translation(&hit.lyrics, &translated).unwrap_or(translated);
             changed = true;
         }
         self.unsaved.push(pending);
@@ -1909,7 +1942,8 @@ impl Lyrics {
                     if let Some(hit) = this.hits.iter_mut().find(|hit| same(hit, &untranslated))
                         && !translated(&hit.lyrics)
                     {
-                        hit.lyrics = lyrics.clone();
+                        hit.lyrics = attach_translation(&hit.lyrics, &lyrics)
+                            .unwrap_or_else(|| lyrics.clone());
                         changed = true;
                     }
                     if let Some((_, found)) = this
@@ -1920,7 +1954,8 @@ impl Lyrics {
                             found.hits.iter_mut().find(|hit| same(hit, &untranslated))
                         && !translated(&hit.lyrics)
                     {
-                        hit.lyrics = lyrics;
+                        hit.lyrics =
+                            attach_translation(&hit.lyrics, &lyrics).unwrap_or(lyrics);
                     }
                 }
                 if changed {
@@ -2046,6 +2081,46 @@ fn stored_translation(
 /// `lyrics` carrying the translated lines of `stored`, matched by position. The
 /// two sheets can differ in wording and timing; the translation still belongs
 /// to the same track, and showing it under the lines on screen beats hiding it.
+/// Copies only the romanization from `romanized` onto `current`, keeping any
+/// translation `current` already carries. `None` when the shapes cannot line
+/// up.
+fn merge_romanization(
+    current: &music::Lyrics,
+    romanized: &music::Lyrics,
+) -> Option<music::Lyrics> {
+    match (current, romanized) {
+        (
+            music::Lyrics::Plain {
+                text, translated, ..
+            },
+            music::Lyrics::Plain { romanized, .. },
+        ) => Some(music::Lyrics::Plain {
+            text: text.clone(),
+            romanized: romanized.clone(),
+            translated: translated.clone(),
+        }),
+        (music::Lyrics::Synced { lines }, music::Lyrics::Synced { lines: kept })
+            if lines.len() == kept.len() =>
+        {
+            let mut lines = lines.to_vec();
+            for (line, kept) in lines.iter_mut().zip(kept.iter()) {
+                if line.romanized.is_none() {
+                    line.romanized = kept.romanized.clone();
+                }
+                for (lane, kept_lane) in line.secondary.iter_mut().zip(kept.secondary.iter()) {
+                    if lane.romanized.is_none() {
+                        lane.romanized = kept_lane.romanized.clone();
+                    }
+                }
+            }
+            Some(music::Lyrics::Synced {
+                lines: lines.into(),
+            })
+        }
+        _ => None,
+    }
+}
+
 fn attach_translation(lyrics: &music::Lyrics, stored: &music::Lyrics) -> Option<music::Lyrics> {
     match (lyrics, stored) {
         (
@@ -2269,18 +2344,6 @@ fn asks(query: &LyricsQuery, track: &Track, provider: Option<&'static str>, id: 
         }
 }
 
-/// Whether a sheet on screen is still the one a romanization was started from: the same lines,
-/// or the same text.
-fn unchanged(now: &music::Lyrics, then: &music::Lyrics) -> bool {
-    match (now, then) {
-        (music::Lyrics::Synced { lines: now }, music::Lyrics::Synced { lines: then }) => {
-            Arc::ptr_eq(now, then)
-        }
-        (now @ music::Lyrics::Plain { .. }, then @ music::Lyrics::Plain { .. }) => now == then,
-        _ => false,
-    }
-}
-
 fn state_for(hits: &[LyricsHit], instrumental: bool) -> LyricsState {
     match (hits.is_empty(), instrumental) {
         (false, _) => LyricsState::Ready,
@@ -2308,7 +2371,7 @@ mod tests {
     use music::TrackId;
 
     use super::{
-        attach_translation, drop_translations, keep_displayed_first, lyrics_key, same, translated,
+        attach_translation, drop_translations, merge_romanization, keep_displayed_first, lyrics_key, same, translated,
     };
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
@@ -2405,4 +2468,33 @@ mod tests {
         assert_eq!(lines[0].translated.as_deref(), Some("خط یک"));
         assert_eq!(lines[1].translated.as_deref(), Some("خط دو"));
     }
+    #[test]
+    fn romanization_and_translation_merge_instead_of_replacing() {
+        let mut line = LyricsLine {
+            text: "東京".to_owned(),
+            translated: Some("Tokyo".to_owned()),
+            ..Default::default()
+        };
+        let current = Sheet::Synced {
+            lines: vec![line.clone()].into(),
+        };
+        line.translated = None;
+        line.romanized = Some(music::RomanizedText {
+            text: "Toukyou".to_owned(),
+            writing_system: music::WritingSystem::Japanese,
+        });
+        let romanized = Sheet::Synced {
+            lines: vec![line].into(),
+        };
+        let merged = merge_romanization(&current, &romanized).unwrap();
+        let Sheet::Synced { lines } = merged else {
+            panic!("synced");
+        };
+        assert_eq!(lines[0].translated.as_deref(), Some("Tokyo"));
+        assert_eq!(
+            lines[0].romanized.as_ref().map(|r| r.text.as_str()),
+            Some("Toukyou")
+        );
+    }
+
 }
