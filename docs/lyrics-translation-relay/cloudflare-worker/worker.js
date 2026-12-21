@@ -15,6 +15,20 @@
 
 const MODEL = "gemini-3.5-flash-lite";
 
+// Gemini's finish reason in the OpenAI shape Sonora reads: a cut-short answer
+// must reach the app as "length" so it is refused instead of cached, and a
+// blocked one as "content_filter".
+export function finishReason(data) {
+  if (data?.promptFeedback?.blockReason) return "content_filter";
+  const reason = data?.candidates?.[0]?.finishReason;
+  if (reason === "MAX_TOKENS") return "length";
+  if (reason === "SAFETY" || reason === "RECITATION" || reason === "BLOCKLIST" || reason === "PROHIBITED_CONTENT") {
+    return "content_filter";
+  }
+  return "stop";
+}
+
+
 export default {
   async fetch(request, env) {
     if (request.method !== "POST") {
@@ -67,7 +81,10 @@ export default {
     );
     if (!gemini.ok) {
       console.error(`Gemini answered ${gemini.status}`);
-      return new Response("Gemini request failed", { status: gemini.status });
+      const headers = {};
+      const retryAfter = gemini.headers.get("Retry-After");
+      if (retryAfter) headers["Retry-After"] = retryAfter;
+      return new Response("Gemini request failed", { status: gemini.status, headers });
     }
     const data = await gemini.json();
     const text = (data.candidates ?? [])
@@ -75,7 +92,7 @@ export default {
       .map((part) => part.text ?? "")
       .join("");
     return Response.json({
-      choices: [{ message: { role: "assistant", content: text } }],
+      choices: [{ message: { role: "assistant", content: text }, finish_reason: finishReason(data) }],
     });
   },
 };

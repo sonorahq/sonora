@@ -22,7 +22,23 @@ const MODEL = "gemini-3.5-flash-lite";
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const RELAY_KEY = process.env.RELAY_KEY;
 
-if (!GEMINI_API_KEY || !RELAY_KEY) {
+// Gemini's finish reason in the OpenAI shape Sonora reads: a cut-short answer
+// must reach the app as "length" so it is refused instead of cached, and a
+// blocked one as "content_filter".
+export function finishReason(data) {
+  if (data?.promptFeedback?.blockReason) return "content_filter";
+  const reason = data?.candidates?.[0]?.finishReason;
+  if (reason === "MAX_TOKENS") return "length";
+  if (reason === "SAFETY" || reason === "RECITATION" || reason === "BLOCKLIST" || reason === "PROHIBITED_CONTENT") {
+    return "content_filter";
+  }
+  return "stop";
+}
+
+
+const runDirectly =
+  process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
+if (runDirectly && (!GEMINI_API_KEY || !RELAY_KEY)) {
   console.error("Set GEMINI_API_KEY and RELAY_KEY first.");
   process.exit(1);
 }
@@ -89,7 +105,10 @@ async function handle(request, response) {
   );
   if (!gemini.ok) {
     console.error(`Gemini answered ${gemini.status}`);
-    response.writeHead(gemini.status).end("Gemini request failed");
+    const headers = {};
+    const retryAfter = gemini.headers.get("Retry-After");
+    if (retryAfter) headers["Retry-After"] = retryAfter;
+    response.writeHead(gemini.status, headers).end("Gemini request failed");
     return;
   }
   const data = await gemini.json();
@@ -100,11 +119,13 @@ async function handle(request, response) {
   response.writeHead(200, { "Content-Type": "application/json" });
   response.end(
     JSON.stringify({
-      choices: [{ message: { role: "assistant", content: text } }],
+      choices: [{ message: { role: "assistant", content: text }, finish_reason: finishReason(data) }],
     }),
   );
 }
 
-server.listen(PORT, "127.0.0.1", () => {
-  console.log(`Lyrics relay listening on http://localhost:${PORT}`);
-});
+if (runDirectly) {
+  server.listen(PORT, "127.0.0.1", () => {
+    console.log(`Lyrics relay listening on http://localhost:${PORT}`);
+  });
+}
