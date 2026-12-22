@@ -424,7 +424,7 @@ impl Discord {
         let devices = self.devices.read(cx);
         if settings.discord_hide_on_connect()
             && session.provider_slug() == Some("spotify")
-            && (devices.publishing() || devices.steered().is_some())
+            && (devices.publishing() || devices.away().is_some())
         {
             return Shown::Off;
         }

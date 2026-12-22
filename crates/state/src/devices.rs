@@ -319,7 +319,7 @@ impl Devices {
 
     /// Whether the device network has group sessions to start and join.
     pub fn jams(&self) -> bool {
-        self.mode == Mode::Publish && self.link.as_ref().is_some_and(|link| link.jams())
+        self.mode != Mode::Off && self.link.as_ref().is_some_and(|link| link.jams())
     }
 
     /// Whether this app's playback is what the account's other devices are being told about.
@@ -336,6 +336,11 @@ impl Devices {
     /// before the network's next roster stops naming the device it came from.
     pub fn elsewhere(&self) -> Option<&Elsewhere> {
         self.roster.elsewhere.as_ref().filter(|_| !self.claimed)
+    }
+
+    /// The other device that has playback, leaving out Soloist, which plays a Jam on this computer.
+    pub fn away(&self) -> Option<&Elsewhere> {
+        self.elsewhere().filter(|elsewhere| !elsewhere.ours)
     }
 
     /// The group session the listener is in, if any.
@@ -356,7 +361,7 @@ impl Devices {
             self.asked = Some(link.to_owned());
             return;
         };
-        if self.mode != Mode::Publish {
+        if self.mode == Mode::Off {
             return Toasts::show(Outcome::Info, "toast-jam-needs-connect", cx);
         }
         link_to.send(Request::Peek(link.to_owned()));
@@ -598,11 +603,15 @@ impl Devices {
     }
 
     /// Brings what the other device plays into this app, which then plays it through Soloist.
-    /// Soloist is never offered as a device, so this stands in for a transfer to it.
+    /// Soloist is never offered as a device, so this stands in for a transfer to it. In a Jam the
+    /// provider makes the transfer itself, since the queue is not this app's to load.
     pub fn take_back(&mut self, cx: &mut Context<Self>) {
         let Some(remote) = self.steered() else {
             return;
         };
+        if let (Some(link), Some(_)) = (&self.link, &self.jam) {
+            return link.send(Request::Transfer(link.device().to_owned()));
+        }
         if remote.state.playing {
             self.control(&remote.device.id, Command::Pause);
         }
@@ -1207,7 +1216,19 @@ impl Devices {
                     if jam.is_none() {
                         self.code = false;
                     }
+                    let (began, ended) = (
+                        self.jam.is_none() && jam.is_some(),
+                        self.jam.is_some() && jam.is_none(),
+                    );
                     self.jam = jam;
+                    if self.observes() && began {
+                        // a song still loading here would start over what the Jam plays
+                        self.changing = None;
+                        self.filling = None;
+                    }
+                    if ended {
+                        self.keep_jam(cx);
+                    }
                     cx.notify();
                 }
                 Event::Invite(invite) => {
@@ -1242,8 +1263,34 @@ impl Devices {
         }
     }
 
+    /// Has this app's own queue carry on with the songs a Jam that ended left playing here.
+    fn keep_jam(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self
+            .elsewhere()
+            .filter(|elsewhere| elsewhere.ours)
+            .map(|elsewhere| elsewhere.state.clone())
+        else {
+            return;
+        };
+        self.start(
+            Start {
+                state,
+                preserve_queue: true,
+                restart: true,
+            },
+            cx,
+        );
+    }
+
     fn set_roster(&mut self, mut roster: Roster, cx: &mut Context<Self>) {
         self.apply_held(&mut roster);
+        // what an ended Jam left playing stays on show until this app's queue has loaded it
+        if roster.elsewhere.is_none()
+            && self.changing.is_some()
+            && let Some(left) = self.roster.elsewhere.as_ref().filter(|left| left.ours)
+        {
+            roster.elsewhere = Some(left.clone());
+        }
         let reported_volume = match (self.roster.elsewhere.as_ref(), roster.elsewhere.as_ref()) {
             (Some(had), Some(wanted))
                 if had.device.id == wanted.device.id
@@ -1320,9 +1367,17 @@ impl Devices {
             .as_ref()
             .into_iter()
             .flat_map(|remote| remote.state.tracks())
-            .map(|track| &track.id)
+            .map(|track| track.id.as_str())
             .collect();
-        self.listed.retain(|id, _| retained.contains(id));
+        self.listed.retain(|id, _| retained.contains(id.as_str()));
+        // a Jam started here goes on with this app's queue, whose songs need no reading
+        if switched {
+            let held = self.queue.read(cx).tracks().filter_map(|track| {
+                let id = track.provider_id().filter(|id| retained.contains(id))?;
+                Some((id.to_owned(), track.clone()))
+            });
+            self.listed.extend(held);
+        }
         self.list(cx);
         self.tick(cx);
         self.redraw(cx);
@@ -1648,6 +1703,10 @@ impl Devices {
             load(client, features, start, known),
             move |this, loaded, cx| {
                 this.changing = None;
+                // this app's queue has what an ended Jam left playing now, or cannot have it
+                if this.jam.is_none() {
+                    this.roster.elsewhere.take_if(|left| left.ours);
+                }
                 let moved = match restart {
                     true => this.queue.read(cx).revision() != revision,
                     false => match (this.snapshot(cx), &shown) {

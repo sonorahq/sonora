@@ -142,6 +142,8 @@ async fn drive(
     let mut socket: Option<Socket> = None;
     let mut opening: Option<BoxFuture<'static, Socket>> = None;
     let mut writing: Option<Writing> = None;
+    let mut jam = bridge.jam();
+    jam.mark_changed();
     let current = Arc::new(AtomicU64::new(0));
     let mut ticks = tokio::time::interval(interval);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -157,6 +159,11 @@ async fn drive(
             biased;
             _ = &mut stopped => return false,
             () = &mut supervision => return true,
+            // ahead of the orders, so what the app does about a Jam finds the desk knowing of it
+            Ok(()) = jam.changed() => {
+                let joined = *jam.borrow_and_update();
+                desk.set_jam(joined);
+            }
             Ok(()) = launches.changed() => reconnect = Some(Duration::ZERO),
             opened = ready(&mut opening) => {
                 opening = None;

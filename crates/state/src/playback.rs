@@ -1063,6 +1063,19 @@ impl Playback {
         self.steering(cx).map(|(_, steered)| steered)
     }
 
+    /// The other device whose volume the controls change. Soloist plays a Jam on this computer, so
+    /// it keeps this app's own volume.
+    fn steering_volume(&self, cx: &App) -> Option<(Entity<Devices>, Elsewhere)> {
+        self.steering(cx).filter(|(_, steered)| !steered.ours)
+    }
+
+    /// Whether the Jam that Soloist plays on this computer is playing, `None` while it plays none.
+    pub(crate) fn jamming(&self, cx: &App) -> Option<bool> {
+        self.steered(cx)
+            .filter(|steered| steered.ours)
+            .map(|steered| steered.state.playing)
+    }
+
     /// The active queue for every consumer, selected once from local or remote playback.
     pub fn shown_queue(&self, cx: &App) -> crate::QueueView {
         crate::QueueView::new(
@@ -1153,8 +1166,8 @@ impl Playback {
         if let Some(slide) = &self.sliding {
             return slide.level;
         }
-        self.steered(cx)
-            .map_or(self.level, |steered| steered.device.volume)
+        self.steering_volume(cx)
+            .map_or(self.level, |(_, steered)| steered.device.volume)
     }
 
     /// Sends the command `make` builds to the other device that has playback, if one does, and
@@ -3685,7 +3698,7 @@ impl Playback {
 
     /// Mutes or restores the shown playback device without saving the temporary level.
     pub fn set_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
-        let target = self.steered(cx).map(|remote| remote.device.id);
+        let target = self.steering_volume(cx).map(|(_, remote)| remote.device.id);
         let current = self.shown_volume(cx);
         let Some(level) = self.mute.change(muted, current, target) else {
             return;
@@ -3711,7 +3724,7 @@ impl Playback {
     /// Changes the volume on the shown device and optionally remembers it as the preference.
     fn apply_volume(&mut self, level: f32, remember: bool, cx: &mut Context<Self>) {
         self.sliding = None;
-        if let Some((devices, steered)) = self.steering(cx) {
+        if let Some((devices, steered)) = self.steering_volume(cx) {
             devices.update(cx, |devices, cx| {
                 devices.set_volume(&steered.device.id, level.clamp(0., 1.), cx)
             });
@@ -3735,7 +3748,7 @@ impl Playback {
     pub fn slide_volume(&mut self, level: f32, cx: &App) {
         let level = level.clamp(0., 1.);
         self.mute.volume_changed();
-        let steering = self.steering(cx);
+        let steering = self.steering_volume(cx);
         let steered = steering
             .as_ref()
             .map(|(_, steered)| steered.device.id.clone());
@@ -3770,7 +3783,9 @@ impl Playback {
         let Some(slide) = self.sliding.take() else {
             return;
         };
-        let steered = self.steered(cx).map(|steered| steered.device.id);
+        let steered = self
+            .steering_volume(cx)
+            .map(|(_, steered)| steered.device.id);
         if slide.device != steered {
             cx.notify();
             return;

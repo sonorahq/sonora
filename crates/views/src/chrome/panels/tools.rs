@@ -478,7 +478,7 @@ impl Tool for Sessions {
         let connect = devices.available();
         Some(
             sonora.listening.read(cx).room().is_some()
-                || (connect && (devices.jam().is_some() || devices.elsewhere().is_some())),
+                || (connect && (devices.jam().is_some() || devices.away().is_some())),
         )
     }
 
