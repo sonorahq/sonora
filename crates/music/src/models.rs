@@ -527,6 +527,13 @@ impl RadioStation {
         self.cover.as_deref().or(self.server_cover.as_deref())
     }
 
+    /// The station's website when it is one a browser opens. A server can name any address, a
+    /// file or another app's link included, so whatever opens the website reads it from here.
+    pub fn website(&self) -> Option<&str> {
+        let homepage = self.homepage.as_deref()?.trim();
+        crate::stations::on_web(homepage).then_some(homepage)
+    }
+
     /// The host of the station's website, or of its stream when it names no website.
     pub fn caption(&self) -> Option<&str> {
         self.homepage
@@ -1615,6 +1622,30 @@ mod tests {
                 .unwrap()
                 .contains(r#""moods":["#)
         );
+    }
+
+    #[test]
+    fn a_station_website_is_only_ever_on_the_web() {
+        let website = |homepage: &str| {
+            let station = RadioStation {
+                homepage: Some(homepage.to_owned()),
+                ..RadioStation::default()
+            };
+            station.website().map(str::to_owned)
+        };
+        for open in ["https://somafm.com/", "HTTP://somafm.com"] {
+            assert_eq!(website(open).as_deref(), Some(open));
+        }
+        for shut in [
+            "",
+            "somafm.com",
+            "file:///etc/passwd",
+            "smb://server/share",
+            r"\\server\share\radio.exe",
+            "javascript:https://somafm.com",
+        ] {
+            assert_eq!(website(shut), None, "{shut}");
+        }
     }
 
     #[test]
