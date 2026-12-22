@@ -116,8 +116,8 @@ impl Jellyfin {
         log::debug!("playback: {id} started from the vault");
         // a download is found whatever is asked for now, so only its own facts can tell
         let converted = facts.as_ref().and_then(|facts| facts.converted);
-        // a copy kept before its facts arrived asks the server for them again
-        let details = match facts {
+        // a copy kept before the server said anything of it asks again
+        let details = match facts.filter(|facts| facts.duration_ms.is_some()) {
             Some(facts) => Details {
                 duration: facts.duration_ms.map(Duration::from_millis),
                 loudness: facts.lufs.map(|lufs| Loudness {
@@ -185,8 +185,8 @@ impl Fetch for Jellyfin {
                     Some(shelf) => {
                         let told = told.clone();
                         let facts = move || {
-                            let facts = told.get().map(|details| Facts::new(details, converted));
-                            serde_json::to_vec(&facts).ok()
+                            let details = told.get().cloned().unwrap_or_default();
+                            serde_json::to_vec(&Facts::new(&details, converted)).ok()
                         };
                         shelf.keep(id, &self.variant(ask.transcode), facts, response)
                     }

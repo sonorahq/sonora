@@ -113,9 +113,9 @@ impl Subsonic {
             .ok()?;
         let prepared = Prepared::load(&mut stream, None).await.ok()?;
         log::debug!("playback: {id} started from the vault");
-        // a small file can arrive whole before its facts do, and a copy kept without them asks
-        // the server again
-        let (details, converted) = match facts {
+        // a small file can arrive whole before the server says anything of it, and a copy kept
+        // that way asks again
+        let (details, converted) = match facts.filter(|facts| facts.duration_ms.is_some()) {
             Some(facts) => (
                 Details {
                     duration: facts.duration_ms.map(Duration::from_millis),
