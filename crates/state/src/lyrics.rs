@@ -128,6 +128,9 @@ pub struct Lyrics {
 struct TranslationAttempt<'a> {
     outcome: anyhow::Result<music::Lyrics>,
     id: &'a str,
+    /// The identity the translation is kept under: the track, or for a
+    /// station the song it plays, never the station itself.
+    cache_id: &'a str,
     hit: &'a LyricsHit,
     lyrics: &'a music::Lyrics,
     generation: u64,
@@ -559,8 +562,8 @@ impl Lyrics {
 
     /// Looks up the song a playing station says it plays and shows its lyrics unsynced, since
     /// nothing tells how far into the song the stream is. A station that names no artist, or no
-    /// song, shows none. Nothing is held or stored, because the station's id stands for every
-    /// song it plays.
+    /// song, shows none. Nothing is held under the station, because its id stands for every
+    /// song it plays; a translation is kept under the song itself.
     fn follow_station(&mut self, track: &Track, id: &TrackId, cx: &mut Context<Self>) {
         let Some(query) = station_query(track) else {
             return self.forget(cx);
@@ -576,6 +579,12 @@ impl Lyrics {
         self.following = Some(id.clone());
         self.following_query = Some(query.clone());
         self.song = self.song.wrapping_add(1);
+        // The previous song's translation speaks for words no longer on
+        // screen; stop it so this song's can start when its lyrics land.
+        self.translate_task = None;
+        self.abort_translation();
+        self.translate_generation = self.translate_generation.wrapping_add(1);
+        self.translate_failed_for = None;
         self.hits.clear();
         self.chosen = 0;
         self.picked = false;
@@ -621,6 +630,12 @@ impl Lyrics {
                 this.state = state_for(&this.hits, instrumental);
                 this.catch_up(scripts, cx);
                 cx.notify();
+                // A station's song translates like any other; it is kept
+                // under the song, not the station (see
+                // `translation_cache_id`), so the next song the station
+                // plays never inherits this one's translation.
+                this.reattach_translations(cx);
+                this.maybe_translate(cx);
             })
             .ok();
         }));
@@ -1543,9 +1558,12 @@ impl Lyrics {
         };
         let request = settings.translation_request();
         let mut first_request = request;
-        // The cache lookup below moves its own copy: the track id still belongs to
-        // the run that settles the attempt.
-        let cache_id = id.clone();
+        // Kept under the song, not the station: a station's id stands for
+        // every song it plays, so a translation kept under it would be
+        // shared by them all. The cache lookup below moves its own copy;
+        // the run that settles the attempt keeps this one.
+        let cache_id = translation_cache_id(&id_track, self.following_query.as_ref());
+        let worker_cache_id = cache_id.clone();
         let provider_names: Vec<&'static str> = self
             .providers
             .iter()
@@ -1585,7 +1603,7 @@ impl Lyrics {
                 // track, never spends a request twice.
                 if let Some(stored) = stored_translation(
                     &store,
-                    &cache_id,
+                    &worker_cache_id,
                     &first_lyrics,
                     &first_request,
                     &provider_names,
@@ -1635,6 +1653,7 @@ impl Lyrics {
                     TranslationAttempt {
                         outcome,
                         id: &id,
+                        cache_id: &cache_id,
                         hit: &hit,
                         lyrics: &lyrics,
                         generation,
@@ -1683,6 +1702,7 @@ impl Lyrics {
                     TranslationAttempt {
                         outcome,
                         id: &id,
+                        cache_id: &cache_id,
                         hit: &hit,
                         lyrics: &lyrics,
                         generation,
@@ -1724,7 +1744,7 @@ impl Lyrics {
         match attempt.outcome {
             Ok(translated) => {
                 self.translate_task = None;
-                self.keep_translation(attempt.id.to_owned(), attempt.hit.clone(), translated, cx);
+                self.keep_translation(attempt.cache_id, attempt.id, attempt.hit.clone(), translated, cx);
             }
             Err(error) => {
                 let kind = music::translate::classify_error(&error, attempt.request);
@@ -1744,7 +1764,7 @@ impl Lyrics {
                     kind.token()
                 );
                 self.toast_translation_failure(
-                    attempt.id,
+                    attempt.cache_id,
                     attempt.provider_name,
                     attempt.needs_key,
                     attempt.toast_key,
@@ -1807,7 +1827,7 @@ impl Lyrics {
         self.translate_task = None;
         match attempt.outcome {
             Ok(translated) => {
-                self.keep_translation(attempt.id.to_owned(), attempt.hit.clone(), translated, cx)
+                self.keep_translation(attempt.cache_id, attempt.id, attempt.hit.clone(), translated, cx)
             }
             Err(error) => {
                 // Only the failure's kind is logged: a provider error can name
@@ -1819,7 +1839,7 @@ impl Lyrics {
                     kind.token()
                 );
                 self.toast_translation_failure(
-                    attempt.id,
+                    attempt.cache_id,
                     attempt.provider_name,
                     attempt.needs_key,
                     attempt.toast_key,
@@ -1925,7 +1945,8 @@ impl Lyrics {
     /// apart. The track's own row keeps the untranslated lyrics.
     fn keep_translation(
         &mut self,
-        id: String,
+        cache_id: &str,
+        id: &str,
         untranslated: LyricsHit,
         translated: music::Lyrics,
         cx: &mut Context<Self>,
@@ -1934,7 +1955,7 @@ impl Lyrics {
         let mut stored = untranslated.clone();
         stored.lyrics = translated.clone();
         let pending = Sheets::unsaved(
-            translation_key(&id, &untranslated.lyrics, &request),
+            translation_key(cache_id, &untranslated.lyrics, &request),
             &[stored],
             &[untranslated.source],
         );
@@ -1997,10 +2018,11 @@ impl Lyrics {
     /// chosen, so a stored answer never shows untranslated when a translation is already
     /// kept. The sheets paint first; a stored translation follows on the next tick.
     fn reattach_translations(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.following.clone() else {
+        let Some(following) = self.following.clone() else {
             return;
         };
-        let id = id.to_string();
+        let cache_id = translation_cache_id(&following, self.following_query.as_ref());
+        let id = following.to_string();
         let request = self.settings.read(cx).translation_request();
         let identity = (request.cache_identity(), request.target.clone());
         let wanted: Vec<LyricsHit> = self
@@ -2023,7 +2045,7 @@ impl Lyrics {
             for hit in &wanted {
                 let store = store.clone();
                 let known = provider_names.clone();
-                let track_id = id.clone();
+                let track_id = cache_id.clone();
                 let sheet = hit.lyrics.clone();
                 let request = request.clone();
                 let stored = cx
@@ -2139,6 +2161,28 @@ fn same(left: &LyricsHit, right: &LyricsHit) -> bool {
         // source with the same metadata but different lyrics are different
         // sheets, and a translation must land on the one it was made from.
         && lyrics::fingerprint(&left.lyrics) == lyrics::fingerprint(&right.lyrics)
+}
+
+/// The identity a translation is kept under. A station's id stands for
+/// every song it plays, so its song is named by the query that found its
+/// lyrics -- title and artist, length-prefixed so one song's title cannot
+/// run into another's artist -- and the same song on another station
+/// re-attaches the same translation. Any other track is itself.
+fn translation_cache_id(id: &TrackId, query: Option<&LyricsQuery>) -> String {
+    match (id.is_station(), query) {
+        (true, Some(query)) => {
+            let title = query.title.trim().to_lowercase();
+            let artist = query.artist.trim().to_lowercase();
+            format!(
+                "radio-song:{}:{}:{}:{}",
+                title.len(),
+                title,
+                artist.len(),
+                artist
+            )
+        }
+        _ => id.to_string(),
+    }
 }
 
 /// Whether a translation may be sent: a provider that needs a key sends
@@ -2510,6 +2554,7 @@ mod tests {
     use super::{
         attach_translation, drop_translations, keep_displayed_first, lyrics_key,
         may_send_translation, merge_romanization, same, strip_translations, translated,
+        translation_cache_id,
     };
 
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
@@ -2583,6 +2628,39 @@ mod tests {
         assert!(hits.iter().all(|hit| translated(&hit.lyrics)));
         strip_translations(&mut hits);
         assert!(hits.iter().all(|hit| !translated(&hit.lyrics)));
+    }
+
+    #[test]
+    fn a_station_song_is_kept_under_the_song_not_the_station() {
+        let query = |title: &str, artist: &str| music::LyricsQuery {
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            ..Default::default()
+        };
+        let one = TrackId::Station("https://station-one.example/stream".into());
+        let two = TrackId::Station("https://station-two.example/stream".into());
+        let song = query("Blue Suede Shoes", "Carl Perkins");
+        // The same song on another station is the same translation, and
+        // neither station's own id is anywhere in the identity.
+        assert_eq!(
+            translation_cache_id(&one, Some(&song)),
+            translation_cache_id(&two, Some(&song))
+        );
+        assert!(!translation_cache_id(&one, Some(&song)).contains("station-one"));
+        // The next song the station plays is a different identity, even
+        // when title and artist would run together unseparated.
+        assert_ne!(
+            translation_cache_id(&one, Some(&song)),
+            translation_cache_id(&one, Some(&query("Blue", "Suede Shoes Carl Perkins")))
+        );
+        // Case and stray spaces in what the station names change nothing.
+        assert_eq!(
+            translation_cache_id(&one, Some(&song)),
+            translation_cache_id(&one, Some(&query(" blue suede shoes ", "CARL PERKINS")))
+        );
+        // Any other track is itself.
+        let track = TrackId::Provider("abc".into());
+        assert_eq!(translation_cache_id(&track, Some(&song)), track.to_string());
     }
 
     #[test]
