@@ -84,6 +84,9 @@ toast-nothing-available = 스트리밍할 수 있는 곡이 없습니다.
 toast-playback-stopped = 여러 트랙을 연속으로 재생할 수 없어 재생이 중지되었습니다.
 toast-track-timed-out = { $name }의 연결 시간이 초과되었습니다. 인터넷 연결을 확인하세요.
 toast-playback-timed-out = 여러 트랙을 연속으로 재생할 수 없어 재생이 중지되었습니다. 마지막 트랙의 연결 시간이 초과되었으니 인터넷 연결을 확인하세요.
+# Only SoundCloud turns Sonora down this way, and only on Windows and macOS
+toast-track-unverified = SoundCloud에서 Windows 또는 macOS의 Sonora를 통한 { $name } 재생을 허용하지 않습니다.
+toast-playback-unverified = 재생이 중지되었습니다. SoundCloud에서 Windows 또는 macOS의 Sonora를 통한 이 곡들의 재생을 허용하지 않습니다.
 toast-widevine-failed = 재생 실패
 toast-widevine-borrowed = Widevine 업데이트를 시도해 보세요.
 toast-throttled = { $name }에서 일시적으로 재생을 제한하고 있습니다. 잠시 후 다시 시도합니다.
@@ -263,3 +266,4 @@ toast-sample-save-failed-detail = 서버에서 503 Service Unavailable 응답을
 toast-sample-lasting = 이 알림은 직접 닫을 때까지 유지됩니다.
 toast-sample-burst = 알림 번호 { $name }
 toast-scrobble-key-refused = { $name }에서 API 키를 거부했습니다.
+toast-scrobble-key-refused-note = 설정에서 다시 연결하거나 개인 API 키를 사용하세요.
