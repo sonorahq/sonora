@@ -86,7 +86,7 @@ impl TranslateRequest {
             // (`/v1` + `foo:bar` against `/v1:foo` + `bar`) and the two would
             // share one cache identity.
             Provider::OpenAiCompatible => {
-                let base = self.base_url.trim().trim_end_matches('/');
+                let base = normalized_base(&self.base_url);
                 let model = self.model.trim();
                 format!(
                     "{}:{}:{}:{}:{}",
@@ -117,6 +117,45 @@ impl TranslateRequest {
             tag => tag,
         }
     }
+}
+
+/// A custom server's address as its cache identity reads it: trimmed, no
+/// trailing slash, and the scheme and host lowercased, since neither is
+/// case-sensitive -- `https://Relay.Example/v1` is the same server as
+/// `https://relay.example/v1` and must not spend a second request for a
+/// translation already kept. The path keeps its case: a server may tell
+/// `/V1` from `/v1`. Anything that does not parse as scheme and authority
+/// is left as typed, apart from the trim.
+fn normalized_base(base_url: &str) -> String {
+    let base = base_url.trim().trim_end_matches('/');
+    let Some((scheme, rest)) = base.split_once("://") else {
+        return base.to_owned();
+    };
+    let (authority, path) = match rest.find('/') {
+        Some(at) => rest.split_at(at),
+        None => (rest, ""),
+    };
+    // Userinfo, when present, is not the host; the host follows the last @.
+    let (userinfo, host_port) = match authority.rsplit_once('@') {
+        Some((userinfo, host_port)) => (Some(userinfo), host_port),
+        None => (None, authority),
+    };
+    let host = match host_port.strip_prefix('[') {
+        // An IPv6 literal: the host runs to the closing bracket.
+        Some(rest) => match rest.split_once(']') {
+            Some((host, port)) => format!("[{}]{port}", host.to_lowercase()),
+            None => host_port.to_lowercase(),
+        },
+        None => match host_port.split_once(':') {
+            Some((host, port)) => format!("{}:{port}", host.to_lowercase()),
+            None => host_port.to_lowercase(),
+        },
+    };
+    let authority = match userinfo {
+        Some(userinfo) => format!("{userinfo}@{host}"),
+        None => host,
+    };
+    format!("{}://{authority}{path}", scheme.to_lowercase())
 }
 
 /// Why a translation run failed, classified so it is safe to log and to act on: a kind
@@ -1287,6 +1326,20 @@ mod tests {
             ..TranslateRequest::default()
         };
         assert_ne!(colon_model.cache_identity(), colon_base.cache_identity());
+        // Scheme and host case name the same server, so they share one
+        // identity instead of spending a second request; path case does not.
+        let shouted = TranslateRequest {
+            provider: Provider::OpenAiCompatible,
+            base_url: "HTTPS://Relay.Example/v1/".to_owned(),
+            model: "model-a".to_owned(),
+            ..TranslateRequest::default()
+        };
+        assert_eq!(custom.cache_identity(), shouted.cache_identity());
+        let other_path = TranslateRequest {
+            base_url: "https://relay.example/V1".to_owned(),
+            ..shouted.clone()
+        };
+        assert_ne!(custom.cache_identity(), other_path.cache_identity());
     }
 
     #[test]
