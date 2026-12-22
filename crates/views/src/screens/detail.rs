@@ -155,6 +155,7 @@ impl DetailView {
         let table = cx.new(|cx| {
             let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
             crate::shared::tracks::follow_downloads(cx);
+            crate::shared::tracks::follow_history(cx);
             let source = TrackSource::new(
                 columns,
                 DetailTracks(detail.clone()),
@@ -196,6 +197,8 @@ impl DetailView {
         });
 
         cx.observe(&detail, |this, detail, cx| {
+            // the columns come first, since a saved sort by a column the table lacks is dropped
+            this.retune(cx);
             let shown = detail.read(cx).id().cloned();
             if this.shown != shown {
                 this.shown = shown;
@@ -209,7 +212,6 @@ impl DetailView {
                 this.table.filter(FilterChange::Reset, cx);
                 this.restore_filters(cx);
             }
-            this.retune(cx);
             this.rebuild(cx);
             cx.notify();
         })
@@ -251,17 +253,19 @@ impl DetailView {
             .detach();
         }
 
-        if section == "album" {
-            cx.subscribe(&detail, |_, _, event, cx| {
-                let state::DetailEvent::AlbumGone(id) = event;
-                if router::trail(cx).read(cx).current()
-                    == router::Destination::Album(id.text().into())
+        cx.subscribe(&detail, |this, _, event, cx| match event {
+            state::DetailEvent::AlbumGone(id) => {
+                if this.section == "album"
+                    && router::trail(cx).read(cx).current()
+                        == router::Destination::Album(id.text().into())
                 {
                     router::replace(router::Destination::Library(router::LibraryTab::Albums), cx);
                 }
-            })
-            .detach();
-        }
+            }
+            // counts land in batches, so they keep the selection a rebuild would drop
+            state::DetailEvent::PlaysChanged => this.plays_changed(cx),
+        })
+        .detach();
 
         // Progress only redraws the download button. A filtered table rebuilds when what it
         // shows may have changed, since a rebuild drops the open menu and the selection.
@@ -437,6 +441,25 @@ impl DetailView {
         match self.detail.read(cx).id() {
             Some(id) if self.section == "playlist" => format!("{}:{id}", self.section),
             _ => self.section.to_owned(),
+        }
+    }
+
+    /// Has the playlist load the play counts its rows are sorted by. The sort menu offers the
+    /// Plays column while it is hidden, and a hidden column has no cell to ask for them.
+    fn want_sorted_plays(&self, cx: &mut Context<Self>) {
+        let sorting = self.table.read(cx).delegate().sorting();
+        if sorting.is_some_and(|sorting| sorting.column == "plays") {
+            self.detail.update(cx, |detail, cx| detail.want_plays(cx));
+        }
+    }
+
+    /// Draws the play counts again, and puts the rows back in order when they are sorted by
+    /// them. The selection stays, unlike in `rebuild`.
+    fn plays_changed(&mut self, cx: &mut Context<Self>) {
+        let sorting = self.table.read(cx).delegate().sorting();
+        match sorting.is_some_and(|sorting| sorting.column == "plays") {
+            true => self.table.update(cx, |table, cx| table.rebuild(cx)),
+            false => self.table.update(cx, |table, cx| table.refresh(cx)),
         }
     }
 
@@ -871,6 +894,7 @@ impl DetailView {
 
 impl Render for DetailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.want_sorted_plays(cx);
         let detail = self.detail.read(cx);
         let owner = detail.id().map(Shelved::item);
         let cover = detail.header().and_then(|header| header.cover.clone());

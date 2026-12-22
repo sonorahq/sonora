@@ -1,9 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::future::join_all;
 use gpui::{App, Context, Entity, EventEmitter, Task};
-use music::features::PlaylistOrder;
+use music::features::{Playcounts, PlaylistOrder};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, ArtistRef, Contributor, ItemId, Playlist, PlaylistDetail,
     PlaylistPreview, ReleaseType, SavedArtist, Track, TrackId,
@@ -22,6 +24,12 @@ use crate::{
 const RELEASE_RETRY: Duration = Duration::from_secs(30);
 /// How many times a released album is fetched again before the page settles for what it has.
 const RELEASE_TRIES: u32 = 10;
+/// How many albums one batch asks for their play counts, and the pause after each batch, so a
+/// long playlist does not flood the provider.
+const COUNT_BATCH: usize = 8;
+const COUNT_PAUSE: Duration = Duration::from_millis(250);
+/// How long the provider is left alone after a batch of albums failed.
+const COUNT_RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Collection {
@@ -145,10 +153,13 @@ pub struct Header {
     pub cover_preview: Option<String>,
 }
 
-/// Signals that a local album no longer has a page after the library changes
-/// or that it never existed because the opened file is not in the library.
+/// What a detail page tells its screen beyond a redraw.
 pub enum DetailEvent {
+    /// A local album no longer has a page after the library changes, or it never existed
+    /// because the opened file is not in the library.
     AlbumGone(ItemId),
+    /// Play counts of the playlist landed, which the rows draw and may be sorted by.
+    PlaysChanged,
 }
 
 pub struct Detail {
@@ -188,6 +199,18 @@ pub struct Detail {
     /// Whether the rows are the kept copy, or the rows from before a change, while the whole
     /// playlist is read again behind them. They play, and edits wait for the fresh rows.
     stale: bool,
+    /// The play count of each song of a playlist, read off the songs' albums, since a
+    /// playlist lists its tracks without the count.
+    plays: HashMap<TrackId, u64>,
+    /// The albums already asked for their counts, so a reload only asks for new ones.
+    plays_asked: HashSet<ItemId>,
+    /// The albums that failed once, which are not asked a third time.
+    plays_failed: HashSet<ItemId>,
+    /// The rows `plays_asked` was last brought up to date with, see `rows_key`.
+    plays_scanned: (usize, u64),
+    plays_task: Option<Task<()>>,
+    /// The batch of `plays_task` on tokio, which dropping the task does not stop.
+    plays_request: Option<AbortHandle>,
 }
 
 impl EventEmitter<DetailEvent> for Detail {}
@@ -217,7 +240,9 @@ impl Detail {
                     }
                 }
             }
-            SessionEvent::Reconnected | SessionEvent::WentOffline => {}
+            // the counts read so far stay, and the albums left are asked again once back online
+            SessionEvent::WentOffline => this.stop_plays(),
+            SessionEvent::Reconnected => {}
             SessionEvent::LocalChanged => {
                 if let (Some(kind), Some(id)) =
                     (this.kind, this.id.clone().filter(ItemId::is_local))
@@ -371,6 +396,12 @@ impl Detail {
             release_tries: 0,
             reload_after_order: false,
             stale: false,
+            plays: HashMap::new(),
+            plays_asked: HashSet::new(),
+            plays_failed: HashSet::new(),
+            plays_scanned: (0, 0),
+            plays_task: None,
+            plays_request: None,
         }
     }
 
@@ -1137,6 +1168,137 @@ impl Detail {
         self.loaded = false;
         self.filling = false;
         self.error = None;
+        self.plays.clear();
+        self.stop_plays();
+    }
+
+    /// Stops reading play counts, the batch already on tokio included, and forgets which
+    /// albums were asked, so the next `want_plays` asks the ones still missing.
+    fn stop_plays(&mut self) {
+        self.plays_task = None;
+        if let Some(request) = self.plays_request.take() {
+            request.abort();
+        }
+        self.plays_asked.clear();
+        self.plays_failed.clear();
+        self.plays_scanned = (0, 0);
+    }
+
+    /// The play count of `track`, once `want_plays` read it off its album.
+    pub fn plays(&self, track: &TrackId) -> Option<u64> {
+        self.plays.get(track).copied()
+    }
+
+    /// Reads the play counts of the playlist's songs off their albums, for a provider
+    /// whose playlists leave the count out. Only albums not asked yet are fetched, a few at a
+    /// time, and the counts show as each batch lands. Cheap to call on every frame while a run
+    /// is under way, and a walk of the rows otherwise.
+    pub fn want_plays(&mut self, cx: &mut Context<Self>) {
+        if self.plays_task.is_some() || self.kind != Some(Collection::Playlist) {
+            return;
+        }
+        let scan = rows_key(&self.tracks);
+        if self.plays_scanned == scan {
+            return;
+        }
+        let Some(id) = self.id.clone() else {
+            return;
+        };
+        let session = self.session.read(cx);
+        if !session.features_of(Shelf::of(&id)).has::<Playcounts>() {
+            return;
+        }
+        let Some(catalog) = session.catalog(Shelf::of(&id)) else {
+            return;
+        };
+        self.plays_scanned = scan;
+        let asked = &mut self.plays_asked;
+        let albums: Vec<ItemId> = self
+            .tracks
+            .iter()
+            .filter(|track| track.meta.playcount.is_none())
+            .filter_map(|track| track.album_id.clone())
+            .filter(|album| asked.insert(album.clone()))
+            .collect();
+        if albums.is_empty() {
+            return;
+        }
+
+        let io = self.io.clone();
+        // A failure, such as a rate limit, puts the albums left back and holds the task for
+        // `COUNT_RETRY`, so the provider is not asked on every frame, then asks again. A failed
+        // album gets one more try.
+        self.plays_task = Some(cx.spawn(async move |this, cx| {
+            for (index, batch) in albums.chunks(COUNT_BATCH).enumerate() {
+                let catalog = catalog.clone();
+                let batch = batch.to_vec();
+                let asked = batch.clone();
+                let read = io.spawn(async move {
+                    let read = batch.iter().map(|album| catalog.album(album.as_str()));
+                    let mut found = Vec::new();
+                    let mut failed = Vec::new();
+                    for (album, read) in batch.iter().zip(join_all(read).await) {
+                        match read {
+                            Ok(read) => found.extend(read.tracks.iter().filter_map(|track| {
+                                Some((track.id.clone()?, track.meta.playcount?))
+                            })),
+                            Err(error) => {
+                                log::warn!("detail: cannot read album plays: {error:#}");
+                                failed.push(album.clone());
+                            }
+                        }
+                    }
+                    tokio::time::sleep(COUNT_PAUSE).await;
+                    (found, failed)
+                });
+                let request = read.abort_handle();
+                if this
+                    .update(cx, |this, _| this.plays_request = Some(request))
+                    .is_err()
+                {
+                    read.abort();
+                    return;
+                }
+                // a batch whose io task died failed as a whole, so the run still ends and frees
+                // `plays_task`
+                let (found, failed) = read.await.unwrap_or_else(|_| (Vec::new(), asked));
+                let unasked = match failed.is_empty() {
+                    true => &[][..],
+                    false => albums.get((index + 1) * COUNT_BATCH..).unwrap_or_default(),
+                };
+                let current = this.update(cx, |this, cx| {
+                    let current = this.id.as_ref() == Some(&id);
+                    if current {
+                        this.plays.extend(found);
+                        // an album that fails twice is given up, so it cannot hold back the rest
+                        let mut again: Vec<&ItemId> = unasked.iter().collect();
+                        for album in &failed {
+                            if this.plays_failed.insert(album.clone()) {
+                                again.push(album);
+                            }
+                        }
+                        for album in again {
+                            this.plays_asked.remove(album);
+                            this.plays_scanned = (0, 0);
+                        }
+                        cx.emit(DetailEvent::PlaysChanged);
+                    }
+                    current
+                });
+                if !matches!(current, Ok(true)) {
+                    return;
+                }
+                if !failed.is_empty() {
+                    cx.background_executor().timer(COUNT_RETRY).await;
+                    break;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.plays_task = None;
+                this.want_plays(cx);
+            })
+            .ok();
+        }));
     }
 
     /// Asks the provider for the rest of an album page once its tracks are up: related
@@ -1276,6 +1438,18 @@ fn kept(kind: Collection, id: &ItemId, cx: &App) -> Option<Loaded> {
             .playlist_detail(id)
             .map(|detail| Loaded::Playlist(Arc::new(detail))),
     }
+}
+
+/// A key that changes whenever what `want_plays` reads off a playlist's rows changes, even in
+/// the middle. Rows are refilled in place, so where they sit tells nothing.
+fn rows_key(tracks: &[Track]) -> (usize, u64) {
+    let mut hasher = DefaultHasher::new();
+    for track in tracks {
+        track.id.hash(&mut hasher);
+        track.album_id.hash(&mut hasher);
+        track.meta.playcount.is_some().hash(&mut hasher);
+    }
+    (tracks.len(), hasher.finish())
 }
 
 #[cfg(test)]

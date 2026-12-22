@@ -40,6 +40,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Radio stations show the logo uploaded for them on Navidrome.
 - Volume mixers on Linux show the song Sonora is playing.
 - Edit a Subsonic server's address or sign-in, and give it a name.
+- Sort a playlist by play count, and playlists or favorites by your own plays.
 
 ### Fixed
 

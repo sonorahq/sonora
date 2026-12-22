@@ -4,7 +4,7 @@ mod sort;
 
 use i18n::t;
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasher as _, DefaultHasher, Hash as _, Hasher as _, RandomState};
 use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
@@ -21,6 +21,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, Entity, HighlightStyle, Hsla, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity, div,
 };
+use music::features::Playcounts;
 use music::{Album, Arrival, ArtistRef, Track, TrackId};
 use router::Destination;
 use state::{
@@ -318,6 +319,11 @@ pub(crate) struct TrackSource {
     /// Keys the Random sort, so the shuffle holds still until the page is opened again or
     /// refreshed.
     seed: RandomState,
+    /// Whether an ask for the playlist's plays waits for the end of the frame.
+    asking: Rc<std::cell::Cell<bool>>,
+    /// How often the listening history holds each song, read once until `follow_history`
+    /// drops it.
+    own_plays: RefCell<Option<HashMap<TrackId, u64>>>,
 }
 
 struct Spread {
@@ -408,6 +414,8 @@ impl TrackSource {
             spread: RefCell::new(None),
             playing: RefCell::new(None),
             seed: RandomState::new(),
+            asking: Rc::default(),
+            own_plays: RefCell::default(),
         }
     }
 
@@ -600,6 +608,48 @@ impl TrackSource {
             return None;
         };
         library.read(cx).track_liked_at(id)
+    }
+
+    /// The play count the provider gives a track, or the one its playlist read off the album.
+    /// Most providers count everyone's plays, and a media server such as Jellyfin counts the
+    /// signed-in user's.
+    fn listed_plays(&self, track: &Track, cx: &App) -> Option<u64> {
+        track.meta.playcount.or_else(|| {
+            let id = track.id.as_ref()?;
+            self.playlist.as_ref()?.read(cx).plays(id)
+        })
+    }
+
+    /// How often the listening history holds `track` as played, `None` when never.
+    fn own_plays(&self, track: &Track, cx: &App) -> Option<u64> {
+        let id = track.id.as_ref()?;
+        let mut counts = self.own_plays.borrow_mut();
+        let counts = counts.get_or_insert_with(|| {
+            let mut counts = HashMap::new();
+            let history = Sonora::global(cx).history.read(cx);
+            for id in history.tracks().iter().filter_map(|track| track.id.clone()) {
+                *counts.entry(id).or_default() += 1;
+            }
+            counts
+        });
+        counts.get(id).copied()
+    }
+
+    /// Has the playlist load the play counts its Plays column draws. A cell cannot update the
+    /// playlist while the table draws, so the ask waits for the end of the frame, and the cells
+    /// of one frame share one ask.
+    fn want_plays(&self, cx: &mut App) {
+        let Some(detail) = self.playlist.clone() else {
+            return;
+        };
+        if self.asking.replace(true) {
+            return;
+        }
+        let asking = self.asking.clone();
+        cx.defer(move |cx| {
+            asking.set(false);
+            detail.update(cx, |detail, cx| detail.want_plays(cx));
+        });
     }
 
     pub(crate) fn with_playlist(mut self, detail: Entity<Detail>) -> Self {
@@ -960,6 +1010,17 @@ impl TableSource for TrackSource {
             TrackField::AddedAt => shown.any(|track| self.provider.added_at(track, cx).is_some()),
             TrackField::PlayedAt => shown.any(|track| track.added_at.is_some()),
             TrackField::AddedBy => shown.any(|track| track.meta.added_by.is_some()),
+            // a playlist has no counts until the column is on, so its provider alone decides
+            TrackField::Plays if self.playlist.is_some() => {
+                let playlist = self
+                    .playlist
+                    .as_ref()
+                    .and_then(|detail| detail.read(cx).id());
+                playlist.is_some_and(|id| {
+                    let session = Sonora::global(cx).session.read(cx);
+                    session.features_of(Shelf::of(id)).has::<Playcounts>()
+                })
+            }
             TrackField::Plays => shown.any(|track| track.meta.playcount.is_some()),
             _ => true,
         }
@@ -1136,6 +1197,12 @@ impl TableSource for TrackSource {
 
     fn cell(&self, cell: Cell<TrackField>, cx: &mut App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
+        let missing = |track: &Track| self.listed_plays(track, cx).is_none();
+        if cell.field == TrackField::Plays
+            && self.provider.tracks(cx).get(cell.row).is_some_and(missing)
+        {
+            self.want_plays(cx);
+        }
 
         let Some(track) = self.provider.tracks(cx).get(cell.row) else {
             return cell.frame().into_any_element();
@@ -1185,7 +1252,17 @@ impl TableSource for TrackSource {
                 .into_any_element(),
             TrackField::Plays => TextCell::new(
                 &cell,
-                track.meta.playcount.map(format::count).unwrap_or_default(),
+                self.listed_plays(track, cx)
+                    .map(format::count)
+                    .unwrap_or_default(),
+            )
+            .text_color(detail)
+            .into_any_element(),
+            TrackField::OwnPlays => TextCell::new(
+                &cell,
+                self.own_plays(track, cx)
+                    .map(format::count)
+                    .unwrap_or_default(),
             )
             .text_color(detail)
             .into_any_element(),
@@ -1280,6 +1357,14 @@ impl TableSource for TrackSource {
             }
             (TrackField::LikedAt, _) => sort::ranked(rows, direction, |row| {
                 tracks.get(row).and_then(|track| self.liked_at(track, cx))
+            }),
+            (TrackField::Plays, _) => sort::ranked(rows, direction, |row| {
+                tracks
+                    .get(row)
+                    .and_then(|track| self.listed_plays(track, cx))
+            }),
+            (TrackField::OwnPlays, _) => sort::ranked(rows, direction, |row| {
+                tracks.get(row).and_then(|track| self.own_plays(track, cx))
             }),
             _ => sort::by_field(tracks, field, direction, rows),
         }
@@ -1379,6 +1464,21 @@ fn download_mark(cell: &Cell<TrackField>, track: &Track, cx: &App) -> Option<Any
 pub(crate) fn follow_downloads<T: 'static>(cx: &mut Context<T>) {
     let downloads = Sonora::global(cx).downloads.clone();
     cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
+}
+
+/// Counts a table's My plays again whenever the listening history changes, and puts the rows
+/// back in order when they are sorted by it. The selection stays.
+pub(crate) fn follow_history(cx: &mut Context<TableState<TrackSource>>) {
+    let history = Sonora::global(cx).history.clone();
+    cx.observe(&history, |table, _, cx| {
+        table.delegate().source().own_plays.take();
+        let sorting = table.delegate().sorting();
+        match sorting.is_some_and(|sorting| sorting.column == columns::OWN_PLAYS.key) {
+            true => table.rebuild(cx),
+            false => table.refresh(cx),
+        }
+    })
+    .detach();
 }
 
 /// The lowercased names of a credit, to compare credits regardless of capitalisation and order.
