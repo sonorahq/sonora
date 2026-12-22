@@ -16,6 +16,7 @@ mod playlists;
 mod profiles;
 mod search;
 mod session;
+mod smart;
 mod streams;
 mod wire;
 
@@ -28,7 +29,7 @@ use crate::playback::Factory;
 use music::features::{
     AccountPages, AiMarks, ArtistBios, CollectionRadio, DownloadGap, Downloads, EditorsPicks,
     FolderEdits, IsrcLookup, Keeps, NewReleases, Pins, Playcounts, PlaylistCovers, PlaylistFolders,
-    PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds,
+    PlaylistOrder, PlaylistVisibility, PublicService, Qualities, Radio, ServiceIds, SmartShuffle,
 };
 use music::{Features, MusicApi as _, MusicProvider, PlaybackFactory, ProviderSession, Shape};
 
@@ -75,11 +76,13 @@ impl SpotifyProvider {
         let client = Arc::new(SpotifyClient::new(session.clone()));
         let profile = client.profile().await?;
         let marks = Arc::new(ai::Marks::new(session.clone()));
+        let recommendations = Arc::new(smart::Recommendations::new(session.clone()));
         let playback = Arc::new(Factory::new(session));
         let features = Features::default()
             .fact(ArtistBios)
             .with::<dyn Radio>(client.clone())
             .with::<dyn CollectionRadio>(client.clone())
+            .with::<dyn SmartShuffle>(recommendations)
             .with::<dyn NewReleases>(client.clone())
             .with::<dyn EditorsPicks>(client.clone())
             .with::<dyn Pins>(client.clone())

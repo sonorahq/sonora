@@ -97,6 +97,16 @@ pub trait CollectionRadio: Send + Sync {
     ) -> Result<(Vec<Track>, Option<String>)>;
 }
 
+/// The provider recommends songs to mix into a shuffled playlist itself, as Spotify's smart
+/// shuffle does. Any other playlist gets them from its radio, so this only picks the better
+/// source.
+#[async_trait]
+pub trait SmartShuffle: Send + Sync {
+    /// Songs that go with the playlist `playlist_id` and are not in it, or none when the
+    /// provider has nothing to recommend.
+    async fn recommendations(&self, playlist_id: &str) -> Result<Vec<Track>>;
+}
+
 /// The provider plays stations of its own, which never end, as Apple Music does. A station goes
 /// on stretch by stretch for as long as it is listened to.
 #[async_trait]
@@ -518,6 +528,7 @@ pub struct TrackOpensDetails;
 
 impl Feature for dyn Radio {}
 impl Feature for dyn CollectionRadio {}
+impl Feature for dyn SmartShuffle {}
 impl Feature for dyn NewReleases {}
 impl Feature for dyn Stations {}
 impl Feature for dyn EditorsPicks {}

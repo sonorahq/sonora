@@ -9,7 +9,7 @@ use futures::stream::{self, StreamExt as _};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
 use logic::live::ListenMode;
 use logic::station::{self, unheard};
-use music::connect::{self, Command, Repeat};
+use music::connect::{self, Command, Repeat, Shuffle};
 use music::features::{AiMarks, CollectionRadio, Radio, Stations};
 use music::vault::Vault;
 use music::{
@@ -2828,7 +2828,7 @@ impl Playback {
 
     /// Turns shuffle on or off, on the other device when one has playback.
     pub fn set_shuffle(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.steer(|_| Command::Shuffle(on), cx) {
+        if self.steer(|_| Command::Shuffle(on.into()), cx) {
             return;
         }
         if !self.listen_mode().reorders() {
@@ -2842,12 +2842,40 @@ impl Playback {
         self.set_shuffle(!self.shown_shuffle(cx), cx);
     }
 
+    /// Moves the shuffle button on, from off to shuffle, smart shuffle and off again. Smart
+    /// shuffle is left out for a queue that cannot take it and for another device.
+    pub fn cycle_shuffle(&mut self, cx: &mut Context<Self>) {
+        match self.shown_shuffle_mode(cx) {
+            Shuffle::Off => self.set_shuffle(true, cx),
+            Shuffle::On
+                if self.steered(cx).is_none() && self.queue.read(cx).smart_origin(cx).is_some() =>
+            {
+                self.queue
+                    .update(cx, |queue, cx| queue.set_shuffle_mode(Shuffle::Smart, cx));
+            }
+            Shuffle::On | Shuffle::Smart => self.set_shuffle(false, cx),
+        }
+    }
+
+    /// How the device that has playback shuffles. Smart shuffle left on shows as plain shuffle
+    /// while this app plays something it cannot mix recommendations into.
+    pub fn shown_shuffle_mode(&self, cx: &App) -> Shuffle {
+        if let Some(remote) = self.steered(cx) {
+            return remote.state.shuffle.unwrap_or_default();
+        }
+        let queue = self.queue.read(cx);
+        match queue.shuffle_mode() {
+            Shuffle::Smart if queue.smart_origin(cx).is_none() => Shuffle::On,
+            mode => mode,
+        }
+    }
+
     /// Whether the device that has playback shuffles, which is this app's queue unless another
     /// device is being steered.
     pub fn shown_shuffle(&self, cx: &App) -> bool {
         self.steered(cx).map_or_else(
             || self.queue.read(cx).shuffle(),
-            |remote| remote.state.shuffle.unwrap_or_default(),
+            |remote| remote.state.shuffle.is_some_and(Shuffle::shuffles),
         )
     }
 

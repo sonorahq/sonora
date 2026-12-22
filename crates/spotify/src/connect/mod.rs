@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Context as _;
 use http::StatusCode;
 
+use crate::smart::{self, PLAYLIST_PREFIX, RECOMMENDED};
 use crate::{auth::sign_in_error, session::Session, wire};
 use futures::future::BoxFuture;
 use sha1::{Digest as _, Sha1};
@@ -36,7 +37,7 @@ use tokio::time::Instant;
 
 use music::connect::{
     Collection, Command, Connect, Device, DeviceKind, Elsewhere, Event, Mode, Naming, QueuedTrack,
-    RECENT_QUEUE_LIMIT as PREVIOUS, Repeat, Request as Input, Roster, Snapshot, Start,
+    RECENT_QUEUE_LIMIT as PREVIOUS, Repeat, Request as Input, Roster, Shuffle, Snapshot, Start,
     UPCOMING_QUEUE_LIMIT as UPCOMING,
 };
 
@@ -48,16 +49,10 @@ const VERY_HIGH_AUDIO_QUALITY: i32 = 4;
 const VOLUME_STEPS: i32 = 64;
 // Idle state needs a placeholder context to remain registered.
 const UNKNOWN_CONTEXT: &str = "spotify:unknown";
-/// The provider Spotify gives a song that smart shuffle mixed into a playlist.
-const RECOMMENDED: &str = "enhanced_recommendation";
-/// The lens that asks Spotify for a playlist with smart shuffle's recommendations mixed in.
-const LENS: &str = "?spotify-apply-lenses=enhance";
 /// The player mode that says whether smart shuffle is on.
 const ENHANCEMENT: &str = "context_enhancement";
 /// The value of `ENHANCEMENT` when smart shuffle is on.
 const RECOMMENDATION: &str = "RECOMMENDATION";
-/// Smart shuffle is offered on playlists alone.
-const PLAYLIST_PREFIX: &str = "spotify:playlist:";
 /// The context a list of songs plays under on Soloist. Soloist 2.0 stops at once on a list with
 /// an empty context uri, which older builds and the official apps take.
 const SOLOIST_LIST: &str = "spotify:internal:queue";
@@ -106,16 +101,11 @@ struct Worker {
     /// Spotify's occurrence IDs let other clients locate tracks in the shared context.
     uids: Uids,
     uid_read: Option<BoxFuture<'static, anyhow::Result<ResolvedSequence>>>,
-    /// A play command waiting for its context, and the playlist it plays through smart shuffle.
+    /// A play command waiting for its context.
     play_read: Option<(PlayRead, Reply)>,
-    /// Whether the listener switched smart shuffle on for this device. A phone sets it once and
-    /// then sends plain play commands, which this mode turns into smart shuffle ones.
-    smart_mode: bool,
-    /// The playlist that plays here with smart shuffle's recommendations mixed in.
-    smart: Option<String>,
-    /// The playlist read through the smart shuffle lens after smart shuffle was switched on
-    /// during playback.
-    smart_read: Option<BoxFuture<'static, (String, anyhow::Result<ResolvedSequence>)>>,
+    /// Whether smart shuffle is on, here in the app or from another device. A phone sets it once
+    /// and then sends plain play commands, which this turns into smart shuffle ones.
+    smart: bool,
     /// Jam state for this connection, including confirmed absence.
     jam: Option<Option<Read>>,
     /// The initial Jam snapshot, which a complete Dealer update can supersede.
@@ -135,9 +125,8 @@ struct Worker {
     transient_put_retries: u8,
 }
 
-/// A play command's start once its context is read, and the playlist it mixes recommendations
-/// into when it plays through smart shuffle.
-type PlayRead = BoxFuture<'static, (Option<Start>, Option<String>)>;
+/// A play command's start once its context is read.
+type PlayRead = BoxFuture<'static, Option<Start>>;
 
 /// The latest cluster, with the last remote snapshot available for transfers.
 #[derive(Default)]
@@ -179,9 +168,7 @@ impl Worker {
             uids: Uids::default(),
             uid_read: None,
             play_read: None,
-            smart_mode: false,
-            smart: None,
-            smart_read: None,
+            smart: false,
             jam: None,
             jam_read: None,
             active_since: None,
@@ -225,17 +212,10 @@ impl Worker {
                 tracks = when_ready(self.uid_read.as_mut()) => {
                     self.learn(tracks);
                 }
-                (start, smart) = when_ready(self.play_read.as_mut().map(|(read, _)| read)) => {
+                start = when_ready(self.play_read.as_mut().map(|(read, _)| read)) => {
                     if let Some((_, reply)) = self.play_read.take() {
-                        if start.is_some() {
-                            self.smart = smart;
-                        }
                         self.finish_play(start, reply);
                     }
-                }
-                (uri, read) = when_ready(self.smart_read.as_mut()) => {
-                    self.smart_read = None;
-                    self.enhanced(uri, read);
                 }
                 read = when_ready(self.jam_read.as_mut()) => {
                     self.finish_jam_read(read);
@@ -566,25 +546,15 @@ impl Worker {
         self.sync(before).await;
     }
 
-    /// Lets a change made in the app end smart shuffle: switching shuffle off, or starting again
-    /// unshuffled, ends it, and another collection or stopped playback ends it for the playlist it
-    /// was on. Only a change since the last report counts, so a report sent while a smart shuffle
-    /// start is on its way leaves it.
+    /// Follows how the app shuffles. Only a change since the last report counts, so a report sent
+    /// while a smart shuffle command is on its way leaves it.
     fn follow_smart(&mut self, before: Option<&Snapshot>) {
-        let Some(now) = self.now.clone() else {
-            self.smart = None;
+        let shuffles = |snapshot: &Snapshot| snapshot.shuffle;
+        let Some(now) = self.now.as_deref().and_then(shuffles) else {
             return;
         };
-        let shuffle_was = before.map(|before| before.shuffle);
-        if now.shuffle == Some(false) && shuffle_was.is_none_or(|was| was != Some(false)) {
-            self.smart_mode = false;
-            self.smart = None;
-            self.smart_read = None;
-            return;
-        }
-        let moved = before.is_some_and(|before| self.playing(before) != self.playing(&now));
-        if moved && self.smart.is_some() && self.playing(&now) != self.smart {
-            self.smart = None;
+        if before.and_then(shuffles) != Some(now) {
+            self.smart = now == Shuffle::Smart;
         }
     }
 
@@ -846,8 +816,8 @@ impl Worker {
             |tracks: &[QueuedTrack]| tracks.iter().map(|track| entry(track, None)).collect();
         state.prev_tracks = queue(&now.previous);
         state.next_tracks = queue(&now.upcoming);
-        state.context_url = match self.smart.as_deref() == Some(uri.as_str()) {
-            true => format!("context://{uri}{LENS}"),
+        state.context_url = match self.smart && uri.starts_with(PLAYLIST_PREFIX) {
+            true => format!("context://{}", smart::through_lens(&uri)),
             false => format!("context://{uri}"),
         };
         state.context_uri = uri;
@@ -864,11 +834,11 @@ impl Worker {
         state.position_at_timestamp_ms = now.live_position().as_millis() as i64;
         state.duration_ms = now.duration.as_millis() as i64;
         state.options = Some(ContextPlayerOptions {
-            shuffling_context: now.shuffle.unwrap_or_default(),
+            shuffling_context: now.shuffle.is_some_and(Shuffle::shuffles),
             repeating_context: now.repeat == Some(Repeat::All),
             repeating_track: now.repeat == Some(Repeat::One),
             modes: self
-                .smart_mode
+                .smart
                 .then(|| (ENHANCEMENT.to_owned(), RECOMMENDATION.to_owned()))
                 .into_iter()
                 .collect(),
@@ -987,19 +957,8 @@ impl Worker {
     }
 
     /// Uses a recent player report to recover queue order omitted by a transfer. A transfer
-    /// also carries whether smart shuffle is on, and the collection it is on for.
+    /// also carries whether smart shuffle is on.
     fn transferred(&mut self, state: TransferState) -> Start {
-        self.smart_read = None;
-        self.smart_mode = state
-            .options
-            .as_ref()
-            .is_some_and(|options| recommends(&options.modes));
-        self.smart = state
-            .current_session
-            .as_ref()
-            .and_then(|session| session.context.as_ref())
-            .and_then(|context| context.uri.clone())
-            .filter(|uri| self.smart_mode && uri.starts_with(PLAYLIST_PREFIX));
         let now = (unix_millis() as i64).saturating_add(self.clock_offset_ms);
         let recent = self
             .playback
@@ -1007,7 +966,9 @@ impl Worker {
             .as_ref()
             .filter(|queue| queue.received.elapsed() <= QUEUE_SNAPSHOT_AGE)
             .map(|queue| queue.snapshot.as_ref());
-        started_by_transfer(state, now, recent)
+        let start = started_by_transfer(state, now, recent);
+        self.smart = start.state.shuffle == Some(Shuffle::Smart);
+        start
     }
 
     fn roster(&self, cluster: &Cluster) -> Roster {
@@ -1057,7 +1018,9 @@ impl Worker {
                                 + millis(state.timestamp_ms.saturating_sub(self.clock_offset_ms)),
                         ),
                         duration: millis(state.duration_ms),
-                        shuffle: Some(options.is_some_and(|options| options.shuffling_context)),
+                        shuffle: Some(options.map_or(Shuffle::Off, |options| {
+                            shuffle_mode(options.shuffling_context, &options.modes)
+                        })),
                         repeat: repeat_mode(
                             Some(options.is_some_and(|options| options.repeating_track)),
                             Some(options.is_some_and(|options| options.repeating_context)),
@@ -1107,10 +1070,26 @@ impl Worker {
     }
 
     fn finish_play(&mut self, start: Option<Start>, reply: Reply) {
+        let start = start.map(|mut start| {
+            let shuffle = self.started_shuffle(start.state.shuffle);
+            Arc::make_mut(&mut start.state).shuffle = shuffle;
+            start
+        });
         let delivered =
             start.is_some_and(|start| self.out.send(Event::Command(Command::Start(start))).is_ok());
         reply.send(delivered);
         self.ack_at = Some(Instant::now() + ACK_DELAY);
+    }
+
+    /// How the queue shuffles after a play command that asked for `asked`. A phone names plain
+    /// shuffle or none at all in a play command while smart shuffle is on, so the mode it set
+    /// before decides.
+    fn started_shuffle(&self, asked: Option<Shuffle>) -> Option<Shuffle> {
+        match asked {
+            Some(Shuffle::Off) => asked,
+            _ if self.smart => Some(Shuffle::Smart),
+            _ => asked,
+        }
     }
 
     /// Starts from supplied rows when possible, resolving the context for missing occurrences.
@@ -1118,9 +1097,15 @@ impl Worker {
     /// recommendations in.
     fn play(&mut self, mut play: PlayCommand, reply: Reply) {
         self.cancel_play();
-        self.smart_read = None;
-        if let Some(on) = asked_mode(&play) {
-            self.smart_mode = on;
+        match asked_mode(&play) {
+            // the start may leave shuffle as it is, so the app hears of smart shuffle's end first
+            Some(false) => {
+                if let Some(plain) = self.reshuffle(None, Some(false)) {
+                    self.out.send(Event::Command(plain)).ok();
+                }
+            }
+            Some(true) => self.smart = true,
+            None => {}
         }
         let rows = ResolvedSequence::from_context_pages(std::mem::take(&mut play.context.pages));
         let supplied = started_by_play(&play, &rows);
@@ -1128,26 +1113,21 @@ impl Worker {
             .context
             .uri
             .clone()
-            .filter(|uri| self.smart_mode && uri.starts_with(PLAYLIST_PREFIX));
+            .filter(|uri| self.smart && uri.starts_with(PLAYLIST_PREFIX));
         if let Some(uri) = enhanced {
             let session = self.session.clone();
             let read = async move {
-                match sequence::resolve(&session, &format!("{uri}{LENS}")).await {
-                    Ok(rows) => {
-                        let start = started_smart(&play, &rows);
-                        let smart = start.is_some().then_some(uri);
-                        (start, smart)
-                    }
+                match smart::enhanced(&session, &uri).await {
+                    Ok(rows) => started_smart(&play, &rows),
                     Err(error) => {
                         log::warn!("connect: cannot read {uri} for smart shuffle: {error:#}");
-                        (supplied, None)
+                        supplied
                     }
                 }
             };
             self.play_read = Some((Box::pin(read), reply));
             return;
         }
-        self.smart = None;
         let occurrence = play.options.skip_to.as_ref().is_some_and(|skip| {
             skip.track_index.is_some()
                 || skip.track_uid.as_deref().is_some_and(|uid| !uid.is_empty())
@@ -1169,14 +1149,13 @@ impl Worker {
         let session = self.session.clone();
         self.play_read = Some((
             Box::pin(async move {
-                let start = match sequence::resolve(&session, &uri)
+                match sequence::resolve(&session, &uri)
                     .await
                     .inspect_err(|error| log::warn!("connect: cannot read {uri} back: {error}"))
                 {
                     Ok(rows) => started_by_play(&play, &rows),
                     Err(_) => supplied,
-                };
-                (start, None)
+                }
             }),
             reply,
         ));
@@ -1229,9 +1208,7 @@ impl Worker {
             Wire::SkipPrev { track: None } => vec![Command::Previous],
             Wire::SeekTo { value } => vec![Command::Seek(Duration::from_millis(value))],
             Wire::SetShufflingContext { value } => {
-                // smart shuffle is a kind of shuffle, so shuffle off switches it off too
-                let off = (!value).then(|| self.switch_smart(false)).flatten();
-                off.into_iter().chain([Command::Shuffle(value)]).collect()
+                self.reshuffle(Some(value), None).into_iter().collect()
             }
             Wire::SetRepeatingContext { value } => {
                 vec![Command::Repeat(self.repeat(Some(value), None))]
@@ -1245,20 +1222,10 @@ impl Worker {
                 repeating_track,
                 modes,
             } => {
-                // smart shuffle is a kind of shuffle, so shuffle off switches it off too
-                let unshuffled = shuffling_context == Some(false);
-                let smart = modes
-                    .as_ref()
-                    .map(|modes| recommends(modes) && !unshuffled)
-                    .or_else(|| unshuffled.then_some(false))
-                    .and_then(|on| self.switch_smart(on));
+                let shuffle = self.reshuffle(shuffling_context, modes.as_ref().map(recommends));
                 let repeat = (repeating_context.is_some() || repeating_track.is_some())
                     .then(|| Command::Repeat(self.repeat(repeating_context, repeating_track)));
-                smart
-                    .into_iter()
-                    .chain(shuffling_context.map(Command::Shuffle))
-                    .chain(repeat)
-                    .collect()
+                shuffle.into_iter().chain(repeat).collect()
             }
             Wire::AddToQueue { track } => track_id(&track.uri)
                 .map(|id| Command::Enqueue {
@@ -1293,8 +1260,8 @@ impl Worker {
                 context
                     .filter(|context| context.uri.is_some() && context.uri == playing)
                     .and_then(|context| {
-                        let lens = context.url.is_some_and(|url| url.ends_with(LENS));
-                        self.switch_smart(lens)
+                        let lens = context.url.as_deref().is_some_and(smart::names_lens);
+                        self.reshuffle(None, Some(lens))
                     })
                     .into_iter()
                     .collect()
@@ -1307,81 +1274,19 @@ impl Worker {
         shared(now).map(|context| collection_uri(context, self.session.username()))
     }
 
-    /// Switches smart shuffle for this device and for the playlist that plays now. Switching it
-    /// on reads the playlist through the lens, and the read replaces what comes next once it
-    /// lands. Switching it off answers the queue without the recommendations.
-    fn switch_smart(&mut self, on: bool) -> Option<Command> {
-        self.smart_mode = on;
-        let now = self.now.clone()?;
-        let uri = self
-            .playing(&now)
-            .filter(|uri| uri.starts_with(PLAYLIST_PREFIX))?;
-        if on {
-            if self.smart.as_deref() != Some(uri.as_str()) && self.smart_read.is_none() {
-                let session = self.session.clone();
-                self.smart_read = Some(Box::pin(async move {
-                    let read = sequence::resolve(&session, &format!("{uri}{LENS}")).await;
-                    (uri, read)
-                }));
-            }
-            return None;
-        }
-        self.smart_read = None;
-        self.smart.take()?;
-        log::debug!("connect: smart shuffle off");
-        let upcoming = now
-            .upcoming
-            .iter()
-            .filter(|track| track.queued || !track.recommended)
-            .cloned()
-            .collect();
-        Some(Command::SetQueue { upcoming })
-    }
-
-    /// Mixes a playlist read through the smart shuffle lens into what comes next, keeping the
-    /// songs queued by hand first. A read for a playlist that no longer plays, or that smart
-    /// shuffle was switched off for meanwhile, is dropped.
-    fn enhanced(&mut self, uri: String, read: anyhow::Result<ResolvedSequence>) {
-        let Some(now) = self.now.clone() else {
-            return;
+    /// Switches smart shuffle and answers how the queue shuffles from then on, given what the
+    /// command says of plain shuffle. It answers nothing when the command changes neither.
+    fn reshuffle(&mut self, shuffle: Option<bool>, smart: Option<bool>) -> Option<Command> {
+        // smart shuffle is a kind of shuffle, so shuffle off switches it off too
+        let smart = shuffle != Some(false) && smart.unwrap_or(self.smart);
+        let switched = std::mem::replace(&mut self.smart, smart) != smart;
+        let mode = match (smart, shuffle) {
+            (true, _) => Shuffle::Smart,
+            (false, Some(on)) => on.into(),
+            // smart shuffle switched off on its own leaves the plain one on
+            (false, None) => Shuffle::On,
         };
-        if !self.smart_mode || self.playing(&now).as_deref() != Some(uri.as_str()) {
-            return;
-        }
-        let rows = match read {
-            Ok(rows) => rows,
-            Err(error) => {
-                return log::warn!("connect: cannot read {uri} for smart shuffle: {error:#}");
-            }
-        };
-        let current = now.track.as_ref().map(|track| track.id.as_str());
-        let mut following: Vec<QueuedTrack> = rows
-            .tracks
-            .iter()
-            .filter_map(|track| context_entry(track, false))
-            .filter(|track| Some(track.id.as_str()) != current)
-            .collect();
-        fastrand::shuffle(&mut following);
-        let upcoming = now
-            .upcoming
-            .iter()
-            .filter(|track| track.queued)
-            .cloned()
-            .chain(following)
-            .collect();
-        self.smart = Some(uri);
-        // a handover replaces the whole queue, where a queue edit keeps the old order past its
-        // window and plays songs from the window a second time
-        let start = Start {
-            state: Arc::new(Snapshot {
-                upcoming,
-                shuffle: Some(true),
-                ..(*now).clone()
-            }),
-            preserve_queue: true,
-            restart: true,
-        };
-        self.out.send(Event::Command(Command::Start(start))).ok();
+        (switched || shuffle.is_some()).then_some(Command::Shuffle(mode))
     }
 
     /// Updates one repeat flag while preserving the other.
@@ -1485,7 +1390,7 @@ async fn control(session: &Session, device: &str, command: Command) {
         Command::Next => remote.next().await,
         Command::Previous => remote.previous().await,
         Command::Seek(at) => remote.seek(at).await,
-        Command::Shuffle(on) => remote.shuffle(on).await,
+        Command::Shuffle(mode) => remote.shuffle(mode.shuffles()).await,
         Command::Repeat(mode) => {
             remote
                 .repeat(mode != Repeat::Off, mode == Repeat::One)
@@ -1628,7 +1533,7 @@ async fn play_from(
             paused: !start.playing,
             // a list of songs is already in the app's order, which the device must not shuffle
             shuffle: match tracks.is_empty() {
-                true => start.shuffle,
+                true => start.shuffle.map(Shuffle::shuffles),
                 false => Some(false),
             },
             repeat_context: start.repeat.map(|repeat| repeat == Repeat::All),
@@ -1947,8 +1852,7 @@ fn listed_track(track: &ProvidedTrack) -> Option<QueuedTrack> {
 fn context_entry(track: &ContextTrack, queued: bool) -> Option<QueuedTrack> {
     let mut entry = QueuedTrack::new(track.track_id()?.into_owned(), queued);
     entry.uid = track.uid.clone().unwrap_or_default();
-    entry.recommended =
-        !queued && track.metadata.get("provider").map(String::as_str) == Some(RECOMMENDED);
+    entry.recommended = !queued && smart::recommended(track);
     Some(entry)
 }
 
@@ -1957,14 +1861,18 @@ fn recommends(modes: &HashMap<String, String>) -> bool {
     modes.get(ENHANCEMENT).map(String::as_str) == Some(RECOMMENDATION)
 }
 
+/// How a player with these options shuffles.
+fn shuffle_mode(on: bool, modes: &HashMap<String, String>) -> Shuffle {
+    match on && recommends(modes) {
+        true => Shuffle::Smart,
+        false => on.into(),
+    }
+}
+
 /// What a play command asks of smart shuffle: on when it names the lens or the mode, off when
 /// it plays unshuffled or names the mode off, and `None` when it says nothing either way.
 fn asked_mode(play: &PlayCommand) -> Option<bool> {
-    let lens = play
-        .context
-        .url
-        .as_deref()
-        .is_some_and(|url| url.ends_with(LENS));
+    let lens = play.context.url.as_deref().is_some_and(smart::names_lens);
     let options = play.options.player_options_override.as_ref();
     let modes = options
         .map(|options| &options.modes)
@@ -2122,7 +2030,10 @@ fn started_by_transfer(state: TransferState, now: i64, remote: Option<&Snapshot>
         },
     );
     snapshot.playing = playing;
-    snapshot.shuffle = options.shuffling_context.or(snapshot.shuffle);
+    snapshot.shuffle = options
+        .shuffling_context
+        .map(|on| shuffle_mode(on, &options.modes))
+        .or(snapshot.shuffle);
     snapshot.repeat =
         repeat_mode(options.repeating_track, options.repeating_context).or(snapshot.repeat);
     snapshot.stamp = Some(SystemTime::now());
@@ -2187,7 +2098,8 @@ fn started_by_play(play: &PlayCommand, rows: &ResolvedSequence) -> Option<Start>
             upcoming,
             position: Duration::from_millis(play.options.seek_to.unwrap_or_default()),
             playing: !play.options.initially_paused.unwrap_or_default(),
-            shuffle: overrides.and_then(|options| options.shuffling_context),
+            shuffle: overrides
+                .and_then(|options| Some(shuffle_mode(options.shuffling_context?, &options.modes))),
             repeat: overrides.and_then(|options| {
                 repeat_mode(options.repeating_track, options.repeating_context)
             }),
@@ -2256,7 +2168,7 @@ fn started_smart(play: &PlayCommand, rows: &ResolvedSequence) -> Option<Start> {
             track: Some(track),
             index: base.index.filter(|_| asked.is_some()),
             upcoming: rest,
-            shuffle: Some(true),
+            shuffle: Some(Shuffle::Smart),
             ..base
         }),
         preserve_queue: true,

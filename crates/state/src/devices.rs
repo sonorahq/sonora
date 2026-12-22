@@ -6,7 +6,7 @@ use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use music::connect::{
     Collection, Command, Connect, Device, Elsewhere, Event, Invite, Jam, Mode, Naming, QueuedTrack,
-    RECENT_QUEUE_LIMIT as PREVIOUS, Request, Roster, Snapshot, Start,
+    RECENT_QUEUE_LIMIT as PREVIOUS, Request, Roster, Shuffle, Snapshot, Start,
     UPCOMING_QUEUE_LIMIT as UPCOMING,
 };
 use music::features::Radio;
@@ -53,7 +53,12 @@ type Loaded = (
 );
 /// A queue's past and current occurrences, its upcoming ones with their kinds, and its shuffle,
 /// compared to learn whether the listener or playback changed it.
-type Chosen = (Vec<String>, Option<String>, Vec<(String, QueueKind)>, bool);
+type Chosen = (
+    Vec<String>,
+    Option<String>,
+    Vec<(String, QueueKind)>,
+    Shuffle,
+);
 /// The actual history and upcoming order supplied by another device.
 type RemoteWindow = (
     Vec<(Track, QueuedTrack)>,
@@ -1540,7 +1545,9 @@ impl Devices {
             }
             Command::Seek(at) => self.seek(at, cx),
             Command::Volume(level) => self.here(cx, |playback, cx| playback.set_volume(level, cx)),
-            Command::Shuffle(on) => self.queue.update(cx, |queue, cx| queue.set_shuffle(on, cx)),
+            Command::Shuffle(mode) => self
+                .queue
+                .update(cx, |queue, cx| queue.set_shuffle_mode(mode, cx)),
             Command::Repeat(mode) => self.here(cx, |playback, cx| playback.set_repeat(mode, cx)),
             Command::Enqueue { id, added_by } => self.enqueue(id, added_by, cx),
             Command::Start(start) => self.start(start, cx),
@@ -1727,7 +1734,9 @@ impl Devices {
                             let queue = this.queue.clone();
                             this.here(cx, |playback, cx| {
                                 if let Some(shuffle) = state.shuffle {
-                                    queue.update(cx, |queue, cx| queue.set_shuffle(shuffle, cx));
+                                    queue.update(cx, |queue, cx| {
+                                        queue.set_shuffle_mode(shuffle, cx);
+                                    });
                                 }
                                 if let Some(repeat) = state.repeat {
                                     playback.set_repeat(repeat, cx);
@@ -1775,6 +1784,7 @@ impl Devices {
             load(client, features, start, known),
             move |this, loaded, cx| {
                 this.filling = None;
+                cx.notify();
                 if chosen(this.queue.read(cx)) != held {
                     return log::debug!(
                         "connect: the queue changed while its missing songs loaded"
@@ -1787,10 +1797,14 @@ impl Devices {
                         log::warn!("connect: cannot read the handed-over queue: {error:#}")
                     }
                 }
-                cx.notify();
             },
             cx,
         ));
+    }
+
+    /// Whether songs a handover named are still being read into the queue.
+    pub(crate) fn filling(&self) -> bool {
+        self.filling.is_some()
     }
 
     /// The songs this app holds already, so a start does not read them from the provider again.
@@ -1874,7 +1888,7 @@ impl Devices {
             position: playback.live_position(),
             duration: track.duration,
             volume: playback.volume(),
-            shuffle: Some(queue.shuffle()),
+            shuffle: Some(queue.shuffle_mode()),
             repeat: Some(playback.repeat()),
             stamp: Some(SystemTime::now()),
         })
@@ -2155,7 +2169,12 @@ fn chosen(queue: &Queue) -> Chosen {
         .filter_map(|at| Some((uid(at)?, queue.kind(at)?)))
         .filter(|(_, kind)| *kind != QueueKind::Suggested)
         .collect();
-    (past, uid(QueuePosition::Current), upcoming, queue.shuffle())
+    (
+        past,
+        uid(QueuePosition::Current),
+        upcoming,
+        queue.shuffle_mode(),
+    )
 }
 
 /// Shows `state` as playing or paused from where it is now.
