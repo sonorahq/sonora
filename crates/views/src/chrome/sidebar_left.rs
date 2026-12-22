@@ -17,8 +17,8 @@ use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
-    Addition, AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora,
-    Variant,
+    Addition, AppSettings, Leaving, Library, PinOrigin as _, PinSort, Pins, Playback, Shelf, Slot,
+    Sonora, Variant,
 };
 
 use crate::chrome::panels;
@@ -636,7 +636,7 @@ impl SidebarLeft {
         };
 
         // a folder has no origin, so its row only opens
-        let origin = Origin::of_pin(&pin);
+        let origin = pin.plays();
         let (tuned, playing) = match (&station, &origin) {
             (Some(track), _) => track_status(track, &self.playback, cx),
             (None, Some(origin)) => (false, self.playback.read(cx).engaged(origin, cx)),

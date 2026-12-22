@@ -1,12 +1,10 @@
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use archive::genres::{Covers, remember, remembered};
 use gpui::{Context, Entity, Task};
 use music::features::{EditorsPicks, ShelfPages};
 use music::{Featured, Genre, GenreDetail, GenreSection, ItemId, MusicApi};
-use serde::Deserialize;
 use tokio::task::AbortHandle;
 
 use crate::{Io, Session, SessionEvent, Shelf, join, trim_heap};
@@ -15,12 +13,6 @@ use crate::{Io, Session, SessionEvent, Shelf, join, trim_heap};
 const DRESSED: usize = 48;
 /// How many of those pictures are asked for at once.
 const AT_ONCE: usize = 4;
-/// How long the pictures found for a provider's genres are reused before they are looked up again.
-const KEEP_COVERS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-
-/// The pictures found for a provider's genres by genre id, with `None` for a genre known to have
-/// none.
-type Covers = HashMap<ItemId, Option<String>>;
 
 /// The genres the search page browses. Nothing is fetched until a screen calls `load`, and a
 /// sign-in fetches them again only after that.
@@ -36,13 +28,6 @@ pub struct Genres {
     task: Option<Task<()>>,
     /// Fetches the pictures of genres the provider listed without one.
     dressing: Option<Task<()>>,
-}
-
-/// The pictures a provider's genres were last dressed with, as `cache.sqlite` keeps them.
-#[derive(Deserialize)]
-struct Stored {
-    saved: u64,
-    covers: Covers,
 }
 
 impl Genres {
@@ -498,43 +483,4 @@ impl GenreDetails {
         self.loading = false;
         self.error = None;
     }
-}
-
-/// The genre pictures stored for the provider `slug`, or none when they are missing, unreadable
-/// or older than `KEEP_COVERS`. It blocks on sqlite.
-fn remembered(cache: &storage::Cache, slug: &str) -> Covers {
-    let stored = cache.read(&covers_key(slug), |text| {
-        serde_json::from_str::<Stored>(text).ok()
-    });
-    match stored {
-        Ok(Some(Some(stored))) if now().saturating_sub(stored.saved) < KEEP_COVERS.as_secs() => {
-            stored.covers
-        }
-        Ok(_) => Covers::new(),
-        Err(error) => {
-            log::warn!("genres: {error:#}");
-            Covers::new()
-        }
-    }
-}
-
-/// Stores the genre pictures found for the provider `slug`, replacing what was kept before. It
-/// blocks on sqlite.
-fn remember(cache: &storage::Cache, slug: &str, covers: &Covers) {
-    let saved = now();
-    let value = serde_json::json!({ "saved": saved, "covers": covers }).to_string();
-    if let Err(error) = cache.write(&covers_key(slug), &value, saved as i64) {
-        log::warn!("genres: {error:#}");
-    }
-}
-
-fn covers_key(slug: &str) -> String {
-    format!("genre-covers/{slug}")
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }

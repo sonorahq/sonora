@@ -12,24 +12,7 @@ crates/
   sonora/     binary: main, window, actions, asset registry, HTTP client shim, tray, dock
   views/      screens, shells (Workspace, FullscreenView) and app chrome
   state/      GPUI entities holding app state, and all async orchestration
-  logic/      what the app decides about listening: play order, station rules, lyrics lookup (no GPUI)
-  music/      provider traits and models, kept tracks and the helpers every provider shares
-              (no GPUI)
-  sound/      the real-time sound path: decoders, progressive download, equalizer, analysers,
-              paced output queue, output devices (no models, no GPUI)
-  engine/     the one playback engine every provider plays through, Spotify included
-  spotify/ youtube/ apple/ tidal/ deezer/ soundcloud/ subsonic/ jellyfin/ plex/ local/
-              one crate per provider
-  spotifyapis/
-              Spotify's own protocol: OAuth, access point, spclient, dealer websocket and protobufs
-  soloist/    Spotify's headless player: its download, pairing and the engine that drives it
-  scrobble/   scrobbling to Last.fm, Libre.fm, ListenBrainz, Maloja and teal.fm
-  lyrics/     LRC and TTML parsing, romanisation and the ranking of what every source found
-  lyric-sources/
-              the standalone lyrics sources: LRCLIB, NetEase, Kugou, lrc.red, Unison and Genius
-  artwork/    public cover lookup and upload for a track whose own art cannot be shared
-  probe/      ignored live tests against real accounts, and the lyrics probing examples
-  storage/    the state.sqlite and cache.sqlite paths, schema and connection setup
+  cli/        the command line: what it asks the running app and how the answers look
   ui/         design system: theme, metrics, layout ladder and reusable elements
   router/     Destination enum, navigation history, Link trait
   input/      text input element, global actions and keybindings
@@ -37,47 +20,32 @@ crates/
   icons/      the icon packs: registry, active pack, path resolution, AssetSource
   embed/      build-script helper that walks a folder and writes include_bytes! literals
   webview/    a native browser window over a throwaway session, for cookie sign-ins and PO tokens
-  widevine/   the Widevine CDM host, pssh and CENC fMP4 parsing, for any DRM'd provider
 ```
+
+Everything without a UI toolkit lives in [sonora-core](https://github.com/sonorahq/sonora-core),
+which Sonora for iOS uses too: the providers, `music`, `sound`, `engine`, `lyrics`, `scrobble`,
+`storage`, the rules of listening in `logic`, what is kept on disk in `archive` and Sonora Sessions
+in `rooms`. Its `AGENTS.md` describes them. The root `Cargo.toml` pins all of them to one revision.
 
 Dependency direction is strict. Do not create a back edge:
 
 ```
-sonora → views → state → logic → lyrics → music → sound
-         sonora → providers → engine → music, sound
-         sonora → lyric-sources → lyrics
-         providers, state, views → lyrics
-         state → artwork → music
-         spotify → soloist → music
-         spotify → spotifyapis
-         state, views → soloist, scrobble → music
-         state, local → storage
-         state → webview
-         music → widevine
+sonora → views → state → sonora-core
+         sonora → providers
+         state → webview, cli
          all ui-side crates → ui, router, input → ui → gpui
          every ui-side crate → i18n, icons → gpui
 ```
 
-- `state` and `views` see only the traits and models of `music`, never a provider crate, so a
-  change to a provider rebuilds that provider and `sonora` alone. Only `sonora/src/main.rs` names
-  a concrete provider. Soloist, scrobbling, lyrics and cover lookup are not providers, so `state`
-  and `views` reach them as the `soloist`, `scrobble`, `lyrics` and `artwork` crates.
-- A provider never depends on another provider. What two of them share goes into `music`, into
-  `lyrics` when it reads or ranks lyrics, or into `sound` when it touches the sound path.
-- `music` never depends on `gpui`. `ui` never knows about `music`, `state` or playback. Widgets
-  that need app state live in `views/src/chrome/`.
-- `logic` never depends on `gpui` or a UI crate either. The Android app
-  links it next to `music`, so a rule both apps follow goes there and `state` wraps it in an
-  entity that redraws, saves and posts toasts.
-- `engine` is the one playback engine and `sound::stream` the one progressive download. A
-  provider implements `engine::Fetch` and `stream::Body` rather than writing its own. The engine
-  applies loudness normalisation, so a provider only reports a track's level through
-  `Fetch::loudness`. Soloist is the one exception, because Spotify's own player decodes and
-  normalises in its own process.
-- `sound` and `engine` are built at `opt-level = 3` in debug builds, every other crate at the
-  default. Generic code compiles in the crate that names its types, so a provider hands the
-  engine a `sound::decode::Decoded` over a `decode::Media`, never a decoder type of its own, and
-  anything that touches every sample lives in `sound` behind a non-generic function.
+- `state` and `views` see only the traits and models of `music`, never a provider crate. Only
+  `sonora/src/main.rs` names a concrete provider. Soloist, scrobbling, lyrics and cover lookup are
+  not providers, so `state` and `views` reach them as the `soloist`, `scrobble`, `lyrics` and
+  `artwork` crates.
+- `ui` never knows about `music`, `state` or playback. Widgets that need app state live in
+  `views/src/chrome/`.
+- A rule belongs in sonora-core the moment it needs no `cx`, since the phone apps follow it too.
+  `logic` decides, `archive` keeps, and `state` wraps both in an entity that redraws, saves and
+  posts toasts.
 - `music::drm` is the only way `state` and `views` reach protected playback. The CDM is never
   shipped in any artefact or package.
 
@@ -86,9 +54,6 @@ sonora → views → state → logic → lyrics → music → sound
 - **Reuse before you build.** Check `crates/ui/src/lib.rs`, `crates/views/src/shared/` and
   `crates/views/src/chrome/` first, and extend an element with a builder method rather than
   writing a sibling.
-- **Never call the Spotify Web API.** No `reqwest` to `api.spotify.com`, no client secret, no
-  `rspotify`. Spotify data comes from spclient through `spotifyapis`, and auth uses Spotify's own
-  client id in `crates/spotify/src/auth.rs`.
 - **Never hardcode a color, radius or size.** Read them from `cx.theme()` and `theme.metrics`. A
   literal `px(…)` is allowed only for a local, non-scaling detail declared as a module `const`. A
   new color token goes into `Theme`, every `Theme::*()` constructor, `ThemeOverrides` and
@@ -139,21 +104,13 @@ sonora → views → state → logic → lyrics → music → sound
   Sonora Sessions, router destinations, the command line, JSON) and is read back once there by
   the type's own reader: `TrackId::from`, `ItemId::read`, `state::pinned_item`,
   `state::pinned_track`. A value made inside the app is built with its constructor
-  (`ItemId::provider`, `ItemId::local`, `Shelf::id`), never from text. A provider crate reads its
-  service's own formats (Spotify URIs, YouTube browse ids, Apple's `l.` library ids) and keeps
-  two facts in two fields rather than joining them into one string to split later. In `state`,
-  `views` and `logic`, `starts_with`, `strip_prefix` or `split_once` on an id is a bug.
-- **Optional capabilities are features.** `MusicApi` holds what every provider does. Whatever
-  only some providers do is a trait of its own in `music::features`, with no `MusicApi`
-  supertrait, so a provider can implement it on a separate struct in its own file. The provider
-  registers it in `Features` at sign-in with an explicit type, `.with::<dyn SmartPlaylists>(…)`,
-  since an inferred concrete type lands under another key and `get` answers `None`. `state` and
-  `views` ask `features_of(shelf).get::<dyn X>()`, and a view draws a control behind a plain
-  `if …has::<dyn X>()`. A new capability adds a trait and the registrations of the providers that
-  have it, and touches neither `ProviderSession`, `MusicApi` nor any other provider. A provider
-  that cannot do something leaves the feature out rather than stubbing it with `bail!`.
-- **One reason to change.** A provider crate changes when its service does, `state` when app
-  behaviour does, `views` when drawing does, and `logic` holds the rules both apps share. A type
+  (`ItemId::provider`, `ItemId::local`, `Shelf::id`), never from text. In `state` and `views`,
+  `starts_with`, `strip_prefix` or `split_once` on an id is a bug.
+- **Optional capabilities are features.** `state` and `views` ask
+  `features_of(shelf).get::<dyn X>()`, and a view draws a control behind a plain
+  `if …has::<dyn X>()`. The traits live in `music::features` in sonora-core.
+- **One reason to change.** `state` changes when app behaviour does and `views` when drawing does,
+  while the rules every app shares change in sonora-core. A type
   answers questions about itself (`Origin::shelf`, `Subject::is_song`, `MusicProvider::kind`)
   instead of every caller deriving the answer.
 - **UI is composed from elements.** Whatever a screen places is an element: a
@@ -186,7 +143,7 @@ main on sonora.cachix.org.
 Linking uses the toolchain's default linker, rust-lld on `x86_64-unknown-linux-gnu`. To link with
 mold instead, set `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold"` in
 your own environment and keep it out of the repository, since packagers build without mold.
-`crates/widevine` compiles C++, so a C++ compiler is needed too.
+The `widevine` crate of sonora-core compiles C++, so a C++ compiler is needed too.
 `dx serve --hot-patch` patches a running debug build in about a second on every save. The first
 build is a full one into its own `desktop-dev` profile. `RUSTC_WRAPPER=` keeps sccache out, since a
 sccache server of another version fails the build. A changed struct layout, a dependency, gpui or
@@ -195,6 +152,20 @@ sccache server of another version fails the build. A changed struct layout, a de
 Clippy is clean, `--all-targets` included, and stays that way. Boxed callback fields get a
 module-local `type` alias rather than a `type_complexity` warning. The one `#[allow]` is
 `reversed_empty_ranges` on the `clamp_range("abc", &(2..1))` test in `crates/ui/src/input/mod.rs`.
+
+## Changing sonora-core
+
+Clone it into the ignored `vendor/sonora-core` and run cargo through `scripts/with-core.sh`, which
+points every shared crate at that checkout for one command:
+
+```sh
+scripts/with-core.sh run --package sonora
+```
+
+Open the pull request in sonora-core first. Once it is merged, move every `rev` of sonora-core in
+the root `Cargo.toml` to the merge commit, copy `[patch.crates-io]` again when it changed there, let
+`Cargo.lock` follow and commit that with whatever the app needs. Leave the lockfile the script
+rewrote out of the commit.
 
 ## Patching gpui
 

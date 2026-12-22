@@ -1,12 +1,12 @@
-use std::cmp::Reverse;
-
 use gpui::SharedString;
-use music::{Arrival, Track};
+use logic::tables::contributor;
+pub(super) use logic::tables::{by_arrival, hits, ranked};
+use music::Track;
 use ui::Sort;
 
 use super::TrackField;
 use crate::shared::blend::Joined;
-use crate::shared::text::{fold, holds};
+use crate::shared::text::fold;
 
 /// Puts `rows` in `direction` order by one field. Date added on a list that dates its rows
 /// differently and date liked live outside the track, so the source orders those itself.
@@ -16,52 +16,33 @@ pub(super) fn by_field(
     direction: Sort,
     rows: &mut [usize],
 ) {
+    let descending = matches!(direction, Sort::Descending);
     let text =
         |row: usize, pick: fn(&Track) -> &str| fold(tracks.get(row).map(pick).unwrap_or_default());
 
     match field {
-        TrackField::Title => ranked(rows, direction, |row| text(row, |track| &track.name)),
-        TrackField::Artists => ranked(rows, direction, |row| text(row, |track| &track.artists)),
-        TrackField::Album => ranked(rows, direction, |row| text(row, |track| &track.album)),
-        TrackField::Genre => ranked(rows, direction, |row| {
+        TrackField::Title => ranked(rows, descending, |row| text(row, |track| &track.name)),
+        TrackField::Artists => ranked(rows, descending, |row| text(row, |track| &track.artists)),
+        TrackField::Album => ranked(rows, descending, |row| text(row, |track| &track.album)),
+        TrackField::Genre => ranked(rows, descending, |row| {
             genres_of(tracks, row)
                 .iter()
                 .map(|genre| fold(genre))
                 .collect::<Vec<_>>()
         }),
-        TrackField::AddedAt | TrackField::PlayedAt => ranked(rows, direction, |row| {
+        TrackField::AddedAt | TrackField::PlayedAt => ranked(rows, descending, |row| {
             tracks.get(row).and_then(|track| track.added_at)
         }),
-        TrackField::AddedBy => ranked(rows, direction, |row| text(row, contributor)),
-        TrackField::Plays => ranked(rows, direction, |row| {
+        TrackField::AddedBy => ranked(rows, descending, |row| text(row, contributor)),
+        TrackField::Plays => ranked(rows, descending, |row| {
             tracks.get(row).and_then(|track| track.meta.playcount)
         }),
-        TrackField::Duration => ranked(rows, direction, |row| {
+        TrackField::Duration => ranked(rows, descending, |row| {
             tracks.get(row).map(|track| track.duration)
         }),
         TrackField::Index | TrackField::Cover | TrackField::LikedAt | TrackField::Random => {
-            ranked(rows, direction, |row| row)
+            ranked(rows, descending, |row| row)
         }
-    }
-}
-
-/// Sorts `rows` by the key each one maps to, reading every key once. Rows whose keys tie keep
-/// the order they came in, in either direction.
-pub(super) fn ranked<K: Ord>(rows: &mut [usize], direction: Sort, key: impl Fn(usize) -> K) {
-    match direction {
-        Sort::Ascending => rows.sort_by_cached_key(|&row| key(row)),
-        Sort::Descending => rows.sort_by_cached_key(|&row| Reverse(key(row))),
-    }
-}
-
-/// Orders the rows of a list that comes in the order it was added, oldest first, so a
-/// descending sort puts the latest addition on top whichever end the provider lists it at.
-pub(super) fn by_arrival(arrival: Arrival, direction: Sort, rows: &mut [usize]) {
-    rows.sort_unstable();
-    let newest_first = matches!(arrival, Arrival::NewestFirst);
-    let descending = matches!(direction, Sort::Descending);
-    if newest_first != descending {
-        rows.reverse();
     }
 }
 
@@ -92,32 +73,12 @@ fn genres_of<'a>(tracks: Joined<'a, Track>, index: usize) -> &'a [String] {
         .unwrap_or_default()
 }
 
-fn contributor(track: &Track) -> &str {
-    track
-        .meta
-        .added_by
-        .as_ref()
-        .map(|added| added.name.as_str())
-        .unwrap_or_default()
-}
-
 pub(crate) fn initial(text: &str) -> SharedString {
     text.chars()
         .next()
         .filter(|first| first.is_alphabetic())
         .map(|first| SharedString::from(first.to_uppercase().collect::<String>()))
         .unwrap_or_else(|| SharedString::from("#"))
-}
-
-pub(super) fn hits(track: &Track, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-
-    [&*track.name, &*track.artists, &*track.album]
-        .into_iter()
-        .chain(std::iter::once(contributor(track)))
-        .any(|field| holds(field, query))
 }
 
 #[cfg(test)]

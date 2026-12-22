@@ -3,15 +3,16 @@ use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
 use gpui::{App, Context, Entity};
+use logic::origin::{Origin, Whence};
 use logic::queue::{Order, Removed};
 use music::connect::{QueuedTrack, Shuffle};
 use music::{Track, TrackId};
 
-use crate::{AppSettings, Origin, Outcome, Session, SessionEvent, Toast, Toasts, Whence};
+use crate::{AppSettings, Outcome, Session, SessionEvent, Toast, Toasts};
 
 mod view;
+pub(crate) use logic::queue::Reach;
 pub use logic::queue::{QueueKind, QueuePlacement, QueuePosition, QueueSections, QueueSlot, Stub};
-pub(crate) use logic::queue::{Reach, gap_target};
 pub use view::{QueueView, RemoteQueuePick};
 
 /// A queue as it is saved for the next launch.

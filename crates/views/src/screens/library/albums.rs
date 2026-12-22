@@ -7,6 +7,7 @@ use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, SharedString, TextAlign};
 use i18n::t;
+use logic::tables::within;
 use music::Album;
 use music::ItemId;
 use state::{
@@ -277,17 +278,15 @@ impl TableSource for AlbumSource {
             {
                 return false;
             }
-            if let Some((low, high)) = self.year_span {
-                let year = album.year as f32;
-                if album.year == 0 || year < low - 0.5 || year > high + 0.5 {
-                    return false;
-                }
+            if let Some(span) = self.year_span
+                && (album.year == 0 || !within(album.year as f32, span))
+            {
+                return false;
             }
-            if let Some((low, high)) = self.tracks_span {
-                let count = album.track_count as f32;
-                if album.track_count == 0 || count < low - 0.5 || count > high + 0.5 {
-                    return false;
-                }
+            if let Some(span) = self.tracks_span
+                && (album.track_count == 0 || !within(album.track_count as f32, span))
+            {
+                return false;
             }
             hits(album, query)
         })

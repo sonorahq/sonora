@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
+use archive::catalog::album_release_ended;
 use gpui::{Context, Entity, EventEmitter, Task};
 use music::{Album, Artist, ArtistCatalogue, ItemId, Pages, Playlist, Track};
 use tokio::task::AbortHandle;
 
-use crate::catalog::album_release_ended;
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent, Shelf, join};
 
 /// Signals that a local artist no longer has a page after the library changes.

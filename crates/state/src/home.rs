@@ -1,51 +1,18 @@
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use archive::editors::{editors_key, remember, remembered};
 use gpui::{App, Context, Entity, Task};
-use music::features::EditorsPicks;
-use music::{
-    Album, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MusicApi, SectionLink, Track,
-    TrackId,
+use logic::home::{
+    RECENT_LIMIT, RETRIES, blank, composed, editors_shelf, mixed_tracks, pruned, quick_picks,
 };
-use serde::{Deserialize, Serialize};
+use music::features::EditorsPicks;
+use music::{Album, GenreItem, GenreSection, HomeFeed, MusicApi, SectionLink, Track};
 
 use crate::releases::account;
 use crate::{
     Io, Library, LibraryPart, LibraryState, Network, Releases, Session, SessionEvent, Shelf, join,
 };
-
-const GROUP_SIZE: usize = 10;
-const LIMIT: usize = GROUP_SIZE * 3;
-/// How long to wait before asking for the feed again after nothing of it arrived, per try;
-/// a provider that answers 503 for a moment is usually back by the second one.
-const RETRIES: [Duration; 3] = [
-    Duration::from_secs(3),
-    Duration::from_secs(10),
-    Duration::from_secs(30),
-];
-
-/// How many rows Quick picks holds at most: the provider's own recent items first, then its
-/// picks up to here.
-const PICKS_LIMIT: usize = 30;
-
-/// How many of the provider's recent items lead Quick picks at most, whatever the provider
-/// lists.
-const RECENT_LIMIT: usize = 10;
-
-/// How many cards a shelf holds that Sonora adds to the provider's feed.
-const ADDED_LIMIT: usize = 20;
-
-/// Where an added shelf goes when the feed has no shelf to follow: after the provider's first.
-const ADDED_PLACE: usize = 1;
-
-/// How long the stored editors' picks stand in for the provider's own at the start of a run.
-const KEEP_EDITORS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-
-/// The Fluent keys the added shelves are titled with, the names of the pages they open.
-const RELEASES_TITLE: &str = "nav-releases";
-const EDITORS_TITLE: &str = "nav-new";
 
 pub struct Home {
     library: Entity<Library>,
@@ -87,13 +54,6 @@ pub struct Home {
     pending: Option<HomeFeed>,
     task: Option<Task<()>>,
     naming: Option<Task<()>>,
-}
-
-/// The shelf of editors' picks as `cache.sqlite` keeps it.
-#[derive(Serialize, Deserialize)]
-struct Stored {
-    saved: u64,
-    shelf: GenreSection,
 }
 
 impl Home {
@@ -425,84 +385,23 @@ impl Home {
     /// goes to its place near the top. While the feed is still on its way and has brought no
     /// shelf yet, the added ones wait for it rather than be pushed aside when it lands.
     fn compose(&mut self) {
-        let mut page = self.sections.as_ref().clone();
-        if page.is_empty() && (self.feeding || self.recent.is_empty()) {
-            self.page = Rc::new(page);
+        if self.sections.is_empty() && (self.feeding || self.recent.is_empty()) {
+            self.page = Rc::new(Vec::new());
             return;
         }
-        let held = self.visible && !self.page.is_empty();
-        let releases = (!self.released.is_empty()).then(|| GenreSection {
-            title: RELEASES_TITLE.to_owned(),
-            items: self
-                .released
-                .iter()
-                .take(ADDED_LIMIT)
-                .cloned()
-                .map(GenreItem::Album)
-                .collect(),
-            more: Some(SectionLink::Releases),
-        });
-
-        let drawn = |link: &SectionLink| {
-            self.page
-                .iter()
-                .position(|section| section.more.as_ref() == Some(link))
-                .filter(|_| held)
-        };
-        // The drawn ones go back first and from the top down, so each lands where it was.
-        let mut added = [
-            (SectionLink::Releases, releases),
-            (SectionLink::Picks, self.editors.clone()),
-        ]
-        .map(|(link, added)| (drawn(&link), link, added));
-        added.sort_by_key(|(drawn, ..)| drawn.unwrap_or(usize::MAX));
-        for (drawn, link, added) in added {
-            let link = Some(link);
-            if page.iter().any(|section| section.more == link) {
-                continue;
-            }
-            match (drawn, added) {
-                (Some(at), _) => page.insert(at.min(page.len()), self.page[at].clone()),
-                (None, None) => {}
-                (None, Some(added)) if held => page.push(added),
-                (None, Some(added)) => {
-                    // The editors' picks follow the new releases, whichever of the two put
-                    // that shelf on the page.
-                    let at = page
-                        .iter()
-                        .position(|section| section.more == Some(SectionLink::Releases))
-                        .map_or(ADDED_PLACE, |at| at + 1);
-                    page.insert(at.min(page.len()), added);
-                }
-            }
-        }
-        self.page = Rc::new(page);
+        let drawn = (self.visible && !self.page.is_empty()).then(|| self.page.as_slice());
+        self.page = Rc::new(composed(
+            &self.sections,
+            &self.released,
+            self.editors.as_ref(),
+            drawn,
+        ));
     }
 
     /// Rebuilds what the page draws as Quick picks: the recent items, then the picks that are
     /// not among them already, up to `PICKS_LIMIT`.
     fn merge(&mut self) {
-        let mut quick_picks = self.recent.as_ref().clone();
-        let played: HashSet<&TrackId> = self
-            .recent
-            .iter()
-            .filter_map(|item| match item {
-                GenreItem::Track(track) => track.id.as_ref(),
-                _ => None,
-            })
-            .collect();
-        let room = PICKS_LIMIT.saturating_sub(quick_picks.len());
-        let picks: Vec<GenreItem> = self
-            .picks
-            .iter()
-            .filter(|track| track.id.as_ref().is_none_or(|id| !played.contains(id)))
-            .take(room)
-            .cloned()
-            .map(GenreItem::Track)
-            .collect();
-        quick_picks.extend(picks);
-        quick_picks.truncate(PICKS_LIMIT);
-        self.quick_picks = Rc::new(quick_picks);
+        self.quick_picks = Rc::new(quick_picks(&self.recent, &self.picks));
     }
 
     /// Tells the feed whether the home page is on screen. Leaving it lands whatever was held
@@ -615,233 +514,7 @@ impl Home {
     }
 }
 
-fn blank(item: &GenreItem) -> bool {
-    match item {
-        GenreItem::Playlist(playlist) => playlist.name.is_empty(),
-        _ => false,
-    }
-}
-
-fn pruned(sections: &[GenreSection]) -> Vec<GenreSection> {
-    sections
-        .iter()
-        .filter_map(|section| {
-            let items: Vec<GenreItem> = section
-                .items
-                .iter()
-                .filter(|item| !blank(item))
-                .cloned()
-                .collect();
-
-            (!items.is_empty()).then(|| GenreSection {
-                title: section.title.clone(),
-                items,
-                more: section.more.clone(),
-            })
-        })
-        .collect()
-}
-
-/// The shelf of editors' picks a provider's page of them makes: what the page leads with, or
-/// its first shelf when it leads with nothing. `None` for a page with neither.
-fn editors_shelf(detail: GenreDetail) -> Option<GenreSection> {
-    let mut items: Vec<GenreItem> = detail
-        .featured
-        .into_iter()
-        .map(|featured| featured.item)
-        .collect();
-    if items.is_empty() {
-        items = detail
-            .sections
-            .into_iter()
-            .find(|section| !section.items.is_empty())?
-            .items;
-    }
-    items.truncate(ADDED_LIMIT);
-
-    Some(GenreSection {
-        title: EDITORS_TITLE.to_owned(),
-        items,
-        more: Some(SectionLink::Picks),
-    })
-}
-
-/// The shelf of editors' picks stored under `key` within `KEEP_EDITORS`. This blocks on
-/// sqlite.
-fn remembered(cache: &storage::Cache, key: &str) -> Option<GenreSection> {
-    let stored = cache.read(key, |text| serde_json::from_str::<Stored>(text).ok());
-    match stored {
-        Ok(stored) => stored
-            .flatten()
-            .filter(|stored| now().saturating_sub(stored.saved) < KEEP_EDITORS.as_secs())
-            .map(|stored| stored.shelf),
-        Err(error) => {
-            log::warn!("home: {error:#}");
-            None
-        }
-    }
-}
-
-/// Stores the shelf of editors' picks under `key`, replacing the one kept before. This blocks
-/// on sqlite.
-fn remember(cache: &storage::Cache, key: &str, shelf: GenreSection) {
-    let saved = now();
-    let written = serde_json::to_string(&Stored { saved, shelf })
-        .map_err(anyhow::Error::from)
-        .and_then(|value| cache.write(key, &value, saved as i64));
-    if let Err(error) = written {
-        log::warn!("home: cannot store the editors' picks: {error:#}");
-    }
-}
-
-/// Where the editors' picks of one account are kept. A provider picks them by the account's
-/// country, so another account on the same provider never reads them.
-fn editors_key(slug: &str, account: &str) -> String {
-    format!("home-editors-v2/{slug}/{account}")
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 fn picks(library: &Entity<Library>, shelf: Shelf, seed: u64, cx: &App) -> Rc<Vec<Track>> {
     let tracks = library.read(cx).state(shelf).tracks();
     Rc::new(mixed_tracks(tracks, seed))
-}
-
-fn mixed_tracks(tracks: &[Track], seed: u64) -> Vec<Track> {
-    let mut random = fastrand::Rng::with_seed(seed);
-    let mut selected = tracks
-        .iter()
-        .enumerate()
-        .filter(|(_, track)| track.playable && track.id.is_some())
-        .map(|(index, _)| index)
-        .take(GROUP_SIZE)
-        .collect::<Vec<_>>();
-    let recent = selected.iter().copied().collect::<HashSet<_>>();
-    let mut remaining = tracks
-        .iter()
-        .enumerate()
-        .filter(|(index, track)| track.playable && track.id.is_some() && !recent.contains(index))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    random.shuffle(&mut remaining);
-
-    let random_count = GROUP_SIZE.min(remaining.len());
-    selected.extend(remaining.drain(..random_count));
-
-    let mut artists = selected
-        .iter()
-        .map(|index| artist_key(&tracks[*index]))
-        .collect::<HashSet<_>>();
-    let mut fallback = Vec::new();
-    let mut diverse_count = 0;
-    for index in remaining {
-        if diverse_count < GROUP_SIZE && artists.insert(artist_key(&tracks[index])) {
-            selected.push(index);
-            diverse_count += 1;
-        } else {
-            fallback.push(index);
-        }
-    }
-
-    selected.extend(fallback.into_iter().take(LIMIT - selected.len()));
-    let mut mixed = selected
-        .into_iter()
-        .map(|index| tracks[index].clone())
-        .collect::<Vec<_>>();
-    random.shuffle(&mut mixed);
-    mixed
-}
-
-fn artist_key(track: &Track) -> &str {
-    track
-        .artist_refs
-        .first()
-        .map(|artist| {
-            artist
-                .id
-                .as_ref()
-                .map(ItemId::as_str)
-                .unwrap_or(&artist.name)
-        })
-        .unwrap_or(&track.artists)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::HashSet;
-    use std::time::Duration;
-
-    use music::{ArtistRef, ItemId, Track, TrackId};
-
-    use super::{GROUP_SIZE, LIMIT, mixed_tracks};
-
-    fn track(index: usize, artist: usize, playable: bool) -> Track {
-        Track {
-            id: Some(TrackId::from(format!("track-{index}"))),
-            name: format!("Track {index}"),
-            playable,
-            artists: format!("Artist {artist}").into(),
-            artist_refs: std::sync::Arc::from([ArtistRef {
-                name: format!("Artist {artist}"),
-                id: Some(ItemId::provider(format!("artist-{artist}"))),
-                channel: false,
-            }]),
-            duration: Duration::from_secs(180),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn mixed_selection_is_stable_and_has_no_duplicates() {
-        let tracks = (0..60)
-            .map(|index| track(index, index, true))
-            .collect::<Vec<_>>();
-
-        let first = mixed_tracks(&tracks, 42);
-        let second = mixed_tracks(&tracks, 42);
-        let ids = first
-            .iter()
-            .filter_map(|track| track.id.as_ref())
-            .collect::<HashSet<_>>();
-
-        assert_eq!(first, second);
-        assert_eq!(first.len(), LIMIT);
-        assert_eq!(ids.len(), LIMIT);
-        for index in 0..GROUP_SIZE {
-            let expected = format!("track-{index}");
-            assert!(first.iter().any(|track| track.has_id(&expected)));
-        }
-    }
-
-    #[test]
-    fn mixed_selection_excludes_unavailable_tracks() {
-        let tracks = (0..50)
-            .map(|index| track(index, index, index % 2 == 0))
-            .collect::<Vec<_>>();
-
-        let selected = mixed_tracks(&tracks, 7);
-
-        assert_eq!(selected.len(), 25);
-        assert!(selected.iter().all(|track| track.playable));
-    }
-
-    #[test]
-    fn mixed_selection_adds_artist_variety() {
-        let tracks = (0..64)
-            .map(|index| track(index, index.saturating_sub(23), true))
-            .collect::<Vec<_>>();
-
-        let selected = mixed_tracks(&tracks, 99);
-        let artists = selected
-            .iter()
-            .map(|track| &track.artists)
-            .collect::<HashSet<_>>();
-
-        assert!(artists.len() > GROUP_SIZE);
-    }
 }

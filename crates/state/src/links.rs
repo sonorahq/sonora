@@ -6,10 +6,11 @@
 use std::collections::HashMap;
 
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, Task};
+use logic::links::{UNIVERSAL_KEPT, instant, universal_key};
+use music::MediaKind;
 use music::features::ServerShares;
 use music::link::{self, Linked};
 use music::universal::{self, Lookup};
-use music::{MediaKind, SongRef};
 
 use crate::settings::{is_own_link, read_theme_link};
 use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, Shelf, ThemeOffer, Toasts};
@@ -55,9 +56,6 @@ enum Universal {
     Found(String),
     Missing,
 }
-
-/// How many sono.rs links are kept before the oldest asks start over.
-const UNIVERSAL_KEPT: usize = 256;
 
 impl EventEmitter<Opened> for Links {}
 
@@ -405,29 +403,6 @@ fn is_bare_own_link(text: &str) -> bool {
                 && empty_path
                 && link::query(&address, "url").is_none()
         }
-    }
-}
-
-/// The universal link of a song whose ISRC is known and that has no `address` on a public
-/// service, which needs no lookup. A song with an address is asked for, since its service may
-/// list a hidden copy under an ISRC sono.rs cannot find.
-fn instant(lookup: &Lookup, address: Option<&str>) -> Option<String> {
-    match (lookup, address) {
-        (
-            Lookup::Song(SongRef {
-                isrc: Some(isrc), ..
-            }),
-            None,
-        ) => Some(universal::song_link(isrc)),
-        _ => None,
-    }
-}
-
-/// What a sono.rs lookup is remembered by: the provider link when there is one, else the name.
-fn universal_key(lookup: &Lookup, address: Option<&str>) -> String {
-    match address {
-        Some(address) => address.to_owned(),
-        None => format!("{lookup:?}"),
     }
 }
 

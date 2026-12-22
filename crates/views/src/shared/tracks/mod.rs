@@ -1263,9 +1263,10 @@ impl TableSource for TrackSource {
     /// than through the library on every comparison.
     fn sort(&self, field: TrackField, direction: Sort, rows: &mut [usize], cx: &App) {
         let tracks = self.provider.tracks(cx);
+        let descending = matches!(direction, Sort::Descending);
         match (field, self.provider.arrival(cx)) {
-            (TrackField::AddedAt, Some(arrival)) => sort::by_arrival(arrival, direction, rows),
-            (TrackField::AddedAt, None) => sort::ranked(rows, direction, |row| {
+            (TrackField::AddedAt, Some(arrival)) => sort::by_arrival(arrival, descending, rows),
+            (TrackField::AddedAt, None) => sort::ranked(rows, descending, |row| {
                 tracks
                     .get(row)
                     .and_then(|track| self.provider.added_at(track, cx))
@@ -1278,7 +1279,7 @@ impl TableSource for TrackSource {
                         .hash_one((id, id.is_some_and(Option::is_none).then_some(row)))
                 })
             }
-            (TrackField::LikedAt, _) => sort::ranked(rows, direction, |row| {
+            (TrackField::LikedAt, _) => sort::ranked(rows, descending, |row| {
                 tracks.get(row).and_then(|track| self.liked_at(track, cx))
             }),
             _ => sort::by_field(tracks, field, direction, rows),

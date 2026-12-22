@@ -1,15 +1,13 @@
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, Task};
+use logic::ai::drop_marked;
 use logic::smart::{self, Mixed, Supply};
 use logic::station::unheard;
 use music::connect::Shuffle;
 use music::features::AiMarks;
 
-use crate::{
-    AppSettings, Devices, Io, Network, Origin, Playback, Queue, Session, Whence,
-    ai_filter::drop_marked,
-};
+use crate::{AppSettings, Devices, Io, Network, Origin, Playback, Queue, Session, Whence};
 
 /// Keeps a queue that shuffles smartly supplied with recommendations. It watches the queue and
 /// draws more whenever the ones ahead run short, so nothing else has to ask for them.

@@ -878,7 +878,7 @@ impl QueuePanel {
                 t!("queue-from-radio", name = origin.name.as_deref()?)
             }
             Whence::Album | Whence::Playlist | Whence::Artist | Whence::Station => {
-                origin.name.clone()?
+                origin.name.clone()?.into()
             }
         };
 

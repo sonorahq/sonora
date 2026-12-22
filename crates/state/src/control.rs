@@ -13,6 +13,7 @@ use cli::wire::{
 };
 use futures::future;
 use gpui::{App, Context, Entity, Subscription, Task};
+use logic::search::{self, Catalog};
 use lyrics::romanize::{Romanizer, Scripts};
 use music::link::Linked;
 use music::{
@@ -21,7 +22,6 @@ use music::{
 };
 use tokio::sync::{mpsc, oneshot};
 
-use crate::search::{self, Catalog};
 use crate::{
     Addition, Hit, Io, Library, LibraryPart, LyricsState, Origin, Playback, PlaybackState,
     QueueKind, QueuePlacement, QueuePosition, Repeat, Session, SessionState, Shelf, Sonora, Whence,

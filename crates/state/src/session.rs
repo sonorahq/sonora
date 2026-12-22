@@ -5,65 +5,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Error;
+use archive::catalog::CatalogSource;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
+use logic::session::{BACKOFF, Failure, HEARTBEAT, offline_mode};
 use music::features::{AccountPages, Downloads, Qualities};
 use music::link::Linked;
 use music::{
     Catalog, Features, ItemId, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
-    PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInFailure,
-    SignInProblem, SignInPrompt, Track, TrackId, UserProfile,
+    PromptSink, ProviderSession, ScanDepth, ScanReport, Shape, SignIn, SignInProblem, SignInPrompt,
+    Track, TrackId, UserProfile,
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
 
-use crate::catalog::CatalogSource;
 use crate::settings::AppSettings;
 use crate::{Io, Network, Outcome, Scan, Shelf, Target, Toast, Toasts, join};
-
-const HEARTBEAT: Duration = Duration::from_secs(30);
 /// How often the sign-in window is asked whether the user is through.
 const WINDOW_POLL: Duration = Duration::from_millis(300);
-const BACKOFF: [Duration; 5] = [
-    Duration::ZERO,
-    Duration::from_secs(5),
-    Duration::from_secs(15),
-    Duration::from_secs(60),
-    Duration::from_secs(300),
-];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failure {
-    pub problem: Option<SignInProblem>,
-    pub summary: String,
-    pub detail: Option<String>,
-}
-
-impl Failure {
-    fn new(error: &Error) -> Self {
-        let reason = format!("{error:#}");
-        let problem = error
-            .downcast_ref::<SignInFailure>()
-            .map(|failure| failure.0)
-            .or_else(|| music::trouble::offline(&reason).then_some(SignInProblem::Network));
-        let detail = error
-            .chain()
-            .skip(1)
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        Self {
-            problem,
-            summary: error.to_string(),
-            detail: (!detail.is_empty()).then(|| detail.join(": ")),
-        }
-    }
-
-    /// Whether the sign-in failed because there was no network, rather than because the account
-    /// was refused. A provider that was only unreachable is still the user's.
-    pub fn offline(&self) -> bool {
-        self.problem == Some(SignInProblem::Network)
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionState {
@@ -1912,15 +1871,6 @@ impl Session {
         self.local_features = session.features;
         cx.notify();
         cx.emit(SessionEvent::LocalChanged);
-    }
-}
-
-/// The failure a session kept offline on purpose reports, which reads as a lost network.
-fn offline_mode() -> Failure {
-    Failure {
-        problem: Some(SignInProblem::Network),
-        summary: "offline mode is on".to_owned(),
-        detail: None,
     }
 }
 
