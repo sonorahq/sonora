@@ -632,6 +632,7 @@ fn roster(sessions: &[Session]) -> Roster {
         .collect();
     let elsewhere = playing(sessions).map(|(session, state)| Elsewhere {
         device: session.device(),
+        ours: false,
         state: Arc::new(state),
     });
     Roster { devices, elsewhere }

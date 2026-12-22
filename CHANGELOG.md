@@ -13,6 +13,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Edit a Jellyfin server's address or sign-in, and give it a name.
 - Windows media widgets can toggle shuffle and repeat.
 - Radio stations show unsynced lyrics for the song on air.
+- Last.fm connects in the browser, with no API key or Pro account.
+- Start and join Spotify Jams while Soloist plays Spotify.
 
 ### Changed
 

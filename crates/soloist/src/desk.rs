@@ -8,13 +8,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{mpsc::UnboundedSender, watch};
 
 use music::connect::{
     Collection, Command, QueueWindow, QueuedTrack, RECENT_QUEUE_LIMIT, Repeat, Shuffle, Snapshot,
     Start, UPCOMING_QUEUE_LIMIT,
 };
-use music::{PlaybackEvent, TrackId};
+use music::{PlaybackEvent, TrackId, Unplayable};
 
 /// How close to its end a song counts as played out rather than left by someone.
 const END_SLACK: Duration = Duration::from_secs(2);
@@ -52,6 +52,9 @@ pub trait Bridge: Send + Sync {
 
     /// The album or playlist a Spotify context uri names, when Sonora can play it as one.
     fn collection(&self, uri: &str) -> Option<Collection>;
+
+    /// Whether the account is in a Jam, during which Soloist follows the Jam and not Sonora's queue.
+    fn jam(&self) -> watch::Receiver<bool>;
 }
 
 /// An occurrence in Soloist's queue.
@@ -155,6 +158,9 @@ pub(crate) struct Desk {
     active: bool,
     /// Whether an inactive Soloist reported moving to a song, as a transfer to it does.
     overheard: bool,
+    /// Whether the account is in a Jam. Its songs and its queue are everyone's, so Soloist's
+    /// reports are only recorded, and the app steers it through Connect like any other device.
+    jam: bool,
     /// How Sonora's queue repeats, which Soloist shows to the other apps.
     repeat: Repeat,
     /// How Soloist last said it shuffles and repeats.
@@ -283,6 +289,20 @@ struct Options {
     repeat: Repeat,
 }
 
+impl Options {
+    fn read(options: &Value) -> Option<Self> {
+        Some(Self {
+            shuffle: options["shuffle"].as_bool()?,
+            repeat: match options["repeat"].as_str()? {
+                "off" => Repeat::Off,
+                "context" => Repeat::All,
+                "track" => Repeat::One,
+                _ => return None,
+            },
+        })
+    }
+}
+
 #[derive(Clone)]
 struct Heard {
     uri: String,
@@ -325,6 +345,7 @@ impl Desk {
             context: None,
             active: false,
             overheard: false,
+            jam: false,
             repeat: Repeat::default(),
             options: None,
             drift: None,
@@ -384,6 +405,52 @@ impl Desk {
         }
     }
 
+    /// Lets go of playback as a Jam begins. When it ends, the song it left playing plays on for
+    /// the app's queue to load, and stops if that never happens.
+    pub(crate) fn set_jam(&mut self, joined: bool) {
+        if std::mem::replace(&mut self.jam, joined) == joined {
+            return;
+        }
+        self.forget_queue();
+        self.reordered = None;
+        self.overheard = false;
+        self.seeking = false;
+        if joined {
+            self.drift = None;
+            let at = self.heard_at();
+            // a track that waits for Soloist to sign in again would start over the Jam's song
+            let Some(want) = self
+                .want
+                .as_mut()
+                .filter(|want| want.stage != Stage::Held || want.playing)
+            else {
+                return;
+            };
+            if let Some(at) = at.filter(|_| want.started()) {
+                want.at = at;
+            }
+            want.hold();
+            let (id, at) = (Some(want.id.clone()), want.at);
+            return self.emit(PlaybackEvent::Paused { id, at });
+        }
+        if !self.active {
+            return;
+        }
+        // the track from before the Jam is over, and pausing it would report where it stood then
+        self.want = None;
+        self.drift = self.heard.clone().map(|heard| Drift {
+            uri: heard.uri,
+            selected: None,
+            duration: heard.duration,
+            until: Instant::now() + HANDOVER_GRACE,
+        });
+        // the app's queue takes over how the Jam repeated, and shuffles on its own
+        if let Some(options) = self.options {
+            self.repeat = options.repeat;
+        }
+        self.show_options();
+    }
+
     /// Clears the connection so the wanted track can resume after reconnecting.
     pub(crate) fn lost(&mut self) {
         self.ready = false;
@@ -431,7 +498,7 @@ impl Desk {
             .want
             .as_ref()
             .is_some_and(|want| matches!(want.stage, Stage::Asked { .. }));
-        if !self.active && !own && !asked {
+        if !own && (self.jam || !self.active && !asked) {
             return self.overhear(kind, &message);
         }
         match kind {
@@ -485,6 +552,7 @@ impl Desk {
         if !was
             && self.active
             && !asked
+            && !self.jam
             && std::mem::take(&mut self.overheard)
             && let Some(heard) = self.heard.clone()
         {
@@ -492,8 +560,8 @@ impl Desk {
         }
     }
 
-    /// Records what an inactive Soloist reports without acting on it, so the song a transfer
-    /// makes it play can be taken over once it is the active device.
+    /// Records what Soloist reports while it is inactive or in a Jam, without acting on it, so the
+    /// song it plays can be taken over once a transfer makes it the active device or the Jam ends.
     fn overhear(&mut self, kind: &str, message: &Value) {
         match kind {
             "track_changed" => {
@@ -520,6 +588,11 @@ impl Desk {
             }
             _ => {}
         }
+        if self.jam
+            && let Some(options) = Options::read(&message["options"])
+        {
+            self.options = Some(options);
+        }
     }
 
     /// Another device took playback from Soloist, so the wanted track pauses here and is asked
@@ -542,8 +615,7 @@ impl Desk {
         if let Some(heard) = heard.filter(|_| want.started()) {
             want.at = heard;
         }
-        want.stage = Stage::Held;
-        want.playing = false;
+        want.hold();
         let (id, at) = (Some(want.id.clone()), want.at);
         self.emit(PlaybackEvent::Paused { id, at });
     }
@@ -564,7 +636,12 @@ impl Desk {
             Ok(()) => self.answered(),
             Err(error) => {
                 log::warn!("soloist: cannot start the song through connect: {error:#}");
-                if self.want.as_ref().is_some_and(Want::jumping) {
+                if self.jam {
+                    if let Some(want) = &self.want {
+                        let (id, at) = (Some(want.id.clone()), want.at);
+                        self.emit(PlaybackEvent::Paused { id, at });
+                    }
+                } else if self.want.as_ref().is_some_and(Want::jumping) {
                     self.retry_jump();
                 } else {
                     self.by_uri();
@@ -577,6 +654,9 @@ impl Desk {
     /// moved to once Sonora's queue has not taken it in time, and puts Soloist's next songs in
     /// Sonora's order when a report came while they could not be compared yet.
     pub(crate) fn tick(&mut self) {
+        if self.jam {
+            return;
+        }
         let waited = self
             .asked_at
             .is_some_and(|at| at.elapsed() >= START_PATIENCE);
@@ -661,7 +741,7 @@ impl Desk {
         let Some(uri) = id.provider().map(|id| format!("{TRACK_PREFIX}{id}")) else {
             return self.emit(PlaybackEvent::Unavailable {
                 id: Some(id),
-                timed_out: false,
+                cause: Unplayable::Failed,
             });
         };
         self.seeking = false;
@@ -879,7 +959,8 @@ impl Desk {
     }
 
     /// Sends the wanted track to Soloist, or leaves it held until Soloist is ready. A track the
-    /// queue plays inside its collection starts there through Connect, any other by its uri.
+    /// queue plays inside its collection starts there through Connect, any other by its uri. In a
+    /// Jam the start is all Sonora has a say in, so the track is let go of once it is sent.
     fn ask(&mut self) {
         let Some(want) = &mut self.want else {
             return;
@@ -938,6 +1019,11 @@ impl Desk {
                 ));
             } else {
                 self.command(Sent::Start, json!({"command": "play", "uri": uri}));
+            }
+            if self.jam
+                && let Some(want) = &mut self.want
+            {
+                want.hold();
             }
         }
         self.emit(PlaybackEvent::Loading { id: Some(id), at });
@@ -1066,7 +1152,7 @@ impl Desk {
         {
             self.emit(PlaybackEvent::Unavailable {
                 id: Some(want.id),
-                timed_out: false,
+                cause: Unplayable::Failed,
             });
         }
     }
@@ -1429,16 +1515,11 @@ impl Desk {
     /// the queue in Sonora's own order, so shuffle switched on there switches Sonora's on and goes
     /// back off on Soloist.
     fn options(&mut self, options: &Value) {
-        let repeat = match options["repeat"].as_str() {
-            Some("off") => Repeat::Off,
-            Some("context") => Repeat::All,
-            Some("track") => Repeat::One,
-            _ => return,
-        };
-        let Some(shuffle) = options["shuffle"].as_bool() else {
+        let Some(options) = Options::read(options) else {
             return;
         };
-        self.options = Some(Options { shuffle, repeat });
+        self.options = Some(options);
+        let Options { shuffle, repeat } = options;
         let arranging = self.sent.contains(&Sent::Option);
         if !self.ready || arranging {
             return;
@@ -1462,7 +1543,7 @@ impl Desk {
             shuffle: false,
             repeat: self.repeat,
         };
-        if !self.ready || self.options == Some(shown) {
+        if !self.ready || self.jam || self.options == Some(shown) {
             return;
         }
         let Options { shuffle, repeat } = shown;
@@ -1990,6 +2071,12 @@ impl Want {
         self.settled = false;
     }
 
+    /// Keeps the track paused here until it is played again.
+    fn hold(&mut self) {
+        self.stage = Stage::Held;
+        self.playing = false;
+    }
+
     fn started(&self) -> bool {
         matches!(self.stage, Stage::Started { .. })
     }
@@ -2015,6 +2102,10 @@ mod tests {
 
         fn collection(&self, _: &str) -> Option<Collection> {
             None
+        }
+
+        fn jam(&self) -> watch::Receiver<bool> {
+            watch::channel(false).1
         }
     }
 
@@ -2108,6 +2199,37 @@ mod tests {
             .map(Outcome::of)
             .last()
             .expect("no event moved the queue")
+    }
+
+    /// A Jam moves between songs and reorders its queue without Sonora sending Soloist a thing,
+    /// and the song it leaves playing goes on once Sonora's queue loads it.
+    #[test]
+    fn a_jam_plays_without_sonoras_queue() {
+        let (mut desk, mut received) = playing("current", &["next"], 30_000);
+        desk.set_jam(true);
+        assert!(matches!(
+            received.try_recv(),
+            Ok(PlaybackEvent::Paused { .. })
+        ));
+        desk.outbox.clear();
+        report(&mut desk, "guest-pick", "jam");
+        desk.message(r#"{"type":"options_changed","options":{"shuffle":true,"repeat":"context"}}"#);
+        desk.message(r#"{"type":"queue_changed","previous":[],"upcoming":[]}"#);
+        desk.message(r#"{"type":"playback_changed","status":"idle"}"#);
+        desk.message(r#"{"type":"playback_changed","status":"playing"}"#);
+        desk.order(Order::Pause);
+        desk.tick();
+        assert!(desk.outbox.is_empty() && desk.write.is_none());
+
+        desk.set_jam(false);
+        desk.outbox.clear();
+        while received.try_recv().is_ok() {}
+        desk.order(Order::Pause);
+        assert!(received.try_recv().is_err());
+        load(&mut desk, "guest-pick", &["next"]);
+        assert!(desk.outbox.is_empty() && desk.write.is_none());
+        let events: Vec<_> = std::iter::from_fn(|| received.try_recv().ok()).collect();
+        assert!(matches!(events.last(), Some(PlaybackEvent::Playing { .. })));
     }
 
     /// Replays an early segue and checks that only the expected next song advances Sonora's

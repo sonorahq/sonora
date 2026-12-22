@@ -164,6 +164,11 @@ fn format(language: Language, key: &str, args: Option<&FluentArgs>) -> Option<Sh
 fn bundle(language: Language) -> Bundle {
     let mut bundle = FluentBundle::new_concurrent(vec![language.tag()]);
     bundle.set_use_isolating(false);
+    // `PLATFORM()` in a message names the system, `linux`, `macos` or `windows`, for wording
+    // that differs between them.
+    if let Err(error) = bundle.add_function("PLATFORM", |_, _| std::env::consts::OS.into()) {
+        log::error!("i18n: cannot add the PLATFORM function: {error}");
+    }
 
     for (name, source) in language.sources() {
         match FluentResource::try_new((*source).to_owned()) {

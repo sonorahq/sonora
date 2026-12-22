@@ -270,6 +270,9 @@ pub struct Device {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Elsewhere {
     pub device: Device,
+    /// Whether the device is the player that sounds for this app on this computer, as Soloist is.
+    /// It counts as elsewhere only during a Jam, which owns its queue.
+    pub ours: bool,
     pub state: std::sync::Arc<Snapshot>,
 }
 
