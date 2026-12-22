@@ -228,25 +228,30 @@ impl Interlude {
     pub(super) const ENTRANCE: Duration = Duration::from_millis(1200);
 
     /// How far the room for the dots is open, from 0 to 1. It opens as the dots come in and
-    /// closes once they are gone, so the next line slides into place right as it starts.
+    /// closes once they are gone, so the next line slides into place right as it starts. A break
+    /// left early closes from the moment it is left, in step with the sheet gliding to the line
+    /// sought, so the lines move once rather than again after the glide.
     pub(super) fn open(&self) -> f32 {
         if !self.moving {
             return 1.;
         }
         let opening = sprung(DOTS_OPENING, 0., self.shown.as_secs_f32()).min(1.);
-        // it closes `DOTS_CLOSING` before the dots' time is up, the next line's start for a song
-        // that plays on into it
-        let closes = (DOTS_LEAVE + DOTS_GONE)
-            .saturating_sub(DOTS_CLOSING)
-            .as_secs_f32();
-        let Some(closing) = self.gone().map(|gone| gone - closes).filter(|at| *at >= 0.) else {
+        let Some(gone) = self.gone() else {
             return opening;
         };
+        // it closes `DOTS_CLOSING` before the dots' time is up, the next line's start for a song
+        // that plays on into it
+        let over = (DOTS_LEAVE + DOTS_GONE).as_secs_f32();
+        let mut closes = over - DOTS_CLOSING.as_secs_f32();
+        if self.cut.is_some() {
+            let into = self.position.saturating_sub(self.leaving());
+            closes = closes.min(into.as_secs_f32());
+        }
         // the spring would still be a little open as the line starts, so it is hurried to shut
         let left = |elapsed: f32| 1. - sprung(DOTS_OPENING, 0., elapsed);
-        let tail = left(DOTS_CLOSING.as_secs_f32());
-        let closing = (left(closing) - tail) / (1. - tail);
-        opening.min(closing.clamp(0., 1.))
+        let tail = left(over - closes);
+        let closing = (left(gone - closes) - tail) / (1. - tail);
+        opening * closing.clamp(0., 1.)
     }
 
     /// When the dots start to leave, for a song that plays on through the break.
@@ -696,5 +701,46 @@ fn hide_inside(poses: &mut [Pose; 3], into: [usize; 3]) {
         let (from, here) = (middle(other, &poses[other]), middle(index, &poses[index]));
         let apart = (from.x - here.x).hypot(from.y - here.y);
         poses[index].opacity *= emerged(apart, poses[index].scale, poses[other].scale);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A break from 2 to 12 seconds the song left at `position`, `cut` ago.
+    fn left(position: Duration, cut: Duration) -> Interlude {
+        Interlude {
+            span: Duration::from_secs(2)..Duration::from_secs(12),
+            position,
+            shown: Duration::from_secs(5),
+            moving: true,
+            cut: Some(cut),
+        }
+    }
+
+    #[test]
+    fn break_left_early_closes_at_once_and_in_one_go() {
+        let end = Duration::from_secs(12);
+        for position in [Duration::from_secs(7), end - DOTS_GONE - DOTS_LEAVE / 2] {
+            let room: Vec<f32> = (0..=29)
+                .map(|frame| left(position, Duration::from_millis(16 * frame)).open())
+                .collect();
+            assert!(room[1] < room[0], "the room waits before it closes");
+            assert!(room.windows(2).all(|pair| pair[1] <= pair[0]));
+            assert_eq!(room.last(), Some(&0.));
+        }
+    }
+
+    #[test]
+    fn break_left_while_closing_carries_on_from_where_it_was() {
+        let position = Duration::from_secs(12) - Duration::from_millis(200);
+        let playing = Interlude {
+            cut: None,
+            ..left(position, Duration::ZERO)
+        };
+        let cut = left(position, Duration::ZERO);
+        assert!((playing.open() - cut.open()).abs() < 1e-3);
+        assert!(playing.open() < 1.);
     }
 }
