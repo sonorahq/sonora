@@ -30,7 +30,7 @@ use gpui::{
     WindowBounds, point, px, size,
 };
 use lyrics::LOCAL;
-use music::{Codec, Quality, Transcode, WritingSystem};
+use music::{Codec, Quality, Transcode, WritingSystem, translate::Provider};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -733,6 +733,19 @@ struct Lyrics {
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
+    /// Whether lyrics are translated into the language chosen in Settings, with the
+    /// translation shown under each line.
+    translation_enabled: bool,
+    /// The service that translates lyrics: the free Google endpoint, Gemini, OpenAI,
+    /// or an OpenAI-compatible endpoint at the server address below.
+    translation_provider: Provider,
+    /// The server address for the OpenAI-compatible service, empty for OpenAI's own.
+    translation_base_url: String,
+    /// The model name for the OpenAI-compatible service, empty for OpenAI's own.
+    translation_model: String,
+    /// The language lyrics are translated into, by its id. Empty follows the app
+    /// language.
+    translation_language: String,
 }
 
 /// The `[spotify]` table: spotify Connect.
@@ -1113,6 +1126,11 @@ impl Default for Lyrics {
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
+            translation_enabled: false,
+            translation_provider: Provider::default(),
+            translation_base_url: String::new(),
+            translation_model: String::new(),
+            translation_language: String::new(),
         }
     }
 }
@@ -1440,6 +1458,29 @@ pub struct AppSettings {
     /// Set once a save gives up after its retries, so the failure toast shows once until a
     /// save lands again.
     failing: bool,
+    /// Which translation providers hold a key in the OS keychain, as last read or
+    /// saved. The keys themselves never enter settings.
+    translation_keys_saved: [TranslationKeyState; 3],
+    /// Bumped on every successful key save, so replacing a rejected key with a
+    /// valid one is a change observers can see, not only key presence.
+    translation_key_revision: u64,
+    /// Serializes every keychain read, save, and delete, so a slow startup
+    /// read can never overwrite a key saved while it ran, and two saves land
+    /// in the order they were asked for.
+    translation_key_lock: Arc<futures::lock::Mutex<()>>,
+    /// The startup keychain read, kept so it is not cancelled.
+    translation_key_task: Option<Task<()>>,
+}
+
+/// Whether a translation provider's key is in the OS keychain, as last read.
+/// `Unknown` is its own answer: a keychain that would not answer is not proof
+/// no key is saved, so the delete button stays and a legacy key is never
+/// written over whatever the keychain already holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranslationKeyState {
+    Unknown,
+    Saved,
+    Missing,
 }
 
 /// Emitted after settings reload or the selected custom palette changes.
@@ -1562,6 +1603,10 @@ impl AppSettings {
             watcher: None,
             reload: None,
             failing: false,
+            translation_keys_saved: [TranslationKeyState::Unknown; 3],
+            translation_key_revision: 0,
+            translation_key_lock: Arc::new(futures::lock::Mutex::new(())),
+            translation_key_task: None,
         }
     }
 
@@ -1846,6 +1891,145 @@ impl AppSettings {
         self.values.lyrics.romanization
     }
 
+    pub fn lyrics_translation_enabled(&self) -> bool {
+        self.values.lyrics.translation_enabled
+    }
+
+    pub fn translation_provider(&self) -> Provider {
+        self.values.lyrics.translation_provider
+    }
+
+    pub fn translation_base_url(&self) -> &str {
+        &self.values.lyrics.translation_base_url
+    }
+
+    pub fn translation_model(&self) -> &str {
+        &self.values.lyrics.translation_model
+    }
+
+    /// The language lyrics are translated into, by its id. Empty follows the app language.
+    pub fn translation_language(&self) -> &str {
+        &self.values.lyrics.translation_language
+    }
+
+    /// Whether a key is known saved for the translation provider in the OS
+    /// keychain. Always false for Google, and false while the keychain has
+    /// not answered, so no translation is attempted on a guess.
+    pub fn translation_key_saved(&self, provider: Provider) -> bool {
+        self.translation_key_state(provider) == TranslationKeyState::Saved
+    }
+
+    /// What the keychain last said about the provider's key.
+    pub fn translation_key_state(&self, provider: Provider) -> TranslationKeyState {
+        match provider {
+            Provider::Google => TranslationKeyState::Missing,
+            Provider::Gemini => self.translation_keys_saved[0],
+            Provider::OpenAI => self.translation_keys_saved[1],
+            Provider::OpenAiCompatible => self.translation_keys_saved[2],
+        }
+    }
+
+    /// How many key saves have landed, so a replacement key re-runs translation.
+    pub fn translation_key_revision(&self) -> u64 {
+        self.translation_key_revision
+    }
+
+    fn set_translation_key_saved(&mut self, provider: Provider, state: TranslationKeyState) {
+        match provider {
+            Provider::Google => {}
+            Provider::Gemini => self.translation_keys_saved[0] = state,
+            Provider::OpenAI => self.translation_keys_saved[1] = state,
+            Provider::OpenAiCompatible => self.translation_keys_saved[2] = state,
+        }
+    }
+
+    /// Reads which translation providers hold a key in the OS keychain, once at
+    /// launch, moving any key an older Sonora kept in its keys file into the
+    /// keychain and removing that file. Only whether a key exists is kept here;
+    /// the key itself is read again when a translation runs.
+    pub fn load_translation_keys(&mut self, cx: &mut Context<Self>) {
+        let lock = self.translation_key_lock.clone();
+        self.translation_key_task = Some(cx.spawn(async move |this, cx| {
+            let _guard = lock.lock().await;
+            for provider in [
+                Provider::Gemini,
+                Provider::OpenAI,
+                Provider::OpenAiCompatible,
+            ] {
+                let Some(url) = provider.keychain_url() else {
+                    continue;
+                };
+                let read = cx.update(|cx| cx.read_credentials(url)).await;
+                let state = match &read {
+                    Ok(Some((_, key))) if key.iter().any(|byte| !byte.is_ascii_whitespace()) => {
+                        // The keychain already holds a key, so a plaintext
+                        // copy left in the old file must not stay on disk.
+                        remove_legacy_translation_key(provider);
+                        TranslationKeyState::Saved
+                    }
+                    Ok(_) => match legacy_translation_key(provider) {
+                        // A key file from before the keychain: move it over,
+                        // then remove it, so the key lives in one place only.
+                        Some(key) => {
+                            let written = cx
+                                .update(|cx| {
+                                    cx.write_credentials(url, provider.name(), key.as_bytes())
+                                })
+                                .await;
+                            match written {
+                                Ok(()) => {
+                                    remove_legacy_translation_key(provider);
+                                    TranslationKeyState::Saved
+                                }
+                                // The keychain would not take it: the old
+                                // file keeps the only copy for the next
+                                // launch, and the state stays unknown.
+                                Err(_) => TranslationKeyState::Unknown,
+                            }
+                        }
+                        None => {
+                            // No usable key for this provider: a corrupt or
+                            // partial old file is cleaned up here, keeping
+                            // any other provider's valid key for its turn.
+                            remove_legacy_translation_key(provider);
+                            TranslationKeyState::Missing
+                        }
+                    },
+                    // The keychain would not answer. That is not proof no
+                    // key is saved: nothing is migrated over whatever it
+                    // holds, and the state stays unknown.
+                    Err(_) => TranslationKeyState::Unknown,
+                };
+                this.update(cx, |this, cx| {
+                    this.set_translation_key_saved(provider, state);
+                    cx.notify();
+                })
+                .ok();
+            }
+        }));
+    }
+
+    /// The language lyrics are translated into, as a BCP 47 tag: the chosen language,
+    /// or the app language when none is chosen.
+    pub fn translation_target(&self) -> String {
+        match self.values.lyrics.translation_language.trim() {
+            "" => i18n::language().id().to_owned(),
+            language => language.to_owned(),
+        }
+    }
+
+    /// What a translation run needs: the chosen provider, server address, model name,
+    /// and target language.
+    pub fn translation_request(&self) -> music::translate::TranslateRequest {
+        music::translate::TranslateRequest {
+            provider: self.values.lyrics.translation_provider,
+            base_url: self.values.lyrics.translation_base_url.clone(),
+            model: self.values.lyrics.translation_model.clone(),
+            target: self.translation_target(),
+            api_key: None,
+        }
+    }
+
     pub fn adaptive_menu(&self) -> bool {
         self.values.general.adaptive_menu
     }
@@ -1996,7 +2180,6 @@ impl AppSettings {
     pub fn local_folders(&self) -> &[PathBuf] {
         &self.values.library.folders
     }
-
     pub fn startup(&self) -> &str {
         &self.values.general.startup
     }
@@ -2632,6 +2815,106 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_lyrics_translation_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_enabled = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_provider(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_provider = provider;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_base_url(&mut self, base_url: &str, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_base_url = base_url.to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_model(&mut self, model: &str, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_model = model.to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_translation_language(&mut self, language: &str, cx: &mut Context<Self>) {
+        self.values.lyrics.translation_language = language.to_owned();
+        self.schedule_save(cx);
+    }
+
+    /// Saves `key` for the translation provider in the OS keychain. Google needs
+    /// no key, and an empty key saves nothing, so a first press cannot silently
+    /// keep nothing. The key itself is never logged, and a keychain failure is
+    /// toasted about without naming the platform error.
+    pub fn save_translation_key(
+        &mut self,
+        provider: Provider,
+        key: String,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let Some(url) = provider.keychain_url() else {
+            return Task::ready(false);
+        };
+        let key = key.trim().to_owned();
+        if key.is_empty() {
+            return Task::ready(false);
+        }
+        // Detached from the shared slot: storing it there would cancel the
+        // startup keychain read or an earlier save still writing. The lock
+        // still orders it after both.
+        let lock = self.translation_key_lock.clone();
+        cx.spawn(async move |this, cx| {
+            let _guard = lock.lock().await;
+            let written = cx
+                .update(|cx| cx.write_credentials(url, provider.name(), key.as_bytes()))
+                .await;
+            let saved = written.is_ok();
+            this.update(cx, |this, cx| match written {
+                Ok(()) => {
+                    log::info!("translation: saved a {provider:?} key in the keychain");
+                    this.set_translation_key_saved(provider, TranslationKeyState::Saved);
+                    this.translation_key_revision = this.translation_key_revision.wrapping_add(1);
+                    remove_legacy_translation_key(provider);
+                    cx.notify();
+                }
+                Err(_) => {
+                    log::warn!("translation: the keychain would not store a {provider:?} key");
+                    Toasts::show(Outcome::Failed, "toast-translation-key-save-failed", cx);
+                }
+            })
+            .ok();
+            saved
+        })
+    }
+
+    /// Removes the saved key for the translation provider from the OS
+    /// keychain, and any plaintext copy in the old keys file.
+    pub fn delete_translation_key(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        let Some(url) = provider.keychain_url() else {
+            return;
+        };
+        let lock = self.translation_key_lock.clone();
+        cx.spawn(async move |this, cx| {
+            let _guard = lock.lock().await;
+            let deleted = cx.update(|cx| cx.delete_credentials(url)).await;
+            this.update(cx, |this, cx| match deleted {
+                Ok(()) => {
+                    this.set_translation_key_saved(provider, TranslationKeyState::Missing);
+                    this.translation_key_revision = this.translation_key_revision.wrapping_add(1);
+                    remove_legacy_translation_key(provider);
+                    cx.notify();
+                }
+                Err(_) => {
+                    // The key may still be there; say so instead of hiding
+                    // the delete button behind a guessed "no key".
+                    this.set_translation_key_saved(provider, TranslationKeyState::Unknown);
+                    log::warn!("translation: the keychain would not delete a {provider:?} key");
+                    Toasts::show(Outcome::Failed, "toast-translation-key-save-failed", cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn set_adaptive_menu(&mut self, adaptive_menu: bool, cx: &mut Context<Self>) {
         self.values.general.adaptive_menu = adaptive_menu;
         self.schedule_save(cx);
@@ -3221,7 +3504,6 @@ impl AppSettings {
         cx.refresh_windows();
         self.schedule_save(cx);
     }
-
     pub fn set_blur(&mut self, blur: bool, cx: &mut Context<Self>) {
         self.values.appearance.blur = blur;
         self.schedule_save(cx);
@@ -4239,11 +4521,130 @@ fn place_lyrics_provider(
     true
 }
 
+/// The slot a provider's key occupied in the old keys file.
+fn legacy_slot(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Google => None,
+        Provider::Gemini => Some("gemini"),
+        Provider::OpenAI => Some("openai"),
+        Provider::OpenAiCompatible => Some("openai-compatible"),
+    }
+}
+
+/// The usable keys in an old keys file's contents, by slot. A corrupt or
+/// partial file still yields the keys that are intact: one provider's broken
+/// entry never takes the others down with it.
+fn legacy_keys(body: &[u8]) -> BTreeMap<String, String> {
+    let Ok(serde_json::Value::Object(entries)) = serde_json::from_slice(body) else {
+        return BTreeMap::new();
+    };
+    entries
+        .into_iter()
+        .filter(|(slot, _)| matches!(slot.as_str(), "gemini" | "openai" | "openai-compatible"))
+        .filter_map(|(slot, value)| {
+            let key = value.as_str()?.trim().to_owned();
+            (!key.is_empty()).then_some((slot, key))
+        })
+        .collect()
+}
+
+/// What stays in the old keys file after `slot` is taken out: the other
+/// providers' usable keys, or nothing, when the file itself should go. A
+/// file that does not read as an object holds no usable key and goes whole.
+fn legacy_keys_after_removing(body: &[u8], slot: &str) -> Option<BTreeMap<String, String>> {
+    let mut keys = legacy_keys(body);
+    keys.remove(slot);
+    (!keys.is_empty()).then_some(keys)
+}
+
+/// The key an older Sonora kept for `provider` in its keys file, if any. The file
+/// is only read here, to move the key into the OS keychain; nothing writes it.
+fn legacy_translation_key(provider: Provider) -> Option<String> {
+    let slot = legacy_slot(provider)?;
+    let body = fs::read(music::credentials::dir("translation").join("keys.json")).ok()?;
+    legacy_keys(&body).remove(slot)
+}
+
+/// Removes `provider`'s key from the old keys file once the keychain holds it,
+/// removing the file itself when no usable key is left in it. Other
+/// providers' keys stay for their own migration, and a corrupt file, which
+/// holds nothing usable, does not stay on disk.
+fn remove_legacy_translation_key(provider: Provider) {
+    let Some(slot) = legacy_slot(provider) else {
+        return;
+    };
+    let path = music::credentials::dir("translation").join("keys.json");
+    let Ok(body) = fs::read(&path) else {
+        return;
+    };
+    match legacy_keys_after_removing(&body, slot) {
+        None => music::credentials::remove(&path),
+        Some(keys) => {
+            if let Ok(body) = serde_json::to_vec(&keys) {
+                music::credentials::write(&path, &body).ok();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn an_unanswered_keychain_is_unknown_not_missing() {
+        // Before the startup read lands, and after a keychain error, the
+        // state is Unknown: no translation is attempted on a guess, and the
+        // delete button stays because a key may well be saved.
+        let root = tempfile::tempdir().unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = AppSettings::load_from(root.path().join("settings.toml"), store);
+        assert_eq!(
+            settings.translation_key_state(Provider::Gemini),
+            TranslationKeyState::Unknown
+        );
+        assert!(!settings.translation_key_saved(Provider::Gemini));
+        assert_eq!(
+            settings.translation_key_state(Provider::Google),
+            TranslationKeyState::Missing
+        );
+    }
+
+    #[test]
+    fn a_corrupt_legacy_key_file_keeps_the_intact_keys() {
+        // One broken entry and one unknown field: the intact keys still
+        // migrate, and removing one provider leaves the other's key.
+        let body = br#"{"gemini": 42, "openai": " sk-openai ", "other": "x",
+            "openai-compatible": "sk-custom"}"#;
+        let keys = legacy_keys(body);
+        assert_eq!(keys.get("openai").map(String::as_str), Some("sk-openai"));
+        assert_eq!(
+            keys.get("openai-compatible").map(String::as_str),
+            Some("sk-custom")
+        );
+        assert!(!keys.contains_key("gemini"));
+        let left = legacy_keys_after_removing(body, "openai").unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(left.contains_key("openai-compatible"));
+        // Nothing usable left, or nothing readable at all: the file goes.
+        assert!(legacy_keys_after_removing(body, "openai-compatible").is_some());
+        assert_eq!(
+            legacy_keys_after_removing(br#"{"gemini": 42}"#, "gemini"),
+            None
+        );
+        assert_eq!(legacy_keys_after_removing(b"not json", "gemini"), None);
+        assert_eq!(legacy_keys_after_removing(br#"["gemini"]"#, "gemini"), None);
+    }
+
+    #[test]
+    fn lyrics_translation_defaults_off() {
+        // Translation sends lyrics to the chosen provider, so it stays off
+        // until the listener turns it on in Settings.
+        let values: Values = serde_json::from_str("{}").unwrap();
+        assert!(!values.lyrics.translation_enabled);
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_after_a_restart() {

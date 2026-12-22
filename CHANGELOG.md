@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Lyrics can be translated into the language chosen in Settings → Lyrics, showing the translation under each line. Translation is off until it is turned on there.
 - Edit a Jellyfin server's address or sign-in, and give it a name.
 - Windows media widgets can toggle shuffle and repeat.
 - Radio stations show unsynced lyrics for the song on air.

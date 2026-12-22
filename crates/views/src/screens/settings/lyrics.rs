@@ -3,10 +3,10 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, DragMoveEvent, Pixels, Point, Render, SharedString, Window, div,
 };
-use i18n::t;
-use music::WritingSystem;
+use i18n::{Language, t};
+use music::{WritingSystem, translate::Provider};
 use router::{Destination, SettingsPage, navigate};
-use state::{AppSettings, LYRICS_SOURCES};
+use state::{AppSettings, LYRICS_SOURCES, Outcome, Toasts, TranslationKeyState};
 use ui::{
     ActiveTheme as _, Button, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE, MenuItem, Picker,
     Switch, drop_gap, drop_marker, grip, tabular,
@@ -43,6 +43,27 @@ impl SettingsView {
             Slot::PanelLyricsSize,
             Slot::FullscreenLyricsSize,
         ]));
+        // The translation group stands on its own: the switch alone while translation is off,
+        // the switch, the language, and the provider while the provider needs no key, and the
+        // full set — switch, language, provider, key, then the custom server's address and
+        // model, then Save — while an AI provider is picked, with the key box directly after
+        // the provider.
+        let settings = self.settings.read(cx);
+        let mut slots = vec![Slot::TranslationEnabled];
+        if settings.lyrics_translation_enabled() {
+            slots.push(Slot::TranslationLanguage);
+            slots.push(Slot::TranslationProvider);
+            let provider = settings.translation_provider();
+            if provider.needs_key() {
+                slots.push(Slot::TranslationKey);
+                if provider == Provider::OpenAiCompatible {
+                    slots.push(Slot::TranslationBaseUrl);
+                    slots.push(Slot::TranslationModel);
+                }
+                slots.push(Slot::TranslationSave);
+            }
+        }
+        groups.push(Group::new("settings-group-translation").rows(slots));
         groups.push(
             Group::new("settings-group-sources").rows([Slot::LyricsSources, Slot::LyricsForLocal]),
         );
@@ -442,6 +463,294 @@ impl SettingsView {
             );
 
         Row::new(t!("settings-romanized-lyrics"), action).into_any_element()
+    }
+
+    pub(super) fn translation_enabled_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).lyrics_translation_enabled();
+
+        Row::new(
+            t!("settings-lyrics-translation"),
+            Switch::new("translation-enabled", on)
+                .name(t!("settings-lyrics-translation"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_lyrics_translation_enabled(!on, cx)
+                    });
+                }))
+                .into_any_element(),
+        )
+        .detail(t!("settings-lyrics-translation-detail"))
+        .into_any_element()
+    }
+
+    pub(super) fn translation_language_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).translation_language().to_owned();
+        let current = match Language::from_id(&chosen) {
+            Some(language) => SharedString::from(language.label()),
+            None => t!("settings-translation-language-app"),
+        };
+        let picker = Picker::new("translation-language", &self.popovers, current)
+            .width(Picker::REGULAR)
+            .sticky()
+            .items(
+                std::iter::once(("", t!("settings-translation-language-app")))
+                    .chain(
+                        Language::ALL
+                            .into_iter()
+                            .map(|language| (language.id(), SharedString::from(language.label()))),
+                    )
+                    .map(|(id, label)| {
+                        let selected = chosen == id;
+                        MenuItem::new(id, label)
+                            .selected(selected)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.settings.update(cx, |settings, cx| {
+                                    settings.set_translation_language(id, cx);
+                                });
+                            }))
+                    }),
+            );
+
+        Row::new(
+            t!("settings-translation-language"),
+            picker
+                .name(t!("settings-translation-language"))
+                .into_any_element(),
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn translation_provider_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let provider = self.settings.read(cx).translation_provider();
+        let (_, current) = translation_provider_copy(provider);
+        let providers = [
+            Provider::Google,
+            Provider::Gemini,
+            Provider::OpenAI,
+            Provider::OpenAiCompatible,
+        ];
+        let picker = Picker::new(
+            "translation-provider",
+            &self.popovers,
+            i18n::lookup(current, None),
+        )
+        .width(Picker::REGULAR)
+        .sticky()
+        .items(providers.map(|variant| {
+            let (id, label) = translation_provider_copy(variant);
+            MenuItem::new(id, i18n::lookup(label, None))
+                .selected(variant == provider)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_translation_provider(variant, cx);
+                    });
+                    // A key typed for one provider must not survive the switch and
+                    // be saved under the next one.
+                    this.translation_key
+                        .update(cx, |input, cx| input.set_text("", cx));
+                    cx.notify();
+                }))
+        }));
+        let row = Row::new(
+            t!("settings-translation-provider"),
+            picker
+                .name(t!("settings-translation-provider"))
+                .into_any_element(),
+        );
+        let row = match provider.needs_key() {
+            true => row,
+            false => row.detail(t!("settings-translation-no-key-needed")),
+        };
+        row.into_any_element()
+    }
+
+    /// The key field, masked and always starting empty: a saved key is never read back into
+    /// it, and typing here saves nothing. The row says when a key is already saved for the
+    /// provider picked above; otherwise the field's hint asks for one.
+    pub(super) fn translation_key_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let settings = self.settings.read(cx);
+        let provider = settings.translation_provider();
+        let state = settings.translation_key_state(provider);
+        // Unknown keeps the delete button: a keychain that would not answer
+        // is not proof no key is saved.
+        let saved = state != TranslationKeyState::Missing;
+        let mut field = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w(Picker::WIDE)
+            .child(div().flex_1().min_w_0().child(self.translation_key.clone()));
+        if saved {
+            field = field.child(
+                Button::new("translation-key-delete")
+                    .secondary()
+                    .small()
+                    .label(t!("settings-translation-key-delete"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            settings.delete_translation_key(provider, cx)
+                        });
+                    })),
+            );
+        }
+        let row = Row::new(t!("settings-translation-key"), field.into_any_element());
+        let row = match state {
+            TranslationKeyState::Saved => row.detail(t!("settings-translation-key-saved")),
+            _ => row,
+        };
+        row.into_any_element()
+    }
+
+    pub(super) fn translation_base_url_row(&self) -> AnyElement {
+        Row::new(
+            t!("settings-translation-base-url"),
+            div()
+                .w(Picker::WIDE)
+                .child(self.translation_base_url.clone())
+                .into_any_element(),
+        )
+        .detail(t!("settings-translation-base-url-detail"))
+        .into_any_element()
+    }
+
+    pub(super) fn translation_model_row(&self) -> AnyElement {
+        Row::new(
+            t!("settings-translation-model"),
+            div()
+                .w(Picker::WIDE)
+                .child(self.translation_model.clone())
+                .into_any_element(),
+        )
+        .into_any_element()
+    }
+
+    /// The Save button, standing on its own at the row's end. It keeps a typed key, and the
+    /// custom server's address and model while that provider is picked, then clears the key
+    /// field when the key is kept, so the key never lingers on screen. A key that could not
+    /// be kept stays in the field, and the failure is toasted about; an emptied address or
+    /// model field keeps what was saved before. It stands held while the provider needs a
+    /// key, nothing is typed, and none is saved yet, so a first press cannot silently keep
+    /// nothing.
+    pub(super) fn translation_save_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let settings = self.settings.read(cx);
+        let provider = settings.translation_provider();
+        let needs_key = provider.needs_key();
+        let saved = settings.translation_key_state(provider) != TranslationKeyState::Missing;
+        let nothing_typed = self.translation_key.read(cx).text().trim().is_empty();
+        let disabled = needs_key && nothing_typed && !saved;
+
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .min_h(theme.metrics.list_row)
+            .child(
+                Button::new("translation-save")
+                    .secondary()
+                    .small()
+                    .label(t!("common-save"))
+                    .disabled(disabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let provider = this.settings.read(cx).translation_provider();
+                        let custom = provider == Provider::OpenAiCompatible;
+                        if custom {
+                            let base_url =
+                                this.translation_base_url.read(cx).text().trim().to_owned();
+                            if !base_url.is_empty() && !music::translate::secure_base_url(&base_url)
+                            {
+                                // Nothing is saved, the key included: an address
+                                // that cannot carry the key safely is refused
+                                // here, not at the next translation.
+                                return Toasts::show(
+                                    Outcome::Failed,
+                                    "toast-translation-base-url-invalid",
+                                    cx,
+                                );
+                            }
+                        }
+                        let key = this.translation_key.read(cx).text().trim().to_owned();
+                        if !key.is_empty() {
+                            // The key goes to the OS keychain; a failure there is
+                            // toasted about by the settings themselves, and the
+                            // typed key stays in the field for another try. It is
+                            // cleared only once persistence succeeds, and only
+                            // while the field still holds that same key.
+                            let submitted = key.clone();
+                            let saving = this.settings.update(cx, |settings, cx| {
+                                settings.save_translation_key(provider, key, cx)
+                            });
+                            cx.spawn(async move |this, cx| {
+                                if saving.await {
+                                    this.update(cx, |this, cx| {
+                                        if this.translation_key.read(cx).text().trim() == submitted
+                                        {
+                                            this.translation_key
+                                                .update(cx, |input, cx| input.set_text("", cx));
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                                }
+                            })
+                            .detach();
+                        }
+                        if custom {
+                            let base_url =
+                                this.translation_base_url.read(cx).text().trim().to_owned();
+                            let model = this.translation_model.read(cx).text().trim().to_owned();
+                            let (old_base, key_saved) = {
+                                let settings = this.settings.read(cx);
+                                (
+                                    settings.translation_base_url().to_owned(),
+                                    settings.translation_key_saved(provider),
+                                )
+                            };
+                            // An emptied field clears what was saved before, so
+                            // an address or model can be removed again.
+                            this.settings.update(cx, |settings, cx| {
+                                settings.set_translation_base_url(&base_url, cx);
+                                settings.set_translation_model(&model, cx);
+                            });
+                            if base_url.is_empty() || model.is_empty() {
+                                Toasts::show(
+                                    Outcome::Info,
+                                    "toast-translation-server-incomplete",
+                                    cx,
+                                );
+                            } else if key_saved
+                                && this.translation_key.read(cx).text().trim().is_empty()
+                                && base_url != old_base
+                            {
+                                // The saved key now goes to a different server.
+                                Toasts::show(Outcome::Info, "toast-translation-server-changed", cx);
+                            }
+                        }
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
+pub(super) fn translation_provider_copy(provider: Provider) -> (&'static str, &'static str) {
+    match provider {
+        Provider::Google => (
+            "translation-provider-google",
+            "settings-translation-provider-google",
+        ),
+        Provider::Gemini => (
+            "translation-provider-gemini",
+            "settings-translation-provider-gemini",
+        ),
+        Provider::OpenAI => (
+            "translation-provider-openai",
+            "settings-translation-provider-openai",
+        ),
+        Provider::OpenAiCompatible => (
+            "translation-provider-openai-compatible",
+            "settings-translation-provider-openai-compatible",
+        ),
     }
 }
 

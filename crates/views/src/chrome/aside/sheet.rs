@@ -39,8 +39,8 @@ use super::verse::{
     karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise, line_has_passed,
     lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, own_sung_end, pace_limit,
     plain_lyrics, primary_karaoke_visible, progress_between, ramp, reads_right_to_left,
-    romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization, stepped, stepped_size,
-    sung_line, verse_gap, verse_sizes, wordless,
+    romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization, selected_translation,
+    stepped, stepped_size, sung_line, translation_lyrics_lane, verse_gap, verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
@@ -165,6 +165,8 @@ pub(crate) struct VerseLook {
     pub(crate) lane: Pixels,
     pub(crate) karaoke: bool,
     pub(crate) scripts: Option<RomanizationScripts>,
+    /// Whether the verse shows its translation under the line.
+    pub(crate) translation: bool,
     /// How far out of focus the verse sits, from 0 for sharp to 1 at the sheet's edge.
     pub(crate) haze: f32,
 }
@@ -195,6 +197,7 @@ struct SheetLayout {
     verse: Pixels,
     lane: Pixels,
     scripts: Option<RomanizationScripts>,
+    translation: bool,
     rem: Pixels,
     scale: f32,
     font: u64,
@@ -242,6 +245,10 @@ pub(crate) struct LyricsSheet {
     /// The width, text size and font the verses were last wrapped at.
     wrapped_at: Option<(Pixels, Pixels, Font)>,
     lyrics_wraps: HashMap<usize, Wrapped>,
+    /// Wrapped rows of each line's translation, kept with the text they were wrapped
+    /// from, since a translation can land after the sheet is up and must never read another
+    /// text's rows.
+    translation_wraps: HashMap<usize, (String, Wrapped)>,
     /// The fastest the karaoke fill may run through the shown lyrics, kept with the line count and
     /// last line start of the sheet it was worked out for.
     pace: Option<((usize, Duration), f32)>,
@@ -425,6 +432,7 @@ impl LyricsSheet {
             departure: 0,
             wrapped_at: None,
             lyrics_wraps: HashMap::new(),
+            translation_wraps: HashMap::new(),
             pace: None,
             lane_rooms: HashMap::new(),
             seen: px(0.),
@@ -646,6 +654,7 @@ impl LyricsSheet {
 
     fn forget_measurements(&mut self) {
         self.lyrics_wraps.clear();
+        self.translation_wraps.clear();
         self.verse_rows.clear();
         self.lane_rooms.clear();
         self.sheet_layout = None;
@@ -810,6 +819,7 @@ impl LyricsSheet {
         let romanization_scripts = settings
             .romanized_lyrics()
             .then(|| settings.romanization_scripts());
+        let show_translation = settings.lyrics_translation_enabled();
         let scale = match self.panel.titled {
             true => settings.panel_lyrics_scale(),
             false => {
@@ -964,6 +974,7 @@ impl LyricsSheet {
             verse,
             lane: lane_size,
             scripts: romanization_scripts,
+            translation: show_translation,
             rem: window.rem_size(),
             scale: window.scale_factor(),
             font: font_key(self.settings.read(cx).font()),
@@ -1186,6 +1197,30 @@ impl LyricsSheet {
                             slot.insert(wrapped);
                         }
                     }
+                    // A translation wraps here too, for the same reason a lane does:
+                    // gpui wraps by assuming each glyph sits right of the one before it.
+                    let translation_text = show_translation
+                        .then_some(line.translated.as_deref())
+                        .flatten()
+                        .filter(|text| has_right_to_left(text));
+                    if let Some(text) = translation_text {
+                        let fresh = self
+                            .translation_wraps
+                            .get(&index)
+                            .is_some_and(|(from, _)| from.as_str() == text);
+                        if !fresh {
+                            let parts = lyrics_parts(text, None);
+                            match lyrics_wrap_rows(&parts, lane_size, wrap_width, window) {
+                                Some(wrapped) => {
+                                    self.translation_wraps
+                                        .insert(index, (text.to_owned(), wrapped));
+                                }
+                                None => {
+                                    self.translation_wraps.remove(&index);
+                                }
+                            }
+                        }
+                    }
                     // A settled row far off screen is only a spacer of the height it had last frame,
                     // which is the height it would have now.
                     let settled =
@@ -1323,6 +1358,7 @@ impl LyricsSheet {
                         wrap_width,
                         verse_pad,
                         scripts: romanization_scripts,
+                        translation: show_translation,
                     };
                     // A settled row that stood still last frame replays what it drew then, at
                     // the height it was laid out at.
@@ -1377,9 +1413,15 @@ impl LyricsSheet {
             }
             (None, LyricsState::Ready) => {
                 match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
-                    Some(music::Lyrics::Plain { text, romanized }) => {
+                    Some(music::Lyrics::Plain {
+                        text,
+                        romanized,
+                        translated,
+                    }) => {
                         let romanized = selected_romanization(romanized, romanization_scripts);
-                        let plain = plain_lyrics(text, romanized, wrap_width, &sung, window);
+                        let translated = selected_translation(translated, show_translation);
+                        let plain =
+                            plain_lyrics(text, romanized, translated, wrap_width, &sung, window);
                         Placed::alone(plain.px(verse_pad).into_any_element(), window)
                     }
                     _ => Placed::alone(wordless("lyrics-missing", "icons/mic-off.svg"), window),
@@ -1751,6 +1793,7 @@ impl LyricsSheet {
             wrap_width,
             verse_pad,
             scripts,
+            translation: show_translation,
             ..
         } = *look;
         let lines = match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
@@ -1838,9 +1881,19 @@ impl LyricsSheet {
             }
         });
         let romanized = selected_romanization(&line.romanized, scripts);
-        // the romanization and the backing vocals under a line are read after it
+        let translated = selected_translation(&line.translated, show_translation);
+        // The rows the sheet measured for a right-to-left translation, taken only while they
+        // were measured from the text on show, since a translation can land after the sheet
+        // is up and must never read another text's rows.
+        let translation_rows = self
+            .translation_wraps
+            .get(&index)
+            .filter(|(from, _)| Some(from.as_str()) == translated.as_deref())
+            .map(|(_, wrapped)| wrapped.text.as_slice());
+        // the romanization, the translation and the backing vocals under a line are read after it
         let lanes_spoken = romanized
             .iter()
+            .chain(translated.iter())
             .chain(line.secondary.iter().map(|lane| &lane.text))
             .filter(|text| !text.is_empty())
             .map(String::as_str)
@@ -1867,6 +1920,14 @@ impl LyricsSheet {
             .child(primary)
             .when_some(romanized, |this, text| {
                 this.child(romanized_lyrics_lane(text, lane_size, &theme))
+            })
+            .when_some(translated, |this, text| {
+                this.child(translation_lyrics_lane(
+                    text,
+                    translation_rows,
+                    lane_size,
+                    &theme,
+                ))
             })
             .children(lanes)
             .when(touch.depth > 0., |this| {

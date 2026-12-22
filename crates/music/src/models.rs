@@ -1149,6 +1149,9 @@ pub enum Lyrics {
         /// One line for each line of `text`, blank where that line needs no romanization.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         romanized: Option<RomanizedText>,
+        /// The translation of `text`, in the language it was translated into.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        translated: Option<String>,
     },
     Synced {
         lines: Arc<[LyricsLine]>,
@@ -1161,6 +1164,7 @@ impl Default for Lyrics {
         Self::Plain {
             text: String::new(),
             romanized: None,
+            translated: None,
         }
     }
 }
@@ -1220,6 +1224,9 @@ pub struct LyricsLine {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanized: Option<RomanizedText>,
+    /// The line's translation, in the language it was translated into.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translated: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<LyricsWord>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

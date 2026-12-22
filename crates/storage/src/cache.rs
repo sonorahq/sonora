@@ -172,6 +172,33 @@ impl Cache {
             .context("cannot read cached lyrics")
     }
 
+    /// Every lyrics row whose key starts with `prefix` and ends with `suffix`, newest
+    /// first, as `(key, json)`. A prefix is how an older key shape for the same track
+    /// is found again after the key itself changed.
+    pub fn lyrics_matching(
+        &self,
+        prefix: &str,
+        suffix: &str,
+        version: u32,
+    ) -> Result<Vec<(String, String)>> {
+        let connection = self.open()?;
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT key, value FROM lyrics WHERE version = ?
+                 AND substr(key, 1, length(?)) = ?
+                 AND substr(key, length(key) - length(?) + 1) = ?
+                 ORDER BY stored DESC",
+            )
+            .context("cannot read cached lyrics")?;
+        let rows = statement
+            .query_map(params![version, prefix, prefix, suffix, suffix], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .context("cannot read cached lyrics")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("cannot read cached lyrics")
+    }
+
     /// Stores `entries` as `(key, stored_at, json)` in one transaction, then drops all but the
     /// `keep` most recently stored. An entry never replaces one stored after it, so an old
     /// answer moved in late cannot overwrite a newer one.
@@ -241,4 +268,65 @@ fn migrate(connection: &Connection) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cache;
+
+    #[test]
+    fn matching_lyrics_keys_are_found_by_prefix_and_suffix() {
+        let dir = std::env::temp_dir().join(format!("sonora-cache-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = Cache::at(dir.join("cache.sqlite"));
+        cache
+            .keep_lyrics(
+                7,
+                [
+                    (
+                        "local:local:/music/a.mp3:lyrics:abc".to_owned(),
+                        10,
+                        "old".to_owned(),
+                    ),
+                    (
+                        "local:local:/music/a.mp3:lyrics:def".to_owned(),
+                        20,
+                        "new".to_owned(),
+                    ),
+                    (
+                        "local:local:/music/b.mp3:lyrics:abc".to_owned(),
+                        30,
+                        "other".to_owned(),
+                    ),
+                    (
+                        "translation:local:/music/a.mp3:xyz:google:fa".to_owned(),
+                        40,
+                        "fa".to_owned(),
+                    ),
+                    (
+                        "translation:local:/music/a.mp3:xyz:google:en".to_owned(),
+                        50,
+                        "en".to_owned(),
+                    ),
+                ],
+                500,
+            )
+            .unwrap();
+        let legacy = cache
+            .lyrics_matching("local:local:/music/a.mp3:lyrics:", "", 7)
+            .unwrap();
+        assert_eq!(
+            legacy
+                .iter()
+                .map(|(_, value)| value.as_str())
+                .collect::<Vec<_>>(),
+            ["new", "old"]
+        );
+        let translated = cache
+            .lyrics_matching("translation:local:/music/a.mp3:", ":fa", 7)
+            .unwrap();
+        assert_eq!(translated.len(), 1);
+        assert_eq!(translated[0].1, "fa");
+        std::fs::remove_dir_all(dir).ok();
+    }
 }
