@@ -1330,13 +1330,13 @@ mod tests {
         // identity instead of spending a second request; path case does not.
         let shouted = TranslateRequest {
             provider: Provider::OpenAiCompatible,
-            base_url: "HTTPS://Relay.Example/v1/".to_owned(),
+            base_url: "HTTPS://Example.COM/v1/".to_owned(),
             model: "model-a".to_owned(),
             ..TranslateRequest::default()
         };
         assert_eq!(custom.cache_identity(), shouted.cache_identity());
         let other_path = TranslateRequest {
-            base_url: "https://relay.example/V1".to_owned(),
+            base_url: "https://example.com/V1".to_owned(),
             ..shouted
         };
         assert_ne!(custom.cache_identity(), other_path.cache_identity());
