@@ -433,16 +433,6 @@ pub fn init(
             cx,
         )
     });
-    let smart_shuffle = cx.new(|cx| {
-        SmartShuffle::new(
-            playback.clone(),
-            queue.clone(),
-            session.clone(),
-            settings.clone(),
-            &network,
-            cx,
-        )
-    });
     let downloads = cx.new(|cx| {
         Downloads::new(
             session.clone(),
@@ -531,6 +521,17 @@ pub fn init(
             settings.clone(),
             session.clone(),
             io.clone(),
+            cx,
+        )
+    });
+    let smart_shuffle = cx.new(|cx| {
+        SmartShuffle::new(
+            playback.clone(),
+            queue.clone(),
+            session.clone(),
+            settings.clone(),
+            devices.clone(),
+            &network,
             cx,
         )
     });

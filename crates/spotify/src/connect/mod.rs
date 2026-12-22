@@ -959,10 +959,6 @@ impl Worker {
     /// Uses a recent player report to recover queue order omitted by a transfer. A transfer
     /// also carries whether smart shuffle is on.
     fn transferred(&mut self, state: TransferState) -> Start {
-        self.smart = state
-            .options
-            .as_ref()
-            .is_some_and(|options| recommends(&options.modes));
         let now = (unix_millis() as i64).saturating_add(self.clock_offset_ms);
         let recent = self
             .playback
@@ -970,7 +966,9 @@ impl Worker {
             .as_ref()
             .filter(|queue| queue.received.elapsed() <= QUEUE_SNAPSHOT_AGE)
             .map(|queue| queue.snapshot.as_ref());
-        started_by_transfer(state, now, recent)
+        let start = started_by_transfer(state, now, recent);
+        self.smart = start.state.shuffle == Some(Shuffle::Smart);
+        start
     }
 
     fn roster(&self, cluster: &Cluster) -> Roster {
@@ -1087,11 +1085,9 @@ impl Worker {
     /// shuffle or none at all in a play command while smart shuffle is on, so the mode it set
     /// before decides.
     fn started_shuffle(&self, asked: Option<Shuffle>) -> Option<Shuffle> {
-        let playing = self.now.as_ref().and_then(|now| now.shuffle);
         match asked {
             Some(Shuffle::Off) => asked,
             _ if self.smart => Some(Shuffle::Smart),
-            None if playing == Some(Shuffle::Smart) => Some(Shuffle::On),
             _ => asked,
         }
     }
@@ -1101,8 +1097,15 @@ impl Worker {
     /// recommendations in.
     fn play(&mut self, mut play: PlayCommand, reply: Reply) {
         self.cancel_play();
-        if let Some(on) = asked_mode(&play) {
-            self.smart = on;
+        match asked_mode(&play) {
+            // the start may leave shuffle as it is, so the app hears of smart shuffle's end first
+            Some(false) => {
+                if let Some(plain) = self.reshuffle(None, Some(false)) {
+                    self.out.send(Event::Command(plain)).ok();
+                }
+            }
+            Some(true) => self.smart = true,
+            None => {}
         }
         let rows = ResolvedSequence::from_context_pages(std::mem::take(&mut play.context.pages));
         let supplied = started_by_play(&play, &rows);

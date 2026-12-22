@@ -564,7 +564,8 @@ impl<O: Clone + PartialEq> Order<O> {
         let reorders = self.shuffle() != mode.shuffles();
         self.shuffle = mode;
         if mode != Shuffle::Smart {
-            self.upcoming.retain(|entry| !entry.recommended);
+            self.upcoming
+                .retain(|entry| !entry.recommended || entry.kind == QueueKind::Queued);
         }
         if reorders && (self.current.is_some() || self.past.is_empty()) {
             self.reorder();
@@ -1783,8 +1784,8 @@ mod tests {
     use music::{ArtistRef, ItemId, Track, TrackId};
 
     use super::{
-        Entry, Order, QueuePosition, gap_target, hydrate, in_order, local, move_item, record,
-        restore, scramble, select_past, select_upcoming, sift, stub, trim,
+        Entry, Order, QueuePlacement, QueuePosition, gap_target, hydrate, in_order, local,
+        move_item, record, restore, scramble, select_past, select_upcoming, sift, stub, trim,
     };
 
     fn track(id: &str) -> Track {
@@ -2398,6 +2399,16 @@ mod tests {
         original.retain(|name| name != "pick");
         order.set_shuffle_mode(Shuffle::On);
         assert_eq!(held(&order), original);
+    }
+
+    #[test]
+    fn a_pick_queued_by_hand_outlives_smart_shuffle() {
+        let mut order = with_smart_pick();
+        order.insert([track("mine")], None, QueuePlacement::Next);
+        let at = order.upcoming().position(|song| song.name == "pick");
+        order.move_upcoming_to_gap(at.unwrap(), 1);
+        order.set_shuffle(false);
+        assert!(held(&order).iter().any(|name| name == "pick"));
     }
 
     #[test]

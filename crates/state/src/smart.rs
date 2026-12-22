@@ -7,7 +7,8 @@ use music::connect::Shuffle;
 use music::features::AiMarks;
 
 use crate::{
-    AppSettings, Io, Network, Origin, Playback, Queue, Session, Whence, ai_filter::drop_marked,
+    AppSettings, Devices, Io, Network, Origin, Playback, Queue, Session, Whence,
+    ai_filter::drop_marked,
 };
 
 /// Keeps a queue that shuffles smartly supplied with recommendations. It watches the queue and
@@ -17,6 +18,7 @@ pub struct SmartShuffle {
     queue: Entity<Queue>,
     session: Entity<Session>,
     settings: Entity<AppSettings>,
+    devices: Entity<Devices>,
     /// The run being supplied and how far its recommendations have been drawn.
     supply: Option<(Run, Supply)>,
     /// The draw under way. One runs at a time, and dropping it calls it off.
@@ -36,26 +38,33 @@ impl SmartShuffle {
         queue: Entity<Queue>,
         session: Entity<Session>,
         settings: Entity<AppSettings>,
+        devices: Entity<Devices>,
         network: &Entity<Network>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&queue, |this, _, cx| this.follow(cx)).detach();
+        cx.observe(&session, |this, _, cx| this.follow(cx)).detach();
+        cx.observe(&devices, |this, _, cx| this.follow(cx)).detach();
         cx.observe(network, |this, _, cx| this.follow(cx)).detach();
         Self {
             playback,
             queue,
             session,
             settings,
+            devices,
             supply: None,
             drawing: None,
         }
     }
 
-    /// What there is to supply now, or `None` while the queue does not shuffle smartly or another
-    /// device plays in its place.
+    /// What there is to supply now, or `None` while the queue does not shuffle smartly, another
+    /// device plays in its place or a handover still brings recommendations of its own.
     fn run(&self, cx: &App) -> Option<Run> {
         let queue = self.queue.read(cx);
-        if queue.shuffle_mode() != Shuffle::Smart || self.playback.read(cx).steered(cx).is_some() {
+        if queue.shuffle_mode() != Shuffle::Smart
+            || self.playback.read(cx).steered(cx).is_some()
+            || self.devices.read(cx).filling()
+        {
             return None;
         }
         Some(Run {
