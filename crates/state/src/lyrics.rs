@@ -1832,15 +1832,13 @@ impl Lyrics {
         }
         self.translate_task = None;
         match attempt.outcome {
-            Ok(translated) => {
-                self.keep_translation(
-                    attempt.cache_id,
-                    attempt.id,
-                    attempt.hit.clone(),
-                    translated,
-                    cx,
-                )
-            }
+            Ok(translated) => self.keep_translation(
+                attempt.cache_id,
+                attempt.id,
+                attempt.hit.clone(),
+                translated,
+                cx,
+            ),
             Err(error) => {
                 // Only the failure's kind is logged: a provider error can name
                 // the request it failed on, and a key must never reach the log.
@@ -1977,10 +1975,7 @@ impl Lyrics {
                 attach_translation(&hit.lyrics, &translated).unwrap_or_else(|| translated.clone());
             changed = true;
         }
-        if let Some((_, found)) = self
-            .recent
-            .iter_mut()
-            .find(|(held, _)| *held == *id)
+        if let Some((_, found)) = self.recent.iter_mut().find(|(held, _)| *held == *id)
             && let Some(hit) = found.hits.iter_mut().find(|hit| same(hit, &untranslated))
         {
             hit.lyrics = attach_translation(&hit.lyrics, &translated).unwrap_or(translated);
