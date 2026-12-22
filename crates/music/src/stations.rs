@@ -96,7 +96,7 @@ fn read_m3u(text: &str) -> Vec<StationDraft> {
             pending = Some((name.trim().to_owned(), attribute(attributes, "tvg-logo")));
             continue;
         }
-        if line.is_empty() || line.starts_with('#') || !streamed(line) {
+        if line.is_empty() || line.starts_with('#') || !on_web(line) {
             continue;
         }
         let (name, cover) = pending.take().unwrap_or_default();
@@ -115,7 +115,7 @@ fn read_pls(text: &str) -> Vec<StationDraft> {
         .iter()
         .filter_map(|(key, address)| {
             let number = key.strip_prefix("file")?;
-            streamed(address).then_some((number, address))
+            on_web(address).then_some((number, address))
         })
         .map(|(number, address)| {
             let title = format!("title{number}");
@@ -129,8 +129,8 @@ fn read_pls(text: &str) -> Vec<StationDraft> {
         .collect()
 }
 
-/// Whether `address` is a web address a station can stream from.
-fn streamed(address: &str) -> bool {
+/// Whether `address` is on the web, the only kind a station streams from or has a website at.
+pub(crate) fn on_web(address: &str) -> bool {
     let lower = address.to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
 }
@@ -144,7 +144,7 @@ fn draft(name: String, address: &str, cover: Option<String>) -> StationDraft {
         name,
         address: address.to_owned(),
         homepage: None,
-        cover: cover.filter(|cover| streamed(cover)),
+        cover: cover.filter(|cover| on_web(cover)),
     }
 }
 
