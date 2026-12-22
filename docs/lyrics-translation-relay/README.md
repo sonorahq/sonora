@@ -30,6 +30,11 @@ Once a relay is up, in Settings → Lyrics → Translation:
   Sonora needs a key saved before it tries; the relay checks it matches the one
   you chose, and uses its own Gemini key for the actual request.
 
+The model name is fixed on the relay itself, so it cannot be spent on a
+costlier model: whatever model name Sonora sends, the relay always asks
+`gemini-3.5-flash-lite`. Type that name in Sonora so the settings say what
+actually answers; another name is ignored, not an error.
+
 ## Privacy
 
 A relay sees the lyrics it translates — that is what it is for — and nothing

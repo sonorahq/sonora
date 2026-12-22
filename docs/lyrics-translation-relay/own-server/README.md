@@ -33,6 +33,11 @@ server of your own. It needs Node 18 or later and nothing else to install.
    - Model: `gemini-3.5-flash-lite`
    - API key: the relay key you chose in step 2 — then press **Save**.
 
+The model name is fixed on the relay itself, so it cannot be spent on a
+costlier model: whatever model name Sonora sends, the relay always asks
+`gemini-3.5-flash-lite`. Type that name in Sonora so the settings say what
+actually answers; another name is ignored, not an error.
+
 ## Check it works
 
 Play a song whose lyrics are not in your chosen language. The translation
