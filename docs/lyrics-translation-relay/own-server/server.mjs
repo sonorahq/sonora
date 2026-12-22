@@ -16,6 +16,7 @@
 // on localhost only; put a reverse proxy with HTTPS in front of it.
 
 import http from "node:http";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const MODEL = "gemini-3.5-flash-lite";
@@ -35,6 +36,15 @@ export function finishReason(data) {
   return "stop";
 }
 
+
+// Whether the asked-for key is the relay key, compared in time that does
+// not depend on how much of it matches, so a stranger cannot learn the key
+// a character at a time from how long the refusal takes. Both sides are
+// hashed first, so the comparison always runs over the same length.
+export function keyMatches(asked, expected) {
+  const digest = (value) => createHash("sha256").update(value ?? "").digest();
+  return timingSafeEqual(digest(asked), digest(`Bearer ${expected}`));
+}
 
 const runDirectly =
   process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
@@ -59,7 +69,7 @@ async function handle(request, response) {
     response.writeHead(404).end("Not found");
     return;
   }
-  if (request.headers.authorization !== `Bearer ${RELAY_KEY}`) {
+  if (!keyMatches(request.headers.authorization, RELAY_KEY)) {
     response.writeHead(401).end("Unauthorized");
     return;
   }

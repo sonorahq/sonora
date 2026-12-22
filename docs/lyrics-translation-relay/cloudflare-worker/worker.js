@@ -29,6 +29,20 @@ export function finishReason(data) {
 }
 
 
+// Whether the asked-for key is the relay key, compared in time that does
+// not depend on how much of it matches, so a stranger cannot learn the key
+// a character at a time from how long the refusal takes.
+export function keyMatches(asked, expected) {
+  const encoder = new TextEncoder();
+  const a = encoder.encode(asked ?? "");
+  const b = encoder.encode(`Bearer ${expected}`);
+  let difference = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return difference === 0;
+}
+
 export default {
   async fetch(request, env) {
     if (request.method !== "POST") {
@@ -44,16 +58,19 @@ export default {
       return new Response("Relay is not configured", { status: 500 });
     }
     const asked = request.headers.get("Authorization");
-    if (asked !== `Bearer ${env.RELAY_KEY}`) {
+    if (!keyMatches(asked, env.RELAY_KEY)) {
       return new Response("Unauthorized", { status: 401 });
     }
     let body;
     try {
-      const raw = await request.text();
-      if (raw.length > 256 * 1024) {
+      // The cap is on bytes, not characters: a Persian or Japanese sheet
+      // is up to three bytes a character, so counting characters would let
+      // a request several times the cap through.
+      const raw = await request.arrayBuffer();
+      if (raw.byteLength > 256 * 1024) {
         return new Response("Request too large", { status: 413 });
       }
-      body = JSON.parse(raw);
+      body = JSON.parse(new TextDecoder().decode(raw));
     } catch {
       return new Response("Bad request", { status: 400 });
     }
