@@ -266,3 +266,4 @@ toast-sample-save-failed-detail = 서버에서 503 Service Unavailable 응답을
 toast-sample-lasting = 이 알림은 직접 닫을 때까지 유지됩니다.
 toast-sample-burst = 알림 번호 { $name }
 toast-scrobble-key-refused = { $name }에서 API 키를 거부했습니다.
+toast-scrobble-key-refused-note = 설정에서 다시 연결하거나 개인 API 키를 사용하세요.
