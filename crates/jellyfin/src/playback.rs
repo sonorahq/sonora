@@ -37,8 +37,8 @@ pub struct Loaded {
     /// What a seek past the download fetches the file through. Only an original file the server
     /// sends with a length and answers ranges for has one, and a kept track is whole without it.
     file: Option<Arc<ranged::File>>,
-    /// Whether the server converted the file before sending it. `None` for a copy kept under a
-    /// bitrate cap before this was noted.
+    /// Whether the server converted the file before sending it. `None` for a copy kept without
+    /// it noted.
     converted: Option<bool>,
 }
 
@@ -77,13 +77,13 @@ struct Facts {
 }
 
 impl Facts {
-    fn new(details: &Details, converted: Option<bool>) -> Self {
+    fn new(details: &Details, converted: bool) -> Self {
         Self {
             duration_ms: details.duration.map(|duration| duration.as_millis() as u64),
             lufs: details.loudness.map(|loudness| loudness.lufs),
             peak: details.loudness.and_then(|loudness| loudness.peak),
             encoding: details.encoding,
-            converted,
+            converted: Some(converted),
         }
     }
 }
@@ -114,10 +114,8 @@ impl Jellyfin {
             .ok()?;
         let prepared = Prepared::load(&mut stream, None).await.ok()?;
         log::debug!("playback: {id} started from the vault");
-        let converted = facts
-            .as_ref()
-            .and_then(|facts| facts.converted)
-            .or_else(|| converts(transcode));
+        // a download is found whatever is asked for now, so only its own facts can tell
+        let converted = facts.as_ref().and_then(|facts| facts.converted);
         // a copy kept before its facts arrived asks the server for them again
         let details = match facts {
             Some(facts) => Details {
@@ -179,9 +177,7 @@ impl Fetch for Jellyfin {
                 };
                 let response = self.client.open_stream(http, id, ask.transcode).await?;
                 let total = response.content_length();
-                // under a bitrate cap the server sends a file that fits as it is, with its
-                // length, which it cannot name while it converts
-                let converted = converts(ask.transcode).or_else(|| Some(total.is_none()));
+                let converted = converted(ask.transcode, total);
                 let remote = Remote::new(&response)
                     .map(|remote| remote.authorized(self.client.server(), &self.client.header));
                 let seekable = original && ranged::ranges(&response);
@@ -219,7 +215,7 @@ impl Fetch for Jellyfin {
             details,
             prepared,
             file,
-            converted,
+            converted: Some(converted),
         })
     }
 
@@ -320,12 +316,13 @@ impl Fetch for Jellyfin {
     }
 }
 
-/// Whether the server converts a track asked for as `transcode`: never with nothing asked, always
-/// into a chosen format. `None` for a bitrate cap alone, which a track may already fit.
-fn converts(transcode: Transcode) -> Option<bool> {
+/// Whether a response `sent` bytes long to a track asked for as `transcode` is a conversion. A
+/// bitrate cap alone leaves a file that fits as it is, with its length, which the server cannot
+/// name while it converts.
+fn converted(transcode: Transcode, sent: Option<u64>) -> bool {
     match (transcode.codec, transcode.bitrate) {
-        (None, None) => Some(false),
-        (Some(_), _) => Some(true),
-        (None, Some(_)) => None,
+        (None, None) => false,
+        (Some(_), _) => true,
+        (None, Some(_)) => sent.is_none(),
     }
 }
