@@ -1337,7 +1337,7 @@ mod tests {
         assert_eq!(custom.cache_identity(), shouted.cache_identity());
         let other_path = TranslateRequest {
             base_url: "https://relay.example/V1".to_owned(),
-            ..shouted.clone()
+            ..shouted
         };
         assert_ne!(custom.cache_identity(), other_path.cache_identity());
     }
