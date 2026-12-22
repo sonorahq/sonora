@@ -10,8 +10,7 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/sonorahq/sonora"
 
 [workspace.dependencies]
-# The crates every Sonora app shares, all at one revision of sonorahq/sonora-core. Move them
-# together.
+# The crates every Sonora app shares, all at one revision of sonorahq/sonora-core. Move them together.
 agent = { git = "https://github.com/sonorahq/sonora-core", rev = "02a93e01800d07309cbeda9132b49673dd4b2ebb" }
 apple = { git = "https://github.com/sonorahq/sonora-core", rev = "02a93e01800d07309cbeda9132b49673dd4b2ebb" }
 archive = { git = "https://github.com/sonorahq/sonora-core", rev = "02a93e01800d07309cbeda9132b49673dd4b2ebb" }
