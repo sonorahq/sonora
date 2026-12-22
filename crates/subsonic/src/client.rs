@@ -164,6 +164,10 @@ pub struct Details {
     /// The track's ReplayGain, which OpenSubsonic servers such as Navidrome report and plain
     /// Subsonic servers do not.
     pub loudness: Option<Loudness>,
+    /// The bit rate of the file the server holds, in kilobits a second.
+    pub kbps: Option<u32>,
+    /// How many bytes that file is.
+    pub size: Option<u64>,
     /// The artist and title, which a plain download's file is named after.
     pub label: Option<String>,
 }
@@ -2317,6 +2321,8 @@ impl SubsonicClient {
         Details {
             duration,
             loudness,
+            kbps: song.bit_rate.and_then(|kbps| u32::try_from(kbps).ok()),
+            size: song.size.and_then(|size| u64::try_from(size).ok()),
             label: Some(label),
         }
     }

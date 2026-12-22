@@ -159,19 +159,7 @@ pub(in crate::screens::settings) fn preview(
     }
     let outputs = view.outputs.read(cx);
     let device = outputs.current().filter(|_| !direct);
-    let listed = |id: &str| {
-        outputs
-            .devices()
-            .iter()
-            .find(|option| option.id == id)
-            .map(|option| option.label.clone())
-    };
-    // Soloist plays on the picked device when it can share it and the device is there, and on
-    // the system's default otherwise
-    let label = match device {
-        Some(device) => Some(listed(&device.id).unwrap_or_else(|| device.name.clone())),
-        None => outputs.shared().filter(|_| direct).and_then(listed),
-    };
+    let label = outputs.label(direct);
     steps.push(Step {
         icon: "icons/speaker.svg",
         tint: None,
@@ -300,20 +288,15 @@ fn node(step: Step, (index, count): (usize, usize), cx: &gpui::App) -> Stateful<
 
 /// What the source step says of the track playing: its rate, then the bit rate a lossy stream
 /// comes at or the bit depth of a lossless one, as "44.1 kHz · 256 kbps". The rate stands alone
-/// when the engine reports no encoding.
+/// when nothing says either.
 fn source(rate_hz: u32, encoding: Option<Encoding>) -> SharedString {
-    let quality = match encoding {
-        Some(
-            Encoding::Aac { kbps }
-            | Encoding::Vorbis { kbps }
-            | Encoding::Mp3 { kbps }
-            | Encoding::Opus { kbps },
-        ) => Some(t!("unit-kbps", value = i64::from(kbps))),
-        Some(Encoding::Flac { depth, .. } | Encoding::Alac { depth } | Encoding::Pcm { depth }) => {
-            Some(t!("settings-signal-bits", depth = i64::from(depth)))
-        }
-        Some(Encoding::Other) | None => None,
-    };
+    let lossy = encoding
+        .and_then(Encoding::kbps)
+        .map(|kbps| t!("unit-kbps", value = i64::from(kbps)));
+    let lossless = encoding
+        .and_then(Encoding::depth)
+        .map(|depth| t!("settings-signal-bits", depth = i64::from(depth)));
+    let quality = lossy.or(lossless);
     match quality {
         Some(quality) => t!(
             "settings-signal-source-detail",

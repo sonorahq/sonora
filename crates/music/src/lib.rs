@@ -741,7 +741,7 @@ pub struct Offer {
 }
 
 /// What a stream or a file is encoded as: a lossless encoding with its bit depth, a lossy one
-/// with its bit rate in kilobits a second.
+/// with its bit rate in kilobits a second, zero when nothing says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Encoding {
     /// FLAC at this bit depth and sample rate in hertz.
@@ -777,8 +777,11 @@ pub enum Encoding {
 /// decoding it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackSignal {
-    /// How the provider encodes it, when it says.
+    /// How it is encoded, as the provider says or else as its decoder found it.
     pub encoding: Option<Encoding>,
+    /// Whether the server converted the file it holds before sending it. `None` for a service
+    /// that streams its own encodes, and when nothing says.
+    pub converted: Option<bool>,
     /// The rate and channel count it decodes to, before Sonora resamples it to the device's.
     pub rate: u32,
     pub channels: u16,
@@ -812,6 +815,31 @@ impl Encoding {
             Self::Flac { depth, .. } | Self::Alac { depth } | Self::Pcm { depth } => Some(depth),
             _ => None,
         }
+    }
+
+    /// The bit rate of a lossy encoding in kilobits a second, when something says it.
+    pub fn kbps(self) -> Option<u32> {
+        match self {
+            Self::Aac { kbps }
+            | Self::Vorbis { kbps }
+            | Self::Mp3 { kbps }
+            | Self::Opus { kbps } => (kbps > 0).then_some(kbps),
+            _ => None,
+        }
+    }
+
+    /// The codec's name as the command line prints it. `None` for one Sonora has no name for.
+    pub fn codec(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Flac { .. } => "flac",
+            Self::Alac { .. } => "alac",
+            Self::Pcm { .. } => "pcm",
+            Self::Aac { .. } => "aac",
+            Self::Vorbis { .. } => "vorbis",
+            Self::Mp3 { .. } => "mp3",
+            Self::Opus { .. } => "opus",
+            Self::Other => return None,
+        })
     }
 }
 
