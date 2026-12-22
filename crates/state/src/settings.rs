@@ -45,7 +45,7 @@ use crate::panels::{Item, Panels, StoredPanels};
 use crate::pins::PinSort;
 use crate::queue::{Resume, gap_target};
 use crate::updates::{Channel, updates_itself};
-use crate::{Hit, Outcome, Repeat, Sonora, Toasts};
+use crate::{Hit, Outcome, Repeat, Shuffle, Sonora, Toasts};
 
 /// How Sonora is named on the device list of the provider's apps. `Both` is the app's name with
 /// the computer's in brackets, so two machines on one account tell apart.
@@ -1197,7 +1197,10 @@ struct StateValues {
     sidebar_right_open: bool,
     sidebar_right_tab: SideTab,
     fullscreen_tab: Option<SideTab>,
+    /// How the queue shuffles, kept as two switches since an older build reads the first one as
+    /// a plain on or off.
     shuffle: bool,
+    smart_shuffle: bool,
     repeat: Repeat,
     radio: bool,
     /// The provider the last session signed in to, or `None` while nothing was ever chosen or
@@ -1246,6 +1249,7 @@ impl Default for StateValues {
             sidebar_right_tab: SideTab::Queue,
             fullscreen_tab: Some(SideTab::Lyrics),
             shuffle: false,
+            smart_shuffle: false,
             repeat: Repeat::Off,
             radio: true,
             provider: None,
@@ -1956,8 +1960,11 @@ impl AppSettings {
             .filter(|tab| *tab != SideTab::Lyrics || self.lyrics_enabled())
     }
 
-    pub fn shuffle(&self) -> bool {
-        self.state.shuffle
+    pub fn shuffle(&self) -> Shuffle {
+        match self.state.shuffle && self.state.smart_shuffle {
+            true => Shuffle::Smart,
+            false => self.state.shuffle.into(),
+        }
     }
 
     pub fn repeat(&self) -> Repeat {
@@ -2905,8 +2912,9 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
-    pub fn set_shuffle(&mut self, shuffle: bool, cx: &mut Context<Self>) {
-        self.state.shuffle = shuffle;
+    pub fn set_shuffle(&mut self, shuffle: Shuffle, cx: &mut Context<Self>) {
+        self.state.shuffle = shuffle.shuffles();
+        self.state.smart_shuffle = shuffle == Shuffle::Smart;
         self.schedule_state_save(cx);
     }
 

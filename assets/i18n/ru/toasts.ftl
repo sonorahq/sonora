@@ -275,4 +275,3 @@ toast-sample-save-failed-detail = Сервер ответил 503 Service Unavai
 toast-sample-lasting = Это уведомление не исчезнет, пока вы его не закроете
 toast-sample-burst = Уведомление номер { $name }
 toast-scrobble-key-refused = { $name } отклонил ваш API-ключ
-toast-scrobble-key-refused-note = С 1 декабря 2026 года Last.fm принимает только аккаунты Last.fm Pro.

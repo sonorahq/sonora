@@ -14,7 +14,7 @@ use ui::{
     Pinnable as _, Skeleton, TableState, Tails as _, Text, Theme, Tipped as _, smoothstep, snapped,
 };
 
-use crate::shared::tracks::{TrackSource, TrackTable as _};
+use crate::shared::tracks::{TrackSource, TrackTable as _, track_playback};
 
 /// How wide the skeleton bars of a pending hero reach, for the title, the meta line and the
 /// row of actions.
@@ -383,11 +383,12 @@ impl RenderOnce for HeroPlayButton {
             let playback = self.playback.read(cx);
             match self.listing.whence(cx) {
                 Some(origin) => playback.playing_from(&origin, cx),
-                None => playback
-                    .track()
-                    .and_then(|track| track.id.as_ref())
-                    .filter(|current| self.listing.holds(current, cx))
-                    .and_then(|_| playback.control()),
+                None => {
+                    let (current, control) = track_playback(playback, cx);
+                    current
+                        .filter(|current| self.listing.holds(current, cx))
+                        .and(control)
+                }
             }
         };
         let [play, pause] = Self::labels();

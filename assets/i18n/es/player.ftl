@@ -18,6 +18,8 @@ queue-return-playing = Volver a lo que suena
 # player bar
 player-nothing-playing = No se está reproduciendo nada
 player-shuffle = Aleatorio
+player-shuffle-on = Aleatorio activado
+player-shuffle-smart = Aleatorio inteligente
 player-repeat = Repetir
 player-repeat-all = Repetir todo
 player-repeat-one = Repetir una

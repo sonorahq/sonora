@@ -12,6 +12,7 @@ use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
 use crate::shared::pins::Pinned as _;
+use crate::shared::tracks::track_playback;
 
 const BULLET: SharedString = SharedString::new_static("·");
 /// How many of a release's credits a card lists. Anything past this is clipped by the card's
@@ -225,11 +226,10 @@ pub(crate) fn track_card(
 
 /// Whether the track is the one in the player, and whether its play button shows pause.
 pub(crate) fn track_status(track: &Track, playback: &Entity<Playback>, cx: &App) -> (bool, bool) {
-    let playback = playback.read(cx);
-    let current = track.id.is_some()
-        && playback.track().and_then(|playing| playing.id.as_ref()) == track.id.as_ref();
+    let (playing, control) = track_playback(playback.read(cx), cx);
+    let current = track.id.is_some() && playing == track.id;
 
-    (current, current && playback.control() == Some(true))
+    (current, current && control == Some(true))
 }
 
 /// The artists of a track as the small muted links under its name.

@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex as SyncMutex, RwLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, watch};
 
 use spotifyapis::auth::OAuth;
 
@@ -27,6 +27,9 @@ struct Inner {
     rootlist_revision: SyncMutex<Option<Bytes>>,
     /// When Spotify last refused a key asked for behind a head file.
     heads_refused: SyncMutex<Option<Instant>>,
+    /// Whether the account is in a Jam, as Spotify last said. A lost Dealer connection leaves it
+    /// as it was, since Soloist plays the Jam on through one.
+    jam: watch::Sender<bool>,
 }
 
 impl Session {
@@ -41,7 +44,22 @@ impl Session {
             display_name: OnceCell::new(),
             rootlist_revision: SyncMutex::default(),
             heads_refused: SyncMutex::default(),
+            jam: watch::Sender::new(false),
         }))
+    }
+
+    /// Whether the account is in a Jam, as Spotify last said.
+    pub(super) fn in_jam(&self) -> bool {
+        *self.0.jam.borrow()
+    }
+
+    pub(super) fn set_in_jam(&self, joined: bool) {
+        self.0.jam.send_replace(joined);
+    }
+
+    /// Follows [`Self::in_jam`] as Jams begin and end.
+    pub(super) fn follow_jam(&self) -> watch::Receiver<bool> {
+        self.0.jam.subscribe()
     }
 
     pub(super) fn audio_keys(&self) -> &AudioKeys {

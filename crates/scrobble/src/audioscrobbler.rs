@@ -27,6 +27,12 @@ const REJECTED: [u32; 2] = [6, 7];
 const PAGE: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
     <html><body>Sonora is connected. You can close this window.</body></html>";
 
+/// Sonora's own last.fm API account. It names the app and never a listener, whose session is what
+/// submits their listens, so shipping the secret gives nobody's account away. Last.fm lets a key
+/// scrobble without Pro. A linked session only works with the key it was granted to, so a new pair
+/// here leaves the accounts that are already linked on the old one.
+const LASTFM_KEY: &str = "247111719c09be124627ce9b83372bf9";
+const LASTFM_SECRET: &str = "b69fcf9c9c0060b4d4a87a5c1905aea0";
 /// Libre.fm issues no API accounts, so the key and secret its protocol still asks for are ours
 /// and constant.
 const ANONYMOUS: &str = "sonora";
@@ -37,8 +43,11 @@ pub struct AudioScrobbler {
     id: &'static str,
     endpoint: &'static str,
     authorize: &'static str,
+    /// The key and secret Sonora links with when the listener brings none.
+    key: &'static str,
+    secret: &'static str,
+    /// Where a listener creates a key of their own, on a service that issues them.
     signup: Option<&'static str>,
-    link: Link,
     /// How many listens one `track.scrobble` carries. One means the server only implements the
     /// single unindexed form, which is what GNU FM does.
     batch: usize,
@@ -48,8 +57,9 @@ pub const LASTFM: AudioScrobbler = AudioScrobbler {
     id: "lastfm",
     endpoint: "https://ws.audioscrobbler.com/2.0/",
     authorize: "https://www.last.fm/api/auth/",
+    key: LASTFM_KEY,
+    secret: LASTFM_SECRET,
     signup: Some("https://www.last.fm/api/account/create"),
-    link: Link::Keys,
     batch: LASTFM_BATCH,
 };
 
@@ -57,8 +67,9 @@ pub const LIBREFM: AudioScrobbler = AudioScrobbler {
     id: "librefm",
     endpoint: "https://libre.fm/2.0/",
     authorize: "https://libre.fm/api/auth/",
+    key: ANONYMOUS,
+    secret: ANONYMOUS,
     signup: None,
-    link: Link::Browser,
     batch: 1,
 };
 
@@ -69,7 +80,11 @@ impl Service for AudioScrobbler {
     }
 
     fn link(&self) -> Link {
-        self.link
+        Link::Browser
+    }
+
+    fn alternative(&self) -> Option<Link> {
+        self.signup.map(|_| Link::Keys)
     }
 
     fn signup(&self) -> Option<&'static str> {
@@ -83,7 +98,7 @@ impl Service for AudioScrobbler {
     async fn connect(&self, secret: Secret) -> Result<Account> {
         let (key, shared) = match secret {
             Secret::Keys { key, secret } => (key.trim().to_owned(), secret.trim().to_owned()),
-            Secret::None => (ANONYMOUS.to_owned(), ANONYMOUS.to_owned()),
+            Secret::None => (self.key.to_owned(), self.secret.to_owned()),
             _ => bail!("{} needs an api key and a secret", self.id),
         };
         if key.is_empty() || shared.is_empty() {
@@ -92,7 +107,7 @@ impl Service for AudioScrobbler {
         // Last.fm refuses a bad key on its approval page and never calls back, so the key is
         // checked here first, where a refusal still reaches the settings row. Any other failure
         // is left to the browser flow, which asks for a token of its own.
-        if self.link == Link::Keys {
+        if self.signup.is_some() {
             let form = vec![
                 ("method".to_owned(), "auth.getToken".to_owned()),
                 ("api_key".to_owned(), key.clone()),

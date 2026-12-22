@@ -58,5 +58,6 @@ package() {
       "${pkgdir}/usr/share/icons/hicolor/${size}/apps/sonora.png"
   done
 
+  # Upstream license installer script (https://github.com/sonorahq/sonora/blob/main/scripts/install-licenses.sh)
   bash scripts/install-licenses.sh "${pkgdir}/usr/share/licenses/${_pkgname}"
 }

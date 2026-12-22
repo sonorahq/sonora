@@ -127,6 +127,23 @@ pub async fn collection_radio(
     Ok((vec![opener], Some(Next::Blend { seeds, at: 0 })))
 }
 
+/// The radio of `songs`, for a collection no provider knows by an id. It is blended from the
+/// track radios of a few of them picked at random, none of which it deals out.
+pub async fn songs_radio(
+    radio: &dyn Radio,
+    songs: &[String],
+    from: Option<&Next>,
+) -> Result<(Vec<Track>, Option<Next>)> {
+    match from {
+        Some(Next::Blend { seeds, at }) => blend(radio, seeds.clone(), *at).await,
+        Some(Next::Provider(_)) => anyhow::bail!("no provider continues a blended radio"),
+        None => {
+            let seeds = fastrand::choose_multiple(songs.iter().cloned(), BLEND_SEEDS);
+            blend(radio, seeds.into(), 0).await
+        }
+    }
+}
+
 /// A station a queue is following: the track it grew from, the continuation its next stretch is
 /// fetched with, and how many stretches in a row brought nothing new.
 #[derive(Clone, Debug, PartialEq, Eq)]

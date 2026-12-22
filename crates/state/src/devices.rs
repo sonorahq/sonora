@@ -6,7 +6,7 @@ use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use music::connect::{
     Collection, Command, Connect, Device, Elsewhere, Event, Invite, Jam, Mode, Naming, QueuedTrack,
-    RECENT_QUEUE_LIMIT as PREVIOUS, Request, Roster, Snapshot, Start,
+    RECENT_QUEUE_LIMIT as PREVIOUS, Request, Roster, Shuffle, Snapshot, Start,
     UPCOMING_QUEUE_LIMIT as UPCOMING,
 };
 use music::features::Radio;
@@ -53,7 +53,12 @@ type Loaded = (
 );
 /// A queue's past and current occurrences, its upcoming ones with their kinds, and its shuffle,
 /// compared to learn whether the listener or playback changed it.
-type Chosen = (Vec<String>, Option<String>, Vec<(String, QueueKind)>, bool);
+type Chosen = (
+    Vec<String>,
+    Option<String>,
+    Vec<(String, QueueKind)>,
+    Shuffle,
+);
 /// The actual history and upcoming order supplied by another device.
 type RemoteWindow = (
     Vec<(Track, QueuedTrack)>,
@@ -319,7 +324,7 @@ impl Devices {
 
     /// Whether the device network has group sessions to start and join.
     pub fn jams(&self) -> bool {
-        self.mode == Mode::Publish && self.link.as_ref().is_some_and(|link| link.jams())
+        self.mode != Mode::Off && self.link.as_ref().is_some_and(|link| link.jams())
     }
 
     /// Whether this app's playback is what the account's other devices are being told about.
@@ -336,6 +341,11 @@ impl Devices {
     /// before the network's next roster stops naming the device it came from.
     pub fn elsewhere(&self) -> Option<&Elsewhere> {
         self.roster.elsewhere.as_ref().filter(|_| !self.claimed)
+    }
+
+    /// The other device that has playback, leaving out Soloist, which plays a Jam on this computer.
+    pub fn away(&self) -> Option<&Elsewhere> {
+        self.elsewhere().filter(|elsewhere| !elsewhere.ours)
     }
 
     /// The group session the listener is in, if any.
@@ -356,7 +366,7 @@ impl Devices {
             self.asked = Some(link.to_owned());
             return;
         };
-        if self.mode != Mode::Publish {
+        if self.mode == Mode::Off {
             return Toasts::show(Outcome::Info, "toast-jam-needs-connect", cx);
         }
         link_to.send(Request::Peek(link.to_owned()));
@@ -598,11 +608,15 @@ impl Devices {
     }
 
     /// Brings what the other device plays into this app, which then plays it through Soloist.
-    /// Soloist is never offered as a device, so this stands in for a transfer to it.
+    /// Soloist is never offered as a device, so this stands in for a transfer to it. In a Jam the
+    /// provider makes the transfer itself, since the queue is not this app's to load.
     pub fn take_back(&mut self, cx: &mut Context<Self>) {
         let Some(remote) = self.steered() else {
             return;
         };
+        if let (Some(link), Some(_)) = (&self.link, &self.jam) {
+            return link.send(Request::Transfer(link.device().to_owned()));
+        }
         if remote.state.playing {
             self.control(&remote.device.id, Command::Pause);
         }
@@ -1207,7 +1221,19 @@ impl Devices {
                     if jam.is_none() {
                         self.code = false;
                     }
+                    let (began, ended) = (
+                        self.jam.is_none() && jam.is_some(),
+                        self.jam.is_some() && jam.is_none(),
+                    );
                     self.jam = jam;
+                    if self.observes() && began {
+                        // a song still loading here would start over what the Jam plays
+                        self.changing = None;
+                        self.filling = None;
+                    }
+                    if ended {
+                        self.keep_jam(cx);
+                    }
                     cx.notify();
                 }
                 Event::Invite(invite) => {
@@ -1242,8 +1268,34 @@ impl Devices {
         }
     }
 
+    /// Has this app's own queue carry on with the songs a Jam that ended left playing here.
+    fn keep_jam(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self
+            .elsewhere()
+            .filter(|elsewhere| elsewhere.ours)
+            .map(|elsewhere| elsewhere.state.clone())
+        else {
+            return;
+        };
+        self.start(
+            Start {
+                state,
+                preserve_queue: true,
+                restart: true,
+            },
+            cx,
+        );
+    }
+
     fn set_roster(&mut self, mut roster: Roster, cx: &mut Context<Self>) {
         self.apply_held(&mut roster);
+        // what an ended Jam left playing stays on show until this app's queue has loaded it
+        if roster.elsewhere.is_none()
+            && self.changing.is_some()
+            && let Some(left) = self.roster.elsewhere.as_ref().filter(|left| left.ours)
+        {
+            roster.elsewhere = Some(left.clone());
+        }
         let reported_volume = match (self.roster.elsewhere.as_ref(), roster.elsewhere.as_ref()) {
             (Some(had), Some(wanted))
                 if had.device.id == wanted.device.id
@@ -1299,10 +1351,12 @@ impl Devices {
         // playback taken for a local file, or for Soloist while observing, is never reported, so
         // the network never releases it, and another device starting to play is what takes it
         // back
-        if (started || switched)
+        let released = (started || switched)
             && self.claimed
-            && (self.mode == Mode::Observe || self.playback.read(cx).local_active())
-        {
+            && (self.mode == Mode::Observe || self.playback.read(cx).local_active());
+        // Soloist plays the Jam on its own, so this app's engine no longer waits on a start it sent
+        let jamming = switched && self.roster.elsewhere.as_ref().is_some_and(|now| now.ours);
+        if released || jamming {
             self.claimed = false;
             self.here(cx, |playback, cx| playback.pause(cx));
         }
@@ -1320,9 +1374,17 @@ impl Devices {
             .as_ref()
             .into_iter()
             .flat_map(|remote| remote.state.tracks())
-            .map(|track| &track.id)
+            .map(|track| track.id.as_str())
             .collect();
-        self.listed.retain(|id, _| retained.contains(id));
+        self.listed.retain(|id, _| retained.contains(id.as_str()));
+        // a Jam started here goes on with this app's queue, whose songs need no reading
+        if switched {
+            let held = self.queue.read(cx).tracks().filter_map(|track| {
+                let id = track.provider_id().filter(|id| retained.contains(id))?;
+                Some((id.to_owned(), track.clone()))
+            });
+            self.listed.extend(held);
+        }
         self.list(cx);
         self.tick(cx);
         self.redraw(cx);
@@ -1483,7 +1545,9 @@ impl Devices {
             }
             Command::Seek(at) => self.seek(at, cx),
             Command::Volume(level) => self.here(cx, |playback, cx| playback.set_volume(level, cx)),
-            Command::Shuffle(on) => self.queue.update(cx, |queue, cx| queue.set_shuffle(on, cx)),
+            Command::Shuffle(mode) => self
+                .queue
+                .update(cx, |queue, cx| queue.set_shuffle_mode(mode, cx)),
             Command::Repeat(mode) => self.here(cx, |playback, cx| playback.set_repeat(mode, cx)),
             Command::Enqueue { id, added_by } => self.enqueue(id, added_by, cx),
             Command::Start(start) => self.start(start, cx),
@@ -1648,6 +1712,10 @@ impl Devices {
             load(client, features, start, known),
             move |this, loaded, cx| {
                 this.changing = None;
+                // this app's queue has what an ended Jam left playing now, or cannot have it
+                if this.jam.is_none() && this.roster.elsewhere.take_if(|left| left.ours).is_some() {
+                    this.redraw(cx);
+                }
                 let moved = match restart {
                     true => this.queue.read(cx).revision() != revision,
                     false => match (this.snapshot(cx), &shown) {
@@ -1666,7 +1734,9 @@ impl Devices {
                             let queue = this.queue.clone();
                             this.here(cx, |playback, cx| {
                                 if let Some(shuffle) = state.shuffle {
-                                    queue.update(cx, |queue, cx| queue.set_shuffle(shuffle, cx));
+                                    queue.update(cx, |queue, cx| {
+                                        queue.set_shuffle_mode(shuffle, cx);
+                                    });
                                 }
                                 if let Some(repeat) = state.repeat {
                                     playback.set_repeat(repeat, cx);
@@ -1714,6 +1784,7 @@ impl Devices {
             load(client, features, start, known),
             move |this, loaded, cx| {
                 this.filling = None;
+                cx.notify();
                 if chosen(this.queue.read(cx)) != held {
                     return log::debug!(
                         "connect: the queue changed while its missing songs loaded"
@@ -1726,10 +1797,14 @@ impl Devices {
                         log::warn!("connect: cannot read the handed-over queue: {error:#}")
                     }
                 }
-                cx.notify();
             },
             cx,
         ));
+    }
+
+    /// Whether songs a handover named are still being read into the queue.
+    pub(crate) fn filling(&self) -> bool {
+        self.filling.is_some()
     }
 
     /// The songs this app holds already, so a start does not read them from the provider again.
@@ -1813,7 +1888,7 @@ impl Devices {
             position: playback.live_position(),
             duration: track.duration,
             volume: playback.volume(),
-            shuffle: Some(queue.shuffle()),
+            shuffle: Some(queue.shuffle_mode()),
             repeat: Some(playback.repeat()),
             stamp: Some(SystemTime::now()),
         })
@@ -2094,7 +2169,12 @@ fn chosen(queue: &Queue) -> Chosen {
         .filter_map(|at| Some((uid(at)?, queue.kind(at)?)))
         .filter(|(_, kind)| *kind != QueueKind::Suggested)
         .collect();
-    (past, uid(QueuePosition::Current), upcoming, queue.shuffle())
+    (
+        past,
+        uid(QueuePosition::Current),
+        upcoming,
+        queue.shuffle_mode(),
+    )
 }
 
 /// Shows `state` as playing or paused from where it is now.
