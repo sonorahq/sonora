@@ -70,7 +70,9 @@ pub(crate) fn playback_status(playback: &Entity<Playback>, cx: &App) -> Playback
     PlaybackStatus(track, playing, playback.shown_origin(cx))
 }
 
-fn track_playback(playback: &Playback, cx: &App) -> (Option<TrackId>, Option<bool>) {
+/// The song the player shows, on this app or on the device it steers, and what a play button for
+/// it shows, read like [`Playback::control`].
+pub(crate) fn track_playback(playback: &Playback, cx: &App) -> (Option<TrackId>, Option<bool>) {
     if let Some(remote) = playback.steered(cx) {
         return (
             // another device plays only the provider's songs

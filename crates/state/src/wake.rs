@@ -146,9 +146,10 @@ impl Wake {
     fn apply(&mut self, cx: &mut Context<Self>) {
         let playback = self.playback.read(cx);
         let playing = self.settings.read(cx).stay_awake()
-            && match playback.state() {
-                PlaybackState::Playing => true,
-                PlaybackState::Loading => playback.wants_playing(),
+            && match (playback.jamming(cx), playback.state()) {
+                (Some(playing), _) => playing,
+                (None, PlaybackState::Playing) => true,
+                (None, PlaybackState::Loading) => playback.wants_playing(),
                 _ => false,
             };
         let want = Want {
