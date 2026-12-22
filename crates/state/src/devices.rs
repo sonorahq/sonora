@@ -1346,10 +1346,12 @@ impl Devices {
         // playback taken for a local file, or for Soloist while observing, is never reported, so
         // the network never releases it, and another device starting to play is what takes it
         // back
-        if (started || switched)
+        let released = (started || switched)
             && self.claimed
-            && (self.mode == Mode::Observe || self.playback.read(cx).local_active())
-        {
+            && (self.mode == Mode::Observe || self.playback.read(cx).local_active());
+        // Soloist plays the Jam on its own, so this app's engine no longer waits on a start it sent
+        let jamming = switched && self.roster.elsewhere.as_ref().is_some_and(|now| now.ours);
+        if released || jamming {
             self.claimed = false;
             self.here(cx, |playback, cx| playback.pause(cx));
         }
@@ -1704,8 +1706,8 @@ impl Devices {
             move |this, loaded, cx| {
                 this.changing = None;
                 // this app's queue has what an ended Jam left playing now, or cannot have it
-                if this.jam.is_none() {
-                    this.roster.elsewhere.take_if(|left| left.ours);
+                if this.jam.is_none() && this.roster.elsewhere.take_if(|left| left.ours).is_some() {
+                    this.redraw(cx);
                 }
                 let moved = match restart {
                     true => this.queue.read(cx).revision() != revision,

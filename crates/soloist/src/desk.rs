@@ -418,7 +418,12 @@ impl Desk {
         if joined {
             self.drift = None;
             let at = self.heard_at();
-            let Some(want) = self.want.as_mut().filter(|want| want.stage != Stage::Held) else {
+            // a track that waits for Soloist to sign in again would start over the Jam's song
+            let Some(want) = self
+                .want
+                .as_mut()
+                .filter(|want| want.stage != Stage::Held || want.playing)
+            else {
                 return;
             };
             if let Some(at) = at.filter(|_| want.started()) {
@@ -431,6 +436,8 @@ impl Desk {
         if !self.active {
             return;
         }
+        // the track from before the Jam is over, and pausing it would report where it stood then
+        self.want = None;
         self.drift = self.heard.clone().map(|heard| Drift {
             uri: heard.uri,
             selected: None,
@@ -2217,6 +2224,8 @@ mod tests {
         desk.set_jam(false);
         desk.outbox.clear();
         while received.try_recv().is_ok() {}
+        desk.order(Order::Pause);
+        assert!(received.try_recv().is_err());
         load(&mut desk, "guest-pick", &["next"]);
         assert!(desk.outbox.is_empty() && desk.write.is_none());
         let events: Vec<_> = std::iter::from_fn(|| received.try_recv().ok()).collect();
