@@ -205,10 +205,6 @@ tokio = { version = "1.54", features = [
     "sync",
     "time",
 ] }
-tokio-tungstenite = { version = "0.30", default-features = false, features = [
-    "connect",
-    "rustls-tls-native-roots",
-] }
 
 # A patch table reaches only the workspace it is written in, so this repeats the one in
 # sonora-core. Copy it again whenever the revision above moves.
