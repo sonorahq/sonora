@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{App, Context, Entity, Task};
+use gpui::{App, Context, Entity, Hsla, Task};
 use state::{AppSettings, Playback, QueuePosition, Reloaded, Sonora};
 use ui::{ActiveTheme as _, CoverPalette, Look, Theme, ThemeKind, ThemeOverrides};
 
@@ -18,11 +18,20 @@ pub struct Adaptive {
     /// The palette the theme is wearing, so a change that is not a track change can be put
     /// back on without sampling the cover again.
     painted: CoverPalette,
-    /// The kind last applied from here and whether the theme file's colours were left off,
-    /// since the theme itself carries neither.
-    worn: Option<(ThemeKind, bool)>,
+    /// What was last applied from here, since the theme itself carries none of it.
+    worn: Option<Worn>,
     ahead: Option<Ahead>,
     task: Option<Task<()>>,
+}
+
+/// What the theme wears besides a cover's tint.
+#[derive(Clone, Copy, PartialEq)]
+struct Worn {
+    kind: ThemeKind,
+    /// Whether the theme file's colours were left off.
+    plain: bool,
+    /// The desktop's accent colour, while the theme follows it.
+    accent: Option<Hsla>,
 }
 
 /// The cover of the track queued after the current one, with the palette once
@@ -119,8 +128,7 @@ impl Adaptive {
             None => {
                 // Fullscreen must not open in the workspace's theme while its cover is sampled,
                 // so a change of dress goes on at once and the cover's colours fade in after.
-                let (kind, _) = self.dress(cx);
-                let redress = instant && self.worn != Some((kind, self.plain(cx)));
+                let redress = instant && self.worn != Some(self.wearing(cx));
                 if redress {
                     self.apply(self.painted, true, cx);
                 }
@@ -154,18 +162,27 @@ impl Adaptive {
         }
     }
 
+    /// What the theme should wear now.
+    fn wearing(&self, cx: &App) -> Worn {
+        Worn {
+            kind: self.dress(cx).0,
+            plain: self.plain(cx),
+            accent: self.settings.read(cx).look().accent,
+        }
+    }
+
     /// Puts the palette and the dress on the theme, as a fade or as a swap on the spot.
     fn apply(&mut self, palette: CoverPalette, instant: bool, cx: &mut App) {
-        let plain = self.plain(cx);
+        let wearing = self.wearing(cx);
         let (kind, overrides) = self.dress(cx);
         let theme = *cx.theme();
-        if self.worn == Some((kind, plain))
+        if self.worn == Some(wearing)
             && theme.tint == palette.primary
             && theme.tint_secondary == palette.secondary
         {
             return;
         }
-        self.worn = Some((kind, plain));
+        self.worn = Some(wearing);
         self.painted = palette;
 
         let look = Look {
