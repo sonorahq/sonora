@@ -140,6 +140,8 @@ pub struct Look {
     pub blur_window: bool,
     pub tint: Option<Hsla>,
     pub tint_secondary: Option<Hsla>,
+    /// The desktop's accent colour, worn over the theme's own unless a cover tints it.
+    pub accent: Option<Hsla>,
 }
 
 /// The built-in neutral palettes. Every other theme is a theme file laid over `Dark`, and the
@@ -545,8 +547,6 @@ impl Theme {
     }
 
     pub fn tinted(mut self, tint: Hsla) -> Self {
-        let dark = self.background.l < 0.5;
-
         macro_rules! wash {
             ($strength:expr, $($field:ident),+ $(,)?) => {
                 $(self.$field = wash(self.$field, tint, $strength);)+
@@ -581,9 +581,19 @@ impl Theme {
             table_head_foreground,
         );
 
+        self.accented(
+            tint,
+            tint.s.clamp(MIN_ACCENT_SATURATION, MAX_ACCENT_SATURATION),
+        )
+    }
+
+    /// The theme with its controls, selection and progress in `hue` at `saturation`, its surfaces
+    /// left as they are.
+    fn accented(mut self, hue: Hsla, saturation: f32) -> Self {
+        let dark = self.background.l < 0.5;
         let accent = |lightness| Hsla {
-            h: tint.h,
-            s: tint.s.clamp(MIN_ACCENT_SATURATION, MAX_ACCENT_SATURATION),
+            h: hue.h,
+            s: saturation,
             l: lightness,
             a: 1.,
         };
@@ -594,12 +604,12 @@ impl Theme {
             ..accent(if dark { 0.82 } else { 0.34 })
         };
         self.primary_foreground = Hsla {
-            s: tint.s.min(0.25),
+            s: hue.s.min(0.25),
             l: if dark { 0.08 } else { 0.98 },
             ..self.primary
         };
         self.progress_bar = self.primary;
-        self.selection = self.accent(tint);
+        self.selection = accent(if dark { 0.44 } else { 0.5 });
         self.table_active = Hsla {
             a: 0.22,
             ..self.selection
@@ -887,6 +897,10 @@ impl Theme {
         }
         theme.radius = look.rounding.radius();
         theme = theme.with_overrides(overrides);
+        // a desktop may name a grey, whose hue means nothing once it is saturated
+        if let Some(accent) = look.accent.filter(|_| look.tint.is_none()) {
+            theme = theme.accented(accent, accent.s.min(MAX_ACCENT_SATURATION));
+        }
         theme.opacity = match look.transparent {
             true => 1. - look.transparency.clamp(0., MAX_TRANSPARENCY),
             false => 1.,
@@ -1086,6 +1100,43 @@ mod tests {
     }
 
     #[test]
+    fn a_grey_accent_stays_grey_and_leaves_the_surfaces() {
+        let grey = Hsla { s: 0., ..TINT };
+        let look = Look {
+            kind: ThemeKind::Dark,
+            rounding: Rounding::Subtle,
+            font: 14.,
+            rows: RowSize::default(),
+            transparent: false,
+            transparency: 0.,
+            blur: false,
+            blur_window: false,
+            tint: None,
+            tint_secondary: None,
+            accent: Some(grey),
+        };
+        let overrides = ThemeOverrides {
+            background: Some("#101010".to_owned()),
+            primary: Some("#ff0000".to_owned()),
+            ..ThemeOverrides::default()
+        };
+
+        let theme = Theme::for_look(look, &overrides);
+
+        assert_eq!(theme.primary.s, 0.);
+        assert_eq!(theme.background, rgb(0x101010).into());
+
+        let covered = Theme::for_look(
+            Look {
+                tint: Some(TINT),
+                ..look
+            },
+            &ThemeOverrides::default(),
+        );
+        assert_eq!(covered.primary, Theme::dark().tinted(TINT).primary);
+    }
+
+    #[test]
     fn overrides_win_over_the_tint() {
         let look = Look {
             kind: ThemeKind::Dark,
@@ -1098,6 +1149,7 @@ mod tests {
             blur_window: false,
             tint: Some(TINT),
             tint_secondary: None,
+            accent: None,
         };
         let overrides = ThemeOverrides {
             background: Some("#101010".to_owned()),

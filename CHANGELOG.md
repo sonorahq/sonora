@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Radio stations show unsynced lyrics for the song on air.
 - Last.fm connects in the browser, with no API key or Pro account.
 - Start and join Spotify Jams while Soloist plays Spotify.
+- Themes can follow the desktop's accent colour on Linux.
 
 ### Changed
 
