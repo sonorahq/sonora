@@ -79,7 +79,7 @@ impl Stage {
     }
 
     /// How far below the page's top padding the hero stands, to leave the banner room.
-    pub(super) fn rise(&self, window: &Window, cx: &App) -> Pixels {
+    pub(crate) fn rise(&self, window: &Window, cx: &App) -> Pixels {
         self.banner_rise(window, cx).unwrap_or_default()
     }
 

@@ -11,9 +11,9 @@ use music::TrackId;
 use music::features::Playcounts;
 use router::{Destination, LibraryTab, NavigationEvent, back, forward, navigate};
 use state::{
-    ArtistDetail, BrowsePage, Detail, FolderShuffle, GenreDetails, Genres, HistoryState, Home, Io,
-    Library, LibraryState, Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan,
-    Search, Session, SessionState, Shelf, SideTab, SongDetail, Sonora,
+    ArtistDetail, BrowsePage, Detail, GenreDetails, Genres, HistoryState, Home, Io, Library,
+    LibraryState, Network, Playback, PlaylistShuffle, Profile, Queue, Reconnected, SYSTEM_FONT,
+    Scan, Search, Session, SessionState, Shelf, SideTab, SongDetail, Sonora,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
@@ -534,21 +534,11 @@ impl Root {
         if let Some(view) = &self.screens.folder {
             return view.clone();
         }
-        let shuffle = cx.new(|cx| {
-            FolderShuffle::new(
-                self.session.clone(),
-                self.playback.clone(),
-                self.io.clone(),
-                cx,
-            )
-        });
+        let library = Sonora::global(cx).library.clone();
         let view = cx.new(|cx| {
-            FolderView::new(
-                Sonora::global(cx).library.clone(),
-                self.playback.clone(),
-                shuffle,
-                cx,
-            )
+            let shuffle =
+                cx.new(|cx| PlaylistShuffle::new(library.clone(), self.playback.clone(), cx));
+            FolderView::new(library, self.playback.clone(), shuffle, cx)
         });
         self.screens.folder = Some(view.clone());
         view
@@ -1225,6 +1215,7 @@ impl Root {
             Destination::Folder(id) => {
                 let folder = self.folder(cx);
                 folder.update(cx, |folder, cx| folder.open(&id, cx));
+                toolbar = Some(folder.read(cx).toolbar());
                 folder.into()
             }
             Destination::User(id) => {

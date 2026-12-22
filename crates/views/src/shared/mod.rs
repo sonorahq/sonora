@@ -7,6 +7,7 @@ pub(crate) mod animation;
 pub(crate) mod artist_links;
 pub(crate) mod banner;
 pub(crate) mod blend;
+pub(crate) mod card_deck;
 pub(crate) mod cards;
 pub(crate) mod cells;
 pub(crate) mod confirm;

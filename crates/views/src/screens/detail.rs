@@ -502,6 +502,19 @@ impl DetailView {
         };
 
         let mut strip = HeroMetaStrip::new();
+        if kind == Collection::Playlist
+            && let Some(id) = self.detail.read(cx).id().cloned()
+        {
+            let trail = {
+                let library = Sonora::global(cx).library.clone();
+                let library = library.read(cx);
+                let path = library.outline(Shelf::of(&id)).playlist_path(&id);
+                (!path.is_empty()).then(|| super::folder::trail(&path, &self.popovers, cx))
+            };
+            if let Some(trail) = trail {
+                strip = strip.fitted_item(trail);
+            }
+        }
         if let Some(artist) = artist {
             strip = strip.item(InlineLinks::artists(
                 "detail-artist",

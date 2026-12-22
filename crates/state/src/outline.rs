@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 pub use music::Filed;
-use music::{ItemId, OutlineEntry};
+use music::{ItemId, LOCAL_FOLDER_PREFIX, OutlineEntry, Playlist, escape};
+
+/// The id prefix of a folder made from a slash in a playlist's name on a streaming shelf.
+const NAMED_FOLDER_PREFIX: &str = "named-folder:";
 
 /// A folder of playlists as a page shows it.
 #[derive(Clone, Debug)]
@@ -61,6 +64,8 @@ pub struct Outline {
     top: Vec<ItemId>,
     /// The folder each filed playlist sits in.
     filed: HashMap<ItemId, ItemId>,
+    /// The part of a playlist's name below its folder path, for folders built from names.
+    titles: HashMap<ItemId, String>,
 }
 
 impl Outline {
@@ -76,6 +81,51 @@ impl Outline {
             }
         }
         outline
+    }
+
+    /// Builds the folders from a flat playlist list, reading a slash in a name as a folder
+    /// separator. Both `folder/genre1` and `folder/genre2` sit in one `folder` under their
+    /// names below it. A playlist named without a slash stays at the top level.
+    pub fn from_playlists(playlists: &[Playlist]) -> Self {
+        let mut outline = Self::default();
+        for playlist in playlists {
+            let parts: Vec<&str> = playlist
+                .name
+                .split('/')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let local = playlist.id.is_local();
+            let folders = &parts[..parts.len() - 1];
+            for depth in 1..=folders.len() {
+                let id = folder_id(local, &folders[..depth]);
+                if outline.folders.contains_key(&id) {
+                    continue;
+                }
+                let parent = (depth > 1).then(|| folder_id(local, &folders[..depth - 1]));
+                outline.add(id, folders[depth - 1].to_owned(), parent);
+            }
+            let parent = folder_id(local, folders);
+            outline.filed.insert(playlist.id.clone(), parent.clone());
+            if let Some(folder) = outline.folders.get_mut(&parent) {
+                folder.entries.push(Filed::Playlist(playlist.id.clone()));
+            }
+            outline
+                .titles
+                .insert(playlist.id.clone(), parts[parts.len() - 1].to_owned());
+        }
+        outline
+    }
+
+    /// What a playlist is called inside the folder that holds it. A folder made from a name
+    /// shows the part below the folder path, while any other playlist keeps its own name.
+    pub fn playlist_title<'a>(&'a self, playlist: &'a Playlist) -> &'a str {
+        self.titles
+            .get(&playlist.id)
+            .map_or(&playlist.name, String::as_str)
     }
 
     /// Whether there are no folders at all, as on a provider without them.
@@ -198,6 +248,14 @@ impl Outline {
             Filed::Playlist(id) => self.filed.get(id),
             Filed::Folder(id) => self.folders.get(id)?.parent.as_ref(),
         }
+    }
+
+    /// The folders leading to `playlist`, outermost first. Empty when it sits at the top level.
+    pub fn playlist_path(&self, playlist: &ItemId) -> Vec<&Folder> {
+        let Some(folder) = self.filed.get(playlist) else {
+            return Vec::new();
+        };
+        self.path(folder)
     }
 
     /// Whether `folder` is `inner` or holds it, however deep. A folder moved there would end up
@@ -354,6 +412,25 @@ impl Outline {
     }
 }
 
+/// The id of the folder at `path`, where a slash in a segment cannot be mistaken for one
+/// between folders. A folder on the local shelf is local itself so routes and pins keep it.
+fn folder_id(local: bool, path: &[&str]) -> ItemId {
+    let mut id = String::from(match local {
+        true => LOCAL_FOLDER_PREFIX,
+        false => NAMED_FOLDER_PREFIX,
+    });
+    for (at, part) in path.iter().enumerate() {
+        if at > 0 {
+            id.push('/');
+        }
+        id.push_str(&escape::component(part));
+    }
+    match local {
+        true => ItemId::local(id),
+        false => ItemId::provider(id),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use music::PlaylistFolder;
@@ -479,5 +556,85 @@ mod tests {
 
         listing.settle(&changes);
         assert_eq!(listing.parent(&Filed::Playlist(id("a"))), Some(&id("rock")));
+    }
+
+    fn named(key: &str, name: &str) -> Playlist {
+        Playlist {
+            id: id(key),
+            name: name.to_owned(),
+            ..Playlist::default()
+        }
+    }
+
+    /// Two playlists under the same slash path share one folder and keep the part below it as
+    /// their title, while a playlist without a slash stays at the top level.
+    #[test]
+    fn slash_names_group_into_one_folder() {
+        let playlists = [
+            named("one", "folder/genre1"),
+            named("two", "folder/genre2"),
+            named("three", "loose"),
+        ];
+        let outline = Outline::from_playlists(&playlists);
+
+        let top = outline.top();
+        assert_eq!(top.len(), 1);
+        let folder = outline.folder(&top[0]).unwrap();
+        assert_eq!(folder.name, "folder");
+        assert_eq!(
+            folder.entries,
+            [Filed::Playlist(id("one")), Filed::Playlist(id("two"))]
+        );
+        assert_eq!(outline.playlist_title(&playlists[0]), "genre1");
+        assert_eq!(outline.playlist_title(&playlists[1]), "genre2");
+        assert_eq!(outline.playlist_title(&playlists[2]), "loose");
+        assert!(!outline.is_filed(&id("three")));
+        let path = outline.playlist_path(&id("one"));
+        assert_eq!(path.len(), 1);
+        assert_eq!(path[0].name, "folder");
+    }
+
+    /// A folder chain of any depth nests one inside the next, and repeated or trailing slashes
+    /// add no empty folder. A local folder id reads back as local through its stored text.
+    #[test]
+    fn deeper_slash_names_nest_and_keep_local_folders_local() {
+        let playlists = [
+            named("one", "Rock/Punk/Clash/London"),
+            named("two", "Rock/Live/"),
+            named("three", "A/B/C/Song"),
+        ];
+        let outline = Outline::from_playlists(&playlists);
+
+        let rock = outline.top().first().unwrap();
+        assert_eq!(outline.folder(rock).unwrap().name, "Rock");
+        assert_eq!(
+            outline.folder(rock).unwrap().entries,
+            [
+                Filed::Folder(id_for("Rock/Punk")),
+                Filed::Playlist(id("two"))
+            ]
+        );
+        let punk = outline.folder(&id_for("Rock/Punk")).unwrap();
+        assert_eq!(punk.entries, [Filed::Folder(id_for("Rock/Punk/Clash"))]);
+        let clash = outline.folder(&id_for("Rock/Punk/Clash")).unwrap();
+        assert_eq!(clash.entries, [Filed::Playlist(id("one"))]);
+        assert_eq!(outline.path(&id_for("Rock/Punk/Clash")).len(), 3);
+        assert_eq!(outline.playlist_title(&playlists[0]), "London");
+        assert_eq!(outline.playlist_title(&playlists[1]), "Live");
+        assert_eq!(outline.playlist_title(&playlists[2]), "Song");
+
+        let local = Playlist {
+            id: ItemId::local("local-playlist:one"),
+            name: "Folder/Song".into(),
+            ..Playlist::default()
+        };
+        let local_outline = Outline::from_playlists(std::slice::from_ref(&local));
+        let folder = local_outline.folder(&local_outline.top()[0]).unwrap();
+        assert!(folder.id.is_local());
+        assert_eq!(ItemId::read(&folder.id.to_string()), folder.id);
+    }
+
+    fn id_for(name: &str) -> ItemId {
+        folder_id(false, &name.split('/').collect::<Vec<_>>())
     }
 }

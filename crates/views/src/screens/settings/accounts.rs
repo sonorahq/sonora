@@ -13,11 +13,11 @@ use router::{Destination, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
-    MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
+    MenuItem, Modal, Picker, Radio, Room, Skeleton, Switch, Text, Theme, mix,
 };
 
 use super::rows::DashedOutline;
-use super::{Group, SettingsView, Slot};
+use super::{Group, Row, SettingsView, Slot};
 use crate::shared::device_code::device_code;
 use crate::shared::local;
 use crate::shared::marks::ProviderMark;
@@ -104,6 +104,7 @@ impl SettingsView {
         vec![Group::new("settings-group-library").rows([
             Slot::AccountsLink,
             Slot::LocalFolder,
+            Slot::SlashFolders,
             Slot::RadioLink,
         ])]
     }
@@ -264,6 +265,22 @@ impl SettingsView {
             .drill(cx)
             .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::MusicFolders), cx))
             .into_any_element()
+    }
+
+    /// Whether a slash in a playlist name groups playlists into folders where the provider
+    /// keeps no folders of its own.
+    pub(super) fn slash_folders_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).slash_folders();
+
+        Row::switch(
+            t!("settings-slash-folders"),
+            Switch::new("slash-folders", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_slash_folders(!on, cx);
+                });
+            })),
+        )
+        .into_any_element()
     }
 
     /// The row that opens the Subsonic library picker, saying which library the account reads.

@@ -696,6 +696,9 @@ struct Library {
     keep_tracks: bool,
     /// How many gigabytes the cache of played tracks may take. Downloads do not count.
     cache_gb: u32,
+    /// Whether a slash in a playlist's name groups playlists into folders where the provider
+    /// keeps none of its own.
+    slash_folders: bool,
 }
 
 /// The `[subsonic]` table: what Subsonic servers are asked to send.
@@ -1085,6 +1088,7 @@ impl Default for Library {
             offline: false,
             keep_tracks: true,
             cache_gb: crate::vault::CACHE_GB,
+            slash_folders: true,
         }
     }
 }
@@ -1619,6 +1623,12 @@ impl AppSettings {
 
     pub fn offline_mode(&self) -> bool {
         self.values.library.offline
+    }
+
+    /// Whether slashes in playlist names group them into folders where the provider has no
+    /// folders of its own.
+    pub fn slash_folders(&self) -> bool {
+        self.values.library.slash_folders
     }
 
     /// Whether Sonora shows up as a Spotify Connect device while a Spotify account is signed in.
@@ -2396,6 +2406,14 @@ impl AppSettings {
 
     pub fn set_offline_mode(&mut self, offline_mode: bool, cx: &mut Context<Self>) {
         self.values.library.offline = offline_mode;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_slash_folders(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.values.library.slash_folders == enabled {
+            return;
+        }
+        self.values.library.slash_folders = enabled;
         self.schedule_save(cx);
     }
 
@@ -4256,6 +4274,19 @@ mod tests {
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
         let settings = AppSettings::load_from(path, store);
         assert!(!settings.taskbar_progress());
+    }
+
+    #[test]
+    fn slash_folders_defaults_on_and_loads_off_from_settings_after_a_restart() {
+        let values: Values = serde_json::from_str("{}").unwrap();
+        assert!(values.library.slash_folders);
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.toml");
+        fs::write(&path, "[library]\nslash_folders = false\n").unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = AppSettings::load_from(path, store);
+        assert!(!settings.slash_folders());
     }
 
     #[test]

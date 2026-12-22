@@ -82,12 +82,23 @@ pub(crate) fn playlist_card(
     playback: &Entity<Playback>,
     cx: &App,
 ) -> Card {
+    playlist_card_named(id, playlist, &playlist.name, playback, cx)
+}
+
+/// A playlist card titled `name`, for a folder that leaves the playlist's folder path out.
+pub(crate) fn playlist_card_named(
+    id: impl Into<ElementId>,
+    playlist: &Playlist,
+    name: &str,
+    playback: &Entity<Playback>,
+    cx: &App,
+) -> Card {
     let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = playlist.pin();
     let opened = SharedString::from(playlist.id.text());
 
-    Card::new(id, SharedString::from(playlist.name.clone()))
+    Card::new(id, SharedString::from(name.to_owned()))
         .aria_description(SharedString::from(playlist.owner.clone()))
         .cover(
             playlist
@@ -157,7 +168,7 @@ pub(crate) fn folder_card(
         .when(covered, |card| card.glyph(PinKind::Folder.icon()))
         .weight(FontWeight::SEMIBOLD)
         .underline()
-        .meta(holding(folder))
+        .meta(holding(folder, cx))
         .press(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
         .menu(CardMenu::opener(
             Item::Folder(pin.clone()),
@@ -172,16 +183,25 @@ pub(crate) fn folder_pin(folder: &Folder, cx: &App) -> Pin {
     Pin::new(PinKind::Folder, folder.id.to_string(), folder.name.clone()).cover(cover)
 }
 
-/// What sits directly inside a folder, as its card and page caption it.
-pub(crate) fn holding(folder: &Folder) -> SharedString {
+/// What sits directly inside a folder and how many tracks all its playlists hold together,
+/// however deep, as its card and page caption it.
+pub(crate) fn holding(folder: &Folder, cx: &App) -> SharedString {
     let playlists = t!("count-playlists", count = folder.playlists());
-    match folder.folders() {
-        0 => playlists,
-        folders => SharedString::from(format!(
+    let mut text = match folder.folders() {
+        0 => playlists.to_string(),
+        folders => format!(
             "{playlists} {BULLET} {}",
             t!("count-folders", count = folders)
-        )),
+        ),
+    };
+    let tracks = Sonora::global(cx)
+        .library
+        .read(cx)
+        .folder_tracks(&folder.id);
+    if tracks > 0 {
+        text.push_str(&format!(" {BULLET} {}", t!("count-tracks", count = tracks)));
     }
+    SharedString::from(text)
 }
 
 /// The cover the library has for one of the listener's playlists, such as the mosaic it painted
@@ -536,9 +556,20 @@ pub(crate) fn imported_playlist_card(
     playback: &Entity<Playback>,
     cx: &App,
 ) -> Card {
+    imported_playlist_card_named(id, playlist, &playlist.name, playback, cx)
+}
+
+/// A local playlist card titled `name`, for a folder that leaves its folder path out.
+pub(crate) fn imported_playlist_card_named(
+    id: impl Into<ElementId>,
+    playlist: &Playlist,
+    name: &str,
+    playback: &Entity<Playback>,
+    cx: &App,
+) -> Card {
     let count = t!("count-tracks", count = playlist.track_count);
 
-    playlist_card(id, playlist, playback, cx)
+    playlist_card_named(id, playlist, name, playback, cx)
         .aria_description(count.clone())
         .meta(count)
 }

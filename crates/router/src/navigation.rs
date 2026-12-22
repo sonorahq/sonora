@@ -9,6 +9,9 @@ pub enum NavigationEvent {
 pub struct Navigation {
     trail: Vec<Destination>,
     at: usize,
+    /// Counts each visit to a destination, so a delayed action started on one visit can tell
+    /// that the listener left and came back.
+    visits: u64,
     /// The settings destination last on show, which opening settings again returns to.
     last_settings: Option<Destination>,
 }
@@ -20,12 +23,19 @@ impl Navigation {
         Self {
             trail: vec![start],
             at: 0,
+            visits: 0,
             last_settings: None,
         }
     }
 
     pub fn current(&self) -> Destination {
         self.trail[self.at].clone()
+    }
+
+    /// How many visits have been made since launch, incremented whenever a destination
+    /// arrives, so work started on an earlier visit can be ignored after leaving.
+    pub fn visit(&self) -> u64 {
+        self.visits
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -103,6 +113,7 @@ impl Navigation {
     }
 
     fn arrive(&mut self, cx: &mut Context<Self>) {
+        self.visits = self.visits.wrapping_add(1);
         if self.current().in_settings() {
             self.last_settings = Some(self.current());
         }

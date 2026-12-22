@@ -70,6 +70,7 @@ pub const LOCAL_TRACK_PREFIX: &str = "local:";
 pub const LOCAL_ALBUM_PREFIX: &str = "local-album:";
 pub const LOCAL_ARTIST_PREFIX: &str = "local-artist:";
 pub const LOCAL_PLAYLIST_PREFIX: &str = "local-playlist:";
+pub const LOCAL_FOLDER_PREFIX: &str = "local-folder:";
 /// Browse categories derived from the genre tags of local files.
 pub const LOCAL_GENRE_PREFIX: &str = "local-genre:";
 /// What the track id of an internet radio station starts with, ahead of the address its stream
@@ -1447,6 +1448,13 @@ pub trait MusicProvider: Send + Sync {
     /// provider that keeps several accounts tells it apart from [`MusicProvider::slug`].
     fn kind(&self) -> &'static str {
         self.slug()
+    }
+
+    /// Whether the provider files playlists into folders of its own. This is known without a
+    /// live session, so an offline launch keeps its snapshots flat instead of deriving slash
+    /// folders for a provider that keeps native ones.
+    fn playlist_folders(&self) -> bool {
+        false
     }
 
     /// Whether the user can keep more than one account of this provider, one per server, and
