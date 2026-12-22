@@ -1744,7 +1744,13 @@ impl Lyrics {
         match attempt.outcome {
             Ok(translated) => {
                 self.translate_task = None;
-                self.keep_translation(attempt.cache_id, attempt.id, attempt.hit.clone(), translated, cx);
+                self.keep_translation(
+                    attempt.cache_id,
+                    attempt.id,
+                    attempt.hit.clone(),
+                    translated,
+                    cx,
+                );
             }
             Err(error) => {
                 let kind = music::translate::classify_error(&error, attempt.request);
@@ -1827,7 +1833,13 @@ impl Lyrics {
         self.translate_task = None;
         match attempt.outcome {
             Ok(translated) => {
-                self.keep_translation(attempt.cache_id, attempt.id, attempt.hit.clone(), translated, cx)
+                self.keep_translation(
+                    attempt.cache_id,
+                    attempt.id,
+                    attempt.hit.clone(),
+                    translated,
+                    cx,
+                )
             }
             Err(error) => {
                 // Only the failure's kind is logged: a provider error can name
@@ -1968,7 +1980,7 @@ impl Lyrics {
         if let Some((_, found)) = self
             .recent
             .iter_mut()
-            .find(|(held, _)| held.to_string() == id)
+            .find(|(held, _)| *held == *id)
             && let Some(hit) = found.hits.iter_mut().find(|hit| same(hit, &untranslated))
         {
             hit.lyrics = attach_translation(&hit.lyrics, &translated).unwrap_or(translated);
