@@ -730,6 +730,7 @@ fn report(shared: &Shared) {
             .max_by_key(|(cast, state)| (state.playing, cast.handed_at))
             .map(|(cast, state)| Elsewhere {
                 device: device(cast),
+                ours: false,
                 state: Arc::new(state),
             });
         Roster { devices, elsewhere }

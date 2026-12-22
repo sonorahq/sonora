@@ -213,4 +213,3 @@ toast-sample-save-failed-detail = Máy chủ trả về 503 Service Unavailable
 toast-sample-lasting = Thông báo này sẽ hiển thị cho đến khi bạn đóng
 toast-sample-burst = Thông báo số { $name }
 toast-scrobble-key-refused = { $name } đã từ chối khóa API của bạn
-toast-scrobble-key-refused-note = Kể từ ngày 1 tháng 12 năm 2026, Last.fm chỉ chấp nhận tài khoản Last.fm Pro.

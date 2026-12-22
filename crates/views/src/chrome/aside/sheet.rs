@@ -15,7 +15,7 @@ use gpui::{
     StyleRefinement, Task, Window, canvas, div, ease_in_out, px,
 };
 use i18n::t;
-use music::{LyricsAttribution, LyricsHit, LyricsLine, TrackId};
+use music::{LyricsAttribution, LyricsHit, LyricsLine};
 use state::{
     AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, RomanizationScripts,
     Sonora,
@@ -214,7 +214,8 @@ pub(crate) struct LyricsSheet {
     nudges: u64,
     pinned: bool,
     nudged: Option<Instant>,
-    verse_of: Option<TrackId>,
+    /// The song the sheet was laid out for, as [`state::Lyrics::song`] counts them.
+    verse_of: u64,
     verse_take: u64,
     placing: bool,
     /// The verse the sheet was last put on without a glide, and the offset it was put at. While
@@ -409,7 +410,7 @@ impl LyricsSheet {
             nudges: 0,
             pinned: true,
             nudged: None,
-            verse_of: None,
+            verse_of: 0,
             verse_take: 0,
             placing: false,
             put: None,
@@ -811,8 +812,7 @@ impl LyricsSheet {
                 self.credit = Some(Credit::new(hit, language));
             }
         }
-        let following =
-            (self.verse_of.as_ref() != lyrics.following()).then(|| lyrics.following().cloned());
+        let following = (self.verse_of != lyrics.song()).then(|| lyrics.song());
         let take = lyrics.revision();
         let settings = self.settings.read(cx);
         let karaoke_effects = settings.karaoke_lyrics() && effects();
@@ -918,11 +918,14 @@ impl LyricsSheet {
             };
             self.pin_verse(focus, window, cx);
         }
+        // A song of no known length, such as one a station plays, gives plain lyrics nowhere to
+        // scroll to, so they stay put like lyrics that never follow the song.
         let plain = state == LyricsState::Ready
             && matches!(
                 self.lyrics.read(cx).current().map(|hit| &hit.lyrics),
                 Some(music::Lyrics::Plain { .. })
-            );
+            )
+            && !self.playback.read(cx).shown_time(cx).1.is_zero();
         match plain && self.settings.read(cx).scroll_plain_lyrics() {
             true => self.scroll_plain(position, singing, window, cx),
             false if lines.is_none() => {

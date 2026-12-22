@@ -6,7 +6,10 @@ use gpui::{
 };
 use i18n::t;
 use state::Playback;
-use ui::{ActiveTheme as _, Button, GLASS_FILL, Glass as _, Rising as _, Scrubber, ScrubberState};
+use ui::{
+    ActiveTheme as _, Button, GLASS_FILL, Glass as _, Notches as _, Rising as _, Scrubber,
+    ScrubberState,
+};
 
 use crate::shared::format::percent;
 
@@ -69,24 +72,27 @@ pub(crate) trait VolumeHost: Sized + 'static {
     fn released(&mut self, _cx: &mut Context<Self>) {}
 }
 
-/// Turns the volume by one notch for each step of the wheel, and keeps the wheel from the page.
+/// Turns the volume by one notch for each notch of the wheel, and by a touchpad as far as it would
+/// scroll a page, up with the fingers moving up however the platform scrolls pages. One event
+/// turns it a notch at most, however many lines the platform makes of a notch. Keeps the wheel
+/// from the page.
 pub(crate) fn turn_volume<V: VolumeHost>(
     host: &mut V,
     event: &ScrollEvent,
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    let delta = event.delta.pixel_delta(window.line_height()).y;
-    if delta == Pixels::ZERO {
+    // Windows scales a notch by the lines its settings scroll, or by a whole page, and macOS
+    // speeds a spun wheel up, so one event never turns more than one notch.
+    let notches = event.notches(ui::notch_travel(window)).clamp(-1., 1.);
+    if notches == 0. {
         return;
     }
     cx.stop_propagation();
+    // Where gpui coasts a flick itself, the volume stops where the fingers lift.
+    window.stop_scroll_coast();
 
-    let notch = match delta > Pixels::ZERO {
-        true => NOTCH,
-        false => -NOTCH,
-    };
-    let level = (host.playback().read(cx).shown_volume(cx) + notch).clamp(0., 1.);
+    let level = (host.playback().read(cx).shown_volume(cx) + notches * NOTCH).clamp(0., 1.);
     host.playback()
         .update(cx, |playback, cx| playback.set_volume(level, cx));
 }

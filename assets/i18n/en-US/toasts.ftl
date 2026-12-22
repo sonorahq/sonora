@@ -99,6 +99,9 @@ toast-nothing-available = None of these songs are available to stream
 toast-playback-stopped = Playback stopped after several tracks in a row could not be played
 toast-track-timed-out = { $name } timed out. Check your connection
 toast-playback-timed-out = Playback stopped after several tracks in a row could not be played. The last one timed out, so check your connection
+# Only SoundCloud turns Sonora down this way, and only on Windows and macOS
+toast-track-unverified = SoundCloud doesn't let Sonora play { $name } on Windows or macOS
+toast-playback-unverified = Playback stopped. SoundCloud doesn't let Sonora play these songs on Windows or macOS
 toast-widevine-failed = Playback failed
 toast-widevine-borrowed = Try updating Widevine
 toast-throttled = { $name } is limiting playback for now. Trying again in a moment
@@ -277,8 +280,8 @@ toast-sample-save-failed = { $name } could not be saved
 toast-sample-save-failed-detail = The server answered 503 Service Unavailable
 toast-sample-lasting = This one stays until you close it
 toast-sample-burst = Toast number { $name }
-toast-scrobble-key-refused = { $name } refused your API key
-toast-scrobble-key-refused-note = Since 1 December 2026, Last.fm only accepts Last.fm Pro accounts.
+toast-scrobble-key-refused = { $name } refused the API key
+toast-scrobble-key-refused-note = Reconnect in Settings, or use an API key of your own.
 
 toast-translation-failed-gemini = Lyrics translation with Gemini failed. Check the key in Settings.
 toast-translation-failed-openai = Lyrics translation with OpenAI failed. Check the key in Settings.

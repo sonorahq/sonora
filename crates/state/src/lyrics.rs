@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
-use logic::lyrics::{awaits_better, gather, ordered_with_romanizer};
+use logic::lyrics::{awaits_better, gather, ordered_with_romanizer, unsynced};
 use lyrics::LOCAL;
 use lyrics::romanize::{Romanizer, Scripts};
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey, WritingSystem};
@@ -47,6 +47,9 @@ pub struct Lyrics {
     revision: u64,
     following: Option<TrackId>,
     following_query: Option<LyricsQuery>,
+    /// Counts the songs followed, so a station that moves on to its next song reads as a new
+    /// one though its id stays the same.
+    song: u64,
     /// The answers looked at most recently, newest first.
     recent: VecDeque<(TrackId, Found)>,
     store: Sheets,
@@ -323,6 +326,7 @@ impl Lyrics {
             revision: 0,
             following: None,
             following_query: None,
+            song: 0,
             recent: VecDeque::new(),
             store,
             unsaved: Vec::new(),
@@ -369,6 +373,11 @@ impl Lyrics {
 
     pub fn following(&self) -> Option<&TrackId> {
         self.following.as_ref()
+    }
+
+    /// Changes whenever the sheet starts following another song, a station's next one included.
+    pub fn song(&self) -> u64 {
+        self.song
     }
 
     pub fn hits(&self) -> &[LyricsHit] {
@@ -482,9 +491,12 @@ impl Lyrics {
         let Some(track) = shown.as_ref() else {
             return self.forget(cx);
         };
-        let Some(id) = track.id.as_ref().filter(|id| !id.is_station()) else {
+        let Some(id) = track.id.as_ref() else {
             return self.forget(cx);
         };
+        if id.is_station() {
+            return self.follow_station(track, id, cx);
+        }
         let query = self.query(track, id, cx);
         if self.following.as_ref() == Some(id) {
             if self
@@ -501,6 +513,9 @@ impl Lyrics {
         }
         self.following_query = Some(query);
         let (track, id) = (track.clone(), id.to_owned());
+        if self.following.as_ref() != Some(&id) {
+            self.song = self.song.wrapping_add(1);
+        }
         self.following = Some(id.clone());
         self.chosen = 0;
         self.picked = false;
@@ -540,6 +555,75 @@ impl Lyrics {
             return;
         }
         self.load(id, track, cx);
+    }
+
+    /// Looks up the song a playing station says it plays and shows its lyrics unsynced, since
+    /// nothing tells how far into the song the stream is. A station that names no artist, or no
+    /// song, shows none. Nothing is held or stored, because the station's id stands for every
+    /// song it plays.
+    fn follow_station(&mut self, track: &Track, id: &TrackId, cx: &mut Context<Self>) {
+        let Some(query) = station_query(track) else {
+            return self.forget(cx);
+        };
+        if self.following.as_ref() == Some(id)
+            && self
+                .following_query
+                .as_ref()
+                .is_some_and(|following| following.asks_same(&query))
+        {
+            return;
+        }
+        self.following = Some(id.clone());
+        self.following_query = Some(query.clone());
+        self.song = self.song.wrapping_add(1);
+        self.hits.clear();
+        self.chosen = 0;
+        self.picked = false;
+        self.settled = false;
+        self.revision = self.revision.wrapping_add(1);
+        self.state = LyricsState::Loading;
+        cx.notify();
+
+        let (_, asked) = self.sources(id, cx);
+        let ranking = self.ranking(query.clone());
+        let scripts = ranking.scripts;
+        let (io, id, song) = (self.io.clone(), id.clone(), self.song);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let (sender, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+            let search = query.clone();
+            let worker = io.spawn(async move { gather(asked, search, sender).await });
+            let mut hits = Vec::new();
+            while let Some((_, mut found)) = incoming.recv().await {
+                hits.append(&mut found);
+            }
+            let answered = join(worker).await;
+            let (ranked, instrumental) = cx
+                .background_executor()
+                .spawn(async move {
+                    let instrumental = lyrics::instrumental(&query, &hits);
+                    let mut romanizer = Romanizer::new(ranking.scripts);
+                    let ranked = unsynced(&query, hits, &ranking.priority, &mut romanizer);
+                    (ranked, instrumental)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.song != song || !this.finished(&id) {
+                    return;
+                }
+                if let Err(error) = answered {
+                    log::warn!("lyrics: cannot look up the station's song: {error:#}");
+                    this.state = LyricsState::Failed(crate::blamed(&error, cx));
+                    return cx.notify();
+                }
+                crate::Network::reached(cx);
+                this.settled = true;
+                this.pin(ranked, None);
+                this.state = state_for(&this.hits, instrumental);
+                this.catch_up(scripts, cx);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Checks the local track against the current query without cloning it. Steered tracks
@@ -921,6 +1005,7 @@ impl Lyrics {
         self.translate_failed_for = None;
         self.following = None;
         self.following_query = None;
+        self.song = self.song.wrapping_add(1);
         self.hits.clear();
         self.chosen = 0;
         self.picked = false;
@@ -2391,6 +2476,17 @@ fn state_for(hits: &[LyricsHit], instrumental: bool) -> LyricsState {
         (true, true) => LyricsState::Instrumental,
         (true, false) => LyricsState::Missing,
     }
+}
+
+/// What to ask about the song a station track says it plays, or `None` while it names no song
+/// with its artist. A station lists none, so an artist means a song is on air. The album holds
+/// the station's name and a station has no length, so both are left out.
+fn station_query(track: &Track) -> Option<LyricsQuery> {
+    (!track.artists.is_empty()).then(|| LyricsQuery {
+        title: track.name.clone(),
+        artist: track.artists.to_string(),
+        ..LyricsQuery::default()
+    })
 }
 
 fn query_for(track: &Track, key: Option<TrackKey>) -> LyricsQuery {

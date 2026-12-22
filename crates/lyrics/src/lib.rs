@@ -29,6 +29,15 @@ pub fn plain(text: impl Into<String>) -> Lyrics {
     }
 }
 
+/// `sheet` as plain lyrics, its timing and romanization dropped, for a song whose place in time
+/// is unknown. Plain lyrics stay as they are.
+pub fn unsynced(sheet: &Lyrics) -> Lyrics {
+    match sheet {
+        Lyrics::Plain { .. } => sheet.clone(),
+        Lyrics::Synced { .. } => plain(sheet.text()),
+    }
+}
+
 const CLOSE_ENOUGH: u64 = 3;
 const WAY_OFF: u64 = 10;
 const TITLE: u32 = 40;

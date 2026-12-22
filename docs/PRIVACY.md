@@ -52,7 +52,7 @@ Signing in to YouTube Music, Apple Music, Deezer, SoundCloud or Plex opens the s
 
 ## Protected playback
 
-Apple Music tracks and label releases on SoundCloud are encrypted, and playing them needs Google's Widevine module. When no browser on the device already has a copy, Sonora asks before downloading it from Google (update.googleapis.com), then shows Google's terms from the download and installs the module only once the user accepts them. Google receives the operating system and processor architecture. After Sonora installs the module, it asks Google for a newer version each time it starts.
+Apple Music tracks and, on Linux, label releases on SoundCloud are encrypted, and playing them needs Google's Widevine module. When no browser on the device already has a copy, Sonora asks before downloading it from Google (update.googleapis.com), then shows Google's terms from the download and installs the module only once the user accepts them. Google receives the operating system and processor architecture. After Sonora installs the module, it asks Google for a newer version each time it starts.
 
 Spotify plays through Spotify's own player program. Sonora asks before downloading it from Spotify (soloist-builds.spotifycdn.com) and afterwards downloads new versions without asking.
 
@@ -62,7 +62,7 @@ When a Spotify account is signed in, Sonora shows up as a Spotify Connect device
 
 With the default naming, the device name contains the computer's hostname, as in "Sonora (my-laptop)". Every device signed in to the same Spotify account shows this name in its device list. The name can be changed to "Sonora" alone or to a custom name, and Spotify Connect can be turned off, in the settings.
 
-The device identifier is created once and kept on the device, so Spotify sees the same identifier every time Sonora starts. Starting, joining or managing a Jam sends this identifier to Spotify too.
+The device identifier is created once and kept on the device, so Spotify sees the same identifier every time Sonora starts. Starting, joining or managing a Jam sends this identifier to Spotify too, or that of Spotify's player while it plays.
 
 When Spotify's player is paired with an account, it announces itself on the local network.
 

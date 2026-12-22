@@ -75,8 +75,8 @@ fastrand = "2.5"
 futures = "0.3"
 gethostname = "1.1"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "db57a0a9606b454484316940813be1b80ab10b35" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "db57a0a9606b454484316940813be1b80ab10b35", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "863918372b0be02a0034968acaaf3ae2c1238dd0" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "863918372b0be02a0034968acaaf3ae2c1238dd0", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -299,8 +299,9 @@ rodio = { git = "https://github.com/sonorahq/rodio", rev = "d746358c795fd905a80e
 # which Spatialize Stereo needs.
 cpal = { git = "https://github.com/sonorahq/cpal", rev = "1be948b02370287ca34d83690c8f3405826de42e" }
 # pulseaudio 0.3.2 renaming a stream by its channel, which is how servers look it up, rather than
-# its sink-input index, so volume mixers can show the playing song.
-pulseaudio = { git = "https://github.com/sonorahq/pulseaudio-rs", rev = "6c8795716b8ef598425c204806064170602f89ab" }
+# its sink-input index, so volume mixers can show the playing song. It also reads the negative
+# sink states pipewire-pulse sends for a sink in error, which otherwise fail the whole device list.
+pulseaudio = { git = "https://github.com/sonorahq/pulseaudio-rs", rev = "76a8baadf81ebe07b3fdef1bf8c67fb243477ca7" }
 opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "4033840b99116569af71ee5868f5ecc37e22c076" }
 
 [workspace.lints.clippy]

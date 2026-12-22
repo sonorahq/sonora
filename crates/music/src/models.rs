@@ -1188,6 +1188,22 @@ impl Lyrics {
         }
     }
 
+    /// The words of the whole sheet without timing, one sung line a line, backing vocals
+    /// included.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Plain { text, .. } => text.clone(),
+            Self::Synced { lines } => lines
+                .iter()
+                .flat_map(|line| {
+                    std::iter::once(line.text.as_str())
+                        .chain(line.secondary.iter().map(|lane| lane.text.as_str()))
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+
     pub fn span(&self) -> Option<Duration> {
         let Self::Synced { lines } = self else {
             return None;
