@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+archive.workspace = true
 artwork.workspace = true
 cli.workspace = true
 async-trait.workspace = true
@@ -26,6 +27,7 @@ moka.workspace = true
 music.workspace = true
 notify.workspace = true
 reqwest.workspace = true
+rooms.workspace = true
 rusqlite.workspace = true
 scrobble.workspace = true
 serde.workspace = true
@@ -35,7 +37,6 @@ sha2.workspace = true
 storage.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
-tokio-tungstenite.workspace = true
 toml_edit.workspace = true
 ui.workspace = true
 webview.workspace = true

@@ -9,10 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, Context, Entity, Task};
+use logic::library::Shelf;
 use music::features::{self, CommentLikes, CommentWriting};
 use music::{Comment, Contributor, Feature, MusicApi, Pages, TrackId};
 
-use crate::library::Shelf;
 use crate::tally::Tally;
 use crate::{Io, Outcome, Playback, Reposts, Session, SessionEvent, Sonora, Toasts, join};
 

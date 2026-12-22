@@ -4,6 +4,7 @@ use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, TextAlign};
 use i18n::t;
+use logic::tables::within;
 use music::ItemId;
 use music::Playlist;
 use state::{
@@ -157,9 +158,8 @@ impl PlaylistSource {
     fn keeps(&self, playlist: &Playlist, query: &str, cx: &App) -> bool {
         (!self.owned || playlist.owned)
             && self.reach.keeps(&playlist.id)
-            && self.tracks_span.is_none_or(|(low, high)| {
-                let count = playlist.track_count as f32;
-                playlist.track_count > 0 && count >= low - 0.5 && count <= high + 0.5
+            && self.tracks_span.is_none_or(|span| {
+                playlist.track_count > 0 && within(playlist.track_count as f32, span)
             })
             && (!(self.downloaded || Network::downloads_only(Shelf::of(&playlist.id), cx))
                 || downloaded(&playlist.id, cx))

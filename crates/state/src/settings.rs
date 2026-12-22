@@ -17,19 +17,25 @@ pub(crate) use self::themes::{is_own_link, read_link as read_theme_link};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
+use archive::equalizer::{
+    DeviceRule, PROFILES_DIRECTORY, Profile, ProfileFiles, load_profiles, settle_rules,
+};
+use archive::files::replace;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::WindowDecorations;
 use gpui::{
     App, Bounds, Context, DisplayId, EventEmitter, Pixels, Size, Subscription, Task, Window,
     WindowBounds, point, px, size,
 };
-use lyrics::LOCAL;
+use logic::lyrics::sources::{
+    LYRICS_SOURCES, RomanizationScripts, lyrics_priority, place_lyrics_provider,
+};
+use logic::queue::gap_target;
 use music::{Codec, Quality, Transcode, WritingSystem};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use rusqlite::{OptionalExtension, params};
@@ -39,11 +45,9 @@ use ui::{
     Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Sorting, Stillness, ThemeKind, ThemeOverrides,
 };
 
-use self::equalizer::{Profile, ProfileFiles};
-use crate::equalizer::DeviceRule;
 use crate::panels::{Item, Panels, StoredPanels};
 use crate::pins::PinSort;
-use crate::queue::{Resume, gap_target};
+use crate::queue::Resume;
 use crate::updates::{Channel, updates_itself};
 use crate::{Hit, Outcome, Repeat, Shuffle, Sonora, Toasts};
 
@@ -243,60 +247,6 @@ pub enum SideTab {
     Comments,
 }
 
-/// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
-/// A partial table in `settings.toml` keeps the defaults for the scripts it leaves out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RomanizationScripts {
-    japanese: bool,
-    chinese: bool,
-    korean: bool,
-    cyrillic: bool,
-    greek: bool,
-    arabic: bool,
-    other: bool,
-}
-
-impl RomanizationScripts {
-    pub fn contains(self, writing_system: WritingSystem) -> bool {
-        match writing_system {
-            WritingSystem::Japanese => self.japanese,
-            WritingSystem::Chinese => self.chinese,
-            WritingSystem::Korean => self.korean,
-            WritingSystem::Cyrillic => self.cyrillic,
-            WritingSystem::Greek => self.greek,
-            WritingSystem::Arabic => self.arabic,
-            WritingSystem::Other => self.other,
-        }
-    }
-
-    fn set(&mut self, writing_system: WritingSystem, enabled: bool) {
-        match writing_system {
-            WritingSystem::Japanese => self.japanese = enabled,
-            WritingSystem::Chinese => self.chinese = enabled,
-            WritingSystem::Korean => self.korean = enabled,
-            WritingSystem::Cyrillic => self.cyrillic = enabled,
-            WritingSystem::Greek => self.greek = enabled,
-            WritingSystem::Arabic => self.arabic = enabled,
-            WritingSystem::Other => self.other = enabled,
-        }
-    }
-}
-
-impl Default for RomanizationScripts {
-    fn default() -> Self {
-        Self {
-            japanese: true,
-            chinese: true,
-            korean: true,
-            cyrillic: false,
-            greek: false,
-            arabic: false,
-            other: false,
-        }
-    }
-}
-
 /// The views of the fullscreen player the visualizer is drawn in. Only the cover has it by
 /// default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -417,22 +367,6 @@ const DEFAULT_LYRICS_SCALE: f32 = 1.;
 const DEFAULT_STARTUP: &str = "home";
 /// "Whatever the platform uses".
 pub const SYSTEM_FONT: &str = "auto";
-/// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
-/// install prefers them.
-pub const LYRICS_SOURCES: [&str; 12] = [
-    LOCAL,
-    "Subsonic",
-    "Jellyfin",
-    "Plex",
-    lyrics::UNISON,
-    "Apple Music",
-    "Spotify",
-    "YouTube Music",
-    "LrcLib",
-    "Kugou",
-    "NetEase",
-    "Genius",
-];
 
 /// A pin together with the provider it belongs to. The pin is flattened so the stored JSON
 /// reads as a pin with one extra `slug` key.
@@ -671,15 +605,15 @@ struct Equalizer {
     profile: String,
     /// The bass and treble shelves laid over whichever sound plays, in decibels, read leniently
     /// like the profiles.
-    #[serde(deserialize_with = "equalizer::read_tone")]
+    #[serde(deserialize_with = "archive::equalizer::read_tone")]
     bass: f64,
-    #[serde(deserialize_with = "equalizer::read_tone")]
+    #[serde(deserialize_with = "archive::equalizer::read_tone")]
     treble: f64,
     /// Which sound plays once the sound moves to a device, one rule per device, read leniently
     /// like the profiles.
     #[serde(
-        deserialize_with = "equalizer::read_rules",
-        serialize_with = "equalizer::write_rules"
+        deserialize_with = "archive::equalizer::read_rules",
+        serialize_with = "archive::equalizer::write_rules"
     )]
     rules: Vec<DeviceRule>,
 }
@@ -1171,7 +1105,7 @@ impl Values {
     /// The values as they are used, with whatever a hand edit or an older Sonora left settled
     /// against the stored equalizer `profiles`.
     fn settled(mut self, profiles: &[Profile]) -> Self {
-        self.settle_equalizer(profiles);
+        settle_rules(&mut self.equalizer.rules, profiles);
         self
     }
 }
@@ -1479,7 +1413,7 @@ impl AppSettings {
             }
         };
         let profiles_path = profiles_path(&path);
-        let (named, profile_files) = equalizer::load_profiles(&profiles_path);
+        let (named, profile_files) = load_profiles(&profiles_path);
         let read = bytes.map(|bytes| {
             let text = String::from_utf8_lossy(&bytes);
             warn_unknown(&path, &text);
@@ -1520,7 +1454,7 @@ impl AppSettings {
                         .parent()
                         .map_or(Ok(()), fs::create_dir_all)
                         .context("cannot create the settings folder")
-                        .and_then(|()| write_settings(&path, file::HEADER.as_bytes()));
+                        .and_then(|()| replace(&path, file::HEADER.as_bytes()));
                     let disk = match created {
                         Ok(()) => Some(file::HEADER.as_bytes().to_vec()),
                         Err(error) => {
@@ -3944,61 +3878,10 @@ fn save_settings(path: &Path, bytes: &[u8], previous: Option<&[u8]>) -> Result<(
     if let Some(previous) =
         previous.filter(|previous| file::read(&String::from_utf8_lossy(previous)).is_ok())
     {
-        write_settings(&path.with_file_name("settings.backup.toml"), previous)
+        replace(&path.with_file_name("settings.backup.toml"), previous)
             .context("cannot back up settings")?;
     }
-    write_settings(path, bytes)
-}
-
-/// Replaces settings with a synced file beside the destination, so an interrupted save leaves
-/// the previous contents intact. Symlinks keep pointing to their target. On unix only the owner
-/// may read it, since an older Sonora kept scrobbling keys in it.
-fn write_settings(path: &Path, bytes: &[u8]) -> Result<()> {
-    let path = match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            fs::canonicalize(path).context("cannot resolve settings symlink")?
-        }
-        Ok(_) => path.to_owned(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => path.to_owned(),
-        Err(error) => return Err(error).context("cannot inspect settings file"),
-    };
-    let parent = path.parent().context("cannot find settings directory")?;
-    match fs::metadata(&path) {
-        Ok(metadata) => anyhow::ensure!(
-            !metadata.permissions().readonly(),
-            "cannot write read-only settings file"
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context("cannot read settings permissions"),
-    }
-    let mut temporary = tempfile::Builder::new()
-        .prefix(".settings-")
-        .tempfile_in(parent)
-        .context("cannot create temporary settings file")?;
-    temporary
-        .write_all(bytes)
-        .context("cannot write temporary settings file")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        temporary
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))
-            .context("cannot restrict settings permissions")?;
-    }
-    temporary
-        .as_file()
-        .sync_all()
-        .context("cannot sync temporary settings file")?;
-    temporary
-        .persist(&path)
-        .map_err(|error| error.error)
-        .context("cannot replace settings file")?;
-    #[cfg(unix)]
-    if let Err(error) = fs::File::open(parent).and_then(|folder| folder.sync_all()) {
-        log::debug!("settings: cannot sync {}: {error}", parent.display());
-    }
-    Ok(())
+    replace(path, bytes)
 }
 
 /// Writes the staged runtime state and position in one transaction. The runtime state carries
@@ -4053,7 +3936,7 @@ fn warn_unknown(path: &Path, text: &str) {
 
 /// The folder of named equalizer profiles beside the settings file.
 fn profiles_path(settings: &Path) -> PathBuf {
-    settings.with_file_name(equalizer::PROFILES_DIRECTORY)
+    settings.with_file_name(PROFILES_DIRECTORY)
 }
 
 /// The name of the equalizer profile that plays, or empty for anything that is not a name, such
@@ -4189,66 +4072,10 @@ fn read_keybinds<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-/// The saved source order with every source it does not know put in, each right after the nearest
-/// source before it in the default order, or last when the list has none of those. A source added
-/// since a list was saved then ranks where a fresh install has it.
-fn lyrics_priority(saved: &[String]) -> Vec<String> {
-    let mut order: Vec<String> = Vec::new();
-    for name in saved.iter().map(String::as_str) {
-        if LYRICS_SOURCES.contains(&name) && !order.iter().any(|held| held == name) {
-            order.push(name.to_owned());
-        }
-    }
-    for (index, name) in LYRICS_SOURCES.iter().enumerate() {
-        if order.iter().any(|held| held == name) {
-            continue;
-        }
-        let after = LYRICS_SOURCES[..index]
-            .iter()
-            .rev()
-            .find_map(|before| order.iter().position(|held| held == before));
-        order.insert(after.map_or(order.len(), |at| at + 1), (*name).to_owned());
-    }
-    order
-}
-
-/// The positions in `order` that hold an enabled source.
-fn enabled_slots(order: &[String], enabled: &[String]) -> Vec<usize> {
-    (0..order.len())
-        .filter(|index| enabled.contains(&order[*index]))
-        .collect()
-}
-
-/// Moves `provider` into a gap between the enabled sources and writes them back into the slots
-/// they held, so disabled sources stay where they were. Returns whether anything moved.
-fn place_lyrics_provider(
-    order: &mut [String],
-    enabled: &[String],
-    provider: &str,
-    gap: usize,
-) -> bool {
-    let slots = enabled_slots(order, enabled);
-    let mut visible: Vec<String> = slots.iter().map(|index| order[*index].clone()).collect();
-    let Some(from) = visible.iter().position(|name| name == provider) else {
-        return false;
-    };
-    let to = match gap > from {
-        true => gap - 1,
-        false => gap,
-    };
-    if to == from || to >= visible.len() {
-        return false;
-    }
-    let moved = visible.remove(from);
-    visible.insert(to, moved);
-    for (index, name) in slots.into_iter().zip(visible) {
-        order[index] = name;
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
+    use lyrics::LOCAL;
+
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
@@ -4340,61 +4167,6 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&values).unwrap()).unwrap();
         assert_eq!(loaded.lyrics.priority, values.lyrics.priority);
         assert_eq!(loaded.lyrics.sources, values.lyrics.sources);
-    }
-
-    #[test]
-    fn lyrics_priority_ignores_unknown_and_duplicate_sources_and_appends_missing_ones() {
-        let order = lyrics_priority(&["LrcLib".into(), "unknown".into(), "LrcLib".into()]);
-        assert_eq!(order[0], "LrcLib");
-        assert_eq!(order.len(), LYRICS_SOURCES.len());
-        assert!(!order.iter().any(|name| name == "unknown"));
-        assert_eq!(order.iter().filter(|name| *name == "LrcLib").count(), 1);
-    }
-
-    #[test]
-    fn dropping_lyrics_sources_lands_in_the_gap_and_preserves_disabled_slots() {
-        let mut order = vec![
-            "Spotify".into(),
-            "YouTube Music".into(),
-            "LrcLib".into(),
-            "Apple Music".into(),
-        ];
-        let enabled = vec!["Spotify".into(), "LrcLib".into(), "Apple Music".into()];
-        assert!(place_lyrics_provider(
-            &mut order,
-            &enabled,
-            "Apple Music",
-            0
-        ));
-        assert_eq!(
-            order,
-            vec!["Apple Music", "YouTube Music", "Spotify", "LrcLib"]
-        );
-        assert!(place_lyrics_provider(
-            &mut order,
-            &enabled,
-            "Apple Music",
-            3
-        ));
-        assert_eq!(
-            order,
-            vec!["Spotify", "YouTube Music", "LrcLib", "Apple Music"]
-        );
-        assert!(place_lyrics_provider(&mut order, &enabled, "Spotify", 2));
-        assert_eq!(
-            order,
-            vec!["LrcLib", "YouTube Music", "Spotify", "Apple Music"]
-        );
-        assert!(!place_lyrics_provider(&mut order, &enabled, "Spotify", 1));
-        assert!(!place_lyrics_provider(&mut order, &enabled, "Spotify", 2));
-        assert!(!place_lyrics_provider(&mut order, &enabled, "Spotify", 9));
-        assert!(!place_lyrics_provider(
-            &mut order,
-            &enabled,
-            "YouTube Music",
-            0
-        ));
-        assert!(!place_lyrics_provider(&mut order, &[], "Spotify", 0));
     }
 
     fn resume(provider: &str, playing: &str, position: f32) -> Resume {

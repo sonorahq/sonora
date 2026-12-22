@@ -6,62 +6,35 @@
 //! play counts and now-playing list. A listen waits in a backlog until its service takes it, so
 //! one made offline is sent once the service can be reached.
 
-use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
+use archive::backlog::{self, Backlog, Submit};
 use futures::future::join_all;
 use gpui::{App, Context, Entity, SharedString, Task};
+use logic::connect::collection_of;
 use music::connect::Collection;
-use music::features::{PublicService, ServiceIds};
-use music::{Cause, MediaKind, MusicApi, Report, Stream, Track, TrackId};
-use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service, Source, SourceIds};
+use music::{Cause, MusicApi, Report, Stream, Track, TrackId};
+use scrobble::relay::{
+    BEAT, NEAR_END, Now, Reported, Told, Verdict, played, send_reports, source, tell,
+};
+use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service, Source};
 use std::sync::Arc;
+use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinHandle};
 
 use storage::Database;
 
-use crate::devices::collection_of;
 use crate::playback::PlaybackEvent;
 use crate::{
     AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, Shelf, Toast,
     Toasts, join,
 };
-use backlog::{Backlog, Submit};
-
-mod backlog;
 
 /// What the settings row says when a link did not go through. The failure itself is in the log.
 const FAILED: &str = "settings-scrobble-failed";
 /// What the settings row says when the service refused the API key while linking.
 const KEY_REFUSED: &str = "settings-scrobble-key-refused";
-/// How often a playing track's position is repeated to its provider, as Plex's own players do,
-/// so the server's playhead moves between a start, a pause, a seek and a stop.
-const BEAT: Duration = Duration::from_secs(10);
-/// How close to its end a track has to have been last heard for leaving it to count as having
-/// played through, since the position is only read on ticks.
-const NEAR_END: Duration = Duration::from_secs(3);
-
-/// One state report on its way to the provider that served the track.
-type Reported = (Arc<dyn MusicApi>, String, Report, Duration);
-/// One change of what a service shows as playing, on its way to that service's queue.
-type Told = (Account, Now);
-
-/// What a service should show as playing right now.
-enum Now {
-    /// This play, at this position.
-    Playing(Box<Play>, Duration),
-    /// Nothing, after a pause or the end of playback.
-    Stopped,
-}
-
-/// Whether one answer from a service refused the API key. It carries the session it was sent
-/// with, so an answer that arrives after the account was replaced is dropped.
-struct Verdict {
-    service: &'static str,
-    session: String,
-    refused: bool,
-}
 
 /// One service's link as the settings screen sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +82,7 @@ struct Lines {
 
 /// What a row needs to start its tasks once its service is linked.
 struct Wiring {
-    io: Io,
+    runtime: Handle,
     backlog: Backlog,
     verdicts: mpsc::UnboundedSender<Verdict>,
 }
@@ -168,9 +141,9 @@ impl ScrobbleRow {
         }
         let service = &self.service;
         self.lines = Some(Lines {
-            now: tell(&wiring.io, service.clone(), wiring.verdicts.clone()),
+            now: tell(&wiring.runtime, service.clone(), wiring.verdicts.clone()),
             submit: backlog::Sender::new(
-                &wiring.io,
+                &wiring.runtime,
                 service.clone(),
                 wiring.backlog.clone(),
                 wiring.verdicts.clone(),
@@ -329,7 +302,7 @@ impl Scrobbling {
             told: Instant::now(),
             reports: None,
             wiring: Wiring {
-                io,
+                runtime: io.handle(),
                 backlog: Backlog::new(database),
                 verdicts,
             },
@@ -550,7 +523,11 @@ impl Scrobbling {
                 row.sent = false;
             }
         }
-        self.play = played(&track, self.started, source(&track, self.session.read(cx)));
+        self.play = played(
+            &track,
+            self.started,
+            streamed_from(&track, self.session.read(cx)),
+        );
         self.position = self.playback.read(cx).position();
         self.listening(true);
         self.report(Report::Playing, cx);
@@ -760,7 +737,7 @@ impl Scrobbling {
             return;
         };
         self.reports
-            .get_or_insert_with(|| send_reports(&self.io))
+            .get_or_insert_with(|| send_reports(&self.io.handle()))
             .send((client, id, report, self.position))
             .ok();
     }
@@ -779,183 +756,9 @@ impl Scrobbling {
     }
 }
 
-/// Tells the entity whether a service took the key, from the answer to one submission. Any other
-/// failure says nothing about the key, so it sends nothing.
-fn judge(
-    verdicts: &mpsc::UnboundedSender<Verdict>,
-    service: &'static str,
-    account: &Account,
-    answer: &anyhow::Result<()>,
-) {
-    let refused = match answer {
-        Ok(()) => false,
-        Err(error) if KeyRefused::in_error(error) => true,
-        Err(_) => return,
-    };
-    let session = account.session.clone();
-    verdicts
-        .send(Verdict {
-            service,
-            session,
-            refused,
-        })
-        .ok();
-}
-
-/// Turns a track into a listen. A track with no artist or no title is not submittable anywhere.
-fn played(track: &Track, at: SystemTime, source: Option<Source>) -> Option<Play> {
-    let artist = track
-        .artist_refs
-        .first()
-        .map(|artist| artist.name.clone())
-        .unwrap_or_else(|| track.artists.to_string());
-    if artist.is_empty() || track.name.is_empty() {
-        return None;
-    }
-
-    Some(Play {
-        artist,
-        title: track.name.clone(),
-        album: (!track.album.is_empty()).then(|| track.album.to_string()),
-        duration: track.duration,
-        at,
-        isrc: track.meta.isrc.clone().filter(|isrc| !isrc.is_empty()),
-        artists: track
-            .artist_refs
-            .iter()
-            .map(|artist| artist.name.clone())
-            .filter(|name| !name.is_empty())
-            .collect(),
-        track_number: (track.track_number > 0).then_some(track.track_number),
-        disc_number: (track.disc_number > 0).then_some(track.disc_number),
-        source,
-    })
-}
-
-/// Where `track` played, when it is a song of a public streaming service rather than a file or
-/// a song of the listener's own server. A song with no public page, such as an upload to an
-/// Apple Music library, counts as the listener's own.
-fn source(track: &Track, session: &Session) -> Option<Source> {
-    let id = track.id.as_ref()?.provider()?;
-    let service = session
-        .features_of(Shelf::Streaming)
-        .get::<PublicService>()?;
+/// Where `track` played, read from the streaming account in use.
+fn streamed_from(track: &Track, session: &Session) -> Option<Source> {
     let client = session.client_of(Shelf::Streaming)?;
-    let url = client.share_url(MediaKind::Track, id)?;
-    let ids = match service.ids {
-        ServiceIds::Page => SourceIds::None,
-        ServiceIds::Spotify => SourceIds::Spotify {
-            album: track
-                .album_id
-                .as_ref()
-                .filter(|album| !album.is_empty())
-                .and_then(|album| client.share_url(MediaKind::Album, album.as_str())),
-            artists: track
-                .artist_refs
-                .iter()
-                .filter_map(|artist| artist.id.as_ref())
-                .filter_map(|artist| client.share_url(MediaKind::Artist, artist.as_str()))
-                .collect(),
-        },
-        ServiceIds::YouTube => SourceIds::YouTube(id.to_owned()),
-    };
-    Some(Source {
-        domain: service.domain.to_owned(),
-        name: session.provider_name().unwrap_or_default().to_owned(),
-        url,
-        ids,
-    })
-}
-
-/// Starts the task that sends state reports in the order they were queued. Before each one goes
-/// out, a progress report that a newer one already overtook is dropped, so a slow server never
-/// holds a pause or a stop behind positions that are out of date. It ends when the entity drops
-/// its sender.
-fn send_reports(io: &Io) -> mpsc::UnboundedSender<Reported> {
-    let (sender, mut queued) = mpsc::unbounded_channel::<Reported>();
-    io.spawn(async move {
-        let mut pending = VecDeque::new();
-        while let Some(first) = queued.recv().await {
-            pending.push_back(first);
-            loop {
-                while let Ok(next) = queued.try_recv() {
-                    pending.push_back(next);
-                }
-                drop_overtaken(&mut pending, |(_, _, report, _)| *report);
-                let Some((client, id, report, position)) = pending.pop_front() else {
-                    break;
-                };
-                if let Err(error) = client.report(&id, report, position).await {
-                    log::warn!("scrobble: cannot report the track to its provider: {error:#}");
-                }
-            }
-        }
-    });
-    sender
-}
-
-/// Drops every progress report that is not the last in `batch`, since a later report carries a
-/// newer position. Starts, pauses and stops stay, in their order.
-fn drop_overtaken<T>(batch: &mut VecDeque<T>, report: impl Fn(&T) -> Report) {
-    let last = batch.len().saturating_sub(1);
-    let mut index = 0;
-    batch.retain(|item| {
-        let keep = index == last || report(item) != Report::Progress;
-        index += 1;
-        keep
-    });
-}
-
-/// Starts the task that tells one service what plays, one call at a time and in the order they
-/// were queued, so a late answer can never bring back a status already taken back. Changes that
-/// pile up behind a slow call collapse into the newest. It ends when the row drops its sender.
-fn tell(
-    io: &Io,
-    service: Arc<dyn Service>,
-    verdicts: mpsc::UnboundedSender<Verdict>,
-) -> mpsc::UnboundedSender<Told> {
-    let (sender, mut queued) = mpsc::unbounded_channel::<Told>();
-    io.spawn(async move {
-        while let Some(mut told) = queued.recv().await {
-            while let Ok(newer) = queued.try_recv() {
-                told = newer;
-            }
-            let (account, now) = told;
-            let answer = match &now {
-                Now::Playing(play, position) => {
-                    service.now_playing(&account, play, *position).await
-                }
-                Now::Stopped => service.stopped(&account).await,
-            };
-            if let Err(error) = &answer {
-                log::warn!(
-                    "scrobble: cannot tell {} what is playing: {error:#}",
-                    service.id()
-                );
-            }
-            judge(&verdicts, service.id(), &account, &answer);
-        }
-    });
-    sender
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn overtaken_progress_is_dropped() {
-        use Report::*;
-        let mut batch = VecDeque::from([Playing, Progress, Progress, Paused, Playing, Progress]);
-        drop_overtaken(&mut batch, |report| *report);
-        assert_eq!(batch, [Playing, Paused, Playing, Progress]);
-
-        let mut batch = VecDeque::from([Progress, Progress, Stopped]);
-        drop_overtaken(&mut batch, |report| *report);
-        assert_eq!(batch, [Stopped]);
-
-        let mut batch = VecDeque::from([Progress]);
-        drop_overtaken(&mut batch, |report| *report);
-        assert_eq!(batch, [Progress]);
-    }
+    let features = session.features_of(Shelf::Streaming);
+    source(track, &*client, features, session.provider_name())
 }

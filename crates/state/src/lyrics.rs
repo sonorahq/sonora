@@ -3,24 +3,18 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::time::Duration;
 
+use archive::sheets::{Sheets, Unsaved};
 use gpui::{App, Context, Entity, Task};
+use logic::lyrics::found::{
+    Found, LyricsState, Ranking, Shown, asks, keep_displayed_first, query_for, same, state_for,
+    station_query, unchanged,
+};
 use logic::lyrics::{awaits_better, gather, ordered_with_romanizer, unsynced};
 use lyrics::LOCAL;
 use lyrics::romanize::{Romanizer, Scripts};
-use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey, WritingSystem};
+use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey};
 
-use crate::sheets::{Sheets, Unsaved};
 use crate::{AppSettings, Io, Playback, Queue, QueuePosition, Session, SessionEvent, join};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LyricsState {
-    Idle,
-    Loading,
-    Ready,
-    Instrumental,
-    Missing,
-    Failed(String),
-}
 
 const SAVE_DELAY: Duration = Duration::from_millis(800);
 
@@ -123,7 +117,7 @@ impl Lyrics {
             let worded_first = settings.lyrics_word_synced_first();
             let local_online = settings.lyrics_for_local_files();
             let offline = settings.offline_mode();
-            let scripts = scripts_of(settings);
+            let scripts = shown_scripts(settings);
             let turned_on = !this.scripts.covers(scripts);
             this.scripts = scripts;
             if on == this.enabled
@@ -156,7 +150,7 @@ impl Lyrics {
         let enabled_providers = settings.read(cx).lyrics_providers().to_vec();
         let priority = settings.read(cx).lyrics_provider_priority();
         let worded_first = settings.read(cx).lyrics_word_synced_first();
-        let scripts = scripts_of(settings.read(cx));
+        let scripts = shown_scripts(settings.read(cx));
         let store = Sheets::new(storage::Cache::standard());
         let moving = store.clone();
         let migration = cx
@@ -242,7 +236,7 @@ impl Lyrics {
         let settings = self.settings.read(cx);
         let priority = settings.lyrics_provider_priority();
         let worded_first = settings.lyrics_word_synced_first();
-        let scripts = scripts_of(settings);
+        let scripts = shown_scripts(settings);
         let (enabled, asked) = self.sources(id, cx);
         let cached = match self.recent.iter().find(|(held, _)| held == id) {
             Some((_, found)) => Task::ready(Some(found.clone())),
@@ -1175,250 +1169,10 @@ impl Lyrics {
     }
 }
 
-fn keep_displayed_first(hits: &mut Vec<LyricsHit>, displayed: Option<&LyricsHit>) -> bool {
-    let Some(index) =
-        displayed.and_then(|displayed| hits.iter().position(|hit| same(hit, displayed)))
-    else {
-        return false;
-    };
-    let displayed = hits.remove(index);
-    hits.insert(0, displayed);
-    true
-}
-
-fn same(left: &LyricsHit, right: &LyricsHit) -> bool {
-    left.source == right.source
-        && left.title == right.title
-        && left.artist == right.artist
-        && left.album == right.album
-        && left.duration == right.duration
-        && left.lyrics.worded() == right.lyrics.worded()
-}
-
-/// What the services have said about one track: every hit matched to it, unranked and from every
-/// source, and the services that replied. The selection is applied when it is shown.
-#[derive(Clone, Default)]
-struct Found {
-    hits: Vec<LyricsHit>,
-    answered: Vec<&'static str>,
-    /// Given when the answer is held in memory, so a ranking made ahead is only kept with the
-    /// answer it was made from.
-    stamp: u64,
-    /// The answer as last ranked for the screen, made off the main thread, so showing it again
-    /// with the same settings costs nothing.
-    shown: Option<Arc<Shown>>,
-}
-
-impl Found {
-    /// Sources that still need asking. Retry empty answers when none can be shown.
-    fn pending(
-        &self,
-        mut asked: Vec<Arc<dyn LyricsProvider>>,
-        query: &LyricsQuery,
-        enabled: &[&str],
-    ) -> Vec<Arc<dyn LyricsProvider>> {
-        if self.usable(query, enabled) {
-            asked.retain(|provider| !self.covers(provider));
-        }
-        asked
-    }
-
-    /// Enabled sheets whose sources will not be asked for a fresh answer.
-    fn held(&self, enabled: &[&str], pending: &[Arc<dyn LyricsProvider>]) -> Vec<LyricsHit> {
-        self.hits
-            .iter()
-            .filter(|hit| enabled.contains(&hit.source))
-            .filter(|hit| !pending.iter().any(|provider| provider.name() == hit.source))
-            .cloned()
-            .collect()
-    }
-
-    /// Whether an enabled source has lyrics that can be shown, or confirms an instrumental.
-    fn usable(&self, query: &LyricsQuery, enabled: &[impl AsRef<str>]) -> bool {
-        self.hits.iter().any(|hit| {
-            enabled.iter().any(|name| name.as_ref() == hit.source)
-                && (lyrics::eligible(query, hit)
-                    || (hit.instrumental && lyrics::matched(query, hit)))
-        })
-    }
-
-    /// Whether `provider` has replied. Callers only reuse that answer while an enabled source
-    /// holds something usable. A file's own lyrics are never covered, since they are read again
-    /// on every play.
-    fn covers(&self, provider: &Arc<dyn LyricsProvider>) -> bool {
-        provider.name() != LOCAL && self.answered.contains(&provider.name())
-    }
-}
-
-/// What ranks hits for the screen besides the hits: the track asked about, the sources the
-/// listener has on and their order, whether word-by-word lyrics come first, and the scripts read
-/// romanized.
-#[derive(Clone, PartialEq)]
-struct Ranking {
-    query: LyricsQuery,
-    enabled: Vec<String>,
-    priority: Vec<String>,
-    worded_first: bool,
-    scripts: Scripts,
-}
-
-impl Ranking {
-    /// Whether `other` ranks the same way for a query that asks the same, so a ranking made
-    /// before the decoder corrected the song's length still stands.
-    fn ranks_like(&self, other: &Ranking) -> bool {
-        self.query.asks_same(&other.query)
-            && self.enabled == other.enabled
-            && self.priority == other.priority
-            && self.worded_first == other.worded_first
-            && self.scripts == other.scripts
-    }
-
-    /// `hits` in the order and shape they are shown in.
-    fn order(&self, hits: Vec<LyricsHit>, romanizer: &mut Romanizer) -> Vec<LyricsHit> {
-        ordered_with_romanizer(
-            &self.query,
-            hits,
-            &self.priority,
-            self.worded_first,
-            romanizer,
-        )
-    }
-
-    /// What `held` has from the enabled sources, ranked for the screen.
-    fn show(&self, held: &[LyricsHit]) -> Shown {
-        let hits: Vec<LyricsHit> = held
-            .iter()
-            .filter(|hit| self.enabled.iter().any(|name| name == hit.source))
-            .cloned()
-            .collect();
-        let instrumental = lyrics::instrumental(&self.query, &hits);
-        Shown {
-            hits: self.order(hits, &mut Romanizer::new(self.scripts)),
-            instrumental,
-            ranking: self.clone(),
-        }
-    }
-}
-
-/// A held answer ranked for the screen, whether it says the track is instrumental, and what it
-/// was ranked with.
-struct Shown {
-    hits: Vec<LyricsHit>,
-    instrumental: bool,
-    ranking: Ranking,
-}
-
 /// The writing systems the listener reads romanized, none while romanization is off.
-fn scripts_of(settings: &AppSettings) -> Scripts {
+fn shown_scripts(settings: &AppSettings) -> Scripts {
     match settings.romanized_lyrics() {
-        true => {
-            let scripts = settings.romanization_scripts();
-            WritingSystem::ALL
-                .into_iter()
-                .filter(|system| scripts.contains(*system))
-                .collect()
-        }
+        true => settings.romanization_scripts().scripts(),
         false => Scripts::NONE,
-    }
-}
-
-/// Whether `query` asks what [`query_for`] makes of `track` with the key of `provider` and `id`,
-/// compared field by field instead of built and with the length's slack of
-/// [`LyricsQuery::fits_length`].
-fn asks(query: &LyricsQuery, track: &Track, provider: Option<&'static str>, id: &TrackId) -> bool {
-    query.title == track.name
-        && *query.artist == *track.artists
-        && query.album.as_deref() == (!track.album.is_empty()).then_some(&*track.album)
-        && query.fits_length(track.duration)
-        && match (&query.track, provider) {
-            (Some(key), Some(provider)) => key.provider == provider && *id == *key.id,
-            (None, None) => true,
-            _ => false,
-        }
-}
-
-/// Whether a sheet on screen is still the one a romanization was started from: the same lines,
-/// or the same text.
-fn unchanged(now: &music::Lyrics, then: &music::Lyrics) -> bool {
-    match (now, then) {
-        (music::Lyrics::Synced { lines: now }, music::Lyrics::Synced { lines: then }) => {
-            Arc::ptr_eq(now, then)
-        }
-        (now @ music::Lyrics::Plain { .. }, then @ music::Lyrics::Plain { .. }) => now == then,
-        _ => false,
-    }
-}
-
-fn state_for(hits: &[LyricsHit], instrumental: bool) -> LyricsState {
-    match (hits.is_empty(), instrumental) {
-        (false, _) => LyricsState::Ready,
-        (true, true) => LyricsState::Instrumental,
-        (true, false) => LyricsState::Missing,
-    }
-}
-
-/// What to ask about the song a station track says it plays, or `None` while it names no song
-/// with its artist. A station lists none, so an artist means a song is on air. The album holds
-/// the station's name and a station has no length, so both are left out.
-fn station_query(track: &Track) -> Option<LyricsQuery> {
-    (!track.artists.is_empty()).then(|| LyricsQuery {
-        title: track.name.clone(),
-        artist: track.artists.to_string(),
-        ..LyricsQuery::default()
-    })
-}
-
-fn query_for(track: &Track, key: Option<TrackKey>) -> LyricsQuery {
-    LyricsQuery {
-        title: track.name.clone(),
-        artist: track.artists.to_string(),
-        album: (!track.album.is_empty()).then(|| track.album.to_string()),
-        duration: track.duration,
-        track: key,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use music::{Lyrics as Sheet, LyricsHit, LyricsLine, LyricsWord};
-
-    use super::keep_displayed_first;
-
-    fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
-        LyricsHit {
-            source,
-            lyrics,
-            title: "title".to_owned(),
-            artist: "artist".to_owned(),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn a_displayed_karaoke_result_stays_selected_after_final_ranking() {
-        let plain = hit("plain", lyrics::plain("line"));
-        let displayed = hit(
-            "karaoke",
-            Sheet::Synced {
-                lines: vec![LyricsLine {
-                    end: Some(Duration::from_secs(1)),
-                    text: "line".to_owned(),
-                    words: Some(vec![LyricsWord {
-                        start: Duration::ZERO,
-                        end: Duration::from_secs(1),
-                        text: "line".to_owned(),
-                    }]),
-                    ..Default::default()
-                }]
-                .into(),
-            },
-        );
-        let mut final_ranking = vec![plain, displayed.clone()];
-
-        keep_displayed_first(&mut final_ranking, Some(&displayed));
-
-        assert_eq!(final_ranking.first(), Some(&displayed));
     }
 }

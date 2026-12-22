@@ -2,12 +2,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use archive::catalog::SongPage;
 use gpui::{App, Context, Entity, EventEmitter, Task};
+use logic::ai::drop_marked;
 use music::features::{AiMarks, Comments, Radio, Waveforms};
 use music::{AlbumDetail, ArtistProfile, Comment, Contributor, Fans, Track, TrackId};
 use tokio::task::AbortHandle;
 
-use crate::catalog::SongPage;
 use crate::{Io, LyricsState, Session, SessionEvent, Shelf, Sonora, Tally, join};
 
 /// How many songs the page offers to play after the open one.
@@ -415,7 +416,7 @@ impl SongDetail {
             async move {
                 let (mut tracks, _) = radio.track_radio(&seed.to_string(), None).await?;
                 tracks.retain(|track| track.playable && track.id.as_ref() != Some(&seed));
-                crate::ai_filter::drop_marked(marks, &mut tracks).await;
+                drop_marked(marks, &mut tracks).await;
                 tracks.truncate(SIMILAR_LIMIT);
                 anyhow::Ok(tracks)
             },

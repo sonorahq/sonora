@@ -4,123 +4,26 @@
 //! the provider signed in there, finding the others' songs on it, and local files are never
 //! shared. A server or host that cannot do that keeps every member on the session's provider.
 
-mod link;
-mod matches;
-mod server;
-mod wire;
-
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, SharedString, Task};
 use music::features::IsrcLookup;
-use music::{Track, TrackId, TrackMeta};
+use music::{Track, TrackId};
+use rooms::clock::Clock;
+use rooms::link::{Heard, Link};
+use rooms::matches::{self, Found, Localised, Matches, Wanted};
+use rooms::room::{
+    CHECK, CODE_LENGTH, DRIFT, Held, LATE, LOOKING, Mark, NUDGE, RETRIES, Room, apart, asked_for,
+    ids, marked, outgoing, shareable, shared_upcoming, upcoming_ids,
+};
+use rooms::server;
+use rooms::wire::{Capability, Carried, Member, Reason, Reply, Request, Shared, VERSION};
 use tokio::sync::mpsc::UnboundedReceiver;
-
-pub use wire::{Capability, Member};
 
 use crate::{
     AppSettings, Io, Outcome, Playback, Queue, Session, SessionEvent, SessionState, Toasts,
 };
-use link::{Heard, Link};
-use matches::{Found, Localised, Matches, Wanted};
-use wire::{Carried, Reason, Reply, Request, Shared, VERSION};
-
-/// How many digits a session code has.
-pub const CODE_LENGTH: usize = 6;
-/// How many upcoming tracks are shared. The server keeps no more than this either.
-const UPCOMING: usize = 100;
-/// How many of the collection's upcoming tracks are shared after the ones queued by hand. The
-/// rest follow as playback reaches them, so starting a song from a big library does not hand the
-/// session all of it.
-const WINDOW: usize = 20;
-/// How far playback here may stray from the session's before it is moved back in step.
-const DRIFT: Duration = Duration::from_millis(250);
-/// How far it may stray when the session pauses or resumes, or a track here has just loaded,
-/// which is when a seek goes unheard or nearly so.
-const NUDGE: Duration = Duration::from_millis(80);
-/// How near its end the track here may be for the session's move to the next one to wait for
-/// it to play out here, rather than cut it short with a load. It is also how long that wait may
-/// last.
-const LATE: Duration = Duration::from_secs(5);
-/// How often playback here is compared with the session's.
-const CHECK: Duration = Duration::from_secs(2);
-/// How many readings of the server's clock are kept. The one that took the shortest round trip
-/// is trusted.
-const SAMPLES: usize = 8;
-/// How many times a dropped connection is tried again before the session is given up.
-const RETRIES: u32 = 8;
-/// How long the session's song may be looked for here before the listener is told that nothing
-/// came of it. A lookup of its own gives up far sooner, so reaching this means no lookup
-/// answered at all.
-const LOOKING: Duration = Duration::from_secs(30);
-
-/// The session the listener is in, as the server last described it.
-#[derive(Clone, Debug)]
-pub struct Room {
-    pub code: String,
-    /// The slug of the provider the session was started on.
-    pub provider: String,
-    pub members: Vec<Member>,
-    /// What the session asks of every member by now. A member joining on another provider adds
-    /// [`Capability::CrossProvider`] to it, and nothing ever takes one away.
-    needs: Vec<Capability>,
-    /// The id the server knows this app by.
-    you: String,
-}
-
-impl Room {
-    /// Whether the session's members each play from their own provider, finding the others'
-    /// songs on it. Otherwise every member plays from `provider` for now.
-    pub fn cross_provider(&self) -> bool {
-        self.needs.contains(&Capability::CrossProvider)
-    }
-
-    /// Whether someone listening on another service could join as they are. They could once
-    /// every app in the session finds the others' songs on its own service, which an app or a
-    /// server too old to say does not.
-    pub fn takes_any_provider(&self) -> bool {
-        self.members
-            .iter()
-            .all(|member| member.can(Capability::CrossProvider))
-    }
-
-    /// Whether this app hosts the session, so leaving it ends it for everyone.
-    pub fn hosting(&self) -> bool {
-        self.members
-            .iter()
-            .any(|member| member.host && member.id == self.you)
-    }
-
-    pub fn host(&self) -> Option<&Member> {
-        self.members.iter().find(|member| member.host)
-    }
-
-    pub fn is_you(&self, member: &Member) -> bool {
-        member.id == self.you
-    }
-}
-
-/// What playback here looked like when it was last shared or brought in step, so a change made
-/// here can be told apart from one the session made.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Mark {
-    track: Option<TrackId>,
-    playing: bool,
-    /// The shared upcoming tracks, and whether each was queued by hand.
-    upcoming: Vec<(TrackId, bool)>,
-}
-
-/// What playback here is held for, which the controls say while they are off.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Held {
-    /// The song is still being looked for on this service, which is worth saying, since a
-    /// lookup that answers nothing would otherwise read as a dead button.
-    Looking,
-    /// Nothing more will come of it here: this service does not have the song, it could not be
-    /// looked for, or it would not load. The hold lasts until the session moves on.
-    MovingOn,
-}
 
 /// Playback here held for a song of the session that cannot play on this provider. The hold
 /// stands until the session moves on, since nothing here is shared meanwhile, so playback let
@@ -180,8 +83,7 @@ pub struct Listening {
     /// others that arrive in between are older than one of ours and are passed over.
     sent: u64,
     echoed: u64,
-    /// Round trips and clock offsets of the latest pings, in milliseconds.
-    clock: VecDeque<(u64, i64)>,
+    clock: Clock,
     /// Whether the clock read off the server went to the log, which it does once a session, so
     /// a member heard out of step can be told from one whose clock is off.
     clocked: bool,
@@ -257,7 +159,7 @@ impl Listening {
             deferred: None,
             sent: 0,
             echoed: 0,
-            clock: VecDeque::new(),
+            clock: Clock::default(),
             clocked: false,
             checking: None,
             code_shown: false,
@@ -529,7 +431,7 @@ impl Listening {
 
     fn connect(&mut self, first: Request, cx: &mut Context<Self>) {
         let url = self.server(cx);
-        let (link, heard) = Link::open(&self.io, url, first);
+        let (link, heard) = Link::open(&self.io.handle(), url, first);
         self.link = Some(link);
         self.asking = true;
         self.hearing = Some(self.listen(heard, cx));
@@ -1505,7 +1407,7 @@ impl Listening {
         };
         // the server stamps the state as it arrives, by when the track has moved on that far
         let lead = match state.playing {
-            true => self.one_way(),
+            true => self.clock.one_way(),
             false => 0,
         };
         self.sent += 1;
@@ -1524,7 +1426,7 @@ impl Listening {
             seq: self.sent,
         });
         self.shared = Some(Shared {
-            at: self.server_now(),
+            at: self.clock.now(),
             ..state
         });
         self.settle(cx);
@@ -1809,7 +1711,7 @@ impl Listening {
     fn unclamped(&self, state: &Shared) -> Duration {
         let mut at = state.position;
         if state.playing {
-            at += self.server_now().saturating_sub(state.at);
+            at += self.clock.now().saturating_sub(state.at);
         }
         Duration::from_millis(at)
     }
@@ -1823,134 +1725,17 @@ impl Listening {
             .is_some_and(|total| !total.is_zero() && self.unclamped(state) >= total)
     }
 
-    /// Half the round trip of the clock reading that is trusted: how long a message takes to
-    /// reach the server, in milliseconds.
-    fn one_way(&self) -> u64 {
-        self.clock.iter().map(|(trip, _)| *trip).min().unwrap_or(0) / 2
-    }
-
     /// Notes a reading of the server's clock taken by a ping sent at `t`.
     fn sample(&mut self, t: u64, now: u64) {
-        let here = link::now();
-        let trip = here.saturating_sub(t);
-        let offset = now as i64 + (trip / 2) as i64 - here as i64;
-        self.clock.push_back((trip, offset));
-        if self.clock.len() > SAMPLES {
-            self.clock.pop_front();
-        }
+        self.clock.sample(t, now);
         // the reading playback is kept in step by, once a session: a member heard out of step
         // is told from one whose clock is off by how far this strays from the others'
-        if !self.clocked && self.clock.len() >= SAMPLES {
+        if let Some((trip, offset)) = self.clock.settled().filter(|_| !self.clocked) {
             self.clocked = true;
-            let (trip, offset) = self
-                .clock
-                .iter()
-                .min_by_key(|(trip, _)| *trip)
-                .copied()
-                .unwrap_or_default();
             log::info!(
                 "listening {}: the server's clock reads {offset} ms off this one, round trip {trip} ms",
                 self.tag()
             );
         }
     }
-
-    /// The server's clock now, going by the reading with the shortest round trip.
-    fn server_now(&self) -> u64 {
-        let offset = self
-            .clock
-            .iter()
-            .min_by_key(|(trip, _)| *trip)
-            .map_or(0, |(_, offset)| *offset);
-        link::now().saturating_add_signed(offset)
-    }
-}
-
-/// Whether a track means anything to the other members, which a file on this disk does not.
-/// The capabilities of `needs` this app knows. The server only lets this app into a session
-/// whose needs it listed, so a name left out here is one the server passed on from a client
-/// newer than this one, and no rule of this session.
-fn asked_for(needs: &[String]) -> Vec<Capability> {
-    needs
-        .iter()
-        .filter_map(|name| match Capability::read(name) {
-            Some(feature) => Some(feature),
-            None => {
-                log::warn!(
-                    "listening: the session asks for {name}, which this app knows nothing of"
-                );
-                None
-            }
-        })
-        .collect()
-}
-
-fn shareable(track: &Track) -> bool {
-    track.id.as_ref().is_some_and(|id| !id.is_local())
-}
-
-/// What the session is told of `track`: the fields that let the other members find and show it,
-/// so a field added to `Track` later never reaches the server unseen. The cover goes only when
-/// it is public, since a self-hosted server's carries the credentials that fetch it.
-fn outgoing(track: &Track, public_art: bool) -> Track {
-    Track {
-        id: track.id.clone(),
-        name: track.name.clone(),
-        playable: track.playable,
-        artists: track.artists.clone(),
-        artist_refs: track.artist_refs.clone(),
-        album: track.album.clone(),
-        album_artist: track.album_artist.clone(),
-        album_id: track.album_id.clone(),
-        cover: track.cover.clone().filter(|_| public_art),
-        duration: track.duration,
-        explicit: track.explicit,
-        meta: TrackMeta {
-            isrc: track.meta.isrc.clone(),
-            ..TrackMeta::default()
-        }
-        .into(),
-        ..Track::default()
-    }
-}
-
-/// The upcoming tracks of `queue` a session sees: those queued by hand and the next `WINDOW` of
-/// the collection's, no more than `UPCOMING` in all, each with whether it was queued by hand.
-fn shared_upcoming(queue: &Queue) -> Vec<(Track, bool)> {
-    queue
-        .shared_upcoming(WINDOW)
-        .take(UPCOMING)
-        .map(|(track, queued)| (track.clone(), queued))
-        .collect()
-}
-
-/// The ids of what [`shared_upcoming`] lists, read from the queue without copying a track. A
-/// mark is taken on every position report while in a session, and needs only these.
-fn upcoming_ids(queue: &Queue) -> Vec<(TrackId, bool)> {
-    queue
-        .shared_upcoming(WINDOW)
-        .take(UPCOMING)
-        .filter_map(|(track, queued)| Some((track.id.clone()?, queued)))
-        .collect()
-}
-
-/// Which of the upcoming tracks were queued by hand, by index, the way a state carries it.
-fn marked(queued: Vec<bool>) -> Vec<usize> {
-    queued
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, queued)| queued.then_some(index))
-        .collect()
-}
-
-/// The ids of `tracks`, and whether each was queued by hand.
-fn ids(tracks: &[(Track, bool)]) -> Vec<(TrackId, bool)> {
-    tracks
-        .iter()
-        .filter_map(|(track, queued)| Some((track.id.clone()?, *queued)))
-        .collect()
-}
-
-fn apart(a: Duration, b: Duration) -> Duration {
-    a.abs_diff(b)
 }

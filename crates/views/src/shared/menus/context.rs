@@ -14,8 +14,8 @@ use music::{
 };
 use router::{Destination, navigate};
 use state::{
-    Addition, Collection, Detail, History, Library, Origin, Playback, Progress, QueuePlacement,
-    Shelf, Sonora,
+    Addition, Collection, Detail, History, Library, Origin, PinOrigin as _, Playback, Progress,
+    QueuePlacement, Shelf, Sonora,
 };
 use ui::{
     ActiveTheme as _, ArrowRing, Button, Hint, Menu, MenuItem, MenuPress, MenuSearch, Perch, Pin,
@@ -1780,7 +1780,7 @@ fn collection_queue_items(origin: Origin, playback: Entity<Playback>, cx: &App) 
 }
 
 fn transport_items(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Vec<MenuItem> {
-    let Some(played) = Origin::of_pin(pin) else {
+    let Some(played) = pin.plays() else {
         return Vec::new();
     };
     let seed = match pin.kind {
@@ -1825,7 +1825,7 @@ fn transport_items(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Vec<MenuI
 fn radio_item(
     seed: RadioSeed,
     id: &ItemId,
-    name: impl Into<SharedString>,
+    name: impl Into<Arc<str>>,
     playback: &Entity<Playback>,
     cx: &App,
 ) -> Option<MenuItem> {

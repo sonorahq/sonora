@@ -62,6 +62,8 @@ const THUMBNAILS: [fn(&str, u32) -> Option<String>; 8] = [
 
 fn main() -> ExitCode {
     memory::tune();
+    // The services Sonora talks to hear the version of this app, not that of the shared crates.
+    agent::introduce(env!("CARGO_PKG_VERSION"));
     if let Some(code) = webview::probed() {
         exit(code);
     }
