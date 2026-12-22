@@ -877,10 +877,12 @@ fn buttons(
 ) -> Option<Vec<Button>> {
     let mut buttons = Vec::new();
     if settings.discord_provider_button()
+        && session.features_of(Shelf::Streaming).has::<PublicService>()
         && let Some((provider, id)) = track
         && let Some(url) = session
             .client_of(Shelf::Streaming)
             .and_then(|client| client.share_url(MediaKind::Track, id))
+            .filter(|url| linkable(url))
     {
         buttons.push(Button {
             label: format!("Listen on {}", provider.name()),

@@ -19,10 +19,14 @@ use gpui::{
     Subscription, Window, div, px, relative, rgb, rgba, svg,
 };
 use i18n::t;
-use state::{DiscordBadge, DiscordDisplay, DiscordName, Sonora};
+use music::features::PublicService;
+use state::{DiscordBadge, DiscordDisplay, DiscordName, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Glowing as _;
-use ui::{Artwork, HoverFade, Label, Menu, MenuItem, Picker, Popover, Popovers, Text, tabular};
+use ui::{
+    Artwork, HoverFade, Label, Menu, MenuItem, Perch, Picker, Popover, Popovers, Text, Tipped as _,
+    tabular,
+};
 
 use super::PreviewFrame;
 use super::Tick;
@@ -217,6 +221,10 @@ pub(in crate::screens::settings) fn preview(
             Some((slug, name, name))
         });
     let local = sample.id.as_ref().is_some_and(music::TrackId::is_local);
+    // only a public service gives a track a page Discord can link to: local files and the
+    // listener's own libraries (Subsonic, Plex, Jellyfin) show the preview button in warning
+    // colours instead, since Discord's own status never carries it for them
+    let provider_link = !local && session.features_of(Shelf::Streaming).has::<PublicService>();
     // a local track belongs to the local files, so the button it would have stood for is the
     // one of the service in use, and there is none to offer while no service is
     let listen_on = match local {
@@ -310,18 +318,18 @@ pub(in crate::screens::settings) fn preview(
             (view.popovers.clone(), menu)
         }),
     };
-    // the provider's button never goes out with hidden details or a local file, so the card
-    // leaves it out for them, except that a local track shown on the card still offers it
-    // while the card can be changed, as the card is the one place it is turned on and off
+    // the provider's button never goes out with hidden details; for a source without a public
+    // track page the preview keeps it toggleable in a warning outline instead
     let mut buttons = Vec::new();
     if !hidden
-        && (!local || on)
+        && (provider_link || on)
         && let Some(name) = listen_on
     {
         buttons.push(Link {
             id: "discord-preview-provider-button",
             label: t!("settings-discord-preview-listen-on", provider = name),
             on: provider_button,
+            note: (!provider_link).then(|| t!("settings-discord-provider-button-warning")),
             press: on.then(|| -> Press {
                 Box::new(cx.listener(move |this, _, _, cx| {
                     this.settings.update(cx, |settings, cx| {
@@ -335,6 +343,7 @@ pub(in crate::screens::settings) fn preview(
         id: "discord-preview-sonora-button",
         label: t!("get-sonora"),
         on: sonora_button,
+        note: None,
         press: on.then(|| -> Press {
             Box::new(cx.listener(move |this, _, _, cx| {
                 this.settings.update(cx, |settings, cx| {
@@ -435,11 +444,11 @@ pub(in crate::screens::settings) fn preview(
         )
         .when(!buttons.is_empty(), |card| {
             card.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(BUTTON_GAP)
-                    .children(buttons.into_iter().map(link)),
+                div().flex().flex_col().gap(BUTTON_GAP).children(
+                    buttons
+                        .into_iter()
+                        .map(|item| link(item, theme.status_warning)),
+                ),
             )
         });
 
@@ -565,26 +574,32 @@ enum Face {
     Sonora,
 }
 
-/// One button under the status: its id, its label, whether the status carries it, and what a
-/// click on it does while the card can be changed.
+/// One button under the status: its id, its label, whether the status carries it, what a click
+/// on it does while the card can be changed, and the warning shown in place of Discord's own
+/// button for a source that has no public track page.
 struct Link {
     id: &'static str,
     label: SharedString,
     on: bool,
+    note: Option<SharedString>,
     press: Option<Press>,
 }
 
 /// A button under the status the way Discord draws it while `on`, with a cross at its right end
-/// while it can be changed, or a dashed outline with a plus while off. One that can be changed
-/// is a toggle button to screen readers, and a plain button otherwise.
-fn link(link: Link) -> impl IntoElement {
+/// while it can be changed, or a dashed outline with a plus while off. A button with a `note`
+/// draws its outline in the warning colour and shows the note on hover, since Discord leaves it
+/// out of the status. One that can be changed is a toggle button to screen readers, and a plain
+/// button otherwise.
+fn link(link: Link, warning: Hsla) -> impl IntoElement {
     let Link {
         id,
         label,
         on,
+        note,
         press,
     } = link;
     let editable = press.is_some();
+    let noted = note.is_some();
 
     div()
         .id(id)
@@ -592,6 +607,11 @@ fn link(link: Link) -> impl IntoElement {
         .aria_label(label.clone())
         .when(editable, |this| {
             this.aria_toggled(gpui::accesskit::Toggled::from(on))
+        })
+        .when_some(note, |this, note| {
+            this.aria_description(note.clone())
+                .tip_label(note, Perch::Below)
+                .tooltip_show_delay(Duration::ZERO)
         })
         .relative()
         .h(BUTTON_HEIGHT)
@@ -603,9 +623,14 @@ fn link(link: Link) -> impl IntoElement {
         .rounded(BUTTON_RADIUS)
         .text_size(BUTTON_SIZE)
         .font_weight(FontWeight::MEDIUM)
-        .map(|this| match on {
-            true => this.bg(rgb(BUTTON)).text_color(rgb(BUTTON_TEXT)),
-            false => this
+        .map(|this| match (on, noted) {
+            (true, false) => this.bg(rgb(BUTTON)).text_color(rgb(BUTTON_TEXT)),
+            (true, true) => this
+                .bg(rgb(BUTTON))
+                .text_color(rgb(BUTTON_TEXT))
+                .border_1()
+                .border_color(warning),
+            (false, false) => this
                 .border_1()
                 .border_dashed()
                 .border_color(rgba(GHOST_EDGE))
@@ -616,6 +641,18 @@ fn link(link: Link) -> impl IntoElement {
                         .size(PLUS)
                         .flex_none()
                         .text_color(rgba(GHOST_TEXT)),
+                ),
+            (false, true) => this
+                .border_1()
+                .border_dashed()
+                .border_color(warning)
+                .text_color(warning)
+                .child(
+                    svg()
+                        .path(icons::path("icons/plus.svg"))
+                        .size(PLUS)
+                        .flex_none()
+                        .text_color(warning),
                 ),
         })
         .child(label)

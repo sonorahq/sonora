@@ -256,6 +256,7 @@ settings-discord-hide-on-connect = Hide during Spotify Connect
 settings-discord-hide-on-connect-detail = Leave the status to Spotify's own while Sonora plays as a Spotify device or another device plays
 settings-discord-buttons = Buttons
 settings-discord-buttons-detail = Links under the status for your friends to open, one to the track on its service and one to Sonora
+settings-discord-provider-button-warning = Only appears for tracks from public services, not local files, Subsonic, Plex or Jellyfin
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Discord status preview
