@@ -30,7 +30,7 @@ use music::{
     PlaybackFactory, Player, TrackId, TrackSignal, Tuning, Unplayable,
 };
 use sound::audio::{Chain, Volume};
-use sound::decode::Decoded;
+use sound::decode::{Codec, Decoded};
 use sound::sink::{Cue, Paced, packet, watch_for_output};
 use sound::spectrum::Spectrum;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -112,8 +112,21 @@ pub trait Fetch: Send + Sync + 'static {
         None
     }
 
-    /// How the track is encoded, when the fetch learned it. The signal path shows it.
+    /// How the track is encoded, when the fetch learned it. The signal path shows it, and what
+    /// the decoder finds in the stream when this says nothing.
     fn encoding(&self, _loaded: &Self::Loaded) -> Option<Encoding> {
+        None
+    }
+
+    /// The bit rate of the stream in kilobits a second, for a fetch that learned it and leaves
+    /// `encoding` to the decoder, which cannot tell it.
+    fn kbps(&self, _loaded: &Self::Loaded) -> Option<u32> {
+        None
+    }
+
+    /// Whether the server converted the file it holds before sending it. The default says
+    /// nothing, which suits a service that streams its own encodes.
+    fn converted(&self, _loaded: &Self::Loaded) -> Option<bool> {
         None
     }
 
@@ -1183,7 +1196,11 @@ impl<F: Fetch> Playing<F> {
     /// Reports what this track decodes to and the gain it plays at as a `Signal` event.
     fn announce(&self, fetch: &F, normalise: bool, events: &UnboundedSender<PlaybackEvent>) {
         let track = TrackSignal {
-            encoding: fetch.encoding(&self.loaded),
+            encoding: fetch.encoding(&self.loaded).or_else(|| {
+                let kbps = fetch.kbps(&self.loaded).unwrap_or(0);
+                Some(encoding(self.source.codec()?, self.rate, kbps))
+            }),
+            converted: fetch.converted(&self.loaded),
             rate: self.rate,
             channels: self.channels,
             normalisation: match normalise {
@@ -1223,6 +1240,19 @@ impl<F: Fetch> Playing<F> {
         let wanted = self.samples(frames);
         let samples = self.source.take(wanted, self.gain, samples);
         (!samples.is_empty()).then_some(samples)
+    }
+}
+
+/// What a decoder found a stream at `rate` to be encoded as, with `kbps` for a lossy one.
+fn encoding(codec: Codec, rate: u32, kbps: u32) -> Encoding {
+    match codec {
+        Codec::Flac { depth } => Encoding::Flac { depth, rate },
+        Codec::Alac { depth } => Encoding::Alac { depth },
+        Codec::Pcm { depth } => Encoding::Pcm { depth },
+        Codec::Aac => Encoding::Aac { kbps },
+        Codec::Vorbis => Encoding::Vorbis { kbps },
+        Codec::Mp3 => Encoding::Mp3 { kbps },
+        Codec::Opus => Encoding::Opus { kbps },
     }
 }
 

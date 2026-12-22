@@ -12,6 +12,11 @@ use std::time::Duration;
 use rodio::Source;
 use rodio::decoder::DecoderBuilder;
 use rodio::source::SeekError;
+use symphonia::core::codecs::audio::AudioCodecParameters;
+use symphonia::core::codecs::audio::well_known::{
+    CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_PCM_MULAW,
+    CODEC_ID_PCM_S32LE, CODEC_ID_VORBIS,
+};
 
 use crate::aac::Aac;
 use crate::audio::Trimmed;
@@ -76,9 +81,47 @@ pub fn builder() -> DecoderBuilder<Media> {
         .with_symphonia_decoder::<Opus>()
 }
 
+/// The codec a stream is in, with the bits per sample of a lossless one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codec {
+    Flac { depth: u8 },
+    Alac { depth: u8 },
+    Pcm { depth: u8 },
+    Aac,
+    Vorbis,
+    Mp3,
+    Opus,
+}
+
+impl Codec {
+    /// The codec a decoder was opened for. `None` for one not listed here, and for a lossless
+    /// stream that does not say its bit depth.
+    fn of(params: &AudioCodecParameters) -> Option<Self> {
+        let depth = || u8::try_from(params.bits_per_coded_sample.or(params.bits_per_sample)?).ok();
+        Some(match params.codec {
+            CODEC_ID_FLAC => Self::Flac { depth: depth()? },
+            // only the cookie an ALAC stream opens with names its depth, in its sixth byte
+            CODEC_ID_ALAC => Self::Alac {
+                depth: *params.extra_data.as_deref()?.get(5)?,
+            },
+            CODEC_ID_AAC => Self::Aac,
+            CODEC_ID_VORBIS => Self::Vorbis,
+            CODEC_ID_MP3 => Self::Mp3,
+            CODEC_ID_OPUS => Self::Opus,
+            codec if (CODEC_ID_PCM_S32LE..=CODEC_ID_PCM_MULAW).contains(&codec) => {
+                Self::Pcm { depth: depth()? }
+            }
+            _ => return None,
+        })
+    }
+}
+
 /// A track's decoder as the engine plays it: every sample the decoder yields, or the part of
 /// them an MP4 edit list says should be heard.
-pub struct Decoded(Inner);
+pub struct Decoded {
+    inner: Inner,
+    codec: Option<Codec>,
+}
 
 enum Inner {
     Whole(rodio::Decoder<'static, Media>),
@@ -88,7 +131,10 @@ enum Inner {
 impl Decoded {
     /// Every sample `decoder` yields.
     pub fn new(decoder: rodio::Decoder<'static, Media>) -> Self {
-        Self(Inner::Whole(decoder))
+        Self {
+            codec: decoder.codec_params().and_then(Codec::of),
+            inner: Inner::Whole(decoder),
+        }
     }
 
     /// The samples of `decoder` from `skip` on, and only the `take` that follow when it is
@@ -98,25 +144,33 @@ impl Decoded {
         skip: Duration,
         take: Option<Duration>,
     ) -> Self {
-        Self(Inner::Trimmed(Trimmed::new(decoder, skip, take)))
+        Self {
+            codec: decoder.codec_params().and_then(Codec::of),
+            inner: Inner::Trimmed(Trimmed::new(decoder, skip, take)),
+        }
+    }
+
+    /// The codec the stream itself turned out to be in, when it is one Sonora names.
+    pub fn codec(&self) -> Option<Codec> {
+        self.codec
     }
 
     pub fn channels(&self) -> u16 {
-        match &self.0 {
+        match &self.inner {
             Inner::Whole(decoder) => decoder.channels().get(),
             Inner::Trimmed(trimmed) => trimmed.channels().get(),
         }
     }
 
     pub fn sample_rate(&self) -> u32 {
-        match &self.0 {
+        match &self.inner {
             Inner::Whole(decoder) => decoder.sample_rate().get(),
             Inner::Trimmed(trimmed) => trimmed.sample_rate().get(),
         }
     }
 
     pub fn try_seek(&mut self, position: Duration) -> Result<(), SeekError> {
-        match &mut self.0 {
+        match &mut self.inner {
             Inner::Whole(decoder) => decoder.try_seek(position),
             Inner::Trimmed(trimmed) => trimmed.try_seek(position),
         }
@@ -125,7 +179,7 @@ impl Decoded {
     /// Pulls up to `wanted` samples onto the end of `samples`, each multiplied by `gain`, and
     /// hands the buffer back. Fewer than `wanted` means the track ended.
     pub fn take(&mut self, wanted: usize, gain: f32, samples: Vec<f32>) -> Vec<f32> {
-        match &mut self.0 {
+        match &mut self.inner {
             Inner::Whole(decoder) => fill(decoder, wanted, gain, samples),
             Inner::Trimmed(trimmed) => fill(trimmed, wanted, gain, samples),
         }
@@ -138,4 +192,25 @@ fn fill(source: &mut impl Source, wanted: usize, gain: f32, mut samples: Vec<f32
         samples.push(sample * gain);
     }
     samples
+}
+
+#[cfg(test)]
+mod tests {
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_PCM_S24LE;
+
+    use super::*;
+
+    #[test]
+    fn a_lossless_codec_comes_with_its_bit_depth() {
+        let mut alac = AudioCodecParameters::new();
+        alac.for_codec(CODEC_ID_ALAC);
+        assert_eq!(Codec::of(&alac), None, "no cookie");
+        let cookie = [0, 0, 16, 0, 0, 24, 40, 10, 14, 2, 0, 255];
+        alac.with_extra_data(Box::new(cookie));
+        assert_eq!(Codec::of(&alac), Some(Codec::Alac { depth: 24 }));
+
+        let mut pcm = AudioCodecParameters::new();
+        pcm.for_codec(CODEC_ID_PCM_S24LE).with_bits_per_sample(24);
+        assert_eq!(Codec::of(&pcm), Some(Codec::Pcm { depth: 24 }));
+    }
 }

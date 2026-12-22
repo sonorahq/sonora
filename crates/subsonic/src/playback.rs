@@ -24,6 +24,9 @@ use sound::stream::{Plain, Stream};
 
 use crate::client::{Details, SubsonicClient};
 
+/// How long a kept track lets the server take to say its length and loudness.
+const DETAILS_PATIENCE: Duration = Duration::from_secs(5);
+
 /// A track downloading, and what the server says about its length and loudness.
 #[derive(Clone)]
 pub struct Loaded {
@@ -33,6 +36,8 @@ pub struct Loaded {
     /// What a seek past the download fetches the file through. Only an original file the server
     /// sends with a length and answers ranges for has one, and a kept track is whole without it.
     file: Option<Arc<ranged::File>>,
+    /// Whether the server converted the file before sending it, when that could be told.
+    converted: Option<bool>,
 }
 
 /// Starts the playback engine for a session, signed in or offline.
@@ -63,14 +68,21 @@ struct Facts {
     duration_ms: Option<u64>,
     lufs: Option<f32>,
     peak: Option<f32>,
+    #[serde(default)]
+    kbps: Option<u32>,
+    #[serde(default)]
+    converted: Option<bool>,
 }
 
-impl From<Details> for Facts {
-    fn from(details: Details) -> Self {
+impl Facts {
+    /// The facts of a track that arrived as a response `sent` bytes long.
+    fn new(details: &Details, sent: Option<u64>) -> Self {
         Self {
             duration_ms: details.duration.map(|duration| duration.as_millis() as u64),
             lufs: details.loudness.map(|loudness| loudness.lufs),
             peak: details.loudness.and_then(|loudness| loudness.peak),
+            kbps: details.kbps,
+            converted: converted(sent, details.size),
         }
     }
 }
@@ -101,19 +113,36 @@ impl Subsonic {
             .ok()?;
         let prepared = Prepared::load(&mut stream, None).await.ok()?;
         log::debug!("playback: {id} started from the vault");
-        let details = facts.map_or_else(Details::default, |facts| Details {
-            duration: facts.duration_ms.map(Duration::from_millis),
-            loudness: facts.lufs.map(|lufs| Loudness {
-                lufs,
-                peak: facts.peak,
-            }),
-            label: None,
-        });
+        // a small file can arrive whole before the server says anything of it, and a copy kept
+        // that way asks again
+        let (details, converted) = match facts.filter(|facts| facts.duration_ms.is_some()) {
+            Some(facts) => (
+                Details {
+                    duration: facts.duration_ms.map(Duration::from_millis),
+                    loudness: facts.lufs.map(|lufs| Loudness {
+                        lufs,
+                        peak: facts.peak,
+                    }),
+                    kbps: facts.kbps,
+                    size: None,
+                    label: None,
+                },
+                facts.converted,
+            ),
+            None => {
+                let details = tokio::time::timeout(DETAILS_PATIENCE, self.client.details(id))
+                    .await
+                    .unwrap_or_default();
+                let converted = converted(Some(kept.length), details.size);
+                (details, converted)
+            }
+        };
         Some(Loaded {
             stream,
             details,
             prepared,
             file: None,
+            converted,
         })
     }
 }
@@ -132,7 +161,7 @@ impl Fetch for Subsonic {
 
     /// Opens the stream and asks for the length and loudness at the same time, so neither round
     /// trip waits on the other. The preroll usually covers the lookup entirely. A kept track
-    /// asks the server nothing.
+    /// asks the server nothing unless it was kept without them.
     async fn load(&self, track: &TrackId, ask: Ask) -> Result<Loaded> {
         let id = track.require_provider()?;
         if let Some(loaded) = self.recall(id, ask.transcode).await {
@@ -154,7 +183,7 @@ impl Fetch for Subsonic {
                     Some(shelf) => {
                         let told = told.clone();
                         let facts = move || {
-                            let facts = told.get().cloned().map(Facts::from);
+                            let facts = told.get().map(|details| Facts::new(details, total));
                             serde_json::to_vec(&facts).ok()
                         };
                         shelf.keep(id, &self.variant(ask.transcode), facts, response)
@@ -170,7 +199,7 @@ impl Fetch for Subsonic {
                 let file = remote
                     .filter(|_| seekable)
                     .and_then(|remote| remote.file("subsonic", id, self.media.clone(), &stream));
-                anyhow::Ok((stream, prepared, file))
+                anyhow::Ok((stream, prepared, file, total))
             },
             async {
                 let details = self.client.details(id).await;
@@ -178,8 +207,9 @@ impl Fetch for Subsonic {
                 details
             },
         );
-        let (stream, prepared, file) = stream?;
+        let (stream, prepared, file, total) = stream?;
         Ok(Loaded {
+            converted: converted(total, details.size),
             stream,
             details,
             prepared,
@@ -198,6 +228,17 @@ impl Fetch for Subsonic {
 
     fn loudness(&self, loaded: &Loaded) -> Option<Loudness> {
         loaded.details.loudness
+    }
+
+    /// The bit rate the server states, which is that of the file and not of a conversion.
+    fn kbps(&self, loaded: &Loaded) -> Option<u32> {
+        (loaded.converted == Some(false))
+            .then_some(loaded.details.kbps)
+            .flatten()
+    }
+
+    fn converted(&self, loaded: &Loaded) -> Option<bool> {
+        loaded.converted
     }
 
     async fn downloaded(&self, loaded: &Loaded) {
@@ -264,5 +305,33 @@ impl Fetch for Subsonic {
     /// every seek starts a fresh one that knows the length if the download has ended by then.
     fn reopen_to_seek(&self) -> bool {
         true
+    }
+}
+
+/// Whether a response `sent` bytes long is a conversion of the file the server holds, which is
+/// `held` bytes. The server may convert a track it was asked nothing about, or send the file as
+/// it is when it already fits what was asked, so only the response tells. It cannot name a
+/// length while it still converts, so none means it does.
+fn converted(sent: Option<u64>, held: Option<u64>) -> Option<bool> {
+    match sent {
+        Some(sent) => held.map(|held| sent != held),
+        None => Some(true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::converted;
+
+    #[test]
+    fn a_response_as_long_as_the_file_is_the_file() {
+        assert_eq!(converted(Some(900), Some(900)), Some(false));
+        assert_eq!(
+            converted(Some(300), Some(900)),
+            Some(true),
+            "kept by the server"
+        );
+        assert_eq!(converted(None, Some(900)), Some(true), "still converting");
+        assert_eq!(converted(Some(900), None), None, "the server did not say");
     }
 }

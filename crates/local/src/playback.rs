@@ -100,6 +100,11 @@ impl Fetch for Local {
         loaded.encoding
     }
 
+    /// A file plays as it is. What a station does to its broadcast is not known.
+    fn converted(&self, loaded: &Loaded) -> Option<bool> {
+        loaded.tuned.is_none().then_some(false)
+    }
+
     fn titles(&self, loaded: &Loaded) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         loaded.tuned.as_ref().map(Tuned::titles)
     }
