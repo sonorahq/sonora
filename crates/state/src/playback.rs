@@ -4099,8 +4099,10 @@ impl Playback {
     }
 
     /// Rebuilds the streaming engine after the provider changed which engine it plays through,
-    /// and lifts a refusal the old one ran into. The track carries over where it stands.
+    /// and lifts a refusal the old one ran into. The track carries over where it stands. What the
+    /// old engine said of its sound is dropped, since Soloist reports nothing to replace it.
     pub(crate) fn switch_engine(&mut self, cx: &mut Context<Self>) {
+        self.signals.retain(|(id, _)| id.plays_locally());
         self.refused = None;
         self.failures = 0;
         self.restart_engine(cx);

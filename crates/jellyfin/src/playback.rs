@@ -37,8 +37,9 @@ pub struct Loaded {
     /// What a seek past the download fetches the file through. Only an original file the server
     /// sends with a length and answers ranges for has one, and a kept track is whole without it.
     file: Option<Arc<ranged::File>>,
-    /// The server sent the file as it is, rather than converting it.
-    original: bool,
+    /// Whether the server converted the file before sending it. `None` for a copy kept without
+    /// it noted.
+    converted: Option<bool>,
 }
 
 /// Starts the playback engine for a session, signed in or offline.
@@ -71,15 +72,18 @@ struct Facts {
     peak: Option<f32>,
     #[serde(default)]
     encoding: Option<Encoding>,
+    #[serde(default)]
+    converted: Option<bool>,
 }
 
-impl From<Details> for Facts {
-    fn from(details: Details) -> Self {
+impl Facts {
+    fn new(details: &Details, converted: bool) -> Self {
         Self {
             duration_ms: details.duration.map(|duration| duration.as_millis() as u64),
             lufs: details.loudness.map(|loudness| loudness.lufs),
             peak: details.loudness.and_then(|loudness| loudness.peak),
             encoding: details.encoding,
+            converted: Some(converted),
         }
     }
 }
@@ -110,8 +114,10 @@ impl Jellyfin {
             .ok()?;
         let prepared = Prepared::load(&mut stream, None).await.ok()?;
         log::debug!("playback: {id} started from the vault");
-        // a copy kept before its facts arrived asks the server for them again
-        let details = match facts {
+        // a download is found whatever is asked for now, so only its own facts can tell
+        let converted = facts.as_ref().and_then(|facts| facts.converted);
+        // a copy kept before the server said anything of it asks again
+        let details = match facts.filter(|facts| facts.duration_ms.is_some()) {
             Some(facts) => Details {
                 duration: facts.duration_ms.map(Duration::from_millis),
                 loudness: facts.lufs.map(|lufs| Loudness {
@@ -128,7 +134,7 @@ impl Jellyfin {
             details,
             prepared,
             file: None,
-            original: transcode == Transcode::default(),
+            converted,
         })
     }
 
@@ -171,6 +177,7 @@ impl Fetch for Jellyfin {
                 };
                 let response = self.client.open_stream(http, id, ask.transcode).await?;
                 let total = response.content_length();
+                let converted = converted(ask.transcode, total);
                 let remote = Remote::new(&response)
                     .map(|remote| remote.authorized(self.client.server(), &self.client.header));
                 let seekable = original && ranged::ranges(&response);
@@ -178,8 +185,8 @@ impl Fetch for Jellyfin {
                     Some(shelf) => {
                         let told = told.clone();
                         let facts = move || {
-                            let facts = told.get().cloned().map(Facts::from);
-                            serde_json::to_vec(&facts).ok()
+                            let details = told.get().cloned().unwrap_or_default();
+                            serde_json::to_vec(&Facts::new(&details, converted)).ok()
                         };
                         shelf.keep(id, &self.variant(ask.transcode), facts, response)
                     }
@@ -194,7 +201,7 @@ impl Fetch for Jellyfin {
                 let file = remote
                     .filter(|_| seekable)
                     .and_then(|remote| remote.file("jellyfin", id, self.media.clone(), &stream));
-                anyhow::Ok((stream, prepared, file))
+                anyhow::Ok((stream, prepared, file, converted))
             },
             async {
                 let details = self.details(id).await;
@@ -202,13 +209,13 @@ impl Fetch for Jellyfin {
                 details
             },
         );
-        let (stream, prepared, file) = stream?;
+        let (stream, prepared, file, converted) = stream?;
         Ok(Loaded {
             stream,
             details,
             prepared,
             file,
-            original,
+            converted: Some(converted),
         })
     }
 
@@ -226,9 +233,15 @@ impl Fetch for Jellyfin {
     }
 
     /// The file's own encoding. A converted stream is whatever the conversion made, which the
-    /// server does not describe, so it reports none.
+    /// server does not describe, so it is left to the decoder.
     fn encoding(&self, loaded: &Loaded) -> Option<Encoding> {
-        loaded.original.then_some(loaded.details.encoding).flatten()
+        (loaded.converted == Some(false))
+            .then_some(loaded.details.encoding)
+            .flatten()
+    }
+
+    fn converted(&self, loaded: &Loaded) -> Option<bool> {
+        loaded.converted
     }
 
     fn gated(&self, error: &anyhow::Error) -> bool {
@@ -300,5 +313,16 @@ impl Fetch for Jellyfin {
     /// starts a fresh one that can seek freely once the download has ended.
     fn reopen_to_seek(&self) -> bool {
         true
+    }
+}
+
+/// Whether a response `sent` bytes long to a track asked for as `transcode` is a conversion. A
+/// bitrate cap alone leaves a file that fits as it is, with its length, which the server cannot
+/// name while it converts.
+fn converted(transcode: Transcode, sent: Option<u64>) -> bool {
+    match (transcode.codec, transcode.bitrate) {
+        (None, None) => false,
+        (Some(_), _) => true,
+        (None, Some(_)) => sent.is_none(),
     }
 }

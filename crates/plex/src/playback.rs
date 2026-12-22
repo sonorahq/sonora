@@ -139,6 +139,11 @@ impl Fetch for Plex {
         loaded.details.loudness
     }
 
+    /// Plex is only ever asked for the file itself.
+    fn converted(&self, _loaded: &Loaded) -> Option<bool> {
+        Some(false)
+    }
+
     async fn downloaded(&self, loaded: &Loaded) {
         loaded.stream.finished().await;
     }

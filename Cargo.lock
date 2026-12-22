@@ -6636,7 +6636,7 @@ dependencies = [
 [[package]]
 name = "rodio"
 version = "0.22.2"
-source = "git+https://github.com/sonorahq/rodio?rev=d746358c795fd905a80ee1a28fca2dce14d5205b#d746358c795fd905a80ee1a28fca2dce14d5205b"
+source = "git+https://github.com/sonorahq/rodio?rev=6af0170e8d9792a5ff1681087644bcc5eb544f2b#6af0170e8d9792a5ff1681087644bcc5eb544f2b"
 dependencies = [
  "atomic_float",
  "cpal",

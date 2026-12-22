@@ -156,9 +156,17 @@ sonora search daft punk --json | jq -r '.[0].link'
   "volume": 80,
   "shuffle": false,
   "repeat": "off",
-  "provider": "spotify",
+  "provider": "subsonic",
   "liked": true,
-  "origin": { "kind": "album", "id": "…", "name": "Discovery" }
+  "origin": { "kind": "album", "id": "…", "name": "Discovery" },
+  "audio": {
+    "codec": "flac",
+    "sample_rate": 44100,
+    "bit_depth": 16,
+    "bitrate": null,
+    "transcoded": false,
+    "output_device": "USB DAC"
+  }
 }
 ```
 
@@ -187,11 +195,31 @@ An empty queue prints `Queue is empty.` as text, and the same shape with empty l
 queued from, `null` when it was queued on its own; its `kind` is `album`, `playlist`, `artist`,
 `radio`, `liked` or `local`.
 
+`audio` says how the track reaches the output, and whatever Sonora does not know in it is `null`:
+
+- `codec` is `flac`, `alac`, `pcm`, `aac`, `vorbis`, `mp3` or `opus`, as the stream arrives. A
+  lossless one has a `bit_depth`, a lossy one a `bitrate` in kilobits a second.
+- `sample_rate` is the rate the track decodes to in hertz, before Sonora resamples it to the
+  device's.
+- `transcoded` is whether a Subsonic or Jellyfin server converted its file before sending it. It is
+  `false` for a file sent as it is, a Plex track and a local file, and `null` for a service that
+  streams its own encodes, such as Spotify.
+- `output_device` is the device's name in the app's output picker.
+
+The whole of `audio` is `null` while another device plays. The codec arrives a moment after a track
+starts loading, as another line of `watch`:
+
+```sh
+sonora current --json | jq -r '.audio.output_device'
+sonora watch | jq --unbuffered -r 'select(.audio.transcoded) | .track.title'
+```
+
 ### Watching
 
 `watch` prints what plays as `current` does, then again on every change of the track, the state,
-the volume, shuffle or repeat, one line of JSON each, for a status bar to follow without asking
-every second. `--position` also prints a line every second while a track plays, for a clock.
+the volume, shuffle, repeat or the `audio`, one line of JSON each, for a status bar to follow
+without asking every second. `--position` also prints a line every second while a track plays, for a
+clock.
 
 ```sh
 sonora watch | jq --unbuffered -r '.track.title // ""'
