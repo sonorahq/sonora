@@ -38,6 +38,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Blurred visualizer bars no longer flicker dark along the bottom of the player.
 - Spotify keeps working after the computer wakes from a long sleep.
 - Tidal albums on High and Low quality play without a gap between songs.
+- Symlinked themes load, so Home Manager can manage them.
 
 ## [0.55.1] - 2026-12-20
 
