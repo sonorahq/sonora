@@ -357,6 +357,8 @@ pub struct Playback {
     signals: VecDeque<(TrackId, TrackSignal)>,
     repeat: Repeat,
     radio: bool,
+    /// Clear suppresses automatic radio until the listener starts playback afresh.
+    radio_suppressed: bool,
     /// The track the current similar-tracks suggestions were drawn from.
     seeded: Option<TrackId>,
     /// The station the queue is playing, while the provider has more of it.
@@ -572,6 +574,7 @@ impl Playback {
             signals: VecDeque::new(),
             repeat,
             radio,
+            radio_suppressed: false,
             seeded: None,
             station: None,
             topping: None,
@@ -903,6 +906,7 @@ impl Playback {
 
     /// Plays a track the user picked, from its start.
     pub fn play(&mut self, track: &Track, cx: &mut Context<Self>) {
+        self.radio_suppressed = false;
         self.load_after(track, Start::Pick, cx);
     }
 
@@ -1161,6 +1165,7 @@ impl Playback {
         else {
             return;
         };
+        self.radio_suppressed = false;
         self.leave_station(cx);
         self.station = station;
         self.note_station(cx);
@@ -1366,8 +1371,10 @@ impl Playback {
         if self.steered(cx).is_some() {
             return;
         }
+        self.radio_suppressed = true;
         self.leave_station(cx);
         self.unline();
+        self.forget_similar(cx);
         // A pending explicit collection pick must still be allowed to start.
         let picking = self.fetch.is_some() && self.sought.is_some();
         if !picking {
@@ -1558,6 +1565,7 @@ impl Playback {
                                     queue.select(crate::QueuePosition::Upcoming(at + first), cx)
                                 });
                                 if let Some(track) = track {
+                                    this.radio_suppressed = false;
                                     this.load_after(&track, Start::Pick, cx);
                                 }
                             }
@@ -1998,6 +2006,7 @@ impl Playback {
             }
             return false;
         };
+        self.radio_suppressed = false;
         self.leave_station(cx);
         self.load_from(&track, at, Start::Pick, cx);
         true
@@ -2177,7 +2186,7 @@ impl Playback {
     }
 
     pub fn radio(&self) -> bool {
-        self.radio
+        self.radio && !self.radio_suppressed
     }
 
     /// Whether similar tracks may follow the queue. Repeating the whole queue rules them out, since
@@ -2189,11 +2198,12 @@ impl Playback {
     /// Whether similar tracks follow the queue right now, which takes radio on and a repeat that
     /// allows them.
     pub fn suggesting(&self) -> bool {
-        self.radio && self.suggestions_allowed()
+        self.radio() && self.suggestions_allowed()
     }
 
     pub fn toggle_radio(&mut self, cx: &mut Context<Self>) {
-        self.radio = !self.radio;
+        self.radio = !self.radio();
+        self.radio_suppressed = false;
         let radio = self.radio;
         self.settings
             .update(cx, |settings, cx| settings.set_radio(radio, cx));
@@ -2298,7 +2308,7 @@ impl Playback {
     /// only when `asked`, that is when the user just turned radio on, since a top-up failing
     /// on its own is retried at the next change.
     fn suggest_similar(&mut self, asked: bool, cx: &mut Context<Self>) {
-        if !self.radio {
+        if !self.radio() {
             return;
         }
         if !self.suggestions_allowed() {
@@ -2329,7 +2339,7 @@ impl Playback {
         self.seeded = Some(id.clone());
         let title = seed.name.clone();
         let origin = Origin::radio(&id).named(seed.name);
-        self.suggest = Some(Io::global(cx).load(
+        self.suggest = Some(Io::global(cx).load_cancellable(
             async move {
                 let (mut tracks, _) = radio.track_radio(&id.to_string(), None).await?;
                 unheard(&mut tracks, &queued);
@@ -2506,7 +2516,7 @@ impl Playback {
             _ if self.topping.is_some() && !self.queue.read(cx).has_next() => {
                 self.fetch = None;
             }
-            _ if self.radio && !self.queue.read(cx).has_next() => {
+            _ if self.radio() && !self.queue.read(cx).has_next() => {
                 let seed = ended
                     .or_else(|| self.track.clone())
                     .filter(|seed| seed.id.as_ref().is_some_and(|id| self.stations(id, cx)));
@@ -2753,6 +2763,7 @@ impl Playback {
             .queue
             .update(cx, |queue, cx| queue.select(position, cx));
         let Some(track) = track else { return };
+        self.radio_suppressed = false;
         if suggested {
             self.leave_station(cx);
         }
@@ -2771,6 +2782,7 @@ impl Playback {
             .queue
             .update(cx, |queue, cx| queue.select(position, cx));
         let Some(track) = track else { return };
+        self.radio_suppressed = false;
         if suggested {
             self.leave_station(cx);
         }
@@ -2785,6 +2797,7 @@ impl Playback {
         }
         if self.can_restart_queue(cx) {
             if let Some(track) = self.queue.update(cx, |queue, cx| queue.rewind(cx)) {
+                self.radio_suppressed = false;
                 self.follow_after(track, Start::Pick, cx);
             }
             return;
@@ -4267,6 +4280,7 @@ impl Playback {
             self.enqueue = None;
             self.suggest = None;
             self.seeded = None;
+            self.radio_suppressed = false;
             self.leave_station(cx);
             self.preloaded = None;
             self.skipped = None;
