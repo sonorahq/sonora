@@ -750,8 +750,8 @@ Used by 37 crate(s):
 - [sonora 0.55.1](https://crates.io/crates/sonora) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [sound 0.55.1](https://crates.io/crates/sound) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [soundcloud 0.55.1](https://crates.io/crates/soundcloud) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [spotiffi 0.1.0](https://github.com/sonorahq/spotiffi) — Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [spotify 0.55.1](https://crates.io/crates/spotify) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [spotifyapis 0.55.1](https://github.com/sonorahq/sonora-core) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [state 0.55.1](https://crates.io/crates/state) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [storage 0.55.1](https://crates.io/crates/storage) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [subsonic 0.55.1](https://crates.io/crates/subsonic) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>

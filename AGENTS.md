@@ -68,7 +68,7 @@ sonora → views → state → sonora-core
   tooltip). Keep ids stable across frames and unique within a list: wrap rows in
   `div().id(("kind", stable_id))` with `aria_position_in_set`/`aria_size_of_set`, never a bare
   row index. Extend `crates/ui/tests/a11y_tree.rs` with every new primitive.
-- **Network work runs on tokio.** Anything touching `MusicApi`, `spotifyapis` or sockets goes inside
+- **Network work runs on tokio.** Anything touching `MusicApi`, `spotiffi` or sockets goes inside
   `Io::global(cx).spawn`, awaited from `cx.spawn` and applied in `this.update` ending with
   `cx.notify()`. Store the returned `Task` in a field and never detach a data load. Network-backed
   features belong in a `state` entity, not a view. An entity that caches provider data clears on
