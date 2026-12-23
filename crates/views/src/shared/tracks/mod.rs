@@ -40,7 +40,6 @@ pub(crate) use columns::{
     artist_columns, playlist_columns,
 };
 pub(crate) use sieve::TrackSieve;
-pub(crate) use sort::initial;
 
 use sort::hits;
 

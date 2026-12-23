@@ -7,7 +7,7 @@ use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, SharedString, TextAlign};
 use i18n::t;
-use logic::tables::within;
+use logic::tables::{initial, within};
 use music::Album;
 use music::ItemId;
 use state::{
@@ -24,7 +24,6 @@ use crate::shared::format;
 use crate::shared::menus::{Item, ItemMenu};
 use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
-use crate::shared::tracks::initial;
 
 use super::sort_folded;
 
@@ -533,8 +532,8 @@ impl TableSource for AlbumSource {
         let album = self.albums(cx).get(row)?;
 
         match field {
-            AlbumField::Name => Some(initial(&album.name)),
-            AlbumField::Artists => Some(initial(&album.artists)),
+            AlbumField::Name => Some(initial(&album.name).into()),
+            AlbumField::Artists => Some(initial(&album.artists).into()),
             AlbumField::Year => Some(match album.year {
                 0 => t!("common-unknown"),
                 year => SharedString::from(year.to_string()),
