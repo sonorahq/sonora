@@ -4,15 +4,16 @@ use std::sync::Arc;
 use archive::editors::{editors_key, remember, remembered};
 use gpui::{App, Context, Entity, Task};
 use logic::home::{
-    RECENT_LIMIT, RETRIES, blank, composed, editors_shelf, library_mix, pruned, quick_picks,
+    RECENT_LIMIT, RETRIES, blank, composed, editors_shelf, library_mix, played_shelf, pruned,
+    quick_picks,
 };
 use music::features::{AiMarks, EditorsPicks, Radio};
 use music::{Album, GenreItem, GenreSection, HomeFeed, MusicApi, SectionLink, Track};
 
 use crate::releases::account;
 use crate::{
-    AppSettings, Io, Library, LibraryPart, LibraryState, Network, Releases, Session, SessionEvent,
-    Shelf, join,
+    AppSettings, History, Io, Library, LibraryPart, LibraryState, Network, Releases, Session,
+    SessionEvent, Shelf, join,
 };
 
 pub struct Home {
@@ -32,8 +33,10 @@ pub struct Home {
     mixing: Option<Task<()>>,
     /// The provider's shelves, as its feed listed them.
     sections: Rc<Vec<GenreSection>>,
-    /// `sections` with the shelves Sonora adds among them, which is what the page draws.
+    /// The shelves every page opens with, then the rest of `sections`, which is what the page draws.
     page: Rc<Vec<GenreSection>>,
+    /// What the history lists as played lately.
+    played: Option<GenreSection>,
     releases: Entity<Releases>,
     /// The newest releases last put on the page, to tell when the feed of them lists others.
     released: Rc<Vec<Album>>,
@@ -65,6 +68,7 @@ impl Home {
         session: Entity<Session>,
         settings: Entity<AppSettings>,
         releases: Entity<Releases>,
+        history: Entity<History>,
         io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -99,6 +103,20 @@ impl Home {
             cx.notify();
         })
         .detach();
+        cx.observe(&history, |this, history, cx| {
+            let played = played_shelf(history.read(cx).tracks());
+            if played == this.played {
+                return;
+            }
+            this.played = played;
+            let before = this.page.clone();
+            this.compose();
+            // A page in view keeps its shelf as songs change, and a notice would close its menus.
+            if this.page != before {
+                cx.notify();
+            }
+        })
+        .detach();
         // A restore that ends offline sends no event of its own, and Quick picks wait for it.
         cx.observe(&session, |this, _, cx| {
             this.mix(cx);
@@ -106,6 +124,7 @@ impl Home {
         })
         .detach();
 
+        let played = played_shelf(history.read(cx).tracks());
         let mut home = Self {
             library,
             session,
@@ -117,6 +136,7 @@ impl Home {
             mixing: None,
             sections: Rc::new(Vec::new()),
             page: Rc::new(Vec::new()),
+            played,
             releases,
             released: Rc::new(Vec::new()),
             editors: None,
@@ -135,8 +155,8 @@ impl Home {
         home
     }
 
-    /// The shelves the page draws: the provider's, and among them the new releases and the
-    /// editors' picks where the provider has those pages but no shelf of its own for them.
+    /// The shelves the page draws: what was played lately, the new releases and the editors' picks,
+    /// then the provider's other ones.
     pub fn sections(&self) -> Rc<Vec<GenreSection>> {
         self.page.clone()
     }
@@ -387,13 +407,13 @@ impl Home {
         }));
     }
 
-    /// Rebuilds what the page draws: the provider's shelves, with the new releases and the
-    /// editors' picks among them unless the provider has a shelf of its own that opens their
-    /// page. With the page in view a shelf already drawn stays where it is with the cards it
-    /// has, and one that only arrives now goes to the end, so nothing moves under the
-    /// listener's eyes, and one whose cards are gone stays as it was drawn. Out of sight each
-    /// goes to its place near the top. While the feed is still on its way and has brought no
-    /// shelf yet, the added ones wait for it rather than be pushed aside when it lands.
+    /// Rebuilds what the page draws: what was played lately, the new releases and the editors'
+    /// picks, then the provider's shelves of anything else. With the page in view a shelf already
+    /// drawn stays where it is with the cards it has, and one that only arrives now goes to the
+    /// end, so nothing moves under the listener's eyes, and one whose cards are gone stays as it
+    /// was drawn. Out of sight each goes to its place at the top. While the feed is still on its
+    /// way and has brought no shelf yet, the added ones wait for it rather than be pushed aside
+    /// when it lands.
     fn compose(&mut self) {
         if self.sections.is_empty() && (self.feeding || self.recent.is_empty()) {
             self.page = Rc::new(Vec::new());
@@ -402,6 +422,7 @@ impl Home {
         let drawn = (self.visible && !self.page.is_empty()).then(|| self.page.as_slice());
         self.page = Rc::new(composed(
             &self.sections,
+            self.played.as_ref(),
             &self.released,
             self.editors.as_ref(),
             drawn,

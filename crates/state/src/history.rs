@@ -409,7 +409,8 @@ impl History {
     }
 
     /// Loads the plays again and keeps the list on screen until they land, which is how the
-    /// history picks up plays from other devices in the background. A provider that dates its
+    /// history picks up plays from other devices in the background. An empty list shows the plays
+    /// logged here while the provider is still asked for its own. A provider that dates its
     /// plays has them kept in the log, so they stay after the provider forgets them.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.task.is_some() {
@@ -423,6 +424,8 @@ impl History {
         // The provider's own cross-device recently played folds in here.
         let client = self.session.read(cx).client();
         let provider = self.session.read(cx).provider_slug();
+        // A reload is loading already, and shows that until the provider has answered.
+        let peek = self.tracks.is_empty() && self.state != HistoryState::Loading;
         // A refresh with something to show must not blank the list back to a skeleton.
         if self.tracks.is_empty() {
             self.state = HistoryState::Loading;
@@ -431,6 +434,25 @@ impl History {
 
         let read = scope.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
+            if peek && client.is_some() {
+                let (store, read) = (store.clone(), read.clone());
+                let logged = io.spawn_blocking(move || store.load(&read)).await;
+                let shown = this.update(cx, |this, cx| match logged {
+                    Ok(Ok(logged)) if !logged.is_empty() => {
+                        let mut plays = this.pending.clone();
+                        plays.extend(logged);
+                        dedupe(&mut plays);
+                        this.tracks = plays;
+                        this.state = HistoryState::Ready;
+                        cx.notify();
+                    }
+                    // The whole load that follows tells of a failure.
+                    _ => {}
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
             let recent = match client {
                 Some(client) => {
                     join(io.spawn(async move { client.recently_played_page(None).await })).await

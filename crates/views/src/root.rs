@@ -302,12 +302,14 @@ impl Root {
         let io = Io::global(cx);
         let newest = Sonora::global(cx).releases.clone();
         let settings = Sonora::global(cx).settings.clone();
+        let plays = Sonora::global(cx).history.clone();
         let home_state = cx.new(|cx| {
             Home::new(
                 library.clone(),
                 session.clone(),
                 settings,
                 newest,
+                plays,
                 io.clone(),
                 cx,
             )
