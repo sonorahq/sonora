@@ -409,7 +409,8 @@ impl History {
     }
 
     /// Loads the plays again and keeps the list on screen until they land, which is how the
-    /// history picks up plays from other devices in the background. A provider that dates its
+    /// history picks up plays from other devices in the background. An empty list shows the plays
+    /// logged here while the provider is still asked for its own. A provider that dates its
     /// plays has them kept in the log, so they stay after the provider forgets them.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.task.is_some() {
@@ -430,7 +431,27 @@ impl History {
         }
 
         let read = scope.clone();
+        let empty = self.tracks.is_empty();
         self.task = Some(cx.spawn(async move |this, cx| {
+            if empty && client.is_some() {
+                let (store, read) = (store.clone(), read.clone());
+                let logged = io.spawn_blocking(move || store.load(&read)).await;
+                let shown = this.update(cx, |this, cx| match logged {
+                    Ok(Ok(logged)) if !logged.is_empty() => {
+                        let mut plays = this.pending.clone();
+                        plays.extend(logged);
+                        dedupe(&mut plays);
+                        this.tracks = plays;
+                        this.state = HistoryState::Ready;
+                        cx.notify();
+                    }
+                    // The whole load that follows tells of a failure.
+                    _ => {}
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
             let recent = match client {
                 Some(client) => {
                     join(io.spawn(async move { client.recently_played_page(None).await })).await
