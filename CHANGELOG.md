@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Apple Music songs that stopped playing after an earlier play work again.
 - Clearing the queue stops its radio or station from refilling.
 - Output devices stay listed while Direct to hardware holds a DAC on Linux.
 - Plain lyrics scroll smoothly instead of a pixel at a time.
