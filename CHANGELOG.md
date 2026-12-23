@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `sonora current` shows the codec, sample rate, transcoding and output device.
 - Discord shows the exact release cover for local files with MusicBrainz tags.
 - New releases from artists you follow on Tidal, Deezer and SoundCloud.
+- Choose whether Discord's member list shows the status name, artist or title.
 
 ### Changed
 

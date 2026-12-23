@@ -234,7 +234,7 @@ settings-discord-detail = Put the track you are playing on your Discord profile
 settings-discord-name = Status name
 settings-discord-name-detail = What the status is called after the "Listening to" that your friends see
 settings-discord-display = Member list
-settings-discord-display-name = Same as activity name
+settings-discord-display-detail = What friends see under your name in the member list: the status name, the artist or the title
 settings-discord-name-provider = Provider
 settings-discord-name-music = Music
 settings-discord-name-title = Title
@@ -256,7 +256,7 @@ settings-discord-hide-on-connect = Hide during Spotify Connect
 settings-discord-hide-on-connect-detail = Leave the status to Spotify's own while Sonora plays as a Spotify device or another device plays
 settings-discord-buttons = Buttons
 settings-discord-buttons-detail = Links under the status for your friends to open, one to the track on its service and one to Sonora
-settings-discord-provider-button-warning = Only appears for tracks from public services, not local files, Subsonic, Plex or Jellyfin
+settings-discord-provider-button-warning = Only appears for songs with a public page, not local files or songs from your own server
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Discord status preview

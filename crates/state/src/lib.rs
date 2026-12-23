@@ -69,6 +69,7 @@ pub use control::Control;
 pub use cover::Cover;
 pub use detail::{Detail, DetailEvent};
 pub use devices::Devices;
+pub use discord::song_page as discord_song_page;
 pub use downloads::{Active, Downloads, DownloadsChanged, Pending, Remaining, downloaded};
 pub use drm::{CdmState, Drm};
 pub use equalizer::Equalizer;

@@ -194,17 +194,24 @@ impl DiscordName {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|name| name.id() == id)
     }
+
+    /// Whether this name says which track is playing.
+    fn names_track(self) -> bool {
+        match self {
+            Self::Sonora | Self::Provider | Self::Music => false,
+            Self::Title | Self::Artist | Self::AlbumArtist | Self::ArtistTitle => true,
+        }
+    }
 }
 
+/// What Discord's member list shows of the status: the name set by `DiscordName`, the track's
+/// artists or its title. The profile card is the same whichever is picked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DiscordDisplay {
-    /// The status name the profile card shows, which is Sonora unless `name` overrides it.
     #[default]
     Name,
-    /// The track's artist line.
     Artist,
-    /// The track's title.
     Title,
 }
 
@@ -221,14 +228,10 @@ impl DiscordDisplay {
 
     pub fn key(self) -> &'static str {
         match self {
-            Self::Name => "settings-discord-display-name",
+            Self::Name => "settings-discord-name",
             Self::Artist => "settings-discord-name-artist",
             Self::Title => "settings-discord-name-title",
         }
-    }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|display| display.id() == id)
     }
 }
 
@@ -730,7 +733,6 @@ struct Sessions {
 struct Discord {
     presence: bool,
     name: DiscordName,
-    /// Which field Discord's member list shows after "Listening to".
     display: DiscordDisplay,
     show_paused: bool,
     badge: DiscordBadge,
@@ -1646,7 +1648,18 @@ impl AppSettings {
         self.values.discord.name
     }
 
-    /// Which field the Discord member list shows after "listening to".
+    /// The name the Discord status goes out with. While details are hidden, a name that says which
+    /// track is playing gives way to Sonora's.
+    pub fn discord_shown_name(&self) -> DiscordName {
+        match self.values.discord.name {
+            name if self.values.discord.without_details && name.names_track() => {
+                DiscordName::Sonora
+            }
+            name => name,
+        }
+    }
+
+    /// What Discord's member list shows of the status.
     pub fn discord_display(&self) -> DiscordDisplay {
         self.values.discord.display
     }
@@ -4140,6 +4153,24 @@ mod tests {
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
         let settings = AppSettings::load_from(path, store);
         assert!(!settings.taskbar_progress());
+    }
+
+    #[test]
+    fn hidden_discord_details_drop_only_names_that_give_the_track_away() {
+        let shown = |name: &str, hidden: bool| {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("settings.toml");
+            fs::write(
+                &path,
+                format!("[discord]\nname = \"{name}\"\nwithout_details = {hidden}\n"),
+            )
+            .unwrap();
+            let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+            AppSettings::load_from(path, store).discord_shown_name()
+        };
+        assert_eq!(shown("artist-title", false), DiscordName::ArtistTitle);
+        assert_eq!(shown("artist-title", true), DiscordName::Sonora);
+        assert_eq!(shown("music", true), DiscordName::Music);
     }
 
     #[test]

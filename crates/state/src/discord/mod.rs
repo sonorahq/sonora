@@ -79,8 +79,8 @@ enum Shown {
 struct Presence {
     /// What the status calls itself, or `None` for Discord's own name, which is Sonora.
     listening: Option<String>,
-    /// Which field Discord's member list shows after "Listening to".
-    display: MemberList,
+    /// Which line Discord's member list shows.
+    display: DiscordDisplay,
     badge: Option<Badge>,
     details: String,
     state: Option<String>,
@@ -99,26 +99,6 @@ struct Links {
     track: Option<String>,
     artist: Option<String>,
     album: Option<String>,
-}
-
-/// Which field the status shows after "Listening to" in Discord's member list. Discord's
-/// profile card ignores this and keeps the activity's name, which is Sonora unless the chosen
-/// status name overrides it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MemberList {
-    Name,
-    State,
-    Details,
-}
-
-impl From<MemberList> for activity::StatusDisplayType {
-    fn from(field: MemberList) -> Self {
-        match field {
-            MemberList::Name => Self::Name,
-            MemberList::State => Self::State,
-            MemberList::Details => Self::Details,
-        }
-    }
 }
 
 /// A link under the status. Discord shows at most two, and only to other people, so the user
@@ -454,10 +434,15 @@ impl Discord {
         let provider = track.id.as_ref().and_then(|id| session.provider_for(id));
         let hidden = settings.discord_without_details();
         let badge = self.badge(settings.discord_badge(), track, provider, hidden, cx);
+        let named = listening(
+            settings.discord_shown_name(),
+            track,
+            provider.map(|provider| provider.listening_to()),
+        );
         if hidden {
             return Shown::On(Box::new(Presence {
-                listening: None,
-                display: MemberList::Details,
+                listening: named,
+                display: DiscordDisplay::Name,
                 badge,
                 details: anonymous_details(),
                 state: None,
@@ -470,21 +455,15 @@ impl Discord {
             }));
         }
 
-        let named = listening(
-            settings.discord_name(),
-            track,
-            provider.map(|provider| provider.listening_to()),
-        );
         let started_at = playing.then(|| self.timing.track_started_at(track, position));
         let duration = track.duration.as_secs() as i64;
         let public_art = provider.is_some_and(|provider| provider.public_art());
         let lookup =
             !track.id.as_ref().is_some_and(TrackId::is_local) || settings.artwork_for_local_files();
         let upload = !public_art && settings.discord_upload_covers();
-        let display = member_list(settings.discord_display());
         Shown::On(Box::new(Presence {
             listening: named,
-            display,
+            display: settings.discord_display(),
             badge,
             details: fit_text(&track.name).unwrap_or_else(anonymous_details),
             state: fit_text(&track.artists),
@@ -802,9 +781,15 @@ fn activity(shown: &Shown) -> Option<activity::Activity<'_>> {
         return None;
     };
 
+    // the member list names the status itself when there is no artist to show
+    let display = match presence.display {
+        DiscordDisplay::Artist if presence.state.is_some() => activity::StatusDisplayType::State,
+        DiscordDisplay::Title => activity::StatusDisplayType::Details,
+        DiscordDisplay::Name | DiscordDisplay::Artist => activity::StatusDisplayType::Name,
+    };
     let mut activity = activity::Activity::new()
         .activity_type(activity::ActivityType::Listening)
-        .status_display_type(presence.display.into())
+        .status_display_type(display)
         .details(presence.details.as_str());
     if let Some(listening) = presence.listening.as_deref() {
         activity = activity.name(listening);
@@ -877,12 +862,8 @@ fn buttons(
 ) -> Option<Vec<Button>> {
     let mut buttons = Vec::new();
     if settings.discord_provider_button()
-        && session.features_of(Shelf::Streaming).has::<PublicService>()
         && let Some((provider, id)) = track
-        && let Some(url) = session
-            .client_of(Shelf::Streaming)
-            .and_then(|client| client.share_url(MediaKind::Track, id))
-            .filter(|url| linkable(url))
+        && let Some(url) = public_page(session, MediaKind::Track, id)
     {
         buttons.push(Button {
             label: format!("Listen on {}", provider.name()),
@@ -898,20 +879,29 @@ fn buttons(
     (!buttons.is_empty()).then_some(buttons)
 }
 
-/// The pages behind the status lines, for a song of a public streaming service. A song of the
-/// listener's own server or a file gets none, since its page means nothing to anyone else, and a
-/// link Discord would refuse is left out rather than losing the whole status.
+/// The page of a song that the provider button of the status opens, or nothing for a song whose
+/// status goes out without that button.
+pub fn song_page(session: &Session, id: &TrackId) -> Option<String> {
+    public_page(session, MediaKind::Track, id.provider()?)
+}
+
+/// A page of the public streaming service in use. The listener's own server gives none, since its
+/// pages mean nothing to anyone else, and a link Discord would refuse is left out rather than
+/// losing the whole status.
+fn public_page(session: &Session, kind: MediaKind, id: &str) -> Option<String> {
+    session
+        .client_of(Shelf::Streaming)
+        .filter(|_| session.features_of(Shelf::Streaming).has::<PublicService>())
+        .and_then(|client| client.share_url(kind, id))
+        .filter(|url| linkable(url))
+}
+
+/// The pages behind the status lines. A file or a radio station has none.
 fn links(session: &Session, track: &Track) -> Links {
     let Some(id) = track.provider_id() else {
         return Links::default();
     };
-    let Some(client) = session
-        .client_of(Shelf::Streaming)
-        .filter(|_| session.features_of(Shelf::Streaming).has::<PublicService>())
-    else {
-        return Links::default();
-    };
-    let page = |kind: MediaKind, id: &str| client.share_url(kind, id).filter(|url| linkable(url));
+    let page = |kind: MediaKind, id: &str| public_page(session, kind, id);
     Links {
         track: page(MediaKind::Track, id),
         artist: first_artist(track)
@@ -967,17 +957,6 @@ fn listening(name: DiscordName, track: &Track, provider: Option<&str>) -> Option
                 (true, true) => MUSIC.to_owned(),
             })
         }
-    }
-}
-
-/// Which field Discord shows after "Listening to" in the member list. Name follows the status
-/// name sent for the profile card, so a custom status name shows there too; Artist and Title
-/// pick the lines under it instead.
-fn member_list(display: DiscordDisplay) -> MemberList {
-    match display {
-        DiscordDisplay::Name => MemberList::Name,
-        DiscordDisplay::Artist => MemberList::State,
-        DiscordDisplay::Title => MemberList::Details,
     }
 }
 
@@ -1059,49 +1038,27 @@ mod tests {
     }
 
     #[test]
-    fn the_member_list_picks_its_own_field() {
-        let track = track("New Order, Arthur Baker", "New Order");
-        assert_eq!(member_list(DiscordDisplay::Name), MemberList::Name);
-        assert_eq!(member_list(DiscordDisplay::Artist), MemberList::State);
-        assert_eq!(member_list(DiscordDisplay::Title), MemberList::Details);
-        // the member list fields carry the same lines the card shows
-        assert_eq!(
-            fit_text(&track.artists).as_deref(),
-            Some("New Order, Arthur Baker")
-        );
-        assert_eq!(fit_text(&track.name).as_deref(), Some("Blue Monday"));
-    }
-
-    #[test]
-    fn the_activity_leaves_the_name_and_picks_the_member_list_field() {
-        let presence = |listening: Option<String>, display: MemberList| {
-            Shown::On(Box::new(Presence {
-                listening,
+    fn the_member_list_shows_the_chosen_field() {
+        let field = |display: DiscordDisplay, state: Option<&str>| {
+            let shown = Shown::On(Box::new(Presence {
+                listening: None,
                 display,
                 badge: None,
                 details: "Blue Monday".to_owned(),
-                state: Some("New Order, Arthur Baker".to_owned()),
+                state: state.map(str::to_owned),
                 image: None,
                 image_text: None,
                 started_at: None,
                 ends_at: None,
                 buttons: None,
                 links: Links::default(),
-            }))
+            }));
+            serde_json::to_value(activity(&shown)).unwrap()["status_display_type"].clone()
         };
-        let artist =
-            serde_json::to_value(activity(&presence(None, MemberList::State)).unwrap()).unwrap();
-        assert!(artist.get("name").is_none());
-        assert_eq!(artist["status_display_type"], 1);
-        let title =
-            serde_json::to_value(activity(&presence(None, MemberList::Details)).unwrap()).unwrap();
-        assert_eq!(title["status_display_type"], 2);
-        let custom = serde_json::to_value(
-            activity(&presence(Some("New Order".to_owned()), MemberList::Name)).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(custom["name"], "New Order");
-        assert_eq!(custom["status_display_type"], 0);
+        assert_eq!(field(DiscordDisplay::Name, Some("New Order")), 0);
+        assert_eq!(field(DiscordDisplay::Artist, Some("New Order")), 1);
+        assert_eq!(field(DiscordDisplay::Title, Some("New Order")), 2);
+        assert_eq!(field(DiscordDisplay::Artist, None), 0);
     }
 
     #[test]
