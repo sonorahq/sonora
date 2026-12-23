@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use archive::catalog::album_release_ended;
 use gpui::{Context, Entity, EventEmitter, Task};
+use logic::discography::Reach;
 use music::{Album, Artist, ArtistCatalogue, ItemId, Pages, Playlist, Track};
 use tokio::task::AbortHandle;
 
@@ -35,6 +36,8 @@ pub struct ArtistDetail {
     more: bool,
     reading: bool,
     releases_task: Option<Task<()>>,
+    /// How far down the releases the pages read so far have come.
+    reach: Reach,
 }
 
 impl EventEmitter<ArtistDetailEvent> for ArtistDetail {}
@@ -105,6 +108,7 @@ impl ArtistDetail {
             more: false,
             reading: false,
             releases_task: None,
+            reach: Reach::default(),
         }
     }
 
@@ -202,17 +206,13 @@ impl ArtistDetail {
         }));
     }
 
-    /// Puts a page of releases after the ones the page shows, leaving out any it shows already.
+    /// Puts a page of releases among the ones the page has, newest first.
     fn add_releases(&mut self, releases: Vec<Album>) {
         let Some(artist) = self.artist.as_mut() else {
             return;
         };
-        let artist = Arc::make_mut(artist);
-        for release in releases {
-            if artist.albums.iter().all(|held| held.id != release.id) {
-                artist.albums.push(release);
-            }
-        }
+        self.reach
+            .admit(&mut Arc::make_mut(artist).albums, releases);
     }
 
     pub fn artist(&self) -> Option<&Artist> {
@@ -235,6 +235,16 @@ impl ArtistDetail {
             .as_ref()
             .map(|artist| artist.albums.as_slice())
             .unwrap_or_default()
+    }
+
+    /// The releases a list that mixes singles with the rest can show: every one of them, or while
+    /// more pages of singles may come, only those no later page would push down.
+    pub fn settled_albums(&self) -> &[Album] {
+        let albums = self.albums();
+        match self.more {
+            true => &albums[..self.reach.settled(albums)],
+            false => albums,
+        }
     }
 
     /// What the artist guests on, filled in behind the overview.
@@ -514,6 +524,7 @@ impl ArtistDetail {
         self.more = false;
         self.reading = false;
         self.releases_task = None;
+        self.reach = Reach::default();
         self.loading = false;
         self.filling = false;
         self.error = None;
