@@ -79,7 +79,12 @@ impl Home {
                     this.reload(cx);
                 }
             }
-            SessionEvent::Reconnected | SessionEvent::WentOffline => {}
+            // A mix still on its way may be asking the radio, so it is made again without it.
+            SessionEvent::WentOffline => {
+                this.mixing = None;
+                this.mix(cx);
+            }
+            SessionEvent::Reconnected => {}
         })
         .detach();
 
