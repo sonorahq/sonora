@@ -1368,6 +1368,9 @@ impl Playback {
         }
         self.leave_station(cx);
         self.unline();
+        if self.sought.is_none() {
+            self.fetch = None;
+        }
         self.queue.update(cx, |queue, cx| queue.clear_upcoming(cx));
     }
 
