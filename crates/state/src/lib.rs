@@ -276,32 +276,6 @@ async fn join_cancellable<T>(handle: JoinHandle<Result<T>>) -> Result<T> {
     join(handle).await
 }
 
-#[cfg(test)]
-mod cancellation_tests {
-    use super::join_cancellable;
-
-    #[tokio::test]
-    async fn dropping_the_waiter_aborts_network_work() {
-        let (started, running) = tokio::sync::oneshot::channel();
-        let (held, dropped) = tokio::sync::oneshot::channel::<()>();
-        let handle = tokio::spawn(async move {
-            let _held = held;
-            started.send(()).unwrap();
-            std::future::pending::<anyhow::Result<()>>().await
-        });
-        let mut waiting = Box::pin(join_cancellable(handle));
-        assert!(futures::poll!(&mut waiting).is_pending());
-        running.await.unwrap();
-        drop(waiting);
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_secs(1), dropped)
-                .await
-                .unwrap()
-                .is_err()
-        );
-    }
-}
-
 /// Waits for library work to go quiet before taking the allocator lock on a blocking thread.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 async fn trim_when_quiet(mut requests: tokio::sync::watch::Receiver<()>) {
@@ -660,4 +634,30 @@ pub fn init(
         wake,
         autostart,
     });
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::join_cancellable;
+
+    #[tokio::test]
+    async fn dropping_the_waiter_aborts_network_work() {
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (held, dropped) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            let _held = held;
+            started.send(()).unwrap();
+            std::future::pending::<anyhow::Result<()>>().await
+        });
+        let mut waiting = Box::pin(join_cancellable(handle));
+        assert!(futures::poll!(&mut waiting).is_pending());
+        running.await.unwrap();
+        drop(waiting);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), dropped)
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
 }
