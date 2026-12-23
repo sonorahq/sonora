@@ -109,8 +109,12 @@ impl Home {
                 return;
             }
             this.played = played;
+            let before = this.page.clone();
             this.compose();
-            cx.notify();
+            // A page in view keeps its shelf as songs change, and a notice would close its menus.
+            if this.page != before {
+                cx.notify();
+            }
         })
         .detach();
         // A restore that ends offline sends no event of its own, and Quick picks wait for it.

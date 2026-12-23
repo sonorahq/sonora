@@ -424,6 +424,8 @@ impl History {
         // The provider's own cross-device recently played folds in here.
         let client = self.session.read(cx).client();
         let provider = self.session.read(cx).provider_slug();
+        // A reload is loading already, and shows that until the provider has answered.
+        let peek = self.tracks.is_empty() && self.state != HistoryState::Loading;
         // A refresh with something to show must not blank the list back to a skeleton.
         if self.tracks.is_empty() {
             self.state = HistoryState::Loading;
@@ -431,9 +433,8 @@ impl History {
         }
 
         let read = scope.clone();
-        let empty = self.tracks.is_empty();
         self.task = Some(cx.spawn(async move |this, cx| {
-            if empty && client.is_some() {
+            if peek && client.is_some() {
                 let (store, read) = (store.clone(), read.clone());
                 let logged = io.spawn_blocking(move || store.load(&read)).await;
                 let shown = this.update(cx, |this, cx| match logged {
