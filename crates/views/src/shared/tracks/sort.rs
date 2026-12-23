@@ -1,6 +1,6 @@
 use gpui::SharedString;
-use logic::tables::contributor;
 pub(super) use logic::tables::{by_arrival, hits, ranked};
+use logic::tables::{contributor, initial};
 use music::Track;
 use ui::Sort;
 
@@ -54,14 +54,14 @@ pub(super) fn group(
     let track = tracks.get(row)?;
 
     match field {
-        TrackField::Title => Some(initial(&track.name)),
-        TrackField::Artists => Some(initial(&track.artists)),
-        TrackField::Album => Some(initial(&track.album)),
+        TrackField::Title => Some(initial(&track.name).into()),
+        TrackField::Artists => Some(initial(&track.artists).into()),
+        TrackField::Album => Some(initial(&track.album).into()),
         TrackField::Genre => Some(match track.genres.first() {
             Some(genre) => SharedString::from(genre.clone()),
-            None => initial(""),
+            None => initial("").into(),
         }),
-        TrackField::AddedBy => Some(initial(contributor(track))),
+        TrackField::AddedBy => Some(initial(contributor(track)).into()),
         _ => None,
     }
 }
@@ -71,42 +71,4 @@ fn genres_of<'a>(tracks: Joined<'a, Track>, index: usize) -> &'a [String] {
         .get(index)
         .map(|track| track.genres.as_slice())
         .unwrap_or_default()
-}
-
-pub(crate) fn initial(text: &str) -> SharedString {
-    text.chars()
-        .next()
-        .filter(|first| first.is_alphabetic())
-        .map(|first| SharedString::from(first.to_uppercase().collect::<String>()))
-        .unwrap_or_else(|| SharedString::from("#"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::initial;
-
-    #[test]
-    fn letters_bucket_under_their_uppercase_form() {
-        assert_eq!(initial("bark at the moon"), "B");
-        assert_eq!(initial("Bark at the Moon"), "B");
-    }
-
-    #[test]
-    fn cyrillic_keeps_its_own_letter() {
-        assert_eq!(initial("прощай"), "П");
-        assert_eq!(initial("Ялта"), "Я");
-    }
-
-    #[test]
-    fn digits_punctuation_and_emptiness_share_one_bucket() {
-        assert_eq!(initial("99 Luftballons"), "#");
-        assert_eq!(initial("!!!"), "#");
-        assert_eq!(initial(" leading space"), "#");
-        assert_eq!(initial(""), "#");
-    }
-
-    #[test]
-    fn multi_char_uppercase_is_kept_whole() {
-        assert_eq!(initial("ßeta"), "SS");
-    }
 }

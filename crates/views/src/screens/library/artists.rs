@@ -7,6 +7,7 @@ use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, SharedString};
 use i18n::t;
+use logic::tables::initial;
 use music::ItemId;
 use music::SavedArtist;
 use state::{Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora};
@@ -19,7 +20,6 @@ use crate::shared::format;
 use crate::shared::menus::artist_menu;
 use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
-use crate::shared::tracks::initial;
 
 use super::sort_folded;
 
@@ -364,7 +364,7 @@ impl TableSource for ArtistSource {
         let artist = self.artists(cx).get(row)?;
 
         match field {
-            ArtistField::Name => Some(initial(&artist.name)),
+            ArtistField::Name => Some(initial(&artist.name).into()),
             _ => None,
         }
     }
