@@ -23,9 +23,10 @@ crates/
 ```
 
 Everything without a UI toolkit lives in [sonora-core](https://github.com/sonorahq/sonora-core),
-which Sonora for iOS uses too: the providers, `music`, `sound`, `engine`, `lyrics`, `scrobble`,
-`storage`, the rules of listening in `logic`, what is kept on disk in `archive` and Sonora Sessions
-in `rooms`. Its `AGENTS.md` describes them. The root `Cargo.toml` pins all of them to one revision.
+which Sonora for iOS and Android uses too: the providers, `music`, `sound`, `engine`, `lyrics`,
+`scrobble`, `storage`, the rules of listening in `logic`, what is kept on disk in `archive` and
+Sonora Sessions in `rooms`. Its `AGENTS.md` describes them. The root `Cargo.toml` pins all of them
+to one revision.
 
 Dependency direction is strict. Do not create a back edge:
 
