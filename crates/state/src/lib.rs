@@ -69,6 +69,7 @@ pub use control::Control;
 pub use cover::Cover;
 pub use detail::{Detail, DetailEvent};
 pub use devices::Devices;
+pub use discord::song_page as discord_song_page;
 pub use downloads::{Active, Downloads, DownloadsChanged, Pending, Remaining, downloaded};
 pub use drm::{CdmState, Drm};
 pub use equalizer::Equalizer;
@@ -121,10 +122,10 @@ pub use scrobble::{ScrobbleRow, ScrobbleState, Scrobbling};
 pub use search::{Picked, Search};
 pub use session::{ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
-    AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
-    PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT, SideTab, ThemeFamily,
-    ThemeOffer, ThemeVariant, VisualizerScreens, equalizer_profile_label, mini_player_placement,
-    remember_mini_player, remember_window, window_placement,
+    AppSettings, ConnectName, DiscordBadge, DiscordDisplay, DiscordName, FilterValue,
+    FullscreenControlsAutohide, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT,
+    SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens, equalizer_profile_label,
+    mini_player_placement, remember_mini_player, remember_window, window_placement,
 };
 pub use signal::{Following, Signal};
 pub use smart::SmartShuffle;

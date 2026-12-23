@@ -194,6 +194,45 @@ impl DiscordName {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|name| name.id() == id)
     }
+
+    /// Whether this name says which track is playing.
+    fn names_track(self) -> bool {
+        match self {
+            Self::Sonora | Self::Provider | Self::Music => false,
+            Self::Title | Self::Artist | Self::AlbumArtist | Self::ArtistTitle => true,
+        }
+    }
+}
+
+/// What Discord's member list shows of the status: the name set by `DiscordName`, the track's
+/// artists or its title. The profile card is the same whichever is picked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordDisplay {
+    #[default]
+    Name,
+    Artist,
+    Title,
+}
+
+impl DiscordDisplay {
+    pub const ALL: [Self; 3] = [Self::Name, Self::Artist, Self::Title];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Artist => "artist",
+            Self::Title => "title",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Name => "settings-discord-name",
+            Self::Artist => "settings-discord-name-artist",
+            Self::Title => "settings-discord-name-title",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -694,6 +733,7 @@ struct Sessions {
 struct Discord {
     presence: bool,
     name: DiscordName,
+    display: DiscordDisplay,
     show_paused: bool,
     badge: DiscordBadge,
     without_details: bool,
@@ -1075,6 +1115,7 @@ impl Default for Discord {
         Self {
             presence: false,
             name: DiscordName::Sonora,
+            display: DiscordDisplay::Name,
             show_paused: false,
             badge: DiscordBadge::Off,
             without_details: false,
@@ -1605,6 +1646,22 @@ impl AppSettings {
     /// What the Discord status names itself after "listening to".
     pub fn discord_name(&self) -> DiscordName {
         self.values.discord.name
+    }
+
+    /// The name the Discord status goes out with. While details are hidden, a name that says which
+    /// track is playing gives way to Sonora's.
+    pub fn discord_shown_name(&self) -> DiscordName {
+        match self.values.discord.name {
+            name if self.values.discord.without_details && name.names_track() => {
+                DiscordName::Sonora
+            }
+            name => name,
+        }
+    }
+
+    /// What Discord's member list shows of the status.
+    pub fn discord_display(&self) -> DiscordDisplay {
+        self.values.discord.display
     }
 
     /// Whether the Discord status stays up while the track is paused.
@@ -2407,6 +2464,11 @@ impl AppSettings {
 
     pub fn set_discord_name(&mut self, name: DiscordName, cx: &mut Context<Self>) {
         self.values.discord.name = name;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_discord_display(&mut self, display: DiscordDisplay, cx: &mut Context<Self>) {
+        self.values.discord.display = display;
         self.schedule_save(cx);
     }
 
@@ -4091,6 +4153,24 @@ mod tests {
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
         let settings = AppSettings::load_from(path, store);
         assert!(!settings.taskbar_progress());
+    }
+
+    #[test]
+    fn hidden_discord_details_drop_only_names_that_give_the_track_away() {
+        let shown = |name: &str, hidden: bool| {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("settings.toml");
+            fs::write(
+                &path,
+                format!("[discord]\nname = \"{name}\"\nwithout_details = {hidden}\n"),
+            )
+            .unwrap();
+            let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+            AppSettings::load_from(path, store).discord_shown_name()
+        };
+        assert_eq!(shown("artist-title", false), DiscordName::ArtistTitle);
+        assert_eq!(shown("artist-title", true), DiscordName::Sonora);
+        assert_eq!(shown("music", true), DiscordName::Music);
     }
 
     #[test]
