@@ -185,26 +185,7 @@
           src = cargoSource ./.;
           cargoVersion = (lib.importTOML "${src}/Cargo.toml").workspace.package.version;
 
-          # gpui_platform_apple's build script reads gpui's sources from `../gpui`, but a vendored git
-          # crate sits in `<name>-<version>`, so on macOS the path is pointed at the vendored gpui
-          # instead.
-          cargoVendorDir = craneLib.vendorCargoDeps {
-            inherit src;
-            overrideVendorGitCheckout =
-              packages: drv:
-              let
-                gpui = lib.findFirst (package: package.name == "gpui") null packages;
-              in
-              if pkgs.stdenv.hostPlatform.isDarwin && gpui != null then
-                drv.overrideAttrs (_: {
-                  postPatch = ''
-                    substituteInPlace crates/gpui_platform_apple/build.rs \
-                      --replace-fail '"../gpui"' '"../gpui-${gpui.version}"'
-                  '';
-                })
-              else
-                drv;
-          };
+          cargoVendorDir = craneLib.vendorCargoDeps { inherit src; };
 
           # What both the dependency build and the app build need to compile. Nothing in here may
           # depend on the app's own code or version, or every commit would rebuild the
@@ -440,7 +421,7 @@
                   )
                 }''${GST_PLUGIN_SYSTEM_PATH_1_0:+:$GST_PLUGIN_SYSTEM_PATH_1_0}"
               ''
-              # gpui_platform_apple compiles its shaders with `xcrun -sdk macosx metal` at
+              # gpui_renderer_metal compiles its shaders with `xcrun -sdk macosx metal` at
               # build time. The Nix Apple SDK has no Metal toolchain, so hand xcrun back to the
               # installed Xcode. Clang follows DEVELOPER_DIR too and then reads Xcode's C
               # headers beside the Nix libc++, which breaks any C++ a build script compiles,

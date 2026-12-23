@@ -370,7 +370,10 @@ impl CoverViewer {
         let Some(open) = self.open.as_mut().filter(|open| !open.closing) else {
             return;
         };
-        open.wheel += event.delta.pixel_delta(WHEEL_STEP).y;
+        open.wheel += event
+            .delta
+            .pixel_delta(WHEEL_STEP, window.viewport_size())
+            .y;
         let mut zoom = open.zoom;
         while open.wheel >= WHEEL_STEP {
             open.wheel -= WHEEL_STEP;
@@ -669,9 +672,10 @@ impl Render for CoverViewer {
                         this.child(
                             button("cover-copy-address", "icons/copy.svg", "cover-copy-address")
                                 .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        address.clone(),
-                                    ));
+                                    cx.write_clipboard(
+                                        gpui::ClipboardKind::Standard,
+                                        ClipboardItem::new_string(address.clone()),
+                                    );
                                     Toasts::show(Outcome::Done, "toast-link-copied", cx);
                                 }),
                         )

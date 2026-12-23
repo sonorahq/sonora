@@ -37,6 +37,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Touchpad volume swipes turn gently and follow natural scrolling.
 - Touchpad scrolling on Linux is faster, glides further and stops under resting fingers.
 - Screen readers and accessibility tools on Wayland see window bounds.
+- Opening the mini player no longer crashes Sonora on some Macs.
 - Blurred visualizer bars no longer flicker dark along the bottom of the player.
 - Spotify keeps working after the computer wakes from a long sleep.
 - Tidal albums on High and Low quality play without a gap between songs.

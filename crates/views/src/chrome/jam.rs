@@ -231,8 +231,9 @@ impl Render for JamJoin {
                             .icon("icons/clipboard-paste.svg")
                             .label(t!("common-paste"))
                             .on_click(move |_, window, cx| {
-                                let Some(text) =
-                                    cx.read_from_clipboard().and_then(|item| item.text())
+                                let Some(text) = cx
+                                    .read_clipboard(gpui::ClipboardKind::Standard)
+                                    .and_then(|item| item.text())
                                 else {
                                     return;
                                 };

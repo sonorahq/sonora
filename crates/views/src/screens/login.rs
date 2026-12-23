@@ -418,7 +418,10 @@ impl LoginView {
             .outline()
             .small()
             .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                cx.write_clipboard(
+                    gpui::ClipboardKind::Standard,
+                    ClipboardItem::new_string(url.clone()),
+                );
             })
     }
 

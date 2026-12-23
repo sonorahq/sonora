@@ -1098,6 +1098,9 @@ fn copy_lyrics(lyrics: Lyrics, cx: &mut App) {
         Toasts::show(Outcome::Info, "lyrics-missing", cx);
         return;
     }
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    cx.write_clipboard(
+        gpui::ClipboardKind::Standard,
+        ClipboardItem::new_string(text),
+    );
     Toasts::show(Outcome::Done, "toast-lyrics-copied", cx);
 }
