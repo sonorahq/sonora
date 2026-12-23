@@ -11,8 +11,8 @@ use music::{ItemId, MediaKind, MusicProvider, Track, TrackId};
 use tokio::sync::watch;
 
 use crate::{
-    AppSettings, Cover, Devices, DiscordBadge, DiscordName, Io, Playback, Portraits, Session,
-    SessionEvent, Shelf, join,
+    AppSettings, Cover, Devices, DiscordBadge, DiscordDisplay, DiscordName, Io, Playback,
+    Portraits, Session, SessionEvent, Shelf, join,
 };
 
 #[cfg(unix)]
@@ -79,6 +79,8 @@ enum Shown {
 struct Presence {
     /// What the status calls itself, or `None` for Discord's own name, which is Sonora.
     listening: Option<String>,
+    /// Which field Discord's member list shows after "Listening to".
+    display: MemberList,
     badge: Option<Badge>,
     details: String,
     state: Option<String>,
@@ -97,6 +99,26 @@ struct Links {
     track: Option<String>,
     artist: Option<String>,
     album: Option<String>,
+}
+
+/// Which field the status shows after "Listening to" in Discord's member list. Discord's
+/// profile card ignores this and keeps the activity's name, which is Sonora unless the chosen
+/// status name overrides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemberList {
+    Name,
+    State,
+    Details,
+}
+
+impl From<MemberList> for activity::StatusDisplayType {
+    fn from(field: MemberList) -> Self {
+        match field {
+            MemberList::Name => Self::Name,
+            MemberList::State => Self::State,
+            MemberList::Details => Self::Details,
+        }
+    }
 }
 
 /// A link under the status. Discord shows at most two, and only to other people, so the user
@@ -430,16 +452,12 @@ impl Discord {
         }
 
         let provider = track.id.as_ref().and_then(|id| session.provider_for(id));
-        let named = listening(
-            settings.discord_name(),
-            track,
-            provider.map(|provider| provider.listening_to()),
-        );
         let hidden = settings.discord_without_details();
         let badge = self.badge(settings.discord_badge(), track, provider, hidden, cx);
         if hidden {
             return Shown::On(Box::new(Presence {
-                listening: named,
+                listening: None,
+                display: MemberList::Details,
                 badge,
                 details: anonymous_details(),
                 state: None,
@@ -452,14 +470,21 @@ impl Discord {
             }));
         }
 
+        let named = listening(
+            settings.discord_name(),
+            track,
+            provider.map(|provider| provider.listening_to()),
+        );
         let started_at = playing.then(|| self.timing.track_started_at(track, position));
         let duration = track.duration.as_secs() as i64;
         let public_art = provider.is_some_and(|provider| provider.public_art());
         let lookup =
             !track.id.as_ref().is_some_and(TrackId::is_local) || settings.artwork_for_local_files();
         let upload = !public_art && settings.discord_upload_covers();
+        let display = member_list(settings.discord_display());
         Shown::On(Box::new(Presence {
             listening: named,
+            display,
             badge,
             details: fit_text(&track.name).unwrap_or_else(anonymous_details),
             state: fit_text(&track.artists),
@@ -779,6 +804,7 @@ fn activity(shown: &Shown) -> Option<activity::Activity<'_>> {
 
     let mut activity = activity::Activity::new()
         .activity_type(activity::ActivityType::Listening)
+        .status_display_type(presence.display.into())
         .details(presence.details.as_str());
     if let Some(listening) = presence.listening.as_deref() {
         activity = activity.name(listening);
@@ -942,6 +968,17 @@ fn listening(name: DiscordName, track: &Track, provider: Option<&str>) -> Option
     }
 }
 
+/// Which field Discord shows after "Listening to" in the member list. Name follows the status
+/// name sent for the profile card, so a custom status name shows there too; Artist and Title
+/// pick the lines under it instead.
+fn member_list(display: DiscordDisplay) -> MemberList {
+    match display {
+        DiscordDisplay::Name => MemberList::Name,
+        DiscordDisplay::Artist => MemberList::State,
+        DiscordDisplay::Title => MemberList::Details,
+    }
+}
+
 /// What the status says when the track is deliberately left out of it.
 fn anonymous_details() -> String {
     let text = "Listening to music".to_string();
@@ -1017,6 +1054,52 @@ mod tests {
             both.as_deref(),
             Some("New Order, Arthur Baker - Blue Monday")
         );
+    }
+
+    #[test]
+    fn the_member_list_picks_its_own_field() {
+        let track = track("New Order, Arthur Baker", "New Order");
+        assert_eq!(member_list(DiscordDisplay::Name), MemberList::Name);
+        assert_eq!(member_list(DiscordDisplay::Artist), MemberList::State);
+        assert_eq!(member_list(DiscordDisplay::Title), MemberList::Details);
+        // the member list fields carry the same lines the card shows
+        assert_eq!(
+            fit_text(&track.artists).as_deref(),
+            Some("New Order, Arthur Baker")
+        );
+        assert_eq!(fit_text(&track.name).as_deref(), Some("Blue Monday"));
+    }
+
+    #[test]
+    fn the_activity_leaves_the_name_and_picks_the_member_list_field() {
+        let presence = |listening: Option<String>, display: MemberList| {
+            Shown::On(Box::new(Presence {
+                listening,
+                display,
+                badge: None,
+                details: "Blue Monday".to_owned(),
+                state: Some("New Order, Arthur Baker".to_owned()),
+                image: None,
+                image_text: None,
+                started_at: None,
+                ends_at: None,
+                buttons: None,
+                links: Links::default(),
+            }))
+        };
+        let artist =
+            serde_json::to_value(activity(&presence(None, MemberList::State)).unwrap()).unwrap();
+        assert!(artist.get("name").is_none());
+        assert_eq!(artist["status_display_type"], 1);
+        let title =
+            serde_json::to_value(activity(&presence(None, MemberList::Details)).unwrap()).unwrap();
+        assert_eq!(title["status_display_type"], 2);
+        let custom = serde_json::to_value(
+            activity(&presence(Some("New Order".to_owned()), MemberList::Name)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(custom["name"], "New Order");
+        assert_eq!(custom["status_display_type"], 0);
     }
 
     #[test]
