@@ -1064,7 +1064,7 @@ fn blurred(image: &RenderImage) -> Option<Arc<RenderImage>> {
                 imageops::fast_blur(&shrunk(whole, SOFT_EDGE), SOFT_SIGMA),
                 0,
                 0,
-                image.delay(index),
+                image::Delay::from_saturating_duration(image.frame_duration(index)),
             ))
         })
         .collect();

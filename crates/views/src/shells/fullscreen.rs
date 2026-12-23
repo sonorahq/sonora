@@ -2004,7 +2004,11 @@ impl Render for FullscreenView {
             ))
             // A trackpad reports fingers that only touch it as a scroll that moves nothing.
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                if event.delta.pixel_delta(window.line_height()) != Point::default() {
+                if event
+                    .delta
+                    .pixel_delta(window.line_height(), window.viewport_size())
+                    != Point::default()
+                {
                     if !this.awake {
                         cx.show_cursor();
                     }

@@ -520,7 +520,10 @@ impl Scrollbar {
     /// on to the band's end in the scroll's direction instead. A touchpad scroll during that glide
     /// is carried along by it rather than stopping it.
     pub fn heard(&mut self, event: &ScrollEvent, window: &mut Window) {
-        let delta = event.delta.pixel_delta(window.line_height()).y;
+        let delta = event
+            .delta
+            .pixel_delta(window.line_height(), window.viewport_size())
+            .y;
         let carried = event.delta.precise() && self.snapping && self.glide.gliding();
         let landing = match event.delta.precise() {
             true => {

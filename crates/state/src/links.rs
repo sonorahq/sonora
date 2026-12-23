@@ -155,7 +155,10 @@ impl Links {
                 this.sharing = None;
                 match made {
                     Ok(url) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(url));
+                        cx.write_clipboard(
+                            gpui::ClipboardKind::Standard,
+                            ClipboardItem::new_string(url),
+                        );
                         Toasts::show(Outcome::Done, "toast-link-copied", cx);
                     }
                     Err(error) => {
@@ -407,7 +410,10 @@ fn is_bare_own_link(text: &str) -> bool {
 }
 
 fn copy_link(url: String, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(url));
+    cx.write_clipboard(
+        gpui::ClipboardKind::Standard,
+        ClipboardItem::new_string(url),
+    );
     Toasts::show(Outcome::Done, "toast-link-copied", cx);
 }
 

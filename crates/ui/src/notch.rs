@@ -21,6 +21,8 @@ impl Notches for ScrollEvent {
         let notches = match self.delta {
             ScrollDelta::Lines(delta) => delta.y / LINES_PER_NOTCH,
             ScrollDelta::Pixels(delta) => delta.y / travel,
+            // Windows set to scroll a screen at a time turns one page for every notch.
+            ScrollDelta::Pages(delta) => delta.y,
         };
         match self.inverted {
             true => -notches,

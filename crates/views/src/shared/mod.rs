@@ -86,6 +86,9 @@ pub(crate) fn quiet(theme: &ui::Theme) -> gpui::Hsla {
 pub(crate) fn copy_text(text: impl Into<String>, toast: &'static str, cx: &mut gpui::App) {
     let links = state::Sonora::global(cx).links.clone();
     links.update(cx, |links, _| links.supersede_copy());
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+    cx.write_clipboard(
+        gpui::ClipboardKind::Standard,
+        gpui::ClipboardItem::new_string(text.into()),
+    );
     state::Toasts::show(state::Outcome::Done, toast, cx);
 }

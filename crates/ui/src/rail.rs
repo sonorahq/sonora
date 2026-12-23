@@ -96,7 +96,7 @@ impl RailScroll {
             .fade_sides(fade, fade)
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 crate::Swipe::hold(event, &scroll, cx);
-                if event.delta.pixel_delta(LINE).x == Pixels::ZERO {
+                if event.delta.pixel_delta(LINE, window.viewport_size()).x == Pixels::ZERO {
                     return;
                 }
                 match event.delta.precise() {

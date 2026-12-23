@@ -536,7 +536,10 @@ impl ArtistView {
     }
 
     fn release_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let upward = event.delta.pixel_delta(window.line_height()).y;
+        let upward = event
+            .delta
+            .pixel_delta(window.line_height(), window.viewport_size())
+            .y;
         if upward <= Pixels::ZERO || self.release_padding <= Pixels::ZERO {
             return;
         }
