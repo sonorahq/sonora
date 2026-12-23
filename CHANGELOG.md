@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Plain lyrics you scroll yourself stay put until you press follow.
 - The mini player's heart sits beside its close button.
+- Quick picks made from your library include albums and new songs.
 
 ### Fixed
 
