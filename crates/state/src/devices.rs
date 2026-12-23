@@ -1786,7 +1786,7 @@ impl Devices {
             duration: track.duration,
             volume: playback.volume(),
             shuffle: Some(queue.shuffle_mode()),
-            repeat: Some(playback.repeat()),
+            repeat: Some(playback.repeat(cx)),
             stamp: Some(SystemTime::now()),
         })
     }

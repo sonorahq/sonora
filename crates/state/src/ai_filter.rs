@@ -6,6 +6,9 @@ use music::features::AiMarks;
 
 use crate::{AppSettings, Io, Network, Playback, Queue, Session, SessionEvent, Shelf, join};
 
+/// Whose the songs are to [`Verdicts`]. Only one streaming account is signed in at a time.
+const OWNER: &str = "";
+
 /// Takes songs the streaming service marks as made by AI out of what is still to come in the
 /// queue while the listener asks for that. The song playing stays, so a song started on purpose
 /// plays to its end. A batch that starts playing by itself, as a station's next stretch does, is
@@ -73,24 +76,34 @@ impl AiFilter {
             self.asking = None;
             return;
         };
-        let sifted = self.verdicts.sift(self.queue.read(cx).upcoming());
-        let (known, unknown, asked) = (sifted.known, sifted.unknown, sifted.asked);
-        if !known.is_empty() {
-            log::info!("ai filter: taking {} songs out of the queue", known.len());
+        let queue = self.queue.read(cx);
+        let coming = queue.upcoming_uids().zip(queue.upcoming());
+        let sifted = self
+            .verdicts
+            .sift(coming.map(|(uid, track)| (OWNER, uid, track)));
+        if !sifted.known.is_empty() {
+            log::info!(
+                "ai filter: taking {} songs out of the queue",
+                sifted.known.len()
+            );
             self.playback
-                .update(cx, |playback, cx| playback.leave_out(&known, cx));
+                .update(cx, |playback, cx| playback.leave_out(&sifted.known, cx));
         }
-        if unknown.is_empty() || self.asking.is_some() {
+        let Some(question) = sifted.unknown.into_iter().next() else {
+            return;
+        };
+        if self.asking.is_some() {
             return;
         }
         let io = Io::global(cx);
         self.asking = Some(cx.spawn(async move |this, cx| {
-            let answer = join(io.spawn(async move { ask(&*marks, &unknown).await })).await;
+            let tracks = question.tracks.clone();
+            let answer = join(io.spawn(async move { ask(&*marks, &tracks).await })).await;
             this.update(cx, |this, cx| {
                 this.asking = None;
                 match answer {
                     Ok(made_by_ai) => {
-                        this.verdicts.settle(asked, &made_by_ai);
+                        this.verdicts.settle(question, &made_by_ai);
                         this.follow(cx);
                     }
                     // the next change to the queue, or the network coming back, asks again
