@@ -1237,7 +1237,7 @@ impl Playback {
             return;
         };
         self.starts += 1;
-        self.fetch = Some(Io::global(cx).load(
+        self.fetch = Some(Io::global(cx).load_cancellable(
             async move {
                 let (mut tracks, next) = radio.track_radio(&id.to_string(), None).await?;
                 tracks.retain(|track| track.id != seed_id && track.playable);
@@ -1368,10 +1368,15 @@ impl Playback {
         }
         self.leave_station(cx);
         self.unline();
-        if self.sought.is_none() {
+        // A pending explicit collection pick must still be allowed to start.
+        let picking = self.fetch.is_some() && self.sought.is_some();
+        if !picking {
             self.fetch = None;
         }
         self.queue.update(cx, |queue, cx| queue.clear_upcoming(cx));
+        if !picking {
+            self.finish_queue(cx);
+        }
     }
 
     /// Puts tracks into the queue at `placement` without a word, or starts playing them when
@@ -2233,7 +2238,7 @@ impl Playback {
         let seed = station.origin.clone();
         let token = station.rest.next().clone();
         let skip_ai = self.skips_ai(cx);
-        self.topping = Some(Io::global(cx).load(
+        self.topping = Some(Io::global(cx).load_cancellable(
             async move {
                 let (mut tracks, next) = seed
                     .station_stretch(&*client, &features, Some(&token), skip_ai)
@@ -2542,7 +2547,7 @@ impl Playback {
         let heard = self.queue.read(cx).ids();
         let marks = self.ai_marks(Shelf::of_track(&id), cx);
         self.sought = None;
-        self.fetch = Some(Io::global(cx).load(
+        self.fetch = Some(Io::global(cx).load_cancellable(
             async move { station::unheard_radio(&*radio, &id.to_string(), &heard, marks).await },
             move |this, loaded, cx| match loaded {
                 Ok(tracks) if !tracks.is_empty() => {

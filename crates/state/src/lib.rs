@@ -231,6 +231,20 @@ impl Io {
         })
     }
 
+    /// Loads cancellable network work. Dropping the entity task also aborts the Tokio work.
+    pub(crate) fn load_cancellable<E: 'static, T: Send + 'static>(
+        &self,
+        work: impl Future<Output = Result<T>> + Send + 'static,
+        apply: impl FnOnce(&mut E, Result<T>, &mut Context<E>) + 'static,
+        cx: &mut Context<E>,
+    ) -> Task<()> {
+        let io = self.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = join_cancellable(io.spawn(work)).await;
+            this.update(cx, |this, cx| apply(this, loaded, cx)).ok();
+        })
+    }
+
     pub fn spawn_blocking<F, R>(&self, func: F) -> JoinHandle<R>
     where
         F: FnOnce() -> R + Send + 'static,
@@ -248,6 +262,44 @@ impl Io {
 
 pub(crate) async fn join<T>(handle: JoinHandle<Result<T>>) -> Result<T> {
     handle.await?
+}
+
+/// Aborts the network task if the future waiting for it is dropped.
+async fn join_cancellable<T>(handle: JoinHandle<Result<T>>) -> Result<T> {
+    struct AbortOnDrop(tokio::task::AbortHandle);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _abort = AbortOnDrop(handle.abort_handle());
+    join(handle).await
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::join_cancellable;
+
+    #[tokio::test]
+    async fn dropping_the_waiter_aborts_network_work() {
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (held, dropped) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            let _held = held;
+            started.send(()).unwrap();
+            std::future::pending::<anyhow::Result<()>>().await
+        });
+        let mut waiting = Box::pin(join_cancellable(handle));
+        assert!(futures::poll!(&mut waiting).is_pending());
+        running.await.unwrap();
+        drop(waiting);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), dropped)
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
 }
 
 /// Waits for library work to go quiet before taking the allocator lock on a blocking thread.
