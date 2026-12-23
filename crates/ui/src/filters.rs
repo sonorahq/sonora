@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::KeepLeftToRight as _;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Div, DragMoveEvent, ElementId, Empty, Hsla, MouseButton, MouseDownEvent, Pixels,
@@ -370,7 +371,9 @@ impl RenderOnce for RangeScrubber {
                 })
         };
 
+        // share_at measures from the left, so the line keeps that way round
         let mut scrubber = base
+            .keep_left_to_right()
             .role(gpui::accesskit::Role::Group)
             .when_some(name, |this, name| this.aria_label(name))
             .flex()

@@ -1036,19 +1036,19 @@ impl Root {
         }));
     }
 
-    /// The font the window is set in, built again only once a different font is chosen or Persian
-    /// is turned on or off, since Persian swaps the bundled interface font.
+    /// The font the window is set in, built again only once a different font is chosen or Arabic
+    /// script is turned on or off, since it swaps the bundled interface font.
     fn font(&mut self, cx: &App) -> Font {
         let chosen = Sonora::global(cx).settings.read(cx).font();
-        let persian = i18n::language() == i18n::Language::Persian;
-        let key = match persian {
-            true => format!("{chosen}:fa"),
+        let arabic = i18n::language().right_to_left();
+        let key = match arabic {
+            true => format!("{chosen}:arabic"),
             false => chosen.to_owned(),
         };
         match &self.font {
             Some((name, font)) if *name == key => font.clone(),
             _ => {
-                let font = ui_font(chosen, persian);
+                let font = ui_font(chosen, arabic);
                 self.font = Some((key, font.clone()));
                 font
             }
@@ -1305,7 +1305,7 @@ const UI_FONT: &str = "Inter";
 /// the interface font.
 pub(crate) const HANGUL_FONT: &str = "Sonora Hangul";
 
-/// The embedded font that takes over from Inter while Persian is active. Persian text that falls
+/// The embedded font that takes over from Inter while Persian or Arabic is active. Such text that falls
 /// back from Inter keeps Inter's line metrics and sits too low in buttons.
 const VAZIRMATN: &str = "Vazirmatn";
 
@@ -1332,11 +1332,11 @@ const SCRIPTS: [&str; 20] = [
     "Segoe UI Emoji",
 ];
 
-pub(crate) fn ui_font(chosen: &str, persian: bool) -> Font {
+pub(crate) fn ui_font(chosen: &str, arabic: bool) -> Font {
     match chosen == SYSTEM_FONT {
         true => Font {
             fallbacks: Some(scripts(false).clone()),
-            ..font(match persian {
+            ..font(match arabic {
                 true => VAZIRMATN,
                 false => UI_FONT,
             })
@@ -1423,6 +1423,7 @@ fn parting(
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::mirror(window);
         // An account that could not be reached is still an account, so nothing about a lost
         // network puts the sign-in page up: the workspace stays, on what the library kept and
         // on the local files.

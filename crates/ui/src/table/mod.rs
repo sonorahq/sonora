@@ -2270,7 +2270,8 @@ impl<S: TableSource> TableState<S> {
                                     if moved.column != ix {
                                         return;
                                     }
-                                    this.move_column(&moved, event.event.position.x, cx);
+                                    let to = reading_x(event.event.position.x, moved.origin.get());
+                                    this.move_column(&moved, to, cx);
                                 },
                             ))
                             .on_drag(
@@ -2957,7 +2958,8 @@ fn resize_handle<S: TableSource>(
                 if resize.column != ix {
                     return;
                 }
-                this.resize(&resize, event.event.position.x, cx);
+                let to = reading_x(event.event.position.x, resize.origin.get());
+                this.resize(&resize, to, cx);
             },
         ))
         .on_drag(
@@ -3498,6 +3500,15 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn remove(&self, cx: &mut App) {
         self.update(cx, |table, cx| table.fire_remove(cx));
+    }
+}
+
+/// Where a drag from `origin` to `x` ends up counted in the reading direction, so columns
+/// follow the pointer in a mirrored window too.
+fn reading_x(x: Pixels, origin: Pixels) -> Pixels {
+    match i18n::mirrored() {
+        true => origin + origin - x,
+        false => x,
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::KeepLeftToRight as _;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Div, Pixels, Point, SharedString, StyleRefinement, Svg, Window, div, px, svg,
@@ -182,7 +183,9 @@ impl RenderOnce for Ghost {
             });
         chip.style().refine(&overrides);
 
+        // placed by window coordinates, so it is not mirrored
         div()
+            .keep_left_to_right()
             .pl(self.position.x + NUDGE)
             .pt(self.position.y + NUDGE)
             .child(chip)

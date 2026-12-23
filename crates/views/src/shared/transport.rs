@@ -3,6 +3,7 @@ use gpui::prelude::*;
 use gpui::{App, Entity, SharedString, Window, div};
 use i18n::t;
 use state::{Held, ListenMode, Playback, Repeat, Shuffle, Sonora};
+use ui::KeepLeftToRight as _;
 use ui::{ActiveTheme as _, Button, Side};
 
 use crate::shared::ambient;
@@ -116,6 +117,8 @@ impl RenderOnce for Transport {
         let waiting = waiting(cx);
 
         div()
+            // playback controls are not mirrored in right-to-left interfaces
+            .keep_left_to_right()
             .flex()
             .items_center()
             .gap_2()

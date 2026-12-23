@@ -33,3 +33,6 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+mirrored-layout = ["i18n/mirrored-layout"]
