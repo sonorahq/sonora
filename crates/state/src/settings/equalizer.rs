@@ -10,6 +10,15 @@ use music::equalizer::{Curve, Preset, Tone};
 
 use super::{AppSettings, SAVE_DELAY};
 
+/// What reading the profiles again changed.
+#[derive(Default)]
+pub(super) struct ProfilesReload {
+    pub changed: bool,
+    /// Whether another profile or another curve plays now.
+    pub playing: bool,
+    pub retry: bool,
+}
+
 impl AppSettings {
     pub fn equalizer(&self) -> bool {
         self.values.equalizer.enabled
@@ -280,6 +289,23 @@ impl AppSettings {
             cx.background_executor().timer(SAVE_DELAY).await;
             this.update(cx, |this, _| this.sync_profiles()).ok();
         }));
+    }
+
+    /// Takes in what another program changed in the profiles folder. A device rule keeps a profile
+    /// that is gone, so it works again when a file only moved aside for a moment.
+    pub(super) fn reload_profiles(&mut self) -> ProfilesReload {
+        let playing = self.equalizer_profile_name().to_owned();
+        let curve = self.equalizer_curve();
+        let directory = super::profiles_path(&self.path);
+        let reload = self.profile_files.reload(&directory, &mut self.profiles);
+        if self.profiles.is_empty() {
+            self.profiles.push(Profile::flat());
+        }
+        ProfilesReload {
+            changed: reload.changed,
+            playing: playing != self.equalizer_profile_name() || curve != self.equalizer_curve(),
+            retry: reload.retry,
+        }
     }
 
     /// Writes the named profiles that changed and removes the files of those that are gone.

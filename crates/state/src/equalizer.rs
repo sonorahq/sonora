@@ -11,6 +11,7 @@ use logic::overload::{OutputLevel, Overload};
 use music::Meter;
 use music::equalizer::{Curve, Edit, EqualizerWriter, PREAMP_RANGE, Preamp, Preset, Tone, apo};
 
+use crate::settings::PlayingProfileChanged;
 use crate::{AppSettings, Outputs, Playback, Reloaded};
 
 /// How long after the last glided edit the curve is stored, so a drag or a run of wheel steps
@@ -51,6 +52,11 @@ impl Equalizer {
             this.tone_store = None;
             this.follow_settings(cx)
         });
+        let edited = cx.subscribe(&settings, |this, _, _: &PlayingProfileChanged, cx| {
+            // A tone still to be stored is no part of the profile and stays.
+            this.glide_store = None;
+            this.follow_settings(cx);
+        });
         let mut writer = EqualizerWriter::new(
             settings.read(cx).equalizer(),
             settings.read(cx).equalizer_limiter(),
@@ -68,7 +74,7 @@ impl Equalizer {
             history: History::default(),
             output: None,
             volume: 0.,
-            _subscriptions: vec![reloaded],
+            _subscriptions: vec![reloaded, edited],
         }
     }
 
