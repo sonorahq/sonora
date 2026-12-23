@@ -42,6 +42,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Tidal albums on High and Low quality play without a gap between songs.
 - Symlinked themes load, so Home Manager can manage them.
 - Artist pages list albums and singles together, newest first.
+- Shutting down the computer no longer signs you out of Spotify.
 
 ## [0.55.1] - 2026-12-20
 
