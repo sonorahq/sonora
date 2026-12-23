@@ -1359,11 +1359,15 @@ impl Playback {
     }
 
     /// Drops everything queued after the current track, the same as the queue's Clear button.
-    /// Does nothing while another device has playback.
+    /// The station or radio the queue grew from is let go with it, so clearing cannot refill
+    /// itself, and a track already lined up behind the current one is taken back. Does nothing
+    /// while another device has playback.
     pub fn clear_queued(&mut self, cx: &mut Context<Self>) {
         if self.steered(cx).is_some() {
             return;
         }
+        self.leave_station(cx);
+        self.unline();
         self.queue.update(cx, |queue, cx| queue.clear_upcoming(cx));
     }
 

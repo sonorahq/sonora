@@ -328,7 +328,8 @@ impl QueuePanel {
                     .tint(theme.muted_foreground)
                     .disabled(sections.upcoming == 0)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.queue.update(cx, |queue, cx| queue.clear_upcoming(cx));
+                        this.playback
+                            .update(cx, |playback, cx| playback.clear_queued(cx));
                     })),
             )
     }
