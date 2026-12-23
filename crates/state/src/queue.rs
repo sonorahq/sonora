@@ -2,11 +2,13 @@ use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
+use anyhow::Result;
 use gpui::{App, Context, Entity};
-use logic::origin::{Origin, Whence};
-use logic::queue::{Order, Removed};
-use music::connect::{QueuedTrack, Shuffle};
-use music::{Track, TrackId};
+use logic::origin::Origin;
+use logic::queue::{Fetched, Landing, Onward, Order, Request};
+use logic::station::Station;
+use music::connect::{QueuedTrack, Repeat, Shuffle};
+use music::{Features, Track, TrackId};
 
 use crate::{AppSettings, Outcome, Session, SessionEvent, Toast, Toasts};
 
@@ -18,8 +20,8 @@ pub use view::{QueueView, RemoteQueuePick};
 /// A queue as it is saved for the next launch.
 pub type Resume = logic::queue::Resume<Origin>;
 
-/// A track removed from the queue on its own, and where it sat.
-type Taken = Removed<Origin>;
+/// What was taken out of the queue at once, and where it sat.
+type Taken = logic::queue::Taken<Origin>;
 
 /// What an Undo on a queue toast puts back. The toast's handler holds the only strong
 /// reference, so the tracks are let go once the toast is, and taking them empties it.
@@ -52,7 +54,7 @@ impl<T> Reported<T> {
 pub struct Queue {
     order: Order<Origin>,
     /// The toast counting tracks removed one by one while it may still be up.
-    removed: Option<Reported<Vec<Taken>>>,
+    removed: Option<Reported<Taken>>,
     session: Entity<Session>,
     settings: Entity<AppSettings>,
 }
@@ -78,10 +80,13 @@ impl Queue {
         })
         .detach();
 
-        let shuffle = settings.read(cx).shuffle();
+        let kept = settings.read(cx);
+        let mut order = Order::new(kept.shuffle());
+        order.set_repeat(kept.repeat());
+        order.set_autoplay(kept.radio());
 
         Self {
-            order: Order::new(shuffle),
+            order,
             removed: None,
             session,
             settings,
@@ -138,48 +143,57 @@ impl Queue {
         self.edit(cx, |order| order.set_shuffle_mode(mode));
     }
 
-    /// The collection smart shuffle can mix recommendations into, or `None` when the queue plays
-    /// anything but a playlist or the saved songs, or its provider has nothing to recommend from.
-    pub fn smart_origin(&self, cx: &App) -> Option<&Origin> {
-        self.order
-            .context_origin()
-            .filter(|origin| matches!(origin.whence, Whence::Playlist | Whence::Saved))
-            .filter(|origin| {
-                let session = self.session.read(cx);
-                logic::smart::offered(session.features_of(origin.shelf()))
-            })
+    /// Whether smart shuffle can mix recommendations into what plays, which takes a playlist or the
+    /// saved songs of a provider that has some.
+    pub fn mixes_smartly(&self, cx: &App) -> bool {
+        self.order.smart_source().is_some_and(|source| {
+            let session = self.session.read(cx);
+            logic::smart::offered(session.features_of(source.shelf()))
+        })
     }
 
-    /// Notes the provider's station playback keeps this queue going from, or that it has none, so
-    /// the saved queue brings it back on the next launch.
-    pub(crate) fn follow(&mut self, origin: Option<Origin>, cx: &mut Context<Self>) {
-        self.edit(cx, |order| order.follow(origin));
+    /// Switches the repeat mode and remembers it for the next launch.
+    pub(crate) fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
+        self.settings
+            .update(cx, |settings, cx| settings.set_repeat(repeat, cx));
+        self.edit(cx, |order| order.set_repeat(repeat));
+    }
+
+    /// Switches the similar songs behind the queue and remembers it for the next launch.
+    pub(crate) fn set_autoplay(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.settings
+            .update(cx, |settings, cx| settings.set_radio(on, cx));
+        self.edit(cx, |order| order.set_autoplay(on));
+    }
+
+    /// Follows `station`, which the queue was just started from.
+    pub(crate) fn follow(&mut self, station: Station<Origin>, cx: &mut Context<Self>) {
+        self.edit(cx, |order| order.follow(station));
+    }
+
+    /// Makes the request for more songs the order wants, to a provider with `features`.
+    pub(crate) fn ask(
+        &mut self,
+        features: &Features,
+        cx: &mut Context<Self>,
+    ) -> Option<Request<Origin>> {
+        self.edit(cx, |order| order.ask(features))
+    }
+
+    /// Takes the answer to a request for more songs.
+    pub(crate) fn land(
+        &mut self,
+        request: Request<Origin>,
+        answer: Result<Fetched>,
+        cx: &mut Context<Self>,
+    ) -> Landing<Origin> {
+        self.edit(cx, |order| order.land(request, answer))
     }
 
     /// Restores a saved queue. A queue saved by an older version has one origin for all of it,
     /// which goes to every track except the ones queued by hand.
     pub(crate) fn revive(&mut self, resume: Resume, cx: &mut Context<Self>) -> Option<Track> {
         self.edit(cx, |order| order.revive(resume))
-    }
-
-    /// Replaces the suggestions with `tracks` from the radio `origin`.
-    pub fn suggest(&mut self, tracks: Vec<Track>, origin: Origin, cx: &mut Context<Self>) {
-        self.edit(cx, |order| order.suggest(tracks, origin));
-    }
-
-    /// Adds suggestions after the ones already there, for a station topped up before the queue
-    /// has played through it.
-    pub fn extend_similar(&mut self, tracks: Vec<Track>, origin: Origin, cx: &mut Context<Self>) {
-        self.edit(cx, |order| order.extend_similar(tracks, origin));
-    }
-
-    /// Mixes `tracks` into what is ahead as smart shuffle's recommendations from `origin`.
-    pub(crate) fn recommend(&mut self, tracks: Vec<Track>, origin: Origin, cx: &mut Context<Self>) {
-        self.edit(cx, |order| order.recommend(tracks, origin));
-    }
-
-    pub fn clear_similar(&mut self, cx: &mut Context<Self>) {
-        self.edit(cx, Order::clear_similar);
     }
 
     /// Swaps in the copy `fresh` gives for each track it knows, keeping every entry's place.
@@ -191,9 +205,9 @@ impl Queue {
         self.edit(cx, |order| order.refresh(fresh));
     }
 
-    /// Drops what is still to come of `ids`, keeping the current track and what already played.
-    pub(crate) fn remove_upcoming(&mut self, ids: &[TrackId], cx: &mut Context<Self>) {
-        self.edit(cx, |order| order.remove_upcoming(ids));
+    /// Drops the coming songs `uids` for good, keeping the current track and what already played.
+    pub(crate) fn leave_out(&mut self, uids: &[String], cx: &mut Context<Self>) {
+        self.edit(cx, |order| order.leave_out(uids));
     }
 
     /// Drops every occurrence of `ids` and says whether the current track was one of them.
@@ -201,8 +215,8 @@ impl Queue {
         self.edit(cx, |order| order.remove_tracks(ids))
     }
 
-    /// Drops everything queued, keeping the suggestions, and posts a toast whose Undo puts it
-    /// back. Every clear gets a toast and an Undo of its own.
+    /// Drops everything queued and the station behind it, keeping the suggestions, and posts a toast
+    /// whose Undo puts it back. Every clear gets a toast and an Undo of its own.
     pub fn clear_upcoming(&mut self, cx: &mut Context<Self>) {
         let removed = self.edit(cx, Order::clear_upcoming);
         if removed.is_empty() {
@@ -266,17 +280,6 @@ impl Queue {
         self.edit(cx, |order| order.insert(tracks, origin, placement));
     }
 
-    /// Adds the next stretch of the station the queue was started from, both to the source and
-    /// after what is queued.
-    pub(crate) fn extend_context(
-        &mut self,
-        tracks: Vec<Track>,
-        origin: Origin,
-        cx: &mut Context<Self>,
-    ) {
-        self.edit(cx, |order| order.extend_context(tracks, origin));
-    }
-
     /// Moves a song to `gap`. Landing inside or right after the hand-queued run joins it and
     /// leaving that run leaves it, and a suggestion dragged ahead of the queue's end becomes part
     /// of the queue, so the next radio refill keeps it.
@@ -313,13 +316,13 @@ impl Queue {
         match live {
             Some((id, snapshot)) => {
                 if let Some(removed) = snapshot.borrow_mut().as_mut() {
-                    removed.push(taken);
+                    removed.join(taken);
                 }
                 let toast = Self::removal_toast(snapshot, cx);
                 Toasts::settle(id, toast, cx);
             }
             None => {
-                let snapshot = Rc::new(RefCell::new(Some(vec![taken])));
+                let snapshot = Rc::new(RefCell::new(Some(taken)));
                 let undo = Rc::downgrade(&snapshot);
                 let toast = Self::removal_toast(snapshot, cx);
                 let toast = Toasts::post(toast, cx);
@@ -330,19 +333,20 @@ impl Queue {
 
     /// The toast for tracks removed one by one, naming one and counting several. Its Undo hands
     /// `snapshot` back to the queue once.
-    fn removal_toast(snapshot: Snapshot<Vec<Taken>>, cx: &mut Context<Self>) -> Toast {
-        let toast = match snapshot.borrow().as_deref() {
-            Some([only]) => {
-                Toast::new(Outcome::Plain, "toast-queue-removed-track").name(only.name().to_owned())
+    fn removal_toast(snapshot: Snapshot<Taken>, cx: &mut Context<Self>) -> Toast {
+        let toast = match snapshot.borrow().as_ref() {
+            Some(only) if only.len() == 1 => {
+                Toast::new(Outcome::Plain, "toast-queue-removed-track")
+                    .name(only.name().unwrap_or_default().to_owned())
             }
             removed => Toast::new(Outcome::Plain, "toast-queue-removed-tracks")
-                .count(removed.map_or(0, <[Taken]>::len)),
+                .count(removed.map_or(0, Taken::len)),
         };
         Self::undo_toast(toast, snapshot, cx)
     }
 
     /// Builds the same one-shot Undo for clearing a queue and removing individual songs.
-    fn undo_toast(toast: Toast, snapshot: Snapshot<Vec<Taken>>, cx: &mut Context<Self>) -> Toast {
+    fn undo_toast(toast: Toast, snapshot: Snapshot<Taken>, cx: &mut Context<Self>) -> Toast {
         let queue = cx.entity().downgrade();
         toast.undo(move |cx| {
             let Some(removed) = snapshot.borrow_mut().take() else {
@@ -356,12 +360,24 @@ impl Queue {
 
     /// Restores removals newest first, clamping positions to today's queue. Occurrences already
     /// played and recommendations from a replaced batch are not restored.
-    fn put_back(&mut self, removed: Vec<Taken>, cx: &mut Context<Self>) {
+    fn put_back(&mut self, removed: Taken, cx: &mut Context<Self>) {
         self.edit(cx, |order| order.put_back(removed));
     }
 
-    pub fn next(&mut self, cx: &mut Context<Self>) -> Option<Track> {
-        self.edit(cx, Order::advance)
+    /// Moves on to the next song the provider streams, going round when the whole queue repeats.
+    pub(crate) fn skip(&mut self, cx: &mut Context<Self>) -> Option<Track> {
+        self.edit(cx, |order| order.skip(|_, _| true))
+    }
+
+    /// What follows the current song now that it ran out, or nothing while the queue waits for
+    /// more songs. See [`Order::ended`].
+    pub(crate) fn ended(&mut self, cx: &mut Context<Self>) -> Option<Track> {
+        self.edit(cx, |order| order.ended(|_, _| true))
+    }
+
+    /// How a queue that ran out goes on. See [`Order::go_on`].
+    pub(crate) fn go_on(&mut self, cx: &mut Context<Self>) -> Option<Onward> {
+        self.edit(cx, |order| order.go_on(|_, _| true))
     }
 
     /// Puts the last song in history when the queue runs out, leaving nothing as now playing.
@@ -369,10 +385,9 @@ impl Queue {
         self.edit(cx, Order::finish);
     }
 
-    /// Starts the queue over from its first song, for repeat all. What was queued by hand joins
-    /// the collection it played in, so the next loop has no stale hand-queued run.
-    pub fn rewind(&mut self, cx: &mut Context<Self>) -> Option<Track> {
-        self.edit(cx, Order::rewind)
+    /// Starts the queue over from its first song that can play.
+    pub(crate) fn restart(&mut self, cx: &mut Context<Self>) -> Option<Track> {
+        self.edit(cx, |order| order.restart(|_, _| true))
     }
 
     pub fn previous(&mut self, cx: &mut Context<Self>) -> Option<Track> {
