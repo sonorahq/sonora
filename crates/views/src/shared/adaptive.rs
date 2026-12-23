@@ -1,8 +1,20 @@
 use std::sync::Arc;
 
-use gpui::{App, Context, Entity, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use state::{AppSettings, Playback, QueuePosition, Reloaded, Sonora};
 use ui::{ActiveTheme as _, CoverPalette, Look, Theme, ThemeKind, ThemeOverrides};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Stage {
+    #[default]
+    Workspace,
+    Fullscreen,
+    MiniPlayer,
+}
+
+struct SharedAdaptive(Entity<Adaptive>);
+
+impl Global for SharedAdaptive {}
 
 /// Drives the theme's tint from the playing track's cover, and keeps the next
 /// track's cover sampled ahead of time so a track change recolours on the frame
@@ -10,10 +22,10 @@ use ui::{ActiveTheme as _, CoverPalette, Look, Theme, ThemeKind, ThemeOverrides}
 pub struct Adaptive {
     playback: Entity<Playback>,
     settings: Entity<AppSettings>,
-    /// Whether the fullscreen shell is up. The ambient background is painted
-    /// out of the tint, so fullscreen samples the cover whatever the adaptive
+    /// Which shell is up. The ambient background is painted out of the tint, so
+    /// fullscreen and the mini player sample the cover whatever the adaptive
     /// theme setting says.
-    fullscreen: bool,
+    stage: Stage,
     cover: Option<Arc<str>>,
     /// The palette the theme is wearing, so a change that is not a track change can be put
     /// back on without sampling the cover again.
@@ -35,12 +47,27 @@ struct Ahead {
 }
 
 impl Adaptive {
+    pub(crate) fn global(cx: &mut App) -> Entity<Self> {
+        if let Some(shared) = cx.try_global::<SharedAdaptive>() {
+            return shared.0.clone();
+        }
+        let adaptive = cx.new(|cx| Self::new(Sonora::global(cx).playback.clone(), cx));
+        cx.set_global(SharedAdaptive(adaptive.clone()));
+        adaptive
+    }
+
     pub fn new(playback: Entity<Playback>, cx: &mut Context<Self>) -> Self {
         let sonora = Sonora::global(cx);
-        let (queue, settings) = (sonora.queue.clone(), sonora.settings.clone());
+        let (queue, settings, devices) = (
+            sonora.queue.clone(),
+            sonora.settings.clone(),
+            sonora.devices.clone(),
+        );
         cx.observe(&playback, |this, _, cx| this.sync(false, cx))
             .detach();
         cx.observe(&settings, |this, _, cx| this.sync(false, cx))
+            .detach();
+        cx.observe(&devices, |this, _, cx| this.sync(false, cx))
             .detach();
         // A reload can change what the theme is built from without changing its kind or tint,
         // so forget what was worn and paint it again.
@@ -55,7 +82,7 @@ impl Adaptive {
         let mut adaptive = Self {
             playback,
             settings,
-            fullscreen: false,
+            stage: Stage::Workspace,
             cover: None,
             painted: CoverPalette::default(),
             worn: None,
@@ -66,25 +93,47 @@ impl Adaptive {
         adaptive
     }
 
-    /// Records whether fullscreen is up and resamples. Leaving fullscreen with the adaptive
-    /// theme off drops the tint here, so the rest of the app never keeps a cover's colour.
-    /// The swap is instant either way: the whole palette appears or disappears at once, and
-    /// washing the workspace through that on the way out is a change nobody asked for.
-    pub fn set_fullscreen(&mut self, fullscreen: bool, cx: &mut Context<Self>) {
-        if self.fullscreen == fullscreen {
+    /// Records which shell is up and resamples. Leaving a shell with the adaptive theme off
+    /// drops the tint here, so the rest of the app never keeps a cover's colour. The swap is
+    /// instant either way: the whole palette appears or disappears at once, and washing the
+    /// workspace through that on the way out is a change nobody asked for.
+    pub(crate) fn set_stage(&mut self, stage: Stage, cx: &mut Context<Self>) {
+        if self.stage == stage {
             return;
         }
-        self.fullscreen = fullscreen;
+        self.stage = stage;
         self.sync(true, cx);
+    }
+
+    /// Records whether fullscreen is up and resamples.
+    pub fn set_fullscreen(&mut self, fullscreen: bool, cx: &mut Context<Self>) {
+        self.set_stage(
+            if fullscreen {
+                Stage::Fullscreen
+            } else {
+                Stage::Workspace
+            },
+            cx,
+        );
+    }
+
+    fn ambient_active(&self, cx: &App) -> bool {
+        match self.stage {
+            Stage::Workspace => false,
+            Stage::Fullscreen => self.settings.read(cx).ambient(),
+            Stage::MiniPlayer => self.settings.read(cx).mini_player_ambient(),
+        }
+    }
+
+    fn wants_tint(&self, cx: &App) -> bool {
+        self.settings.read(cx).adaptive_theme() || self.ambient_active(cx)
     }
 
     /// Resamples the cover and hands the palette to the theme. `instant` skips the fade, for
     /// a change that is not a track change.
     fn sync(&mut self, instant: bool, cx: &mut Context<Self>) {
         let cover = self
-            .settings
-            .read(cx)
-            .cover_tint(self.fullscreen)
+            .wants_tint(cx)
             .then(|| {
                 self.playback
                     .read(cx)
@@ -140,7 +189,7 @@ impl Adaptive {
     /// field behind the lyrics is dark whatever the cover gave it, so a light theme or a theme
     /// file's own colours would lose their text on it.
     fn plain(&self, cx: &App) -> bool {
-        self.fullscreen && self.settings.read(cx).ambient()
+        self.ambient_active(cx)
     }
 
     /// The kind and overrides to wear. Under the ambient background only the theme file's
@@ -197,7 +246,7 @@ impl Adaptive {
     /// when it starts. A shuffle or a jump elsewhere in the library simply
     /// misses and falls back to sampling on the change.
     fn look_ahead(&mut self, cx: &mut Context<Self>) {
-        let next = match self.settings.read(cx).cover_tint(self.fullscreen) {
+        let next = match self.wants_tint(cx) {
             true => self
                 .playback
                 .read(cx)

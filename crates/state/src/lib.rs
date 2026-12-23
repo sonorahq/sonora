@@ -140,7 +140,10 @@ pub use updates::{
 pub use usage::Usage;
 pub use vault::CACHE_GB_RANGE;
 pub use wake::Wake;
-pub use window_shape::{apply_window_rounding, install_rounded_window_hook};
+pub use window_shape::{
+    apply_always_on_top, apply_window_rounding, install_always_on_top_hook,
+    install_rounded_window_hook,
+};
 
 use std::future::Future;
 use std::sync::Arc;

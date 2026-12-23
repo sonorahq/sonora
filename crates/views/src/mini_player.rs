@@ -5,19 +5,27 @@ use std::time::Duration;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Div, Entity, EntityId, FocusHandle, KeyDownEvent, MouseButton,
-    MouseMoveEvent, Pixels, Render, SharedString, Stateful, Task, Window,
-    WindowBackgroundAppearance, WindowControlArea, canvas, div, point, px,
+    AnyElement, App, Bounds, Context, Corners, Div, Entity, EntityId, FocusHandle, KeyDownEvent,
+    MouseButton, MouseMoveEvent, Pixels, Render, SharedString, Stateful, StyleRefinement, Task,
+    Window, WindowControlArea, canvas, div, point, px,
 };
 use i18n::t;
 use input::{CloseWindow, ShowMainWindow, ShowMembers, WORKSPACE_CONTEXT};
-use state::{Cover, Playback, SideTab, Sonora};
-use ui::{ActiveTheme as _, Artwork, Button, Entrance, Springs, Sprung, TabBar, Text, Veiled as _};
+use state::{Cover, Playback, PlaybackState, SideTab, Sonora};
+use ui::{
+    ActiveTheme as _, Artwork, Button, Entrance, Look, MenuItem, Picker, Popovers, Springs, Sprung,
+    TabBar, Text, Theme, ThemeKind, VeilEdge, VeilRamp, Veiled as _, VisualizerStyle, veil,
+};
 
-use crate::chrome::{Aside, PlayerBar, Released, SessionsButton, Timeline};
+use crate::chrome::{
+    Aside, HasWallpaper, PlayerBar, Released, SessionsButton, Timeline, Wallpaper,
+};
 use crate::root::ui_font;
 use crate::shared;
+use crate::shared::adaptive::{Adaptive, Stage};
+use crate::shared::ambient::Ambient;
 use crate::shared::transport::{LikeButton, Transport};
+use crate::shared::visualizer::{SpectrumLook, SpectrumView, VisualizerDrive};
 use crate::shared::volume::{RisingVolume, VolumeHost, rising_volume};
 
 const REST: Duration = Duration::from_secs(2);
@@ -59,9 +67,22 @@ pub struct MiniPlayer {
     rest: Option<Task<()>>,
     focus: FocusHandle,
     grabbed: bool,
-    /// The window background last asked of the platform, which follows the look's opacity and
-    /// blur the way the main window's does.
-    background: Option<WindowBackgroundAppearance>,
+    ambient: Entity<Ambient>,
+    wallpaper: Wallpaper,
+    background: Option<gpui::WindowBackgroundAppearance>,
+    visualizer: VisualizerDrive,
+    spectrum: Entity<SpectrumView>,
+    popovers: Popovers,
+    #[cfg(target_os = "windows")]
+    rounded: Option<ui::Rounding>,
+    #[cfg(target_os = "windows")]
+    always_on_top: Option<bool>,
+}
+
+impl HasWallpaper for MiniPlayer {
+    fn wallpaper(&mut self) -> &mut Wallpaper {
+        &mut self.wallpaper
+    }
 }
 
 impl VolumeHost for MiniPlayer {
@@ -89,8 +110,13 @@ impl MiniPlayer {
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&settings, |this, settings, cx| {
-            if this.panel == Some(SideTab::Lyrics) && !settings.read(cx).lyrics_enabled() {
+            let settings = settings.read(cx);
+            if this.panel == Some(SideTab::Lyrics) && !settings.lyrics_enabled() {
                 this.panel = None;
+            }
+            if !settings.mini_player_auto_hide() {
+                this.settled = false;
+                this.rest = None;
             }
             cx.notify();
         })
@@ -118,6 +144,39 @@ impl MiniPlayer {
         let timeline = cx.new(|cx| Timeline::new(playback.clone(), cx));
         cx.subscribe(&timeline, |this, _, _: &Released, cx| this.wake(cx))
             .detach();
+        let adaptive = Adaptive::global(cx);
+        adaptive.update(cx, |adaptive, cx| adaptive.set_stage(Stage::MiniPlayer, cx));
+
+        ui::WindowBlur::update(window, cx);
+        window
+            .observe_window_appearance(|window, cx| {
+                ui::WindowBlur::update(window, cx);
+                let settings = Sonora::global(cx).settings.clone();
+                let reported = ThemeKind::reported(cx);
+                let changed = ThemeKind::assumed() != Some(reported);
+                if changed {
+                    ThemeKind::assume(reported);
+                    settings.update(cx, |settings, cx| settings.set_system_theme(reported, cx));
+                }
+                if ThemeKind::from_id(settings.read(cx).theme()) != ThemeKind::System || !changed {
+                    return;
+                }
+                let settings = settings.read(cx);
+                let look = Look {
+                    tint: cx.theme().tint,
+                    ..settings.look()
+                };
+                let overrides = settings.theme_overrides();
+                Theme::fade(look, &overrides, cx);
+            })
+            .detach();
+
+        let ambient = cx.new(Ambient::new);
+        ambient.update(cx, |ambient, _| ambient.enter());
+        let visualizer = VisualizerDrive::default();
+        let spectrum = cx.new(|_| SpectrumView::new(visualizer.clone()));
+        visualizer.draw_through(spectrum.entity_id());
+
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut player = Self {
@@ -138,19 +197,35 @@ impl MiniPlayer {
             rest: None,
             focus,
             grabbed: false,
+            ambient,
+            wallpaper: Wallpaper::default(),
             background: None,
+            visualizer,
+            spectrum,
+            popovers: Popovers::default(),
+            #[cfg(target_os = "windows")]
+            rounded: None,
+            #[cfg(target_os = "windows")]
+            always_on_top: None,
         };
         player.dialog = player.dialog_asked(cx);
-        player.wake(cx);
+        if settings.read(cx).mini_player_auto_hide() {
+            player.wake(cx);
+        }
         player
     }
 
     /// Restarts the idle delay after which the controls go to sleep on every tab. An active
-    /// scrubber, volume slider, Sessions menu or window drag holds them until it lets go.
+    /// scrubber, volume slider, Sessions menu, customize menu or window drag holds them until it
+    /// lets go.
     fn wake(&mut self, cx: &mut Context<Self>) {
         if self.settled {
             self.settled = false;
             cx.notify();
+        }
+        if !Sonora::global(cx).settings.read(cx).mini_player_auto_hide() {
+            self.rest = None;
+            return;
         }
         self.rest = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REST).await;
@@ -174,6 +249,7 @@ impl MiniPlayer {
             || self.grabbed
             || self.volume.open()
             || self.sessions.read(cx).open()
+            || self.popovers.any()
     }
 
     /// Whether a Session or Jam code or join dialog is up.
@@ -258,13 +334,17 @@ impl MiniPlayer {
             }))
     }
 
-    fn track_details(&self, cx: &App) -> Div {
+    fn track_details(&self, frosted: bool, cx: &App) -> Div {
         let theme = *cx.theme();
         let track = self.playback.read(cx).shown_track(cx);
         let title = track.as_ref().map_or_else(
             || t!("player-nothing-playing"),
             |track| track.name.clone().into(),
         );
+        let secondary = match frosted {
+            true => shared::quiet(&theme),
+            false => theme.muted_foreground,
+        };
         div()
             .flex()
             .flex_col()
@@ -275,16 +355,211 @@ impl MiniPlayer {
                     div()
                         .truncate()
                         .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground)
+                        .text_color(secondary)
                         .child(SharedString::from(track.artists)),
                 )
             })
     }
 
-    /// The title and artist, inset as far as the lyrics panel's own title, with the heart and the
-    /// close button, which brings the main window back, together at the far end. The title's part
-    /// of the row drags the window. The heart keeps its room even for a station.
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    /// A flat sectioned menu inside the mini player to tweak its visualizer, background,
+    /// transparency, artwork, pin state and control auto-hide.
+    fn customize_menu(&self, cx: &mut Context<Self>) -> Picker {
+        let theme = *cx.theme();
+        let (
+            chosen_visualizer,
+            adaptive_on,
+            neutral,
+            ambient_on,
+            transparent,
+            show_artwork,
+            always_on_top,
+            auto_hide,
+        ) = {
+            let settings = Sonora::global(cx).settings.read(cx);
+            let theme_id = settings.theme();
+            (
+                settings.mini_player_visualizer(),
+                settings.adaptive_theme(),
+                [ThemeKind::System, ThemeKind::Dark, ThemeKind::Light]
+                    .into_iter()
+                    .any(|kind| kind.id() == theme_id),
+                settings.mini_player_ambient(),
+                settings.look().transparent,
+                settings.mini_player_show_artwork(),
+                settings.mini_player_always_on_top(),
+                settings.mini_player_auto_hide(),
+            )
+        };
+
+        let mut items: Vec<MenuItem> = VisualizerStyle::ALL
+            .into_iter()
+            .map(|style| {
+                MenuItem::new(
+                    SharedString::from(format!("mini-customize-visualizer-{}", style.id())),
+                    style.label(),
+                )
+                .icon("icons/audio-lines.svg")
+                .selected(style == chosen_visualizer)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    Sonora::global(cx)
+                        .settings
+                        .clone()
+                        .update(cx, |settings, cx| {
+                            settings.set_mini_player_visualizer(style, cx);
+                        });
+                    this.wake(cx);
+                    cx.notify();
+                }))
+            })
+            .collect();
+
+        items.push(MenuItem::separator("mini-customize-sep-appearance"));
+        items.push(
+            MenuItem::new("mini-customize-adaptive", t!("settings-adaptive"))
+                .icon("icons/palette.svg")
+                .selected(adaptive_on)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let adaptive = !adaptive_on;
+                    let reset = adaptive && !neutral;
+                    let settings_entity = Sonora::global(cx).settings.clone();
+                    let look = settings_entity.read(cx).look();
+                    let kind = match reset {
+                        true => ThemeKind::Dark,
+                        false => look.kind,
+                    };
+                    let overrides = settings_entity.update(cx, |settings, cx| {
+                        settings.set_adaptive_theme(adaptive, cx);
+                        if reset {
+                            settings.set_theme(kind.id(), cx);
+                        }
+                        settings.theme_overrides()
+                    });
+                    if reset {
+                        Theme::fade(Look { kind, ..look }, &overrides, cx);
+                    }
+                    this.wake(cx);
+                    cx.notify();
+                })),
+        );
+        items.push(
+            MenuItem::new("mini-customize-ambient", t!("mini-player-ambient"))
+                .icon("icons/sparkles.svg")
+                .selected(ambient_on)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let next = !ambient_on;
+                    Sonora::global(cx)
+                        .settings
+                        .clone()
+                        .update(cx, |settings, cx| {
+                            settings.set_mini_player_ambient(next, cx);
+                        });
+                    if next {
+                        this.ambient.update(cx, |ambient, _| ambient.enter());
+                    }
+                    this.wake(cx);
+                    cx.notify();
+                })),
+        );
+        items.push(
+            MenuItem::new("mini-customize-transparent", t!("mini-player-transparent"))
+                .selected(transparent)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let settings_entity = Sonora::global(cx).settings.clone();
+                    let look = settings_entity.read(cx).look();
+                    let next_transparent = !transparent;
+                    let transparency = match next_transparent && look.transparency <= 0.01 {
+                        true => ui::BACKDROP_TRANSPARENCY,
+                        false => look.transparency,
+                    };
+                    let overrides = settings_entity.update(cx, |settings, cx| {
+                        settings.set_transparent(next_transparent, cx);
+                        if transparency != look.transparency {
+                            settings.set_transparency(transparency, cx);
+                        }
+                        settings.theme_overrides()
+                    });
+                    let current = *cx.theme();
+                    Theme::set(
+                        Look {
+                            transparent: next_transparent,
+                            transparency,
+                            tint: current.tint,
+                            tint_secondary: current.tint_secondary,
+                            ..look
+                        },
+                        &overrides,
+                        cx,
+                    );
+                    this.wake(cx);
+                    cx.notify();
+                })),
+        );
+
+        items.push(MenuItem::separator("mini-customize-sep-layout"));
+        items.push(
+            MenuItem::new("mini-customize-artwork", t!("mini-player-show-artwork"))
+                .icon("icons/disc-3.svg")
+                .selected(show_artwork)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    Sonora::global(cx)
+                        .settings
+                        .clone()
+                        .update(cx, |settings, cx| {
+                            settings.set_mini_player_show_artwork(!show_artwork, cx);
+                        });
+                    this.wake(cx);
+                    cx.notify();
+                })),
+        );
+        items.push(
+            MenuItem::new(
+                "mini-customize-always-on-top",
+                t!("mini-player-always-on-top"),
+            )
+            .icon("icons/pin.svg")
+            .selected(always_on_top)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                Sonora::global(cx)
+                    .settings
+                    .clone()
+                    .update(cx, |settings, cx| {
+                        settings.set_mini_player_always_on_top(!always_on_top, cx);
+                    });
+                this.wake(cx);
+                cx.notify();
+            })),
+        );
+        items.push(
+            MenuItem::new("mini-customize-auto-hide", t!("mini-player-auto-hide"))
+                .selected(auto_hide)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    Sonora::global(cx)
+                        .settings
+                        .clone()
+                        .update(cx, |settings, cx| {
+                            settings.set_mini_player_auto_hide(!auto_hide, cx);
+                        });
+                    this.wake(cx);
+                    cx.notify();
+                })),
+        );
+
+        Picker::icon(
+            "mini-customize",
+            &self.popovers,
+            "icons/sliders-horizontal.svg",
+        )
+        .tooltip("mini-player-customize")
+        .sticky()
+        .width(Picker::REGULAR)
+        .tint(theme.muted_foreground)
+        .items(items)
+    }
+
+    /// The title and artist, inset as far as the lyrics panel's own title, with the customize
+    /// button, the heart and the close button, which brings the main window back, together at
+    /// the far end. The title's part of the row drags the window.
+    fn header(&self, frosted: bool, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
         let track = self.playback.read(cx).shown_track(cx);
         div()
@@ -307,22 +582,24 @@ impl MiniPlayer {
                         .min_w_0()
                         .min_h(theme.metrics.control_small)
                         .items_center()
-                        .child(self.track_details(cx)),
+                        .child(self.track_details(frosted, cx)),
                     cx,
                 ),
             )
-            .child(LikeButton::new(track.as_ref(), &self.playback, cx))
+            .child(self.customize_menu(cx))
+            .child(LikeButton::new(track.as_ref(), &self.playback, cx).frosted(frosted))
             .child(
                 Button::new("mini-close")
                     .ghost()
                     .small()
+                    .when(frosted, Button::frosted)
                     .icon("icons/x.svg")
                     .tooltip("app-close-window")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowMainWindow), cx)),
             )
     }
 
-    fn modes(&self, cx: &mut Context<Self>) -> Div {
+    fn modes(&self, frosted: bool, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
         let lyrics = Sonora::global(cx).settings.read(cx).lyrics_enabled();
         let tab = |id, icon, hint, panel| {
@@ -330,6 +607,7 @@ impl MiniPlayer {
             Button::new(id)
                 .ghost()
                 .small()
+                .when(frosted, Button::frosted)
                 .icon(icon)
                 .tooltip_above(hint)
                 .selected(selected)
@@ -342,6 +620,7 @@ impl MiniPlayer {
         };
         div().flex().flex_none().justify_center().p_2().child(
             TabBar::new("mini-modes")
+                .when(frosted, TabBar::blurred)
                 .name(t!("fullscreen-panels"))
                 .rounded(theme.radius + theme.metrics.pad * 0.25)
                 .items(
@@ -433,7 +712,7 @@ impl MiniPlayer {
     /// The seek bar over the transport, with the Sessions button under the elapsed clock and the
     /// volume under the end clock, each centred on its clock's text, so the play button stays in
     /// the middle whatever stands beside it.
-    fn controls(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn controls(&self, frosted: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let (start, end) = self.timeline.read(cx).slots(window, cx);
         div()
             .flex()
@@ -472,7 +751,7 @@ impl MiniPlayer {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(rising_volume(&self.volume, &self.playback, false, cx)),
+                            .child(rising_volume(&self.volume, &self.playback, frosted, cx)),
                     ),
             )
     }
@@ -482,19 +761,57 @@ impl Render for MiniPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
         let me = cx.entity_id();
+        let (scale, font_name, ambient, show_artwork, auto_hide, style) = {
+            let settings = Sonora::global(cx).settings.read(cx);
+            (
+                settings.interface_scale(),
+                settings.font().to_owned(),
+                settings.mini_player_ambient(),
+                settings.mini_player_show_artwork(),
+                settings.mini_player_auto_hide(),
+                settings.mini_player_visualizer(),
+            )
+        };
         window.set_rem_size(theme.font_size);
-        // A see-through look thins the page colour, so the window has to let the desktop
-        // through rather than fill what the page leaves with the platform's own colour.
-        let appearance = ui::backdrop(theme.blur_window, theme.transparent);
+        window.set_zoom(scale, cx);
+
+        let backed = self.wallpaper.follow(window, cx);
+        ui::Backed::set(backed, cx);
+        let appearance = ui::backdrop(theme.blur_window, theme.transparent && !backed);
         if self.background != Some(appearance) {
             self.background = Some(appearance);
             window.set_background_appearance(appearance);
         }
-        let font = ui_font(
-            Sonora::global(cx).settings.read(cx).font(),
-            i18n::language() == i18n::Language::Persian,
-        );
-        let target = match self.settled {
+
+        #[cfg(target_os = "windows")]
+        {
+            let (rounding, on_top) = {
+                let settings = Sonora::global(cx).settings.read(cx);
+                let rounding = match window.is_fullscreen() {
+                    true => ui::Rounding::Square,
+                    false => settings.window_rounding(),
+                };
+                (rounding, settings.mini_player_always_on_top())
+            };
+            if self.rounded != Some(rounding) {
+                self.rounded = Some(rounding);
+                state::apply_window_rounding(window, rounding, cx);
+            }
+            if self.always_on_top != Some(on_top) {
+                self.always_on_top = Some(on_top);
+                state::apply_always_on_top(window, on_top, cx);
+            }
+        }
+
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        let radius = crate::chrome::window_radius(Sonora::global(cx).settings.read(cx), cx, window);
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        window.set_client_corner_radii(gpui::Corners::all(radius.unwrap_or_default()));
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let radius: Option<Pixels> = None;
+
+        let font = ui_font(&font_name, i18n::language() == i18n::Language::Persian);
+        let target = match self.settled && auto_hide {
             true => 1.,
             false => 0.,
         };
@@ -520,9 +837,93 @@ impl Render for MiniPlayer {
             false => None,
         }
         .map(|perch| perch.bottom(theme.metrics.pad));
+
+        let visualizer_on = style.shown() && self.playback.read(cx).steered(cx).is_none();
+        match visualizer_on
+            .then(|| self.playback.read(cx).spectrum(cx))
+            .flatten()
+        {
+            Some(spectrum) => {
+                let playing = matches!(
+                    self.playback.read(cx).state(),
+                    PlaybackState::Playing | PlaybackState::Loading
+                );
+                self.visualizer.show(me, spectrum, playing, window);
+            }
+            None => self.visualizer.hide(me, window),
+        }
+        let visualizer_presence = self.visualizer.presence();
+        let root_h = self.root_bounds.get().size.height;
+        let share = match show_artwork && self.panel.is_none() {
+            true => 0.48,
+            false => 0.65,
+        };
+        let visualizer_max = (root_h * share).max(px(72.));
+        let visualizer_tint = match ambient {
+            true => theme.tint.map(|tint| theme.primary_of(tint)),
+            false => None,
+        };
+        let mut spectrum_layers: Vec<AnyElement> = Vec::new();
+        if visualizer_presence > 0. {
+            let look = SpectrumLook {
+                max: visualizer_max,
+                style,
+                tint: visualizer_tint,
+                corner: radius,
+            };
+            let changed = self
+                .spectrum
+                .update(cx, |spectrum, _| spectrum.set_look(look));
+            let place = StyleRefinement::default()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(visualizer_max);
+            spectrum_layers.push(match changed {
+                true => div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(visualizer_max)
+                    .child(self.spectrum.clone())
+                    .into_any_element(),
+                false => self
+                    .spectrum
+                    .clone()
+                    .cached(place)
+                    .island()
+                    .into_any_element(),
+            });
+        }
+        let veiled = 1. - idle;
+        if visualizer_presence > 0. && veiled > 0. && shared::effects() {
+            let band = (self.dock.get() + px(24.)).min(root_h * 0.42).max(px(48.));
+            spectrum_layers.push(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(band)
+                    .opacity(veiled * (visualizer_presence * 10.).min(1.))
+                    .child(veil(
+                        VeilEdge::Bottom,
+                        VeilRamp::Steep,
+                        band,
+                        px(10.),
+                        theme.background,
+                        radius.map_or_else(Corners::default, Corners::all),
+                        window,
+                    ))
+                    .into_any_element(),
+            );
+        }
+
         let artwork = match self.panel {
-            None => self.artwork(idle, cx).map(|cover| cover.entering(hidden)),
-            Some(_) => None,
+            None if show_artwork => self.artwork(idle, cx).map(|cover| cover.entering(hidden)),
+            _ => None,
         };
         let panel = self.panel.map(|_| {
             div()
@@ -534,6 +935,7 @@ impl Render for MiniPlayer {
                 .entering(hidden)
                 .child(self.aside.clone())
         });
+        let paged = !ambient && !backed;
         let root_bounds = self.root_bounds.clone();
         let stage_bounds = self.stage_bounds.clone();
         let dock = self.dock.clone();
@@ -546,7 +948,7 @@ impl Render for MiniPlayer {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            .when(paged, |this| this.bg(theme.background))
             .text_color(theme.foreground)
             .font(font)
             .text_size(theme.font_size)
@@ -574,11 +976,23 @@ impl Render for MiniPlayer {
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
+                    if this.popovers.any() {
+                        this.popovers.close();
+                        cx.notify();
+                        return;
+                    }
                     window.dispatch_action(Box::new(ShowMainWindow), cx);
                     return;
                 }
                 this.wake(cx);
             }))
+            .when(backed, |this| {
+                this.child(
+                    self.wallpaper
+                        .layer(radius, (!ambient).then_some(theme.background), cx),
+                )
+            })
+            .when(ambient, |this| this.child(self.ambient.clone()))
             .child(
                 canvas(
                     move |bounds, window, _| keep(&root_bounds, bounds, me, window),
@@ -587,8 +1001,9 @@ impl Render for MiniPlayer {
                 .absolute()
                 .inset_0(),
             )
+            .children(spectrum_layers)
             .children(artwork)
-            .child(dozing(self.header(cx), header_idle, -1.))
+            .child(dozing(self.header(ambient, cx), header_idle, -1.))
             .child(
                 div()
                     .relative()
@@ -629,12 +1044,13 @@ impl Render for MiniPlayer {
                                 .absolute()
                                 .inset_0(),
                             )
-                            .child(self.modes(cx))
-                            .child(self.controls(window, cx)),
+                            .child(self.modes(ambient, cx))
+                            .child(self.controls(ambient, window, cx)),
                         idle,
                         1.,
                     )),
-            );
+            )
+            .child(ui::lingers());
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let root = root.child(ui::WindowFrame::new());
         root

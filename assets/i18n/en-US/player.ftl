@@ -192,6 +192,12 @@ likers-more = Liked by { $first }, { $second } and { $others ->
 mini-player-title = Sonora mini player
 mini-player-new = Open mini player
 mini-player-main = Show main window
+mini-player-customize = Customize mini player
+mini-player-ambient = Ambient background
+mini-player-transparent = Transparent window
+mini-player-show-artwork = Show artwork
+mini-player-always-on-top = Always on top
+mini-player-auto-hide = Auto-hide controls
 
 # the audio stream, as volume mixers list it
 output-stream-track = Sonora · { $title } - { $artists }

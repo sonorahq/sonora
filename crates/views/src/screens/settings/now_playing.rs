@@ -24,11 +24,13 @@ const SCREENS: [(Option<SideTab>, &str, &str); 3] = [
 ];
 const AUTOHIDE: &str = "fullscreen-controls-autohide";
 const VISUALIZER: &str = "visualizer";
+const MINI_VISUALIZER: &str = "mini-player-visualizer";
 
 impl SettingsView {
     /// The Now playing page, which stands beside its preview where the column has room: what
-    /// fills the view and how the spectrum draws, then how the controls and the window behave.
-    /// The preview shows every choice, so none needs a picture of its own.
+    /// fills the view and how the spectrum draws, then how the controls and the window behave,
+    /// then the mini player's own options. The preview shows every choice, so none needs a
+    /// picture of its own.
     pub(super) fn now_playing_groups(&self, cx: &App) -> Vec<Group> {
         let shown = self.settings.read(cx).visualizer_style().shown();
         vec![
@@ -41,6 +43,13 @@ impl SettingsView {
                         .flatten(),
                 ),
             Group::untitled().rows([Slot::FullscreenControlsAutohide, Slot::OsFullscreen]),
+            Group::new("settings-group-mini-player").rows([
+                Slot::MiniPlayerVisualizer,
+                Slot::MiniPlayerAmbient,
+                Slot::MiniPlayerShowArtwork,
+                Slot::MiniPlayerAlwaysOnTop,
+                Slot::MiniPlayerAutoHide,
+            ]),
         ]
     }
 
@@ -186,6 +195,95 @@ impl SettingsView {
                 this.settings
                     .update(cx, |settings, cx| settings.set_os_fullscreen(!on, cx));
             })),
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn mini_player_visualizer_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).mini_player_visualizer();
+
+        let picker = Picker::new(MINI_VISUALIZER, &self.popovers, chosen.label())
+            .width(Picker::NARROW)
+            .items(VisualizerStyle::ALL.map(|style| {
+                MenuItem::new(
+                    format!("mini-player-visualizer-{}", style.id()),
+                    style.label(),
+                )
+                .selected(style == chosen)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_mini_player_visualizer(style, cx)
+                    });
+                    this.popovers.close();
+                    cx.notify();
+                }))
+            }));
+
+        let row = Row::picker(t!("settings-mini-player-visualizer"), picker);
+        match self.local_only(cx) {
+            Some(note) => row.warning(note),
+            None => row,
+        }
+        .into_any_element()
+    }
+
+    pub(super) fn mini_player_ambient_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).mini_player_ambient();
+
+        Row::switch(
+            t!("settings-mini-player-ambient"),
+            Switch::new("mini-player-ambient", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_mini_player_ambient(!on, cx));
+            })),
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn mini_player_show_artwork_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).mini_player_show_artwork();
+
+        Row::switch(
+            t!("settings-mini-player-show-artwork"),
+            Switch::new("mini-player-show-artwork", on).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_mini_player_show_artwork(!on, cx)
+                    });
+                },
+            )),
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn mini_player_always_on_top_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).mini_player_always_on_top();
+
+        Row::switch(
+            t!("settings-mini-player-always-on-top"),
+            Switch::new("mini-player-always-on-top", on).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_mini_player_always_on_top(!on, cx)
+                    });
+                },
+            )),
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn mini_player_auto_hide_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).mini_player_auto_hide();
+
+        Row::switch(
+            t!("settings-mini-player-auto-hide"),
+            Switch::new("mini-player-auto-hide", on).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_mini_player_auto_hide(!on, cx)
+                    });
+                },
+            )),
         )
         .into_any_element()
     }

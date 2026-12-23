@@ -396,6 +396,7 @@ struct Values {
     motion: Motion,
     player_bar: PlayerBar,
     visualizer: Visualizer,
+    mini_player: MiniPlayerSettings,
     playback: Playback,
     output: Output,
     equalizer: Equalizer,
@@ -557,6 +558,17 @@ struct Visualizer {
     /// Whether the visualizer draws the track at its own level rather than at the volume.
     absolute: bool,
     screens: VisualizerScreens,
+}
+
+/// The `[mini_player]` table: the small always-on-top player.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct MiniPlayerSettings {
+    visualizer: String,
+    ambient: bool,
+    show_artwork: bool,
+    always_on_top: bool,
+    auto_hide: bool,
 }
 
 /// The `[playback]` table: how tracks play.
@@ -996,6 +1008,18 @@ impl Default for Visualizer {
             style: ui::VisualizerStyle::default().id().to_owned(),
             absolute: false,
             screens: VisualizerScreens::default(),
+        }
+    }
+}
+
+impl Default for MiniPlayerSettings {
+    fn default() -> Self {
+        Self {
+            visualizer: ui::VisualizerStyle::default().id().to_owned(),
+            ambient: false,
+            show_artwork: true,
+            always_on_top: true,
+            auto_hide: false,
         }
     }
 }
@@ -2140,6 +2164,26 @@ impl AppSettings {
         }
     }
 
+    pub fn mini_player_visualizer(&self) -> ui::VisualizerStyle {
+        ui::VisualizerStyle::from_id(&self.values.mini_player.visualizer)
+    }
+
+    pub fn mini_player_ambient(&self) -> bool {
+        self.values.mini_player.ambient
+    }
+
+    pub fn mini_player_show_artwork(&self) -> bool {
+        self.values.mini_player.show_artwork
+    }
+
+    pub fn mini_player_always_on_top(&self) -> bool {
+        self.values.mini_player.always_on_top
+    }
+
+    pub fn mini_player_auto_hide(&self) -> bool {
+        self.values.mini_player.auto_hide
+    }
+
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub fn server_side_decorations(&self) -> bool {
         self.values.window.server_side_decorations
@@ -3121,6 +3165,35 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_mini_player_visualizer(
+        &mut self,
+        style: ui::VisualizerStyle,
+        cx: &mut Context<Self>,
+    ) {
+        self.values.mini_player.visualizer = style.id().to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_mini_player_ambient(&mut self, ambient: bool, cx: &mut Context<Self>) {
+        self.values.mini_player.ambient = ambient;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_mini_player_show_artwork(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.values.mini_player.show_artwork = show;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_mini_player_always_on_top(&mut self, on_top: bool, cx: &mut Context<Self>) {
+        self.values.mini_player.always_on_top = on_top;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_mini_player_auto_hide(&mut self, auto_hide: bool, cx: &mut Context<Self>) {
+        self.values.mini_player.auto_hide = auto_hide;
+        self.schedule_save(cx);
+    }
+
     /// Draws the visualizer, or stops drawing it, while the fullscreen player shows `panel`,
     /// which is the cover alone when there is none.
     pub fn set_visualizer_screen(
@@ -4091,6 +4164,23 @@ mod tests {
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
         let settings = AppSettings::load_from(path, store);
         assert!(!settings.taskbar_progress());
+    }
+
+    #[test]
+    fn mini_player_settings_default_and_absent_table_uses_defaults() {
+        let defaults = MiniPlayerSettings::default();
+        assert_eq!(defaults.visualizer, "wave");
+        assert!(!defaults.ambient);
+        assert!(defaults.show_artwork);
+        assert!(defaults.always_on_top);
+        assert!(!defaults.auto_hide);
+
+        let values: Values = file::read("").expect("empty settings use defaults");
+        assert_eq!(values.mini_player.visualizer, "wave");
+        assert!(!values.mini_player.ambient);
+        assert!(values.mini_player.show_artwork);
+        assert!(values.mini_player.always_on_top);
+        assert!(!values.mini_player.auto_hide);
     }
 
     #[test]

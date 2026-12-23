@@ -9,7 +9,9 @@ use gpui::{
 use state::{Outcome, Sonora, Toasts};
 use ui::ActiveTheme as _;
 
-use crate::root::Root;
+pub(crate) trait HasWallpaper: Sized + 'static {
+    fn wallpaper(&mut self) -> &mut Wallpaper;
+}
 
 /// The largest file read as a background image.
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
@@ -52,7 +54,11 @@ impl Wallpaper {
     /// name when it is not the one held, and lets go of the held one when they name another or
     /// none. Returns whether the settings name an image, which is what makes the window opaque
     /// to the desktop, whether or not the file decodes.
-    pub(crate) fn follow(&mut self, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    pub(crate) fn follow<V: HasWallpaper>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> bool {
         let picked = cx
             .try_global::<Picked>()
             .is_some_and(|picked| picked.0.is_some())
@@ -86,14 +92,14 @@ impl Wallpaper {
             let path = path.clone();
             async move { read(&path, room) }
         });
-        self.load = Some(cx.spawn(async move |root, cx| {
+        self.load = Some(cx.spawn(async move |host, cx| {
             let decoded = decode.await;
-            root.update(cx, |root, cx| {
-                if root.wallpaper.path.as_deref() != Some(path.as_path()) {
+            host.update(cx, |host, cx| {
+                if host.wallpaper().path.as_deref() != Some(path.as_path()) {
                     return;
                 }
                 match decoded {
-                    Ok(image) => root.wallpaper.image = Some(Arc::new(image)),
+                    Ok(image) => host.wallpaper().image = Some(Arc::new(image)),
                     Err(error) => {
                         log::warn!("wallpaper: cannot show {}: {error}", path.display());
                         Toasts::show(Outcome::Failed, "toast-background-image-failed", cx);

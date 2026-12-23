@@ -23,8 +23,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
-    TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled, Wallpaper,
+    Busy, HasWallpaper, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin,
+    ThemeInvite, TitleBar, TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled, Wallpaper,
 };
 use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
@@ -251,6 +251,12 @@ pub struct Root {
     decorations: gpui::WindowDecorations,
 }
 
+impl HasWallpaper for Root {
+    fn wallpaper(&mut self) -> &mut Wallpaper {
+        &mut self.wallpaper
+    }
+}
+
 impl Root {
     pub fn new(
         session: Entity<Session>,
@@ -447,7 +453,7 @@ impl Root {
             })
             .detach();
 
-        let adaptive = cx.new(|cx| Adaptive::new(playback.clone(), cx));
+        let adaptive = Adaptive::global(cx);
 
         let mut root = Self {
             session,

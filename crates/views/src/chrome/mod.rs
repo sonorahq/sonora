@@ -42,7 +42,7 @@ pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
 pub(crate) use toasts::Footing;
 pub use toasts::ToastStack;
 pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
-pub(crate) use wallpaper::Wallpaper;
+pub(crate) use wallpaper::{HasWallpaper, Wallpaper};
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::Decorations;

@@ -182,6 +182,8 @@ fn main() -> ExitCode {
         state::init(cx, io, database, providers, local_provider, lyrics);
         #[cfg(target_os = "windows")]
         state::install_rounded_window_hook(set_corner_preference, cx);
+        #[cfg(target_os = "windows")]
+        state::install_always_on_top_hook(set_always_on_top, cx);
         #[cfg(target_os = "macos")]
         state::install_rounded_window_hook(set_toolbar_style, cx);
         let startup = Sonora::global(cx).settings.read(cx).startup().to_owned();
@@ -485,6 +487,14 @@ fn open_mini_player(cx: &mut App) {
         })
         .or_else(|| cx.primary_display());
     let theme = *cx.theme();
+    let settings = Sonora::global(cx).settings.read(cx);
+    let look = settings.look();
+    let backed = settings.background_image().is_some();
+    let battery_saver = settings.battery_saver();
+    let frame_cap = settings.frame_cap();
+    let interface_scale = settings.interface_scale();
+    let always_on_top = settings.mini_player_always_on_top();
+    let background = ui::backdrop(look.blur_window, look.transparent && !backed);
     let size = size(theme.metrics.cover * 2.2, theme.metrics.cover * 2.3);
     let bounds = display.as_ref().map_or_else(
         || Bounds::centered(None, size, cx),
@@ -499,7 +509,7 @@ fn open_mini_player(cx: &mut App) {
             Bounds::new(point(right, top), size)
         },
     );
-    let least = gpui::size(theme.metrics.cover * 2., theme.metrics.cover * 2.);
+    let least = gpui::size(theme.metrics.cover * 1.8, theme.metrics.cover * 1.35);
     let (placement, display_id) = state::mini_player_placement(least, cx)
         .map(|(placement, display)| (placement, Some(display)))
         .unwrap_or_else(|| {
@@ -512,7 +522,7 @@ fn open_mini_player(cx: &mut App) {
         WindowOptions {
             window_bounds: Some(placement),
             display_id,
-            window_background: ui::backdrop(theme.blur_window, theme.transparent),
+            window_background: background,
             kind: WindowKind::Floating,
             titlebar: Some(TitlebarOptions {
                 title: Some(i18n::t!("mini-player-title")),
@@ -520,45 +530,27 @@ fn open_mini_player(cx: &mut App) {
                 // The mini player's header supplies its own close button.
                 traffic_light_position: Some(point(-theme.metrics.cover * 2., Pixels::ZERO)),
             }),
+            frame_interval: frame_cap,
+            inactive_frame_interval: battery_saver,
+            low_power_frame_interval: None,
             is_movable: true,
             is_resizable: true,
             is_minimizable: false,
             app_owns_titlebar_drag: true,
             window_min_size: Some(least),
-            inactive_frame_interval: Sonora::global(cx).settings.read(cx).battery_saver(),
             app_id: Some(assets::app_id().into()),
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
+            window.set_rem_size(cx.theme().font_size);
+            window.set_zoom(interface_scale, cx);
             #[cfg(target_os = "windows")]
             {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{
-                    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
-                };
                 set_corner_preference(
                     window,
                     Sonora::global(cx).settings.read(cx).window_rounding(),
                 );
-                if let Some(handle) = platform_handle(window) {
-                    // GPUI's floating kind does not set the Windows topmost style.
-                    let pinned = unsafe {
-                        SetWindowPos(
-                            handle,
-                            HWND_TOPMOST,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                        )
-                    };
-                    if pinned == 0 {
-                        log::warn!(
-                            "window: cannot keep mini player on top: {}",
-                            std::io::Error::last_os_error()
-                        );
-                    }
-                }
+                set_always_on_top(window, always_on_top);
             }
             #[cfg(target_os = "macos")]
             keep_over_other_apps(window);
@@ -667,6 +659,41 @@ fn open_window(cx: &mut App) -> gpui::Task<()> {
     cx.spawn(async move |_| {
         opening.await.expect("failed to open window");
     })
+}
+
+/// Pins the mini player above other windows on Windows, or puts it back in the normal z-order.
+/// Kept apart from `platform_handle`, whose side effects are for Sonora's main window only.
+#[cfg(target_os = "windows")]
+fn set_always_on_top(window: &gpui::Window, on_top: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+    };
+
+    let Ok(RawWindowHandle::Win32(handle)) =
+        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    else {
+        return;
+    };
+    let handle = handle.hwnd.get() as *mut std::ffi::c_void;
+    let insert_after = if on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let pinned = unsafe {
+        SetWindowPos(
+            handle,
+            insert_after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    };
+    if pinned == 0 {
+        log::warn!(
+            "window: cannot keep mini player on top: {}",
+            std::io::Error::last_os_error()
+        );
+    }
 }
 
 // DWM only offers two rounded presets (no arbitrary radius), so the four `Rounding` choices

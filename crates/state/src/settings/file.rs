@@ -62,6 +62,11 @@ const SECTIONS: &[Section] = &[
         open: false,
     },
     Section {
+        table: "mini_player",
+        comment: "The mini player",
+        open: false,
+    },
+    Section {
         table: "playback",
         comment: "How tracks play",
         open: false,

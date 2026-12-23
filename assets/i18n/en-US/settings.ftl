@@ -652,3 +652,15 @@ settings-downloading = Downloading…
 settings-installing = Installing…
 
 settings-space-used = Space used
+
+settings-group-mini-player = Mini player
+settings-mini-player-visualizer = Mini player visualizer
+settings-mini-player-visualizer-detail = How the spectrum is drawn in the mini player
+settings-mini-player-ambient = Ambient background
+settings-mini-player-ambient-detail = Paint the flowing cover-tinted field behind the mini player
+settings-mini-player-show-artwork = Show artwork
+settings-mini-player-show-artwork-detail = Show the album cover in the mini player
+settings-mini-player-always-on-top = Always on top
+settings-mini-player-always-on-top-detail = Keep the mini player pinned above other windows
+settings-mini-player-auto-hide = Auto-hide controls
+settings-mini-player-auto-hide-detail = Fade out controls and expand the cover to fill the mini player while idle

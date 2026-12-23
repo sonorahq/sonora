@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Start and join Spotify Jams while Soloist plays Spotify.
 - `sonora current` shows the codec, sample rate, transcoding and output device.
 - Discord shows the exact release cover for local files with MusicBrainz tags.
+- Customize the mini player: visualizer, background, artwork, pin, auto-hide
 
 ### Changed
 
