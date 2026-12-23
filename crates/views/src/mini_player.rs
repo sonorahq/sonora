@@ -1001,8 +1001,8 @@ impl Render for MiniPlayer {
                 .absolute()
                 .inset_0(),
             )
-            .children(spectrum_layers)
             .children(artwork)
+            .children(spectrum_layers)
             .child(dozing(self.header(ambient, cx), header_idle, -1.))
             .child(
                 div()
