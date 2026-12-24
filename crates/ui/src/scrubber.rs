@@ -30,6 +30,10 @@ fn thumb(pad: Pixels) -> Pixels {
     px((pad / px(1.) * THUMB).round())
 }
 
+fn inset(pad: Pixels, open: f32) -> Pixels {
+    thumb(pad) * open.clamp(0., 1.) / 2.
+}
+
 fn hit(pad: Pixels) -> Pixels {
     px((pad / px(1.) * HIT).round())
 }
@@ -68,7 +72,7 @@ impl Geometry {
         let room = (lift.abs() * 2. - line).max(line);
         let across = (line + (height - line) * open).min(room);
         // Grow the inset continuously with the island, including at zero and full progress.
-        let inset = thumb(pad) * open / 2.;
+        let inset = inset(pad, open);
         let (gap, amplitude) = match style {
             SliderStyle::Halo => (inset * 1.5, Pixels::ZERO),
             SliderStyle::Pulse => (inset, inset),
@@ -236,6 +240,12 @@ impl ScrubberState {
             .bounds
             .contains(&position)
             .then(|| measured.fraction_at(position))
+    }
+
+    /// The horizontal preview for the frame being drawn, before its inset is measured.
+    pub fn preview(&self, x: Pixels, open: f32, pad: Pixels) -> f32 {
+        let bounds = self.measurement.get().bounds;
+        Span::new(bounds.size.width, inset(pad, open)).fraction(x - bounds.left())
     }
 
     /// How far the thumb travels as last drawn. Zero before the first paint.
@@ -775,6 +785,23 @@ mod tests {
         let state = measured(px(0.));
         assert_eq!(state.travel(), px(WIDTH));
         assert_eq!(state.hovered(point(px(ORIGIN + 6.), px(1.))), Some(0.02));
+    }
+
+    #[test]
+    fn a_stationary_preview_tracks_the_opening_line() {
+        let state = measured(px(0.));
+        for open in [0., 0.5, 1., 1.1] {
+            let thickness = 0.6 + 0.9 * open;
+            let flush = thickness / 3.;
+            let scale = flush + (1. - flush) * open;
+            let g = Geometry::new(SliderStyle::Pulse, PAD, thickness, scale, PAD);
+            let painted = measured(g.inset);
+            for x in [6., 18., 150., 282., 294.] {
+                let x = px(ORIGIN + x);
+                let click = painted.hovered(point(x, PAD)).unwrap();
+                assert!((state.preview(x, open, PAD) - click).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]

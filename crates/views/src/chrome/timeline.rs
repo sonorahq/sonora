@@ -13,7 +13,7 @@ use state::{AppSettings, Playback, Sonora};
 use ui::{Label, Scrubber, ScrubberState, clock, snapped, tabular};
 
 use crate::chrome::player_bar::LINE_DROP;
-use crate::shared::seek::{SeekTime, clock_ems, fraction, moved};
+use crate::shared::seek::{SeekTime, clock_ems, fraction};
 
 /// How thick the slim seek line draws at rest and wide open, as multiples of the usual track.
 const ISLAND_THIN: f32 = 0.6;
@@ -46,8 +46,8 @@ pub(crate) struct Timeline {
     seek: ScrubberState,
     /// Where a drag on the seek bar has the thumb, until it lets go and seeks there.
     pending: Option<f32>,
-    /// Where the pointer rests over the seek bar, for the bubble.
-    over: Option<f32>,
+    /// The pointer stays put while the slim line opens underneath it.
+    over: Option<Pixels>,
     /// The window's scale factor at the last render, for telling whether a report moves the bar
     /// by a device pixel.
     scale: f32,
@@ -167,9 +167,9 @@ impl Timeline {
         let live = self.playback.read(cx).shown_listen_mode(cx).live();
         let over = match live {
             true => None,
-            false => self.seek.hovered(position),
+            false => self.on_seek(position).then_some(position.x),
         };
-        if moved(self.over, over) {
+        if self.over != over {
             self.over = over;
             cx.notify();
         }
@@ -213,7 +213,7 @@ impl Timeline {
         let Some(fraction) = self.pending.take() else {
             return;
         };
-        self.over = self.seek.hovered(at);
+        self.over = self.on_seek(at).then_some(at.x);
         self.playback
             .update(cx, |playback, cx| playback.seek_fraction(fraction, cx));
         cx.emit(Released(at));
@@ -254,9 +254,17 @@ impl Render for Timeline {
 
         // A drag outranks the last hover, since hover is suspended during a drag and would leave
         // the bubble behind once the pointer slips off the bar or out of the window.
+        let open = if seekable {
+            self.spread.unwrap_or(1.)
+        } else {
+            0.
+        };
         let bubble = self
             .pending
-            .or(self.over)
+            .or_else(|| {
+                self.over
+                    .map(|x| self.seek.preview(x, open, theme.metrics.pad))
+            })
             .filter(|_| !streaming)
             .map(|at| (at, clock(total.mul_f32(at))));
 
