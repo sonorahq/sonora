@@ -28,8 +28,8 @@ use storage::Database;
 
 use crate::playback::PlaybackEvent;
 use crate::{
-    AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, Shelf, Toast,
-    Toasts, join,
+    AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, SessionEvent,
+    Shelf, Toast, Toasts, join,
 };
 
 /// What the settings row says when a link did not go through. The failure itself is in the log.
@@ -251,6 +251,15 @@ impl Scrobbling {
             PlaybackEvent::StartedPlayback => this.begin(cx),
             PlaybackEvent::EndedPlayback => this.end(cx),
             PlaybackEvent::Paused | PlaybackEvent::Seeked => this.moved(cx),
+        })
+        .detach();
+        // the next account's client may already be in place, so the play cannot be handed over
+        cx.subscribe(&session, |this, _, event, _| {
+            let streaming = this.current.as_ref().is_some_and(|id| !id.is_local());
+            if matches!(event, SessionEvent::SignedOut) && streaming {
+                this.left = Cause::Listener;
+                this.forget();
+            }
         })
         .detach();
         cx.observe(&playback, |this, _, cx| this.tick(cx)).detach();
@@ -585,8 +594,15 @@ impl Scrobbling {
             self.stream(Cause::Listener, cx);
         }
         self.report(Report::Stopped, cx);
+        self.forget();
+    }
+
+    /// Drops the current play without telling its provider, and takes the status back from the
+    /// services.
+    fn forget(&mut self) {
         self.play = None;
         self.current = None;
+        self.heard = Heard::default();
         self.reported = false;
         self.listened = Duration::ZERO;
         self.since = None;
