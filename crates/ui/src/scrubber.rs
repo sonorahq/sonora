@@ -162,50 +162,85 @@ impl Render for Grab {
     }
 }
 
+/// The same endpoints map fractions to paint positions and pointer positions back to fractions.
+#[derive(Clone, Copy, Default)]
+struct Span {
+    inset: Pixels,
+    travel: Pixels,
+}
+
+impl Span {
+    fn new(length: Pixels, inset: Pixels) -> Self {
+        Self {
+            inset: inset.min(length),
+            travel: (length - inset * 2.).max(Pixels::ZERO),
+        }
+    }
+
+    fn position(self, fraction: f32) -> Pixels {
+        self.inset + self.travel * fraction
+    }
+
+    fn fraction(self, distance: Pixels) -> f32 {
+        if self.travel == Pixels::ZERO {
+            return 0.;
+        }
+        ((distance - self.inset) / self.travel).clamp(0., 1.)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Measurement {
+    bounds: Bounds<Pixels>,
+    span: Span,
+    vertical: bool,
+}
+
+impl Measurement {
+    fn new(bounds: Bounds<Pixels>, inset: Pixels, vertical: bool) -> Self {
+        let length = match vertical {
+            true => bounds.size.height,
+            false => bounds.size.width,
+        };
+        Self {
+            bounds,
+            span: Span::new(length, inset),
+            vertical,
+        }
+    }
+
+    fn fraction_at(self, position: Point<Pixels>) -> f32 {
+        self.span.fraction(match self.vertical {
+            true => self.bounds.bottom() - position.y,
+            false => position.x - self.bounds.left(),
+        })
+    }
+}
+
 pub struct ScrubberState {
     id: SharedString,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
+    measurement: Rc<Cell<Measurement>>,
 }
 
 impl ScrubberState {
     pub fn new(id: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
-            bounds: Rc::new(Cell::new(Bounds::default())),
+            measurement: Rc::default(),
         }
     }
 
-    pub fn hovered(&self, position: Point<Pixels>, pad: Pixels) -> Option<f32> {
-        self.bounds
-            .get()
+    pub fn hovered(&self, position: Point<Pixels>) -> Option<f32> {
+        let measured = self.measurement.get();
+        measured
+            .bounds
             .contains(&position)
-            .then(|| self.fraction_at(position.x, pad))
+            .then(|| measured.fraction_at(position))
     }
 
-    /// How far the thumb of a horizontal scrubber moves from one end to the other, as last
-    /// drawn. It is zero before the first paint.
-    pub fn travel(&self, pad: Pixels) -> Pixels {
-        (self.bounds.get().size.width - thumb(pad)).max(px(0.))
-    }
-
-    fn fraction_at(&self, x: Pixels, pad: Pixels) -> f32 {
-        let bounds = self.bounds.get();
-        let pin = thumb(pad);
-        let travel = self.travel(pad);
-        if travel <= px(0.) {
-            return 0.;
-        }
-        ((x - bounds.origin.x - pin / 2.) / travel).clamp(0., 1.)
-    }
-
-    fn climb_at(&self, y: Pixels, pad: Pixels) -> f32 {
-        let bounds = self.bounds.get();
-        let pin = thumb(pad);
-        let travel = bounds.size.height - pin;
-        if travel <= px(0.) {
-            return 0.;
-        }
-        1. - ((y - bounds.origin.y - pin / 2.) / travel).clamp(0., 1.)
+    /// How far the thumb travels as last drawn. Zero before the first paint.
+    pub fn travel(&self) -> Pixels {
+        self.measurement.get().span.travel
     }
 }
 
@@ -213,7 +248,7 @@ impl ScrubberState {
 pub struct Scrubber {
     base: Stateful<Div>,
     id: SharedString,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
+    measurement: Rc<Cell<Measurement>>,
     fraction: f32,
     filled: Hsla,
     empty: Hsla,
@@ -243,7 +278,7 @@ impl Scrubber {
         Self {
             base: div().id(ElementId::Name(state.id.clone())),
             id: state.id.clone(),
-            bounds: state.bounds.clone(),
+            measurement: state.measurement.clone(),
             fraction: fraction.clamp(0., 1.),
             filled: gpui::white(),
             empty: gpui::black(),
@@ -270,9 +305,7 @@ impl Scrubber {
         self
     }
 
-    /// Draws the thumb `scale` times its usual size about the same middle. The track still
-    /// starts and ends where it would for a full-size thumb, so a thumb that grows or shrinks
-    /// never moves the track.
+    /// Scales the thumb and its inset as the island opens.
     pub fn thumb_scale(mut self, scale: f32) -> Self {
         self.thumb_scale = scale.max(0.);
         self
@@ -382,7 +415,7 @@ impl RenderOnce for Scrubber {
         let Self {
             mut base,
             id,
-            bounds,
+            measurement,
             fraction,
             filled,
             empty,
@@ -464,29 +497,21 @@ impl RenderOnce for Scrubber {
         };
         let overrides = std::mem::take(base.style());
 
-        let state = Rc::new(ScrubberState {
-            id: id.clone(),
-            bounds: bounds.clone(),
-        });
         let on_move = on_move.map(Rc::new);
         let on_release = on_release.map(Rc::new);
 
-        let at = move |state: &ScrubberState, position: Point<Pixels>| match vertical {
-            true => state.climb_at(position.y, pad),
-            false => state.fraction_at(position.x, pad),
-        };
-
         let down = {
-            let state = state.clone();
+            let measurement = measurement.clone();
             let on_move = on_move.clone();
             move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                 if let Some(handler) = on_move.as_ref() {
-                    handler(&at(&state, event.position), window, cx);
+                    handler(&measurement.get().fraction_at(event.position), window, cx);
                 }
             }
         };
 
         let dragged = {
+            let measurement = measurement.clone();
             let on_move = on_move.clone();
             let mine = id.clone();
             move |event: &DragMoveEvent<Grab>, window: &mut Window, cx: &mut App| {
@@ -494,7 +519,8 @@ impl RenderOnce for Scrubber {
                     return;
                 }
                 if let Some(handler) = on_move.as_ref() {
-                    handler(&at(&state, event.event.position), window, cx);
+                    let fraction = measurement.get().fraction_at(event.event.position);
+                    handler(&fraction, window, cx);
                 }
             }
         };
@@ -535,9 +561,8 @@ impl RenderOnce for Scrubber {
                     line,
                     step: pin,
                 };
-                let travel = (length - inset * 2.).max(Pixels::ZERO);
-                let position = |value| inset + travel * value;
-                let center = position(fraction);
+                let span = Span::new(length, inset);
+                let center = span.position(fraction);
                 let edge = match style {
                     SliderStyle::Minimal => inset,
                     _ => Pixels::ZERO,
@@ -555,8 +580,8 @@ impl RenderOnce for Scrubber {
                 }
                 let marked = filled.blend(background.opacity(0.45));
                 for (start, end, color) in ranges {
-                    let start = position(start);
-                    let end = position(end);
+                    let start = span.position(start);
+                    let end = span.position(end);
                     rail.segment(start, end.min(played), marked, amplitude, window);
                     rail.segment(start.max(rest), end, color, Pixels::ZERO, window);
                 }
@@ -651,9 +676,12 @@ impl RenderOnce for Scrubber {
                 },
             )
             .child(
-                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |b, _, _| measurement.set(Measurement::new(b, inset, vertical)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .when(enabled, |this| {
                 this.cursor_pointer()
@@ -678,7 +706,9 @@ fn half_waves(start: Pixels, end: Pixels, step: Pixels) -> std::ops::Range<usize
 mod tests {
     use gpui::{Bounds, point, px, size};
 
-    use super::{Geometry, ScrubberState, SliderStyle, half_waves, hit, thumb, track};
+    use super::{
+        Geometry, Measurement, ScrubberState, SliderStyle, Span, half_waves, hit, thumb, track,
+    };
 
     const PAD: gpui::Pixels = px(8.);
     const ORIGIN: f32 = 20.;
@@ -728,56 +758,85 @@ mod tests {
         assert_eq!(half_waves(px(240.), px(252.), px(12.)), 20..21);
     }
 
-    fn measured() -> ScrubberState {
+    fn measured(inset: gpui::Pixels) -> ScrubberState {
         let state = ScrubberState::new("test");
-        state.bounds.set(Bounds {
+        let bounds = Bounds {
             origin: point(px(ORIGIN), px(0.)),
             size: size(px(WIDTH), hit(PAD)),
-        });
+        };
+        state
+            .measurement
+            .set(Measurement::new(bounds, inset, false));
         state
     }
 
     #[test]
-    fn the_thumb_lands_under_the_pointer() {
-        let state = measured();
-        let pin = thumb(PAD);
-        let travel = px(WIDTH) - pin;
+    fn a_closed_seek_line_uses_its_whole_width() {
+        let state = measured(px(0.));
+        assert_eq!(state.travel(), px(WIDTH));
+        assert_eq!(state.hovered(point(px(ORIGIN + 6.), px(1.))), Some(0.02));
+    }
 
-        for step in 0..=100 {
-            let fraction = step as f32 / 100.;
-            let center = px(ORIGIN) + pin / 2. + travel * fraction;
-            let read = state.fraction_at(center, PAD);
-            assert!((read - fraction).abs() < 1e-4, "{fraction} read as {read}");
+    #[test]
+    fn the_fill_stays_inside_a_short_rail() {
+        for length in [0., 1., 5., 6., 11., 12.] {
+            let span = Span::new(px(length), px(6.));
+            assert_eq!(span.travel, px(0.));
+            assert_eq!(span.position(0.5), px(length.min(6.)));
+            assert_eq!(span.fraction(px(5.)), 0.);
+        }
+    }
+
+    #[test]
+    fn the_thumb_lands_under_the_pointer() {
+        for inset in [px(0.), px(3.), thumb(PAD) / 2.] {
+            let state = measured(inset);
+            let horizontal = state.measurement.get();
+            let vertical = Measurement::new(
+                Bounds::new(point(px(0.), px(ORIGIN)), size(hit(PAD), px(WIDTH))),
+                inset,
+                true,
+            );
+            for step in 0..=100 {
+                let fraction = step as f32 / 100.;
+                let distance = inset + (px(WIDTH) - inset * 2.) * fraction;
+                let x = px(ORIGIN) + distance;
+                let y = px(ORIGIN + WIDTH) - distance;
+                let across = horizontal.fraction_at(point(x, px(0.)));
+                let up = vertical.fraction_at(point(px(0.), y));
+                assert!((across - fraction).abs() < 1e-4);
+                assert!((up - fraction).abs() < 1e-4);
+            }
         }
     }
 
     #[test]
     fn the_ends_clamp() {
-        let state = measured();
-
-        assert_eq!(state.fraction_at(px(0.), PAD), 0.);
-        assert_eq!(state.fraction_at(px(ORIGIN), PAD), 0.);
-        assert_eq!(state.fraction_at(px(ORIGIN + WIDTH), PAD), 1.);
-        assert_eq!(state.fraction_at(px(9999.), PAD), 1.);
+        let measured = measured(thumb(PAD) / 2.).measurement.get();
+        let at = |x| measured.fraction_at(point(px(x), px(0.)));
+        assert_eq!(at(0.), 0.);
+        assert_eq!(at(ORIGIN), 0.);
+        assert_eq!(at(ORIGIN + WIDTH), 1.);
+        assert_eq!(at(9999.), 1.);
     }
 
     #[test]
     fn an_unmeasured_track_reads_zero() {
         let state = ScrubberState::new("test");
-
-        assert_eq!(state.fraction_at(px(50.), PAD), 0.);
+        assert_eq!(state.travel(), px(0.));
+        assert_eq!(state.measurement.get().fraction_at(point(PAD, PAD)), 0.);
     }
 
     #[test]
     fn the_bubble_shows_exactly_where_the_grab_lands() {
-        let state = measured();
+        let state = measured(thumb(PAD) / 2.);
         let reach = hit(PAD);
         let x = px(ORIGIN + WIDTH / 2.);
 
         assert!(reach > track(PAD) * 4.);
-        assert!(state.hovered(point(x, px(0.)), PAD).is_some());
-        assert!(state.hovered(point(x, reach - px(1.)), PAD).is_some());
-        assert!(state.hovered(point(x, px(-1.)), PAD).is_none());
-        assert!(state.hovered(point(x, reach), PAD).is_none());
+        assert!(state.hovered(point(x, px(0.))).is_some());
+        assert!(state.hovered(point(x, reach - px(1.))).is_some());
+        assert!(state.hovered(point(x, px(-1.))).is_none());
+        assert!(state.hovered(point(x, reach)).is_none());
     }
 }

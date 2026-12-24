@@ -200,7 +200,7 @@ impl PlayerBar {
         // Pointer hover is suspended during a drag, so where the pointer lets go is what says
         // whether it is still on the seek line.
         cx.subscribe(&timeline, |this, timeline, released: &Released, cx| {
-            let on_seek = timeline.read(cx).on_seek(released.0, cx);
+            let on_seek = timeline.read(cx).on_seek(released.0);
             this.aim_seek(on_seek, cx);
         })
         .detach();
@@ -298,12 +298,11 @@ impl PlayerBar {
     }
 
     fn hover(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let pad = cx.theme().metrics.pad;
         self.timeline
             .update(cx, |timeline, cx| timeline.hover(event.position, cx));
         let on_seek = Self::slim(window, cx) && self.timeline.read(cx).over_seek();
         self.aim_seek(on_seek, cx);
-        let volume = self.volume.hovered(event.position, pad);
+        let volume = self.volume.hovered(event.position);
 
         if moved(self.over_volume, volume) {
             self.over_volume = volume;

@@ -133,10 +133,8 @@ impl Timeline {
     }
 
     /// Whether `position` lies on the seek bar.
-    pub fn on_seek(&self, position: Point<Pixels>, cx: &App) -> bool {
-        self.seek
-            .hovered(position, cx.theme().metrics.pad)
-            .is_some()
+    pub fn on_seek(&self, position: Point<Pixels>) -> bool {
+        self.seek.hovered(position).is_some()
     }
 
     /// Whether a drag on the seek bar is going on.
@@ -169,7 +167,7 @@ impl Timeline {
         let live = self.playback.read(cx).shown_listen_mode(cx).live();
         let over = match live {
             true => None,
-            false => self.seek.hovered(position, cx.theme().metrics.pad),
+            false => self.seek.hovered(position),
         };
         if moved(self.over, over) {
             self.over = over;
@@ -188,7 +186,7 @@ impl Timeline {
     fn shown(&self, cx: &App) -> Drawn {
         let playback = self.playback.read(cx);
         let (elapsed, total) = playback.shown_time(cx);
-        let travel = f32::from(self.seek.travel(cx.theme().metrics.pad));
+        let travel = f32::from(self.seek.travel());
         let slow = travel <= STEP_WITH_CLOCKS * total.as_secs_f32();
         let paced = match slow {
             true => Duration::from_secs(elapsed.as_secs()),
@@ -215,7 +213,7 @@ impl Timeline {
         let Some(fraction) = self.pending.take() else {
             return;
         };
-        self.over = self.seek.hovered(at, cx.theme().metrics.pad);
+        self.over = self.seek.hovered(at);
         self.playback
             .update(cx, |playback, cx| playback.seek_fraction(fraction, cx));
         cx.emit(Released(at));
