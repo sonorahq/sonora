@@ -252,6 +252,7 @@ fn main() {
                 Look {
                     kind: ThemeKind::Dark,
                     rounding: Rounding::Rounded,
+                    slider_style: ui::SliderStyle::Classic,
                     font: 14.,
                     rows: RowSize::default(),
                     transparent: false,

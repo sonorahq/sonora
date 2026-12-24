@@ -1,13 +1,13 @@
 use crate::metrics::Text;
-use crate::theme::ActiveTheme as _;
+use crate::theme::{ActiveTheme as _, SliderStyle};
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Div, DragMoveEvent, ElementId, Empty, Hsla, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, Render, SharedString, Stateful, StyleRefinement, Window, canvas,
-    div, px, relative,
+    MouseUpEvent, PathBuilder, Pixels, Point, Render, SharedString, Stateful, StyleRefinement,
+    Window, canvas, div, fill, point, px, relative,
 };
 
 const TRACK: f32 = 0.5;
@@ -32,6 +32,125 @@ fn thumb(pad: Pixels) -> Pixels {
 
 fn hit(pad: Pixels) -> Pixels {
     px((pad / px(1.) * HIT).round())
+}
+
+/// Track and handle sizes along and across the direction of travel.
+struct Geometry {
+    inset: Pixels,
+    line: Pixels,
+    along: Pixels,
+    across: Pixels,
+    gap: Pixels,
+    amplitude: Pixels,
+}
+
+impl Geometry {
+    fn new(style: SliderStyle, pad: Pixels, thickness: f32, scale: f32, lift: Pixels) -> Self {
+        let base = track(pad) * thickness;
+        // The island's thumb is flush with its track at rest. Only the part that grows
+        // beyond the track should contribute to the wave or the handle decoration.
+        let flush = thickness * TRACK / THUMB;
+        let open = match scale <= flush {
+            true => 0.,
+            false => ((scale - flush) / (1. - flush)).clamp(0., 1.),
+        };
+        let line = match style {
+            SliderStyle::Classic | SliderStyle::Fader => base,
+            _ => base * (1. - 0.25 * open),
+        };
+        let dot = thumb(pad) * scale;
+        let (along, height) = match style {
+            SliderStyle::Classic | SliderStyle::Halo => (dot, dot),
+            SliderStyle::Minimal | SliderStyle::Pulse => (dot / 3., dot * 1.6),
+            SliderStyle::Fader => (dot, dot * 1.8),
+        };
+        // Fit the compact row rather than pushing its time bubble through the top.
+        let room = (lift.abs() * 2. - line).max(line);
+        let across = (line + (height - line) * open).min(room);
+        // Grow the inset continuously with the island, including at zero and full progress.
+        let inset = thumb(pad) * open / 2.;
+        let (gap, amplitude) = match style {
+            SliderStyle::Halo => (inset * 1.5, Pixels::ZERO),
+            SliderStyle::Pulse => (inset, inset),
+            _ => (Pixels::ZERO, Pixels::ZERO),
+        };
+        Self {
+            inset,
+            line,
+            along,
+            across,
+            gap,
+            amplitude,
+        }
+    }
+}
+
+/// Distances along a rail run from the left or, for volume, from the bottom.
+struct Rail {
+    bounds: Bounds<Pixels>,
+    vertical: bool,
+    line: Pixels,
+    step: Pixels,
+}
+
+impl Rail {
+    fn at(&self, distance: Pixels, offset: Pixels) -> Point<Pixels> {
+        match self.vertical {
+            true => point(
+                self.bounds.center().x + offset,
+                self.bounds.bottom() - distance,
+            ),
+            false => point(
+                self.bounds.left() + distance,
+                self.bounds.center().y + offset,
+            ),
+        }
+    }
+
+    /// Paint one part of the rail. A marker follows the same curve as the fill underneath.
+    fn segment(
+        &self,
+        start: Pixels,
+        end: Pixels,
+        color: Hsla,
+        amplitude: Pixels,
+        window: &mut Window,
+    ) {
+        if end <= start {
+            return;
+        }
+        let radius = self.line / 2.;
+        let extent = radius + amplitude;
+        let bounds = match self.vertical {
+            true => Bounds::from_corners(self.at(end, -extent), self.at(start, extent)),
+            false => Bounds::from_corners(self.at(start, -extent), self.at(end, extent)),
+        };
+        if amplitude == Pixels::ZERO {
+            window.paint_quad(fill(bounds, color).corner_radii(radius));
+            return;
+        }
+
+        let mut path = PathBuilder::stroke(self.line);
+        let steps = half_waves(start, end, self.step);
+        path.move_to(self.at(self.step * steps.start as f32, Pixels::ZERO));
+        for i in steps {
+            let x = self.step * i as f32;
+            let height = match i % 2 {
+                0 => amplitude,
+                _ => -amplitude,
+            };
+            path.cubic_bezier_to(
+                self.at(x + self.step, Pixels::ZERO),
+                self.at(x + self.step / 3., height),
+                self.at(x + self.step * (2. / 3.), height),
+            );
+        }
+        if let Ok(path) = path.build() {
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                window.paint_path(path, color);
+            });
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -281,9 +400,68 @@ impl RenderOnce for Scrubber {
             on_move,
             on_release,
         } = self;
-        let line = track(pad) * thickness;
-        let dot = pin * thumb_scale;
-        let knob = move |node: Div| node.size(dot).rounded_full().bg(thumb);
+        let style = match enabled {
+            true => cx.theme().slider_style,
+            false => SliderStyle::Classic,
+        };
+        let Geometry {
+            inset,
+            line,
+            along,
+            across,
+            gap,
+            amplitude,
+        } = Geometry::new(style, pad, thickness, thumb_scale, lift);
+        let inset = match enabled {
+            true => inset,
+            false => Pixels::ZERO,
+        };
+        let background = cx.theme().background;
+        let knob = move || {
+            let dot = along.min(across);
+            let node = div().absolute();
+            let node = match vertical {
+                true => node
+                    .bottom(relative(fraction))
+                    .w(across)
+                    .h(along)
+                    .left((line - across) / 2.)
+                    .mb(-along / 2.),
+                false => node
+                    .left(relative(fraction))
+                    .w(along)
+                    .h(across)
+                    .top((line - across) / 2.)
+                    .ml(-along / 2.),
+            };
+            match style {
+                SliderStyle::Halo => node
+                    .rounded_full()
+                    .border(dot / 6.)
+                    .border_color(thumb)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().size(dot / 3.).rounded_full().bg(thumb)),
+                SliderStyle::Fader => node
+                    .rounded(dot / 4.)
+                    .bg(thumb)
+                    .flex()
+                    .when(vertical, |this| this.flex_col())
+                    .items_center()
+                    .justify_center()
+                    .gap(dot / 7.)
+                    .children((0..3).map(|_| {
+                        div()
+                            .bg(background.opacity(0.65))
+                            .map(|grip| match vertical {
+                                true => grip.w(across * 0.6).h(dot / 12.),
+                                false => grip.h(across * 0.6).w(dot / 12.),
+                            })
+                    })),
+                _ => node.rounded_full().bg(thumb),
+            }
+        };
         let overrides = std::mem::take(base.style());
 
         let state = Rc::new(ScrubberState {
@@ -344,174 +522,102 @@ impl RenderOnce for Scrubber {
             }
         };
 
-        let inset = match enabled {
-            true => pin / 2.,
-            false => Pixels::ZERO,
-        };
+        let rail = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let length = match vertical {
+                    true => bounds.size.height,
+                    false => bounds.size.width,
+                };
+                let rail = Rail {
+                    bounds,
+                    vertical,
+                    line,
+                    step: pin,
+                };
+                let travel = (length - inset * 2.).max(Pixels::ZERO);
+                let position = |value| inset + travel * value;
+                let center = position(fraction);
+                let edge = match style {
+                    SliderStyle::Minimal => inset,
+                    _ => Pixels::ZERO,
+                };
+                let played = center - gap;
+                let rest = center + gap;
+                let unfilled = match gap > Pixels::ZERO {
+                    true => rest,
+                    false => edge,
+                };
+                rail.segment(unfilled, length - edge, empty, Pixels::ZERO, window);
+                rail.segment(edge, played, filled, amplitude, window);
+                if ranges.is_empty() {
+                    return;
+                }
+                let marked = filled.blend(background.opacity(0.45));
+                for (start, end, color) in ranges {
+                    let start = position(start);
+                    let end = position(end);
+                    rail.segment(start, end.min(played), marked, amplitude, window);
+                    rail.segment(start.max(rest), end, color, Pixels::ZERO, window);
+                }
+            },
+        );
 
-        let ranges: Vec<_> = ranges
-            .into_iter()
-            .flat_map(|(start, end, color)| {
-                [
-                    (
-                        start,
-                        end.min(fraction),
-                        filled.blend(cx.theme().background.opacity(0.45)),
-                    ),
-                    (start.max(fraction), end, color),
-                ]
+        let bar = div()
+            .relative()
+            .map(|this| match vertical {
+                true => this.h_full().w(line),
+                false => this
+                    .w_full()
+                    .h(line)
+                    .when_some(above, |this, above| this.mt(above - line / 2.)),
             })
-            .filter(|(start, end, _)| end > start)
-            .collect();
-
-        let bar = match vertical {
-            true => div()
-                .relative()
-                .h_full()
-                .w(line)
-                .rounded_full()
-                .bg(empty)
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(inset)
-                        .bottom(inset)
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom(Pixels::ZERO - inset)
-                                .top(relative(1. - fraction))
-                                .rounded_full()
-                                .bg(filled),
-                        )
-                        .children(ranges.into_iter().map(|(start, end, color)| {
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom(relative(start))
-                                .h(relative(end - start))
-                                .rounded_full()
-                                .bg(color)
-                        }))
-                        .when(enabled, |this| {
-                            this.child(knob(
-                                div()
-                                    .absolute()
-                                    .left((line - dot) / 2.)
-                                    .bottom(relative(fraction))
-                                    .mb(Pixels::ZERO - dot / 2.),
-                            ))
-                        })
-                        .when_some(bubble, |this, (at, text)| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .map(|this| {
-                                        if lift >= Pixels::ZERO {
-                                            this.right(line + lift)
-                                        } else {
-                                            this.left(line - lift)
-                                        }
-                                    })
-                                    .bottom(relative(at))
-                                    .mb(Pixels::ZERO - pin / 2.)
-                                    .h(pin)
-                                    .flex()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .px_1p5()
-                                            .rounded_md()
-                                            .bg(popover)
-                                            .border_1()
-                                            .border_color(popover_border)
-                                            .text_color(popover_text)
-                                            .text_size(text_size)
-                                            .whitespace_nowrap()
-                                            .child(text),
-                                    ),
-                            )
-                        }),
-                ),
-            false => div()
-                .relative()
-                .w_full()
-                .h(line)
-                .when_some(above, |this, above| this.mt(above - line / 2.))
-                .rounded_full()
-                .bg(empty)
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(inset)
-                        .right(inset)
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(Pixels::ZERO - inset)
-                                .right(relative(1. - fraction))
-                                .rounded_full()
-                                .bg(filled),
-                        )
-                        .children(ranges.into_iter().map(|(start, end, color)| {
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(relative(start))
-                                .w(relative(end - start))
-                                .rounded_full()
-                                .bg(color)
-                        }))
-                        .when(enabled, |this| {
-                            this.child(knob(
-                                div()
-                                    .absolute()
-                                    .top((line - dot) / 2.)
-                                    .left(relative(fraction))
-                                    .ml(Pixels::ZERO - dot / 2.),
-                            ))
-                        })
-                        .when_some(bubble, |this, (at, text)| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .map(|this| {
-                                        if lift >= Pixels::ZERO {
-                                            this.bottom(lift)
-                                        } else {
-                                            this.top(Pixels::ZERO - lift)
-                                        }
-                                    })
-                                    .left(relative(at))
-                                    .ml(Pixels::ZERO - bubble_width / 2.)
-                                    .w(bubble_width)
-                                    .flex()
-                                    .justify_center()
-                                    .child(
-                                        div()
-                                            .px_1p5()
-                                            .rounded_md()
-                                            .bg(popover)
-                                            .border_1()
-                                            .border_color(popover_border)
-                                            .text_color(popover_text)
-                                            .text_size(text_size)
-                                            .child(text),
-                                    ),
-                            )
-                        }),
-                ),
-        };
+            .child(rail.absolute().size_full())
+            .child(
+                div()
+                    .absolute()
+                    .map(|this| match vertical {
+                        true => this.left_0().right_0().top(inset).bottom(inset),
+                        false => this.top_0().bottom_0().left(inset).right(inset),
+                    })
+                    .when(enabled && across > line, |this| this.child(knob()))
+                    .when_some(bubble, |this, (at, text)| {
+                        let label = div()
+                            .px_1p5()
+                            .rounded_md()
+                            .bg(popover)
+                            .border_1()
+                            .border_color(popover_border)
+                            .text_color(popover_text)
+                            .text_size(text_size)
+                            .whitespace_nowrap()
+                            .child(text);
+                        let anchor = div().absolute();
+                        let anchor = match vertical {
+                            true => anchor
+                                .bottom(relative(at))
+                                .mb(-pin / 2.)
+                                .h(pin)
+                                .flex()
+                                .items_center()
+                                .map(|this| match lift >= Pixels::ZERO {
+                                    true => this.right(line + lift),
+                                    false => this.left(line - lift),
+                                }),
+                            false => anchor
+                                .left(relative(at))
+                                .ml(-bubble_width / 2.)
+                                .w(bubble_width)
+                                .flex()
+                                .justify_center()
+                                .map(|this| match lift >= Pixels::ZERO {
+                                    true => this.bottom(lift),
+                                    false => this.top(-lift),
+                                }),
+                        };
+                        this.child(anchor.child(label))
+                    }),
+            );
 
         let mut scrubber = base
             .role(gpui::accesskit::Role::Slider)
@@ -563,15 +669,64 @@ impl RenderOnce for Scrubber {
     }
 }
 
+/// Only build the half waves touched by a marker, keeping their phase anchored to the rail.
+fn half_waves(start: Pixels, end: Pixels, step: Pixels) -> std::ops::Range<usize> {
+    (start / step).floor() as usize..(end / step).ceil() as usize
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Bounds, point, px, size};
 
-    use super::{ScrubberState, hit, thumb, track};
+    use super::{Geometry, ScrubberState, SliderStyle, half_waves, hit, thumb, track};
 
     const PAD: gpui::Pixels = px(8.);
     const ORIGIN: f32 = 20.;
     const WIDTH: f32 = 300.;
+
+    #[test]
+    fn compact_bubbles_clear_the_handle() {
+        for style in SliderStyle::ALL {
+            let g = Geometry::new(style, PAD, 1., 1., PAD);
+            assert!((g.across + g.line) / 2. <= PAD, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn the_closed_island_is_a_bare_line() {
+        for style in SliderStyle::ALL {
+            let g = Geometry::new(style, PAD, 0.6, 0.2, PAD);
+            assert!(g.across <= g.line, "{style:?}");
+            assert_eq!(g.amplitude, px(0.), "{style:?}");
+            assert_eq!(g.gap, px(0.), "{style:?}");
+            assert_eq!(g.inset, px(0.), "{style:?}");
+        }
+    }
+
+    #[test]
+    fn opening_the_island_keeps_the_ends_covered() {
+        for style in SliderStyle::ALL {
+            for step in 1..=10 {
+                let open = step as f32 / 10.;
+                let thickness = 0.6 + 0.9 * open;
+                let flush = thickness / 3.;
+                let scale = flush + (1. - flush) * open;
+                let g = Geometry::new(style, PAD, thickness, scale, PAD);
+                let reach = match style {
+                    SliderStyle::Minimal => continue,
+                    SliderStyle::Halo | SliderStyle::Pulse => g.gap,
+                    _ => g.along / 2.,
+                };
+                assert!(g.inset <= reach, "{style:?} at {open}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_marker_only_repaints_intersecting_half_waves() {
+        assert_eq!(half_waves(px(247.), px(253.), px(12.)), 20..22);
+        assert_eq!(half_waves(px(240.), px(252.), px(12.)), 20..21);
+    }
 
     fn measured() -> ScrubberState {
         let state = ScrubberState::new("test");
