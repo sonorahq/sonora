@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{Context, Div, Pixels, Render, Window, div};
 use music::{LyricsLine, LyricsWord, RomanizedText, WritingSystem};
-use state::{RomanizationScripts, Sonora};
+use state::{LyricLineKind, RomanizationScripts, Sonora};
 use ui::{ActiveTheme as _, Theme};
 
 use super::PreviewFrame;
@@ -59,6 +59,7 @@ struct Look {
     blur: bool,
     scripts: Option<RomanizationScripts>,
     translated: bool,
+    line_order: [LyricLineKind; 3],
 }
 
 impl LyricsPreview {
@@ -93,6 +94,7 @@ impl Render for LyricsPreview {
                 .romanized_lyrics()
                 .then(|| settings.romanization_scripts()),
             translated: settings.translated_lyrics(),
+            line_order: settings.lyrics_line_order(),
         };
         let sizes = verse_sizes(false, settings.fullscreen_lyrics_scale(), &theme);
         let on = settings.lyrics_enabled();
@@ -133,6 +135,7 @@ fn lines(look: Look, sizes: (Pixels, Pixels), height: Pixels, theme: &Theme) -> 
                 karaoke: look.karaoke,
                 scripts: look.scripts,
                 translated: look.translated,
+                line_order: look.line_order,
                 haze,
             },
             position,

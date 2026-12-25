@@ -243,6 +243,58 @@ pub enum SideTab {
     Comments,
 }
 
+/// Which text layer of a lyric line to show, in the order the listener prioritizes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricLineKind {
+    Original,
+    Romanized,
+    Translated,
+}
+
+impl LyricLineKind {
+    /// Every lyric layer in the default top-to-bottom order.
+    pub const DEFAULT_ORDER: [Self; 3] = [Self::Original, Self::Romanized, Self::Translated];
+}
+
+/// Normalizes a saved lyric line order so every kind appears once, preserving the saved order
+/// and appending any missing kinds in their default order.
+fn normalize_line_order(saved: &[LyricLineKind]) -> [LyricLineKind; 3] {
+    let mut order = Vec::with_capacity(LyricLineKind::DEFAULT_ORDER.len());
+    for &kind in saved {
+        if !order.contains(&kind) {
+            order.push(kind);
+        }
+    }
+    for kind in LyricLineKind::DEFAULT_ORDER {
+        if !order.contains(&kind) {
+            order.push(kind);
+        }
+    }
+    [order[0], order[1], order[2]]
+}
+
+/// Moves `kind` into `gap` (0 before the first item through `order.len()` after the last).
+/// Returns `true` when the order changed.
+fn place_lyric_line_kind(order: &mut [LyricLineKind; 3], kind: LyricLineKind, gap: usize) -> bool {
+    let Some(from) = order.iter().position(|item| *item == kind) else {
+        return false;
+    };
+    let gap = gap.min(order.len());
+    if gap == from || gap == from + 1 {
+        return false;
+    }
+    let mut list = order.to_vec();
+    let item = list.remove(from);
+    let at = match gap > from {
+        true => gap - 1,
+        false => gap,
+    };
+    list.insert(at, item);
+    *order = [list[0], list[1], list[2]];
+    true
+}
+
 /// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
 /// A partial table in `settings.toml` keeps the defaults for the scripts it leaves out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -735,6 +787,8 @@ struct Lyrics {
     translated: bool,
     /// The locale id lyrics are translated into, or `auto` for the interface language.
     translation_language: String,
+    /// Top-to-bottom display order of lyric layers (original, romanized, translated).
+    line_order: Vec<LyricLineKind>,
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
@@ -1117,6 +1171,7 @@ impl Default for Lyrics {
             romanized: true,
             translated: false,
             translation_language: i18n::AUTO.to_owned(),
+            line_order: LyricLineKind::DEFAULT_ORDER.to_vec(),
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
@@ -1851,6 +1906,11 @@ impl AppSettings {
     /// The language lyrics are translated into, or `None` to follow the interface language.
     pub fn translation_language(&self) -> Option<i18n::Language> {
         i18n::Language::from_id(&self.values.lyrics.translation_language)
+    }
+
+    /// Top-to-bottom display order of lyric layers. Every layer appears exactly once.
+    pub fn lyrics_line_order(&self) -> [LyricLineKind; 3] {
+        normalize_line_order(&self.values.lyrics.line_order)
     }
 
     pub fn panel_lyrics_scale(&self) -> f32 {
@@ -2673,6 +2733,21 @@ impl AppSettings {
             self.revoke_translation();
         }
         self.values.lyrics.translation_language = language;
+        self.schedule_save(cx);
+    }
+
+    /// Moves a lyric layer into `gap`, counted from 0 before the first to 3 after the last.
+    pub fn place_lyric_line_kind(
+        &mut self,
+        kind: LyricLineKind,
+        gap: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let mut order = self.lyrics_line_order();
+        if !place_lyric_line_kind(&mut order, kind, gap) {
+            return;
+        }
+        self.values.lyrics.line_order = order.to_vec();
         self.schedule_save(cx);
     }
 
@@ -4818,5 +4893,66 @@ mod tests {
         assert_eq!(read("0"), 0);
         assert_eq!(frame_interval(0), None);
         assert_eq!(frame_interval(5), Some(Duration::from_secs(1) / 15));
+    }
+
+    #[test]
+    fn lyric_line_order_normalizes_missing_and_duplicate_entries() {
+        assert_eq!(
+            normalize_line_order(&[]),
+            [
+                LyricLineKind::Original,
+                LyricLineKind::Romanized,
+                LyricLineKind::Translated
+            ]
+        );
+        assert_eq!(
+            normalize_line_order(&[LyricLineKind::Romanized, LyricLineKind::Romanized]),
+            [
+                LyricLineKind::Romanized,
+                LyricLineKind::Original,
+                LyricLineKind::Translated
+            ]
+        );
+    }
+
+    #[test]
+    fn lyric_line_order_moves_entries_across_gaps() {
+        let mut order = LyricLineKind::DEFAULT_ORDER;
+        assert!(!place_lyric_line_kind(
+            &mut order,
+            LyricLineKind::Original,
+            0
+        ));
+        assert!(!place_lyric_line_kind(
+            &mut order,
+            LyricLineKind::Original,
+            1
+        ));
+        assert!(place_lyric_line_kind(
+            &mut order,
+            LyricLineKind::Romanized,
+            0
+        ));
+        assert_eq!(
+            order,
+            [
+                LyricLineKind::Romanized,
+                LyricLineKind::Original,
+                LyricLineKind::Translated
+            ]
+        );
+        assert!(place_lyric_line_kind(
+            &mut order,
+            LyricLineKind::Romanized,
+            3
+        ));
+        assert_eq!(
+            order,
+            [
+                LyricLineKind::Original,
+                LyricLineKind::Translated,
+                LyricLineKind::Romanized
+            ]
+        );
     }
 }

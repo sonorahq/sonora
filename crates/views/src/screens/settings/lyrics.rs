@@ -6,7 +6,7 @@ use gpui::{
 use i18n::t;
 use music::WritingSystem;
 use router::{Destination, SettingsPage, navigate};
-use state::{AppSettings, LYRICS_SOURCES, Translations};
+use state::{AppSettings, LYRICS_SOURCES, LyricLineKind, Translations};
 use ui::{
     ActiveTheme as _, Button, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE, MenuItem, Picker,
     Switch, drop_gap, drop_marker, grip, tabular,
@@ -29,10 +29,19 @@ pub(super) struct DraggedSource {
     position: Point<Pixels>,
 }
 
+/// A lyric layer being dragged within the line-order list.
+#[derive(Clone)]
+pub(super) struct DraggedLineKind {
+    kind: LyricLineKind,
+    label: SharedString,
+    position: Point<Pixels>,
+}
+
 impl SettingsView {
     pub(super) fn lyrics_groups(&self, cx: &App) -> Vec<Group> {
+        let settings = self.settings.read(cx);
         let mut groups = vec![Group::untitled().rows([Slot::Lyrics])];
-        if !self.settings.read(cx).lyrics_enabled() {
+        if !settings.lyrics_enabled() {
             return groups;
         }
         groups.push(Group::new("settings-group-display").rows([
@@ -44,6 +53,10 @@ impl SettingsView {
             Slot::PanelLyricsSize,
             Slot::FullscreenLyricsSize,
         ]));
+        if settings.romanized_lyrics() || settings.translated_lyrics() {
+            groups
+                .push(Group::new("settings-group-lyrics-line-order").rows([Slot::LyricsLineOrder]));
+        }
         groups.push(
             Group::new("settings-group-sources").rows([Slot::LyricsSources, Slot::LyricsForLocal]),
         );
@@ -491,6 +504,134 @@ impl SettingsView {
             );
 
         Row::new(t!("settings-translated-lyrics"), action).into_any_element()
+    }
+
+    /// Reorderable list of lyric layers (original, romanized, translation). The highest available
+    /// layer for each line is rendered on top with primary styling.
+    pub(super) fn lyrics_line_order(&self, cx: &mut Context<Self>) -> AnyElement {
+        let order = self.settings.read(cx).lyrics_line_order();
+        let count = order.len();
+        let entries: Vec<AnyElement> = order
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| self.lyric_line_kind_entry(index, kind, count, cx))
+            .collect();
+
+        div()
+            .id("lyrics-line-order")
+            .role(Role::List)
+            .aria_label(t!("settings-lyrics-line-order"))
+            .flex()
+            .flex_col()
+            .children(entries)
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedLineKind>, _, cx| {
+                    if !event.bounds.contains(&event.event.position)
+                        && this.line_order_drop_gap.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, dragged: &DraggedLineKind, _, cx| {
+                let Some(gap) = this.line_order_drop_gap.take() else {
+                    return;
+                };
+                this.settings.update(cx, |settings, cx| {
+                    settings.place_lyric_line_kind(dragged.kind, gap, cx)
+                });
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn lyric_line_kind_entry(
+        &self,
+        index: usize,
+        kind: LyricLineKind,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = *cx.theme();
+        let (id, name) = lyric_line_kind_copy(kind);
+        let edge = match self.line_order_drop_gap {
+            Some(gap) if gap == index => Some(ui::Edge::Above),
+            Some(gap) if gap == count && index + 1 == count => Some(ui::Edge::Below),
+            _ => None,
+        };
+        let dragged = DraggedLineKind {
+            kind,
+            label: name.clone(),
+            position: Point::default(),
+        };
+
+        div()
+            .id(id)
+            .role(Role::ListItem)
+            .aria_label(name.clone())
+            .aria_position_in_set(index + 1)
+            .aria_size_of_set(count)
+            .relative()
+            .h(theme.metrics.list_row)
+            .flex()
+            .items_center()
+            .gap_3()
+            .cursor_grab()
+            .child(grip(cx))
+            .child(
+                div()
+                    .flex_none()
+                    .font_features(tabular())
+                    .text_color(theme.muted_foreground)
+                    .child(SharedString::from((index + 1).to_string())),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .on_drag(dragged, |dragged, position, _, cx| {
+                cx.new(|_| DraggedLineKind {
+                    position,
+                    ..dragged.clone()
+                })
+            })
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<DraggedLineKind>, _, cx| {
+                    if !event.bounds.contains(&event.event.position) {
+                        return;
+                    }
+                    let Some(gap) = drop_gap(event.bounds, event.event.position, index) else {
+                        return;
+                    };
+                    let order = this.settings.read(cx).lyrics_line_order();
+                    let from = order.iter().position(|item| *item == event.drag(cx).kind);
+                    let gap = Some(gap)
+                        .filter(|gap| from.is_some_and(|from| *gap != from && *gap != from + 1));
+                    if this.line_order_drop_gap != gap {
+                        this.line_order_drop_gap = gap;
+                        cx.notify();
+                    }
+                },
+            ))
+            .when_some(edge, |entry, edge| entry.child(drop_marker(edge, cx)))
+            .into_any_element()
+    }
+}
+
+fn lyric_line_kind_copy(kind: LyricLineKind) -> (&'static str, SharedString) {
+    match kind {
+        LyricLineKind::Original => ("lyrics-line-original", t!("settings-lyrics-line-original")),
+        LyricLineKind::Romanized => (
+            "lyrics-line-romanized",
+            t!("settings-lyrics-line-romanized"),
+        ),
+        LyricLineKind::Translated => (
+            "lyrics-line-translated",
+            t!("settings-lyrics-line-translated"),
+        ),
+    }
+}
+
+impl Render for DraggedLineKind {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Ghost::new(self.position, self.label.clone())
     }
 }
 

@@ -124,6 +124,7 @@ enum Slot {
     ScrollPlainLyrics,
     Romanized,
     Translated,
+    LyricsLineOrder,
     PanelLyricsSize,
     FullscreenLyricsSize,
     LyricsSources,
@@ -293,6 +294,8 @@ pub struct SettingsView {
     /// Where a lyrics source dragged over the priority list would land, as a gap between the
     /// enabled sources. `None` while the drop would leave the order as it is.
     lyrics_drop_gap: Option<usize>,
+    /// Where a lyric layer dragged over the line-order list would land.
+    line_order_drop_gap: Option<usize>,
     scrollbar: Entity<Scrollbar>,
     /// The page that opened a drill-in and where its tab was scrolled, so the way back to that
     /// page or to the drill-in's parent lands there again.
@@ -549,6 +552,7 @@ impl SettingsView {
             marked: None,
             keep_search: false,
             lyrics_drop_gap: None,
+            line_order_drop_gap: None,
             scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             drilled_from: None,
             layout_revision: 0,
@@ -1295,6 +1299,10 @@ impl SettingsView {
                 t!("settings-translated-lyrics"),
                 t!("settings-translated-lyrics-detail"),
             ),
+            Slot::LyricsLineOrder => (
+                t!("settings-lyrics-line-order"),
+                t!("settings-lyrics-line-order-detail"),
+            ),
             Slot::LyricsForLocal => (
                 t!("settings-lyrics-for-local-files"),
                 t!("settings-lyrics-for-local-files-detail"),
@@ -1470,6 +1478,7 @@ impl SettingsView {
             Slot::Karaoke => self.karaoke_lyrics_row(cx),
             Slot::Romanized => self.romanized_lyrics_row(cx),
             Slot::Translated => self.translated_lyrics_row(cx),
+            Slot::LyricsLineOrder => self.lyrics_line_order(cx),
             Slot::LyricsForLocal => self.lyrics_for_local_files_row(cx),
             Slot::SpotifyConnect => self.spotify_connect_row(cx),
             Slot::SpotifyConnectName => self.spotify_connect_name_row(cx),
@@ -1950,6 +1959,7 @@ impl Render for SettingsView {
         }
         if !cx.has_active_drag() {
             self.lyrics_drop_gap = None;
+            self.line_order_drop_gap = None;
         }
         self.load_fonts(cx);
 

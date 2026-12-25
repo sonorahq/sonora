@@ -14,7 +14,7 @@ use gpui::{
     Stateful, Window, div, ease_in_out, point, px, relative, size,
 };
 use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
-use state::RomanizationScripts;
+use state::{LyricLineKind, RomanizationScripts};
 use ui::{Motion, Motioned as _, Springs, Text, Vacancy, ease_out_expo, mix, snapped};
 use unicode_bidi::{BidiClass, Direction};
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -165,8 +165,95 @@ pub(super) fn fixed_lyrics_lane(rows: &[SharedString], voice: Voice, sung: &Sung
         }))
 }
 
+/// One available text layer of a lyric line or lane, in the listener's chosen display order.
+pub(super) struct Layer {
+    pub(super) kind: LyricLineKind,
+    pub(super) text: String,
+    pub(super) words: Option<Vec<LyricsWord>>,
+}
+
+/// Collects the available layers of a lyric line or lane in `order`, aligning romanized words
+/// from `words` when native romanized timings are not already attached.
+pub(super) fn ordered_layers(
+    text: &str,
+    words: Option<&[LyricsWord]>,
+    romanized: &Option<music::RomanizedText>,
+    translated: &Option<String>,
+    scripts: Option<RomanizationScripts>,
+    show_translated: bool,
+    order: [LyricLineKind; 3],
+) -> Vec<Layer> {
+    let mut layers = Vec::with_capacity(3);
+    for kind in order {
+        match kind {
+            LyricLineKind::Original => layers.push(Layer {
+                kind,
+                text: text.to_owned(),
+                words: words.map(ToOwned::to_owned),
+            }),
+            LyricLineKind::Romanized => {
+                if let Some(rom) = selected_romanization_entry(romanized, scripts) {
+                    layers.push(Layer {
+                        kind,
+                        text: rom.text.clone(),
+                        words: None,
+                    });
+                }
+            }
+            LyricLineKind::Translated => {
+                if let Some(trans) = selected_translation(translated, show_translated) {
+                    layers.push(Layer {
+                        kind,
+                        text: trans,
+                        words: None,
+                    });
+                }
+            }
+        }
+    }
+    layers
+}
+
+/// Renders a secondary (non-primary) lyric layer, using a calm word-by-word karaoke sweep when
+/// karaoke is active and word timings are available, and falling back cleanly to static muted
+/// text otherwise.
+pub(super) fn secondary_layer_element(
+    layer: &Layer,
+    line_start: Duration,
+    karaoke_visible: bool,
+    position: Duration,
+    voice: Voice,
+    sung: &Sung,
+) -> Div {
+    let theme = &sung.theme;
+    let size = sung.lane;
+    if karaoke_visible
+        && sung.karaoke
+        && let Some(words) = layer.words.as_deref().filter(|words| !words.is_empty())
+    {
+        let still = Sung {
+            glow: false,
+            fit: 1.,
+            size,
+            verse: size,
+            rise: px(0.),
+            swell: false,
+            off_grid: false,
+            ..*sung
+        };
+        let plan = loose_plan(&layer.text, words);
+        return div()
+            .text_size(size)
+            .text_color(quiet(theme).opacity(AHEAD))
+            .child(karaoke_lane(
+                &plan, line_start, words, position, voice, &still, None,
+            ));
+    }
+    romanized_lyrics_lane(layer.text.clone(), size, theme)
+}
+
 /// One verse drawn the way the sheet draws it at rest, with its karaoke sweep at `position` and
-/// its romanized lane, but without the sheet's pointer handling, drift or growth animations.
+/// its romanized/translated lanes in the configured order, without pointer handling or drift.
 pub(crate) fn verse(
     line: &LyricsLine,
     look: VerseLook,
@@ -175,19 +262,30 @@ pub(crate) fn verse(
 ) -> Div {
     let karaoke = look.karaoke && effects();
     let ended = line_has_passed(line, position);
-    let worded = karaoke && line.worded() && line.words.is_some();
+    let layers = ordered_layers(
+        &line.text,
+        line.words.as_deref(),
+        &line.romanized,
+        &line.translated,
+        look.scripts,
+        look.translated,
+        look.line_order,
+    );
+    let top = &layers[0];
+    let worded = karaoke && top.words.as_ref().is_some_and(|words| !words.is_empty());
     let tint = match (look.active, ended) {
         (true, _) if worded => quiet(theme),
         (true, _) => theme.foreground,
         (false, true) => quiet(theme).opacity(PAST),
         (false, false) => quiet(theme).opacity(AHEAD),
     };
-    let mirrored = right_to_left(&line.text);
+    let mirrored = right_to_left(&top.text);
     let sung = Sung {
         karaoke,
         lane: look.lane,
         scripts: look.scripts,
         translated: look.translated,
+        line_order: look.line_order,
         theme: *theme,
         karaoke_tint: karaoke_tint(line, look.active, position, theme),
         rise: px(0.),
@@ -201,12 +299,10 @@ pub(crate) fn verse(
         pace: f32::INFINITY,
         mirrored,
     };
-    let primary = match (
-        worded && primary_karaoke_visible(line, look.active, position),
-        line.words.as_deref(),
-    ) {
+    let karaoke_visible = primary_karaoke_visible(line, look.active, position);
+    let primary = match (worded && karaoke_visible, top.words.as_deref()) {
         (true, Some(words)) => karaoke_lane(
-            &loose_plan(&line.text, words),
+            &loose_plan(&top.text, words),
             line.start,
             words,
             position,
@@ -217,7 +313,7 @@ pub(crate) fn verse(
         _ => div()
             .w_full()
             .when(hugs_end(line.voice, mirrored), |this| this.text_right())
-            .child(SharedString::from(line.text.clone())),
+            .child(SharedString::from(top.text.clone())),
     };
     let active_size = active_verse_size(look.size);
     let haze = match effects() {
@@ -245,14 +341,16 @@ pub(crate) fn verse(
                     this.items_end().text_right()
                 })
                 .child(primary)
-                .when_some(
-                    selected_romanization(&line.romanized, look.scripts),
-                    |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
-                )
-                .when_some(
-                    selected_translation(&line.translated, look.translated),
-                    |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
-                ),
+                .children(layers[1..].iter().map(|layer| {
+                    secondary_layer_element(
+                        layer,
+                        line.start,
+                        karaoke_visible,
+                        position,
+                        line.voice,
+                        &sung,
+                    )
+                })),
         )
         .haze(haze, look.size * BLUR * haze)
 }
@@ -304,18 +402,45 @@ pub(super) fn plain_lyrics(
             |this| match (&rows, romanized.is_some() || translated.is_some()) {
                 (None, false) => this.child(SharedString::from(text.to_owned())),
                 _ => this.children(text.lines().enumerate().map(|(index, line)| {
-                    let spoken = match &rows {
-                        Some(rows) => fixed_lyrics_lane(&rows[index], Voice::Lead, sung),
-                        None => div().child(SharedString::from(line.to_owned())),
+                    let romanized = romanized_lines
+                        .get(index)
+                        .copied()
+                        .filter(|line| !line.is_empty());
+                    let translated = translated_lines
+                        .get(index)
+                        .copied()
+                        .filter(|line| !line.is_empty());
+                    let mut ordered: Vec<(LyricLineKind, &str)> = Vec::with_capacity(3);
+                    for kind in sung.line_order {
+                        match kind {
+                            LyricLineKind::Original => ordered.push((kind, line)),
+                            LyricLineKind::Romanized => {
+                                if let Some(text) = romanized {
+                                    ordered.push((kind, text));
+                                }
+                            }
+                            LyricLineKind::Translated => {
+                                if let Some(text) = translated {
+                                    ordered.push((kind, text));
+                                }
+                            }
+                        }
+                    }
+                    let (top_kind, top_text) = ordered[0];
+                    let top = match (top_kind, &rows) {
+                        (LyricLineKind::Original, Some(rows)) => {
+                            fixed_lyrics_lane(&rows[index], Voice::Lead, sung)
+                        }
+                        _ => div().child(SharedString::from(top_text.to_owned())),
                     };
-                    let romanized = romanized_lines.get(index).filter(|line| !line.is_empty());
-                    let translated = translated_lines.get(index).filter(|line| !line.is_empty());
-                    div().flex().flex_col().child(spoken).children(
-                        [romanized, translated].into_iter().flatten().map(|line| {
-                            romanized_lyrics_lane((*line).to_owned(), sung.lane, &sung.theme)
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(top)
+                        .children(ordered[1..].iter().map(|&(_, secondary)| {
+                            romanized_lyrics_lane(secondary.to_owned(), sung.lane, &sung.theme)
                                 .font_weight(FontWeight::NORMAL)
-                        }),
-                    )
+                        }))
                 })),
             },
         )
@@ -1025,10 +1150,20 @@ pub(super) fn secondary_lyrics_lane(
     let theme = &sung.theme;
     let passed = line_passed || lane.sung_end().is_some_and(|end| position >= end);
     let active = position >= lane.start && lane.sung_end().is_none_or(|end| position < end);
+    let layers = ordered_layers(
+        &lane.text,
+        lane.words.as_deref(),
+        &lane.romanized,
+        &lane.translated,
+        sung.scripts,
+        sung.translated,
+        sung.line_order,
+    );
+    let top = &layers[0];
     // a lane only shows under the line being sung, and a sung lane keeps the colour its fill
     // runs over from then on, so it does not jump when its own singing starts
-    let karaoke = sung.karaoke && lane.worded();
-    let tint = match (active, passed, karaoke) {
+    let top_karaoke = sung.karaoke && top.words.as_ref().is_some_and(|words| !words.is_empty());
+    let tint = match (active, passed, top_karaoke) {
         (_, _, true) => quiet(theme),
         (true, _, false) => theme.foreground,
         (false, true, false) => quiet(theme).opacity(PAST),
@@ -1046,19 +1181,23 @@ pub(super) fn secondary_lyrics_lane(
         off_grid: false,
         ..*sung
     };
-    let lyrics = div()
-        .text_size(size)
-        .map(|this| match (karaoke, lane.words.as_deref(), plan) {
+    let lyrics = div().text_size(size).map(|this| {
+        match (
+            top_karaoke,
+            top.words.as_deref(),
+            plan.filter(|_| top.kind == LyricLineKind::Original),
+        ) {
             (true, Some(words), plan) => {
                 let plan =
-                    plan.map_or_else(|| Cow::Owned(loose_plan(&lane.text, words)), Cow::Borrowed);
+                    plan.map_or_else(|| Cow::Owned(loose_plan(&top.text, words)), Cow::Borrowed);
                 this.child(karaoke_lane(
                     &plan, lane.start, words, position, voice, &still, None,
                 ))
             }
             (_, _, Some(plan)) => this.child(fixed_lyrics_lane(&plan.text, voice, &still)),
-            _ => this.child(SharedString::from(lane.text.clone())),
-        });
+            _ => this.child(SharedString::from(top.text.clone())),
+        }
+    });
     let lyrics = match dimming {
         Some(departure) => lyrics
             .motion(("lane-dim", departure as usize), Motion::Quick, {
@@ -1074,25 +1213,29 @@ pub(super) fn secondary_lyrics_lane(
             this.items_end().text_right()
         })
         .child(lyrics)
-        .when_some(
-            selected_romanization(&lane.romanized, sung.scripts),
-            |this, text| this.child(romanized_lyrics_lane(text, size, theme)),
-        )
-        .when_some(
-            selected_translation(&lane.translated, sung.translated),
-            |this, text| this.child(romanized_lyrics_lane(text, size, theme)),
+        .children(
+            layers[1..].iter().map(|layer| {
+                secondary_layer_element(layer, lane.start, active, position, voice, sung)
+            }),
         )
         .into_any_element()
+}
+
+pub(super) fn selected_romanization_entry(
+    romanized: &Option<music::RomanizedText>,
+    scripts: Option<RomanizationScripts>,
+) -> Option<&music::RomanizedText> {
+    let romanized = romanized.as_ref()?;
+    scripts?
+        .contains(romanized.writing_system)
+        .then_some(romanized)
 }
 
 pub(super) fn selected_romanization(
     romanized: &Option<music::RomanizedText>,
     scripts: Option<RomanizationScripts>,
 ) -> Option<String> {
-    let romanized = romanized.as_ref()?;
-    scripts?
-        .contains(romanized.writing_system)
-        .then(|| romanized.text.clone())
+    selected_romanization_entry(romanized, scripts).map(|romanized| romanized.text.clone())
 }
 
 /// The translation of a line or lane, when the listener has translations on.
@@ -2242,6 +2385,7 @@ mod tests {
             lane: px(0.),
             scripts: None,
             translated: false,
+            line_order: super::LyricLineKind::DEFAULT_ORDER,
             theme: ui::Theme::dark(),
             karaoke_tint: gpui::black(),
             rise: px(0.),
