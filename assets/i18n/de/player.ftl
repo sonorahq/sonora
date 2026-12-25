@@ -18,6 +18,8 @@ queue-return-playing = Zurück zur Wiedergabe
 # player bar
 player-nothing-playing = Nichts wird abgespielt
 player-shuffle = Zufallswiedergabe
+player-shuffle-on = Zufallswiedergabe an
+player-shuffle-smart = Intelligente Zufallswiedergabe
 player-repeat = Wiederholen
 player-repeat-all = Alle wiederholen
 player-repeat-one = Titel wiederholen
