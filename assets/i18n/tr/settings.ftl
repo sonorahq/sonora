@@ -124,7 +124,6 @@ settings-theme-explore-detail = Başkalarının hazırladığı temaları bul ve
 settings-theme-delete = Temayı sil
 settings-theme-delete-title = “{ $name }” silinsin mi?
 settings-theme-delete-detail = Tema klasöründen kaldırılır. Bu işlem geri alınamaz.
-settings-theme-unavailable = Bu tema yalnızca uyarlanabilir tema kapalıyken uygulanabilir
 settings-adaptive = Uyarlanabilir tema
 settings-adaptive-detail = Paleti, çalan albümün kapağıyla renklendir
 settings-ambient = Ortam arka planı

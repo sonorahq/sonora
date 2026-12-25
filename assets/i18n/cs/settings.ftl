@@ -113,7 +113,6 @@ settings-theme-explore-detail = Najdi motivy od ostatních a nainstaluj je jedn�
 settings-theme-delete = Smazat motiv
 settings-theme-delete-title = Smazat { $name }?
 settings-theme-delete-detail = Motiv se odstraní ze složky motivů. Tuto akci nelze vzít zpět.
-settings-theme-unavailable = Tento motiv lze použít jen s vypnutým adaptivním motivem
 settings-adaptive = Adaptivní motiv
 settings-adaptive-detail = Obarvi paletu barvami obálky právě hrajícího alba
 settings-ambient = Ambientní pozadí

@@ -126,7 +126,6 @@ settings-theme-explore-detail = پوسته‌هایی را که دیگران س�
 settings-theme-delete = حذف پوسته
 settings-theme-delete-title = { $name } حذف شود؟
 settings-theme-delete-detail = این کار آن را از پوشهٔ پوسته‌های شما حذف می‌کند. قابل بازگشت نیست.
-settings-theme-unavailable = این پوسته فقط وقتی قابل استفاده است که پوستهٔ تطبیقی خاموش باشد
 settings-adaptive = پوستهٔ تطبیقی
 settings-adaptive-detail = پالت رنگی را با تصویر آلبوم در حال پخش هماهنگ کنید
 settings-ambient = پس‌زمینهٔ محیطی
