@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::actions;
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, Global,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, TextRun,
     UTF16Selection, Window, point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -1063,7 +1063,7 @@ impl EntityInputHandler for Input {
         range_utf16: Option<Range<usize>>,
         text: &str,
         selected: Option<Range<usize>>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let range = self.edited_range(range_utf16.as_ref());
@@ -1080,23 +1080,50 @@ impl EntityInputHandler for Input {
         self.selected_range = clamp_range(&self.content, &selected);
         self.selection_reversed = false;
         cx.notify();
+        // Refresh the IME candidate window so it follows the caret while a composition is in
+        // progress. Without this, Windows leaves it at its default screen position (bottom).
+        window.invalidate_character_coordinates();
     }
 
     fn bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
         bounds: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let line = self.last_layout.as_ref()?;
         let range = clamp_range(&self.content, &self.range_from_utf16(&range_utf16));
         let at = |offset: usize| match self.masked && !self.content.is_empty() {
             true => mask_map(&self.content)[offset],
             false => offset,
         };
+        // The IME asks for these bounds in a next-frame callback, which runs before the
+        // element paints the composing text. Its cached layout still describes the previous
+        // frame - an empty field on the very first keystroke - so Windows drops the candidate
+        // window at the screen's bottom. Shape the current text here so even the first
+        // composition lands beside the caret.
+        let text = match self.masked && !self.content.is_empty() {
+            true => masked_text(&self.content).0,
+            false => self.content.clone(),
+        };
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let len = text.len();
+        let line = window.text_system().shape_line(
+            text,
+            font_size,
+            &[TextRun {
+                len,
+                font: style.font(),
+                color: style.color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            }],
+            None,
+        );
         Some(span(
-            line,
+            &line,
             at(range.start)..at(range.end),
             bounds.left() - self.scroll,
             bounds,
