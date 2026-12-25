@@ -409,7 +409,9 @@ fn is_bare_own_link(text: &str) -> bool {
     }
 }
 
+/// Copies a universal link and has sono.rs prepare its page, so whoever opens it does not wait.
 fn copy_link(url: String, cx: &mut App) {
+    Io::global(cx).spawn(universal::warm(url.clone()));
     cx.write_clipboard(
         gpui::ClipboardKind::Standard,
         ClipboardItem::new_string(url),
