@@ -28,6 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The mini player's heart sits beside its close button.
 - Quick picks made from your library include albums and new songs.
 - Home opens with Recently played and New releases on every service.
+- Adaptive theme tints custom and bundled themes too.
 
 ### Fixed
 

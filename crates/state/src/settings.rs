@@ -2298,8 +2298,7 @@ impl AppSettings {
     }
 
     /// Writes the theme or family a link offered into the themes folder and selects it the way
-    /// choosing its card does, turning the adaptive theme off since only the neutral themes wear
-    /// it. Returns the family's id.
+    /// choosing its card does. Returns the family's id.
     pub fn install_theme(&mut self, offer: &ThemeOffer, cx: &mut Context<Self>) -> Result<String> {
         let directory = themes_path(&self.path);
         let id = themes::install(offer, &directory, &self.themes)?;
@@ -2315,9 +2314,6 @@ impl AppSettings {
         );
         self.families = themes::catalog(&loaded.themes);
         self.themes = loaded.themes;
-        if self.adaptive_theme() {
-            self.set_adaptive_theme(false, cx);
-        }
         self.set_theme_family(&id, cx);
         cx.notify();
         Ok(id)

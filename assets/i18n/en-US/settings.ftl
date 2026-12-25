@@ -125,7 +125,6 @@ settings-theme-explore-detail = Find themes other people made and install them i
 settings-theme-delete = Delete theme
 settings-theme-delete-title = Delete { $name }?
 settings-theme-delete-detail = This removes it from your themes folder. It cannot be undone.
-settings-theme-unavailable = This theme can be applied only when adaptive theme is disabled
 settings-adaptive = Adaptive theme
 settings-adaptive-detail = Tint the palette with the artwork of the playing album
 settings-ambient = Ambient background

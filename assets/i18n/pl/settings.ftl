@@ -113,7 +113,6 @@ settings-theme-explore-detail = Znajdź motywy stworzone przez innych i zainstal
 settings-theme-delete = Usuń motyw
 settings-theme-delete-title = Usunąć { $name }?
 settings-theme-delete-detail = Motyw zostanie usunięty z folderu motywów. Nie można tego cofnąć.
-settings-theme-unavailable = Ten motyw można zastosować tylko przy wyłączonym motywie adaptacyjnym
 settings-adaptive = Motyw adaptacyjny
 settings-adaptive-detail = Zabarw paletę okładką odtwarzanego albumu
 settings-ambient = Tło nastrojowe

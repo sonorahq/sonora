@@ -112,7 +112,6 @@ settings-theme-explore-detail = Troba temes que ha creat altra gent i instal·la
 settings-theme-delete = Suprimeix el tema
 settings-theme-delete-title = Vols suprimir { $name }?
 settings-theme-delete-detail = Se suprimirà de la teva carpeta de temes. Aquesta acció no es pot desfer.
-settings-theme-unavailable = Aquest tema només es pot aplicar amb el tema adaptatiu desactivat
 settings-adaptive = Tema adaptatiu
 settings-adaptive-detail = Adapta la paleta als colors de la portada de l'àlbum que sona
 settings-ambient = Fons ambiental

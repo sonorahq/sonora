@@ -29,6 +29,10 @@ const SURFACE_TINT: f32 = 0.5;
 const BORDER_TINT: f32 = 0.4;
 const TEXT_TINT: f32 = 0.12;
 const MAX_WASH_SATURATION: f32 = 0.7;
+/// Maximum HSL chroma (`(1 - |2l - 1|) * s`) a washed colour can reach per unit of
+/// tint strength, keeping mid-lightness custom surfaces from over-saturating while
+/// leaving near-black and near-white surfaces untouched.
+const MAX_WASH_CHROMA: f32 = 0.18;
 const MIN_ACCENT_SATURATION: f32 = 0.6;
 const MAX_ACCENT_SATURATION: f32 = 0.85;
 /// The contrast secondary text keeps against every fill it sits on, the WCAG minimum for text.
@@ -142,8 +146,7 @@ pub struct Look {
     pub tint_secondary: Option<Hsla>,
 }
 
-/// The built-in neutral palettes. Every other theme is a theme file laid over `Dark`, and the
-/// adaptive theme tints only these.
+/// The built-in neutral palettes. Every other theme is a theme file laid over `Dark`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeKind {
     System,
@@ -545,7 +548,15 @@ impl Theme {
     }
 
     pub fn tinted(mut self, tint: Hsla) -> Self {
+        self.apply_tint(tint, None);
+        self
+    }
+
+    fn apply_tint(&mut self, tint: Hsla, overrides: Option<&ThemeOverrides>) {
         let dark = self.background.l < 0.5;
+        let accent_alpha = |token: Option<&str>, fallback: f32| {
+            token.and_then(parse_color).map_or(fallback, |color| color.a)
+        };
 
         macro_rules! wash {
             ($strength:expr, $($field:ident),+ $(,)?) => {
@@ -588,25 +599,36 @@ impl Theme {
             a: 1.,
         };
 
-        self.primary = accent(if dark { 0.72 } else { 0.42 });
+        let primary_base = accent(if dark { 0.72 } else { 0.42 });
+        self.primary = Hsla {
+            a: accent_alpha(overrides.and_then(|o| o.primary.as_deref()), 1.),
+            ..primary_base
+        };
         self.primary_hover = Hsla {
-            a: 0.7,
+            a: accent_alpha(overrides.and_then(|o| o.primary_hover.as_deref()), 0.7),
             ..accent(if dark { 0.82 } else { 0.34 })
         };
         self.primary_foreground = Hsla {
-            s: tint.s.min(0.25),
-            l: if dark { 0.08 } else { 0.98 },
-            ..self.primary
+            a: accent_alpha(overrides.and_then(|o| o.primary_foreground.as_deref()), 1.),
+            ..readable_foreground(primary_base, tint)
         };
-        self.progress_bar = self.primary;
-        self.selection = self.accent(tint);
+        self.progress_bar = Hsla {
+            a: accent_alpha(overrides.and_then(|o| o.progress_bar.as_deref()), 1.),
+            ..primary_base
+        };
+        self.selection = Hsla {
+            a: accent_alpha(overrides.and_then(|o| o.selection.as_deref()), 1.),
+            ..self.accent(tint)
+        };
         self.table_active = Hsla {
-            a: 0.22,
+            a: accent_alpha(overrides.and_then(|o| o.table_active.as_deref()), 0.22),
             ..self.selection
         };
-        self.table_active_border = self.primary;
+        self.table_active_border = Hsla {
+            a: accent_alpha(overrides.and_then(|o| o.table_active_border.as_deref()), 1.),
+            ..primary_base
+        };
         self.muted_foreground = self.readable_muted(dark);
-        self
     }
 
     /// `muted_foreground` moved away from the background just far enough to read at `READABLE`
@@ -882,11 +904,11 @@ impl Theme {
             .clamp(MIN_FONT, MAX_FONT));
         let mut theme = Self::for_kind(look.kind);
 
-        if let Some(tint) = look.tint {
-            theme = theme.tinted(tint);
-        }
         theme.radius = look.rounding.radius();
         theme = theme.with_overrides(overrides);
+        if let Some(tint) = look.tint {
+            theme.apply_tint(tint, Some(overrides));
+        }
         theme.opacity = match look.transparent {
             true => 1. - look.transparency.clamp(0., MAX_TRANSPARENCY),
             false => 1.,
@@ -978,12 +1000,44 @@ fn ease_out(delta: f32) -> f32 {
 }
 
 fn wash(base: Hsla, tint: Hsla, strength: f32) -> Hsla {
+    let span = (1. - (2. * base.l - 1.).abs()).max(f32::EPSILON);
+    let max_s = (MAX_WASH_CHROMA * strength / span).min(MAX_WASH_SATURATION);
     Hsla {
         h: tint.h,
-        s: (base.s + tint.s * strength).min(MAX_WASH_SATURATION),
+        s: (tint.s * strength).min(max_s),
         l: base.l,
         a: base.a,
     }
+}
+
+/// Picks a tint-matched foreground for `surface` that meets `READABLE`, starting from the darker
+/// or lighter end according to which extreme stands farther from `surface` and stepping toward it
+/// when a mid-luminance hue needs the extra margin.
+fn readable_foreground(surface: Hsla, tint: Hsla) -> Hsla {
+    let dark = Hsla {
+        l: 0.,
+        a: 1.,
+        ..surface
+    };
+    let light = Hsla {
+        l: 1.,
+        a: 1.,
+        ..surface
+    };
+    let (start, limit, step) = match contrast(dark, surface) >= contrast(light, surface) {
+        true => (0.08, 0., -LIFT_STEP),
+        false => (0.98, 1., LIFT_STEP),
+    };
+    let mut fg = Hsla {
+        s: tint.s.min(0.25),
+        l: start,
+        a: 1.,
+        ..surface
+    };
+    while contrast(fg, surface) < READABLE && (fg.l - limit).abs() > f32::EPSILON {
+        fg.l = (fg.l + step).clamp(0., 1.);
+    }
+    fg
 }
 
 /// The WCAG contrast ratio between two opaque colours, from 1 to 21.
@@ -1086,7 +1140,49 @@ mod tests {
     }
 
     #[test]
-    fn overrides_win_over_the_tint() {
+    fn tint_applies_over_overrides_preserving_lightness_and_alpha() {
+        let look = Look {
+            kind: ThemeKind::Dark,
+            rounding: Rounding::Subtle,
+            font: 14.,
+            rows: RowSize::default(),
+            transparent: false,
+            transparency: 0.,
+            blur: false,
+            blur_window: false,
+            tint: Some(TINT),
+            tint_secondary: None,
+        };
+        let base_bg: Hsla = rgb(0x101010).into();
+        let base_popover: Hsla = rgba(0x181818b3).into();
+        let base_primary: Hsla = rgba(0x8839ef80).into();
+        let base_primary_hover: Hsla = rgba(0x7430cbd5).into();
+        let overrides = ThemeOverrides {
+            background: Some("#101010".to_owned()),
+            popover: Some("#181818b3".to_owned()),
+            primary: Some("#8839ef80".to_owned()),
+            primary_hover: Some("#7430cbd5".to_owned()),
+            ..ThemeOverrides::default()
+        };
+
+        let theme = Theme::for_look(look, &overrides);
+
+        assert_eq!(theme.background.h, TINT.h);
+        assert_eq!(theme.background.l, base_bg.l);
+        assert!(theme.background.s > base_bg.s);
+        assert_eq!(theme.popover.h, TINT.h);
+        assert_eq!(theme.popover.a, base_popover.a);
+        assert_eq!(theme.primary.h, TINT.h);
+        assert_eq!(theme.primary.a, base_primary.a);
+        assert_eq!(theme.primary_hover.h, TINT.h);
+        assert_eq!(theme.primary_hover.a, base_primary_hover.a);
+        assert_eq!(theme.progress_bar.a, 1.);
+        assert_eq!(theme.table_active.a, 0.22);
+        assert_eq!(theme.tint, Some(TINT));
+    }
+
+    #[test]
+    fn tint_respects_light_custom_theme_polarity() {
         let look = Look {
             kind: ThemeKind::Dark,
             rounding: Rounding::Subtle,
@@ -1100,13 +1196,83 @@ mod tests {
             tint_secondary: None,
         };
         let overrides = ThemeOverrides {
-            background: Some("#101010".to_owned()),
+            background: Some("#f5f5f7".to_owned()),
+            foreground: Some("#111114".to_owned()),
             ..ThemeOverrides::default()
         };
 
         let theme = Theme::for_look(look, &overrides);
 
-        assert_eq!(theme.background, rgb(0x101010).into());
-        assert_eq!(theme.tint, Some(TINT));
+        assert!(theme.background.l > 0.5);
+        assert!(theme.primary.l < theme.background.l);
+        assert!(contrast(theme.primary_foreground, theme.primary) >= READABLE);
+    }
+
+    #[test]
+    fn tint_keeps_primary_foreground_readable_on_light_themes() {
+        let overrides = ThemeOverrides {
+            background: Some("#eff1f5".to_owned()),
+            foreground: Some("#484b64".to_owned()),
+            ..ThemeOverrides::default()
+        };
+        let covers = [
+            Hsla {
+                h: 0.16,
+                s: 0.85,
+                l: 0.5,
+                a: 1.,
+            },
+            Hsla {
+                h: 200. / 360.,
+                s: 0.6,
+                l: 0.5,
+                a: 1.,
+            },
+            Hsla {
+                h: 0.75,
+                s: 0.8,
+                l: 0.5,
+                a: 1.,
+            },
+        ];
+
+        for cover in covers {
+            let look = Look {
+                kind: ThemeKind::Dark,
+                rounding: Rounding::Subtle,
+                font: 14.,
+                rows: RowSize::default(),
+                transparent: false,
+                transparency: 0.,
+                blur: false,
+                blur_window: false,
+                tint: Some(cover),
+                tint_secondary: None,
+            };
+            let theme = Theme::for_look(look, &overrides);
+            assert!(contrast(theme.primary_foreground, theme.primary) >= READABLE);
+        }
+    }
+
+    #[test]
+    fn wash_caps_chroma_on_mid_lightness_custom_surfaces() {
+        let frappe_bg: Hsla = rgb(0x303446).into();
+        let frappe_fg: Hsla = rgb(0xc6d0f5).into();
+        let vivid = Hsla {
+            h: 0.15,
+            s: 0.9,
+            l: 0.5,
+            a: 1.,
+        };
+
+        let bg = wash(frappe_bg, vivid, SURFACE_TINT);
+        let fg = wash(frappe_fg, vivid, TEXT_TINT);
+
+        let bg_chroma = (1. - (2. * bg.l - 1.).abs()) * bg.s;
+        let fg_chroma = (1. - (2. * fg.l - 1.).abs()) * fg.s;
+
+        assert!(bg_chroma <= MAX_WASH_CHROMA * SURFACE_TINT + 1e-5);
+        assert!(fg_chroma <= MAX_WASH_CHROMA * TEXT_TINT + 1e-5);
+        assert!(fg.s < frappe_fg.s);
     }
 }

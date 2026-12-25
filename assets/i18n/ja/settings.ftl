@@ -111,7 +111,6 @@ settings-theme-explore-detail = ほかの人が作ったテーマを見つけて
 settings-theme-delete = テーマを削除
 settings-theme-delete-title = { $name } を削除しますか？
 settings-theme-delete-detail = テーマフォルダから削除します。この操作は取り消せません。
-settings-theme-unavailable = このテーマはアダプティブテーマがオフのときのみ適用できます
 settings-adaptive = アダプティブテーマ
 settings-adaptive-detail = 再生中のアルバムのアートワークでパレットを彩る
 settings-ambient = アンビエント背景

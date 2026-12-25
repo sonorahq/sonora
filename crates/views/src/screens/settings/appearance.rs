@@ -12,7 +12,7 @@ use state::{Outcome, SYSTEM_FONT, Toasts};
 use ui::{
     ActiveTheme as _, Button, Label, Look, MAX_FONT, MAX_SCALE, MAX_TRANSPARENCY, MIN_FONT,
     MIN_SCALE, MenuItem, OptionCard, Pace, Picker, Rounding, RowSize, SCALE_STEP, Scrubber,
-    Stillness, Switch, Theme, ThemeKind,
+    Stillness, Switch, Theme,
 };
 
 use super::Row;
@@ -611,37 +611,13 @@ impl SettingsView {
     }
 
     pub(super) fn adaptive_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (on, neutral) = {
-            let settings = self.settings.read(cx);
-            let theme = settings.theme();
-            (
-                settings.adaptive_theme(),
-                [ThemeKind::System, ThemeKind::Dark, ThemeKind::Light]
-                    .into_iter()
-                    .any(|kind| kind.id() == theme),
-            )
-        };
-        let look = self.look(cx);
+        let on = self.settings.read(cx).adaptive_theme();
 
         Row::switch(
             t!("settings-adaptive"),
             Switch::new("adaptive-theme", on).on_click(cx.listener(move |this, _, _, cx| {
-                let adaptive = !on;
-                let reset = adaptive && !neutral;
-                let kind = match reset {
-                    true => ThemeKind::Dark,
-                    false => look.kind,
-                };
-                let overrides = this.settings.update(cx, |settings, cx| {
-                    settings.set_adaptive_theme(adaptive, cx);
-                    if reset {
-                        settings.set_theme(kind.id(), cx);
-                    }
-                    settings.theme_overrides()
-                });
-                if reset {
-                    Theme::fade(Look { kind, ..look }, &overrides, cx);
-                }
+                this.settings
+                    .update(cx, |settings, cx| settings.set_adaptive_theme(!on, cx));
             })),
         )
         .into_any_element()
