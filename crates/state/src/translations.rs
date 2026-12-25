@@ -5,16 +5,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::{App, Context, Entity, Task};
 use music::{LyricsHit, TrackId};
 use sha2::{Digest as _, Sha256};
-use translate::{Language, Permission, Translator};
+use translate::{Engine, Language, Permission, Translator};
 
 use crate::lyrics::Identity;
-use crate::{AppSettings, Io, Lyrics, Session, SessionEvent, join};
+use crate::{AppSettings, Io, Lyrics, Session, SessionEvent, TranslationProvider, join};
 
 /// How many translated songs the cache keeps.
 const KEEP: usize = 2000;
-/// Names the translator in the key a translation is kept under, so a translation made another
-/// way is never taken for one of its own.
-const VERSION: &str = "google/1";
 /// How long a translation that failed waits before each of its retries, so an endpoint that
 /// refuses for a while is not asked over and over. After the last one it is not asked again
 /// until the sheet, the language or the settings change.
@@ -47,6 +44,7 @@ pub struct Translations {
 struct Job {
     texts: Vec<String>,
     into: Language,
+    engine: Engine,
     key: String,
     identity: Identity,
 }
@@ -65,6 +63,8 @@ struct Scene<'a> {
     translation: bool,
     /// The language to translate into, when there is one.
     target: Option<Language>,
+    /// The translation backend configured in settings.
+    engine: Engine,
     /// The sheet on screen.
     shown: Option<Sheet<'a>>,
     /// The first sheet of the next song in the queue.
@@ -250,7 +250,7 @@ impl Sheet<'_> {
     /// The translation of this sheet into `target`, unless there is no language asked for or
     /// the source says the sheet is in it already, so its lyrics are not sent. A source that
     /// tags no language does not stop it. Only this sheet's own tag counts, not another hit's.
-    fn job(&self, target: Option<Language>) -> Option<Job> {
+    fn job(&self, target: Option<Language>, engine: &Engine) -> Option<Job> {
         let into = target.filter(|into| {
             !self
                 .hit
@@ -261,6 +261,7 @@ impl Sheet<'_> {
         Some(Job::new(
             translate::texts(&self.hit.lyrics),
             into,
+            engine.clone(),
             self.identity(),
         ))
     }
@@ -314,8 +315,8 @@ impl<G> Controller<G> {
             return Moves::default();
         }
         let [shown, ahead] = scene.live();
-        let wanted_shown = shown.and_then(|sheet| sheet.job(scene.target));
-        let wanted_ahead = ahead.and_then(|sheet| sheet.job(scene.target));
+        let wanted_shown = shown.and_then(|sheet| sheet.job(scene.target, &scene.engine));
+        let wanted_ahead = ahead.and_then(|sheet| sheet.job(scene.target, &scene.engine));
         let wanted = [wanted_shown.as_ref(), wanted_ahead.as_ref()];
         // a job nobody asks for any more starts over, with all its retries, if asked again
         self.failed
@@ -388,7 +389,7 @@ impl<G> Controller<G> {
         let [shown, ahead] = scene.live();
         let asks = |sheet: Option<&Sheet>| {
             sheet
-                .and_then(|sheet| sheet.job(scene.target))
+                .and_then(|sheet| sheet.job(scene.target, &scene.engine))
                 .is_some_and(|wanted| wanted == *job)
         };
         let for_shown = asks(shown);
@@ -442,9 +443,9 @@ impl<G> Controller<G> {
 }
 
 impl Job {
-    fn new(texts: Vec<String>, into: Language, identity: Identity) -> Self {
+    fn new(texts: Vec<String>, into: Language, engine: Engine, identity: Identity) -> Self {
         let mut hasher = Sha256::new();
-        hasher.update(VERSION);
+        hasher.update(engine.cache_version());
         hasher.update([0]);
         hasher.update(into.tag());
         for text in &texts {
@@ -459,6 +460,7 @@ impl Job {
         Self {
             texts,
             into,
+            engine,
             key,
             identity,
         }
@@ -478,16 +480,27 @@ fn scene<'a>(lyrics: &'a Entity<Lyrics>, settings: &Entity<AppSettings>, cx: &'a
     let locale = settings
         .translation_language()
         .unwrap_or_else(i18n::language);
+    let engine = match settings.translation_provider() {
+        TranslationProvider::Google => Engine::Google,
+        TranslationProvider::DeepL => Engine::DeepL {
+            api_key: settings.deepl_api_key().to_owned(),
+        },
+    };
+    let engine_ready = match &engine {
+        Engine::Google => true,
+        Engine::DeepL { api_key } => !api_key.trim().is_empty(),
+    };
     let lyrics = lyrics.read(cx);
     let sheet = |id: &'a TrackId, hit: &'a LyricsHit| Sheet {
         id,
         hit,
-        sendable: lyrics.may_translate(id, cx) && !lyrics.language_pending(id, hit),
+        sendable: engine_ready && lyrics.may_translate(id, cx) && !lyrics.language_pending(id, hit),
     };
     let translation = settings.translated_lyrics();
     Scene {
         translation,
         target: Language::from_tag(locale.id()),
+        engine,
         shown: translation
             .then(|| lyrics.following().zip(lyrics.current()))
             .flatten()
@@ -521,7 +534,9 @@ async fn translate_or_recall(
         return Ok(kept);
     }
     let lines: Vec<&str> = job.texts.iter().map(String::as_str).collect();
-    let translations = translator.translate(&lines, job.into, permission).await?;
+    let translations = translator
+        .translate_with(&job.engine, &lines, job.into, permission)
+        .await?;
     let stored = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
@@ -580,6 +595,7 @@ mod tests {
         Scene {
             translation: true,
             target: Some(spanish()),
+            engine: translate::Engine::Google,
             shown,
             ahead,
         }

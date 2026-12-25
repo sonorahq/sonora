@@ -6,10 +6,10 @@ use gpui::{
 use i18n::t;
 use music::WritingSystem;
 use router::{Destination, SettingsPage, navigate};
-use state::{AppSettings, LYRICS_SOURCES, Translations};
+use state::{AppSettings, LYRICS_SOURCES, TranslationProvider, Translations};
 use ui::{
-    ActiveTheme as _, Button, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE, MenuItem, Picker,
-    Switch, drop_gap, drop_marker, grip, tabular,
+    ActiveTheme as _, Button, Field, Form, Ghost, Label, MAX_LYRICS_SCALE, MIN_LYRICS_SCALE,
+    MenuItem, Picker, Switch, drop_gap, drop_marker, grip, tabular,
 };
 
 use crate::shared::format::percent;
@@ -31,19 +31,27 @@ pub(super) struct DraggedSource {
 
 impl SettingsView {
     pub(super) fn lyrics_groups(&self, cx: &App) -> Vec<Group> {
+        let settings = self.settings.read(cx);
         let mut groups = vec![Group::untitled().rows([Slot::Lyrics])];
-        if !self.settings.read(cx).lyrics_enabled() {
+        if !settings.lyrics_enabled() {
             return groups;
         }
-        groups.push(Group::new("settings-group-display").rows([
+        let mut display = vec![
             Slot::Karaoke,
             Slot::BlurLyrics,
             Slot::ScrollPlainLyrics,
             Slot::Romanized,
             Slot::Translated,
-            Slot::PanelLyricsSize,
-            Slot::FullscreenLyricsSize,
-        ]));
+        ];
+        if settings.translated_lyrics() {
+            display.push(Slot::TranslationProvider);
+            if settings.translation_provider() == TranslationProvider::DeepL {
+                display.push(Slot::DeepLApiKey);
+            }
+        }
+        display.push(Slot::PanelLyricsSize);
+        display.push(Slot::FullscreenLyricsSize);
+        groups.push(Group::new("settings-group-display").rows(display));
         groups.push(
             Group::new("settings-group-sources").rows([Slot::LyricsSources, Slot::LyricsForLocal]),
         );
@@ -491,6 +499,84 @@ impl SettingsView {
             );
 
         Row::new(t!("settings-translated-lyrics"), action).into_any_element()
+    }
+
+    pub(super) fn translation_provider_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).translation_provider();
+        let current = translation_provider_label(chosen);
+        let picker = Picker::new("translation-provider", &self.popovers, current)
+            .name(t!("settings-translation-provider"))
+            .width(Picker::REGULAR)
+            .items(
+                [TranslationProvider::Google, TranslationProvider::DeepL]
+                    .into_iter()
+                    .map(|provider| {
+                        let id = match provider {
+                            TranslationProvider::Google => "translation-provider-google",
+                            TranslationProvider::DeepL => "translation-provider-deepl",
+                        };
+                        MenuItem::new(id, translation_provider_label(provider))
+                            .checked(chosen == provider)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.settings.update(cx, |settings, cx| {
+                                    settings.set_translation_provider(provider, cx);
+                                });
+                                this.popovers.close();
+                                if provider == TranslationProvider::DeepL
+                                    && this.settings.read(cx).deepl_api_key().is_empty()
+                                {
+                                    this.deepl_api_key
+                                        .update(cx, |input, cx| input.focus(window, cx));
+                                }
+                                cx.notify();
+                            }))
+                    }),
+            );
+
+        Row::new(t!("settings-translation-provider"), picker).into_any_element()
+    }
+
+    pub(super) fn deepl_api_key_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let saved = self.settings.read(cx).deepl_api_key();
+        let typed = self.deepl_api_key.read(cx).text().trim();
+        let unchanged = typed == saved;
+        let save = Button::new("deepl-api-key-save")
+            .flex_none()
+            .secondary()
+            .small()
+            .label(t!("common-save"))
+            .disabled(unchanged)
+            .on_click(cx.listener(|this, _, _, cx| this.save_deepl_api_key(cx)));
+
+        Row::new(
+            t!("settings-deepl-api-key"),
+            div().flex_1().min_w_0().flex().justify_end().child(
+                Form::new("settings-deepl-api-key-form")
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(Picker::WIDE)
+                    .field(Field::new(&self.deepl_api_key, cx).end(save))
+                    .on_submit(cx.listener(|this, _, _, cx| this.save_deepl_api_key(cx))),
+            ),
+        )
+        .yielding()
+        .into_any_element()
+    }
+
+    fn save_deepl_api_key(&mut self, cx: &mut Context<Self>) {
+        let key = self.deepl_api_key.read(cx).text().trim().to_owned();
+        self.deepl_api_key
+            .update(cx, |input, cx| input.set_text(key.clone(), cx));
+        self.settings
+            .update(cx, |settings, cx| settings.set_deepl_api_key(key, cx));
+        cx.notify();
+    }
+}
+
+fn translation_provider_label(provider: TranslationProvider) -> SharedString {
+    match provider {
+        TranslationProvider::Google => t!("settings-translation-provider-google"),
+        TranslationProvider::DeepL => t!("settings-translation-provider-deepl"),
     }
 }
 

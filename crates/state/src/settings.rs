@@ -243,6 +243,15 @@ pub enum SideTab {
     Comments,
 }
 
+/// Which translation service translates lyrics when translated lyrics are turned on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslationProvider {
+    #[default]
+    Google,
+    DeepL,
+}
+
 /// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
 /// A partial table in `settings.toml` keeps the defaults for the scripts it leaves out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -735,6 +744,10 @@ struct Lyrics {
     translated: bool,
     /// The locale id lyrics are translated into, or `auto` for the interface language.
     translation_language: String,
+    /// Which translation service translates lyrics.
+    translation_provider: TranslationProvider,
+    /// DeepL API authentication key (Free `:fx` or Pro).
+    deepl_api_key: String,
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
@@ -1117,6 +1130,8 @@ impl Default for Lyrics {
             romanized: true,
             translated: false,
             translation_language: i18n::AUTO.to_owned(),
+            translation_provider: TranslationProvider::default(),
+            deepl_api_key: String::new(),
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
@@ -1851,6 +1866,16 @@ impl AppSettings {
     /// The language lyrics are translated into, or `None` to follow the interface language.
     pub fn translation_language(&self) -> Option<i18n::Language> {
         i18n::Language::from_id(&self.values.lyrics.translation_language)
+    }
+
+    /// Which translation service translates lyrics.
+    pub fn translation_provider(&self) -> TranslationProvider {
+        self.values.lyrics.translation_provider
+    }
+
+    /// The configured DeepL API key, trimmed on save.
+    pub fn deepl_api_key(&self) -> &str {
+        &self.values.lyrics.deepl_api_key
     }
 
     pub fn panel_lyrics_scale(&self) -> f32 {
@@ -2673,6 +2698,29 @@ impl AppSettings {
             self.revoke_translation();
         }
         self.values.lyrics.translation_language = language;
+        self.schedule_save(cx);
+    }
+
+    /// Selects the translation service used for lyrics.
+    pub fn set_translation_provider(
+        &mut self,
+        provider: TranslationProvider,
+        cx: &mut Context<Self>,
+    ) {
+        if provider != self.values.lyrics.translation_provider {
+            self.revoke_translation();
+        }
+        self.values.lyrics.translation_provider = provider;
+        self.schedule_save(cx);
+    }
+
+    /// Saves the DeepL API key (Free or Pro) used when DeepL is selected.
+    pub fn set_deepl_api_key(&mut self, key: String, cx: &mut Context<Self>) {
+        let key = key.trim().to_owned();
+        if key != self.values.lyrics.deepl_api_key {
+            self.revoke_translation();
+        }
+        self.values.lyrics.deepl_api_key = key;
         self.schedule_save(cx);
     }
 

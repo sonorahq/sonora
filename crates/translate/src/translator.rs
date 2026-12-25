@@ -11,8 +11,33 @@ use crate::Language;
 /// The endpoint Chrome's translation extension asks, which needs no key. Google does not document
 /// it, so it may change or start refusing without notice.
 const ENDPOINT: &str = "https://clients5.google.com/translate_a/t";
+/// DeepL API endpoints for Free (`:fx` keys) and Pro accounts.
+const DEEPL_FREE_ENDPOINT: &str = "https://api-free.deepl.com/v2/translate";
+const DEEPL_PRO_ENDPOINT: &str = "https://api.deepl.com/v2/translate";
+/// Maximum number of texts DeepL accepts in a single translate request.
+const DEEPL_BATCH_LIMIT: usize = 50;
 /// How long one request may take, since the shared client sets no timeout.
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Which translation backend translates a song's lyrics.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Engine {
+    #[default]
+    Google,
+    DeepL {
+        api_key: String,
+    },
+}
+
+impl Engine {
+    /// Cache key version prefix so translations from different engines are kept apart.
+    pub fn cache_version(&self) -> &'static str {
+        match self {
+            Self::Google => "google/1",
+            Self::DeepL { .. } => "deepl/1",
+        }
+    }
+}
 
 /// Permission for a translation job to start requests. Revocation is shared by its clones.
 #[derive(Clone, Debug, Default)]
@@ -59,13 +84,23 @@ impl Translator {
         Self { http }
     }
 
-    /// Translates `lines` into `into`, answering one line for each line given. The whole song goes
-    /// in one request, so each line is read next to the ones around it. When the answer comes back
-    /// with another number of lines, each line is asked for on its own instead, all in a second
-    /// request. A blank line stays blank and a line sung again is translated once. Revoking
-    /// `permission` prevents either request from starting, but cannot recall one already started.
+    /// Translates `lines` into `into` through Google Translate.
     pub async fn translate(
         &self,
+        lines: &[&str],
+        into: Language,
+        permission: &Permission,
+    ) -> Result<Vec<String>> {
+        self.translate_with(&Engine::Google, lines, into, permission)
+            .await
+    }
+
+    /// Translates `lines` into `into` using `engine`, answering one line for each line given.
+    /// A blank line stays blank and a line sung again is translated once. Revoking `permission`
+    /// prevents any further request from starting, but cannot recall one already started.
+    pub async fn translate_with(
+        &self,
+        engine: &Engine,
         lines: &[&str],
         into: Language,
         permission: &Permission,
@@ -73,18 +108,25 @@ impl Translator {
         let (unique, places) = unique(lines);
         let mut translated = Vec::new();
         if !unique.is_empty() {
-            let song = self.ask(&[&unique.join("\n")], into, permission).await?;
-            let whole: Option<Vec<String>> = song
-                .first()
-                .map(|text| text.lines().map(|line| line.trim().to_owned()).collect())
-                .filter(|whole: &Vec<String>| whole.len() == unique.len());
-            translated = match whole {
-                Some(whole) => whole,
-                None => self.ask(&unique, into, permission).await?,
+            translated = match engine {
+                Engine::Google => {
+                    let song = self.ask(&[&unique.join("\n")], into, permission).await?;
+                    let whole: Option<Vec<String>> = song
+                        .first()
+                        .map(|text| text.lines().map(|line| line.trim().to_owned()).collect())
+                        .filter(|whole: &Vec<String>| whole.len() == unique.len());
+                    match whole {
+                        Some(whole) => whole,
+                        None => self.ask(&unique, into, permission).await?,
+                    }
+                }
+                Engine::DeepL { api_key } => {
+                    self.ask_deepl(api_key, &unique, into, permission).await?
+                }
             };
             anyhow::ensure!(
                 translated.len() == unique.len(),
-                "google translate answered {} of {} lines",
+                "translator answered {} of {} lines",
                 translated.len(),
                 unique.len()
             );
@@ -97,6 +139,53 @@ impl Translator {
                     .unwrap_or_default()
             })
             .collect())
+    }
+
+    /// Translates `texts` through the DeepL API in batches of up to [`DEEPL_BATCH_LIMIT`].
+    async fn ask_deepl(
+        &self,
+        api_key: &str,
+        texts: &[&str],
+        into: Language,
+        permission: &Permission,
+    ) -> Result<Vec<String>> {
+        let key = api_key.trim();
+        anyhow::ensure!(!key.is_empty(), "deepl api key is empty");
+        let target = into
+            .deepl_code()
+            .with_context(|| format!("deepl does not support target language {}", into.tag()))?;
+        let endpoint = deepl_endpoint(key);
+        let mut all = Vec::with_capacity(texts.len());
+        for chunk in texts.chunks(DEEPL_BATCH_LIMIT) {
+            let body = serde_json::json!({
+                "text": chunk,
+                "target_lang": target,
+            });
+            let request = self
+                .http
+                .post(endpoint)
+                .header("Authorization", format!("DeepL-Auth-Key {key}"))
+                .json(&body)
+                .timeout(TIMEOUT);
+            let answer: Value = permission
+                .run(async { request.send().await })
+                .await?
+                .context("cannot reach deepl")?
+                .error_for_status()?
+                .json()
+                .await
+                .context("cannot read the deepl answer")?;
+            let batch =
+                deepl_translations(&answer).context("deepl answered in an unknown shape")?;
+            anyhow::ensure!(
+                batch.len() == chunk.len(),
+                "deepl answered {} of {} lines",
+                batch.len(),
+                chunk.len()
+            );
+            all.extend(batch);
+        }
+        Ok(all)
     }
 
     /// Asks for each of `texts` in `into`, from whatever language Google finds them written in.
@@ -139,6 +228,24 @@ fn translations(answer: &Value) -> Option<Vec<String>> {
             Value::String(text) => Some(text.clone()),
             _ => None,
         })
+        .collect()
+}
+
+/// DeepL Free keys end in `:fx`; all other keys use the Pro endpoint.
+fn deepl_endpoint(api_key: &str) -> &'static str {
+    match api_key.trim().ends_with(":fx") {
+        true => DEEPL_FREE_ENDPOINT,
+        false => DEEPL_PRO_ENDPOINT,
+    }
+}
+
+/// The translated lines from a DeepL `/v2/translate` JSON response.
+fn deepl_translations(answer: &Value) -> Option<Vec<String>> {
+    answer
+        .get("translations")?
+        .as_array()?
+        .iter()
+        .map(|entry| entry.get("text")?.as_str().map(str::to_owned))
         .collect()
 }
 
@@ -304,5 +411,27 @@ mod tests {
             polish("I called your name", "君の名前を呼んだ。"),
             "君の名前を呼んだ"
         );
+    }
+
+    #[test]
+    fn deepl_endpoint_picks_free_or_pro_from_key_suffix() {
+        assert_eq!(deepl_endpoint("abc-123:fx"), DEEPL_FREE_ENDPOINT);
+        assert_eq!(deepl_endpoint("abc-123:fx "), DEEPL_FREE_ENDPOINT);
+        assert_eq!(deepl_endpoint("abc-123"), DEEPL_PRO_ENDPOINT);
+    }
+
+    #[test]
+    fn deepl_answers_give_one_translation_per_text() {
+        let answer = json!({
+            "translations": [
+                { "detected_source_language": "JA", "text": "Called your name" },
+                { "detected_source_language": "JA", "text": "Until dawn" }
+            ]
+        });
+        assert_eq!(
+            deepl_translations(&answer),
+            Some(vec!["Called your name".to_owned(), "Until dawn".to_owned(),])
+        );
+        assert_eq!(deepl_translations(&json!({"message": "error"})), None);
     }
 }

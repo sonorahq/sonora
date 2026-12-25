@@ -86,6 +86,31 @@ impl Language {
     pub(crate) fn code(self) -> &'static str {
         self.code
     }
+
+    /// The target language code DeepL accepts, or `None` when DeepL does not support the locale.
+    pub(crate) fn deepl_code(self) -> Option<&'static str> {
+        Some(match self.tag {
+            "en-US" => "EN-US",
+            "de" => "DE",
+            "es" => "ES",
+            "fr" => "FR",
+            "it" => "IT",
+            "id" => "ID",
+            "ja" => "JA",
+            "ko" => "KO",
+            "ru" => "RU",
+            "uk" => "UK",
+            "pl" => "PL",
+            "cs" => "CS",
+            "pt-BR" => "PT-BR",
+            "pt-PT" => "PT-PT",
+            "zh-CN" => "ZH-HANS",
+            "zh-TW" => "ZH-HANT",
+            "tr" => "TR",
+            "vi" => "VI",
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -101,6 +126,14 @@ mod tests {
             assert_eq!(Language::from_tag(tag).map(Language::tag), Some(tag));
         }
         assert_eq!(Language::from_tag("pt-BR").map(Language::code), Some("pt"));
+        assert_eq!(
+            Language::from_tag("en-US").and_then(Language::deepl_code),
+            Some("EN-US")
+        );
+        assert_eq!(
+            Language::from_tag("zh-CN").and_then(Language::deepl_code),
+            Some("ZH-HANS")
+        );
         assert_eq!(Language::from_tag("xx"), None);
     }
 

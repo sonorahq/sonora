@@ -124,9 +124,9 @@ pub use session::{Failure, ProviderInfo, Session, SessionEvent, SessionState, So
 pub use settings::{
     AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
     LYRICS_SOURCES, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, RomanizationScripts,
-    SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
-    equalizer_profile_label, mini_player_placement, remember_mini_player, remember_window,
-    window_placement,
+    SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, TranslationProvider,
+    VisualizerScreens, equalizer_profile_label, mini_player_placement, remember_mini_player,
+    remember_window, window_placement,
 };
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};

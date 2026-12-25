@@ -124,6 +124,8 @@ enum Slot {
     ScrollPlainLyrics,
     Romanized,
     Translated,
+    TranslationProvider,
+    DeepLApiKey,
     PanelLyricsSize,
     FullscreenLyricsSize,
     LyricsSources,
@@ -330,6 +332,7 @@ pub struct SettingsView {
     sessions_server: Entity<Input>,
     /// The address of the listener's own cover server for the Discord status.
     cover_server: Entity<Input>,
+    deepl_api_key: Entity<Input>,
     /// The service whose link dialog is open, by slug.
     scrobble_prompt: Option<&'static str>,
     /// The provider whose sign-in choice is up, by slug and name.
@@ -519,6 +522,15 @@ impl SettingsView {
         // half-typed address
         cx.observe(&cover_server, |_, _, cx| cx.notify()).detach();
 
+        let deepl_api_key = cx.new(|cx| {
+            Input::new("settings-deepl-api-key-hint", cx)
+                .compact()
+                .masked()
+        });
+        let typed = settings.read(cx).deepl_api_key().to_owned();
+        deepl_api_key.update(cx, |input, cx| input.set_text(typed, cx));
+        cx.observe(&deepl_api_key, |_, _, cx| cx.notify()).detach();
+
         let popovers = Popovers::default();
         let output_picker = cx.new(|cx| OutputPicker::new(outputs.clone(), popovers.clone(), cx));
         let previews = preview::Previews::new(cx);
@@ -583,6 +595,7 @@ impl SettingsView {
             connect_name,
             sessions_server,
             cover_server,
+            deepl_api_key,
             scrobble_prompt: None,
             languages,
             typefaces,
@@ -1295,6 +1308,14 @@ impl SettingsView {
                 t!("settings-translated-lyrics"),
                 t!("settings-translated-lyrics-detail"),
             ),
+            Slot::TranslationProvider => (
+                t!("settings-translation-provider"),
+                t!("settings-translation-provider-detail"),
+            ),
+            Slot::DeepLApiKey => (
+                t!("settings-deepl-api-key"),
+                t!("settings-deepl-api-key-detail"),
+            ),
             Slot::LyricsForLocal => (
                 t!("settings-lyrics-for-local-files"),
                 t!("settings-lyrics-for-local-files-detail"),
@@ -1470,6 +1491,8 @@ impl SettingsView {
             Slot::Karaoke => self.karaoke_lyrics_row(cx),
             Slot::Romanized => self.romanized_lyrics_row(cx),
             Slot::Translated => self.translated_lyrics_row(cx),
+            Slot::TranslationProvider => self.translation_provider_row(cx),
+            Slot::DeepLApiKey => self.deepl_api_key_row(cx),
             Slot::LyricsForLocal => self.lyrics_for_local_files_row(cx),
             Slot::SpotifyConnect => self.spotify_connect_row(cx),
             Slot::SpotifyConnectName => self.spotify_connect_name_row(cx),
