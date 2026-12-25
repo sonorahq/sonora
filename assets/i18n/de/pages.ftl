@@ -289,10 +289,10 @@ song-fan-plays = { $count ->
 song-fans = Fans
 song-fans-boards = Fan-Rangliste
 song-fans-first = Erste
-song-fans-first-caption = In den ersten { $days ->
-    [one] Tag
-   *[other] { $days } Tagen
-} am häufigsten gespielt
+song-fans-first-caption = { $days ->
+    [one] Am ersten Tag am häufigsten gespielt
+   *[other] In den ersten { $days } Tagen am häufigsten gespielt
+}
 song-fans-top = Top
 song-fans-top-caption = Am häufigsten gespielt
 song-on-album = Auf { $album }
