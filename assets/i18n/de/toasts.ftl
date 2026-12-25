@@ -241,3 +241,45 @@ toast-sample-save-failed-detail = Der Server antwortete mit 503 Service Unavaila
 toast-sample-lasting = Diese Meldung bleibt, bis du sie schließt
 toast-sample-burst = Meldung Nummer { $name }
 toast-scrobble-key-refused = { $name } hat deinen API-Schlüssel abgelehnt
+
+# added missing translations
+toast-autostart-failed = Es konnte nicht geändert werden, ob Sonora beim Anmelden geöffnet wird
+toast-background-image-failed = Dieses Bild konnte nicht als Hintergrund angezeigt werden
+toast-comment-delete-failed = Der Kommentar konnte nicht gelöscht werden
+toast-cover-server-empty = Gib zuerst die Adresse deines Cover-Servers ein
+toast-cover-server-saved = Cover-Server gespeichert
+toast-folder-created = Ordner erstellt
+toast-folder-deleted = Ordner gelöscht
+toast-folder-left = Aus dem Ordner verschoben
+toast-folder-renamed = Ordner umbenannt
+toast-nothing-available = Keiner dieser Songs ist zum Streamen verfügbar
+toast-path-copied = Pfad kopiert
+toast-plan-refused = { $name } spielt Musik nur mit einem kostenpflichtigen Abo ab
+toast-plan-upgrade = Abos ansehen
+toast-playback-unverified = Wiedergabe gestoppt. SoundCloud lässt Sonora diese Songs unter Windows oder macOS nicht abspielen
+toast-playlist-folder-unscanned = { $name } ist keiner deiner Musikordner
+toast-repost-failed = Der Repost konnte nicht geändert werden
+toast-repost-removed = Repost entfernt
+toast-reposted = An deine Follower gerepostet
+toast-scrobble-key-refused-note = Verbinde dich in den Einstellungen neu oder verwende einen eigenen API-Schlüssel.
+toast-session-clean-only = Von { $name } gibt es bei diesem Dienst nur eine saubere Version, daher wird diese hier abgespielt.
+toast-session-join-needs-provider = Melde dich bei einem Streaming-Dienst an, um einer Session beizutreten.
+toast-session-lookup-failed = Nach { $name } konnte bei diesem Dienst nicht gesucht werden. Die Wiedergabe pausiert hier, bis die Session weitermacht.
+toast-session-not-here = { $name } gibt es bei diesem Dienst nicht. Die Wiedergabe pausiert hier, bis die Session weitermacht.
+toast-session-track-failed = { $name } kann hier nicht abgespielt werden. Die Session bleibt dabei, und die Wiedergabe geht mit dem nächsten Song weiter.
+toast-session-unsupported = Die Mitglieder dieser Session hören über verschiedene Dienste. Aktualisiere Sonora, um beizutreten.
+toast-settings-unmoved = Behebe { $name } und starte Sonora neu, um deine Einstellungen zu behalten
+toast-share-failed = Der Server konnte keinen Teilen-Link erstellen
+toast-station-not-removed = Der Radiosender konnte nicht entfernt werden
+toast-station-not-saved = Der Radiosender konnte nicht gespeichert werden
+toast-stations-exported = Radiosender exportiert
+toast-stations-imported = { $count ->
+    [one] Ein Radiosender importiert
+   *[other] { $count } Radiosender importiert
+}
+toast-stations-none-found = In dieser Datei wurden keine Radiosender gefunden
+toast-stations-not-exported = Die Radiosender konnten nicht exportiert werden
+toast-stations-not-imported = Die Radiosender konnten nicht importiert werden
+toast-track-unavailable = { $name } ist zum Streamen nicht verfügbar
+toast-track-unverified = SoundCloud lässt Sonora { $name } unter Windows oder macOS nicht abspielen
+toast-universal-link-failed = sono.rs konnte es nicht finden

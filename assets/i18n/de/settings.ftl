@@ -593,3 +593,72 @@ settings-downloading = Wird heruntergeladen…
 settings-installing = Wird installiert…
 
 settings-space-used = Belegter Speicher
+
+# keybinds (navigation)
+keybind-open-home = Zur Startseite
+keybind-open-history = Zu Verlauf
+keybind-open-songs = Zu Songs
+keybind-open-albums = Zu Alben
+keybind-open-artists = Zu Künstlern
+keybind-open-playlists = Zu Playlists
+keybind-open-radio = Zu Radio
+keybind-toggle-sidebar = Seitenleiste ein- oder ausblenden
+
+# ai / appearance
+settings-ai = Erfahre, wie wir KI in der Entwicklung einsetzen
+settings-background-image = Hintergrundbild
+settings-background-image-detail = Zeige ein Bild oder ein GIF hinter der ganzen App. Die Deckkraft bestimmt, wie stark es sichtbar ist
+settings-background-image-choose = Bild auswählen
+settings-background-image-change = Ändern
+settings-background-image-remove = Hintergrundbild entfernen
+
+# discord
+settings-discord-badge = Abzeichen
+settings-discord-badge-detail = Das kleine Bild auf dem Cover: der Dienst, von dem der Titel stammt, der Künstler oder Sonora
+settings-discord-badge-provider = Anbieter
+settings-discord-badge-artist = Künstlerbild
+settings-discord-badge-off = Keins
+settings-discord-cover-official = Offiziellen Cover-Server verwenden
+settings-discord-cover-server-hint = https://covers.example.com
+settings-discord-display = Mitgliederliste
+settings-discord-display-detail = Was Freunde in der Mitgliederliste unter deinem Namen sehen: den Statusnamen, den Künstler oder den Titel
+settings-discord-show-album = Album anzeigen
+settings-discord-show-album-detail = Zeigt den Albumnamen in der Zeile unter dem Künstler
+settings-discord-preview-member-list = Vorschau der Discord-Mitgliederliste
+settings-discord-provider-button-warning = Erscheint nur bei Songs mit öffentlicher Seite, nicht bei lokalen Dateien oder Songs von deinem eigenen Server
+
+# last.fm / login / lyrics
+settings-lastfm-detail = Die Verbindung funktioniert auch ohne eigenen Schlüssel. Wenn du trotzdem einen verwenden möchtest: Last.fm vergibt neue Schlüssel nur an Last.fm-Pro-Konten.
+settings-launch-at-login = Beim Anmelden öffnen
+settings-launch-at-login-detail = Starte Sonora, wenn du dich an deinem Computer anmeldest
+settings-lyrics-provider-genius = Genius
+settings-lyrics-provider-unison = Unison
+
+# panels / provider / radio
+settings-panels-detail = Ordne Titelleiste, Seitenleiste und Player-Leiste an
+settings-provider-edit = Server bearbeiten
+settings-provider-plan-refused = In Verwendung · Kostenpflichtiges Abo nötig
+settings-radio-stations = Radiosender
+settings-radio-stations-detail = Internetradio, das du über seine Stream-Adresse empfängst. Sobald du einen Sender hinzufügst, erscheint Radio in der Seitenleiste
+settings-radio-stations-none = Noch keine Sender
+
+# library / scale / scrobble
+settings-rescan-tooltip = Kompletter Bibliotheks-Scan
+settings-scale = Oberfläche skalieren
+settings-scale-detail = Mach alles größer oder kleiner, inklusive Symbole und Abstände, so wie die eigene Skalierung des Displays
+settings-scale-smaller = Oberfläche verkleinern
+settings-scale-larger = Oberfläche vergrößern
+settings-scrobble-key-refused = API-Schlüssel abgelehnt
+settings-scrobble-own-key = Eigenen API-Schlüssel verwenden
+
+# playback / metadata / team / soloist
+settings-skip-ai-music = KI-Musik blockieren
+settings-skip-ai-music-detail = Entfernt Songs aus Warteschlange und Radio, die dein Streaming-Dienst oder eine Community-Liste als KI-generiert markiert. Ein Song, den du selbst startest, wird trotzdem abgespielt
+settings-team-others = { $count ->
+    [one] und { $count } weiterer Mitwirkender
+   *[other] und { $count } weitere Mitwirkende
+}
+settings-update-metadata = Metadaten aktualisieren
+settings-update-metadata-tooltip = Aktualisiert nur Songs, bei denen sich das Änderungsdatum geändert hat
+soloist-pair-manual = Soloist konnte sich nicht selbst anmelden. Wähle es stattdessen in einer Spotify-App aus.
+soloist-signing-in = Soloist wird bei deinem Spotify-Konto angemeldet…

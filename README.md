@@ -196,7 +196,7 @@ Discord is the primary one, but we do have a Matrix bridge.
 | Language | Translated | Coverage |
 | --- | --- | --- |
 | English (`en-US`) | 1724/1724 | 100% |
-| Deutsch (`de`) | 1427/1724 | 83% |
+| Deutsch (`de`) | 1724/1724 | 100% |
 | Español (`es`) | 1673/1724 | 97% |
 | Català (`ca`) | 1432/1724 | 83% |
 | Français (`fr`) | 1399/1724 | 81% |
