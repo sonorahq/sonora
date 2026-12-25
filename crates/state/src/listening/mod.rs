@@ -1567,7 +1567,7 @@ impl Listening {
             track: queue
                 .current()
                 .and_then(|track| track.id.clone())
-                .filter(|id| !id.is_local()),
+                .filter(|id| !id.is_private()),
             playing: self.playback.read(cx).wants_playing(),
             upcoming: upcoming_ids(queue),
         }

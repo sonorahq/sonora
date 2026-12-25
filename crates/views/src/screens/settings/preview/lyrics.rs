@@ -179,6 +179,7 @@ fn sample() -> Vec<LyricsLine> {
             let romanized = (index == SUNG_LINE).then(|| RomanizedText {
                 text: i18n::lookup(ROMANIZED, None).to_string(),
                 writing_system: WritingSystem::Japanese,
+                ..Default::default()
             });
             LyricsLine {
                 start,

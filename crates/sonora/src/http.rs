@@ -13,7 +13,9 @@ use bytes::Bytes;
 use futures::FutureExt as _;
 use futures::channel::oneshot;
 use futures::future::{BoxFuture, Shared};
-use gpui::http_client::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, RANGE};
+use gpui::http_client::http::header::{
+    self, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, RANGE,
+};
 use gpui::http_client::http::request::Parts;
 use gpui::http_client::http::{HeaderValue, Method};
 use gpui::http_client::{AsyncBody, HttpClient, Inner, Request, Response, Url};
@@ -36,8 +38,8 @@ type Sent = Pin<Box<dyn Future<Output = Result<Response<AsyncBody>>> + Send>>;
 type Flight = Shared<BoxFuture<'static, Result<(StatusCode, Bytes), Arc<anyhow::Error>>>>;
 type Flights = Arc<Mutex<HashMap<String, Flight>>>;
 
+/// The client gpui draws pictures through. What it may connect to is up to [`music::picture`].
 pub struct Client {
-    inner: reqwest::Client,
     handle: Handle,
     user_agent: HeaderValue,
     cache: Option<Arc<DiskCache>>,
@@ -53,7 +55,6 @@ impl Client {
     /// A client that keeps images under `root`, or none when there is no root or it cannot be
     /// made. The first sweep runs in the background, so a launch never waits on the folder.
     fn with_cache(handle: Handle, root: Option<PathBuf>) -> Self {
-        let _guard = handle.enter();
         let cache = root.and_then(|root| match DiskCache::new(root, CACHE_BYTES, CACHE_AGE) {
             Ok(cache) => Some(Arc::new(cache)),
             Err(error) => {
@@ -65,11 +66,7 @@ impl Client {
             handle.spawn_blocking(move || cache.sweep());
         }
         Self {
-            inner: music::tls::preconfigure(reqwest::Client::builder())
-                .user_agent(USER_AGENT)
-                .build()
-                .unwrap_or_default(),
-            handle: handle.clone(),
+            handle,
             user_agent: HeaderValue::from_static(USER_AGENT),
             cache,
             flights: Flights::default(),
@@ -87,7 +84,6 @@ impl HttpClient for Client {
     }
 
     fn send(&self, request: Request<AsyncBody>) -> Sent {
-        let client = self.inner.clone();
         let handle = self.handle.clone();
         let cache = self.cache.clone();
         let flights = self.flights.clone();
@@ -121,7 +117,7 @@ impl HttpClient for Client {
                         // A stopped runtime can drop the task inline, and Landing locks flights.
                         let landing = Landing { flights, key };
                         handle.spawn(async move {
-                            let fetched = cached(client, parts, body, cache, landing).await;
+                            let fetched = cached(parts, body, cache, landing).await;
                             sender.send(fetched.map_err(Arc::new)).ok();
                         });
                     }
@@ -129,7 +125,7 @@ impl HttpClient for Client {
                 }
                 false => {
                     let fetched = handle.spawn(async move {
-                        fetch(&client, parts, body)
+                        fetch(parts, body)
                             .await
                             .map(|(status, bytes, _)| (status, bytes))
                     });
@@ -160,7 +156,6 @@ impl Drop for Landing {
 /// Answers a cacheable GET from the disk cache, or from the network, storing an image that may
 /// be kept. `landing` goes with the store, so the url stays in flight until the file is written.
 async fn cached(
-    client: reqwest::Client,
     parts: Parts,
     body: Option<Vec<u8>>,
     cache: Option<Arc<DiskCache>>,
@@ -180,7 +175,7 @@ async fn cached(
         }
     }
 
-    let (status, bytes, keep) = fetch(&client, parts, body).await?;
+    let (status, bytes, keep) = fetch(parts, body).await?;
     if keep
         && status == StatusCode::OK
         && let Some(cache) = cache
@@ -198,42 +193,38 @@ async fn cached(
 /// keep: one the server did not mark private or not to be stored. A GET or HEAD that loses its
 /// connection is sent once more, since a pooled connection the server already closed fails the
 /// first request put on it, and a cover that failed stays a placeholder while it is on screen.
-async fn fetch(
-    client: &reqwest::Client,
-    parts: Parts,
-    body: Option<Vec<u8>>,
-) -> Result<(StatusCode, Bytes, bool)> {
+async fn fetch(parts: Parts, body: Option<Vec<u8>>) -> Result<(StatusCode, Bytes, bool)> {
     let again = matches!(parts.method, Method::GET | Method::HEAD).then(|| body.clone());
-    match (exchange(client, &parts, body).await, again) {
+    match (exchange(&parts, body).await, again) {
         (Err(error), Some(body)) if dropped(&error) => {
             log::debug!("http: sending again after a dropped connection: {error}");
-            Ok(exchange(client, &parts, body).await?)
+            exchange(&parts, body).await
         }
-        (answer, _) => Ok(answer?),
+        (answer, _) => answer,
     }
 }
 
 /// Whether a request failed because its connection went away rather than because the server
 /// answered or the request ran out of time, so sending it again may succeed. Reqwest reports a
 /// body cut off after the headers as a decode error.
-fn dropped(error: &reqwest::Error) -> bool {
-    (error.is_request() || error.is_body() || error.is_decode()) && !error.is_timeout()
+fn dropped(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+        (error.is_request() || error.is_body() || error.is_decode()) && !error.is_timeout()
+    })
 }
 
 /// One round trip of [`fetch`].
-async fn exchange(
-    client: &reqwest::Client,
-    parts: &Parts,
-    body: Option<Vec<u8>>,
-) -> reqwest::Result<(StatusCode, Bytes, bool)> {
-    let mut outgoing = client
-        .request(parts.method.clone(), parts.uri.to_string())
-        .headers(parts.headers.clone());
-    if let Some(body) = body {
-        outgoing = outgoing.body(body);
-    }
+async fn exchange(parts: &Parts, body: Option<Vec<u8>>) -> Result<(StatusCode, Bytes, bool)> {
+    let url = Url::parse(&parts.uri.to_string())?;
+    let mut outgoing = reqwest::Request::new(parts.method.clone(), url);
+    *outgoing.headers_mut() = parts.headers.clone();
+    outgoing
+        .headers_mut()
+        .entry(header::USER_AGENT)
+        .or_insert(HeaderValue::from_static(USER_AGENT));
+    *outgoing.body_mut() = body.map(Into::into);
 
-    let incoming = outgoing.send().await.map_err(reqwest::Error::without_url)?;
+    let incoming = music::picture::send(outgoing).await?;
     let status = incoming.status();
     let is_image = incoming
         .headers()
@@ -527,6 +518,26 @@ mod tests {
         assert!(shareable(&get(), None));
         assert!(shareable(&get(), Some(&[][..])));
         assert!(!shareable(&get(), Some(&b"query"[..])));
+    }
+
+    /// An address can come from another member of a session, so nothing here answers for it.
+    #[test]
+    fn a_picture_is_never_asked_of_this_machine() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let client = Client::with_cache(runtime.handle().clone(), None);
+        for host in ["127.0.0.1", "localhost"] {
+            let url = format!("http://{host}:{port}/cover");
+            let answer = runtime.block_on(client.get(&url, ().into(), true));
+            assert!(answer.is_err(), "{host}");
+        }
+        let asked = listener.accept();
+        assert_eq!(asked.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
     }
 
     #[test]
