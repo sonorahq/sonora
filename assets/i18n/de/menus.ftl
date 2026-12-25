@@ -1,8 +1,12 @@
 # track menu
 menu-new-playlist = Neue Playlist
+menu-new-folder = Neuer Ordner
 menu-import-playlist = Playlist importieren…
+menu-import-stations = Sender importieren…
+menu-export-stations = Sender exportieren…
 menu-no-playlists = Keine Playlists
 menu-search-playlists = Playlist suchen
+menu-search-folders = Ordner suchen
 menu-save-library = Bibliothek
 menu-add-to-library = Zu Favoriten hinzufügen
 menu-remove-from-library = Aus Favoriten entfernen
@@ -22,14 +26,26 @@ menu-go-to-album = Zum Album
 menu-go-to-artist = Zum Künstler
 menu-view-details = Details anzeigen
 menu-copy-link = Link kopieren
+menu-copy-link-universal = Sonora
+menu-copy-link-universal-hint = Öffnet sich über sono.rs bei jedem Dienst
+menu-copy-local-path = Lokaler Pfad
 menu-select-all = Alle auswählen
 menu-remove-from-queue = Aus der Warteschlange entfernen
 menu-export-playlist = Playlist exportieren…
 menu-add-playlist-to-library = Zur Bibliothek hinzufügen
+menu-move-to-folder = In Ordner verschieben
+menu-folder-top = Kein Ordner
+menu-go-to-folder = Zum Ordner
+menu-playlist-from-folder = Playlist aus Ordner…
 menu-remove-playlist-from-library = Aus der Bibliothek entfernen
 menu-make-playlist-public = Öffentlich machen
 menu-make-playlist-private = Privat machen
+menu-repost = Reposten
+menu-unrepost = Repost entfernen
 menu-play-artist = Künstler spielen
+menu-play-album = Album abspielen
+menu-play-playlist = Playlist abspielen
+menu-play-station = Sender abspielen
 
 # playlist editor
 menu-copy-link-none = Hierfür gibt es keinen Link zum Teilen
@@ -125,9 +141,12 @@ cover-view = Cover anzeigen
 cover-zoom-in = Vergrößern
 cover-zoom-out = Verkleinern
 cover-zoom-fit = An Fenster anpassen
+cover-copy-address = Bildadresse kopieren
 
 # confirm
 confirm-delete-track-files-title = Titeldateien löschen?
+confirm-delete-comment-title = Diesen Kommentar löschen?
+confirm-delete-comment = Er wird für alle beim Song entfernt und kann nicht rückgängig gemacht werden.
 confirm-delete-track-files = { $count ->
     [one] Die Datei wird endgültig von der Festplatte gelöscht. Das lässt sich nicht rückgängig machen.
    *[other] Die { $count } Dateien werden endgültig von der Festplatte gelöscht. Das lässt sich nicht rückgängig machen.
@@ -142,3 +161,39 @@ confirm-delete-named = „{ $name }“ löschen? Das lässt sich nicht rückgän
 confirm-open-website-title = Website öffnen?
 confirm-open-website = { $url } wird in deinem Browser geöffnet.
 confirm-continue = Weiter
+
+# folders
+folder-create-title = Ordner erstellen
+folder-rename-title = Ordner umbenennen
+folder-delete-title = Ordner löschen
+folder-name-placeholder = Ordnername
+folder-delete-confirm = „{ $name }“ löschen? Die Playlists darin bleiben in deiner Bibliothek.
+
+# smart rules
+smart-rules-custom-field = Eigenes Feld
+smart-rules-custom-field-pick = Eigenes Feld…
+smart-rules-custom-field-placeholder = Tag-Name
+
+# stations
+station-create = Neuer Sender
+station-create-title = Neuer Radiosender
+station-edit = Bearbeiten
+station-edit-title = Radiosender bearbeiten
+station-delete-title = Radiosender entfernen
+station-play = Abspielen
+station-remove = Entfernen
+station-name = Name
+station-name-placeholder = Sendername
+station-name-missing = Gib dem Sender einen Namen
+station-address = Stream-Adresse
+station-address-placeholder = https://example.com/stream.mp3
+station-address-wrong = Gib eine Adresse ein, die mit http:// oder https:// beginnt
+station-copy-address = Stream-Adresse kopieren
+station-homepage = Website
+station-homepage-placeholder = Optional
+station-website = Website öffnen
+station-cover = Logo
+station-cover-choose = Bild auswählen
+station-cover-placeholder = Bildadresse, optional
+stations-export = Sender exportieren
+stations-import = Sender importieren
