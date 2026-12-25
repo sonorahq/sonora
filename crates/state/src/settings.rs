@@ -44,7 +44,8 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use storage::Database;
 use ui::{
-    Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Sorting, Stillness, ThemeKind, ThemeOverrides,
+    Layout, Look, Mode, Pace, Pin, Rounding, RowSize, SliderStyle, Sorting, Stillness, ThemeKind,
+    ThemeOverrides,
 };
 
 use crate::panels::{Item, Panels, StoredPanels};
@@ -503,6 +504,7 @@ struct Appearance {
     ambient_motion: bool,
     icons: String,
     rounding: String,
+    slider_style: String,
     /// How tall table rows stand, by its id. See `RowSize`.
     row_size: String,
     /// How wide pages stretch on a wide window, by its id. See `PageWidth`.
@@ -973,6 +975,7 @@ impl Default for Appearance {
             ambient_motion: true,
             icons: icons::BASE.to_owned(),
             rounding: Rounding::Rounded.id().to_owned(),
+            slider_style: SliderStyle::default().id().to_owned(),
             row_size: RowSize::default().id().to_owned(),
             page_width: PageWidth::default().id().to_owned(),
             font_size: DEFAULT_FONT_SIZE,
@@ -2197,6 +2200,7 @@ impl AppSettings {
         Look {
             kind: ThemeKind::from_id(self.theme()),
             rounding: Rounding::from_id(self.rounding()),
+            slider_style: SliderStyle::from_id(&self.values.appearance.slider_style),
             rows: self.row_size(),
             font: self.font_size(),
             transparent: self.transparent(),
@@ -3219,6 +3223,11 @@ impl AppSettings {
 
     pub fn set_rounding(&mut self, rounding: impl Into<String>, cx: &mut Context<Self>) {
         self.values.appearance.rounding = rounding.into();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_slider_style(&mut self, style: SliderStyle, cx: &mut Context<Self>) {
+        self.values.appearance.slider_style = style.id().to_owned();
         self.schedule_save(cx);
     }
 
@@ -4412,6 +4421,26 @@ mod tests {
         assert!(!values.lyrics.romanization.contains(WritingSystem::Japanese));
         assert!(values.lyrics.romanization.contains(WritingSystem::Chinese));
         assert!(!values.lyrics.romanization.contains(WritingSystem::Other));
+    }
+
+    #[test]
+    fn slider_style_defaults_to_classic_and_round_trips() {
+        let defaults = file::read("[appearance]\n").unwrap();
+        assert_eq!(defaults.appearance.slider_style, "classic");
+        assert!(!file::write(&defaults, "").unwrap().contains("slider_style"));
+
+        let values =
+            file::read("[appearance]\ntheme = \"light\"\nslider_style = \"halo\"\n").unwrap();
+        let saved = file::write(&values, "").unwrap();
+        let mut values = file::read(&saved).unwrap();
+        assert_eq!(values.appearance.slider_style, "halo");
+
+        values.appearance.slider_style = SliderStyle::Classic.id().to_owned();
+        let reset = file::write(&values, &saved).unwrap();
+        assert!(!reset.contains("slider_style"), "{reset}");
+        let values = file::read(&reset).unwrap();
+        assert_eq!(values.appearance.slider_style, "classic");
+        assert_eq!(values.appearance.theme, "light");
     }
 
     #[test]

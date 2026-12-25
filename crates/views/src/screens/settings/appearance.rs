@@ -12,7 +12,7 @@ use state::{Outcome, SYSTEM_FONT, Toasts};
 use ui::{
     ActiveTheme as _, Button, Label, Look, MAX_FONT, MAX_SCALE, MAX_TRANSPARENCY, MIN_FONT,
     MIN_SCALE, MenuItem, OptionCard, Pace, Picker, Rounding, RowSize, SCALE_STEP, Scrubber,
-    Stillness, Switch, Theme, ThemeKind,
+    SliderStyle, Stillness, Switch, Theme, ThemeKind,
 };
 
 use super::Row;
@@ -50,6 +50,7 @@ impl SettingsView {
                 Slot::Scale,
                 Slot::Font,
                 Slot::RowSize,
+                Slot::SliderStyle,
                 Slot::Motion,
                 Slot::Pace,
                 Slot::Panels,
@@ -435,6 +436,27 @@ impl SettingsView {
                     }),
             )
             .into_any_element()
+    }
+
+    /// Picks the slider style and applies it to the current theme.
+    pub(super) fn slider_style_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).look().slider_style;
+        let picker = Picker::new("slider-style", &self.popovers, chosen.label())
+            .width(Picker::NARROW)
+            .items(SliderStyle::ALL.map(|style| {
+                MenuItem::new(style.id(), style.label())
+                    .selected(style == chosen)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings
+                            .update(cx, |settings, cx| settings.set_slider_style(style, cx));
+                        let overrides = this.settings.read(cx).theme_overrides();
+                        Theme::set(this.look(cx), &overrides, cx);
+                        this.popovers.close();
+                        cx.notify();
+                    }))
+            }));
+
+        Row::picker(t!("settings-slider-style"), picker).into_any_element()
     }
 
     /// The image behind the window: a button that picks one, and once there is one its file's

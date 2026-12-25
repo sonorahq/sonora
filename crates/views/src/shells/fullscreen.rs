@@ -452,13 +452,12 @@ impl FullscreenView {
         if dragging && !self.awake {
             cx.show_cursor();
         }
-        let pad = cx.theme().metrics.pad;
-        let seek = self.seek.hovered(event.position, pad);
+        let seek = self.seek.hovered(event.position);
         if moved(self.over_seek, seek) {
             self.over_seek = seek;
             cx.notify();
         }
-        let volume = self.volume_bar.hovered(event.position, pad);
+        let volume = self.volume_bar.hovered(event.position);
         if moved(self.over_volume, volume) {
             self.over_volume = volume;
             cx.notify();

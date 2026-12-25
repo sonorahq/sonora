@@ -125,10 +125,59 @@ pub fn legible(tint: Hsla, behind: Hsla) -> Hsla {
     Hsla { l, ..tint }
 }
 
+/// Presentation of single-value sliders, independent of their input geometry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SliderStyle {
+    #[default]
+    Classic,
+    Minimal,
+    Halo,
+    Pulse,
+    Fader,
+}
+
+impl SliderStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Classic,
+        Self::Minimal,
+        Self::Halo,
+        Self::Pulse,
+        Self::Fader,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Minimal => "minimal",
+            Self::Halo => "halo",
+            Self::Pulse => "pulse",
+            Self::Fader => "fader",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|style| style.id() == id)
+            .unwrap_or_default()
+    }
+
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::Classic => t!("slider-style-classic"),
+            Self::Minimal => t!("slider-style-minimal"),
+            Self::Halo => t!("slider-style-halo"),
+            Self::Pulse => t!("slider-style-pulse"),
+            Self::Fader => t!("slider-style-fader"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub kind: ThemeKind,
     pub rounding: Rounding,
+    pub slider_style: SliderStyle,
     pub font: f32,
     /// How tall table rows stand.
     pub rows: RowSize,
@@ -414,6 +463,7 @@ pub struct Theme {
     pub status_warning: Hsla,
     pub status_info: Hsla,
     pub radius: Pixels,
+    pub slider_style: SliderStyle,
     pub font_size: Pixels,
     pub metrics: Metrics,
     pub transparent: bool,
@@ -478,6 +528,7 @@ impl Theme {
             status_warning: rgb(0xfbbf24).into(),
             status_info: rgb(0x60a5fa).into(),
             radius: px(6.),
+            slider_style: SliderStyle::Classic,
             font_size: px(14.),
             metrics: Metrics::default(),
             transparent: false,
@@ -526,6 +577,7 @@ impl Theme {
             status_warning: rgb(0xd97706).into(),
             status_info: rgb(0x2563eb).into(),
             radius: px(6.),
+            slider_style: SliderStyle::Classic,
             font_size: px(14.),
             metrics: Metrics::default(),
             transparent: false,
@@ -886,6 +938,7 @@ impl Theme {
             theme = theme.tinted(tint);
         }
         theme.radius = look.rounding.radius();
+        theme.slider_style = look.slider_style;
         theme = theme.with_overrides(overrides);
         theme.opacity = match look.transparent {
             true => 1. - look.transparency.clamp(0., MAX_TRANSPARENCY),
@@ -1086,10 +1139,16 @@ mod tests {
     }
 
     #[test]
+    fn unknown_slider_style_falls_back_to_classic() {
+        assert_eq!(SliderStyle::from_id("unknown"), SliderStyle::Classic);
+    }
+
+    #[test]
     fn overrides_win_over_the_tint() {
         let look = Look {
             kind: ThemeKind::Dark,
             rounding: Rounding::Subtle,
+            slider_style: SliderStyle::Halo,
             font: 14.,
             rows: RowSize::default(),
             transparent: false,
@@ -1108,5 +1167,6 @@ mod tests {
 
         assert_eq!(theme.background, rgb(0x101010).into());
         assert_eq!(theme.tint, Some(TINT));
+        assert_eq!(theme.slider_style, SliderStyle::Halo);
     }
 }

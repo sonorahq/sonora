@@ -176,6 +176,7 @@ enum Slot {
     Provider,
     Panels,
     RowSize,
+    SliderStyle,
     Language,
     Tray,
     TrayIcon,
@@ -1048,6 +1049,10 @@ impl SettingsView {
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
             Slot::Panels => (t!("panels-customize"), t!("settings-panels-detail")),
             Slot::RowSize => (t!("settings-row-size"), t!("settings-row-size-detail")),
+            Slot::SliderStyle => (
+                t!("settings-slider-style"),
+                t!("settings-slider-style-detail"),
+            ),
             Slot::Language => (t!("settings-language"), t!("settings-language-detail")),
             Slot::Tray => (
                 t!("settings-close-to-tray"),
@@ -1393,6 +1398,7 @@ impl SettingsView {
             Slot::Provider => self.provider_row(cx),
             Slot::Panels => self.panels_row(cx),
             Slot::RowSize => self.row_size_row(cx),
+            Slot::SliderStyle => self.slider_style_row(cx),
             Slot::Language => self.language_row(cx),
             Slot::Tray => self.tray_row(cx),
             Slot::TrayIcon => self.tray_icon_row(cx),
