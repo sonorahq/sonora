@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Radio stations show unsynced lyrics for the song on air.
 - Last.fm connects in the browser, with no API key or Pro account.
 - Start and join Spotify Jams while Soloist plays Spotify.
+- Themes can follow the desktop's accent colour on Linux.
 - `sonora current` shows the codec, sample rate, transcoding and output device.
 - Discord shows the exact release cover for local files with MusicBrainz tags.
 - New releases from artists you follow on Tidal, Deezer and SoundCloud.
