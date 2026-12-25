@@ -1276,6 +1276,10 @@ impl LyricsLane {
 pub struct RomanizedText {
     pub text: String,
     pub writing_system: WritingSystem,
+    /// Optional word/syllable timings for the romanized text, either native from a source or
+    /// aligned from the original line's word timings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<LyricsWord>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

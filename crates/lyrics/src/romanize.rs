@@ -1,10 +1,11 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
 use deunicode::deunicode_char;
 use pinyin::ToPinyin as _;
 use unicode_normalization::char::is_combining_mark;
 
-use music::{Lyrics, LyricsHit, LyricsLine, RomanizedText, WritingSystem};
+use music::{Lyrics, LyricsHit, LyricsLine, LyricsWord, RomanizedText, WritingSystem};
 
 use super::japanese::Readings;
 
@@ -72,6 +73,22 @@ impl Romanizer {
             }
             Lyrics::Synced { lines } => {
                 if lines.iter().any(romanized) {
+                    // Existing romanizations (e.g. from older caches) may lack aligned words;
+                    // populate them when the original line has word timings.
+                    if lines.iter().any(needs_word_alignment) {
+                        let mut fresh = lines.to_vec();
+                        let mut updated = false;
+                        for line in &mut fresh {
+                            updated |= align_line_words(&mut line.romanized, line.words.as_deref());
+                            for lane in &mut line.secondary {
+                                updated |=
+                                    align_line_words(&mut lane.romanized, lane.words.as_deref());
+                            }
+                        }
+                        if updated {
+                            *lines = fresh.into();
+                        }
+                    }
                     return;
                 }
                 let Some(system) = self.wanted(texts(&lines[..])) else {
@@ -81,9 +98,11 @@ impl Romanizer {
                 let mut gained = false;
                 for line in &mut fresh {
                     line.romanized = self.line(&line.text, system);
+                    align_line_words(&mut line.romanized, line.words.as_deref());
                     gained |= line.romanized.is_some();
                     for lane in &mut line.secondary {
                         lane.romanized = self.line(&lane.text, system);
+                        align_line_words(&mut lane.romanized, lane.words.as_deref());
                         gained |= lane.romanized.is_some();
                     }
                 }
@@ -110,6 +129,7 @@ impl Romanizer {
                 .collect::<Vec<_>>()
                 .join("\n"),
             writing_system: system,
+            words: None,
         })
     }
 
@@ -134,6 +154,148 @@ impl Romanizer {
 
 fn romanized(line: &LyricsLine) -> bool {
     line.romanized.is_some() || line.secondary.iter().any(|lane| lane.romanized.is_some())
+}
+
+fn needs_word_alignment(line: &LyricsLine) -> bool {
+    let line_needs = line
+        .romanized
+        .as_ref()
+        .is_some_and(|romanized| romanized.words.is_none())
+        && line.words.as_ref().is_some_and(|words| !words.is_empty());
+    let lane_needs = line.secondary.iter().any(|lane| {
+        lane.romanized
+            .as_ref()
+            .is_some_and(|romanized| romanized.words.is_none())
+            && lane.words.as_ref().is_some_and(|words| !words.is_empty())
+    });
+    line_needs || lane_needs
+}
+
+fn align_line_words(
+    romanized: &mut Option<RomanizedText>,
+    source_words: Option<&[LyricsWord]>,
+) -> bool {
+    let (Some(romanized), Some(source_words)) = (romanized.as_mut(), source_words) else {
+        return false;
+    };
+    if romanized.words.is_some() {
+        return false;
+    }
+    romanized.words = align_words(&romanized.text, source_words);
+    romanized.words.is_some()
+}
+
+/// Maps word-level timestamps from `source_words` onto whitespace-separated tokens of `romanized`.
+/// Uses direct 1:1 mapping when token counts match, and piecewise-linear cumulative character
+/// weight mapping otherwise so pauses and held notes are preserved without breaking whole-line
+/// kanji readings. Returns `None` when timing data is missing or degenerate.
+pub fn align_words(romanized: &str, source_words: &[LyricsWord]) -> Option<Vec<LyricsWord>> {
+    let tokens: Vec<&str> = romanized.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+
+    let valid: Vec<&LyricsWord> = source_words
+        .iter()
+        .filter(|word| !word.text.trim().is_empty())
+        .collect();
+    if valid.is_empty() {
+        return None;
+    }
+
+    let min_start = valid.iter().map(|word| word.start).min()?;
+    let max_end = valid.iter().map(|word| word.end.max(word.start)).max()?;
+    if max_end <= min_start {
+        return None;
+    }
+
+    if tokens.len() == valid.len() {
+        return Some(
+            tokens
+                .into_iter()
+                .zip(valid)
+                .map(|(token, word)| LyricsWord {
+                    start: word.start,
+                    end: word.end.max(word.start),
+                    text: token.to_owned(),
+                })
+                .collect(),
+        );
+    }
+
+    let src_weights: Vec<f64> = valid
+        .iter()
+        .map(|word| {
+            word.text
+                .chars()
+                .filter(|letter| !letter.is_whitespace())
+                .count()
+                .max(1) as f64
+        })
+        .collect();
+    let src_total: f64 = src_weights.iter().sum();
+    if src_total <= 0.0 {
+        return None;
+    }
+
+    let mut segments: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(valid.len());
+    let mut acc = 0.0;
+    for (word, weight) in valid.iter().zip(src_weights) {
+        let f0 = acc / src_total;
+        acc += weight;
+        let f1 = acc / src_total;
+        let t0 = word.start.as_secs_f64();
+        let t1 = word.end.max(word.start).as_secs_f64();
+        segments.push((f0, f1, t0, t1));
+    }
+
+    let start_at = |frac: f64| -> f64 {
+        let frac = frac.clamp(0.0, 1.0);
+        let seg = segments
+            .iter()
+            .find(|&&(_, f1, _, _)| frac < f1)
+            .or_else(|| segments.last())
+            .copied()
+            .unwrap_or((0.0, 1.0, 0.0, 0.0));
+        let span = (seg.1 - seg.0).max(f64::EPSILON);
+        let ratio = ((frac - seg.0) / span).clamp(0.0, 1.0);
+        seg.2 + (seg.3 - seg.2) * ratio
+    };
+
+    let end_at = |frac: f64| -> f64 {
+        let frac = frac.clamp(0.0, 1.0);
+        let seg = segments
+            .iter()
+            .rfind(|&&(f0, _, _, _)| f0 < frac)
+            .or_else(|| segments.first())
+            .copied()
+            .unwrap_or((0.0, 1.0, 0.0, 0.0));
+        let span = (seg.1 - seg.0).max(f64::EPSILON);
+        let ratio = ((frac - seg.0) / span).clamp(0.0, 1.0);
+        seg.2 + (seg.3 - seg.2) * ratio
+    };
+
+    let rom_weights: Vec<f64> = tokens
+        .iter()
+        .map(|token| token.chars().count().max(1) as f64)
+        .collect();
+    let rom_total: f64 = rom_weights.iter().sum();
+
+    let mut aligned = Vec::with_capacity(tokens.len());
+    let mut rom_acc = 0.0;
+    for (token, weight) in tokens.into_iter().zip(rom_weights) {
+        let f0 = rom_acc / rom_total;
+        rom_acc += weight;
+        let f1 = rom_acc / rom_total;
+        let t0 = start_at(f0).max(0.0);
+        let t1 = end_at(f1).max(t0);
+        aligned.push(LyricsWord {
+            start: Duration::from_secs_f64(t0),
+            end: Duration::from_secs_f64(t1),
+            text: token.to_owned(),
+        });
+    }
+    Some(aligned)
 }
 
 fn texts(lines: &[LyricsLine]) -> impl Iterator<Item = &str> {
@@ -178,6 +340,7 @@ fn convert(text: &str, system: WritingSystem, readings: &mut Readings) -> Option
     (!romanized.is_empty() && romanized != tidy(text)).then_some(RomanizedText {
         text: romanized,
         writing_system: system,
+        words: None,
     })
 }
 
@@ -463,5 +626,113 @@ mod tests {
             .plain("ราคา ฿100")
             .expect("Thai is romanized");
         assert!(romanized.text.ends_with(" ฿100"), "{:?}", romanized.text);
+    }
+
+    #[test]
+    fn align_words_maps_one_to_one_when_counts_match() {
+        let source = vec![
+            LyricsWord {
+                start: Duration::from_millis(100),
+                end: Duration::from_millis(500),
+                text: "Привет".to_owned(),
+            },
+            LyricsWord {
+                start: Duration::from_millis(900),
+                end: Duration::from_millis(1400),
+                text: "мир".to_owned(),
+            },
+        ];
+        let aligned = align_words("Privet mir", &source).expect("aligned");
+        assert_eq!(aligned.len(), 2);
+        assert_eq!(aligned[0].text, "Privet");
+        assert_eq!(aligned[0].start, Duration::from_millis(100));
+        assert_eq!(aligned[0].end, Duration::from_millis(500));
+        assert_eq!(aligned[1].text, "mir");
+        assert_eq!(aligned[1].start, Duration::from_millis(900));
+        assert_eq!(aligned[1].end, Duration::from_millis(1400));
+    }
+
+    #[test]
+    fn align_words_preserves_pauses_and_proportions_when_counts_differ() {
+        // 4 characters total: "こん" (2 chars, 0..1000ms), pause, "世界" (2 chars, 2000..3000ms)
+        let source = vec![
+            LyricsWord {
+                start: Duration::from_millis(0),
+                end: Duration::from_millis(1000),
+                text: "こん".to_owned(),
+            },
+            LyricsWord {
+                start: Duration::from_millis(2000),
+                end: Duration::from_millis(3000),
+                text: "世界".to_owned(),
+            },
+        ];
+        // 3 romanized tokens of equal length (2 chars each): [0..1/3], [1/3..2/3], [2/3..1]
+        let aligned = align_words("aa bb cc", &source).expect("aligned");
+        assert_eq!(aligned.len(), 3);
+        assert_eq!(aligned[0].start, Duration::from_millis(0));
+        assert!(aligned[0].end < Duration::from_millis(1000));
+        assert!(aligned[2].start >= Duration::from_millis(2000));
+        assert_eq!(aligned[2].end, Duration::from_millis(3000));
+    }
+
+    #[test]
+    fn align_words_returns_none_for_degenerate_or_empty_timings() {
+        assert_eq!(align_words("hello", &[]), None);
+        assert_eq!(
+            align_words(
+                "hello",
+                &[LyricsWord {
+                    start: Duration::from_secs(1),
+                    end: Duration::from_secs(1),
+                    text: "안녕".to_owned(),
+                }]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn romanizer_populates_aligned_words_on_worded_synced_lines() {
+        let lines = vec![LyricsLine {
+            start: Duration::ZERO,
+            end: Some(Duration::from_secs(2)),
+            text: "こんにちは世界".to_owned(),
+            romanized: None,
+            translated: None,
+            words: Some(vec![
+                LyricsWord {
+                    start: Duration::from_millis(0),
+                    end: Duration::from_millis(1200),
+                    text: "こんにちは".to_owned(),
+                },
+                LyricsWord {
+                    start: Duration::from_millis(1200),
+                    end: Duration::from_millis(2000),
+                    text: "世界".to_owned(),
+                },
+            ]),
+            secondary: Vec::new(),
+            voice: Voice::Lead,
+        }];
+        let mut lyrics = Lyrics::Synced {
+            lines: lines.into(),
+        };
+
+        Romanizer::new(Scripts::ALL).sheet(&mut lyrics);
+
+        let Lyrics::Synced { lines } = &lyrics else {
+            unreachable!()
+        };
+        let romanized = lines[0].romanized.as_ref().expect("romanized");
+        assert_eq!(romanized.text, "konnichiwa sekai");
+        let words = romanized.words.as_ref().expect("aligned words");
+        assert_eq!(words.len(), 2);
+        assert_eq!(words[0].text, "konnichiwa");
+        assert_eq!(words[0].start, Duration::from_millis(0));
+        assert_eq!(words[0].end, Duration::from_millis(1200));
+        assert_eq!(words[1].text, "sekai");
+        assert_eq!(words[1].start, Duration::from_millis(1200));
+        assert_eq!(words[1].end, Duration::from_millis(2000));
     }
 }

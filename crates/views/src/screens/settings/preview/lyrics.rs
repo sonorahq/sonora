@@ -184,9 +184,14 @@ fn sample() -> Vec<LyricsLine> {
         .map(|(index, key)| {
             let text = i18n::lookup(key, None).to_string();
             let start = SPACING * index as u32;
-            let romanized = (index == SUNG_LINE).then(|| RomanizedText {
-                text: i18n::lookup(ROMANIZED, None).to_string(),
-                writing_system: WritingSystem::Japanese,
+            let romanized = (index == SUNG_LINE).then(|| {
+                let text = i18n::lookup(ROMANIZED, None).to_string();
+                let words = timed(&text, start);
+                RomanizedText {
+                    text,
+                    writing_system: WritingSystem::Japanese,
+                    words: Some(words),
+                }
             });
             let translated =
                 (index == SUNG_LINE).then(|| i18n::lookup(TRANSLATED, None).to_string());

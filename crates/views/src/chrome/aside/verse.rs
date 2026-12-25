@@ -193,10 +193,13 @@ pub(super) fn ordered_layers(
             }),
             LyricLineKind::Romanized => {
                 if let Some(rom) = selected_romanization_entry(romanized, scripts) {
+                    let rom_words = rom.words.clone().or_else(|| {
+                        words.and_then(|source| lyrics::romanize::align_words(&rom.text, source))
+                    });
                     layers.push(Layer {
                         kind,
                         text: rom.text.clone(),
-                        words: None,
+                        words: rom_words,
                     });
                 }
             }
