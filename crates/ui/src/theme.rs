@@ -637,7 +637,10 @@ impl Theme {
             a: accent_alpha(overrides.and_then(|o| o.table_active_border.as_deref()), 1.),
             ..primary_base
         };
-        self.foreground = readable_text(self.foreground, self.background);
+        let mut secondaries = [self.secondary, self.secondary_hover, self.secondary_active];
+        self.foreground =
+            readable_page_foreground(self.foreground, self.background, &mut secondaries);
+        [self.secondary, self.secondary_hover, self.secondary_active] = secondaries;
         self.popover_foreground =
             readable_text(self.popover_foreground, self.background.blend(self.popover));
         self.table_head_foreground = readable_text(
@@ -1094,8 +1097,10 @@ fn readable_primary_pair(
 }
 
 /// Moves `text`'s lightness away from `surface` just far enough to meet `READABLE` when tinting
-/// collapsed their luminance contrast, keeping its washed hue, saturation, and alpha intact.
-/// Text that already reads at `READABLE` comes back unchanged.
+/// collapsed their luminance contrast, keeping its washed hue and saturation intact. Configured
+/// alpha is preserved whenever lightness alone meets `READABLE`; if a translucent text colour
+/// still falls short at both lightness extremes, alpha is lifted minimally until it reads at
+/// `READABLE`. Text that already reads at `READABLE` comes back unchanged.
 fn readable_text(mut text: Hsla, surface: Hsla) -> Hsla {
     let reads = |candidate: Hsla| contrast(surface.blend(candidate), surface);
     if reads(text) >= READABLE {
@@ -1122,6 +1127,64 @@ fn readable_text(mut text: Hsla, surface: Hsla) -> Hsla {
         text.a = (text.a + LIFT_STEP).min(1.);
     }
     text
+}
+
+/// Keeps page `foreground` readable at `READABLE` on `background` and on every composited
+/// `secondary` button fill drawn beneath it. When `background` and a secondary fill sit on
+/// opposite sides of the contrast threshold so no single lightness satisfies both, resolves
+/// `foreground` against `background` and shifts only the conflicting secondary fill's lightness
+/// away from it until the label also reads at `READABLE`.
+fn readable_page_foreground(mut text: Hsla, background: Hsla, secondaries: &mut [Hsla]) -> Hsla {
+    let reads = |candidate: Hsla, surface: Hsla| contrast(surface.blend(candidate), surface);
+    let reads_all = |candidate: Hsla, fills: &[Hsla]| {
+        reads(candidate, background) >= READABLE
+            && fills
+                .iter()
+                .all(|&fill| reads(candidate, background.blend(fill)) >= READABLE)
+    };
+    if reads_all(text, secondaries) {
+        return text;
+    }
+
+    let min_all = |candidate: Hsla| {
+        secondaries
+            .iter()
+            .fold(reads(candidate, background), |acc, &fill| {
+                acc.min(reads(candidate, background.blend(fill)))
+            })
+    };
+    let dark_all = min_all(Hsla { l: 0., ..text });
+    let light_all = min_all(Hsla { l: 1., ..text });
+    if dark_all >= READABLE || light_all >= READABLE {
+        let use_dark = match (dark_all >= READABLE, light_all >= READABLE) {
+            (true, true) if (text.l - background.l).abs() > f32::EPSILON => text.l < background.l,
+            (true, false) => true,
+            (false, true) => false,
+            _ => dark_all >= light_all,
+        };
+        let (limit, step) = match use_dark {
+            true => (0., -LIFT_STEP),
+            false => (1., LIFT_STEP),
+        };
+        while !reads_all(text, secondaries) && (text.l - limit).abs() > f32::EPSILON {
+            text.l = (text.l + step).clamp(0., 1.);
+        }
+        return text;
+    }
+
+    let fg = readable_text(text, background);
+    let (fill_limit, fill_step) = match fg.l < 0.5 {
+        true => (1., LIFT_STEP),
+        false => (0., -LIFT_STEP),
+    };
+    for fill in secondaries.iter_mut() {
+        while reads(fg, background.blend(*fill)) < READABLE
+            && (fill.l - fill_limit).abs() > f32::EPSILON
+        {
+            fill.l = (fill.l + fill_step).clamp(0., 1.);
+        }
+    }
+    fg
 }
 
 /// The WCAG contrast ratio between two opaque colours, from 1 to 21.
@@ -1452,7 +1515,11 @@ mod tests {
         assert_eq!(theme.background.h, TINT.h);
         assert_eq!(theme.foreground.h, TINT.h);
         assert_eq!(theme.foreground.a, 1.);
-        assert!(theme.popover_foreground.a >= popover_fg_alpha);
+        // Popover foreground starts at 0xcc over mid-luminance washed blue, where neither
+        // lightness extreme hits 4.5:1 at 0.8 alpha, so readability-over-alpha lifts alpha
+        // minimally while keeping table_head_foreground's sufficient alpha (0xe6) untouched.
+        assert!(theme.popover_foreground.a > popover_fg_alpha);
+        assert!(theme.popover_foreground.a < 1.);
         assert_eq!(theme.table_head_foreground.a, table_head_fg_alpha);
         assert!(contrast(theme.foreground, theme.background) >= READABLE);
         assert!(
@@ -1467,6 +1534,32 @@ mod tests {
                 table_head_surface
             ) >= READABLE
         );
+
+        let with_dark_secondary = Theme::for_look(
+            look,
+            &ThemeOverrides {
+                background: Some("#0000ff".to_owned()),
+                foreground: Some("#ffff00".to_owned()),
+                secondary: Some("#101010".to_owned()),
+                secondary_hover: Some("#181818".to_owned()),
+                secondary_active: Some("#202020".to_owned()),
+                ..ThemeOverrides::default()
+            },
+        );
+        assert!(
+            contrast(
+                with_dark_secondary.foreground,
+                with_dark_secondary.background
+            ) >= READABLE
+        );
+        for fill in [
+            with_dark_secondary.secondary,
+            with_dark_secondary.secondary_hover,
+            with_dark_secondary.secondary_active,
+        ] {
+            let surface = with_dark_secondary.background.blend(fill);
+            assert!(contrast(surface.blend(with_dark_secondary.foreground), surface) >= READABLE);
+        }
 
         let control_fg: Hsla = rgb(0xfafafa).into();
         let control = Theme::for_look(
