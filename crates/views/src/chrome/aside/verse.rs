@@ -278,9 +278,10 @@ pub(super) fn plain_lyrics(
     // gpui wraps text by assuming each glyph sits right of the one before it, which right-to-left
     // text breaks, so such lyrics are wrapped here
     let rtl = has_right_to_left(text);
-    let mut lane = |text: &str, size: Pixels| match rtl {
+    let mut lane = |text: &str, size: Pixels, weight: FontWeight| match has_right_to_left(text) {
         true => {
-            let rows = lyrics_wrap_rows(&lyrics_parts(text, None), size, width, window)
+            let parts = lyrics_parts(text, None);
+            let rows = weighted_wrap_rows(&parts, size, weight, width, window)
                 .filter(|plan| !plan.text.is_empty())
                 .map_or_else(
                     || vec![SharedString::from(text.to_owned())],
@@ -308,10 +309,10 @@ pub(super) fn plain_lyrics(
                 div()
                     .flex()
                     .flex_col()
-                    .child(lane(line.main.text, size))
+                    .child(lane(line.main.text, size, FontWeight::SEMIBOLD))
                     .when_some(line.under, |this, under| {
                         this.child(
-                            lane(under.text, sung.lane)
+                            lane(under.text, sung.lane, FontWeight::NORMAL)
                                 .text_size(sung.lane)
                                 .text_color(quiet(&sung.theme))
                                 .font_weight(FontWeight::NORMAL),
@@ -1372,9 +1373,20 @@ impl Wrapped {
     }
 }
 
+/// Measures `parts` in the weight verses are set in and breaks them into rows of `width`.
 pub(super) fn lyrics_wrap_rows(
     parts: &[(String, usize)],
     font_size: Pixels,
+    width: Pixels,
+    window: &mut Window,
+) -> Option<Wrapped> {
+    weighted_wrap_rows(parts, font_size, FontWeight::SEMIBOLD, width, window)
+}
+
+fn weighted_wrap_rows(
+    parts: &[(String, usize)],
+    font_size: Pixels,
+    weight: FontWeight,
     width: Pixels,
     window: &mut Window,
 ) -> Option<Wrapped> {
@@ -1383,7 +1395,7 @@ pub(super) fn lyrics_wrap_rows(
     }
 
     let mut style = window.text_style();
-    style.font_weight = FontWeight::SEMIBOLD;
+    style.font_weight = weight;
     // one shaped line per verse rather than one per fragment: a line of wide
     // characters is a shaping call each otherwise, and the widths that come back
     // this way also carry the kerning across a boundary
