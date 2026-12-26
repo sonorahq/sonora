@@ -3891,6 +3891,12 @@ impl Playback {
                     (false, _) => self.advance(cx),
                 }
             }
+            // the built-in player was refused a key while Soloist is there to play instead
+            BackendEvent::Refused if self.misses_soloist(cx) => {
+                log::warn!("playback: spotify denied an audio key, moving on to soloist");
+                let soloist = Sonora::global(cx).soloist.clone();
+                soloist.update(cx, |soloist, cx| soloist.start_over(cx));
+            }
             BackendEvent::Refused => {
                 self.refuse(cx);
                 cx.emit(PlaybackEvent::EndedPlayback);
@@ -4131,6 +4137,19 @@ impl Playback {
     /// found. The account card says so.
     pub fn plan_refused(&self) -> bool {
         matches!(self.refused, Some(Refusal::Plan(_)))
+    }
+
+    /// Whether the streaming engine is the built-in player although Soloist is ready for the
+    /// account, as when Soloist's setup could not be read while the engine was built.
+    fn misses_soloist(&self, cx: &App) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| !engine.takes_device_at_start())
+            && self
+                .session
+                .read(cx)
+                .soloist_account()
+                .is_some_and(soloist::ready_for)
     }
 
     /// Records that Spotify denied an audio key, or that Soloist can no longer sign in, and

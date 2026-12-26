@@ -7,6 +7,7 @@ use std::hash::{DefaultHasher, Hash, Hasher as _};
 use std::rc::Rc;
 
 use i18n::t;
+use logic::home::PLAYED_TITLE;
 use music::{GenreItem, GenreSection, SectionLink};
 use router::{Destination, Link as _};
 use state::Playback;
@@ -216,7 +217,7 @@ impl Shelves {
             .child(
                 PagedHead::new(self.id, i18n::translate(&section.title))
                     .place(place)
-                    .more(section.more.as_ref().map(destination))
+                    .more(destination(section))
                     .h(head(window, cx)),
             )
             .child(spread(cards, lanes))
@@ -258,7 +259,7 @@ impl Shelves {
             .child(
                 PagedHead::new(self.id, i18n::translate(&section.title))
                     .place(place)
-                    .more(section.more.as_ref().map(destination))
+                    .more(destination(section))
                     .h(head(window, cx)),
             )
             .child(div().flex().flex_col().gap(RAIL_GAP).children(rows))
@@ -281,7 +282,7 @@ impl Shelves {
 
         CardRail::new(self.id, place, i18n::translate(&section.title), width)
             .subject(self.generation)
-            .more(section.more.as_ref().map(destination))
+            .more(destination(section))
             .cards(section.items.len(), move |index, _, cx| {
                 let view = drawn.upgrade()?;
                 let item = feed.get(place)?.items.get(index)?;
@@ -882,13 +883,22 @@ fn keyed(tag: &str, place: usize, subject: u64) -> u64 {
     hasher.finish()
 }
 
-/// The page a shelf's heading opens.
-fn destination(link: &SectionLink) -> Destination {
-    match link {
+/// The page a shelf's heading opens. A shelf of what was played lately opens the history, whether
+/// Sonora made it or the provider did.
+fn destination(section: &GenreSection) -> Option<Destination> {
+    if played(&section.title) {
+        return Some(Destination::History);
+    }
+    section.more.as_ref().map(|link| match link {
         SectionLink::Releases => Destination::Releases,
         SectionLink::Picks => Destination::Picks,
         SectionLink::Shelf(id) => Destination::Shelf(SharedString::from(id.clone())),
-    }
+    })
+}
+
+/// Whether a shelf under `title` shows what was played lately. Providers title theirs in English.
+fn played(title: &str) -> bool {
+    title == PLAYED_TITLE || title.trim().eq_ignore_ascii_case("recently played")
 }
 
 fn slot(kind: &'static str, place: usize) -> ElementId {

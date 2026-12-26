@@ -13,8 +13,8 @@ use gpui::{
     AnyElement, Bounds, Div, FontWeight, Pixels, ScrollHandle, SharedString, Size, SpringConfig,
     Stateful, Window, div, ease_in_out, point, px, relative, size,
 };
-use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
-use state::RomanizationScripts;
+use lyrics::romanize::{Reading, Stacked, Wording};
+use music::{LyricsLane, LyricsLine, LyricsWord, RomanizedText, Voice};
 use ui::{Motion, Motioned as _, Springs, Text, Vacancy, ease_out_expo, mix, snapped};
 use unicode_bidi::{BidiClass, Direction};
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -166,27 +166,28 @@ pub(super) fn fixed_lyrics_lane(rows: &[SharedString], voice: Voice, sung: &Sung
 }
 
 /// One verse drawn the way the sheet draws it at rest, with its karaoke sweep at `position` and
-/// its romanized lane, but without the sheet's pointer handling, drift or growth animations.
+/// the text under it, but without the sheet's pointer handling, drift or growth animations.
 pub(crate) fn verse(
     line: &LyricsLine,
     look: VerseLook,
     position: Duration,
     theme: &ui::Theme,
 ) -> Div {
+    let Stacked { main, under } = look.reading.line(line);
     let karaoke = look.karaoke && effects();
     let ended = line_has_passed(line, position);
-    let worded = karaoke && line.worded() && line.words.is_some();
+    let worded = karaoke && line.worded() && main.words.is_some();
     let tint = match (look.active, ended) {
         (true, _) if worded => quiet(theme),
         (true, _) => theme.foreground,
         (false, true) => quiet(theme).opacity(PAST),
         (false, false) => quiet(theme).opacity(AHEAD),
     };
-    let mirrored = right_to_left(&line.text);
+    let mirrored = right_to_left(main.text);
     let sung = Sung {
         karaoke,
         lane: look.lane,
-        scripts: look.scripts,
+        reading: look.reading,
         theme: *theme,
         karaoke_tint: karaoke_tint(line, look.active, position, theme),
         rise: px(0.),
@@ -198,14 +199,13 @@ pub(crate) fn verse(
         rise_steps: 1.,
         glow: false,
         pace: f32::INFINITY,
+        under_pace: f32::INFINITY,
         mirrored,
     };
-    let primary = match (
-        worded && primary_karaoke_visible(line, look.active, position),
-        line.words.as_deref(),
-    ) {
+    let singing = worded && primary_karaoke_visible(line, look.active, position);
+    let primary = match (singing, main.words) {
         (true, Some(words)) => karaoke_lane(
-            &loose_plan(&line.text, words),
+            &loose_plan(main.text, words),
             line.start,
             words,
             position,
@@ -216,7 +216,7 @@ pub(crate) fn verse(
         _ => div()
             .w_full()
             .when(hugs_end(line.voice, mirrored), |this| this.text_right())
-            .child(SharedString::from(line.text.clone())),
+            .child(SharedString::from(main.text.to_owned())),
     };
     let active_size = active_verse_size(look.size);
     let haze = match effects() {
@@ -244,45 +244,57 @@ pub(crate) fn verse(
                     this.items_end().text_right()
                 })
                 .child(primary)
-                .when_some(
-                    selected_romanization(&line.romanized, look.scripts),
-                    |this, text| this.child(romanized_lyrics_lane(text, look.lane, theme)),
-                ),
+                .children(under.map(|under| {
+                    under_lyrics_lane(
+                        under,
+                        None,
+                        line.start,
+                        singing.then_some(position),
+                        line.voice,
+                        &sung,
+                    )
+                })),
         )
         .haze(haze, look.size * BLUR * haze)
 }
 
-/// Unsynced lyrics as one paragraph, each line over its romanization when it has one, wrapped
-/// to `width` when they read right to left.
+/// Unsynced lyrics as one paragraph, each line over its other text when it has one, wrapped to
+/// `width` when they read right to left.
 pub(super) fn plain_lyrics(
     text: &str,
-    romanized: Option<String>,
+    romanized: Option<&RomanizedText>,
     width: Pixels,
     sung: &Sung,
     window: &mut Window,
 ) -> Stateful<Div> {
     let size = (sung.lane * PLAIN_LYRICS_GROWTH).round();
-    let romanized_lines = romanized
-        .as_deref()
-        .map_or_else(Vec::new, |text| text.lines().collect::<Vec<_>>());
+    let lines = sung.reading.plain(text, romanized).collect::<Vec<_>>();
+    let stacked = lines.iter().any(|line| line.under.is_some());
+    let spoken = lines
+        .iter()
+        .map(|line| line.main.text)
+        .collect::<Vec<_>>()
+        .join("\n");
     // gpui wraps text by assuming each glyph sits right of the one before it, which right-to-left
     // text breaks, so such lyrics are wrapped here
-    let rows = has_right_to_left(text).then(|| {
-        text.lines()
-            .map(|line| {
-                lyrics_wrap_rows(&lyrics_parts(line, None), size, width, window)
-                    .filter(|plan| !plan.text.is_empty())
-                    .map_or_else(
-                        || vec![SharedString::from(line.to_owned())],
-                        |plan| plan.text,
-                    )
-            })
-            .collect::<Vec<_>>()
-    });
+    let rtl = has_right_to_left(text);
+    let mut lane = |text: &str, size: Pixels, weight: FontWeight| match has_right_to_left(text) {
+        true => {
+            let parts = lyrics_parts(text, None);
+            let rows = weighted_wrap_rows(&parts, size, weight, width, window)
+                .filter(|plan| !plan.text.is_empty())
+                .map_or_else(
+                    || vec![SharedString::from(text.to_owned())],
+                    |plan| plan.text,
+                );
+            fixed_lyrics_lane(&rows, Voice::Lead, sung)
+        }
+        false => div().child(SharedString::from(text.to_owned())),
+    };
     div()
         .id("plain-lyrics")
         .role(Role::Paragraph)
-        .aria_label(SharedString::from(text.to_owned()))
+        .aria_label(SharedString::from(spoken.clone()))
         .w_full()
         .flex()
         .flex_col()
@@ -291,21 +303,18 @@ pub(super) fn plain_lyrics(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(sung.theme.foreground)
         .when(sung.mirrored, |this| this.text_right())
-        .map(|this| match (&rows, romanized.is_some()) {
-            (None, false) => this.child(SharedString::from(text.to_owned())),
-            _ => this.children(text.lines().enumerate().map(|(index, line)| {
-                let spoken = match &rows {
-                    Some(rows) => fixed_lyrics_lane(&rows[index], Voice::Lead, sung),
-                    None => div().child(SharedString::from(line.to_owned())),
-                };
-                let romanized = romanized_lines.get(index).filter(|line| !line.is_empty());
+        .map(|this| match rtl || stacked {
+            false => this.child(SharedString::from(spoken)),
+            true => this.children(lines.iter().map(|line| {
                 div()
                     .flex()
                     .flex_col()
-                    .child(spoken)
-                    .when_some(romanized, |this, line| {
+                    .child(lane(line.main.text, size, FontWeight::SEMIBOLD))
+                    .when_some(line.under, |this, under| {
                         this.child(
-                            romanized_lyrics_lane((*line).to_owned(), sung.lane, &sung.theme)
+                            lane(under.text, sung.lane, FontWeight::NORMAL)
+                                .text_size(sung.lane)
+                                .text_color(quiet(&sung.theme))
                                 .font_weight(FontWeight::NORMAL),
                         )
                     })
@@ -1005,9 +1014,11 @@ fn monotone(keys: &[(f32, f32)], at: f32) -> f32 {
         + (s3 - s2) * h * tangent(segment + 1)
 }
 
+/// A voice behind a line with its other text under it. `plans` holds the measured rows of the two
+/// where they need any.
 pub(super) fn secondary_lyrics_lane(
     lane: &LyricsLane,
-    plan: Option<&Wrapped>,
+    plans: (Option<&Wrapped>, Option<&Wrapped>),
     line_passed: bool,
     position: Duration,
     dimming: Option<u64>,
@@ -1015,6 +1026,7 @@ pub(super) fn secondary_lyrics_lane(
     sung: &Sung,
 ) -> gpui::AnyElement {
     let theme = &sung.theme;
+    let Stacked { main, under } = sung.reading.lane(lane);
     let passed = line_passed || lane.sung_end().is_some_and(|end| position >= end);
     let active = position >= lane.start && lane.sung_end().is_none_or(|end| position < end);
     // a lane only shows under the line being sung, and a sung lane keeps the colour its fill
@@ -1026,31 +1038,8 @@ pub(super) fn secondary_lyrics_lane(
         (false, true, false) => quiet(theme).opacity(PAST),
         (false, false, false) => quiet(theme).opacity(AHEAD),
     };
-    let size = sung.lane;
-    // a lane holds still while the line above it grows and rises
-    let still = Sung {
-        glow: false,
-        fit: 1.,
-        size,
-        verse: size,
-        rise: px(0.),
-        swell: false,
-        off_grid: false,
-        ..*sung
-    };
-    let lyrics = div()
-        .text_size(size)
-        .map(|this| match (karaoke, lane.words.as_deref(), plan) {
-            (true, Some(words), plan) => {
-                let plan =
-                    plan.map_or_else(|| Cow::Owned(loose_plan(&lane.text, words)), Cow::Borrowed);
-                this.child(karaoke_lane(
-                    &plan, lane.start, words, position, voice, &still, None,
-                ))
-            }
-            (_, _, Some(plan)) => this.child(fixed_lyrics_lane(&plan.text, voice, &still)),
-            _ => this.child(SharedString::from(lane.text.clone())),
-        });
+    let singing = karaoke.then_some(position);
+    let lyrics = still_lyrics_lane(main, plans.0, lane.start, singing, voice, sung);
     let lyrics = match dimming {
         Some(departure) => lyrics
             .motion(("lane-dim", departure as usize), Motion::Quick, {
@@ -1066,21 +1055,63 @@ pub(super) fn secondary_lyrics_lane(
             this.items_end().text_right()
         })
         .child(lyrics)
-        .when_some(
-            selected_romanization(&lane.romanized, sung.scripts),
-            |this, text| this.child(romanized_lyrics_lane(text, size, theme)),
+        .children(
+            under.map(|under| under_lyrics_lane(under, plans.1, lane.start, singing, voice, sung)),
         )
         .into_any_element()
 }
 
-pub(super) fn selected_romanization(
-    romanized: &Option<music::RomanizedText>,
-    scripts: Option<RomanizationScripts>,
-) -> Option<String> {
-    let romanized = romanized.as_ref()?;
-    scripts?
-        .contains(romanized.writing_system)
-        .then(|| romanized.text.clone())
+/// The other text of a line or of a voice behind it, small beneath the main one. It fills along
+/// with that one while `singing` holds the position.
+pub(super) fn under_lyrics_lane(
+    wording: Wording,
+    plan: Option<&Wrapped>,
+    start: Duration,
+    singing: Option<Duration>,
+    voice: Voice,
+    sung: &Sung,
+) -> Div {
+    let sung = Sung {
+        pace: sung.under_pace,
+        ..*sung
+    };
+    still_lyrics_lane(wording, plan, start, singing, voice, &sung).text_color(quiet(&sung.theme))
+}
+
+/// A text at the size of a lane, which holds still while the line above it grows and rises. Its
+/// words fill up to the position in `singing`, and `plan` holds its rows once they are measured.
+fn still_lyrics_lane(
+    wording: Wording,
+    plan: Option<&Wrapped>,
+    start: Duration,
+    singing: Option<Duration>,
+    voice: Voice,
+    sung: &Sung,
+) -> Div {
+    let size = sung.lane;
+    let still = Sung {
+        glow: false,
+        fit: 1.,
+        size,
+        verse: size,
+        rise: px(0.),
+        swell: false,
+        off_grid: false,
+        ..*sung
+    };
+    div()
+        .text_size(size)
+        .child(match (singing, wording.words, plan) {
+            (Some(position), Some(words), plan) => {
+                let plan = plan.map_or_else(
+                    || Cow::Owned(loose_plan(wording.text, words)),
+                    Cow::Borrowed,
+                );
+                karaoke_lane(&plan, start, words, position, voice, &still, None).into_any_element()
+            }
+            (_, _, Some(plan)) => fixed_lyrics_lane(&plan.text, voice, &still).into_any_element(),
+            _ => SharedString::from(wording.text.to_owned()).into_any_element(),
+        })
 }
 
 /// A fingerprint of a font name, so the sheet notices a change of font without keeping a copy.
@@ -1088,13 +1119,6 @@ pub(super) fn font_key(font: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     font.hash(&mut hasher);
     hasher.finish()
-}
-
-pub(super) fn romanized_lyrics_lane(text: String, size: Pixels, theme: &ui::Theme) -> Div {
-    div()
-        .text_size(size)
-        .text_color(quiet(theme))
-        .child(SharedString::from(text))
 }
 
 fn karaoke_window(line_start: Duration, words: &[LyricsWord], index: usize) -> Span {
@@ -1120,13 +1144,16 @@ fn letters_in(word: &LyricsWord) -> usize {
     word.text.trim().chars().count().max(1)
 }
 
-/// The fastest the karaoke fill may run through `lines`, in letters a second: `PACE_HEADROOM`
-/// times the pace of the song's median word, and never below `PACE_LEAST`. Lyrics without word
-/// timings set no limit.
-pub(super) fn pace_limit(lines: &[LyricsLine]) -> f32 {
+/// The fastest the karaoke fill may run through the text `of` picks from each of `lines`, in
+/// letters a second: `PACE_HEADROOM` times the pace of the song's median word, and never below
+/// `PACE_LEAST`. Lyrics without word timings set no limit.
+pub(super) fn pace_limit<'a>(
+    lines: &'a [LyricsLine],
+    of: impl Fn(&'a LyricsLine) -> Option<Wording<'a>>,
+) -> f32 {
     let mut paces = lines
         .iter()
-        .filter_map(|line| Some((line.start, line.words.as_deref()?)))
+        .filter_map(|line| Some((line.start, of(line)?.words?)))
         .flat_map(|(start, words)| {
             (0..words.len()).map(move |index| {
                 let (from, to) = karaoke_window(start, words, index);
@@ -1346,9 +1373,20 @@ impl Wrapped {
     }
 }
 
+/// Measures `parts` in the weight verses are set in and breaks them into rows of `width`.
 pub(super) fn lyrics_wrap_rows(
     parts: &[(String, usize)],
     font_size: Pixels,
+    width: Pixels,
+    window: &mut Window,
+) -> Option<Wrapped> {
+    weighted_wrap_rows(parts, font_size, FontWeight::SEMIBOLD, width, window)
+}
+
+fn weighted_wrap_rows(
+    parts: &[(String, usize)],
+    font_size: Pixels,
+    weight: FontWeight,
     width: Pixels,
     window: &mut Window,
 ) -> Option<Wrapped> {
@@ -1357,7 +1395,7 @@ pub(super) fn lyrics_wrap_rows(
     }
 
     let mut style = window.text_style();
-    style.font_weight = FontWeight::SEMIBOLD;
+    style.font_weight = weight;
     // one shaped line per verse rather than one per fragment: a line of wide
     // characters is a shaping call each otherwise, and the widths that come back
     // this way also carry the kerning across a boundary
@@ -1757,7 +1795,7 @@ pub(super) fn sung_line(lines: &[LyricsLine], position: Duration) -> Option<usiz
 
 pub(super) fn lanes_room(
     lanes: &[LyricsLane],
-    scripts: Option<RomanizationScripts>,
+    reading: Reading,
     size: Pixels,
     leading: Pixels,
     width: Pixels,
@@ -1766,10 +1804,10 @@ pub(super) fn lanes_room(
     let rows = lanes
         .iter()
         .map(|lane| {
-            let spoken = wrapped_rows(&lane.text, size, width, window);
-            let romanized = selected_romanization(&lane.romanized, scripts)
-                .map_or(0, |text| wrapped_rows(&text, size, width, window));
-            spoken + romanized
+            let Stacked { main, under } = reading.lane(lane);
+            let main = wrapped_rows(main.text, size, width, window);
+            let under = under.map_or(0, |under| wrapped_rows(under.text, size, width, window));
+            main + under
         })
         .sum::<usize>();
 
@@ -2008,15 +2046,19 @@ pub(super) fn hugs_end(voice: Voice, mirrored: bool) -> bool {
 
 /// Whether most lines of `lyrics` read right to left, as Arabic or Hebrew do, so the lyrics sit
 /// against the right edge. Lines without a letter that has a direction do not count.
-pub(super) fn reads_right_to_left(lyrics: &music::Lyrics) -> bool {
+pub(super) fn reads_right_to_left(lyrics: &music::Lyrics, reading: Reading) -> bool {
     let lean = |text: &str| match unicode_bidi::get_base_direction(text) {
         Direction::Rtl => 1,
         Direction::Ltr => -1,
         Direction::Mixed => 0,
     };
     let leaning: i32 = match lyrics {
-        music::Lyrics::Plain { text, .. } => text.lines().map(lean).sum(),
-        music::Lyrics::Synced { lines } => lines.iter().map(|line| lean(&line.text)).sum(),
+        music::Lyrics::Plain { text, romanized } => (reading.plain(text, romanized.as_ref()))
+            .map(|line| lean(line.main.text))
+            .sum(),
+        music::Lyrics::Synced { lines } => (lines.iter())
+            .map(|line| lean(reading.line(line).main.text))
+            .sum(),
     };
     leaning > 0
 }
@@ -2220,7 +2262,7 @@ mod tests {
         let sung = super::Sung {
             karaoke: true,
             lane: px(0.),
-            scripts: None,
+            reading: super::Reading::default(),
             theme: ui::Theme::dark(),
             karaoke_tint: gpui::black(),
             rise: px(0.),
@@ -2229,6 +2271,7 @@ mod tests {
             off_grid: false,
             glow: false,
             pace: 0.,
+            under_pace: 0.,
             fit: 1.,
             size: px(16.),
             verse: px(16.),

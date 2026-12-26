@@ -379,17 +379,9 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         return Ok(cached);
     }
 
-    let bytes = music::tls::client()
-        .get(url)
-        .timeout(COVER_TIMEOUT)
-        .send()
+    let bytes = music::picture::get(url, COVER_TIMEOUT)
         .await
-        .context("cannot request the cover")?
-        .error_for_status()
-        .context("the cover request was refused")?
-        .bytes()
-        .await
-        .context("cannot read the cover")?;
+        .context("cannot fetch the cover")?;
     tokio::task::spawn_blocking(move || store(&dir, &key, &bytes)).await?
 }
 

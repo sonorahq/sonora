@@ -35,14 +35,17 @@ impl SettingsView {
         if !self.settings.read(cx).lyrics_enabled() {
             return groups;
         }
-        groups.push(Group::new("settings-group-display").rows([
+        let mut display = vec![
             Slot::Karaoke,
             Slot::BlurLyrics,
             Slot::ScrollPlainLyrics,
             Slot::Romanized,
-            Slot::PanelLyricsSize,
-            Slot::FullscreenLyricsSize,
-        ]));
+        ];
+        if self.settings.read(cx).romanized_lyrics() {
+            display.push(Slot::RomanizedFirst);
+        }
+        display.extend([Slot::PanelLyricsSize, Slot::FullscreenLyricsSize]);
+        groups.push(Group::new("settings-group-display").rows(display));
         groups.push(
             Group::new("settings-group-sources").rows([Slot::LyricsSources, Slot::LyricsForLocal]),
         );
@@ -442,6 +445,19 @@ impl SettingsView {
             );
 
         Row::new(t!("settings-romanized-lyrics"), action).into_any_element()
+    }
+
+    pub(super) fn romanized_first_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).romanized_first();
+
+        Row::switch(
+            t!("settings-romanized-first"),
+            Switch::new("romanized-first", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_romanized_first(!on, cx));
+            })),
+        )
+        .into_any_element()
     }
 }
 

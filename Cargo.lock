@@ -112,7 +112,7 @@ dependencies = [
 [[package]]
 name = "agent"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 
 [[package]]
 name = "ahash"
@@ -293,7 +293,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "apple"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -332,7 +332,7 @@ dependencies = [
 [[package]]
 name = "archive"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -396,7 +396,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 [[package]]
 name = "artwork"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "agent",
  "anyhow",
@@ -1217,7 +1217,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1752,7 +1752,7 @@ dependencies = [
 [[package]]
 name = "deezer"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2015,7 +2015,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embed"
-version = "0.55.1"
+version = "0.55.2"
 
 [[package]]
 name = "embed-resource"
@@ -2063,7 +2063,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 [[package]]
 name = "engine"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2173,7 +2173,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2768,7 +2768,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2844,7 +2844,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2855,7 +2855,7 @@ dependencies = [
 [[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "anyhow",
  "criterion",
@@ -2867,7 +2867,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2877,7 +2877,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2894,7 +2894,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "anyhow",
  "gpui",
@@ -2906,7 +2906,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "anyhow",
  "async-task 4.8.0 (git+https://github.com/Veykril/async-task?rev=e91a66cfe9fbdbebe189d86a30d7957cececdc71)",
@@ -2938,7 +2938,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2980,7 +2980,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3020,7 +3020,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3050,7 +3050,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -3058,7 +3058,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3073,7 +3073,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_metal"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -3096,7 +3096,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3126,7 +3126,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "async-task 4.8.0 (git+https://github.com/Veykril/async-task?rev=e91a66cfe9fbdbebe189d86a30d7957cececdc71)",
  "backtrace",
@@ -3142,7 +3142,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "schemars",
  "serde",
@@ -3152,7 +3152,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "heapless",
  "rayon",
@@ -3161,7 +3161,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/sonorahq/gpui?rev=6dbe4a7929853fe8487134943ef44ec88d9045dd#6dbe4a7929853fe8487134943ef44ec88d9045dd"
+source = "git+https://github.com/sonorahq/gpui?rev=8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2#8e1b99cd9db7ab5f40f2c723c6c2b5d7affe61a2"
 dependencies = [
  "anyhow",
  "log",
@@ -3451,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "embed",
  "fluent-bundle",
@@ -3463,7 +3463,7 @@ dependencies = [
 
 [[package]]
 name = "icons"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "anyhow",
  "embed",
@@ -3718,7 +3718,7 @@ dependencies = [
 
 [[package]]
 name = "input"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "gpui",
  "ui",
@@ -3826,15 +3826,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "itertools"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
-dependencies = [
- "either",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3843,7 +3834,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jellyfin"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "agent",
  "anyhow",
@@ -4219,7 +4210,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 [[package]]
 name = "local"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4301,7 +4292,7 @@ dependencies = [
 [[package]]
 name = "logic"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "deunicode",
@@ -4360,7 +4351,7 @@ dependencies = [
 [[package]]
 name = "lyric-sources"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "agent",
  "anyhow",
@@ -4380,7 +4371,7 @@ dependencies = [
 [[package]]
 name = "lyrics"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "deunicode",
@@ -4645,7 +4636,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 [[package]]
 name = "music"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5774,7 +5765,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "plex"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "agent",
  "anyhow",
@@ -6034,7 +6025,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.15.0",
+ "itertools 0.13.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -6175,7 +6166,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6694,7 +6685,7 @@ dependencies = [
 [[package]]
 name = "rooms"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "futures",
@@ -6710,7 +6701,7 @@ dependencies = [
 
 [[package]]
 name = "router"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "gpui",
  "ui",
@@ -6727,18 +6718,18 @@ dependencies = [
 
 [[package]]
 name = "rquickjs"
-version = "0.12.2"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e04e4eedfb060b503b5f0a2644abb890b0b3620d3fb674f9455f230014964e4"
+checksum = "7a4dcc7db1e888829a16605ecec1c3a9a77aced8f768f2edd8206aabfeeef5eb"
 dependencies = [
  "rquickjs-core",
 ]
 
 [[package]]
 name = "rquickjs-core"
-version = "0.12.2"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16e4f499ac5b943d97ee6dbc44f23c2c10426f420f7d2f1793d6318911b6608c"
+checksum = "4e1d41096cc0f517c0549e590c4aeca7ddde905b5e8db4a30b184210378f5bc5"
 dependencies = [
  "hashbrown 0.17.2",
  "relative-path",
@@ -6747,9 +6738,9 @@ dependencies = [
 
 [[package]]
 name = "rquickjs-sys"
-version = "0.12.2"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a13ac243b86a74120814ef7e9e30ad5a2c1199b7b9963b1cf7c84e4cdc1cad99"
+checksum = "a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940"
 dependencies = [
  "cc",
 ]
@@ -6848,7 +6839,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6905,7 +6896,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7011,7 +7002,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "scrobble"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "agent",
  "anyhow",
@@ -7379,7 +7370,7 @@ dependencies = [
 [[package]]
 name = "soloist"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7402,7 +7393,7 @@ dependencies = [
 
 [[package]]
 name = "sonora"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "agent",
  "anyhow",
@@ -7463,7 +7454,7 @@ dependencies = [
 [[package]]
 name = "sound"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "aes",
  "agent",
@@ -7498,7 +7489,7 @@ dependencies = [
 [[package]]
 name = "soundcloud"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7566,7 +7557,7 @@ dependencies = [
 [[package]]
 name = "spotiffi"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/spotiffi?rev=d0c63cfc24ceb468b56283e24fe16e2808450096#d0c63cfc24ceb468b56283e24fe16e2808450096"
+source = "git+https://github.com/sonorahq/spotiffi?rev=bedb3f0276a5929602a97b0b2d070b9a1e11b53f#bedb3f0276a5929602a97b0b2d070b9a1e11b53f"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -7595,7 +7586,7 @@ dependencies = [
 [[package]]
 name = "spotify"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "aes",
  "agent",
@@ -7646,7 +7637,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "state"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "anyhow",
  "archive",
@@ -7703,7 +7694,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "storage"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -7778,7 +7769,7 @@ dependencies = [
 [[package]]
 name = "subsonic"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8101,7 +8092,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8156,7 +8147,7 @@ dependencies = [
 [[package]]
 name = "tidal"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "agent",
  "anyhow",
@@ -8626,7 +8617,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "ashpd 0.13.13",
  "fast_image_resize",
@@ -8891,7 +8882,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "views"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "dirs 7.0.0",
  "gpui",
@@ -9201,7 +9192,7 @@ dependencies = [
 
 [[package]]
 name = "webview"
-version = "0.55.1"
+version = "0.55.2"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -9480,7 +9471,7 @@ checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 [[package]]
 name = "widevine"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "agent",
  "anyhow",
@@ -9522,7 +9513,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9968,7 +9959,7 @@ dependencies = [
 [[package]]
 name = "youtube"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=a73bf9f15e345b6f96c09fea7eb6379f40f67ff1#a73bf9f15e345b6f96c09fea7eb6379f40f67ff1"
+source = "git+https://github.com/sonorahq/sonora-core?rev=ca41bcd216ca11b4bfaab67c654c98e103f2b7f0#ca41bcd216ca11b4bfaab67c654c98e103f2b7f0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -9997,7 +9988,7 @@ dependencies = [
 [[package]]
 name = "ytmusic"
 version = "0.1.0"
-source = "git+https://github.com/sonorahq/ytmusic-rs?rev=f625709#f6257099c282ee1f83a2bc8197fd2ceb97126e8e"
+source = "git+https://github.com/sonorahq/ytmusic-rs?rev=39751bd7ac1ebe015dae6595d9bcff9e3618f1dd#39751bd7ac1ebe015dae6595d9bcff9e3618f1dd"
 dependencies = [
  "anyhow",
  "async-trait",

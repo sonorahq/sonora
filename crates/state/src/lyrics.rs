@@ -117,7 +117,7 @@ impl Lyrics {
             let worded_first = settings.lyrics_word_synced_first();
             let local_online = settings.lyrics_for_local_files();
             let offline = settings.offline_mode();
-            let scripts = shown_scripts(settings);
+            let scripts = settings.lyrics_reading().scripts;
             let turned_on = !this.scripts.covers(scripts);
             this.scripts = scripts;
             if on == this.enabled
@@ -150,7 +150,7 @@ impl Lyrics {
         let enabled_providers = settings.read(cx).lyrics_providers().to_vec();
         let priority = settings.read(cx).lyrics_provider_priority();
         let worded_first = settings.read(cx).lyrics_word_synced_first();
-        let scripts = shown_scripts(settings.read(cx));
+        let scripts = settings.read(cx).lyrics_reading().scripts;
         let store = Sheets::new(storage::Cache::standard());
         let moving = store.clone();
         let migration = cx
@@ -236,7 +236,7 @@ impl Lyrics {
         let settings = self.settings.read(cx);
         let priority = settings.lyrics_provider_priority();
         let worded_first = settings.lyrics_word_synced_first();
-        let scripts = shown_scripts(settings);
+        let scripts = settings.lyrics_reading().scripts;
         let (enabled, asked) = self.sources(id, cx);
         let cached = match self.recent.iter().find(|(held, _)| held == id) {
             Some((_, found)) => Task::ready(Some(found.clone())),
@@ -1166,13 +1166,5 @@ impl Lyrics {
                 .spawn(async move { store.save(unsaved) })
                 .detach();
         }));
-    }
-}
-
-/// The writing systems the listener reads romanized, none while romanization is off.
-fn shown_scripts(settings: &AppSettings) -> Scripts {
-    match settings.romanized_lyrics() {
-        true => settings.romanization_scripts().scripts(),
-        false => Scripts::NONE,
     }
 }

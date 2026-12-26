@@ -9,7 +9,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Home has a row of stations and smart playlists.
+- Recents lists what you played in other apps on a Subsonic server.
 - Choose a music note as the system tray icon.
+
+### Fixed
+
+- What others share stays off your network behind a proxy and after restarts.
+- Player controls respond in Spotify Jams that Soloist plays.
+- Spotify recovers in seconds after your network drops, Jam links included.
+- Songs and covers no longer go missing as you scroll a page you just opened.
+- The page no longer jumps for a moment as Now playing opens.
+
+## [0.55.2] - 2026-12-26
+
+### Added
+
 - Smart shuffle mixes recommended songs into playlists and your liked songs.
 - Edit a Jellyfin server's address or sign-in, and give it a name.
 - Windows media widgets can toggle shuffle and repeat.
@@ -22,6 +37,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Choose whether Discord's member list shows the status name, artist or title.
 - Equalizer profiles update live when edited outside Sonora.
 - Songs you play on Tidal show in Tidal's Recently played.
+- Romanized lyrics follow the song word by word.
+- Show romanized lyrics as the main line, above the original text.
+- Open your listening history from the Recently played heading on Home.
 
 ### Changed
 
@@ -29,9 +47,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The mini player's heart sits beside its close button.
 - Quick picks made from your library include albums and new songs.
 - Home opens with Recently played and New releases on every service.
+- The Korean translation is complete again.
 
 ### Fixed
 
+- What others share can no longer reach your local network or files.
+- Importing a playlist on Windows no longer contacts network shares it names, unless your music is there.
 - Apple Music songs that stopped playing after an earlier play work again.
 - Clearing the queue stops its radio or station from refilling.
 - Output devices stay listed while Direct to hardware holds a DAC on Linux.
@@ -48,6 +69,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Symlinked themes load, so Home Manager can manage them.
 - Artist pages list albums and singles together, newest first.
 - Shutting down the computer no longer signs you out of Spotify.
+- Spotify covers in Recently played are sharp.
 
 ## [0.55.1] - 2026-12-20
 
@@ -3356,7 +3378,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.1...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.2...HEAD
+[0.55.2]: https://github.com/sonorahq/sonora/compare/v0.55.1...v0.55.2
 [0.55.1]: https://github.com/sonorahq/sonora/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0

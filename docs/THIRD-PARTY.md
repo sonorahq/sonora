@@ -475,9 +475,9 @@ Used by 640 crate(s):
 - [rgb 0.8.53](https://github.com/kornelski/rust-rgb) — Copyright (c) 2019 Kornel
 - [rodio 0.22.2](https://github.com/RustAudio/rodio) — Copyright (c) The Rodio Project Contributors
 - [roxmltree 0.21.3](https://github.com/RazrFalcon/roxmltree) — Copyright (c) 2018 Yevhenii Reizner
-- [rquickjs 0.12.2](https://github.com/DelSkayn/rquickjs.git) — Copyright (c) 2020 Mees Delzenne; Copyright (c) 2025 Rquickjs Contributors
-- [rquickjs-core 0.12.2](https://github.com/DelSkayn/rquickjs.git) — Copyright (c) <year> <copyright holders>
-- [rquickjs-sys 0.12.2](https://github.com/DelSkayn/rquickjs.git) — Copyright (c) 2017-2026 Fabrice Bellard; Copyright (c) 2017-2024 Charlie Gordon; Copyright (c) 2023-2026 Ben Noordhuis; Copyright (c) 2023-2026 Saúl Ibarra Corretgé
+- [rquickjs 0.15.0](https://github.com/DelSkayn/rquickjs.git) — Copyright (c) 2020 Mees Delzenne; Copyright (c) 2025 Rquickjs Contributors
+- [rquickjs-core 0.15.0](https://github.com/DelSkayn/rquickjs.git) — Copyright (c) <year> <copyright holders>
+- [rquickjs-sys 0.15.0](https://github.com/DelSkayn/rquickjs.git) — Copyright (c) 2017-2026 Fabrice Bellard; Copyright (c) 2017-2024 Charlie Gordon; Copyright (c) 2023-2026 Ben Noordhuis; Copyright (c) 2023-2026 Saúl Ibarra Corretgé
 - [rtrb 0.4.1](https://github.com/mgeier/rtrb)
 - [rubato 3.0.0](https://github.com/HEnquist/rubato) — Copyright (c) 2020 Henrik Enquist
 - [rusqlite 0.44.0](https://github.com/rusqlite/rusqlite) — Copyright (c) 2014 The rusqlite developers
@@ -975,13 +975,13 @@ Used by 37 crate(s):
 - [apple 0.55.1](https://crates.io/crates/apple) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [archive 0.55.1](https://crates.io/crates/archive) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [artwork 0.55.1](https://crates.io/crates/artwork) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [cli 0.55.1](https://github.com/sonorahq/sonora) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [cli 0.55.2](https://github.com/sonorahq/sonora) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [deezer 0.55.1](https://crates.io/crates/deezer) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [embed 0.55.1](https://crates.io/crates/embed) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [embed 0.55.2](https://crates.io/crates/embed) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [engine 0.55.1](https://crates.io/crates/engine) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [i18n 0.55.1](https://crates.io/crates/i18n) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [icons 0.55.1](https://crates.io/crates/icons) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [input 0.55.1](https://crates.io/crates/input) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [i18n 0.55.2](https://crates.io/crates/i18n) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [icons 0.55.2](https://crates.io/crates/icons) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [input 0.55.2](https://crates.io/crates/input) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [jellyfin 0.55.1](https://crates.io/crates/jellyfin) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [local 0.55.1](https://crates.io/crates/local) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [logic 0.55.1](https://crates.io/crates/logic) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
@@ -990,21 +990,21 @@ Used by 37 crate(s):
 - [music 0.55.1](https://crates.io/crates/music) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [plex 0.55.1](https://crates.io/crates/plex) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [rooms 0.55.1](https://crates.io/crates/rooms) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [router 0.55.1](https://crates.io/crates/router) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [router 0.55.2](https://crates.io/crates/router) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [scrobble 0.55.1](https://crates.io/crates/scrobble) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [soloist 0.55.1](https://crates.io/crates/soloist) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [sonora 0.55.1](https://crates.io/crates/sonora) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [sonora 0.55.2](https://crates.io/crates/sonora) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [sound 0.55.1](https://crates.io/crates/sound) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [soundcloud 0.55.1](https://crates.io/crates/soundcloud) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [spotiffi 0.1.0](https://github.com/sonorahq/spotiffi) — Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [spotify 0.55.1](https://crates.io/crates/spotify) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [state 0.55.1](https://crates.io/crates/state) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [state 0.55.2](https://crates.io/crates/state) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [storage 0.55.1](https://crates.io/crates/storage) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [subsonic 0.55.1](https://crates.io/crates/subsonic) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [tidal 0.55.1](https://crates.io/crates/tidal) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [ui 0.55.1](https://crates.io/crates/ui) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [views 0.55.1](https://crates.io/crates/views) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
-- [webview 0.55.1](https://crates.io/crates/webview) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [ui 0.55.2](https://crates.io/crates/ui) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [views 0.55.2](https://crates.io/crates/views) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
+- [webview 0.55.2](https://crates.io/crates/webview) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [widevine 0.55.1](https://crates.io/crates/widevine) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [youtube 0.55.1](https://crates.io/crates/youtube) — Copyright © 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
 - [ytmusic 0.1.0](https://crates.io/crates/ytmusic) — Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>; Copyright (C) <year> <name of author>
