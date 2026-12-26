@@ -148,7 +148,10 @@ impl Home {
                 this.mix(cx);
                 cx.notify();
             }
-            SessionEvent::Reconnected => this.read_smart(cx),
+            SessionEvent::Reconnected => {
+                this.loads.cancel_smart();
+                this.read_smart(cx);
+            }
         })
         .detach();
 
