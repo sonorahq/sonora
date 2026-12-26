@@ -38,6 +38,8 @@ enum SmartRead {
     Waiting {
         _task: Task<()>,
     },
+    /// Waits for a reconnect or a manual retry when automatic retries have stopped.
+    Paused,
     Ready,
 }
 
@@ -83,7 +85,10 @@ impl ShelfLoads {
 
     /// Shares the feed's retry delays, with a separate budget for the rules requests.
     fn smart_retry_timer(&mut self, executor: &BackgroundExecutor) -> Option<Timer> {
-        let after = *RETRIES.get(self.smart_retries)?;
+        let Some(&after) = RETRIES.get(self.smart_retries) else {
+            self.smart = SmartRead::Paused;
+            return None;
+        };
         self.smart_retries += 1;
         Some(executor.timer(after))
     }
@@ -176,7 +181,6 @@ impl Home {
             }
             // A mix still on its way may be asking the radio, so it is made again without it.
             SessionEvent::WentOffline => {
-                this.loads.cancel_smart();
                 this.mixing = None;
                 this.mix(cx);
                 cx.notify();
@@ -188,9 +192,17 @@ impl Home {
         })
         .detach();
 
-        // The provider session may stay signed in while the connection is down.
-        cx.subscribe(&Network::global(cx), |this, _, _: &Reconnected, cx| {
-            this.resume_smart(cx);
+        let network = Network::global(cx);
+        // A replacement sign-in may leave the old provider available without a session event.
+        cx.observe(&network, |this, _, cx| {
+            if Network::offline(cx) {
+                this.loads.cancel_smart();
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe(&network, |this, _, _: &Reconnected, cx| {
+            this.resume_smart(cx)
         })
         .detach();
 
@@ -511,6 +523,7 @@ impl Home {
                             Network::failed(&reason, cx);
                         }
                         log::warn!("home: cannot load smart playlists: {error:#}");
+                        this.wait_for_smart_retry(cx);
                     }
                 }
                 cx.notify();
@@ -524,17 +537,21 @@ impl Home {
     /// A reconnect or a manual retry starts a fresh budget and can skip a scheduled delay.
     fn resume_smart(&mut self, cx: &mut Context<Self>) {
         self.loads.smart_retries = 0;
-        if matches!(self.loads.smart, SmartRead::Waiting { .. }) {
-            self.loads.cancel_smart();
+        if matches!(
+            self.loads.smart,
+            SmartRead::Paused | SmartRead::Waiting { .. }
+        ) {
+            self.loads.smart = SmartRead::Unread;
         }
         self.read_smart(cx);
         cx.notify();
     }
 
-    /// Rechecks pending rules without restarting the playlist listing. A connection loss hands
-    /// control back to the reconnect handlers, even if it happens during the delay.
+    /// Retries the listing or pending rules, depending on whether a snapshot exists. A
+    /// connection loss hands control back to the reconnect handlers.
     fn wait_for_smart_retry(&mut self, cx: &mut Context<Self>) {
         if Network::lost(cx) {
+            self.loads.smart = SmartRead::Paused;
             return;
         }
         let Some(timer) = self.loads.smart_retry_timer(cx.background_executor()) else {
@@ -543,8 +560,10 @@ impl Home {
         let task = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
-                this.loads.smart = SmartRead::Unread;
-                if !Network::lost(cx) {
+                if Network::lost(cx) {
+                    this.loads.smart = SmartRead::Paused;
+                } else {
+                    this.loads.smart = SmartRead::Unread;
                     this.read_smart(cx);
                 }
                 cx.notify();
@@ -1076,6 +1095,8 @@ mod tests {
             assert_eq!(calls.get(), index + 1);
         }
         assert!(loads.smart_retry_timer(cx.background_executor()).is_none());
+        assert!(matches!(loads.smart, SmartRead::Paused));
+        assert!(!loads.pending());
     }
 
     #[gpui::test]
@@ -1099,6 +1120,29 @@ mod tests {
         cx.run_until_parked();
         assert!(!loads.pending());
         assert!(loads.smart_scan.is_some());
+    }
+
+    #[gpui::test]
+    fn resetting_shelves_drops_the_previous_accounts_listing_retry(cx: &mut gpui::TestAppContext) {
+        let mut loads = ShelfLoads::default();
+        let timer = loads.smart_retry_timer(cx.background_executor()).unwrap();
+        let ran = Rc::new(std::cell::Cell::new(false));
+        let retry_ran = ran.clone();
+        loads.smart = SmartRead::Waiting {
+            _task: cx.foreground_executor().spawn(async move {
+                timer.await;
+                retry_ran.set(true);
+            }),
+        };
+        assert!(loads.pending());
+        cx.run_until_parked();
+
+        loads = ShelfLoads::default();
+        cx.scheduler().advance_clock(RETRIES[0]);
+        cx.run_until_parked();
+        assert!(!ran.get());
+        assert!(!loads.pending());
+        assert_eq!(loads.smart_retries, 0);
     }
 
     #[test]
