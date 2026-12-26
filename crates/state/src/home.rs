@@ -23,6 +23,57 @@ use crate::{
 const STATIONS_TITLE: &str = "home-stations";
 const RULE_READS: usize = 4;
 
+/// The smart playlists for the active provider, from the first request until refresh.
+#[derive(Default)]
+enum SmartRead {
+    #[default]
+    Unread,
+    Reading {
+        _abort: DropGuard<AbortHandle, fn(AbortHandle)>,
+        _task: Task<()>,
+    },
+    Ready(Vec<Playlist>),
+}
+
+impl SmartRead {
+    /// Cancels the provider request as soon as Home drops the accompanying task.
+    fn reading(task: Task<()>, request: AbortHandle) -> Self {
+        Self::Reading {
+            _abort: DropGuard::new(request, |handle| handle.abort()),
+            _task: task,
+        }
+    }
+}
+
+/// The independent shelf requests and the feed error retained while a load can still fill Home.
+#[derive(Default)]
+struct ShelfLoads {
+    feed_pending: bool,
+    smart: SmartRead,
+    feed_error: Option<String>,
+}
+
+impl ShelfLoads {
+    fn pending(&self) -> bool {
+        self.feed_pending || matches!(self.smart, SmartRead::Reading { .. })
+    }
+
+    /// Drops a pending request while keeping a completed shelf for this account.
+    fn cancel_smart(&mut self) {
+        if matches!(self.smart, SmartRead::Reading { .. }) {
+            self.smart = SmartRead::Unread;
+        }
+    }
+
+    /// A failed feed only replaces Home when every pending source has settled and it is empty.
+    fn error(&self, mixing: bool, has_content: bool) -> Option<&str> {
+        match self.pending() || mixing || has_content {
+            true => None,
+            false => self.feed_error.as_deref(),
+        }
+    }
+}
+
 pub struct Home {
     library: Entity<Library>,
     session: Entity<Session>,
@@ -40,9 +91,7 @@ pub struct Home {
     mixing: Option<Task<()>>,
     /// The provider's shelves, as its feed listed them.
     sections: Rc<Vec<GenreSection>>,
-    /// Smart playlists verified through the current provider's rules API.
-    smart: Vec<Playlist>,
-    station_task: Option<Task<()>>,
+    loads: ShelfLoads,
     /// Whether the current provider can play the stations listed in its feed.
     plays_stations: bool,
     /// The shelves every page opens with, then the rest of `sections`, which is what the page draws.
@@ -59,9 +108,6 @@ pub struct Home {
     picking: Option<Task<()>>,
     /// Whether the last read of the editors' picks failed, so the next load reads them again.
     unpicked: bool,
-    feeding: bool,
-    /// Why the last fetch brought nothing, kept until a lot lands.
-    error: Option<String>,
     /// How many fetches have ended with no feed at all since the last sign-in.
     failures: usize,
     /// Whether the home page is on screen. While it is, a lot may add to the page but never
@@ -97,10 +143,12 @@ impl Home {
             }
             // A mix still on its way may be asking the radio, so it is made again without it.
             SessionEvent::WentOffline => {
+                this.loads.cancel_smart();
                 this.mixing = None;
                 this.mix(cx);
+                cx.notify();
             }
-            SessionEvent::Reconnected => {}
+            SessionEvent::Reconnected => this.read_smart(cx),
         })
         .detach();
 
@@ -147,8 +195,7 @@ impl Home {
             quick_picks: Rc::new(Vec::new()),
             mixing: None,
             sections: Rc::new(Vec::new()),
-            smart: Vec::new(),
-            station_task: None,
+            loads: ShelfLoads::default(),
             plays_stations: false,
             page: Rc::new(Vec::new()),
             played,
@@ -158,8 +205,6 @@ impl Home {
             cache: storage::Cache::standard(),
             picking: None,
             unpicked: false,
-            feeding: false,
-            error: None,
             failures: 0,
             visible: false,
             pending: None,
@@ -175,19 +220,19 @@ impl Home {
         self.page.clone()
     }
 
+    /// Whether either source of Home shelves is still on its way.
     pub fn is_feeding(&self) -> bool {
-        self.feeding
+        self.loads.pending()
     }
 
     /// Why the page is empty, when the feed failed rather than came back empty. Nothing while
     /// a fetch or a mix of the library is in flight or the page has anything to draw, Quick picks
     /// mixed from the library included, so the failure only shows where there is nothing else.
     pub fn error(&self) -> Option<&str> {
-        let filling = self.feeding || self.mixing.is_some();
-        match filling || !self.page.is_empty() || !self.quick_picks.is_empty() {
-            true => None,
-            false => self.error.as_deref(),
-        }
+        self.loads.error(
+            self.mixing.is_some(),
+            !self.page.is_empty() || !self.quick_picks.is_empty(),
+        )
     }
 
     /// Asks for the feed again after a failure, with the pauses between tries started over.
@@ -219,13 +264,10 @@ impl Home {
         self.picks = Rc::new(Vec::new());
         self.quick_picks = Rc::new(Vec::new());
         self.sections = Rc::new(Vec::new());
-        self.smart.clear();
-        self.station_task = None;
+        self.loads = ShelfLoads::default();
         self.plays_stations = false;
         self.page = Rc::new(Vec::new());
         self.editors = None;
-        self.feeding = false;
-        self.error = None;
         self.failures = 0;
         self.pending = None;
     }
@@ -249,20 +291,18 @@ impl Home {
     }
 
     pub fn feed(&mut self, cx: &mut Context<Self>) {
-        if self.feeding || !self.sections.is_empty() {
+        if self.loads.feed_pending || !self.sections.is_empty() {
             return;
         }
         let Some(client) = self.client(cx) else {
             return;
         };
 
-        self.feeding = true;
-        self.error = None;
+        self.loads.feed_pending = true;
+        self.loads.feed_error = None;
         let features = self.session.read(cx).features_of(self.shelf(cx));
         self.plays_stations = features.has::<dyn Stations>();
-        if let Some(smart) = features.get::<dyn SmartPlaylists>() {
-            self.read_smart(client.clone(), smart, cx);
-        }
+        self.read_smart(cx);
         self.pick(cx);
         self.released = self.releases.update(cx, |releases, cx| {
             releases.peek(cx);
@@ -276,7 +316,7 @@ impl Home {
                 Err(error) => {
                     log::warn!("home: cannot load the feed: {error:#}");
                     this.update(cx, |this, cx| {
-                        this.error = Some(crate::blamed(&error, cx));
+                        this.loads.feed_error = Some(crate::blamed(&error, cx));
                         this.fed(cx);
                     })
                     .ok();
@@ -291,7 +331,7 @@ impl Home {
                         Ok(feed) => this.land(feed, cx),
                         Err(error) => {
                             log::warn!("home: cannot load the feed: {error:#}");
-                            this.error = Some(crate::blamed(&error, cx));
+                            this.loads.feed_error = Some(crate::blamed(&error, cx));
                         }
                     }
                     cx.notify();
@@ -309,7 +349,7 @@ impl Home {
     /// only grow at their end, and the lot is kept whole to land once the page is out of
     /// sight. Out of sight, the lot lands as it is.
     fn land(&mut self, feed: HomeFeed, cx: &mut Context<Self>) {
-        self.error = None;
+        self.loads.feed_error = None;
         Network::reached(cx);
         if !self.visible {
             self.pending = None;
@@ -365,39 +405,47 @@ impl Home {
         self.name_playlists(feed.sections, cx);
     }
 
-    /// Reads smart playlists independently of the feed so either can appear on its own.
-    fn read_smart(
-        &mut self,
-        client: Arc<dyn MusicApi>,
-        smart: Arc<dyn SmartPlaylists>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.station_task.is_some() {
+    /// Reads a snapshot of smart playlists independently of the feed. Refreshing Home takes
+    /// another snapshot, since a general playlist edit need not affect Stations.
+    fn read_smart(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.loads.smart, SmartRead::Unread) || Network::offline(cx) {
             return;
         }
-        let io = self.io.clone();
-        self.station_task = Some(cx.spawn(async move |this, cx| {
-            let request = io.spawn(async move {
-                Ok(smart_playlists(client.playlists().await?, smart.as_ref()).await)
-            });
-            let _abort =
-                DropGuard::new(request.abort_handle(), |handle: AbortHandle| handle.abort());
+        let Some(client) = self.client(cx) else {
+            return;
+        };
+        let features = self.session.read(cx).features_of(self.shelf(cx));
+        let Some(smart) = features.get::<dyn SmartPlaylists>() else {
+            return;
+        };
+        let request = self.io.spawn(async move {
+            Ok(smart_playlists(client.playlists().await?, smart.as_ref()).await)
+        });
+        let abort = request.abort_handle();
+        let task = cx.spawn(async move |this, cx| {
             let listed = join(request).await;
             this.update(cx, |this, cx| {
+                if Network::offline(cx) {
+                    this.loads.cancel_smart();
+                    cx.notify();
+                    return;
+                }
                 match listed {
                     Ok(playlists) => {
-                        this.smart = playlists;
+                        this.loads.smart = SmartRead::Ready(playlists);
                         this.compose();
                     }
                     Err(error) => {
-                        this.station_task = None;
+                        this.loads.smart = SmartRead::Unread;
                         log::warn!("home: cannot load smart playlists: {error:#}");
                     }
                 }
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        self.loads.smart = SmartRead::reading(task, abort);
+        cx.notify();
     }
 
     /// Reads the editors' picks for a shelf of them, where the provider has such a page: the
@@ -472,6 +520,10 @@ impl Home {
     /// way and has brought no shelf yet, the added ones wait for it rather than be pushed aside
     /// when it lands.
     fn compose(&mut self) {
+        let smart = match &self.loads.smart {
+            SmartRead::Ready(playlists) => playlists.as_slice(),
+            _ => &[],
+        };
         let drawn = (self.visible && !self.page.is_empty()).then(|| self.page.as_slice());
         let shown = drawn.and_then(|page| {
             page.iter()
@@ -484,27 +536,25 @@ impl Home {
             page.remove(at);
             page
         });
-        let mut page = match self.sections.is_empty() && (self.feeding || self.recent.is_empty()) {
-            true => Vec::new(),
-            false => composed(
-                &self.sections,
-                self.played.as_ref(),
-                &self.released,
-                self.editors.as_ref(),
-                other_drawn
-                    .as_deref()
-                    .or(drawn)
-                    .filter(|page| !page.is_empty()),
-            ),
-        };
+        let mut page =
+            match self.sections.is_empty() && (self.loads.feed_pending || self.recent.is_empty()) {
+                true => Vec::new(),
+                false => composed(
+                    &self.sections,
+                    self.played.as_ref(),
+                    &self.released,
+                    self.editors.as_ref(),
+                    other_drawn
+                        .as_deref()
+                        .or(drawn)
+                        .filter(|page| !page.is_empty()),
+                ),
+            };
         if let Some((at, shelf)) = shown {
             page.insert(at.min(page.len()), shelf.clone());
-        } else if let Some(shelf) = stations_shelf(
-            self.plays_stations,
-            &self.recent,
-            &self.sections,
-            &self.smart,
-        ) {
+        } else if let Some(shelf) =
+            stations_shelf(self.plays_stations, &self.recent, &self.sections, smart)
+        {
             let at = match drawn {
                 Some(_) => page.len(),
                 None => 0,
@@ -537,7 +587,7 @@ impl Home {
     /// The end of a fetch. One that brought nothing is tried again after a `RETRIES` pause,
     /// since a provider's home is the kind of call that fails for a moment and then works.
     fn fed(&mut self, cx: &mut Context<Self>) {
-        self.feeding = false;
+        self.loads.feed_pending = false;
         self.compose();
         self.mix(cx);
         if self.sections.is_empty() && self.recent.is_empty() {
@@ -609,7 +659,7 @@ impl Home {
         let shelf = self.shelf(cx);
         let library = self.library.read(cx);
         self.session.read(cx).is_pending()
-            || (self.feeding && self.quick_picks.is_empty())
+            || (self.loads.feed_pending && self.quick_picks.is_empty())
             || library.waiting(shelf, LibraryPart::Tracks, cx)
             || (self.quick_picks.is_empty()
                 && (self.mixing.is_some() || library.waiting(shelf, LibraryPart::Albums, cx)))
@@ -620,7 +670,7 @@ impl Home {
     /// already there. The songs and albums of the library have to be in, since the mix is made
     /// once. A signed-out run has no feed, so it mixes as soon as the library is ready.
     fn mix(&mut self, cx: &mut Context<Self>) {
-        if self.feeding
+        if self.loads.feed_pending
             || self.mixing.is_some()
             || !self.picks.is_empty()
             || self.session.read(cx).is_pending()
@@ -729,6 +779,50 @@ mod tests {
     use music::{ItemId, Station};
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_failed_feed_waits_for_smart_playlists_before_replacing_home() {
+        let request = tokio::spawn(std::future::pending::<()>());
+        let mut loads = ShelfLoads {
+            feed_error: Some("the feed failed".into()),
+            smart: SmartRead::reading(Task::ready(()), request.abort_handle()),
+            ..ShelfLoads::default()
+        };
+
+        assert!(loads.pending());
+        assert_eq!(loads.error(false, false), None);
+
+        loads.smart = SmartRead::Ready(Vec::new());
+        assert!(!loads.pending());
+        assert_eq!(loads.error(false, false), Some("the feed failed"));
+        assert_eq!(loads.error(false, true), None);
+
+        loads.smart = SmartRead::Unread;
+        assert!(!loads.pending());
+        assert_eq!(loads.error(false, false), Some("the feed failed"));
+    }
+
+    #[tokio::test]
+    async fn going_offline_aborts_the_provider_read_but_keeps_completed_stations() {
+        let (started, running) = tokio::sync::oneshot::channel();
+        let request = tokio::spawn(async move {
+            started.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        running.await.unwrap();
+        let mut loads = ShelfLoads {
+            smart: SmartRead::reading(Task::ready(()), request.abort_handle()),
+            ..ShelfLoads::default()
+        };
+
+        loads.cancel_smart();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(matches!(loads.smart, SmartRead::Unread));
+
+        loads.smart = SmartRead::Ready(vec![playlist("smart", true)]);
+        loads.cancel_smart();
+        assert!(matches!(loads.smart, SmartRead::Ready(rows) if rows.len() == 1));
+    }
 
     fn playlist(id: &str, read_only: bool) -> Playlist {
         Playlist {
