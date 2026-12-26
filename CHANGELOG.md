@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Songs you play on Tidal show in Tidal's Recently played.
 - Romanized lyrics follow the song word by word.
 - Show romanized lyrics as the main line, above the original text.
+- Open your listening history from the Recently played heading on Home.
 
 ### Changed
 
