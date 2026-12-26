@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+# mirror the layout for right-to-left languages, needs a gpui with set_layout_mirrored
+mirrored-layout = ["ui/mirrored-layout"]
 # the gpui frame overlay and repaint wash, off in normal builds
 profiler = ["gpui/profiler"]
 # patch running debug builds from `dx serve --hot-patch`, see .github/CONTRIBUTING.md

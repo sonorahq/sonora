@@ -28,6 +28,7 @@ mod linger;
 mod long_press;
 mod menu;
 mod metrics;
+mod mirror;
 mod modal;
 pub mod motion;
 mod notch;
@@ -119,6 +120,7 @@ pub use metrics::{
     LEADING, MAX_SCALE, MIN_SCALE, Metrics, Rounding, RowSize, SCALE_STEP, Text, snapped,
     text_width, tucked,
 };
+pub use mirror::{KeepLeftToRight, mirror};
 pub use modal::{Modal, ModalFocus, corners};
 pub use motion::{
     Entrance, Fading, Glow, Glowed, Glowing, HoverFade, Motion, Motioned, PRESS_SCALE,

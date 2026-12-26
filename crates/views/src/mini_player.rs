@@ -480,6 +480,7 @@ impl MiniPlayer {
 
 impl Render for MiniPlayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::mirror(window);
         let theme = *cx.theme();
         let me = cx.entity_id();
         window.set_rem_size(theme.font_size);
@@ -492,7 +493,7 @@ impl Render for MiniPlayer {
         }
         let font = ui_font(
             Sonora::global(cx).settings.read(cx).font(),
-            i18n::language() == i18n::Language::Persian,
+            i18n::language().right_to_left(),
         );
         let target = match self.settled {
             true => 1.,

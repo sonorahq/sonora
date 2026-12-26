@@ -16,3 +16,7 @@ embed.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# mirror the layout for right-to-left languages, needs a gpui with set_layout_mirrored
+mirrored-layout = []

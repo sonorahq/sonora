@@ -10,6 +10,7 @@ use gpui::{
 };
 use i18n::t;
 use state::{AppSettings, Playback, Sonora};
+use ui::KeepLeftToRight as _;
 use ui::{Label, Scrubber, ScrubberState, clock, snapped, tabular};
 
 use crate::chrome::player_bar::LINE_DROP;
@@ -311,6 +312,8 @@ impl Render for Timeline {
             .id("player-seek")
             .role(Role::Group)
             .aria_label(t!("song-position"))
+            // a timeline reads left to right in every language
+            .keep_left_to_right()
             .relative()
             .flex()
             .items_center()

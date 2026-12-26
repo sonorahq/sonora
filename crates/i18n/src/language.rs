@@ -30,10 +30,11 @@ pub enum Language {
     Albanian,
     Vietnamese,
     Persian,
+    Arabic,
 }
 
 impl Language {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::English,
         Self::German,
         Self::Spanish,
@@ -55,6 +56,7 @@ impl Language {
         Self::Albanian,
         Self::Vietnamese,
         Self::Persian,
+        Self::Arabic,
     ];
 
     pub fn id(self) -> &'static str {
@@ -80,6 +82,7 @@ impl Language {
             Self::Albanian => "sq",
             Self::Vietnamese => "vi",
             Self::Persian => "fa",
+            Self::Arabic => "ar",
         }
     }
 
@@ -106,11 +109,17 @@ impl Language {
             Self::Albanian => "Shqip",
             Self::Vietnamese => "Tiếng Việt",
             Self::Persian => "فارسی",
+            Self::Arabic => "العربية",
         }
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|language| language.id() == id)
+    }
+
+    /// Whether it is written right to left, in the Arabic script.
+    pub fn right_to_left(self) -> bool {
+        matches!(self, Self::Persian | Self::Arabic)
     }
 
     /// The mark this language puts before the fraction of a decimal number written in Latin
@@ -123,7 +132,8 @@ impl Language {
             | Self::Korean
             | Self::ChineseSimplified
             | Self::ChineseTraditional
-            | Self::Persian => '.',
+            | Self::Persian
+            | Self::Arabic => '.',
             _ => ',',
         }
     }
@@ -188,6 +198,7 @@ impl Language {
             Self::Albanian => langid!("sq"),
             Self::Vietnamese => langid!("vi"),
             Self::Persian => langid!("fa"),
+            Self::Arabic => langid!("ar"),
         }
     }
 

@@ -229,7 +229,10 @@ fn grip(
                 return;
             }
             let (start, origin) = (grab.width, grab.origin.get());
-            let travel = event.event.position.x - origin;
+            let travel = match i18n::mirrored() {
+                true => origin - event.event.position.x,
+                false => event.event.position.x - origin,
+            };
             let dragged = match side {
                 Side::Left => start + travel,
                 Side::Right => start - travel,

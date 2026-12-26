@@ -3,6 +3,7 @@ use crate::theme::ActiveTheme as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::KeepLeftToRight as _;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Div, DragMoveEvent, ElementId, Empty, Hsla, MouseButton, MouseDownEvent,
@@ -122,7 +123,9 @@ pub struct Scrubber {
 impl Scrubber {
     pub fn new(state: &ScrubberState, fraction: f32) -> Self {
         Self {
-            base: div().id(ElementId::Name(state.id.clone())),
+            base: div()
+                .id(ElementId::Name(state.id.clone()))
+                .keep_left_to_right(),
             id: state.id.clone(),
             bounds: state.bounds.clone(),
             fraction: fraction.clamp(0., 1.),

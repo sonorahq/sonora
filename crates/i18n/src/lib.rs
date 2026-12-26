@@ -104,6 +104,12 @@ pub fn set(language: Language) {
     ACTIVE.store(language as usize, Ordering::Relaxed);
 }
 
+/// Whether the interface is laid out right to left. Only a build with the `mirrored-layout`
+/// feature does so, for a right-to-left language.
+pub fn mirrored() -> bool {
+    cfg!(feature = "mirrored-layout") && language().right_to_left()
+}
+
 pub fn lookup(key: &str, args: Option<&FluentArgs>) -> SharedString {
     let active = language();
     if let Some(text) = format(active, key, args) {
@@ -302,6 +308,7 @@ mod tests {
             (Language::Polish, ["1 utwór", "2 utwory", "5 utworów"]),
             (Language::Czech, ["1 skladba", "2 skladby", "5 skladeb"]),
             (Language::Persian, ["1 آهنگ", "2 آهنگ", "5 آهنگ"]),
+            (Language::Arabic, ["أغنية واحدة", "أغنيتان", "5 أغانٍ"]),
         ];
 
         for (language, expected) in cases {

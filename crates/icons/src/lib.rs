@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::ptr;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use anyhow::Result;
 use gpui::{AssetSource, SharedString};
@@ -76,8 +76,30 @@ pub fn set(id: &str) {
     ACTIVE.store(chosen, Ordering::Relaxed);
 }
 
+static MIRRORED: AtomicBool = AtomicBool::new(false);
+
+/// Turns the icons that point along the reading direction around, for a right-to-left layout.
+pub fn set_mirrored(mirrored: bool) {
+    MIRRORED.store(mirrored, Ordering::Relaxed);
+}
+
 pub fn path(icon: impl AsRef<str>) -> SharedString {
-    shown_at(ACTIVE.load(Ordering::Relaxed), icon.as_ref())
+    let icon = match MIRRORED.load(Ordering::Relaxed) {
+        true => opposite(icon.as_ref()),
+        false => icon.as_ref(),
+    };
+    shown_at(ACTIVE.load(Ordering::Relaxed), icon)
+}
+
+/// The icon pointing the other way, for an arrow that follows the reading direction.
+fn opposite(icon: &str) -> &str {
+    match icon {
+        "icons/chevron-left.svg" => "icons/chevron-right.svg",
+        "icons/chevron-right.svg" => "icons/chevron-left.svg",
+        "icons/arrow-left.svg" => "icons/arrow-right.svg",
+        "icons/arrow-right.svg" => "icons/arrow-left.svg",
+        _ => icon,
+    }
 }
 
 pub fn shown(pack: &Pack, icon: impl AsRef<str>) -> SharedString {
@@ -167,6 +189,13 @@ fn stem(icon: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_arrows_along_the_reading_direction_turn_around() {
+        let turned = super::opposite("icons/chevron-left.svg");
+        assert_eq!(turned, "icons/chevron-right.svg");
+        assert_eq!(super::opposite("icons/play.svg"), "icons/play.svg");
+    }
+
     #[test]
     fn every_pack_has_its_own_pin() {
         for pack in super::packs() {

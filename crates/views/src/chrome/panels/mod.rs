@@ -1797,7 +1797,7 @@ fn tile(
             // and forth.
             let after = match slot.stacks() {
                 true => position.y > bounds.center().y,
-                false => position.x > bounds.center().x,
+                false => (position.x > bounds.center().x) != i18n::mirrored(),
             };
             Arranging::set_aim(Some((slot, rest + usize::from(after))), cx);
         });
