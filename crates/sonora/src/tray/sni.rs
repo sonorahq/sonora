@@ -1,13 +1,14 @@
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 
 use anyhow::{Context as _, Result};
 use ksni::blocking::{Handle, TrayMethods as _};
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
 use ksni::{Category, ToolTip};
+use state::TrayIconStyle;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{Art, Event, Shown};
+use super::{Art, Event, MUSIC_NOTE, Shown};
 
 const ID: &str = "sonora";
 const ICON_NAME: &str = "sonora";
@@ -35,7 +36,7 @@ impl Icon {
         *HOSTED.lock().unwrap_or_else(PoisonError::into_inner) = asking;
         let item = Item {
             sender,
-            pixmap: Arc::default(),
+            style: TrayIconStyle::Sonora,
             icon_name: icon_name(sandboxed()),
             shown: None,
         };
@@ -64,6 +65,16 @@ impl Icon {
         Ok(())
     }
 
+    pub fn set_style(&mut self, style: TrayIconStyle) -> Result<()> {
+        if self.item.style != style {
+            self.item.style = style;
+            if let Some(handle) = &self.handle {
+                handle.update(|item| item.style = style);
+            }
+        }
+        Ok(())
+    }
+
     pub fn show(&mut self, shown: &Shown) {
         let shown = shown.clone();
         match &self.handle {
@@ -87,9 +98,7 @@ fn spawn(item: Item) -> Result<Handle<Item>> {
 #[derive(Clone)]
 struct Item {
     sender: UnboundedSender<Event>,
-    /// The icon in every size a host may draw, decoded on the tray's own thread the first time a
-    /// host asks for it, so an icon that stays out of the tray decodes nothing.
-    pixmap: Arc<OnceLock<Vec<ksni::Icon>>>,
+    style: TrayIconStyle,
     icon_name: String,
     shown: Option<Shown>,
 }
@@ -133,11 +142,28 @@ impl ksni::Tray for Item {
     }
 
     fn icon_name(&self) -> String {
-        self.icon_name.clone()
+        match self.style {
+            TrayIconStyle::Sonora => self.icon_name.clone(),
+            // A host can prefer a themed name to the pixmap. This style is embedded in Sonora.
+            TrayIconStyle::MusicNote => String::new(),
+        }
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        self.pixmap.get_or_init(pixmap).clone()
+        static SONORA_PIXMAP: OnceLock<Vec<ksni::Icon>> = OnceLock::new();
+        static NOTE_PIXMAP: OnceLock<Vec<ksni::Icon>> = OnceLock::new();
+        match self.style {
+            TrayIconStyle::Sonora => SONORA_PIXMAP.get_or_init(|| {
+                pixmap(
+                    crate::assets::LINUX_ICONS
+                        .iter()
+                        .filter(|(size, _)| *size <= 64)
+                        .map(|(_, png)| *png),
+                )
+            }),
+            TrayIconStyle::MusicNote => NOTE_PIXMAP.get_or_init(|| pixmap(MUSIC_NOTE)),
+        }
+        .clone()
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -198,12 +224,10 @@ fn ask_hosted() -> bool {
     }
 }
 
-/// The app icon in the sizes a tray draws, as the ARGB pixmaps a status notifier host takes.
-fn pixmap() -> Vec<ksni::Icon> {
-    crate::assets::LINUX_ICONS
-        .iter()
-        .filter(|(size, _)| *size <= 64)
-        .filter_map(|(_, png)| match image::load_from_memory(png) {
+/// Converts embedded artwork to the ARGB pixmaps a status notifier host takes.
+fn pixmap(pngs: impl IntoIterator<Item = &'static [u8]>) -> Vec<ksni::Icon> {
+    pngs.into_iter()
+        .filter_map(|png| match image::load_from_memory(png) {
             Ok(image) => {
                 let image = image.into_rgba8();
                 let (width, height) = image.dimensions();
@@ -265,5 +289,45 @@ fn cover(art: Option<&Art>) -> Option<Vec<u8>> {
             log::warn!("tray: cannot encode the cover: {error:#}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ksni::Tray as _;
+
+    #[test]
+    fn alternate_style_publishes_its_pixmap_without_a_theme_name() {
+        let (sender, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut item = Item {
+            sender,
+            style: TrayIconStyle::Sonora,
+            icon_name: ICON_NAME.to_owned(),
+            shown: None,
+        };
+        assert_eq!(item.icon_name(), ICON_NAME);
+        let default_pixmaps = item.icon_pixmap();
+
+        item.style = TrayIconStyle::MusicNote;
+        assert!(item.icon_name().is_empty());
+        let pixmaps = item.icon_pixmap();
+        assert_eq!(
+            pixmaps
+                .iter()
+                .map(|icon| (icon.width, icon.height))
+                .collect::<Vec<_>>(),
+            [(18, 18), (36, 36)],
+        );
+        assert_eq!(&pixmaps[0].data[..4], &[0, 0, 0, 0]);
+        let opaque_background = (9 * 18 + 4) * 4;
+        assert_eq!(
+            &pixmaps[0].data[opaque_background..opaque_background + 4],
+            &[255, 79, 70, 184],
+        );
+
+        item.style = TrayIconStyle::Sonora;
+        assert_eq!(item.icon_name(), ICON_NAME);
+        assert_eq!(item.icon_pixmap()[0].data, default_pixmaps[0].data);
     }
 }

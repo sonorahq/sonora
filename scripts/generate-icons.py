@@ -410,7 +410,10 @@ def main():
 
         tray = assets / "tray"
         tray.mkdir(parents=True, exist_ok=True)
+        music_note = (tray / "music-note.svg").read_text(encoding="utf-8")
         for pixels in TRAY_SIZES:
+            alt = rasterize(music_note, pixels, workdir, f"note{pixels}")
+            (tray / f"music-note-{pixels}.png").write_bytes(alt)
             blob = rasterize(template_svg(master), pixels, workdir, f"t{pixels}")
             (tray / f"template-{pixels}.png").write_bytes(blob)
         for obsolete in ["template-32.png", "template-64.png", "sonora.png"]:
@@ -429,7 +432,7 @@ def main():
 
     print(
         f"icons: {len(LINUX_SIZES)} linux png, 1 linux svg, 1 icns, 1 ico,"
-        f" {len(TRAY_SIZES)} tray png, 1 readme svg, 1 macos svg, 1 windows svg"
+        f" {2 * len(TRAY_SIZES)} tray png, 1 readme svg, 1 macos svg, 1 windows svg"
         f"{', 1 icon bundle, 1 car' if compiled else ''}"
     )
 

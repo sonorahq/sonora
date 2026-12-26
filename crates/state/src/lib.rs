@@ -123,8 +123,9 @@ pub use session::{ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
     AppSettings, ConnectName, DiscordBadge, DiscordDisplay, DiscordName, FilterValue,
     FullscreenControlsAutohide, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT,
-    SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens, equalizer_profile_label,
-    mini_player_placement, remember_mini_player, remember_window, window_placement,
+    SideTab, ThemeFamily, ThemeOffer, ThemeVariant, TrayIconStyle, VisualizerScreens,
+    equalizer_profile_label, mini_player_placement, remember_mini_player, remember_window,
+    window_placement,
 };
 pub use signal::{Following, Signal};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};

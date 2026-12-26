@@ -179,6 +179,7 @@ enum Slot {
     Language,
     Tray,
     TrayIcon,
+    TrayIconStyle,
     NowPlayingOnFileOpen,
     TaskbarProgress,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -1054,6 +1055,10 @@ impl SettingsView {
                 t!("settings-close-to-tray-detail"),
             ),
             Slot::TrayIcon => (t!("settings-tray-icon"), t!("settings-tray-icon-detail")),
+            Slot::TrayIconStyle => (
+                t!("settings-tray-icon-style"),
+                t!("settings-tray-icon-style-detail"),
+            ),
             Slot::NowPlayingOnFileOpen => (
                 t!("settings-now-playing-on-file-open"),
                 t!("settings-now-playing-on-file-open-detail"),
@@ -1396,6 +1401,7 @@ impl SettingsView {
             Slot::Language => self.language_row(cx),
             Slot::Tray => self.tray_row(cx),
             Slot::TrayIcon => self.tray_icon_row(cx),
+            Slot::TrayIconStyle => self.tray_icon_style_row(cx),
             Slot::NowPlayingOnFileOpen => self.now_playing_on_file_open_row(cx),
             Slot::TaskbarProgress => self.taskbar_progress_row(cx),
             Slot::Accounts => div().into_any_element(),

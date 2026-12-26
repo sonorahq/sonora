@@ -19,6 +19,11 @@ use native::Icon;
 #[cfg(target_os = "linux")]
 use sni::Icon;
 
+const MUSIC_NOTE: [&[u8]; 2] = [
+    artwork!("tray/music-note-18.png"),
+    artwork!("tray/music-note-36.png"),
+];
+
 const CAPTION_LIMIT: usize = 26;
 
 /// The longest side of the cover handed to the menu. macOS draws it 18pt tall whatever it
@@ -186,10 +191,14 @@ impl Tray {
         tray
     }
 
-    /// Puts the icon in the tray, or takes it out, following `tray_icon` alone. An icon that cannot
-    /// be placed turns `tray_icon` off and says so.
+    /// Updates the tray artwork and visibility from settings. A failed placement turns the
+    /// visibility setting off and says so.
     fn place(&mut self, cx: &mut Context<Self>) {
-        let placed = Sonora::global(cx).settings.read(cx).tray_icon();
+        let settings = Sonora::global(cx).settings.read(cx);
+        let placed = settings.tray_icon();
+        if let Err(error) = self.icon.set_style(settings.tray_icon_style()) {
+            log::warn!("tray: cannot change the tray icon style: {error:#}");
+        }
         if placed == self.placed {
             return;
         }
