@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use state::TrayIconStyle;
 use tokio::sync::mpsc::UnboundedSender;
 use tray_icon::menu::{
     CheckMenuItem, Icon as MenuIcon, IconMenuItem, Menu, MenuEvent, MenuId, MenuItem,
@@ -8,7 +9,7 @@ use tray_icon::menu::{
 };
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use super::{Art, Event, Shown};
+use super::{Art, Event, MUSIC_NOTE, Shown};
 
 const TOOLTIP: &str = "Sonora";
 #[cfg(target_os = "macos")]
@@ -23,8 +24,8 @@ const TEMPLATE_POINTS: f64 = 18.;
 /// The tray icon and its menu. The status item is built the first time it goes into the tray, so
 /// a Sonora started with the icon off never shows it, not even for a frame.
 pub struct Icon {
-    /// The Sonora logo the status item is built with.
     logo: tray_icon::Icon,
+    style: TrayIconStyle,
     menu: Menu,
     icon: Option<TrayIcon>,
     /// The last caption, for the tooltip of a status item built after it was shown.
@@ -97,6 +98,7 @@ impl Icon {
 
         Some(Self {
             logo,
+            style: TrayIconStyle::Sonora,
             menu,
             icon: None,
             tooltip: TOOLTIP.to_owned(),
@@ -116,9 +118,15 @@ impl Icon {
         true
     }
 
-    /// Puts the icon in the tray, or takes it out. The status item stays alive once built, so the
-    /// menu and its handlers survive a round trip.
+    /// Puts the icon in the tray, or takes it out. The menu and its handlers survive either way.
     pub fn place(&mut self, placed: bool) -> Result<()> {
+        // AppKit removes the status item when hidden. Rebuild it through `build` next time so the
+        // current artwork is installed on its new button.
+        #[cfg(target_os = "macos")]
+        if !placed {
+            self.icon = None;
+            return Ok(());
+        }
         match &self.icon {
             Some(icon) => icon
                 .set_visible(placed)
@@ -126,6 +134,31 @@ impl Icon {
             None if placed => self.icon = Some(self.build()?),
             None => {}
         }
+        Ok(())
+    }
+
+    /// Updates the existing status item in place, keeping the menu and click handlers.
+    pub fn set_style(&mut self, style: TrayIconStyle) -> Result<()> {
+        if self.style == style {
+            return Ok(());
+        }
+        #[cfg(windows)]
+        {
+            let logo = match style {
+                TrayIconStyle::Sonora => logo()?,
+                TrayIconStyle::MusicNote => note_icon()?,
+            };
+            if let Some(icon) = &self.icon {
+                icon.set_icon(Some(logo.clone()))
+                    .context("cannot set the tray icon")?;
+            }
+            self.logo = logo;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(icon) = &self.icon {
+            set_status_image(icon, style)?;
+        }
+        self.style = style;
         Ok(())
     }
 
@@ -144,7 +177,7 @@ impl Icon {
             .context("cannot build the status item")?;
         #[cfg(target_os = "macos")]
         {
-            set_template(&icon)?;
+            set_status_image(&icon, self.style)?;
             keep_cover(&icon);
         }
         Ok(icon)
@@ -174,20 +207,41 @@ impl Icon {
     }
 }
 
-/// Loads the Windows artwork from the executable at the system tray's current pixel size.
+/// The icon dimensions Windows uses for the system tray at the current system DPI.
 #[cfg(windows)]
-fn logo() -> Result<tray_icon::Icon> {
+fn tray_size() -> (u32, u32) {
     use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
     use windows::Win32::UI::WindowsAndMessaging::{SM_CXSMICON, SM_CYSMICON};
 
-    let size = unsafe {
+    unsafe {
         let dpi = GetDpiForSystem();
         (
             GetSystemMetricsForDpi(SM_CXSMICON, dpi) as u32,
             GetSystemMetricsForDpi(SM_CYSMICON, dpi) as u32,
         )
+    }
+}
+
+/// Loads the default Windows artwork from the executable.
+#[cfg(windows)]
+fn logo() -> Result<tray_icon::Icon> {
+    tray_icon::Icon::from_resource(1, Some(tray_size()))
+        .context("cannot load the tray icon resource")
+}
+
+#[cfg(windows)]
+fn note_icon() -> Result<tray_icon::Icon> {
+    let (width, height) = tray_size();
+    let png = match width.max(height) <= 18 {
+        true => MUSIC_NOTE[0],
+        false => MUSIC_NOTE[1],
     };
-    tray_icon::Icon::from_resource(1, Some(size)).context("cannot load the tray icon resource")
+    let image = image::load_from_memory(png)
+        .context("cannot decode the music note tray icon")?
+        .resize_exact(width, height, image::imageops::FilterType::Lanczos3)
+        .into_rgba8();
+    tray_icon::Icon::from_rgba(image.into_raw(), width, height)
+        .context("cannot build the music note tray icon")
 }
 
 #[cfg(target_os = "macos")]
@@ -202,7 +256,7 @@ fn logo() -> Result<tray_icon::Icon> {
 
 /// Installs both pixel densities at 18 points so AppKit can choose without resampling.
 #[cfg(target_os = "macos")]
-fn set_template(icon: &TrayIcon) -> Result<()> {
+fn set_status_image(icon: &TrayIcon, style: TrayIconStyle) -> Result<()> {
     use objc2::AnyThread as _;
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSImage;
@@ -215,18 +269,22 @@ fn set_template(icon: &TrayIcon) -> Result<()> {
         .and_then(|item| item.button(mtm))
         .context("cannot find the status item button")?;
     let size = NSSize::new(TEMPLATE_POINTS, TEMPLATE_POINTS);
-    let template = NSImage::initWithSize(NSImage::alloc(), size);
-    for png in TEMPLATES {
+    let status_image = NSImage::initWithSize(NSImage::alloc(), size);
+    let representations = match style {
+        TrayIconStyle::Sonora => TEMPLATES,
+        TrayIconStyle::MusicNote => MUSIC_NOTE,
+    };
+    for png in representations {
         let data = NSData::with_bytes(png);
         let image = NSImage::initWithData(NSImage::alloc(), &data)
             .context("cannot decode the tray template representation")?;
         for representation in image.representations() {
             representation.setSize(size);
-            template.addRepresentation(&representation);
+            status_image.addRepresentation(&representation);
         }
     }
-    template.setTemplate(true);
-    button.setImage(Some(&template));
+    status_image.setTemplate(style == TrayIconStyle::Sonora);
+    button.setImage(Some(&status_image));
     Ok(())
 }
 

@@ -16,6 +16,8 @@ const ARTWORK: &[&str] = &[
     "linux/icons/hicolor/512x512/apps/sonora.png",
     "macos/sonora.svg",
     "macos/sonora.icns",
+    "tray/music-note-18.png",
+    "tray/music-note-36.png",
     "tray/template-18.png",
     "tray/template-36.png",
     "windows/sonora.svg",

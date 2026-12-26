@@ -478,6 +478,17 @@ struct General {
     launch_at_login: bool,
     close_to_tray: bool,
     tray_icon: bool,
+    tray_icon_style: TrayIconStyle,
+}
+
+/// The artwork used for Sonora's system tray item.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TrayIconStyle {
+    MusicNote,
+    #[default]
+    #[serde(other)]
+    Sonora,
 }
 
 /// The `[updates]` table: how new releases are found and installed.
@@ -950,6 +961,7 @@ impl Default for General {
             launch_at_login: false,
             close_to_tray: true,
             tray_icon: true,
+            tray_icon_style: TrayIconStyle::default(),
         }
     }
 }
@@ -1876,6 +1888,10 @@ impl AppSettings {
         self.values.general.tray_icon
     }
 
+    pub fn tray_icon_style(&self) -> TrayIconStyle {
+        self.values.general.tray_icon_style
+    }
+
     pub fn launch_at_login(&self) -> bool {
         self.values.general.launch_at_login
     }
@@ -2689,6 +2705,11 @@ impl AppSettings {
 
     pub fn set_tray_icon(&mut self, tray_icon: bool, cx: &mut Context<Self>) {
         self.values.general.tray_icon = tray_icon;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_tray_icon_style(&mut self, style: TrayIconStyle, cx: &mut Context<Self>) {
+        self.values.general.tray_icon_style = style;
         self.schedule_save(cx);
     }
 
@@ -4185,6 +4206,23 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use music::equalizer::{Curve, Preamp};
     use ui::PinKind;
+
+    #[test]
+    fn tray_icon_style_is_backward_compatible_and_persists() {
+        let previous = "[general]\ntray_icon = false\n";
+        let mut values = file::read(previous).unwrap();
+        assert!(!values.general.tray_icon);
+        assert_eq!(values.general.tray_icon_style, TrayIconStyle::Sonora);
+
+        let future = file::read("[general]\ntray_icon_style = \"future-style\"\n").unwrap();
+        assert_eq!(future.general.tray_icon_style, TrayIconStyle::Sonora);
+
+        values.general.tray_icon_style = TrayIconStyle::MusicNote;
+        let saved = file::write(&values, previous).unwrap();
+        let loaded = file::read(&saved).unwrap();
+        assert_eq!(loaded.general.tray_icon_style, TrayIconStyle::MusicNote);
+        assert!(!loaded.general.tray_icon);
+    }
 
     #[test]
     fn profile_events_include_atomic_replacements_and_folder_changes() {
