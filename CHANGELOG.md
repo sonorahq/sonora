@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Home has a row of stations and smart playlists.
+
 ### Fixed
 
 - What others share stays off your network behind a proxy and after restarts.
