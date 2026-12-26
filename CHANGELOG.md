@@ -16,6 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - What others share stays off your network behind a proxy and after restarts.
 - Player controls respond in Spotify Jams that Soloist plays.
 - Spotify recovers in seconds after your network drops, Jam links included.
+- Songs and covers no longer go missing as you scroll a page you just opened.
+- The page no longer jumps for a moment as Now playing opens.
 
 ## [0.55.2] - 2026-12-26
 
