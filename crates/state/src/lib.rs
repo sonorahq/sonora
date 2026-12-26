@@ -44,7 +44,6 @@ mod search;
 mod session;
 mod settings;
 mod signal;
-mod smart;
 mod soloist;
 mod song;
 mod sponsorblock;
@@ -69,6 +68,7 @@ pub use control::Control;
 pub use cover::Cover;
 pub use detail::{Detail, DetailEvent};
 pub use devices::Devices;
+pub use discord::song_page as discord_song_page;
 pub use downloads::{Active, Downloads, DownloadsChanged, Pending, Remaining, downloaded};
 pub use drm::{CdmState, Drm};
 pub use equalizer::Equalizer;
@@ -121,13 +121,12 @@ pub use scrobble::{ScrobbleRow, ScrobbleState, Scrobbling};
 pub use search::{Picked, Search};
 pub use session::{ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
-    AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
-    PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT, SideTab, ThemeFamily,
-    ThemeOffer, ThemeVariant, VisualizerScreens, equalizer_profile_label, mini_player_placement,
-    remember_mini_player, remember_window, window_placement,
+    AppSettings, ConnectName, DiscordBadge, DiscordDisplay, DiscordName, FilterValue,
+    FullscreenControlsAutohide, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT,
+    SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens, equalizer_profile_label,
+    mini_player_placement, remember_mini_player, remember_window, window_placement,
 };
 pub use signal::{Following, Signal};
-pub use smart::SmartShuffle;
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
 pub use sponsorblock::SponsorBlock;
@@ -328,7 +327,6 @@ pub struct Sonora {
     pub ai_filter: Entity<AiFilter>,
     /// Mixes recommendations into the queue while smart shuffle is on. Nothing reads it; it is
     /// held so that it keeps watching the queue.
-    pub smart_shuffle: Entity<SmartShuffle>,
     /// The window that mints YouTube's proof-of-origin token. Nothing reads it; it is held so
     /// that it keeps ticking.
     pub potoken: Entity<potoken::PoToken>,
@@ -522,17 +520,7 @@ pub fn init(
             cx,
         )
     });
-    let smart_shuffle = cx.new(|cx| {
-        SmartShuffle::new(
-            playback.clone(),
-            queue.clone(),
-            session.clone(),
-            settings.clone(),
-            devices.clone(),
-            &network,
-            cx,
-        )
-    });
+    playback.update(cx, |playback, cx| playback.follow(&devices, &network, cx));
     let listening = cx.new(|cx| {
         Listening::new(
             playback.clone(),
@@ -571,7 +559,6 @@ pub fn init(
         ahead,
         sponsorblock,
         ai_filter,
-        smart_shuffle,
         session,
         control,
         comments,

@@ -301,8 +301,19 @@ impl Root {
 
         let io = Io::global(cx);
         let newest = Sonora::global(cx).releases.clone();
-        let home_state =
-            cx.new(|cx| Home::new(library.clone(), session.clone(), newest, io.clone(), cx));
+        let settings = Sonora::global(cx).settings.clone();
+        let plays = Sonora::global(cx).history.clone();
+        let home_state = cx.new(|cx| {
+            Home::new(
+                library.clone(),
+                session.clone(),
+                settings,
+                newest,
+                plays,
+                io.clone(),
+                cx,
+            )
+        });
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));

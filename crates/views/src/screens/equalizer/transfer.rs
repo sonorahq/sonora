@@ -55,7 +55,10 @@ impl EqualizerView {
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        let Some(text) = cx
+            .read_clipboard(gpui::ClipboardKind::Standard)
+            .and_then(|item| item.text())
+        else {
             Toasts::show(Outcome::Failed, "equalizer-paste-empty", cx);
             return;
         };
@@ -116,7 +119,10 @@ impl EqualizerView {
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         let text = self.equalizer.read(cx).export();
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.write_clipboard(
+            gpui::ClipboardKind::Standard,
+            ClipboardItem::new_string(text),
+        );
         Toasts::show(Outcome::Done, "equalizer-copied", cx);
     }
 

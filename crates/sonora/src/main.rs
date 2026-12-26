@@ -47,6 +47,9 @@ const FIRST_SIZE: Size<Pixels> = size(px(920.), px(640.));
 /// burst has to stay quiet before it's considered over, so every file lands in one queue
 /// instead of racing the others in.
 const OPEN_COALESCE: Duration = Duration::from_millis(250);
+/// How long quitting waits for Spotify to answer a sign-in renewal. Windows ends an app that takes
+/// more than five seconds to close as the computer shuts down.
+const RENEWAL_WAIT: Duration = Duration::from_secs(3);
 /// What makes a smaller copy of a cover from each provider's image server. Each answers only for
 /// the urls its own provider hands out, so at most one of them rewrites any url.
 const THUMBNAILS: [fn(&str, u32) -> Option<String>; 8] = [
@@ -179,7 +182,14 @@ fn main() -> ExitCode {
             Arc::new(lyric_sources::netease::NetEase::new(lyrics_http.clone())),
             Arc::new(lyric_sources::genius::Genius::new(lyrics_http)),
         ];
+        let runtime = io.handle();
         state::init(cx, io, database, providers, local_provider, lyrics);
+        // gpui gives quit handlers 200 ms, too short for a renewal, so this one blocks.
+        cx.on_app_quit(move |_| {
+            finish_renewals(&runtime);
+            std::future::ready(())
+        })
+        .detach();
         #[cfg(target_os = "windows")]
         state::install_rounded_window_hook(set_corner_preference, cx);
         #[cfg(target_os = "macos")]
@@ -347,6 +357,16 @@ fn destination(linked: &Linked) -> Option<Destination> {
         Linked::Playlist(id) => Some(Destination::Playlist(id.clone().into())),
         Linked::User(id) => Some(Destination::User(id.clone().into())),
         Linked::Station(_) | Linked::Jam(_) | Linked::Short => None,
+    }
+}
+
+/// Blocks until Spotify's sign-in is safe on disk, for at most [`RENEWAL_WAIT`]. Exiting between
+/// Spotify sending a new refresh token and Sonora saving it signs the account out.
+fn finish_renewals(runtime: &tokio::runtime::Handle) {
+    let finished = runtime
+        .block_on(async { tokio::time::timeout(RENEWAL_WAIT, spotify::finish_renewals()).await });
+    if finished.is_err() {
+        log::warn!("sonora: quitting before spotify answered the sign-in renewal");
     }
 }
 

@@ -1,7 +1,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Global, NavigationDirection, Pixels, Point, ScrollEvent, ScrollHandle, TouchPhase, px,
+    App, Global, NavigationDirection, Pixels, Point, ScrollEvent, ScrollHandle, Size, TouchPhase,
+    px,
 };
 
 /// How far two fingers travel sideways before the swipe turns the page.
@@ -35,7 +36,7 @@ impl Swipe {
     /// runs before the page's.
     pub fn hold(event: &ScrollEvent, scroll: &ScrollHandle, cx: &mut App) {
         if event.delta.precise()
-            && event.delta.pixel_delta(px(1.)).x != Pixels::ZERO
+            && event.delta.pixel_delta(px(1.), Size::default()).x != Pixels::ZERO
             && scroll.max_offset().x > Pixels::ZERO
         {
             cx.default_global::<Swipe>().held = true;
@@ -77,7 +78,7 @@ impl Swipe {
                 return None;
             }
         };
-        swipe.travel += event.delta.pixel_delta(px(1.));
+        swipe.travel += event.delta.pixel_delta(px(1.), Size::default());
         let Point { x, y } = swipe.travel;
         if y.abs() > DRIFT && y.abs() > x.abs() {
             swipe.spent = true;

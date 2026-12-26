@@ -485,13 +485,7 @@ impl ArtistView {
         window: &Window,
         cx: &App,
     ) -> Pixels {
-        let count = self
-            .detail
-            .read(cx)
-            .albums()
-            .iter()
-            .filter(|album| filter.matches(album.release_type))
-            .count();
+        let count = releases_in(self.detail.read(cx), filter).count();
         let visible = match expanded {
             true => count,
             false => count.min(columns * RELEASE_ROWS),
@@ -542,7 +536,10 @@ impl ArtistView {
     }
 
     fn release_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let upward = event.delta.pixel_delta(window.line_height()).y;
+        let upward = event
+            .delta
+            .pixel_delta(window.line_height(), window.viewport_size())
+            .y;
         if upward <= Pixels::ZERO || self.release_padding <= Pixels::ZERO {
             return;
         }
@@ -552,13 +549,7 @@ impl ArtistView {
     /// How many releases the grid lists at a given packing: every one that passes the filter
     /// while it is expanded, and the first two rows of them while it is not.
     fn shown_releases(&self, columns: usize, cx: &App) -> usize {
-        let count = self
-            .detail
-            .read(cx)
-            .albums()
-            .iter()
-            .filter(|album| self.release_filter.matches(album.release_type))
-            .count();
+        let count = releases_in(self.detail.read(cx), self.release_filter).count();
 
         match self.releases_expanded {
             true => count,
@@ -698,11 +689,7 @@ impl ArtistView {
                 .into_any_element(),
             false => {
                 let columns = grid.columns.max(1);
-                let shown: Rc<[usize]> = albums
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, album)| self.release_filter.matches(album.release_type))
-                    .map(|(index, _)| index)
+                let shown: Rc<[usize]> = releases_in(detail, self.release_filter)
                     .take(match self.releases_expanded {
                         true => usize::MAX,
                         false => columns * RELEASE_ROWS,
@@ -799,13 +786,7 @@ impl ArtistView {
     }
 
     fn release_toggle(&self, columns: usize, cx: &mut Context<Self>) -> Option<Button> {
-        let count = self
-            .detail
-            .read(cx)
-            .albums()
-            .iter()
-            .filter(|album| self.release_filter.matches(album.release_type))
-            .count();
+        let count = releases_in(self.detail.read(cx), self.release_filter).count();
         let more = self.detail.read(cx).has_more_releases()
             && self.release_filter.matches(ReleaseType::Single);
         if count <= columns * RELEASE_ROWS && !more {
@@ -1314,6 +1295,20 @@ fn artist_meta(listeners: Option<SharedString>, followers: Option<SharedString>)
         Some(followers) => strip.item(Label::new(followers).spoken("artist-followers")),
         None => strip,
     }
+}
+
+/// Where the releases that pass `filter` stand among the artist's albums, newest first. A filter
+/// that lets singles through leaves out what a page of them still to come would push down.
+fn releases_in(detail: &ArtistDetail, filter: ReleaseFilter) -> impl Iterator<Item = usize> + '_ {
+    let albums = match filter.matches(ReleaseType::Single) {
+        true => detail.settled_albums(),
+        false => detail.albums(),
+    };
+    albums
+        .iter()
+        .enumerate()
+        .filter(move |(_, album)| filter.matches(album.release_type))
+        .map(|(index, _)| index)
 }
 
 fn release_gap(window: &Window) -> Pixels {

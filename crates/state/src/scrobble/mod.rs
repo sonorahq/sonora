@@ -12,6 +12,7 @@ use archive::backlog::{self, Backlog, Submit};
 use futures::future::join_all;
 use gpui::{App, Context, Entity, SharedString, Task};
 use logic::connect::collection_of;
+use logic::heard::Heard;
 use music::connect::Collection;
 use music::{Cause, MusicApi, Report, Stream, Track, TrackId};
 use scrobble::relay::{
@@ -27,8 +28,8 @@ use storage::Database;
 
 use crate::playback::PlaybackEvent;
 use crate::{
-    AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, Shelf, Toast,
-    Toasts, join,
+    AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, SessionEvent,
+    Shelf, Toast, Toasts, join,
 };
 
 /// What the settings row says when a link did not go through. The failure itself is in the log.
@@ -199,6 +200,8 @@ pub struct Scrobbling {
     listened: Duration,
     /// When the stretch playing right now began, `None` while paused or loading.
     since: Option<Instant>,
+    /// The parts of the track the current play was heard in.
+    heard: Heard,
     /// Whether the current play has already gone to the provider it came from.
     reported: bool,
     /// Where the current track was last heard, for the report that says it stopped.
@@ -250,6 +253,15 @@ impl Scrobbling {
             PlaybackEvent::Paused | PlaybackEvent::Seeked => this.moved(cx),
         })
         .detach();
+        // the next account's client may already be in place, so the play cannot be handed over
+        cx.subscribe(&session, |this, _, event, _| {
+            let streaming = this.current.as_ref().is_some_and(|id| !id.is_local());
+            if matches!(event, SessionEvent::SignedOut) && streaming {
+                this.left = Cause::Listener;
+                this.forget();
+            }
+        })
+        .detach();
         cx.observe(&playback, |this, _, cx| this.tick(cx)).detach();
         // whether a play has earned its listen is checked on every position report
         let ticks = playback.read(cx).ticks().clone();
@@ -292,6 +304,7 @@ impl Scrobbling {
             started: SystemTime::now(),
             listened: Duration::ZERO,
             since: None,
+            heard: Heard::default(),
             reported: false,
             position: Duration::ZERO,
             length: Duration::ZERO,
@@ -518,6 +531,7 @@ impl Scrobbling {
             self.started = SystemTime::now();
             self.listened = Duration::ZERO;
             self.since = None;
+            self.heard = Heard::default();
             self.reported = false;
             for row in &mut self.rows {
                 row.sent = false;
@@ -580,8 +594,15 @@ impl Scrobbling {
             self.stream(Cause::Listener, cx);
         }
         self.report(Report::Stopped, cx);
+        self.forget();
+    }
+
+    /// Drops the current play without telling its provider, and takes the status back from the
+    /// services.
+    fn forget(&mut self) {
         self.play = None;
         self.current = None;
+        self.heard = Heard::default();
         self.reported = false;
         self.listened = Duration::ZERO;
         self.since = None;
@@ -591,8 +612,10 @@ impl Scrobbling {
         }
     }
 
-    /// Opens or closes the stretch of listening as playback starts or stops moving.
+    /// Opens or closes the stretch of listening as playback starts, stops or jumps, from the last
+    /// position heard.
     fn listening(&mut self, playing: bool) {
+        self.heard.follow(playing, self.position, SystemTime::now());
         match (playing, self.since) {
             (true, None) => self.since = Some(Instant::now()),
             (false, Some(since)) => {
@@ -620,6 +643,7 @@ impl Scrobbling {
             started: self.started,
             ended: SystemTime::now(),
             played: self.time_listened(),
+            stretches: std::mem::take(&mut self.heard).finish(),
             began: self.began,
             stopped: self.left,
             shuffle: self.shuffle,

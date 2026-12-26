@@ -36,8 +36,12 @@ const SWAP_FROM: f32 = 0.4;
 const SWAP_REST: f32 = 0.002;
 /// How close the progress bar has to come to the amount done to stop moving.
 const FILL_REST: f32 = 0.001;
-/// Where the README says what to install alongside Sonora.
-const INSTALL: &str = "https://github.com/sonorahq/sonora#linux";
+/// Where the FAQ explains the missing ALSA plugin.
+const BRIDGE_FAQ: &str = "https://sonorahq.org/faq#linux-no-sound";
+/// Where the FAQ explains an output device that would not open.
+const OUTPUT_FAQ: &str = "https://sonorahq.org/faq#no-sound-output";
+/// Where the FAQ explains the missing browser engine.
+const WEB_ENGINE_FAQ: &str = "https://sonorahq.org/faq#sign-in-window";
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -144,7 +148,7 @@ impl AppNotice {
     }
 
     fn requirement(&self, requirement: Requirement) -> Card {
-        let (id, icon, title, detail) = match requirement {
+        let (id, icon, title, detail, help, page) = match requirement {
             Requirement::AudioBridge(server) => (
                 "requirement-audio-bridge",
                 "icons/volume-x.svg",
@@ -156,18 +160,24 @@ impl AppNotice {
                         SoundServer::PulseAudio => "pulseaudio",
                     }
                 ),
+                t!("requirement-help"),
+                BRIDGE_FAQ,
             ),
             Requirement::AudioOutput => (
                 "requirement-audio-output",
                 "icons/volume-x.svg",
                 t!("requirement-audio-output-title"),
                 t!("requirement-audio-output"),
+                t!("toast-why"),
+                OUTPUT_FAQ,
             ),
             Requirement::WebEngine => (
                 "requirement-web-engine",
                 "icons/circle-alert.svg",
                 t!("requirement-web-engine-title"),
                 t!("requirement-web-engine"),
+                t!("requirement-help"),
+                WEB_ENGINE_FAQ,
             ),
         };
         let close = self.requirements.clone();
@@ -189,8 +199,8 @@ impl AppNotice {
             )),
             link: Some(link(
                 SharedString::from(format!("{id}-help")),
-                t!("requirement-help"),
-                INSTALL.to_owned(),
+                help,
+                page.to_owned(),
             )),
             actions: Vec::new(),
             progress: None,

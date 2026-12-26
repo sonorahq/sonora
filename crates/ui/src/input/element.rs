@@ -343,7 +343,7 @@ impl Render for Input {
         let empty = self.selected_range.is_empty();
         let context_menu = self.context_menu.map(|position| {
             let paste = cx
-                .read_from_clipboard()
+                .read_clipboard(gpui::ClipboardKind::Standard)
                 .and_then(|item| item.text())
                 .is_some();
             Popup::new(

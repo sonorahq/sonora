@@ -17,14 +17,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Start and join Spotify Jams while Soloist plays Spotify.
 - `sonora current` shows the codec, sample rate, transcoding and output device.
 - Discord shows the exact release cover for local files with MusicBrainz tags.
+- New releases from artists you follow on Tidal, Deezer and SoundCloud.
+- Choose whether Discord's member list shows the status name, artist or title.
+- Equalizer profiles update live when edited outside Sonora.
+- Songs you play on Tidal show in Tidal's Recently played.
 
 ### Changed
 
 - Plain lyrics you scroll yourself stay put until you press follow.
 - The mini player's heart sits beside its close button.
+- Quick picks made from your library include albums and new songs.
+- Home opens with Recently played and New releases on every service.
 
 ### Fixed
 
+- Apple Music songs that stopped playing after an earlier play work again.
+- Clearing the queue stops its radio or station from refilling.
 - Internet radio stations keep playing when the provider is unreachable.
 - Output devices stay listed while Direct to hardware holds a DAC on Linux.
 - Plain lyrics scroll smoothly instead of a pixel at a time.
@@ -33,8 +41,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Touchpad volume swipes turn gently and follow natural scrolling.
 - Touchpad scrolling on Linux is faster, glides further and stops under resting fingers.
 - Screen readers and accessibility tools on Wayland see window bounds.
+- Opening the mini player no longer crashes Sonora on some Macs.
 - Blurred visualizer bars no longer flicker dark along the bottom of the player.
 - Spotify keeps working after the computer wakes from a long sleep.
+- Tidal albums on High and Low quality play without a gap between songs.
+- Symlinked themes load, so Home Manager can manage them.
+- Artist pages list albums and singles together, newest first.
+- Shutting down the computer no longer signs you out of Spotify.
+- Spotify covers in Recently played are sharp.
 
 ## [0.55.1] - 2026-12-20
 

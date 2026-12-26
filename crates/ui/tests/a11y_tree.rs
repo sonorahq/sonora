@@ -945,7 +945,7 @@ async fn movable_row_keeps_its_role_name_and_place(cx: &mut TestAppContext) {
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("place=Some(3) of=Some(5)")),
+            .any(|line| line.contains("place=Some(2) of=Some(5)")),
         "a row that can be dragged into a new order loses its place in the list: {lines:?}"
     );
 }

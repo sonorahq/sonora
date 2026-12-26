@@ -738,7 +738,10 @@ impl Input {
         if range.is_empty() {
             return false;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(self.content[range].to_owned()));
+        cx.write_clipboard(
+            gpui::ClipboardKind::Standard,
+            ClipboardItem::new_string(self.content[range].to_owned()),
+        );
         true
     }
 
@@ -753,7 +756,10 @@ impl Input {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        let Some(pasted) = cx
+            .read_clipboard(gpui::ClipboardKind::Standard)
+            .and_then(|item| item.text())
+        else {
             return;
         };
         self.insert_pasted(&pasted, window, cx);
@@ -767,7 +773,10 @@ impl Input {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pasted) = cx.read_from_primary().and_then(|item| item.text()) else {
+        let Some(pasted) = cx
+            .read_clipboard(gpui::ClipboardKind::Primary)
+            .and_then(|item| item.text())
+        else {
             return;
         };
         self.selected_word = None;
@@ -786,7 +795,10 @@ impl Input {
         window: &mut Window,
         _: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "macos")]
         window.show_character_palette();
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
     }
 
     fn select_word(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -958,7 +970,10 @@ impl Input {
         if self.masked || range.is_empty() {
             return;
         }
-        cx.write_to_primary(ClipboardItem::new_string(self.content[range].to_owned()));
+        cx.write_clipboard(
+            gpui::ClipboardKind::Primary,
+            ClipboardItem::new_string(self.content[range].to_owned()),
+        );
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
