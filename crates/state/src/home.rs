@@ -16,8 +16,8 @@ use tokio::task::AbortHandle;
 
 use crate::releases::account;
 use crate::{
-    AppSettings, History, Io, Library, LibraryPart, LibraryState, Network, Releases, Session,
-    SessionEvent, Shelf, join,
+    AppSettings, History, Io, Library, LibraryPart, LibraryState, Network, Reconnected, Releases,
+    Session, SessionEvent, Shelf, join,
 };
 
 const STATIONS_TITLE: &str = "home-stations";
@@ -152,6 +152,12 @@ impl Home {
                 this.loads.cancel_smart();
                 this.read_smart(cx);
             }
+        })
+        .detach();
+
+        // The provider session may stay signed in while the connection is down.
+        cx.subscribe(&Network::global(cx), |this, _, _: &Reconnected, cx| {
+            this.read_smart(cx);
         })
         .detach();
 
@@ -440,6 +446,7 @@ impl Home {
                     }
                     Err(error) => {
                         this.loads.smart = SmartRead::Unread;
+                        crate::noted(&error, cx);
                         log::warn!("home: cannot load smart playlists: {error:#}");
                     }
                 }
@@ -519,9 +526,9 @@ impl Home {
     /// picks, then the provider's shelves of anything else. With the page in view a shelf already
     /// drawn stays where it is with the cards it has, and one that only arrives now goes to the
     /// end, so nothing moves under the listener's eyes, and one whose cards are gone stays as it
-    /// was drawn. Out of sight each goes to its place at the top. While the feed is still on its
-    /// way and has brought no shelf yet, the added ones wait for it rather than be pushed aside
-    /// when it lands.
+    /// was drawn. Stations can append new cards while visible. Out of sight each shelf goes to
+    /// its place at the top. While the feed is still on its way and has brought no shelf yet,
+    /// the added ones wait for it rather than be pushed aside when it lands.
     fn compose(&mut self) {
         let smart = match &self.loads.smart {
             SmartRead::Ready(playlists) => playlists.as_slice(),
@@ -553,11 +560,18 @@ impl Home {
                         .filter(|page| !page.is_empty()),
                 ),
             };
+        // A held lot can still contribute new station cards without changing its drawn shelves.
+        let (recent, sections) = match &self.pending {
+            Some(feed) => (
+                &feed.listen_again[..feed.listen_again.len().min(RECENT_LIMIT)],
+                feed.sections.as_slice(),
+            ),
+            None => (self.recent.as_slice(), self.sections.as_slice()),
+        };
+        let stations = stations_shelf(self.plays_stations, recent, sections, smart);
         if let Some((at, shelf)) = shown {
-            page.insert(at.min(page.len()), shelf.clone());
-        } else if let Some(shelf) =
-            stations_shelf(self.plays_stations, &self.recent, &self.sections, smart)
-        {
+            page.insert(at.min(page.len()), extend_drawn_stations(shelf, stations));
+        } else if let Some(shelf) = stations {
             let at = match drawn {
                 Some(_) => page.len(),
                 None => 0,
@@ -726,6 +740,27 @@ fn items(tracks: &[Track]) -> Vec<GenreItem> {
     tracks.iter().cloned().map(GenreItem::Track).collect()
 }
 
+/// Updates a visible Stations shelf by appending new cards without moving or replacing any.
+fn extend_drawn_stations(shown: &GenreSection, fresh: Option<GenreSection>) -> GenreSection {
+    let mut shelf = shown.clone();
+    if let Some(fresh) = fresh {
+        for item in fresh.items {
+            if shelf.items.len() >= ADDED_LIMIT {
+                break;
+            }
+            let shown = shelf.items.iter().any(|card| match (card, &item) {
+                (GenreItem::Station(card), GenreItem::Station(item)) => card.id == item.id,
+                (GenreItem::Playlist(card), GenreItem::Playlist(item)) => card.id == item.id,
+                _ => false,
+            });
+            if !shown {
+                shelf.items.push(item);
+            }
+        }
+    }
+    shelf
+}
+
 /// Read-only is also used for ordinary playlists that the user cannot edit. Ask the rules API
 /// before showing one, keeping the listing order and limiting the number of concurrent reads.
 async fn smart_playlists(playlists: Vec<Playlist>, smart: &dyn SmartPlaylists) -> Vec<Playlist> {
@@ -863,6 +898,45 @@ mod tests {
         );
         assert!(stations_shelf(false, &recent, &sections, &[]).is_none());
         assert!(stations_shelf(true, &[], &[], &[]).is_none());
+    }
+
+    #[test]
+    fn late_station_sources_only_append_new_cards_to_the_visible_shelf() {
+        let native = station("shared id");
+        let smart = playlist("shared id", true);
+        let playlist_card = GenreItem::Playlist(smart.clone());
+        let mut renamed = smart.clone();
+        renamed.name = "a changed name".to_owned();
+        let fresh = stations_shelf(
+            true,
+            std::slice::from_ref(&native),
+            &[],
+            std::slice::from_ref(&renamed),
+        );
+
+        let first = stations_shelf(false, &[], &[], std::slice::from_ref(&smart)).unwrap();
+        assert_eq!(
+            extend_drawn_stations(&first, fresh.clone()).items,
+            [playlist_card, native.clone()],
+        );
+
+        let first = stations_shelf(true, std::slice::from_ref(&native), &[], &[]).unwrap();
+        assert_eq!(
+            extend_drawn_stations(&first, fresh).items,
+            [native.clone(), GenreItem::Playlist(renamed)],
+        );
+
+        let playlists: Vec<_> = (0..ADDED_LIMIT)
+            .map(|index| playlist(&format!("playlist {index}"), true))
+            .collect();
+        let fresh = stations_shelf(false, &[], &[], &playlists);
+        let full = extend_drawn_stations(&first, fresh);
+        assert_eq!(full.items.len(), ADDED_LIMIT);
+        assert_eq!(full.items[0], native);
+        assert_eq!(
+            full.items.last(),
+            Some(&GenreItem::Playlist(playlists[ADDED_LIMIT - 2].clone()))
+        );
     }
 
     struct Rules;
