@@ -60,7 +60,6 @@ struct ShelfLoads {
     smart: SmartRead,
     smart_scan: Option<SmartPlaylistScan>,
     smart_retries: usize,
-    smart_outage_reported: bool,
     feed_error: Option<String>,
 }
 
@@ -91,16 +90,6 @@ impl ShelfLoads {
         };
         self.smart_retries += 1;
         Some(executor.timer(after))
-    }
-
-    /// Lets this source start one recovery probe between refreshes. A provider can be reachable
-    /// while an individual endpoint keeps failing, so a recovery-triggered read cannot re-arm it.
-    fn report_smart_loss(&mut self, reason: &str) -> bool {
-        if self.smart_outage_reported || !music::trouble::offline(reason) {
-            return false;
-        }
-        self.smart_outage_reported = true;
-        true
     }
 
     /// A failed feed only replaces Home when every pending source has settled and it is empty.
@@ -496,15 +485,16 @@ impl Home {
                     cx.notify();
                     return;
                 }
+                // Stations can fail independently of the feed, so keep those failures local.
                 match listed {
                     Ok(scan) => {
                         let incomplete = scan.incomplete();
                         if incomplete {
                             this.loads.smart = SmartRead::Unread;
-                            if let Some(reason) = scan.connection_error()
-                                && this.loads.report_smart_loss(reason)
-                            {
-                                Network::failed(reason, cx);
+                            if let Some(reason) = scan.connection_error() {
+                                log::warn!(
+                                    "home: cannot verify some smart playlist rules: {reason}"
+                                );
                             }
                         } else {
                             this.loads.smart = SmartRead::Ready;
@@ -518,10 +508,6 @@ impl Home {
                     }
                     Err(error) => {
                         this.loads.smart = SmartRead::Unread;
-                        let reason = format!("{error:#}");
-                        if this.loads.report_smart_loss(&reason) {
-                            Network::failed(&reason, cx);
-                        }
                         log::warn!("home: cannot load smart playlists: {error:#}");
                         this.wait_for_smart_retry(cx);
                     }
@@ -1180,17 +1166,6 @@ mod tests {
         };
         let page = [first.clone(), second.clone(), GenreSection::default()];
         assert_eq!(stations_position(&[first, second], &page), 2);
-    }
-
-    #[test]
-    fn persistent_errors_cannot_keep_rearming_the_network_probe() {
-        let mut loads = ShelfLoads::default();
-        assert!(!loads.report_smart_loss("a playlist has no rules"));
-        assert!(loads.report_smart_loss("connection reset"));
-        assert!(!loads.report_smart_loss("connection refused"));
-
-        // Refreshing Home replaces the loads and gives it another chance to notice an outage.
-        assert!(ShelfLoads::default().report_smart_loss("connection reset"));
     }
 
     fn playlist(id: &str, read_only: bool) -> Playlist {
