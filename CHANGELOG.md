@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-26
+
 ### Added
 
 - Smart shuffle mixes recommended songs into playlists and your liked songs.
@@ -31,10 +33,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The mini player's heart sits beside its close button.
 - Quick picks made from your library include albums and new songs.
 - Home opens with Recently played and New releases on every service.
+- The Korean translation is complete again.
 
 ### Fixed
 
 - What others share can no longer reach your local network or files.
+- Importing a playlist on Windows no longer contacts network shares it names, unless your music is there.
 - Apple Music songs that stopped playing after an earlier play work again.
 - Clearing the queue stops its radio or station from refilling.
 - Output devices stay listed while Direct to hardware holds a DAC on Linux.
@@ -3360,7 +3364,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.1...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.56.0...HEAD
+[0.56.0]: https://github.com/sonorahq/sonora/compare/v0.55.1...v0.56.0
 [0.55.1]: https://github.com/sonorahq/sonora/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0

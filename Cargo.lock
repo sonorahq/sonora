@@ -1217,7 +1217,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2015,7 +2015,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embed"
-version = "0.55.1"
+version = "0.56.0"
 
 [[package]]
 name = "embed-resource"
@@ -3451,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "embed",
  "fluent-bundle",
@@ -3463,7 +3463,7 @@ dependencies = [
 
 [[package]]
 name = "icons"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "anyhow",
  "embed",
@@ -3718,7 +3718,7 @@ dependencies = [
 
 [[package]]
 name = "input"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "gpui",
  "ui",
@@ -6710,7 +6710,7 @@ dependencies = [
 
 [[package]]
 name = "router"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "gpui",
  "ui",
@@ -7402,7 +7402,7 @@ dependencies = [
 
 [[package]]
 name = "sonora"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "agent",
  "anyhow",
@@ -7646,7 +7646,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "state"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "anyhow",
  "archive",
@@ -8626,7 +8626,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "ashpd 0.13.13",
  "fast_image_resize",
@@ -8891,7 +8891,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "views"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "dirs 7.0.0",
  "gpui",
@@ -9201,7 +9201,7 @@ dependencies = [
 
 [[package]]
 name = "webview"
-version = "0.55.1"
+version = "0.56.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
