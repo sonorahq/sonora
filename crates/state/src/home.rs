@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::mem::DropGuard;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use archive::editors::{editors_key, remember, remembered};
 use futures::{StreamExt as _, stream};
@@ -22,6 +23,8 @@ use crate::{
 
 const STATIONS_TITLE: &str = "home-stations";
 const RULE_READS: usize = 4;
+/// The provider needs time to list its playlists before the individual rule reads start.
+const PLAYLIST_LIST_WAIT: Duration = Duration::from_secs(12);
 
 /// The smart playlists for the active provider, from the first request until refresh.
 #[derive(Default)]
@@ -32,7 +35,7 @@ enum SmartRead {
         _abort: DropGuard<AbortHandle, fn(AbortHandle)>,
         _task: Task<()>,
     },
-    Ready(Vec<Playlist>),
+    Ready,
 }
 
 impl SmartRead {
@@ -50,6 +53,8 @@ impl SmartRead {
 struct ShelfLoads {
     feed_pending: bool,
     smart: SmartRead,
+    smart_scan: Option<SmartPlaylistScan>,
+    smart_outage_reported: bool,
     feed_error: Option<String>,
 }
 
@@ -63,6 +68,16 @@ impl ShelfLoads {
         if matches!(self.smart, SmartRead::Reading { .. }) {
             self.smart = SmartRead::Unread;
         }
+    }
+
+    /// Lets this source start one recovery probe between refreshes. A provider can be reachable
+    /// while an individual endpoint keeps failing, so a recovery-triggered read cannot re-arm it.
+    fn report_smart_loss(&mut self, reason: &str) -> bool {
+        if self.smart_outage_reported || !music::trouble::offline(reason) {
+            return false;
+        }
+        self.smart_outage_reported = true;
+        true
     }
 
     /// A failed feed only replaces Home when every pending source has settled and it is empty.
@@ -311,7 +326,9 @@ impl Home {
         self.loads.feed_error = None;
         let features = self.session.read(cx).features_of(self.shelf(cx));
         self.plays_stations = features.has::<dyn Stations>();
-        self.read_smart(cx);
+        if self.loads.smart_scan.is_none() {
+            self.read_smart(cx);
+        }
         self.pick(cx);
         self.released = self.releases.update(cx, |releases, cx| {
             releases.peek(cx);
@@ -427,8 +444,17 @@ impl Home {
         let Some(smart) = features.get::<dyn SmartPlaylists>() else {
             return;
         };
+        let previous = self.loads.smart_scan.clone();
         let request = self.io.spawn(async move {
-            Ok(smart_playlists(client.playlists().await?, smart.as_ref()).await)
+            let scan = match previous {
+                Some(scan) => scan.retry(smart.as_ref()).await,
+                None => {
+                    let playlists =
+                        tokio::time::timeout(PLAYLIST_LIST_WAIT, client.playlists()).await??;
+                    smart_playlists(playlists, smart.as_ref()).await
+                }
+            };
+            Ok(scan)
         });
         let abort = request.abort_handle();
         let task = cx.spawn(async move |this, cx| {
@@ -440,13 +466,27 @@ impl Home {
                     return;
                 }
                 match listed {
-                    Ok(playlists) => {
-                        this.loads.smart = SmartRead::Ready(playlists);
+                    Ok(scan) => {
+                        if scan.incomplete() {
+                            this.loads.smart = SmartRead::Unread;
+                            if let Some(reason) = scan.connection_error()
+                                && this.loads.report_smart_loss(reason)
+                            {
+                                Network::failed(reason, cx);
+                            }
+                        } else {
+                            this.loads.smart = SmartRead::Ready;
+                            Network::reached(cx);
+                        }
+                        this.loads.smart_scan = Some(scan);
                         this.compose();
                     }
                     Err(error) => {
                         this.loads.smart = SmartRead::Unread;
-                        crate::noted(&error, cx);
+                        let reason = format!("{error:#}");
+                        if this.loads.report_smart_loss(&reason) {
+                            Network::failed(&reason, cx);
+                        }
                         log::warn!("home: cannot load smart playlists: {error:#}");
                     }
                 }
@@ -530,10 +570,11 @@ impl Home {
     /// its place at the top. While the feed is still on its way and has brought no shelf yet,
     /// the added ones wait for it rather than be pushed aside when it lands.
     fn compose(&mut self) {
-        let smart = match &self.loads.smart {
-            SmartRead::Ready(playlists) => playlists.as_slice(),
-            _ => &[],
-        };
+        let smart = self
+            .loads
+            .smart_scan
+            .iter()
+            .flat_map(SmartPlaylistScan::playlists);
         let drawn = (self.visible && !self.page.is_empty()).then(|| self.page.as_slice());
         let shown = drawn.and_then(|page| {
             page.iter()
@@ -570,7 +611,8 @@ impl Home {
         };
         let stations = stations_shelf(self.plays_stations, recent, sections, smart);
         if let Some((at, shelf)) = shown {
-            page.insert(at.min(page.len()), extend_drawn_stations(shelf, stations));
+            let at = stations_position(&self.page[..at], &page);
+            page.insert(at, extend_drawn_stations(shelf, stations));
         } else if let Some(shelf) = stations {
             let at = match drawn {
                 Some(_) => page.len(),
@@ -740,6 +782,19 @@ fn items(tracks: &[Track]) -> Vec<GenreItem> {
     tracks.iter().cloned().map(GenreItem::Track).collect()
 }
 
+/// Places Stations after the closest preceding shelf still on the page, or first if none remain.
+fn stations_position(preceding: &[GenreSection], page: &[GenreSection]) -> usize {
+    preceding
+        .iter()
+        .rev()
+        .find_map(|section| {
+            page.iter()
+                .position(|kept| kept == section)
+                .or_else(|| page.iter().position(|kept| kept.title == section.title))
+        })
+        .map_or(0, |position| position + 1)
+}
+
 /// Updates a visible Stations shelf by appending new cards without moving or replacing any.
 fn extend_drawn_stations(shown: &GenreSection, fresh: Option<GenreSection>) -> GenreSection {
     let mut shelf = shown.clone();
@@ -761,33 +816,113 @@ fn extend_drawn_stations(shown: &GenreSection, fresh: Option<GenreSection>) -> G
     shelf
 }
 
+/// The verified cards and unresolved rule lookups in the order the provider listed them.
+#[derive(Clone, Default)]
+struct SmartPlaylistScan {
+    entries: Vec<PlaylistRules>,
+    connection_error: Option<String>,
+}
+
+#[derive(Clone)]
+enum PlaylistRules {
+    Confirmed(Playlist),
+    Pending(Playlist),
+}
+
+impl SmartPlaylistScan {
+    /// The playlists whose rules the provider confirmed.
+    fn playlists(&self) -> impl Iterator<Item = &Playlist> {
+        self.entries.iter().filter_map(|entry| match entry {
+            PlaylistRules::Confirmed(playlist) => Some(playlist),
+            PlaylistRules::Pending(_) => None,
+        })
+    }
+
+    /// Whether a rule read failed or ran out of time and can be tried again.
+    fn incomplete(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry, PlaylistRules::Pending(_)))
+    }
+
+    /// The first transport failure that reads as a lost connection in this pass, if any.
+    fn connection_error(&self) -> Option<&str> {
+        self.connection_error.as_deref()
+    }
+
+    /// Tries the unresolved reads again while retaining the positions of verified cards.
+    async fn retry(self, smart: &dyn SmartPlaylists) -> Self {
+        read_playlist_rules(self.entries.into_iter(), smart).await
+    }
+}
+
 /// Read-only is also used for ordinary playlists that the user cannot edit. Ask the rules API
 /// before showing one, keeping the listing order and limiting the number of concurrent reads.
-async fn smart_playlists(playlists: Vec<Playlist>, smart: &dyn SmartPlaylists) -> Vec<Playlist> {
+async fn smart_playlists(
+    playlists: Vec<Playlist>,
+    smart: &dyn SmartPlaylists,
+) -> SmartPlaylistScan {
     let mut seen = HashSet::new();
     let candidates = playlists
         .into_iter()
         .filter(|playlist| playlist.read_only && !playlist.name.is_empty())
-        .filter(|playlist| seen.insert(playlist.id.clone()));
-    stream::iter(candidates)
-        .map(|playlist| async move {
-            let detail = smart.smart_playlist(playlist.id.as_str()).await.ok()?;
-            detail.rules.is_some().then_some(playlist)
+        .filter(|playlist| seen.insert(playlist.id.clone()))
+        .map(PlaylistRules::Pending);
+    read_playlist_rules(candidates, smart).await
+}
+
+/// The deadline gives each provider enough time for a rules read and any follow-up requests
+/// it needs, while bounding how long a stalled response blocks the other cards.
+const RULE_WAIT: Duration = Duration::from_secs(6);
+
+async fn read_playlist_rules(
+    candidates: impl Iterator<Item = PlaylistRules>,
+    smart: &dyn SmartPlaylists,
+) -> SmartPlaylistScan {
+    let checks = stream::iter(candidates)
+        .map(|entry| async move {
+            let PlaylistRules::Pending(playlist) = entry else {
+                return Some((entry, None));
+            };
+            match tokio::time::timeout(RULE_WAIT, smart.smart_playlist(playlist.id.as_str())).await
+            {
+                Ok(Ok(detail)) => detail
+                    .rules
+                    .is_some()
+                    .then_some((PlaylistRules::Confirmed(playlist), None)),
+                Ok(Err(error)) => {
+                    let reason = format!("{error:#}");
+                    let lost = music::trouble::offline(&reason).then_some(reason);
+                    Some((PlaylistRules::Pending(playlist), lost))
+                }
+                Err(_) => Some((PlaylistRules::Pending(playlist), None)),
+            }
         })
         .buffered(RULE_READS)
-        .filter_map(std::future::ready)
-        .take(ADDED_LIMIT)
-        .collect()
-        .await
+        .filter_map(std::future::ready);
+    let mut checks = std::pin::pin!(checks);
+    let mut scan = SmartPlaylistScan::default();
+    let mut confirmed = 0;
+    while let Some((entry, connection_error)) = checks.next().await {
+        if scan.connection_error.is_none() {
+            scan.connection_error = connection_error;
+        }
+        confirmed += usize::from(matches!(entry, PlaylistRules::Confirmed(_)));
+        scan.entries.push(entry);
+        if confirmed == ADDED_LIMIT {
+            break;
+        }
+    }
+    scan
 }
 
 /// Collects distinct playable stations from the feed, followed by the verified smart playlists.
 /// The two keep their own card types and playback behavior.
-fn stations_shelf(
+fn stations_shelf<'a>(
     plays_stations: bool,
     recent: &[GenreItem],
     sections: &[GenreSection],
-    smart: &[Playlist],
+    smart: impl IntoIterator<Item = &'a Playlist>,
 ) -> Option<GenreSection> {
     let mut seen = HashSet::new();
     let stations = sections
@@ -800,7 +935,7 @@ fn stations_shelf(
         })
         .cloned();
     let items: Vec<_> = stations
-        .chain(smart.iter().cloned().map(GenreItem::Playlist))
+        .chain(smart.into_iter().cloned().map(GenreItem::Playlist))
         .take(ADDED_LIMIT)
         .collect();
     (!items.is_empty()).then(|| GenreSection {
@@ -830,7 +965,7 @@ mod tests {
         assert!(loads.pending());
         assert_eq!(loads.error(false, false), None);
 
-        loads.smart = SmartRead::Ready(Vec::new());
+        loads.smart = SmartRead::Ready;
         assert!(!loads.pending());
         assert_eq!(loads.error(false, false), Some("the feed failed"));
         assert_eq!(loads.error(false, true), None);
@@ -850,16 +985,66 @@ mod tests {
         running.await.unwrap();
         let mut loads = ShelfLoads {
             smart: SmartRead::reading(Task::ready(()), request.abort_handle()),
+            smart_scan: Some(SmartPlaylistScan::default()),
             ..ShelfLoads::default()
         };
 
         loads.cancel_smart();
         assert!(request.await.unwrap_err().is_cancelled());
         assert!(matches!(loads.smart, SmartRead::Unread));
+        assert!(loads.smart_scan.is_some());
 
-        loads.smart = SmartRead::Ready(vec![playlist("smart", true)]);
+        loads.smart = SmartRead::Ready;
         loads.cancel_smart();
-        assert!(matches!(loads.smart, SmartRead::Ready(rows) if rows.len() == 1));
+        assert!(matches!(loads.smart, SmartRead::Ready));
+    }
+
+    #[test]
+    fn stations_follow_the_closest_preceding_shelf_that_remains() {
+        let shelf = |title: &str| GenreSection {
+            title: title.into(),
+            ..GenreSection::default()
+        };
+        let preceding = [shelf("first"), shelf("middle"), shelf("removed")];
+        assert_eq!(
+            stations_position(
+                &preceding,
+                &[shelf("first"), shelf("middle"), shelf("next")]
+            ),
+            2
+        );
+        assert_eq!(
+            stations_position(&preceding, &[shelf("first"), shelf("next")]),
+            1
+        );
+        assert_eq!(stations_position(&preceding, &[shelf("next")]), 0);
+    }
+
+    #[test]
+    fn stations_keep_their_predecessor_among_shelves_with_the_same_title() {
+        let first = GenreSection {
+            title: "For you".into(),
+            items: vec![station("first")],
+            ..GenreSection::default()
+        };
+        let second = GenreSection {
+            title: first.title.clone(),
+            items: vec![station("second")],
+            ..GenreSection::default()
+        };
+        let page = [first.clone(), second.clone(), GenreSection::default()];
+        assert_eq!(stations_position(&[first, second], &page), 2);
+    }
+
+    #[test]
+    fn persistent_errors_cannot_keep_rearming_the_network_probe() {
+        let mut loads = ShelfLoads::default();
+        assert!(!loads.report_smart_loss("a playlist has no rules"));
+        assert!(loads.report_smart_loss("connection reset"));
+        assert!(!loads.report_smart_loss("connection refused"));
+
+        // Refreshing Home replaces the loads and gives it another chance to notice an outage.
+        assert!(ShelfLoads::default().report_smart_loss("connection reset"));
     }
 
     fn playlist(id: &str, read_only: bool) -> Playlist {
@@ -939,15 +1124,22 @@ mod tests {
         );
     }
 
-    struct Rules;
+    #[derive(Default)]
+    struct Rules {
+        calls: std::sync::Mutex<Vec<String>>,
+    }
 
     #[async_trait]
     impl SmartPlaylists for Rules {
         async fn smart_playlist(&self, id: &str) -> anyhow::Result<SmartPlaylist> {
+            let mut calls = self.calls.lock().unwrap();
+            let first = !calls.iter().any(|called| called == id);
+            calls.push(id.to_owned());
+            drop(calls);
             let rules = match id {
                 "plain" => None,
-                "unavailable" => anyhow::bail!("the server did not answer"),
-                "smart" => Some(SmartRules::default()),
+                "first" if first => anyhow::bail!("connection reset"),
+                "first" | "smart" => Some(SmartRules::default()),
                 _ => panic!("unexpected rules lookup: {id}"),
             };
             Ok(SmartPlaylist {
@@ -971,15 +1163,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_read_only_playlist_needs_rules_to_appear() {
+    async fn a_partial_rules_scan_retries_only_failures_in_listing_order() {
         let smart = playlist("smart", true);
+        let first = playlist("first", true);
+        let rules = Rules::default();
         let candidates = vec![
             playlist("manual", false),
             playlist("plain", true),
-            playlist("unavailable", true),
+            first.clone(),
             smart.clone(),
             smart.clone(),
         ];
-        assert_eq!(smart_playlists(candidates, &Rules).await, [smart]);
+        let scan = smart_playlists(candidates, &rules).await;
+        assert!(scan.incomplete());
+        assert_eq!(scan.connection_error(), Some("connection reset"));
+        assert_eq!(scan.playlists().collect::<Vec<_>>(), [&smart]);
+
+        let scan = scan.retry(&rules).await;
+        assert!(!scan.incomplete());
+        assert_eq!(scan.connection_error(), None);
+        assert_eq!(scan.playlists().collect::<Vec<_>>(), [&first, &smart]);
+        assert_eq!(
+            *rules.calls.lock().unwrap(),
+            ["plain", "first", "smart", "first"]
+        );
     }
 }
