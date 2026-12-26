@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- What others share stays off your network behind a proxy and after restarts.
+
 ## [0.55.2] - 2026-12-26
 
 ### Added
