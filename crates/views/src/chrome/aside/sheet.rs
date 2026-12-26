@@ -15,11 +15,9 @@ use gpui::{
     StyleRefinement, Task, Window, canvas, div, ease_in_out, px,
 };
 use i18n::t;
+use lyrics::romanize::{Reading, Wording};
 use music::{LyricsAttribution, LyricsHit, LyricsLine};
-use state::{
-    AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, RomanizationScripts,
-    Sonora,
-};
+use state::{AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, Sonora};
 use ui::{
     ActiveTheme as _, Button, Label, Motion, Scrollbar, Scroller, Springs, Text, ease_out_cubic,
     mix, snapped,
@@ -39,8 +37,8 @@ use super::verse::{
     karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise, line_has_passed,
     lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, own_sung_end, pace_limit,
     plain_lyrics, primary_karaoke_visible, progress_between, ramp, reads_right_to_left,
-    romanized_lyrics_lane, secondary_lyrics_lane, selected_romanization, stepped, stepped_size,
-    sung_line, verse_gap, verse_sizes, wordless,
+    secondary_lyrics_lane, stepped, stepped_size, sung_line, under_lyrics_lane, verse_gap,
+    verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
@@ -121,7 +119,7 @@ pub(super) struct Touch {
 pub(super) struct Sung {
     pub(super) karaoke: bool,
     pub(super) lane: Pixels,
-    pub(super) scripts: Option<RomanizationScripts>,
+    pub(super) reading: Reading,
     pub(super) theme: ui::Theme,
     /// The colour of the sung letters, which are drawn over the line's own letters. It fades
     /// out rather than towards the line's colour, so a finished line looks like every other.
@@ -142,6 +140,8 @@ pub(super) struct Sung {
     pub(super) glow: bool,
     /// The most letters a second the karaoke fill may run through, worked out from the whole song.
     pub(super) pace: f32,
+    /// The same for the text under a line, which has its letters in another script.
+    pub(super) under_pace: f32,
     /// The size the verse is drawn at as a share of the size its rows were measured at. A verse
     /// not being led is drawn smaller than the active size its rows are measured for.
     pub(super) fit: f32,
@@ -160,11 +160,11 @@ pub(super) struct Sung {
 #[derive(Clone, Copy)]
 pub(crate) struct VerseLook {
     pub(crate) active: bool,
-    /// The verse's text size and its romanized lane's.
+    /// The verse's text size and that of the text under it.
     pub(crate) size: Pixels,
     pub(crate) lane: Pixels,
     pub(crate) karaoke: bool,
-    pub(crate) scripts: Option<RomanizationScripts>,
+    pub(crate) reading: Reading,
     /// How far out of focus the verse sits, from 0 for sharp to 1 at the sheet's edge.
     pub(crate) haze: f32,
 }
@@ -194,7 +194,7 @@ struct SheetLayout {
     width: Pixels,
     verse: Pixels,
     lane: Pixels,
-    scripts: Option<RomanizationScripts>,
+    reading: Reading,
     rem: Pixels,
     scale: f32,
     font: u64,
@@ -240,11 +240,13 @@ pub(crate) struct LyricsSheet {
     arrival: u64,
     departure: u64,
     /// The width, text size and font the verses were last wrapped at.
-    wrapped_at: Option<(Pixels, Pixels, Font)>,
+    wrapped_at: Option<(Pixels, Pixels, Font, Reading)>,
     lyrics_wraps: HashMap<usize, Wrapped>,
-    /// The fastest the karaoke fill may run through the shown lyrics, kept with the line count and
-    /// last line start of the sheet it was worked out for.
-    pace: Option<((usize, Duration), f32)>,
+    /// The rows of the text under each line that has one, measured once it is drawn.
+    under_wraps: HashMap<usize, Option<Wrapped>>,
+    /// The fastest the karaoke fill may run through the shown lyrics and through the texts under
+    /// them, kept with the revision of the sheet and the reading it was worked out for.
+    pace: Option<((u64, Reading), (f32, f32))>,
     lane_rooms: HashMap<usize, Pixels>,
     seen: Pixels,
     /// Whether the rows took new heights last frame, when the hold moved the scroll to keep the
@@ -425,6 +427,7 @@ impl LyricsSheet {
             departure: 0,
             wrapped_at: None,
             lyrics_wraps: HashMap::new(),
+            under_wraps: HashMap::new(),
             pace: None,
             lane_rooms: HashMap::new(),
             seen: px(0.),
@@ -646,6 +649,7 @@ impl LyricsSheet {
 
     fn forget_measurements(&mut self) {
         self.lyrics_wraps.clear();
+        self.under_wraps.clear();
         self.verse_rows.clear();
         self.lane_rooms.clear();
         self.sheet_layout = None;
@@ -653,19 +657,19 @@ impl LyricsSheet {
         self.was_settled.clear();
     }
 
-    /// The fastest the karaoke fill may run through `lines`, in letters a second, worked out once
-    /// for each sheet.
-    fn song_pace(&mut self, lines: &[LyricsLine]) -> f32 {
-        let key = (
-            lines.len(),
-            lines.last().map(|line| line.start).unwrap_or_default(),
-        );
+    /// The fastest the karaoke fill may run through `lines` and through the texts under them, in
+    /// letters a second, worked out once for each sheet.
+    fn song_pace(&mut self, lines: &[LyricsLine], reading: Reading, cx: &App) -> (f32, f32) {
+        let key = (self.lyrics.read(cx).revision(), reading);
         if let Some((known, pace)) = self.pace
             && known == key
         {
             return pace;
         }
-        let pace = pace_limit(lines);
+        let pace = (
+            pace_limit(lines, |line| Some(reading.line(line).main)),
+            pace_limit(lines, |line| reading.line(line).under),
+        );
         self.pace = Some((key, pace));
         pace
     }
@@ -784,9 +788,10 @@ impl LyricsSheet {
         let lyrics = self.lyrics.read(cx);
         let state = lyrics.state().clone();
         let shown = lyrics.current().is_some();
+        let reading = self.settings.read(cx).lyrics_reading();
         let mirrored = lyrics
             .current()
-            .is_some_and(|hit| reads_right_to_left(&hit.lyrics));
+            .is_some_and(|hit| reads_right_to_left(&hit.lyrics, reading));
         let lines = match (&state, lyrics.current().map(|hit| &hit.lyrics)) {
             (LyricsState::Ready, Some(music::Lyrics::Synced { lines })) => Some(lines.clone()),
             _ => None,
@@ -807,9 +812,6 @@ impl LyricsSheet {
         let take = lyrics.revision();
         let settings = self.settings.read(cx);
         let karaoke_effects = settings.karaoke_lyrics() && effects();
-        let romanization_scripts = settings
-            .romanized_lyrics()
-            .then(|| settings.romanization_scripts());
         let scale = match self.panel.titled {
             true => settings.panel_lyrics_scale(),
             false => {
@@ -817,16 +819,16 @@ impl LyricsSheet {
             }
         };
         let (verse, lane_size) = verse_sizes(self.panel.titled, scale, &theme);
-        let pace = match &lines {
-            Some(lines) => self.song_pace(lines),
-            None => f32::INFINITY,
+        let (pace, under_pace) = match &lines {
+            Some(lines) => self.song_pace(lines, reading, cx),
+            None => (f32::INFINITY, f32::INFINITY),
         };
         let line_height = active_verse_size(verse) * ui::LEADING;
         let phrase_gap = verse_gap(verse);
         let sung = Sung {
             karaoke: karaoke_effects,
             lane: lane_size,
-            scripts: romanization_scripts,
+            reading,
             theme,
             karaoke_tint: theme.foreground,
             rise: px(0.),
@@ -835,6 +837,7 @@ impl LyricsSheet {
             off_grid: false,
             glow: effects() && theme.foreground.l > 0.5,
             pace,
+            under_pace,
             fit: 1.,
             size: active_verse_size(verse),
             verse,
@@ -943,11 +946,14 @@ impl LyricsSheet {
         // Both voices and wrapped phrases share the same inset from either panel edge.
         let wrap_width = (row_width - verse_pad * 2.).max(Pixels::ZERO);
         let wrap_font = window.text_style().font();
-        let rewrapped = self.wrapped_at.as_ref().is_none_or(|(width, size, font)| {
-            (*width, *size) != (wrap_width, wrap_size) || *font != wrap_font
-        });
+        let rewrapped = self
+            .wrapped_at
+            .as_ref()
+            .is_none_or(|(width, size, font, read)| {
+                (*width, *size, *read) != (wrap_width, wrap_size, reading) || *font != wrap_font
+            });
         if rewrapped {
-            self.wrapped_at = Some((wrap_width, wrap_size, wrap_font));
+            self.wrapped_at = Some((wrap_width, wrap_size, wrap_font, reading));
             self.forget_measurements();
             self.reflowed = true;
             // The hold keeps the followed line where it stood while the rows take their new
@@ -963,7 +969,7 @@ impl LyricsSheet {
             width: scroll.bounds().size.width,
             verse,
             lane: lane_size,
-            scripts: romanization_scripts,
+            reading,
             rem: window.rem_size(),
             scale: window.scale_factor(),
             font: font_key(self.settings.read(cx).font()),
@@ -1175,11 +1181,12 @@ impl LyricsSheet {
                     let karaoke = karaoke_effects
                         && line.worded()
                         && primary_karaoke_visible(line, active, position);
-                    let primary_karaoke = karaoke && line.words.is_some();
+                    let main = reading.line(line).main;
+                    let primary_karaoke = karaoke && main.words.is_some();
                     if let std::collections::hash_map::Entry::Vacant(slot) =
                         self.lyrics_wraps.entry(index)
                     {
-                        let parts = lyrics_parts(&line.text, line.words.as_deref());
+                        let parts = lyrics_parts(main.text, main.words);
                         if let Some(wrapped) =
                             lyrics_wrap_rows(&parts, wrap_size, wrap_width, window)
                         {
@@ -1205,7 +1212,7 @@ impl LyricsSheet {
                     let verse_touch = self.touch(Warm::Verse(index), sharpen, sink);
                     let line_has_ended = active_line.is_some_and(|active| index < active)
                         || line_has_passed(line, position);
-                    let worded = karaoke_effects && line.worded() && line.words.is_some();
+                    let worded = karaoke_effects && line.worded() && main.words.is_some();
                     let shade = |singing: bool| match (singing, line_has_ended) {
                         (true, _) if worded => quiet(&theme),
                         (true, _) => theme.foreground,
@@ -1322,7 +1329,7 @@ impl LyricsSheet {
                         line_height,
                         wrap_width,
                         verse_pad,
-                        scripts: romanization_scripts,
+                        reading,
                     };
                     // A settled row that stood still last frame replays what it drew then, at
                     // the height it was laid out at.
@@ -1378,8 +1385,8 @@ impl LyricsSheet {
             (None, LyricsState::Ready) => {
                 match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
                     Some(music::Lyrics::Plain { text, romanized }) => {
-                        let romanized = selected_romanization(romanized, romanization_scripts);
-                        let plain = plain_lyrics(text, romanized, wrap_width, &sung, window);
+                        let plain =
+                            plain_lyrics(text, romanized.as_ref(), wrap_width, &sung, window);
                         Placed::alone(plain.px(verse_pad).into_any_element(), window)
                     }
                     _ => Placed::alone(wordless("lyrics-missing", "icons/mic-off.svg"), window),
@@ -1750,7 +1757,7 @@ impl LyricsSheet {
             line_height,
             wrap_width,
             verse_pad,
-            scripts,
+            reading,
             ..
         } = *look;
         let lines = match self.lyrics.read(cx).current().map(|hit| &hit.lyrics) {
@@ -1758,10 +1765,11 @@ impl LyricsSheet {
             _ => return div().id(("verse", index)),
         };
         let line = &lines[index];
+        let stacked = reading.line(line);
         let theme = sung.theme;
         let position = position.unwrap_or_default();
         let wrapped = self.lyrics_wraps.get(&index);
-        let primary = match (primary_karaoke, line.words.as_ref(), wrapped) {
+        let primary = match (primary_karaoke, stacked.main.words, wrapped) {
             (true, Some(words), Some(plan)) => karaoke_lane(
                 plan,
                 line.start,
@@ -1780,7 +1788,7 @@ impl LyricsSheet {
                 fixed_lyrics_lane(&plan.text, line.voice, &sung).into_any_element()
             }
             _ => div()
-                .child(SharedString::from(line.text.clone()))
+                .child(SharedString::from(stacked.main.text.to_owned()))
                 .into_any_element(),
         };
         // gpui wraps a lane by assuming each glyph sits right of the one before it, which
@@ -1789,7 +1797,7 @@ impl LyricsSheet {
             let room = *self.lane_rooms.entry(index).or_insert_with(|| {
                 lanes_room(
                     &line.secondary,
-                    scripts,
+                    reading,
                     lane_size,
                     line_height,
                     wrap_width,
@@ -1802,16 +1810,17 @@ impl LyricsSheet {
                 .flex_col()
                 .gap_1()
                 .children(line.secondary.iter().map(|lane| {
-                    let plan = has_right_to_left(&lane.text)
-                        .then(|| {
-                            let parts = lyrics_parts(&lane.text, lane.words.as_deref());
-                            lyrics_wrap_rows(&parts, lane_size, wrap_width, window)
-                        })
-                        .flatten();
+                    let stacked = reading.lane(lane);
+                    let mut plan = |wording: Wording| {
+                        let parts = has_right_to_left(wording.text)
+                            .then(|| lyrics_parts(wording.text, wording.words))?;
+                        lyrics_wrap_rows(&parts, lane_size, wrap_width, window)
+                    };
+                    let plans = (plan(stacked.main), stacked.under.and_then(plan));
                     let sung_by_end = line.sung_end().is_some_and(|end| end >= lane.start);
                     secondary_lyrics_lane(
                         lane,
-                        plan.as_ref(),
+                        (plans.0.as_ref(), plans.1.as_ref()),
                         line_has_ended,
                         position,
                         dimming.filter(|_| sung_by_end),
@@ -1837,13 +1846,24 @@ impl LyricsSheet {
                 false => group.into_any_element(),
             }
         });
-        let romanized = selected_romanization(&line.romanized, scripts);
-        // the romanization and the backing vocals under a line are read after it
-        let lanes_spoken = romanized
-            .iter()
-            .chain(line.secondary.iter().map(|lane| &lane.text))
+        let under = stacked.under.map(|under| {
+            let plan = self.under_wraps.entry(index).or_insert_with(|| {
+                let parts = lyrics_parts(under.text, under.words);
+                lyrics_wrap_rows(&parts, lane_size, wrap_width, window)
+            });
+            under_lyrics_lane(
+                under,
+                plan.as_ref(),
+                line.start,
+                primary_karaoke.then_some(position),
+                line.voice,
+                &sung,
+            )
+        });
+        // the text under a line and its backing vocals are read after it
+        let lanes_spoken = (stacked.under.into_iter().map(|under| under.text))
+            .chain((line.secondary.iter()).map(|lane| reading.lane(lane).main.text))
             .filter(|text| !text.is_empty())
-            .map(String::as_str)
             .collect::<Vec<_>>()
             .join("\n");
         // The hover tint sits on the content rather than the row, so a one-row verse ends it
@@ -1865,9 +1885,7 @@ impl LyricsSheet {
                 this.items_end().text_right()
             })
             .child(primary)
-            .when_some(romanized, |this, text| {
-                this.child(romanized_lyrics_lane(text, lane_size, &theme))
-            })
+            .children(under)
             .children(lanes)
             .when(touch.depth > 0., |this| {
                 this.layer_scale(1. - (1. - PRESSED) * touch.depth)
@@ -1875,7 +1893,7 @@ impl LyricsSheet {
             .when(shown < 1., |this| this.opacity(shown));
 
         Self::spot(Warm::Verse(index), row, line.start, cx)
-            .aria_label(SharedString::from(line.text.clone()))
+            .aria_label(SharedString::from(stacked.main.text.to_owned()))
             .when(!lanes_spoken.is_empty(), |this| {
                 this.aria_description(SharedString::from(lanes_spoken))
             })

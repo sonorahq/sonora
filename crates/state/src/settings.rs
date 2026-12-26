@@ -38,6 +38,7 @@ use logic::lyrics::sources::{
     LYRICS_SOURCES, RomanizationScripts, lyrics_priority, place_lyrics_provider,
 };
 use logic::queue::gap_target;
+use lyrics::romanize::{Reading, Scripts};
 use music::{Codec, Quality, Transcode, WritingSystem};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use rusqlite::{OptionalExtension, params};
@@ -705,6 +706,8 @@ struct Lyrics {
     /// Whether lyrics without timing scroll on their own over the length of the song.
     scroll_plain: bool,
     romanized: bool,
+    /// Whether the romanization is the main line, over the original text.
+    romanized_first: bool,
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
@@ -1089,6 +1092,7 @@ impl Default for Lyrics {
             blur: true,
             scroll_plain: true,
             romanized: true,
+            romanized_first: false,
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
@@ -1832,6 +1836,22 @@ impl AppSettings {
 
     pub fn romanized_lyrics(&self) -> bool {
         self.values.lyrics.romanized
+    }
+
+    pub fn romanized_first(&self) -> bool {
+        self.values.lyrics.romanized_first
+    }
+
+    /// How the listener reads lyrics: the writing systems shown romanized, none while romanization
+    /// is off, and which of the two texts is the main line.
+    pub fn lyrics_reading(&self) -> Reading {
+        Reading {
+            scripts: match self.romanized_lyrics() {
+                true => self.romanization_scripts().scripts(),
+                false => Scripts::NONE,
+            },
+            romanized_first: self.romanized_first(),
+        }
     }
 
     pub fn panel_lyrics_scale(&self) -> f32 {
@@ -2622,6 +2642,11 @@ impl AppSettings {
 
     pub fn set_romanized_lyrics(&mut self, romanized: bool, cx: &mut Context<Self>) {
         self.values.lyrics.romanized = romanized;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_romanized_first(&mut self, first: bool, cx: &mut Context<Self>) {
+        self.values.lyrics.romanized_first = first;
         self.schedule_save(cx);
     }
 

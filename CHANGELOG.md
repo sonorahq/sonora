@@ -21,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Choose whether Discord's member list shows the status name, artist or title.
 - Equalizer profiles update live when edited outside Sonora.
 - Songs you play on Tidal show in Tidal's Recently played.
+- Romanized lyrics follow the song word by word.
+- Show romanized lyrics as the main line, above the original text.
 
 ### Changed
 
