@@ -4051,6 +4051,11 @@ impl Playback {
         if id.is_local() || !Network::lost(cx) {
             return None;
         }
+        // A station belongs to no provider, so the unreachable provider whose reachability the
+        // network flag follows must not rule it out. Offline mode still does, below.
+        if id.is_station() && !Network::offline(cx) {
+            return None;
+        }
         // a station streams like any song, but nothing of it is ever downloaded
         let song = id.provider();
         if song.is_some_and(|song| self.plays_offline(song, cx)) {

@@ -33,6 +33,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Apple Music songs that stopped playing after an earlier play work again.
 - Clearing the queue stops its radio or station from refilling.
+- Internet radio stations keep playing when the provider is unreachable.
 - Output devices stay listed while Direct to hardware holds a DAC on Linux.
 - Plain lyrics scroll smoothly instead of a pixel at a time.
 - Stay awake while playing keeps Linux Mint and MATE from suspending.
