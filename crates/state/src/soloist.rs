@@ -174,17 +174,7 @@ impl Soloist {
                 match updated {
                     Ok(Some(build)) => {
                         this.build = Some(build);
-                        this.restart = true;
-                        match this.state {
-                            // a disk read under way may have seen the build this one replaced, and
-                            // a removal under way reads the disk again once it ends
-                            SoloistState::Looking => this.look(cx),
-                            // closing the dialog settles, and that restarts the engine
-                            SoloistState::Setup(_) => {}
-                            _ => {
-                                this.settle(cx);
-                            }
-                        }
+                        this.start_over(cx);
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -196,6 +186,22 @@ impl Soloist {
             })
             .ok();
         }));
+    }
+
+    /// Rebuilds the engine on Soloist, as after an update or when the built-in player was started
+    /// although Soloist is ready.
+    pub(crate) fn start_over(&mut self, cx: &mut Context<Self>) {
+        self.restart = true;
+        match self.state {
+            // a disk read under way may have seen the build before an update, and a removal under
+            // way reads the disk again once it ends
+            SoloistState::Looking => self.look(cx),
+            // closing the dialog settles, and that restarts the engine
+            SoloistState::Setup(_) => {}
+            _ => {
+                self.settle(cx);
+            }
+        }
     }
 
     /// What went wrong in the step before the one on show.
