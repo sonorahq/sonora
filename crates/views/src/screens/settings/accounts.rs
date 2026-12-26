@@ -191,63 +191,211 @@ impl SettingsView {
 
         let offline = self.session.read(cx).local_only();
 
+        // The source in use is left out of the card list, so the controls its card would have
+        // carried stand in for it here: the account picker, a guest sign-in, the cancel of a
+        // running sign-in and the sign-out, with a plan refusal and a sign-in failure below.
+        let active = self
+            .account_cards(cx)
+            .into_iter()
+            .find_map(|card| match card {
+                Card::Account(account) if account.active => Some(*account),
+                _ => None,
+            });
+        let pending = self.session.read(cx).is_pending();
+        let unplayable = active
+            .as_ref()
+            .is_some_and(|_| self.playback.read(cx).plan_refused());
+        let status = match (unplayable, active.as_ref()) {
+            (true, _) => Some((true, t!("settings-provider-plan-refused"))),
+            (false, Some(account)) if account.guest => Some((false, t!("login-guest-title"))),
+            _ => None,
+        };
+        let error = active.as_ref().and_then(|account| account.error.clone());
+        let tools = self.profile_tools(active, offline, pending, cx);
+
         div()
             .flex()
-            .items_center()
-            .gap_4()
-            .child(match self.session.read(cx).state() {
-                SessionState::SignedIn(profile) => match &profile.avatar {
-                    Some(avatar) => Avatar::new(Some(avatar.clone()))
-                        .size(px(64.))
-                        .into_any_element(),
-                    None => Initials::new(profile.display_name.clone(), px(64.))
-                        .when(offline, |this| this.icon(crate::shared::blend::LOCAL_MARK))
-                        .into_any_element(),
-                },
-                _ => Skeleton::new().size(px(64.)).circle().into_any_element(),
-            })
+            .flex_col()
+            .gap_2()
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_1()
+                    .items_center()
+                    .gap_4()
                     .child(match self.session.read(cx).state() {
-                        SessionState::SignedIn(profile) => Label::new(profile.display_name.clone())
-                            .spoken("settings-profile-name")
-                            .text_size(theme.text(Text::Large))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .into_any_element(),
-                        _ => Skeleton::new().w(px(140.)).h(px(14.)).into_any_element(),
+                        SessionState::SignedIn(profile) => match &profile.avatar {
+                            Some(avatar) => Avatar::new(Some(avatar.clone()))
+                                .size(px(64.))
+                                .into_any_element(),
+                            None => Initials::new(profile.display_name.clone(), px(64.))
+                                .when(offline, |this| this.icon(crate::shared::blend::LOCAL_MARK))
+                                .into_any_element(),
+                        },
+                        _ => Skeleton::new().size(px(64.)).circle().into_any_element(),
                     })
-                    .min_w_0()
-                    .child(match self.session.read(cx).state() {
-                        SessionState::SignedIn(profile) => {
-                            let account = match &provider {
-                                Some(provider) => t!(
-                                    "settings-profile-account",
-                                    provider = provider,
-                                    account = &profile.id
-                                ),
-                                // an offline run names the folders it plays rather than an id
-                                None if self.session.read(cx).local_only() => SharedString::from(
-                                    self.session.read(cx).local_paths().join(", "),
-                                ),
-                                None => SharedString::from(profile.id.clone()),
-                            };
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .flex_col()
+                            .gap_1()
+                            .child(match self.session.read(cx).state() {
+                                SessionState::SignedIn(profile) => {
+                                    Label::new(profile.display_name.clone())
+                                        .spoken("settings-profile-name")
+                                        .text_size(theme.text(Text::Large))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .into_any_element()
+                                }
+                                _ => Skeleton::new().w(px(140.)).h(px(14.)).into_any_element(),
+                            })
+                            .min_w_0()
+                            .child(match self.session.read(cx).state() {
+                                SessionState::SignedIn(profile) => {
+                                    let account = match &provider {
+                                        Some(provider) => t!(
+                                            "settings-profile-account",
+                                            provider = provider,
+                                            account = &profile.id
+                                        ),
+                                        // an offline run names the folders it plays rather than an id
+                                        None if self.session.read(cx).local_only() => {
+                                            SharedString::from(
+                                                self.session.read(cx).local_paths().join(", "),
+                                            )
+                                        }
+                                        None => SharedString::from(profile.id.clone()),
+                                    };
+                                    div()
+                                        .id("settings-profile-account")
+                                        .role(Role::Label)
+                                        .aria_value(account.clone())
+                                        .child(ClippedText::new("account", account))
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(muted)
+                                        .text_size(theme.text(Text::Small))
+                                        .into_any_element()
+                                }
+                                _ => Skeleton::new().w(px(90.)).h(px(10.)).into_any_element(),
+                            }),
+                    )
+                    .children(tools),
+            )
+            .when_some(status, |this, (alert, text)| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(theme.text(Text::Small))
+                        .text_color(match alert {
+                            true => theme.status_error,
+                            false => muted,
+                        })
+                        .child(ClippedText::new("profile-status", text)),
+                )
+            })
+            .when_some(error, |this, error| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            svg()
+                                .path(icons::path("icons/circle-alert.svg"))
+                                .size(ERROR_ICON)
+                                .flex_none()
+                                .text_color(theme.danger),
+                        )
+                        .child(
                             div()
-                                .id("settings-profile-account")
-                                .role(Role::Label)
-                                .aria_value(account.clone())
-                                .child(ClippedText::new("account", account))
                                 .min_w_0()
                                 .truncate()
-                                .text_color(muted)
                                 .text_size(theme.text(Text::Small))
-                                .into_any_element()
-                        }
-                        _ => Skeleton::new().w(px(90.)).h(px(10.)).into_any_element(),
-                    }),
-            )
+                                .text_color(muted)
+                                .child(ClippedText::new(
+                                    "profile-error",
+                                    crate::shared::trouble::short(&error),
+                                )),
+                        ),
+                )
+            })
+    }
+
+    /// The controls of the profile for the source in use, which the card list leaves out, so the
+    /// profile is not a dead end: the cancel of a running sign-in, the picker of the provider's
+    /// kept accounts or channels, a sign-in for a guest session, and the sign-out. An offline
+    /// run has no provider account, so it offers only the way out; nothing in use offers none.
+    fn profile_tools(
+        &self,
+        active: Option<Account>,
+        offline: bool,
+        pending: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let Some(account) = active else {
+            // an offline run has no provider account of its own, but still leaves through here
+            return offline.then(|| {
+                self.sign_out_button("profile", self.session.read(cx).local_slug(), pending, cx)
+            });
+        };
+        let Account {
+            slug,
+            name,
+            kept,
+            spare,
+            identities,
+            options,
+            web_sign_in,
+            guest,
+            cancel,
+            ..
+        } = account;
+        let mut tools = Vec::new();
+        if cancel {
+            tools.push(self.cancel_button(slug, cx));
+        } else if !pending {
+            if spare.is_some() || identities.len() > 1 {
+                let kept = match spare {
+                    Some(_) => kept,
+                    None => Vec::new(),
+                };
+                let identities = if identities.len() > 1 {
+                    identities
+                } else {
+                    Vec::new()
+                };
+                tools.push(self.accounts_picker(slug, kept, identities, spare, pending, cx));
+            }
+            if guest {
+                tools.push(
+                    Button::new(SharedString::from(format!("sign-in-{slug}-profile")))
+                        .label(t!("login-sign-in", provider = name))
+                        .small()
+                        .outline()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.chosen = None;
+                            this.start_sign_in(slug, name, &options, web_sign_in, guest, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+            tools.push(self.sign_out_button("profile", slug, pending, cx));
+        }
+        match tools.is_empty() {
+            true => None,
+            false => Some(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .children(tools)
+                    .into_any_element(),
+            ),
+        }
     }
 
     /// The row that opens the music folders page, saying how many folders it watches.
@@ -890,10 +1038,18 @@ impl SettingsView {
     }
 
     /// One card per provider, then the offline card, two to a line, or one where the page is
-    /// tight.
+    /// tight. The source in use is left out of the list, since it stands on the profile above
+    /// the cards as the account it is signed in to.
     pub(super) fn accounts_cards(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let pending = self.session.read(cx).is_pending();
-        let cards = self.account_cards(cx);
+        let cards = self
+            .account_cards(cx)
+            .into_iter()
+            .filter(|card| match card {
+                Card::Account(account) => !account.active,
+                Card::Offline { active } => !active,
+            })
+            .collect::<Vec<_>>();
         let count = cards.len();
         let cards: Vec<AnyElement> = cards
             .into_iter()
