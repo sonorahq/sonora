@@ -19,7 +19,7 @@ use ui::{
 };
 use ui::{
     ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar,
-    TableDelegate, TableEvent, TableState, Text, runtime,
+    TableDelegate, TableEvent, TableState, Text, runtime, total,
 };
 
 use crate::shared::account::account_page;
@@ -495,7 +495,7 @@ impl DetailView {
         let owner_name = header.and_then(|header| header.owner_name.clone());
         let track_count = header.map(|header| header.track_count).unwrap_or(0);
         let listed = self.detail.read(cx).tracks();
-        let duration: std::time::Duration = listed.iter().map(|track| track.duration).sum();
+        let duration = total(listed.iter().map(|track| track.duration));
         let eyebrow = match kind {
             Collection::Playlist => t!("kind-playlist"),
             Collection::Album => i18n::lookup(cards::release_key(release), None),

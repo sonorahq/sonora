@@ -182,7 +182,7 @@ pub use theme::{
     ThemeOverrides, WindowBlur, backdrop, contrast,
 };
 pub use themed::Themed;
-pub use time::{clock, runtime, tabular};
+pub use time::{clock, runtime, tabular, total};
 pub use toast::Toast;
 pub use tooltip::{Perch, Tipped, Tooltip};
 pub use traffic_light_controls::TrafficLightControls;

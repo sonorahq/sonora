@@ -34,8 +34,8 @@ const ANIMATION_BYTES: usize = 128 * 1024 * 1024;
 /// The most bytes one animated cover may decode to at its own size, which bounds the time it takes.
 const ANIMATION_WORK: usize = 4 * 1024 * 1024 * 1024;
 
-/// What a gzip file starts with. usvg unpacks one without a limit.
-const GZIP: [u8; 2] = [0x1f, 0x8b];
+/// How many times its width a picture that keeps its own aspect may be tall.
+const TALLEST: u32 = 4;
 
 const FALLBACK_ICON: &str = "icons/music.svg";
 /// How much of a veiled cover its glyph spans, and the least it may be.
@@ -225,7 +225,8 @@ fn load_cover(
     edge: u32,
     cx: &App,
 ) -> impl std::future::Future<Output = Result<Decoded, ImageCacheError>> + Send + 'static {
-    let svg_renderer = cx.svg_renderer();
+    // the app's own drawings are the only vector pictures shown as covers
+    let svg_renderer = matches!(resource, Resource::Embedded(_)).then(|| cx.svg_renderer());
     let variant = match &resource {
         Resource::Uri(uri) if edge > 0 && edge & WIDE == 0 => cx
             .try_global::<ArtworkVariants>()
@@ -239,9 +240,11 @@ fn load_cover(
         let bytes = bytes.await?;
 
         let Ok(format) = image::guess_format(&bytes) else {
-            if bytes.starts_with(&GZIP) {
-                return Err(ImageCacheError::Asset("a packed svg is no cover".into()));
-            }
+            // a drawing of a few hundred bytes can overflow the stack or ask for gigabytes, which ends
+            // the app wherever it is drawn
+            let Some(svg_renderer) = svg_renderer else {
+                return Err(ImageCacheError::Asset("the cover is no picture".into()));
+            };
             let image = svg_renderer.render_single_frame(&bytes, 1.0)?;
             let palette = of_image(&image);
             return Ok(Decoded { image, palette });
@@ -374,6 +377,9 @@ pub(crate) fn affordable(decoder: &impl ImageDecoder) -> Result<(), ImageCacheEr
 
 fn static_frame(mut decoder: impl ImageDecoder, edge: u32) -> Result<Vec<Frame>, ImageCacheError> {
     affordable(&decoder)?;
+    // whatever it decodes to, it is held with four channels
+    let (width, height) = decoder.dimensions();
+    Limits::default().reserve_buffer(width, height, ColorType::Rgba8)?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -421,14 +427,19 @@ fn animated_frames<'a>(
 
 /// Crops a decoded cover to its centre square, scales it down to `edge` and swaps it to
 /// BGRA. The scaling happens in the decoder's own pixel format, so an RGB JPEG only grows
-/// a fourth channel at the size it is drawn. An image no bigger than `edge`, or any image
-/// when `edge` is zero, keeps its size. An edge flagged `WIDE` keeps the whole image and
-/// scales its width down to the rest of the edge. A cover shrunk by more than half takes the
+/// a fourth channel at the size it is drawn. A square no bigger than `edge`, or any image
+/// when `edge` is zero, keeps its size. An edge flagged `WIDE` keeps the image, up to
+/// [`TALLEST`] times its width, and scales its width down to the rest of the edge. A cover shrunk by more than half takes the
 /// Hamming filter, which comes closest to averaging every source pixel under each one drawn.
 fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
     let (width, height) = (image.width(), image.height());
     if edge & WIDE != 0 {
         let wide = edge & !WIDE;
+        let most = width.saturating_mul(TALLEST);
+        let (image, height) = match height > most {
+            true => (image.crop_imm(0, (height - most) / 2, width, most), most),
+            false => (image, height),
+        };
         let image = match width <= wide {
             true => image,
             false => {
@@ -448,10 +459,12 @@ fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
         return image;
     }
     let side = width.min(height);
+    let (left, top) = ((width - side) / 2, (height - side) / 2);
     let image = match edge == 0 || side <= edge {
-        true => image,
+        true if edge == 0 || width == height => image,
+        true => image.crop_imm(left, top, side, side),
         false => {
-            let square = [(width - side) / 2, (height - side) / 2, side, side];
+            let square = [left, top, side, side];
             let filter = match side > edge.saturating_mul(2) {
                 true => FilterType::Hamming,
                 false => FilterType::Bilinear,
@@ -1828,6 +1841,15 @@ mod tests {
 
         assert_eq!(frame.width(), 64);
         assert_eq!(frame.height(), 64);
+    }
+
+    /// A tall picture as narrow as it is drawn was held whole, gigabytes of it.
+    #[test]
+    fn a_narrow_picture_is_not_held_at_its_full_height() {
+        let tall = || DynamicImage::ImageRgba8(RgbaImage::new(16, 4_000));
+        assert_eq!(artwork_frame(tall(), 64).dimensions(), (16, 16));
+        assert_eq!(artwork_frame(tall(), WIDE | 64).dimensions(), (16, 64));
+        assert_eq!(artwork_frame(tall(), WIDE | 8).dimensions(), (8, 32));
     }
 
     #[test]

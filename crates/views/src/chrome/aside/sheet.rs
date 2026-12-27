@@ -103,6 +103,8 @@ pub(super) const INSTRUMENTAL_BREAK: Duration = Duration::from_secs(5);
 /// How far apart two takes of a song's lyrics may end an instrumental break for it to count as the
 /// same break, so lyrics that arrive while it plays keep its dots on screen.
 const BREAK_SAME: Duration = Duration::from_secs(1);
+/// The most pairs of lines compared to find the ones a second sheet rewrote. Each takes eight bytes.
+const COMPARED: usize = 1_000_000;
 // karaoke sweep ceiling
 const KARAOKE_HZ: u32 = 45;
 const KARAOKE_FRAME: Duration = Duration::from_nanos(1_000_000_000 / KARAOKE_HZ as u64);
@@ -2248,8 +2250,12 @@ fn reading(text: &str) -> String {
 
 /// The lines of `new` that do not read as a line of `old` standing in the same order, found by
 /// the longest run of lines the two share in order. A line rewritten to read as another line of
-/// the song, as a repeated chorus line does, still counts as rewritten.
+/// the song, as a repeated chorus line does, still counts as rewritten. Sheets longer than
+/// [`COMPARED`] allows count as the same.
 fn rewritten(old: &[String], new: &[String]) -> HashSet<usize> {
+    if old.len().saturating_mul(new.len()) > COMPARED {
+        return HashSet::new();
+    }
     // shared[i][j] is how many lines `old[i..]` and `new[j..]` share in order
     let mut shared = vec![vec![0usize; new.len() + 1]; old.len() + 1];
     for i in (0..old.len()).rev() {
