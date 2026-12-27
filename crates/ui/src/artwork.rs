@@ -289,6 +289,7 @@ fn raster_frames(
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
             decoder.set_limits(Limits::default())?;
+            affordable(&decoder)?;
             animated_frames(decoder, edge)
         }
         ImageFormat::WebP => {
@@ -324,7 +325,8 @@ fn static_frame(mut decoder: impl ImageDecoder, edge: u32) -> Result<Vec<Frame>,
     Ok(vec![Frame::new(artwork_frame(image, edge))])
 }
 
-/// Every frame of an animation at `edge`, up to the first one past what an animated cover may take.
+/// Every frame of an animation at `edge`, up to the first one that is broken or past what an animated
+/// cover may take.
 fn animated_frames<'a>(
     decoder: impl AnimationDecoder<'a>,
     edge: u32,
@@ -347,7 +349,11 @@ fn animated_frames<'a>(
                 }
                 frames.push(Frame::from_parts(image, 0, 0, delay));
             }
-            Err(error) => log::debug!("Skipping artwork animation frame: {error}"),
+            // a decoder may answer with the same error for ever
+            Err(error) => {
+                log::debug!("artwork: an animated cover ends at a broken frame: {error}");
+                break;
+            }
         }
     }
     if frames.is_empty() {
@@ -1706,6 +1712,21 @@ mod tests {
         assert_eq!(softening.start(&key), None);
         assert!(softening.finish(&key, current));
         assert!(softening.start(&key).is_some());
+    }
+
+    /// The frames of a canvas past the limit fail without end, so none of them may be asked for.
+    #[test]
+    fn an_animation_on_a_giant_canvas_is_refused() {
+        let mut bytes = Vec::new();
+        GifEncoder::new(&mut bytes)
+            .encode_frames([Frame::new(RgbaImage::from_pixel(
+                2,
+                2,
+                Rgba([1, 2, 3, 255]),
+            ))])
+            .unwrap();
+        bytes[6..10].copy_from_slice(&[0, 64, 0, 64]);
+        assert!(raster_frames(&bytes, ImageFormat::Gif, 64).is_err());
     }
 
     /// Every frame of a tiny animation can cover a large canvas, so what is kept adds up.
