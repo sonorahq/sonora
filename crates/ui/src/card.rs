@@ -370,6 +370,7 @@ impl Card {
 
     pub fn meta(mut self, meta: impl IntoElement) -> Self {
         self.meta = Some(meta.into_any_element());
+        self.bare = false;
         self
     }
 
