@@ -533,7 +533,12 @@ fn open_mini_player(cx: &mut App) {
             window_bounds: Some(placement),
             display_id,
             window_background: ui::backdrop(theme.blur_window, theme.transparent),
-            kind: WindowKind::Floating,
+            // On Windows a floating window belongs to the window it opens from and closes with it,
+            // and the main window closes as soon as this one is open.
+            kind: match cfg!(target_os = "windows") {
+                true => WindowKind::Normal,
+                false => WindowKind::Floating,
+            },
             titlebar: Some(TitlebarOptions {
                 title: Some(i18n::t!("mini-player-title")),
                 appears_transparent: true,
