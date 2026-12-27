@@ -14,7 +14,7 @@ use gpui::{
     StyleRefinement, Styled, Task, WeakEntity, Window, div, img, px, svg,
 };
 use image::{
-    AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage,
+    AnimationDecoder, ColorType, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
     imageops,
 };
@@ -294,8 +294,10 @@ fn raster_frames(
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
-            affordable(&decoder)?;
             if decoder.has_animation() {
+                // its frames come out with an alpha channel, which an opaque one does not count
+                let (width, height) = decoder.dimensions();
+                Limits::default().reserve_buffer(width, height, ColorType::Rgba8)?;
                 let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
                 animated_frames(decoder, edge)
             } else {
