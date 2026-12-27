@@ -29,7 +29,7 @@ use state::{
 use ui::{
     ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Label, Menu, Mode, Pin, Pinnable,
     Popovers, Popup, Room, Scrollbar, Sort, SortAxis, SplitButton, TableDelegate, TableEvent,
-    TableSource, TableState, Text, Vacancy, runtime, scrolled, snapped,
+    TableSource, TableState, Text, Vacancy, runtime, scrolled, snapped, total,
 };
 
 use crate::shared::album_grid::{AlbumTiles, CardGrid, TileLook};
@@ -715,11 +715,11 @@ impl LibraryView {
         let duration = match self.duration.get() {
             Some((cached, duration)) if cached == revision => duration,
             _ => {
-                let duration = kept
-                    .iter()
-                    .filter_map(|&row| delegate.source().peek(row, cx))
-                    .map(|track| track.duration)
-                    .sum();
+                let duration = total(
+                    kept.iter()
+                        .filter_map(|&row| delegate.source().peek(row, cx))
+                        .map(|track| track.duration),
+                );
                 self.duration.set(Some((revision, duration)));
                 duration
             }

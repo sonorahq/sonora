@@ -5,7 +5,7 @@ use music::Track;
 use state::{History, HistoryState, Playback, Sonora};
 use ui::{
     ActiveTheme as _, Button, Label, Listing as _, Modal, Scrollbar, TableDelegate, TableEvent,
-    TableState, runtime,
+    TableState, runtime, total,
 };
 
 use crate::chrome::{Searchable, Tool, Toolbar, Tooled};
@@ -116,7 +116,7 @@ impl HistoryView {
         let (count, duration) = {
             let history = self.history.read(cx);
             let tracks = history.tracks();
-            let duration: std::time::Duration = tracks.iter().map(|track| track.duration).sum();
+            let duration = total(tracks.iter().map(|track| track.duration));
             (tracks.len(), duration)
         };
         let mut strip = HeroMetaStrip::new().text(t!("count-songs", count = count));

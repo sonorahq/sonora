@@ -177,15 +177,28 @@ fn detect() -> Install {
     }
 }
 
-/// The AppImage runtime names the image it started from in `APPIMAGE`.
+/// The AppImage runtime names the image it started from in `APPIMAGE` and the folder it unpacked into in
+/// `APPDIR`. A program started from another app's AppImage inherits both, so Sonora has to run from
+/// that folder, or an update would overwrite the other app.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn detect() -> Install {
     let image = std::env::var_os("APPIMAGE")
         .map(PathBuf::from)
-        .filter(|image| image.is_file());
+        .filter(|image| image.is_file() && unpacked());
     match image {
         Some(image) if image.parent().is_some_and(writable) => Install::AppImage(image),
         _ => Install::Managed,
+    }
+}
+
+/// Whether this process runs out of the AppImage the environment names.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn unpacked() -> bool {
+    let folder = std::env::var_os("APPDIR").and_then(|dir| Path::new(&dir).canonicalize().ok());
+    let running = std::env::current_exe().and_then(|exe| exe.canonicalize());
+    match (folder, running) {
+        (Some(folder), Ok(running)) => running.starts_with(folder),
+        _ => false,
     }
 }
 
