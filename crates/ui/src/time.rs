@@ -33,6 +33,12 @@ pub fn runtime(value: Duration) -> SharedString {
     }
 }
 
+/// How long songs of these lengths run together. A sum past what a `Duration` holds stops there, where
+/// `sum` would panic, since a file can claim any length.
+pub fn total(lengths: impl Iterator<Item = Duration>) -> Duration {
+    lengths.fold(Duration::ZERO, Duration::saturating_add)
+}
+
 /// Font features that give every digit the same width, so a column of clock
 /// values lines up like monospace text while staying in the UI font.
 pub fn tabular() -> FontFeatures {

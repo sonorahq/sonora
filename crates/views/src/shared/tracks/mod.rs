@@ -9,6 +9,7 @@ use std::hash::{BuildHasher as _, DefaultHasher, Hash as _, Hasher as _, RandomS
 use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
+use crate::shared::account::contributor_page;
 use crate::shared::cells::{
     ArtistsCell, ArtistsUnder, ArtworkCell, IndexCell, LinkCell, LocalBadge, TextCell, TitleCell,
 };
@@ -29,7 +30,7 @@ use state::{
 };
 use ui::{
     ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, Playing,
-    ROW_GROUP, RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
+    ROW_GROUP, RowMoves, Scrollbar, Sort, TableSource, TableState,
 };
 
 use crate::shared::blend::{Joined, Reach};
@@ -625,28 +626,8 @@ impl TrackSource {
         ArtistsCell::new(cell, &track.artist_refs, track.artists.clone(), color).into_any_element()
     }
 
-    /// The album's name, which opens the album and, right-clicked, the album's own menu. In a row
-    /// with artists under the title it steps down a size, so the title leads the row.
+    /// The album's name, which opens the album and, right-clicked, the album's own menu.
     fn album_cell(
-        &self,
-        cell: &Cell<TrackField>,
-        track: &Track,
-        color: Hsla,
-        cx: &App,
-    ) -> AnyElement {
-        let name = self.album_name(cell, track, color, cx);
-        match cell.stacked {
-            true => div()
-                .flex_none()
-                .h_full()
-                .text_size(cx.theme().text(Text::Label))
-                .child(name)
-                .into_any_element(),
-            false => name,
-        }
-    }
-
-    fn album_name(
         &self,
         cell: &Cell<TrackField>,
         track: &Track,
@@ -1172,7 +1153,7 @@ impl TableSource for TrackSource {
                     &cell,
                     "added-name",
                     added.name.clone(),
-                    Destination::User(added.id.clone().into()),
+                    contributor_page(&added, cx),
                 )
                 .text_color(detail)
                 .credit(added)

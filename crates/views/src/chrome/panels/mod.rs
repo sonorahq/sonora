@@ -24,7 +24,7 @@ use gpui::{
 use i18n::t;
 use router::Destination;
 use state::{Item, Slot, Sonora, Variant};
-use ui::{ActiveTheme as _, Button, Flight, Springs, Sprung, Text};
+use ui::{ActiveTheme as _, Button, Flight, Smooth as _, Springs, Sprung, Text};
 
 pub(crate) use self::tools::Look;
 use self::tools::tool;
@@ -1222,21 +1222,18 @@ pub(crate) fn face(item: Item, slot: Slot, variant: Variant, id: SharedString, c
             .small()
             .icon(glyph)
             .label(i18n::lookup(key, None)),
-        (false, Variant::Compact) => match slot.in_player_bar() {
-            true => Button::new(id).ghost().small().icon(glyph),
-            false => Button::new(id).ghost().icon(glyph).size_8().px_0(),
-        },
+        (false, Variant::Compact) => Button::new(id).ghost().small().barred().icon(glyph),
     };
     let button = match (slot.in_player_bar(), variant) {
         (_, Variant::Full) => button,
         (true, Variant::Compact) => button.tooltip_above(key),
         (false, Variant::Compact) => button.tooltip(key),
     };
-    match slot.in_player_bar() {
-        true => button,
-        false => button
+    match (slot.in_player_bar(), variant) {
+        (false, Variant::Full) => button
             .hover(move |style| style.bg(accent))
             .active(move |style| style.bg(accent)),
+        _ => button,
     }
 }
 
@@ -1420,7 +1417,7 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         .bottom_0()
         .left(-beside)
         .right(-beside)
-        .rounded(radius)
+        .smooth(radius)
         .bg(theme.foreground.opacity(GROUND * shown * outlined));
     // Its edge is dotted while the slot can take the held item and turns solid in the accent
     // while the item would land in it.
@@ -1431,7 +1428,7 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
             .bottom(-EDGE_REACH)
             .left(-EDGE_REACH)
             .right(-EDGE_REACH)
-            .rounded(radius + EDGE_REACH)
+            .smooth(radius + EDGE_REACH)
             .border_1()
             .border_color(colour)
     };
@@ -2190,7 +2187,7 @@ impl Overlay {
     fn draw(self, window: &Window, cx: &App) -> AnyElement {
         let pose = self.pose;
         let shadow = (pose.lift > SCALE_NEAR).then(|| {
-            let mut drop = div().absolute().inset_0().rounded(pose.radius).shadow_lg();
+            let mut drop = div().absolute().inset_0().smooth(pose.radius).shadow_lg();
             if let Some(shadows) = drop.style().box_shadow.as_mut() {
                 for shadow in shadows.iter_mut() {
                     shadow.color = shadow.color.opacity(pose.lift);
@@ -2204,7 +2201,7 @@ impl Overlay {
             .top(self.origin.y)
             .w(pose.size.width)
             .h(pose.size.height)
-            .rounded(pose.radius)
+            .smooth(pose.radius)
             .when(self.opacity < 1., |this| {
                 this.opacity(self.opacity.clamp(0., 1.))
             })
@@ -2352,7 +2349,7 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
         .w(size.width)
         .h(size.height)
         .overflow_hidden()
-        .rounded(radius)
+        .smooth(radius)
         .bg(tint.opacity(fill))
         .text_color(ink)
         // Its edge lies over it rather than around it, so the card's edge never moves what it
@@ -2361,7 +2358,7 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
             div()
                 .absolute()
                 .inset_0()
-                .rounded(radius)
+                .smooth(radius)
                 .border_1()
                 .border_color(theme.border.opacity(fill * solid)),
         )
@@ -2463,8 +2460,7 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
                     .text_size(theme.text(Text::Label))
                     .text_color(theme.muted_foreground)
                     .opacity(below * content)
-                    .truncate()
-                    .child(name),
+                    .child(ui::ClippedText::new("caption", name)),
             )
         })
 }

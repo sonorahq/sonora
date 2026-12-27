@@ -194,7 +194,7 @@ impl Tool for Releases {
     }
 
     fn icon(&self) -> &'static str {
-        "icons/bell.svg"
+        "icons/layout-grid.svg"
     }
 
     fn route(&self) -> Option<Destination> {

@@ -6,6 +6,7 @@ use gpui::{
 
 use crate::metrics::Text;
 use crate::motion::{Motion, Motioned as _, Movement, mix};
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
 const SCALE: f32 = 0.66;
@@ -142,7 +143,7 @@ impl RenderOnce for Checkbox {
             .items_center()
             .justify_center()
             .size(side)
-            .rounded(radius)
+            .smooth(radius)
             .border_1()
             .child(mark);
 

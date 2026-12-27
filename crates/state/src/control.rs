@@ -13,12 +13,13 @@ use cli::wire::{
 };
 use futures::future;
 use gpui::{App, Context, Entity, Subscription, Task};
+use logic::links;
 use logic::search::{self, Catalog};
 use lyrics::romanize::{Romanizer, Scripts};
 use music::link::Linked;
 use music::{
-    Encoding, Found, ItemId, Lyrics as Sheet, LyricsHit, MediaKind, MusicApi, MusicProvider,
-    RadioSeed, Track, TrackId,
+    Encoding, Features, Found, ItemId, Lyrics as Sheet, LyricsHit, MediaKind, MusicApi,
+    MusicProvider, RadioSeed, Track, TrackId,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -596,11 +597,13 @@ impl Control {
         reply: oneshot::Sender<Reply>,
         cx: &mut Context<Self>,
     ) {
-        let local = self.session.read(cx).local_provider();
+        let session = self.session.read(cx);
+        let local = session.local_provider();
+        let features = session.features_of(shelf).clone();
         let fetch = Io::global(cx).spawn(async move {
             let fetches = sources
                 .into_iter()
-                .map(|source| fetch(source, &local, client.as_ref(), shelf));
+                .map(|source| fetch(source, &local, client.as_ref(), &features, shelf));
             anyhow::Ok(future::try_join_all(fetches).await)
         });
         let key = self.issued;
@@ -830,13 +833,14 @@ impl Control {
             return Err(Failure::SignedOut);
         }
         match linked {
-            Linked::Track(_) | Linked::Album(_) | Linked::Playlist(_) | Linked::Artist(_) => {
-                Ok(Source::Link(link, linked))
-            }
+            // whether an account puts out music is only known once it is read
+            Linked::Track(_)
+            | Linked::Album(_)
+            | Linked::Playlist(_)
+            | Linked::Artist(_)
+            | Linked::User(_) => Ok(Source::Link(link, linked)),
             // A station has no list to queue: it is picked as it plays.
-            Linked::Station(_) | Linked::User(_) | Linked::Jam(_) | Linked::Short => {
-                Err(Failure::Unqueueable(link))
-            }
+            Linked::Station(_) | Linked::Jam(_) | Linked::Short => Err(Failure::Unqueueable(link)),
         }
     }
 
@@ -979,7 +983,7 @@ fn typed(ids: Vec<String>) -> Vec<TrackId> {
 /// list a command could queue.
 fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
     let (kind, media, id, title, by, duration) = match hit {
-        Hit::Radio(_) | Hit::Station(_) => return None,
+        Hit::Radio(_) | Hit::Station(_) | Hit::Account(_) => return None,
         Hit::Song(track) => (
             Kind::Song,
             MediaKind::Track,
@@ -1327,7 +1331,7 @@ fn local_source(hit: Hit) -> Option<Source> {
             Linked::Playlist(playlist.id.to_string()),
         )),
         Hit::Radio(station) => Some(Source::Track(Box::new(station.track()))),
-        Hit::Station(_) => None,
+        Hit::Station(_) | Hit::Account(_) => None,
     }
 }
 
@@ -1337,6 +1341,7 @@ async fn fetch(
     source: Source,
     local: &Arc<dyn MusicProvider>,
     client: Option<&Arc<dyn MusicApi>>,
+    features: &Features,
     shelf: Shelf,
 ) -> Result<Batch, Missed> {
     let (link, linked) = match source {
@@ -1388,6 +1393,18 @@ async fn fetch(
             error: None,
         });
     };
+    let unfetched = |link: String, error: anyhow::Error| {
+        log::warn!("control: cannot fetch {link}: {error:#}");
+        Missed {
+            failure: Failure::Unfetched(link),
+            error: Some(error),
+        }
+    };
+    let account = matches!(linked, Linked::User(_));
+    let linked = match links::as_music(linked, features).await {
+        Ok(linked) => linked,
+        Err(error) => return Err(unfetched(link, error)),
+    };
     let fetched = match linked {
         Linked::Track(id) => client.track(&id).await.map(|track| Batch {
             tracks: vec![track],
@@ -1429,13 +1446,15 @@ async fn fetch(
             });
         }
     };
-    fetched.map_err(|error| {
-        log::warn!("control: cannot fetch {link}: {error:#}");
-        Missed {
-            failure: Failure::Unfetched(link),
-            error: Some(error),
-        }
-    })
+    match fetched {
+        // the artist page of an account that never put out music
+        Ok(batch) if account && batch.tracks.is_empty() => Err(Missed {
+            failure: Failure::Unqueueable(link),
+            error: None,
+        }),
+        Ok(batch) => Ok(batch),
+        Err(error) => Err(unfetched(link, error)),
+    }
 }
 
 #[cfg(test)]

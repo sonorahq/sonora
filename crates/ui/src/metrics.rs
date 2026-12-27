@@ -130,6 +130,10 @@ pub struct Metrics {
     pub list_row: Pixels,
     pub thumb: Pixels,
     pub cover: Pixels,
+    /// The cover beside a page's title, and what it shrinks to on a page too narrow to spare the
+    /// room.
+    pub hero: Pixels,
+    pub hero_small: Pixels,
     /// The widest a page grows, its side insets included. A wider content area centres the
     /// page and gives what is left to its side margins.
     pub page: Pixels,
@@ -168,6 +172,8 @@ impl Metrics {
             list_row: roomy(52., 3.2),
             thumb: px(34.),
             cover: px(140.),
+            hero: px(192.),
+            hero_small: px(140.),
             page: px(1280.),
         }
     }
@@ -233,11 +239,24 @@ pub fn text_width(text: impl Into<SharedString>, window: &Window) -> Pixels {
         .width
 }
 
+/// The corner radius of a hairline-bordered container that keeps `p_1` around something rounded at
+/// `radius`, the other way round than [`tucked`]. It is square around something square.
+pub fn wrapped(radius: Pixels, window: &Window) -> Pixels {
+    match radius > Pixels::ZERO {
+        true => radius + edge(window),
+        false => Pixels::ZERO,
+    }
+}
+
 /// The corner radius for something set `p_1` inside a hairline-bordered container rounded at
 /// `radius`, so the two corners stay concentric. The padding and border are snapped to device
 /// pixels the way the layout snaps them, or a quarter rem that falls on a half pixel leaves the
 /// inner corner half a pixel too sharp.
 pub fn tucked(radius: Pixels, window: &Window) -> Pixels {
-    let inset = window.pixel_snap(window.rem_size() * INSET) + window.pixel_snap(BORDER);
-    (radius - inset).max(Pixels::ZERO)
+    (radius - edge(window)).max(Pixels::ZERO)
+}
+
+/// How far something set `p_1` inside a hairline-bordered container stands from its outer edge.
+fn edge(window: &Window) -> Pixels {
+    window.pixel_snap(window.rem_size() * INSET) + window.pixel_snap(BORDER)
 }

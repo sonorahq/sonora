@@ -81,7 +81,7 @@ fn paint_edge(
     edge: Hsla,
     window: &mut Window,
 ) {
-    window.paint_quad(quad(
+    let line = quad(
         bounds,
         corners,
         // Clear, but in the edge's own colour, so the border's inner antialiasing fades the edge
@@ -91,7 +91,8 @@ fn paint_edge(
         edges,
         edge,
         BorderStyle::Solid,
-    ));
+    );
+    window.paint_quad(line.corner_smoothing(1.));
 }
 
 /// Fills what lies outside the curve of the corner at `corner`, whose sheet opens towards
@@ -104,23 +105,26 @@ fn cut(
     backing: Hsla,
     window: &mut Window,
 ) {
-    let centre = point(corner.x + radius * toward.x, corner.y + radius * toward.y);
-    let along = radius - SHEET_EDGE / 2.;
+    let middle = SHEET_EDGE / 2.;
+    let mut curve: Vec<_> = ui::smooth_curve(radius - middle, SEGMENTS)
+        .map(|(across, down)| {
+            point(
+                corner.x + (across + middle) * toward.x,
+                corner.y + (down + middle) * toward.y,
+            )
+        })
+        .collect();
     // A moving sidebar can end partway through a device pixel. Cover that entire
     // column, since rounding inward exposes a sliver of the page behind the cut.
     let scale = window.scale_factor();
     let x = (corner.x * toward.x * scale).floor() / scale * toward.x;
     let outer = point(x, corner.y);
-    let mut outline = vec![point(outer.x, centre.y), outer, point(centre.x, outer.y)];
-    outline.extend((0..=SEGMENTS).rev().map(|step| {
-        let angle = std::f32::consts::FRAC_PI_2 * step as f32 / SEGMENTS as f32;
-        point(
-            centre.x - along * angle.cos() * toward.x,
-            centre.y - along * angle.sin() * toward.y,
-        )
-    }));
+    let (Some(low), Some(high)) = (curve.first().copied(), curve.last().copied()) else {
+        return;
+    };
+    curve.extend([point(high.x, outer.y), outer, point(outer.x, low.y)]);
     let mut path = PathBuilder::fill();
-    path.add_polygon(&outline, true);
+    path.add_polygon(&curve, true);
     if let Ok(path) = path.build() {
         window.paint_path(path, backing);
     }

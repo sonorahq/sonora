@@ -22,11 +22,11 @@ use state::{
 use ui::{
     ActiveTheme as _, Avatar, Button, Card, ClippedText, Deselect, Dismiss, DraggedPin, Edge,
     Glowing as _, Initials, Label, PREFETCH_REACH, Perch, Pin, PinKind, Pinnable as _, Popup,
-    Scrollbar, Scroller, Spot, Tails as _, Text, drop_gap, drop_marker, picked_gap_sits, prefetch,
-    snapped,
+    Scrollbar, Scroller, Spot, Text, drop_gap, drop_marker, picked_gap_sits, prefetch, snapped,
 };
 
 use crate::chrome::{Chrome, PlayerBar, section_label};
+use crate::shared::account::contributor_page;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::effects;
 use crate::shared::menus::ItemMenu;
@@ -601,12 +601,18 @@ impl QueuePanel {
                             theme.muted_foreground,
                         )
                         .text_size(theme.text(Text::Small))
-                        .truncate(),
+                        .map(|links| match current {
+                            true => links.marquee(),
+                            false => links.truncate(),
+                        }),
                     )
-                    .when_some(added, |this, added| this.child(adder(added, &theme))),
+                    .when_some(added, |this, added| {
+                        this.child(adder(&key, added, &theme, cx))
+                    }),
             )
         })
         .tint(title)
+        .when(current, Card::marquee)
         .chosen(look.picked)
         .when(track.explicit, Card::explicit)
         .when(look.recommended, Card::recommended)
@@ -1152,10 +1158,11 @@ impl Render for QueuePanel {
     }
 }
 
-/// The part of a queue row that names who queued the song: a bullet, their round picture or
-/// initials, and "Added by NAME".
-fn adder(added: &Contributor, theme: &ui::Theme) -> Div {
+/// The part of the queue row `key` that names who queued the song: a bullet, their round picture
+/// or initials, and "Added by NAME", which opens their page where they have one.
+fn adder(key: &str, added: &Contributor, theme: &ui::Theme, cx: &App) -> Div {
     let face = theme.text(Text::Small) * ADDER_FACE;
+    let label = t!("queue-added-by", name = added.name.as_str());
     div()
         .flex()
         .flex_none()
@@ -1168,7 +1175,16 @@ fn adder(added: &Contributor, theme: &ui::Theme) -> Div {
                 .into_any_element(),
             None => Initials::new(added.name.clone(), face).into_any_element(),
         })
-        .child(t!("queue-added-by", name = added.name.as_str()))
+        .child(
+            div()
+                .id(SharedString::from(format!("queue-adder-{key}")))
+                .when_some(contributor_page(added, cx), |this, page| {
+                    this.aria_label(label.clone())
+                        .hover(|style| style.underline())
+                        .link(page)
+                })
+                .child(label),
+        )
 }
 
 /// Where the song at `position` stands among every song the queue lists, counted from one and
@@ -1204,8 +1220,6 @@ fn source_link(name: SharedString, to: Destination, cx: &App) -> impl IntoElemen
         .aria_label(name.clone())
         .min_w_0()
         .flex_shrink(1.)
-        .truncate()
-        .tails()
         .text_size(theme.text(Text::Small))
         .text_color(theme.muted_foreground)
         .font_weight(FontWeight::SEMIBOLD)

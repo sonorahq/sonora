@@ -176,7 +176,7 @@ impl SettingsView {
                     Button::new(SharedString::from(format!("scrobble-cancel-{service}")))
                         .label(t!("common-cancel"))
                         .small()
-                        .outline()
+                        .secondary()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.scrobbling
                                 .update(cx, |scrobbling, cx| scrobbling.cancel(cx));

@@ -9,18 +9,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Lyrics follow the seek bar while you drag it.
+- Pick Fluid or Classic for the seek and volume bars.
+- Create smart playlists, folders and imports from the New playlist button.
+- Long titles fade out and scroll instead of ending in dots.
 - Home has a row of stations and smart playlists.
 - Recents lists what you played in other apps on Deezer and Subsonic servers.
 - Songs you play on Deezer show in your Deezer history.
+- Album pages list the other versions of the album.
+- Account profiles with music, links and a follow button where the service has them.
+- See who follows an account and whom it follows.
 - Choose a music note as the system tray icon.
+
+### Changed
+
+- A new look with round buttons, smooth corners and larger covers.
+- Search shows the best match, then songs, artists, albums and playlists.
+- Genres have colored cards of their own.
+- Shelves have page dots, and quick picks scroll sideways.
+- Page headers blend into the page as you scroll.
+- An artist's releases show each album once, in its plain version.
+- Singles from an album no longer crowd an artist's releases.
+- The German translation is complete again.
 
 ### Fixed
 
+- Animations no longer jump by whole pixels on fast displays.
 - Player controls respond in Spotify Jams that Soloist plays.
 - Spotify recovers in seconds after your network drops, Jam links included.
 - Songs and covers no longer go missing as you scroll a page you just opened.
+- A broken or oversized cover, avatar or lyrics sheet no longer closes Sonora.
 - The page no longer jumps for a moment as Now playing opens.
 - Lyrics match the exact recording, so fewer songs show none or the wrong ones.
+- Local MP3 files no longer end early or restart when you seek.
+- The next song no longer sounds after you turn autoplay off.
 
 ## [0.55.2] - 2026-12-27
 

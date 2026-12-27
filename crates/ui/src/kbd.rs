@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use crate::metrics::{Text, tucked};
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
 /// How tall a key stands against a small control.
@@ -88,7 +89,7 @@ impl RenderOnce for Kbd {
         let keys = parts(&keystroke).into_iter().map(|part| {
             div()
                 .flex_none()
-                .rounded(radius)
+                .smooth(radius)
                 .bg(side)
                 .pt(EDGE)
                 .px(EDGE)
@@ -101,7 +102,7 @@ impl RenderOnce for Kbd {
                         .h(height - EDGE - depth)
                         .min_w(height - EDGE * 2.)
                         .px(theme.metrics.pad / 2.)
-                        .rounded((radius - EDGE).max(Pixels::ZERO))
+                        .smooth((radius - EDGE).max(Pixels::ZERO))
                         .bg(theme.secondary)
                         .text_size(theme.text(text))
                         .font_weight(FontWeight::MEDIUM)

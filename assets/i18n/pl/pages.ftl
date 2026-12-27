@@ -113,8 +113,6 @@ user-following = { $count ->
     [few] { $value } obserwowanych
    *[other] { $value } obserwowanych
 }
-user-playlists = Publiczne playlisty
-user-playlists-empty = Brak publicznych playlist
 
 # home page
 home-quick-picks = Szybki wybór
@@ -144,7 +142,6 @@ search-best-match = Najlepszy wynik
 search-no-matches = Brak wyników
 search-results = Wyniki
 search-artists = Wykonawcy
-search-albums-playlists = Albumy i playlisty
 search-tag = { $kind } ·
 search-saved =
     { $count ->

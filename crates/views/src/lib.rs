@@ -22,6 +22,6 @@ pub use screens::login::LoginView;
 use screens::releases::ReleasesView;
 pub use screens::settings::SettingsView;
 use screens::song::SongView;
-use screens::user::UserView;
+use screens::user::{PeopleView, UserView};
 use shared::adaptive::Adaptive;
 use shells::fullscreen::FullscreenView;

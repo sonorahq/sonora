@@ -7,7 +7,6 @@ use gpui::{App, Context, Entity, Task};
 use logic::search::{
     Catalog, Hit, Kind, SearchRows, hit_name, linked_hit, rank_kept, salvaged, same_hit,
 };
-use music::features::Stations;
 use music::link::{self, Linked};
 use music::{Album, Found, ItemId, MusicApi, Playlist, RadioStation, Track, TrackId};
 use tokio::task::AbortHandle;
@@ -39,7 +38,7 @@ impl Picked for Hit {
             Hit::Album(album) => session.slug_for(&album.id),
             Hit::Playlist(list) => session.slug_for(&list.id),
             Hit::Station(station) => session.slug_for(&station.id),
-            Hit::Radio(_) => None,
+            Hit::Radio(_) | Hit::Account(_) => None,
         };
         let Some(slug) = slug else {
             return;
@@ -114,7 +113,7 @@ pub struct Search {
     preview_hits: Option<Vec<Hit>>,
     /// Whether this search suggests hits while a query is typed: it asks the provider's quick
     /// search and ranks each kind in as it lands. The search page's own search asks for the whole
-    /// answer, keeps its hits until all of it is in and shows the early kinds in its columns alone.
+    /// answer, keeps its best match until all of it is in and shows the early kinds under it.
     suggesting: bool,
     loading: bool,
     error: Option<String>,
@@ -177,9 +176,9 @@ impl Search {
         }
     }
 
-    /// Makes this the full search page's search, which asks for the whole answer and delivers
-    /// early provider results to the page's columns alone.
-    pub fn with_column_previews(mut self) -> Self {
+    /// Makes this the search page's own search, which asks for the whole answer and holds its best
+    /// match until that is in, while [`shown`](Self::shown) gives the kinds as they land.
+    pub fn whole(mut self) -> Self {
         self.suggesting = false;
         self
     }
@@ -193,19 +192,26 @@ impl Search {
         self.linked.as_ref().map(|_| self.matching.as_str())
     }
 
+    /// The name to search by in place of the link, or `None` when only the link finds what it
+    /// points at.
+    pub fn linked_name(&self) -> Option<&str> {
+        self.linked_query()
+            .filter(|_| !matches!(self.linked, Some(Hit::Account(_))))
+    }
+
     pub fn hits(&self) -> &[Hit] {
         &self.hits
     }
 
-    /// Gives wide-layout columns their early results, excluding a leading hit already shown above.
-    pub fn column_hits(&self) -> &[Hit] {
-        let hits = self.preview_hits.as_deref().unwrap_or(&self.hits);
-        if let Some((first, rest)) = hits.split_first()
-            && self.best().is_some_and(|best| same_hit(first, best))
-        {
-            return rest;
-        }
-        hits
+    /// The hits the search page shows, with the kinds that landed early while the rest of the
+    /// answer is on its way. The best match is among them.
+    pub fn shown(&self) -> &[Hit] {
+        self.preview_hits.as_deref().unwrap_or(&self.hits)
+    }
+
+    /// Whether `hit` is the best match, which stands apart from the others.
+    pub fn is_best(&self, hit: &Hit) -> bool {
+        self.best().is_some_and(|best| same_hit(hit, best))
     }
 
     pub fn of(&self, kind: Kind) -> impl Iterator<Item = &Hit> {
@@ -291,11 +297,7 @@ impl Search {
         };
         // an offline run searches the local files, which say nothing about the network
         let local = self.session.read(cx).local_only();
-        let stations = self
-            .session
-            .read(cx)
-            .features_of(Shelf::Streaming)
-            .get::<dyn Stations>();
+        let features = self.session.read(cx).features_of(Shelf::Streaming).clone();
 
         if let Some((slug, _)) = &linked
             && self.session.read(cx).provider_slug() != Some(*slug)
@@ -334,9 +336,9 @@ impl Search {
                     linked = resolved.unwrap_or(Linked::Short);
                 }
                 let api = client.clone();
-                let found = join(io.spawn(async move {
-                    linked_hit(api.as_ref(), stations.as_deref(), linked).await
-                }))
+                let found = join(
+                    io.spawn(async move { linked_hit(api.as_ref(), &features, linked).await }),
+                )
                 .await;
                 let Ok(hit) = found else {
                     this.update(cx, |this, cx| {
@@ -436,8 +438,9 @@ impl Search {
                     }
                 }
                 trouble.dedup();
-                this.error =
-                    (!trouble.is_empty() && this.catalog.is_empty()).then(|| trouble.join(" · "));
+                // what a link points at stands even when nothing else could be found
+                let bare = this.catalog.is_empty() && this.linked.is_none();
+                this.error = (!trouble.is_empty() && bare).then(|| trouble.join(" · "));
                 this.rank(cx);
             })
             .ok();
@@ -457,7 +460,8 @@ impl Search {
                 | Hit::Album(_)
                 | Hit::Playlist(_)
                 | Hit::Radio(_)
-                | Hit::Station(_) => None,
+                | Hit::Station(_)
+                | Hit::Account(_) => None,
             })
             .filter(|id| !self.portraits.urls.contains_key(id.as_str()))
             .collect();

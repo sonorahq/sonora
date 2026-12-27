@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use ui::{
     ActiveTheme as _, Card, Deck, DraggedPin, Edge, Label, MenuItem, Panel, Picker, Pin, PinKind,
-    Pinnable as _, Popup, SNUG, Scroller, Shield, Side, Spot, Text, Vacancy, drop_gap, drop_into,
-    drop_marker,
+    Pinnable as _, Popup, SNUG, Scroller, Shield, Side, Smooth as _, Spot, Text, Vacancy, drop_gap,
+    drop_into, drop_marker,
 };
 
 use gpui::accesskit::Role;
@@ -872,7 +872,8 @@ impl Render for SidebarLeft {
         self.scrollbar
             .update(cx, |scrollbar, cx| scrollbar.set_passive(rail, cx));
         // The edge drags past the rail to zero, so a drag can close the sidebar.
-        let panel = Panel::new("sidebar-left", Side::Left, self.breadth())
+        let breadth = window.pixel_snap(self.breadth());
+        let panel = Panel::new("sidebar-left", Side::Left, breadth)
             .limits(Pixels::ZERO, MAX_WIDTH)
             .reach(self.ceiling(window, cx))
             .grip_above(bottom)
@@ -940,7 +941,7 @@ impl Render for SidebarLeft {
             .when(overlaid, |this| {
                 this.occlude()
                     .absolute()
-                    .left(self.resize.shown - self.breadth())
+                    .left(self.resize.shown - breadth)
                     .top_0()
                     .bottom_0()
             })
@@ -1052,7 +1053,11 @@ fn caption(kind: &'static str, marked: bool, cx: &App) -> impl IntoElement {
                     .text_color(theme.primary.opacity(PIN_MARK)),
             )
         })
-        .child(div().min_w_0().truncate().child(i18n::lookup(kind, None)))
+        .child(
+            div()
+                .min_w_0()
+                .child(ui::ClippedText::new("kind", i18n::lookup(kind, None))),
+        )
 }
 
 fn hint(cx: &App) -> AnyElement {
@@ -1069,7 +1074,7 @@ fn hint(cx: &App) -> AnyElement {
         .mx_2()
         .px_2()
         .py_1()
-        .rounded(theme.radius)
+        .smooth(theme.radius)
         .border_1()
         .border_dashed()
         .border_color(theme.sidebar_border)

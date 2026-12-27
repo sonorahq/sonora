@@ -3,7 +3,7 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, SharedString, Window, div};
-use ui::{ActiveTheme as _, Label};
+use ui::{ActiveTheme as _, Label, Smooth as _};
 
 /// The side panel of a song's page. Its sections stand under small headings inside one frame,
 /// a line between each two, so the column reads as one quiet thing beside the sections that
@@ -43,7 +43,7 @@ impl RenderOnce for Rail {
             .flex()
             .flex_col()
             .min_w_0()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .border_1()
             .border_color(theme.border)
             .children(

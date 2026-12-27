@@ -83,7 +83,7 @@ impl Page {
                     .children(samples.iter().map(|(id, label, show)| {
                         let show = *show;
                         Button::new(*id)
-                            .outline()
+                            .secondary()
                             .label(*label)
                             .on_click(cx.listener(move |this, _, _, cx| show(this, cx)))
                     })),

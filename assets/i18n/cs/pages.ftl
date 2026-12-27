@@ -155,8 +155,6 @@ user-following = { $count ->
     [few] { $value } sledovaní
    *[other] { $value } sledovaných
 }
-user-playlists = Veřejné playlisty
-user-playlists-empty = Zatím žádné veřejné playlisty
 
 # home page
 home-quick-picks = Rychlý výběr
@@ -187,8 +185,6 @@ search-best-match = Nejlepší shoda
 search-no-matches = Žádné výsledky
 search-results = Výsledky
 search-artists = Interpreti
-search-albums-playlists = Alba a playlisty
-search-songs-stations = Skladby a rádiové stanice
 search-tag = { $kind } ·
 search-saved =
     { $count ->

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Corners, Div, Hsla, Pixels, Window, div};
 
-use crate::snapped;
+use crate::{smoothstep, snapped};
 
 /// How many strips the blur fades in through. They cost nothing beyond a quad each, so more of
 /// them only make the crossfade smoother.
@@ -21,7 +21,7 @@ pub enum VeilEdge {
 }
 
 /// How a veil's haze grows from its clear edge to its full one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VeilRamp {
     /// Starts near zero, so no line shows where the blur begins, and reaches working strength
     /// within the first half of the band, for chrome that has to stay readable over it.
@@ -29,6 +29,9 @@ pub enum VeilRamp {
     /// Starts and settles flat along a smoothstep, so no part of the band reads as where the
     /// haze begins, for a band that only has to let content pass behind something.
     Gentle,
+    /// Holds in full over this share of the band from its full edge, behind text that stands
+    /// there, and runs out like [`VeilRamp::Gentle`] over the rest.
+    Shelf(f32),
 }
 
 impl VeilRamp {
@@ -37,7 +40,17 @@ impl VeilRamp {
         let across = across.clamp(0., 1.);
         match self {
             Self::Steep => 1. - (1. - across).powf(RISE),
-            Self::Gentle => across * across * (3. - 2. * across),
+            Self::Gentle => smoothstep(across),
+            Self::Shelf(held) if held >= 1. => 1.,
+            Self::Shelf(held) => smoothstep(across / (1. - held)),
+        }
+    }
+
+    /// The share of the band at its full edge where the haze holds in full.
+    fn held(self) -> f32 {
+        match self {
+            Self::Shelf(held) => held.clamp(0., 1.),
+            Self::Steep | Self::Gentle => 0.,
         }
     }
 }
@@ -81,13 +94,25 @@ pub fn veil(
         VeilEdge::Bottom => strip.rounded_bl(lead).rounded_br(trail),
     };
     let radius = lead.max(trail);
+    // Where the haze holds in full one strip does for all of it, and the rest share what is left.
+    let held = height * ramp.held();
+    let (from, to) = match edge {
+        VeilEdge::Top => (held, height),
+        VeilEdge::Bottom => (Pixels::ZERO, height - held),
+    };
     let mut edges: Vec<Pixels> = (0..=STRIPS)
-        .map(|slice| snapped(height * (slice as f32 / STRIPS as f32), window))
+        .map(|slice| snapped(from + (to - from) * (slice as f32 / STRIPS as f32), window))
         .collect();
+    if held > Pixels::ZERO {
+        match edge {
+            VeilEdge::Top => edges.insert(0, Pixels::ZERO),
+            VeilEdge::Bottom => edges.push(snapped(height, window)),
+        }
+    }
+    let end = edges[edges.len() - 1];
     // A strip clamps its radius to half its own height, so the strips along the edge merge
     // into one tall enough to carry the corner.
     if radius > Pixels::ZERO {
-        let end = edges[STRIPS];
         let merged = snapped(radius * 2., window).min(end);
         match edge {
             VeilEdge::Top => {

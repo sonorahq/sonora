@@ -150,8 +150,6 @@ user-following =
     { $count ->
        *[other] { $value } takip ediliyor
     }
-user-playlists = Herkese açık çalma listeleri
-user-playlists-empty = Henüz herkese açık çalma listesi yok
 
 # home page
 home-quick-picks = Hızlı seçimler
@@ -183,8 +181,6 @@ search-best-match = En iyi eşleşme
 search-no-matches = Eşleşme yok
 search-results = Sonuçlar
 search-artists = Sanatçılar
-search-albums-playlists = Albümler ve çalma listeleri
-search-songs-stations = Şarkılar ve radyo istasyonları
 search-tag = { $kind } ·
 search-saved =
     { $count ->

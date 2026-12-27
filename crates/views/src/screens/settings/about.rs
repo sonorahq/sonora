@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, img, px};
 use i18n::t;
 use state::{Channel, Contributor, Contributors, UpdateState};
-use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Label, Switch, Text};
+use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Label, Smooth as _, Switch, Text};
 
 use super::rows::Row;
 use super::{Beside, Group, SettingsView, Slot};
@@ -148,7 +148,7 @@ impl SettingsView {
             spin.turn(window, cx)
         };
         let check = Button::new("check-updates-now")
-            .outline()
+            .secondary()
             .small()
             .icon("icons/refresh-cw.svg")
             .turned(turn)
@@ -312,14 +312,14 @@ impl SettingsView {
                     .gap_2()
                     .py_2()
                     .px_1()
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .cursor_pointer()
                     .on_click(move |_, _, cx| Confirm::website(member.profile, cx))
                     .child(Avatar::new(Some(member.avatar)).size(theme.metrics.thumb * AVATAR))
                     .child(
                         div()
                             .max_w_full()
-                            .truncate()
+                            .min_w_0()
                             .text_size(theme.text(Text::Small))
                             .font_weight(FontWeight::MEDIUM)
                             .child(ui::ClippedText::new("login", member.login)),

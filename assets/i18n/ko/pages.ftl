@@ -131,8 +131,10 @@ album-disc = 디스크 { $number }
 album-disc-work = 디스크 { $number } · { $work }
 album-other-tracks = 기타 트랙
 
-# user profile page
+# account pages
 user-eyebrow = 프로필
+# The unique name others find an account by.
+user-handle = @{ $handle }
 user-followers = { $count ->
     [one] 팔로워 { $value }명
    *[other] 팔로워 { $value }명
@@ -140,12 +142,36 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 팔로잉 { $value }명
 }
-user-playlists = 공개 플레이리스트
-user-playlists-empty = 공개 플레이리스트가 아직 없습니다.
+# The button that follows an account, and what it says once the listener does.
+user-follow = 팔로우
+user-followed = 팔로잉
+user-artist = 아티스트로 이동
+user-about = 이 계정에 대하여
+user-uploads = 업로드
+user-top-tracks = 인기 곡
+user-recent-tracks = 최근 재생한 곡
+user-liked-tracks = 좋아요한 곡
+user-reposts = 재게시
+user-saved-playlists = 저장된 플레이리스트
+user-top-playlists = 인기 플레이리스트
+user-top-albums = 인기 앨범
+user-recent-albums = 최근 재생한 앨범
+user-top-artists = 인기 아티스트
+user-recent-artists = 최근 재생한 아티스트
+user-empty = 아직 공개된 항목이 없습니다.
+user-empty-detail = 이 계정은 곡이나 플레이리스트를 공유하지 않습니다.
+user-empty-own = 서비스에서 프로필에 표시하는 내용이 여기에 나타납니다.
+# The two lists around an account, and the switch between them.
+people-sides = 이 계정의 주변 사람
+people-followers = 팔로워
+people-following = 팔로잉
+people-followers-empty = 팔로워가 아직 없습니다.
+people-following-empty = 아직 팔로우하는 사람이 없습니다.
 
 # home page
 home-quick-picks = 빠른 선곡
 home-quick-picks-empty = 몇 곡에 좋아요를 누르면 여기에 표시됩니다.
+home-stations = 방송국
 home-recently-added = 최근 추가됨
 home-newest-releases = 최신 발매작
 home-recently-played = 최근 재생한 항목
@@ -173,8 +199,7 @@ search-best-match = 상위 결과
 search-no-matches = 일치하는 항목 없음
 search-results = 결과
 search-artists = 아티스트
-search-albums-playlists = 앨범 및 플레이리스트
-search-songs-stations = 곡 및 라디오 방송국
+search-stations = 라디오 방송국
 search-tag = { $kind } ·
 search-saved =
     { $count ->

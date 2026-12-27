@@ -128,13 +128,15 @@ say "verdicts: $(jq -c '[(.verdicts // [])[] | {issue, verdict, differs}]' <<<"$
 found="$(jq -c \
   --argjson details "$details" \
   --argjson cap "$report" \
-  '[ (.verdicts // [])[]
+  "$plain"'
+   [ (.verdicts // [])[]
      | select(.verdict == "same")
      | select((.differs // "") | type == "string" and (gsub("\\s"; "") | length == 0))
      | select(.issue | type == "number")
      | select(.why | type == "string" and length > 0)
      | select(.issue as $n | $details | any(.number == $n))
-     | { issue, why: (.why | .[0:400]) } ]
+     | { issue, why: (.why | plain(300)) }
+     | select(.why | test("\\S")) ]
    | unique_by(.issue) | .[0:$cap]' <<<"$verdict")"
 
 say "note: $(jq -r '.note // ""' <<<"$verdict")"

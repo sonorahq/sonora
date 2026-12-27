@@ -10,8 +10,8 @@ use input::{POWERBAR_CONTEXT, PowerbarDetails, PowerbarQueue};
 use state::{Hit, Picked as _, Playback, Search};
 use ui::{
     ActiveTheme as _, Button, Card, Cascade, Dismiss, Input, Kbd, Label, Scrollbar, Scroller,
-    SelectNext, SelectPrevious, Spinner, Sprung, Submit, Text, Unfold, blurring, corners, effects,
-    popover_fill, snapped,
+    SelectNext, SelectPrevious, Smooth as _, Spinner, Sprung, Submit, Text, Unfold, blurring,
+    corners, effects, popover_fill, snapped,
 };
 
 use crate::shared::hits::{HitActions as _, HitCard as _};
@@ -399,7 +399,10 @@ impl Powerbar {
                 card.aria_selected(true).aria_active_descendant()
             })
             .press(on_open)
-            .play(self.playing(hit, cx), on_play)
+            // an account plays nothing
+            .when(!matches!(hit, Hit::Account(_)), |card| {
+                card.play(self.playing(hit, cx), on_play)
+            })
     }
 
     /// One row per result in the order the search ranked them, each wrapped in its entrance.
@@ -638,7 +641,7 @@ impl Render for Powerbar {
             .w_full()
             .flex()
             .flex_col()
-            .rounded(radius)
+            .smooth(radius)
             .border_1()
             .border_color(theme.border)
             .bg(popover_fill(cx))
@@ -697,7 +700,7 @@ impl Render for Powerbar {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(radius)
+                        .smooth(radius)
                         .backdrop_blur(FROST)
                         .opacity(fade * fade),
                 )

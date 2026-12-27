@@ -2,6 +2,7 @@
 //! scans to join the one the listener started, and the faces of the people in a Jam or a Sonora
 //! Session. All of it is `state::Devices`' to answer, and this only draws it.
 
+use gpui::accesskit::Role;
 use gpui::prelude::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -12,13 +13,14 @@ use gpui::{
 use i18n::t;
 use music::Contributor;
 use music::connect::{Jam, JamMember};
-use router::{Destination, Link as _};
-use state::{Devices, Sonora};
+use router::Link;
+use state::{Devices, Sonora, member_account};
 use ui::{
     ActiveTheme as _, Avatar, Button, Field, Form, Input, Label, Modal, ModalFocus, Perch, Qr,
     Text, Theme, Tipped as _, single_line, snapped,
 };
 
+use crate::shared::account::contributor_page;
 use crate::shared::copy_text;
 use crate::shared::marks::ProviderMark;
 use crate::shared::overlay::Overlay;
@@ -369,7 +371,12 @@ pub(crate) fn name(member: &JamMember) -> &str {
 /// on the colour their id picks, so two people without pictures still tell apart. A name with no
 /// letter to show gets a person glyph instead.
 pub(crate) fn face(member: &JamMember, size: Pixels) -> AnyElement {
-    portrait(&member.id, name(member), member.image.as_ref(), size)
+    portrait(
+        member_account(member),
+        name(member),
+        member.image.as_ref(),
+        size,
+    )
 }
 
 /// The face of whoever queued a song, drawn as `face` draws them in the list of members, so the
@@ -379,14 +386,15 @@ pub(crate) fn adder_face(added: &Contributor, size: Pixels) -> AnyElement {
 }
 
 /// The face of whoever queued the playing song, on the bottom right corner of a cover `cover`
-/// wide, ringed in `ring` so it stands apart from the art. It links to their profile and names
-/// them on hover. The cover's box has to be `relative`.
+/// wide, ringed in `ring` so it stands apart from the art. It links to their profile where they
+/// have one and names them on hover. The cover's box has to be `relative`.
 pub(crate) fn stamp(
     id: &'static str,
     added: &Contributor,
     cover: Pixels,
     ring: Hsla,
     window: &Window,
+    cx: &App,
 ) -> AnyElement {
     let face = ui::snapped(cover * STAMP, window);
     let ring_width = ui::snapped(STAMP_RING, window);
@@ -403,8 +411,9 @@ pub(crate) fn stamp(
         .border(ring_width)
         .border_color(ring)
         .bg(ring)
+        .role(Role::Image)
         .aria_label(name.clone())
-        .link(Destination::User(added.id.clone().into()))
+        .when_some(contributor_page(added, cx), Link::link)
         .tip_label(name, Perch::Above)
         .child(adder_face(added, face))
         .into_any_element()

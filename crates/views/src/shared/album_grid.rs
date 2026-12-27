@@ -12,11 +12,30 @@ use state::Playback;
 use crate::chrome::Chrome;
 use crate::shared::cards;
 
-pub(crate) const CARD_MIN: Pixels = px(130.);
-pub(crate) const CARD_MAX: Pixels = px(190.);
-/// The least room between two cards in a row. The gap grows past it to spread the room a row
-/// of cards leaves.
-const CARD_GAP: Pixels = px(16.);
+/// How wide the cards of a grid should stand and the room between two in a row. A row takes as many
+/// cards as bring each nearest to that width and then shares its own width between them, so they
+/// stand a little under it or over it and the room between them stays the same.
+#[derive(Clone, Copy)]
+struct Fit {
+    card: Pixels,
+    gap: Pixels,
+}
+
+/// A grid of covers with their names under them.
+const CARDS: Fit = Fit {
+    card: px(160.),
+    gap: px(16.),
+};
+/// A grid of plates, which carry their names on them and so need to be wider than a cover.
+const PLATES: Fit = Fit {
+    card: px(188.),
+    gap: px(12.),
+};
+/// A shelf of artists, whose round pictures say less than a cover and stand smaller.
+const FACES: Fit = Fit {
+    card: px(116.),
+    gap: px(20.),
+};
 
 /// How a row of cards fills its width. At rest every length is a whole number of device pixels,
 /// since gpui rounds authored lengths to them before layout and a row cut finer would round past
@@ -32,18 +51,19 @@ pub(crate) struct CardLayout {
     wide: usize,
     /// One device pixel.
     pixel: Pixels,
+    /// The narrowest page the layout fits itself to.
+    least: Pixels,
 }
 
 impl CardLayout {
-    fn new(available: Pixels, scale: f32) -> Self {
-        let room = (available.max(CARD_MIN) / px(1.) * scale).floor();
-        let least = (CARD_GAP / px(1.) * scale).ceil();
-        let narrowest = (CARD_MIN / px(1.) * scale).ceil();
-        let widest = (CARD_MAX / px(1.) * scale).floor();
+    fn new(fit: Fit, available: Pixels, scale: f32) -> Self {
+        let room = (available.max(fit.card) / px(1.) * scale).floor();
+        let least = (fit.gap / px(1.) * scale).ceil();
+        let wanted = fit.card / px(1.) * scale;
 
-        let columns = ((room + least) / (narrowest + least)).floor().max(1.) as usize;
+        let columns = ((room + least) / (wanted + least)).round().max(1.) as usize;
         let count = columns as f32;
-        let card = ((room - least * (count - 1.)) / count).floor().min(widest);
+        let card = ((room - least * (count - 1.)) / count).floor();
         let (gap, wide) = match columns > 1 {
             true => {
                 let slack = room - card * count;
@@ -59,6 +79,7 @@ impl CardLayout {
             gap: px(gap / scale),
             wide,
             pixel: px(1. / scale),
+            least: fit.card,
         }
     }
 
@@ -66,8 +87,8 @@ impl CardLayout {
     /// towards `landing`. The columns stay and cards and gaps scale with the page, keeping their
     /// fractions, which gpui glides until the slide lands on the packing itself.
     fn stretched(self, available: Pixels, landing: Pixels) -> Self {
-        let room = available.max(CARD_MIN);
-        let card = self.card * (room / landing.max(CARD_MIN));
+        let room = available.max(self.least);
+        let card = self.card * (room / landing.max(self.least));
         let gap = match self.columns > 1 {
             true => (room - card * self.columns as f32) / (self.columns - 1) as f32,
             false => Pixels::ZERO,
@@ -108,8 +129,22 @@ impl CardGrid {
     /// grid packs the width it lands on and stretches that across the page, so its columns
     /// change once as the slide starts rather than at every step the page crosses.
     pub(crate) fn layout(available: Pixels, window: &Window, cx: &App) -> CardLayout {
+        Self::packed(CARDS, available, window, cx)
+    }
+
+    /// The same for a grid of nothing but plates.
+    pub(crate) fn plates(available: Pixels, window: &Window, cx: &App) -> CardLayout {
+        Self::packed(PLATES, available, window, cx)
+    }
+
+    /// The same for a shelf of nothing but artists.
+    pub(crate) fn faces(available: Pixels, window: &Window, cx: &App) -> CardLayout {
+        Self::packed(FACES, available, window, cx)
+    }
+
+    fn packed(fit: Fit, available: Pixels, window: &Window, cx: &App) -> CardLayout {
         let landing = available + Chrome::landing(window, cx);
-        let landed = CardLayout::new(landing, window.scale_factor());
+        let landed = CardLayout::new(fit, landing, window.scale_factor());
         match landing == available {
             true => landed,
             false => landed.stretched(available, landing),
@@ -333,7 +368,7 @@ mod tests {
         SCALES.into_iter().flat_map(|scale| {
             (1600..24000).step_by(7).map(move |tenths| {
                 let available = px(tenths as f32 / 10.);
-                (available, scale, CardLayout::new(available, scale))
+                (available, scale, CardLayout::new(CARDS, available, scale))
             })
         })
     }
@@ -348,15 +383,16 @@ mod tests {
     }
 
     #[test]
-    fn a_card_stays_within_its_bounds() {
+    fn a_card_stands_near_the_width_it_should() {
         for (available, scale, layout) in layouts() {
+            let off = match layout.columns {
+                1 => 1.6,
+                2 => 1.3,
+                _ => 1.2,
+            };
+            let share = layout.card / CARDS.card;
             assert!(
-                layout.card <= CARD_MAX,
-                "{available:?} at {scale} yielded {:?}",
-                layout.card
-            );
-            assert!(
-                layout.card >= CARD_MIN,
+                share < off && share > 1. / off - 0.05,
                 "{available:?} at {scale} yielded {:?}",
                 layout.card
             );
@@ -382,7 +418,7 @@ mod tests {
         for (available, scale, layout) in layouts() {
             if layout.columns > 1 {
                 assert!(
-                    layout.gap >= CARD_GAP,
+                    layout.gap >= CARDS.gap,
                     "{available:?} at {scale} yielded {:?}",
                     layout.gap
                 );
@@ -391,16 +427,25 @@ mod tests {
     }
 
     #[test]
-    fn slack_goes_to_the_gaps_once_the_cards_are_capped() {
-        let layout = CardLayout::new(CARD_MAX * 2. + CARD_GAP * 2., 1.);
-
-        assert_eq!(layout.card, CARD_MAX);
-        assert!(layout.gap > CARD_GAP);
+    fn cards_never_drift_apart() {
+        for fit in [CARDS, PLATES, FACES] {
+            for scale in SCALES {
+                for available in 160..2400 {
+                    let layout = CardLayout::new(fit, px(available as f32), scale);
+                    let widest = fit.gap + px(2. / scale);
+                    assert!(
+                        layout.gap <= widest,
+                        "{available} at {scale} left {:?}",
+                        layout.gap
+                    );
+                }
+            }
+        }
     }
 
     #[test]
     fn a_single_column_has_no_gap() {
-        let layout = CardLayout::new(CARD_MIN, 1.);
+        let layout = CardLayout::new(CARDS, CARDS.card, 1.);
         assert_eq!(layout.gap, Pixels::ZERO);
     }
 
@@ -414,7 +459,7 @@ mod tests {
                 assert_eq!(stretched.columns, landed.columns);
                 assert!(stretched.gap >= Pixels::ZERO, "{landing:?} at {scale}");
                 assert!(
-                    (row - available.max(CARD_MIN)).abs() < px(0.01) || landed.columns == 1,
+                    (row - available.max(CARDS.card)).abs() < px(0.01) || landed.columns == 1,
                     "{landing:?} at {scale} stretched to {available:?} spans {row:?}"
                 );
             }

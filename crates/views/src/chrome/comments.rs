@@ -16,18 +16,17 @@ use gpui::{
     StyleRefinement, StyledText, Window, canvas, div, list, px, svg,
 };
 use i18n::t;
-use music::features::AccountPages;
 use music::{Comment, TrackId};
 use router::{Destination, Link as _};
 use state::{CommentsState, Playback, Shelf, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Dismiss, FORM_CONTEXT, FocusAfterFrame as _, Glass as _,
-    Glowing as _, Input, Label, Perch, Scrollbar, Scroller, Skeleton, Sprung, Submit, Text,
-    Tipped as _, clock, ease_out_cubic, snapped, tabular,
+    ActiveTheme as _, Button, ClippedText, Dismiss, FORM_CONTEXT, FocusAfterFrame as _, Glass as _,
+    Glowing as _, Input, Label, Perch, Scrollbar, Scroller, Skeleton, Smooth as _, Sprung, Submit,
+    Text, Tipped as _, clock, ease_out_cubic, snapped, tabular,
 };
 
 use crate::chrome::{Chrome, PlayerBar, foot_fade, jam};
-use crate::shared::cells;
+use crate::shared::account::account_page;
 use crate::shared::confirm::{Confirm, Kind};
 use crate::shared::likers::liked_by;
 use crate::shared::text::short;
@@ -380,18 +379,16 @@ impl Comments {
                 .max_w_full()
                 .min_w_0()
                 .pl_2()
-                .rounded(theme.radius)
+                .smooth(theme.radius)
                 .border_1()
                 .border_color(theme.border)
                 .shadow_sm()
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(t!("comments-replying", name = name)),
-                )
+                .child(div().min_w_0().child(ClippedText::new(
+                    "replying",
+                    t!("comments-replying", name = name),
+                )))
                 .child(
                     Button::new("comments-reply-cancel")
                         .ghost()
@@ -604,7 +601,7 @@ impl Render for Comments {
                         .items_center()
                         .h(theme.metrics.control)
                         .px_3()
-                        .rounded(theme.radius)
+                        .smooth(theme.radius)
                         .border_1()
                         .border_color(theme.border)
                         .shadow_sm()
@@ -658,8 +655,8 @@ struct CommentList {
 /// What a row may offer, the same for every row of the song.
 #[derive(Clone, Copy)]
 struct Offers {
-    /// The shelf whose provider keeps a page for every commenter, which their name opens.
-    pages: Option<Shelf>,
+    /// The shelf whose provider the commenters are on, which may keep a page for each.
+    shelf: Shelf,
     likes: bool,
     replies: bool,
     /// Whether a comment's moment plays the song from there, which only the song playing does.
@@ -813,13 +810,8 @@ impl CommentList {
     fn offers(cx: &App) -> Offers {
         let sonora = Sonora::global(cx);
         let thread = sonora.comments.read(cx);
-        // a commenter's page opens where the provider keeps one for every account
-        let pages = thread.track().map(Shelf::of_track).filter(|shelf| {
-            let session = sonora.session.read(cx);
-            session.features_of(*shelf).has::<AccountPages>()
-        });
         Offers {
-            pages,
+            shelf: thread.track().map_or(Shelf::Streaming, Shelf::of_track),
             likes: thread.can_like(cx),
             replies: thread.can_write(cx),
             plays: thread.of_playing(),
@@ -859,7 +851,7 @@ impl CommentList {
         let row = self.row(&comment, None, (index, count), offers, &me, cx);
         let row = match lit > 0. {
             true => div()
-                .rounded(theme.radius)
+                .smooth(theme.radius)
                 .bg(theme.secondary_hover.opacity(lit))
                 .child(row)
                 .into_any_element(),
@@ -937,18 +929,15 @@ impl CommentList {
         let author = div()
             .id(SharedString::from(format!("comment-author-{key}")))
             .min_w_0()
-            .truncate()
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.foreground)
-            .child(name.clone())
+            .child(ClippedText::new("name", name.clone()))
             .when_some(
-                offers.pages.filter(|_| !comment.author.id.is_empty()),
-                |this, shelf| {
-                    this.role(Role::Link)
-                        .aria_label(name.clone())
-                        .cursor_pointer()
+                account_page(&comment.author.id, offers.shelf, cx),
+                |this, page| {
+                    this.aria_label(name.clone())
                         .hover(|style| style.underline())
-                        .link(cells::account(comment.author.id.clone(), shelf, cx))
+                        .link(page)
                 },
             );
         let moment = comment.at.map(|at| {
@@ -997,7 +986,7 @@ impl CommentList {
             .gap_3()
             .px_2()
             .py_2()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .group(ROW)
             .child(
                 div()
@@ -1427,13 +1416,12 @@ fn subject(song: &music::Track, cx: &App) -> Option<AnyElement> {
                     .role(Role::Link)
                     .aria_label(named.clone())
                     .min_w_0()
-                    .truncate()
                     .cursor_pointer()
                     .hover(|style| style.underline())
                     .text_size(theme.text(Text::Small))
                     .text_color(theme.muted_foreground)
                     .link(Destination::Song(id.to_string().into()))
-                    .child(named),
+                    .child(ClippedText::new("name", named)),
             )
             .into_any_element(),
     )
@@ -1968,7 +1956,7 @@ fn card(comment: &Comment, key: usize, cx: &App) -> gpui::Stateful<gpui::Div> {
         .flex()
         .gap_2()
         .p_2()
-        .rounded(theme.radius)
+        .smooth(theme.radius)
         .border_1()
         .border_color(theme.border)
         .shadow_lg()
@@ -1992,9 +1980,8 @@ fn card(comment: &Comment, key: usize, cx: &App) -> gpui::Stateful<gpui::Div> {
                         .child(
                             div()
                                 .min_w_0()
-                                .truncate()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(comment.author.name.clone()),
+                                .child(ClippedText::new("name", comment.author.name.clone())),
                         )
                         .children(comment.at.map(|at| {
                             div()

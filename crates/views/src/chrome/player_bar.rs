@@ -29,7 +29,6 @@ use crate::shared::ahead::LinkAhead as _;
 use crate::shared::menus::ItemMenu;
 use crate::shared::now_playing::track_details;
 use crate::shared::pins::Pinned as _;
-use crate::shared::seek::moved;
 use crate::shared::shell_swap::{COVER_FLIGHT, Phase, ShellSwap};
 use crate::shared::transport::Transport;
 use crate::shared::volume::{RisingVolume, VolumeHost, rising_volume, volume_slider};
@@ -38,7 +37,7 @@ const SEEK_MAX: f32 = 560.;
 const VOLUME_WIDTH: f32 = 110.;
 /// The least a volume slider that gives way to the seek bar shrinks to.
 const VOLUME_TIGHT: f32 = 72.;
-/// How wide a small icon button draws: `SMALL_INSET` on each side of a 16 px icon. Every button
+/// How wide `Button::barred` draws: `SMALL_INSET` on each side of a 16 px icon. Every button
 /// on the classic bar's right side is one, the sessions picker included.
 const ICON_BUTTON: f32 = 32.;
 /// The icon inside one of those buttons.
@@ -134,7 +133,6 @@ pub(crate) struct PlayerBar {
     /// The mute memory and the drag both volume controls share, and the slider that rises
     /// over the button where the bar has no room for one beside it.
     rising: RisingVolume,
-    over_volume: Option<f32>,
     /// How far the slim seek line has opened on its spring, 0 shut and 1 open with a
     /// little swing past either end, and whether it is headed for open. It opens once the pointer
     /// has rested on the line and shuts when it leaves.
@@ -213,7 +211,6 @@ impl PlayerBar {
             context_menu: None,
             timeline,
             volume: ScrubberState::new("volume"),
-            over_volume: None,
             rising: RisingVolume::new("volume-rise"),
             seek_open: Sprung::at(0.),
             opening: false,
@@ -271,7 +268,7 @@ impl PlayerBar {
             return;
         }
         self.dwell = None;
-        if self.opening && !self.timeline.read(cx).dragging() {
+        if self.opening && !self.timeline.read(cx).dragging(cx) {
             self.opening = false;
             cx.notify();
         }
@@ -298,31 +295,18 @@ impl PlayerBar {
     }
 
     fn hover(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let pad = cx.theme().metrics.pad;
         self.timeline
             .update(cx, |timeline, cx| timeline.hover(event.position, cx));
         let on_seek = Self::slim(window, cx) && self.timeline.read(cx).over_seek();
         self.aim_seek(on_seek, cx);
-        let volume = self.volume.hovered(event.position, pad);
-
-        if moved(self.over_volume, volume) {
-            self.over_volume = volume;
-            cx.notify();
-        }
     }
 
     /// The volume control, drawn the way `volume` says.
     fn sound(&self, volume: Volume, cx: &mut Context<Self>) -> AnyElement {
         match volume {
-            Volume::Slider(width) => volume_slider(
-                &self.volume,
-                self.over_volume,
-                self.rising.held,
-                width,
-                &self.playback,
-                cx,
-            )
-            .into_any_element(),
+            Volume::Slider(width) => {
+                volume_slider(&self.volume, width, &self.playback, cx).into_any_element()
+            }
             Volume::Rising => {
                 rising_volume(&self.rising, &self.playback, false, cx).into_any_element()
             }
@@ -369,6 +353,7 @@ impl PlayerBar {
         let button = Button::new("toggle-fullscreen")
             .ghost()
             .small()
+            .barred()
             .icon("icons/maximize.svg")
             .when(slot.muted(), |button| button.tint(muted))
             .tooltip_above("player-fullscreen")
@@ -442,7 +427,7 @@ impl PlayerBar {
                 true => theme.popover,
                 false => theme.secondary,
             };
-            jam::stamp("now-playing-adder", &added, artwork, ring, window)
+            jam::stamp("now-playing-adder", &added, artwork, ring, window, cx)
         });
         div()
             .id("now-playing-artwork")

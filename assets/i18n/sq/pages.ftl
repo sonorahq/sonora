@@ -105,8 +105,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } duke ndjekur
 }
-user-playlists = Lista publike luajtjeje
-user-playlists-empty = Ende asnjë listë publike luajtjeje
 
 # home page
 home-quick-picks = Zgjedhje të shpejta
@@ -136,7 +134,6 @@ search-best-match = Përputhja më e mirë
 search-no-matches = Asnjë përputhje
 search-results = Rezultatet
 search-artists = Artistë
-search-albums-playlists = Albume dhe lista luajtjeje
 search-tag = { $kind } ·
 search-saved =
     { $count ->

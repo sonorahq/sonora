@@ -18,8 +18,8 @@ use state::{
     QueuePlacement, Shelf, Sonora,
 };
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, Hint, Menu, MenuItem, MenuPress, MenuSearch, Perch, Pin,
-    PinKind, Scrollbar, SubmenuState,
+    ActiveTheme as _, ArrowRing, Button, Hint, Menu, MenuGrip, MenuItem, MenuSearch, Perch, Pin,
+    PinKind, Scrollbar, Smooth as _, SubmenuState,
 };
 
 use crate::shared::blend::LOCAL_MARK;
@@ -673,7 +673,7 @@ fn item_shell(id: &'static str, tiles: Vec<Tile>) -> Menu {
     let menu = Menu::new(id).min_w(ITEM_MENU_WIDTH);
     match tiles.is_empty() {
         true => menu,
-        false => menu.header_with_press(move |press| Tiles(tiles, press)),
+        false => menu.header_with(move |grip| Tiles(tiles, grip)),
     }
 }
 
@@ -715,6 +715,8 @@ struct Tile {
     active: bool,
     /// Draws a download ring instead of the icon.
     ring: Option<Ring>,
+    /// Closes the menu once the tile is picked.
+    closes: bool,
     on_click: Option<TileClick>,
 }
 
@@ -736,6 +738,7 @@ impl Tile {
             tip,
             active: false,
             ring: None,
+            closes: false,
             on_click: None,
         }
     }
@@ -750,6 +753,11 @@ impl Tile {
         self
     }
 
+    fn closes(mut self) -> Self {
+        self.closes = true;
+        self
+    }
+
     fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
@@ -760,16 +768,16 @@ impl FluentBuilder for Tile {}
 
 /// The row of toggles on top of an item menu: the favorite, the library where it is apart from
 /// the favorites, the download and the pin. The tiles share the row evenly, only a tile that is on
-/// has a fill, and they leave the menu open when picked. Letting go of the press that opened the
-/// menu over a tile picks it, as it does over a row.
+/// has a fill, and picking one leaves the menu open unless the tile closes it. Letting go of the
+/// press that opened the menu over a tile picks it, as it does over a row.
 #[derive(IntoElement)]
-struct Tiles(Vec<Tile>, Option<MenuPress>);
+struct Tiles(Vec<Tile>, MenuGrip);
 
 impl RenderOnce for Tiles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
-        let tucked = ui::tucked(theme.radius, window);
-        let press = self.1;
+        let tucked = ui::tucked(theme.panel_radius(), window);
+        let grip = self.1;
         div()
             .flex()
             .flex_row()
@@ -782,13 +790,16 @@ impl RenderOnce for Tiles {
                     tip,
                     active,
                     ring,
+                    closes,
                     on_click,
                 } = tile;
+                let grip = grip.clone();
                 Button::new(id)
                     .ghost()
+                    .row()
                     .flex_1()
                     .min_w_0()
-                    .rounded(tucked)
+                    .smooth(tucked)
                     .tooltip_above(tip)
                     .toggled(active)
                     .when(active, |button| {
@@ -809,10 +820,17 @@ impl RenderOnce for Tiles {
                         None => button.icon(icon),
                     })
                     .when_some(on_click, |button, click| {
-                        let released = click.clone();
+                        let press = grip.press().cloned();
+                        let pick: TileClick = Rc::new(move |window, cx| {
+                            click(window, cx);
+                            if closes {
+                                grip.close(window, cx);
+                            }
+                        });
+                        let released = pick.clone();
                         button
-                            .on_click(move |_, window, cx| click(window, cx))
-                            .when_some(press.clone(), |button, press| {
+                            .on_click(move |_, window, cx| pick(window, cx))
+                            .when_some(press, |button, press| {
                                 button.on_mouse_up(press.button(), move |event, window, cx| {
                                     if press.release(event, cx).is_some() {
                                         released(window, cx);
@@ -824,8 +842,8 @@ impl RenderOnce for Tiles {
     }
 }
 
-/// The pin tile, lit while the item is pinned. It is disabled for an item whose provider the
-/// app cannot name again after a restart.
+/// The pin tile, lit while the item is pinned. Picking it closes the menu. It is disabled for an
+/// item whose provider the app cannot name again after a restart.
 fn pin_tile(pin: Pin, cx: &App) -> Tile {
     let pins = Sonora::global(cx).pins.clone();
     let known = pins.read(cx).slug_of(&pin, cx).is_some();
@@ -839,6 +857,7 @@ fn pin_tile(pin: Pin, cx: &App) -> Tile {
         },
     )
     .active(pinned)
+    .closes()
     .when(known, |tile| {
         tile.on_click(move |_, cx| pins.update(cx, |pins, cx| pins.toggle(pin.clone(), cx)))
     })
@@ -2003,35 +2022,54 @@ fn share_link(kind: MediaKind, target: Option<&Shelved>, cx: &App) -> Result<Str
         })
 }
 
-/// The menu behind the playlists of the library page, which creates a playlist on `shelf`, a
-/// smart one where its provider takes them, and a folder where it files playlists into folders.
+/// The menu behind the playlists of the library page, which creates a playlist on `shelf` or
+/// whatever `more_playlist_items` offers there.
 pub(crate) fn new_playlist_menu(
     shelf: Shelf,
     on_create: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Menu {
-    // A provider with smart playlists offers a rules-first playlist next to the plain one.
-    let smart = !shelf.local()
-        && Sonora::global(cx)
-            .session
-            .read(cx)
-            .features_of(shelf)
-            .has::<dyn SmartPlaylists>();
-    let folders = folder_edits(shelf, cx).is_some();
     Menu::new("playlist-background-menu")
         .item(
             MenuItem::new("create-playlist", t!("menu-new-playlist"))
                 .icon("icons/plus.svg")
                 .on_click(on_create),
         )
-        .items(smart.then(|| {
-            MenuItem::new("create-smart-playlist", t!("smart-rules-create-title"))
-                .icon("icons/list-plus.svg")
-                .on_click(move |_, window, cx| {
-                    SmartPlaylistEditor::open(SmartEdit::Create { shelf }, window, cx);
-                })
-        }))
-        .items(folders.then(|| new_folder_item(shelf, None)))
+        .items(more_playlist_items(shelf, cx))
+}
+
+/// What the library page creates on `shelf` besides a plain playlist, as far as it can: a smart
+/// one, a folder to file them in, and with a music folder at hand the playlists read from a file
+/// or a folder.
+pub(crate) fn more_playlist_items(shelf: Shelf, cx: &App) -> Vec<MenuItem> {
+    let session = Sonora::global(cx).session.read(cx);
+    // A provider with smart playlists offers a rules-first playlist next to the plain one.
+    let smart = !shelf.local() && session.features_of(shelf).has::<dyn SmartPlaylists>();
+    let importable = !session.local_paths().is_empty();
+    let folders = folder_edits(shelf, cx).is_some();
+    let smart = smart.then(|| {
+        MenuItem::new("create-smart-playlist", t!("smart-rules-create-title"))
+            .icon("icons/list-plus.svg")
+            .on_click(move |_, window, cx| {
+                SmartPlaylistEditor::open(SmartEdit::Create { shelf }, window, cx);
+            })
+    });
+    let folder = folders.then(|| new_folder_item(shelf, None));
+    let imports = importable.then(|| {
+        [
+            MenuItem::new("import-playlist", t!("menu-import-playlist"))
+                .icon("icons/file-music.svg")
+                .on_click(|_, _, cx| crate::shared::local::import_playlist(cx)),
+            MenuItem::new("playlist-from-folder", t!("menu-playlist-from-folder"))
+                .icon("icons/folder-open.svg")
+                .on_click(|_, _, cx| crate::shared::local::playlist_from_folder(cx)),
+        ]
+    });
+    smart
+        .into_iter()
+        .chain(folder)
+        .chain(imports.into_iter().flatten())
+        .collect()
 }
 
 /// How the provider of `shelf` changes playlist folders, or `None` where it cannot.

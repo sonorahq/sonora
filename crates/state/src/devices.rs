@@ -9,8 +9,8 @@ use logic::connect::{
     skipped_forward, started,
 };
 use music::connect::{
-    Collection, Command, Connect, Device, Elsewhere, Event, Invite, Jam, Mode, Naming, QueuedTrack,
-    RECENT_QUEUE_LIMIT as PREVIOUS, Request, Roster, Snapshot, Start,
+    Collection, Command, Connect, Device, Elsewhere, Event, Invite, Jam, JamMember, Mode, Naming,
+    QueuedTrack, RECENT_QUEUE_LIMIT as PREVIOUS, Request, Roster, Snapshot, Start,
     UPCOMING_QUEUE_LIMIT as UPCOMING,
 };
 use music::{Contributor, ItemId, Track, TrackId};
@@ -461,11 +461,7 @@ impl Devices {
             .members
             .iter()
             .find(|member| member.you)?;
-        Some(Arc::new(Contributor {
-            id: member.id.clone(),
-            name: member.name.clone(),
-            avatar: member.image.clone(),
-        }))
+        Some(Arc::new(credited(member)))
     }
 
     /// Remembers the people read from their profiles, starting over once `KEPT_PEOPLE` are
@@ -487,11 +483,7 @@ impl Devices {
             .flat_map(|jam| &jam.members)
             .find(|member| member.id == id || member.username == id);
         match member {
-            Some(member) => Some(Arc::new(Contributor {
-                id: member.id.clone(),
-                name: member.name.clone(),
-                avatar: member.image.clone(),
-            })),
+            Some(member) => Some(Arc::new(credited(member))),
             None => self.people.get(id).cloned(),
         }
     }
@@ -1329,9 +1321,11 @@ impl Devices {
         if self.listing.is_some() {
             return;
         }
-        let Some(client) = self.session.read(cx).client() else {
+        let session = self.session.read(cx);
+        let Some(client) = session.client() else {
             return;
         };
+        let features = session.features_of(Shelf::Streaming).clone();
         let Some(remote) = self.roster.elsewhere.as_ref() else {
             return;
         };
@@ -1371,7 +1365,7 @@ impl Devices {
                 });
                 let mut people = Vec::new();
                 for adder in strangers {
-                    people.extend(person(&*client, adder).await);
+                    people.extend(person(&features, adder).await);
                 }
                 Ok((read, people))
             },
@@ -1461,16 +1455,18 @@ impl Devices {
     }
 
     fn enqueue(&mut self, id: String, added_by: Option<String>, cx: &mut Context<Self>) {
-        let Some(client) = self.session.read(cx).client() else {
+        let session = self.session.read(cx);
+        let Some(client) = session.client() else {
             return;
         };
+        let features = session.features_of(Shelf::Streaming).clone();
         let key = id.clone();
         let slot = id.clone();
         // someone known now stays named, even if the people kept start over during the read
         let known = added_by.as_deref().and_then(|adder| self.known(adder));
         let stranger = added_by.clone().filter(|_| known.is_none());
         let task = self.io.load(
-            read_track(client, id, stranger),
+            read_track(client, features, id, stranger),
             move |this, found, cx| {
                 this.queuing.remove(&key);
                 match found {
@@ -1834,5 +1830,23 @@ impl Devices {
                 Command::Pause,
             ));
         }
+    }
+}
+
+/// The account a Jam's `member` listens with, which opens their profile. The member's own id only
+/// names them within the Jam when it differs.
+pub fn member_account(member: &JamMember) -> &str {
+    match member.username.is_empty() {
+        true => &member.id,
+        false => &member.username,
+    }
+}
+
+/// `member` as a song they queued credits them.
+fn credited(member: &JamMember) -> Contributor {
+    Contributor {
+        id: member_account(member).to_owned(),
+        name: member.name.clone(),
+        avatar: member.image.clone(),
     }
 }

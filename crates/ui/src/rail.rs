@@ -1,6 +1,6 @@
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Pixels, ScrollEvent,
+    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Pixels, Point, ScrollEvent,
     ScrollHandle, SharedString, Stateful, StyleRefinement, Window, div, point, px, relative, svg,
 };
 
@@ -75,14 +75,30 @@ impl RailScroll {
         self.glide.goal(&self.scroll).x
     }
 
+    /// The sub-pixel remainder a glide under way still carries past the snapped scroll offset.
+    pub fn presentation(&self) -> Point<Pixels> {
+        self.glide.presentation(&self.scroll)
+    }
+
+    /// How far from its leading end the rail is drawn, including any sub-pixel glide remainder.
+    pub fn shown(&self) -> Pixels {
+        -(self.scroll.offset().x + self.glide.presentation(&self.scroll).x)
+    }
+
     /// Glides the rail sideways by `step`, toward the trailing end when `forward` is true.
-    pub fn slide(&self, forward: bool, step: Pixels, window: &mut Window) {
+    fn slide(&self, forward: bool, step: Pixels, window: &mut Window) {
         let at = self.glide.goal(&self.scroll);
         let next = match forward {
             true => at.x - step,
             false => at.x + step,
         };
         self.glide.aim(&self.scroll, point(next, at.y), window);
+    }
+
+    /// Glides the rail to `offset` from its leading end, or as far as it goes.
+    pub fn glide_to(&self, offset: Pixels, window: &mut Window) {
+        let at = self.glide.goal(&self.scroll);
+        self.glide.aim(&self.scroll, point(-offset, at.y), window);
     }
 
     /// Configures `base` as a sideways scroller tracked by this rail, with side fades of `fade`
@@ -170,11 +186,14 @@ impl RenderOnce for Rail {
             });
 
         let overrides = std::mem::take(base.style());
+        let presentation = rail.presentation();
         let mut row = rail
-            .surface(base, id.clone(), FADE)
+            .surface(base, id.clone(), Pixels::ZERO)
+            .when(presentation != Point::default(), |this| {
+                this.layer_translate(presentation)
+            })
             .flex()
             .gap_3()
-            .mx(-FADE)
             .px(FADE)
             .children(
                 children
@@ -206,7 +225,7 @@ impl RenderOnce for Rail {
                     }
                 })
             })
-            .child(row)
+            .child(div().mx(-FADE).fade_sides(FADE, FADE).child(row))
             .children(arrows)
     }
 }

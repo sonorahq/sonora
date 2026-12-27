@@ -11,8 +11,8 @@ use input::WORKSPACE_CONTEXT;
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{
     Activate, ActiveTheme as _, Deselect, Entrance, Listing, PageDown, PageUp, Remove,
-    SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, Veiled as _,
-    shown_listing,
+    SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Smooth as _, Sprung,
+    Veiled as _, shown_listing,
 };
 
 use crate::chrome::{
@@ -22,7 +22,7 @@ use crate::chrome::{
 use crate::shells::Shell;
 
 /// How close in pixels a sliding sidebar has to come to its width to count as landed.
-const SLIDE_REST: f32 = 0.5;
+const SLIDE_REST: f32 = 0.05;
 /// How long a sidebar takes to slide out and back at the default animation speed.
 const SLIDE: Duration = Duration::from_millis(200);
 /// How close the island's shift between the sheet's centre and the window's, or its glide on
@@ -283,8 +283,8 @@ impl Render for Workspace {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.adapt(reserved, window, cx));
         // Each sidebar beside the page slides out and back, and the page gives way as it goes.
-        let left_target = self.sidebar.read(cx).occupied_width();
-        let right_target = self.sidebar_right.read(cx).occupied_width(window);
+        let left_target = window.pixel_snap(self.sidebar.read(cx).occupied_width());
+        let right_target = window.pixel_snap(self.sidebar_right.read(cx).occupied_width(window));
         let left_slides = self.sidebar.read(cx).slides();
         let right_slides = self.sidebar_right.read(cx).slides();
         let left = self.left_slide.follow(left_target, left_slides, window, cx);
@@ -301,8 +301,8 @@ impl Render for Workspace {
             true => (Pixels::ZERO, Pixels::ZERO, left),
             false => (left, left_target, Pixels::ZERO),
         };
-        let left_breadth = self.sidebar.read(cx).breadth();
-        let right_breadth = self.sidebar_right.read(cx).breadth();
+        let left_breadth = window.pixel_snap(self.sidebar.read(cx).breadth());
+        let right_breadth = window.pixel_snap(self.sidebar_right.read(cx).breadth());
         // While a sidebar slides the page fills the sheet on every frame and is laid out again
         // at its width, as it is while the window is resized, so it never jumps or runs under a
         // sidebar.
@@ -318,7 +318,12 @@ impl Render for Workspace {
             true => bar_height,
             false => Pixels::ZERO,
         };
-        Chrome::set_bottom(bottom, cx);
+        // An island's page blurs and fades out over a band taller than the bar.
+        let band = match floating {
+            true => bar_height * ISLAND_FADE,
+            false => Pixels::ZERO,
+        };
+        Chrome::set_bottom(bottom, bottom.max(band), cx);
         // The sheet meets the window's edge wherever no chrome lies beside it, rounding into a
         // sidebar as it slides out, and its bottom runs under a translucent player bar to the
         // window's foot. Pages pad against the corners the sheet lands with, and only the frame
@@ -542,10 +547,13 @@ impl Render for Workspace {
                             // curve of each rounded corner, where the sheet's cuts lay the
                             // chrome's colour instead.
                             .bg(theme.background)
-                            .rounded_tl(corners.top_left)
-                            .rounded_tr(corners.top_right)
-                            .rounded_bl(sheet_left)
-                            .rounded_br(sheet_right)
+                            .smooth_tl(corners.top_left)
+                            .smooth_tr(corners.top_right)
+                            .smooth_bl(sheet_left)
+                            .smooth_br(sheet_right)
+                            // Down at the window's foot the fill meets the window's own corners,
+                            // which are arcs.
+                            .when(foot > Pixels::ZERO, |this| this.corner_smoothing(0.))
                             .when(overlay, |this| this.overflow_hidden())
                             .when(covered, |this| this.hidden())
                             // A two-finger swipe across the page steps through its history,
@@ -607,7 +615,6 @@ impl Render for Workspace {
                                 // the page blurs and fades under the island, as it passes
                                 // behind it rather than through it
                                 let ground = cx.theme().background;
-                                let band = bar_height * ISLAND_FADE;
                                 this.child(foot_fade(
                                     band,
                                     bar_height,

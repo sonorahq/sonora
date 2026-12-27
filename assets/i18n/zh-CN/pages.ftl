@@ -103,8 +103,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 正在关注 { $value } 人
 }
-user-playlists = 公开播放列表
-user-playlists-empty = 还没有公开播放列表
 
 # home page
 home-quick-picks = 快速推荐
@@ -134,7 +132,6 @@ search-best-match = 最佳匹配
 search-no-matches = 无匹配结果
 search-results = 结果
 search-artists = 歌手
-search-albums-playlists = 专辑和播放列表
 search-tag = { $kind } ·
 search-saved =
     { $count ->

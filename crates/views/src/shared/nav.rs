@@ -15,6 +15,7 @@ pub(crate) fn nav_row(
 ) -> Button {
     Button::new(id)
         .ghost()
+        .row()
         .label(i18n::lookup(key, None))
         .tint(tint)
         .gap_2p5()
@@ -33,6 +34,7 @@ pub(crate) fn nav_icon(
 ) -> Button {
     Button::new(id)
         .ghost()
+        .row()
         .icon(icon)
         .tooltip_trailing(key)
         .tint(tint)

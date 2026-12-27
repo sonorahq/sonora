@@ -55,7 +55,9 @@ use gpui::{
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use state::AppSettings;
 use state::{PageWidth, Sonora};
-use ui::{ActiveTheme as _, Label, MIN_CONTENT, Room, Rounding, VeilEdge, VeilRamp, veil};
+use ui::{
+    ActiveTheme as _, Label, MIN_CONTENT, Room, Rounding, Smooth as _, VeilEdge, VeilRamp, veil,
+};
 
 /// How far what passes under a floating control blurs at the foot it floats over.
 const FOOT_BLUR: Pixels = px(6.);
@@ -64,6 +66,12 @@ const FOOT_HAZE: f32 = 0.5;
 /// How many straight pieces the eased fade at a foot is drawn in, since a gradient only runs
 /// straight between two stops.
 const HAZE_PIECES: usize = 8;
+
+/// How far content blurs where it passes under a header. One blur pass serves every strip of the
+/// band, so this is also the widest the haze gets.
+const HEAD_BLUR: Pixels = px(1.);
+/// How far down the band at the head of a page its ground colour stays whole before it thins out.
+const HEAD_SOLID: f32 = 0.35;
 
 /// How many insets a page keeps beside it on its narrower side when it moves towards the
 /// window's centre. A page with less room than that around it stays where it is.
@@ -196,6 +204,52 @@ pub(crate) fn foot_fade(
         )
 }
 
+/// The band `band` tall at the head of a page that a header floats over. What scrolls under it
+/// blurs, and fades into the page's colour as far as `shade` says, from not at all to whole along
+/// the top. A see-through window only blurs, since its page has no colour of its own to fade into.
+/// The band stops at the sheet's top corners, where a see-through window would show it through the
+/// chrome's colour. Without effects a see-through window draws none of it, since the flat colour
+/// that stands in for the blur would lie on the page as a slab.
+pub(crate) fn head_fade(band: Pixels, shade: f32, window: &Window, cx: &App) -> Option<Div> {
+    let theme = cx.theme();
+    if !ui::effects() && theme.transparent {
+        return None;
+    }
+    let corners = Chrome::sheet_corners(cx);
+    let ground = theme.background;
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(band)
+            .child(veil(
+                VeilEdge::Top,
+                VeilRamp::Steep,
+                band,
+                HEAD_BLUR,
+                ground,
+                corners,
+                window,
+            ))
+            .when(shade > 0. && !theme.transparent, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .smooth_tl(corners.top_left)
+                        .smooth_tr(corners.top_right)
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(ground.opacity(shade), HEAD_SOLID),
+                            linear_color_stop(ground.opacity(0.), 1.),
+                        )),
+                )
+            }),
+    )
+}
+
 /// The edge drag and slide state of one sidebar. A drag snaps to closed, to the icon rail
 /// when there is one, or to any width from the minimum up.
 #[derive(Default)]
@@ -294,6 +348,8 @@ pub(crate) struct Chrome {
     reserved_right: Pixels,
     /// The part of a page covered by the translucent player bar.
     player_bottom: Pixels,
+    /// How far up from a page's foot the bar and the blur over it reach.
+    player_reach: Pixels,
     /// Whether the bar is an island standing on the sheet clear of both sidebars.
     island_clear: bool,
     /// How round each corner of the page's sheet is once every sidebar has landed.
@@ -407,6 +463,14 @@ impl Chrome {
         Self::get(cx).player_bottom
     }
 
+    /// The room a page with `pad` of its own at the foot keeps after its last item, so the item
+    /// can rise above the player bar and clear of the blur the page passes through under an
+    /// island.
+    pub fn foot_room(pad: Pixels, cx: &App) -> Pixels {
+        let chrome = Self::get(cx);
+        (chrome.player_bottom + pad).max(chrome.player_reach)
+    }
+
     /// How much of a sidebar's foot the player bar covers: what it covers of a page when it runs
     /// under the sidebar, nothing while it stands as an island clear of it.
     pub fn sidebar_bottom(cx: &App) -> Pixels {
@@ -447,11 +511,13 @@ impl Chrome {
         });
     }
 
-    /// Publishes the player bar's overlap after its responsive height has been resolved.
-    pub(crate) fn set_bottom(bottom: Pixels, cx: &mut App) {
+    /// Publishes the player bar's overlap after its responsive height has been resolved, and how
+    /// far up the page the blur over it reaches.
+    pub(crate) fn set_bottom(bottom: Pixels, reach: Pixels, cx: &mut App) {
         Self::entity(cx).update(cx, |chrome, cx| {
-            if chrome.player_bottom != bottom {
+            if (chrome.player_bottom, chrome.player_reach) != (bottom, reach) {
                 chrome.player_bottom = bottom;
+                chrome.player_reach = reach;
                 cx.notify();
                 cx.refresh_windows();
             }

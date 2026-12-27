@@ -327,7 +327,7 @@ impl PlaylistEditor {
         let session = Sonora::global(cx).session.read(cx);
         let importable = !session.local_paths().is_empty() && (!choosing || shelf.local());
         let filing = session.features_of(shelf).has::<dyn FolderEdits>();
-        let button = |id, icon, label| Button::new(id).outline().small().icon(icon).label(label);
+        let button = |id, icon, label| Button::new(id).secondary().small().icon(icon).label(label);
         let import = |id, icon, label, run: fn(&mut App)| {
             button(id, icon, label).on_click(cx.listener(move |this, _, window, cx| {
                 this.close(window, cx);
@@ -392,7 +392,6 @@ impl PlaylistEditor {
             .child(
                 Artwork::new(preview)
                     .size(theme.metrics.cover)
-                    .corner_radius(theme.radius)
                     .fallback(PinKind::Playlist.icon())
                     .flex_none(),
             )
@@ -412,7 +411,7 @@ impl PlaylistEditor {
                                 .gap_2()
                                 .child(
                                     Button::new("choose-playlist-cover")
-                                        .outline()
+                                        .secondary()
                                         .small()
                                         .icon("icons/image.svg")
                                         .label(t!("playlist-cover-choose"))

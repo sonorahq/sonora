@@ -727,16 +727,16 @@ impl RenderOnce for Pop {
                 div()
                     .flex_none()
                     .max_w(rems(POP_NAME))
-                    .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.comment.author.name.clone()),
+                    .child(ui::ClippedText::new(
+                        "author",
+                        self.comment.author.name.clone(),
+                    )),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(self.comment.body.replace(['\n', '\r'], " ")),
-            );
+            .child(div().min_w_0().child(ui::ClippedText::new(
+                "body",
+                self.comment.body.replace(['\n', '\r'], " "),
+            )));
         let line = div()
             .flex()
             .flex_none()

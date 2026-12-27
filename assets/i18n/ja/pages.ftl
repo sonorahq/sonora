@@ -101,8 +101,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] フォロー中 { $value }人
 }
-user-playlists = 公開プレイリスト
-user-playlists-empty = 公開プレイリストはまだありません
 
 # home page
 home-quick-picks = クイックピック
@@ -132,7 +130,6 @@ search-best-match = ベストマッチ
 search-no-matches = 一致する項目がありません
 search-results = 検索結果
 search-artists = アーティスト
-search-albums-playlists = アルバムとプレイリスト
 search-tag = { $kind } ·
 search-saved =
     { $count ->

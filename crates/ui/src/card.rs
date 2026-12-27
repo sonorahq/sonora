@@ -11,17 +11,20 @@ use gpui::{
 use crate::artwork::cover_palette;
 use crate::artwork::{Artwork, Avatar};
 use crate::button::Button;
+use crate::clipped_text::ClippedText;
 use crate::glass::{Glass, blurring};
 use crate::label::{TAILS, Tails as _};
 use crate::metrics::{Text, snapped};
 use crate::motion::{
     Glowing as _, PRESS_SCALE, PRESS_SCALE_CARD, Pressing as _, glow_fill, solid_fill,
 };
+use crate::plate::{Plate, plate_thumb};
 use crate::skeleton::Skeleton;
+use crate::smooth::Smooth as _;
 use crate::table::STACKED_LEADING;
 use crate::theme::ActiveTheme as _;
 use crate::time::tabular;
-use crate::tooltip::{ClippedText, Perch, Tipped as _};
+use crate::tooltip::{Perch, Tipped as _};
 use crate::{Badge, Sparkle};
 
 const BAR_TITLE: (Pixels, Pixels) = (px(140.), px(11.));
@@ -36,6 +39,8 @@ const SCRIM_RATIO: f32 = 0.45;
 const SCRIM_MIN: Pixels = px(14.);
 /// The mark a glance card lays over its cover while what it names is playing.
 const PLAYING_GLYPH: &str = "icons/audio-lines.svg";
+/// How thick `border_2` draws the ring round the cover of a chosen tile.
+const RING: Pixels = px(2.);
 /// The room between a card's title and its caption in rems, the `gap_1p5` of a track row.
 const TEXT_GAP: f32 = 0.375;
 
@@ -68,7 +73,6 @@ pub struct Card {
     number: Option<SharedString>,
     accent: bool,
     art: Option<Pixels>,
-    art_radius: Option<Pixels>,
     circle: bool,
     tint: Option<Hsla>,
     explicit: bool,
@@ -86,7 +90,7 @@ pub struct Card {
     warm: Option<Warm>,
     /// Told when the pointer comes onto the card and leaves it, see [`Card::ahead`].
     ahead: Option<Ahead>,
-    hint: bool,
+    marquee: bool,
     underline: bool,
     playing: bool,
     /// Whether the play control stops rather than pauses, as it does for a live broadcast.
@@ -99,6 +103,10 @@ pub struct Card {
     collapsed: bool,
     drag_start: Option<DragStart>,
     menu: Option<Summon>,
+    /// Whether the card is a name on a ground of its own, see [`Card::plate`].
+    plate: bool,
+    centered: bool,
+    hugging: bool,
 }
 
 impl Card {
@@ -122,7 +130,6 @@ impl Card {
             number: None,
             accent: false,
             art: None,
-            art_radius: None,
             circle: false,
             tint: None,
             explicit: false,
@@ -137,7 +144,7 @@ impl Card {
             play: None,
             warm: None,
             ahead: None,
-            hint: false,
+            marquee: false,
             underline: false,
             playing: false,
             stops: false,
@@ -148,6 +155,9 @@ impl Card {
             collapsed: false,
             drag_start: None,
             menu: None,
+            plate: false,
+            centered: false,
+            hugging: false,
         }
     }
 
@@ -180,6 +190,41 @@ impl Card {
             rem * (0.5 + TEXT_GAP + TAILS.0) + line(Text::Body) + line(Text::Small),
             window,
         )
+    }
+
+    /// How tall a plate stands as a tile `width` wide.
+    pub fn plate_height(width: Pixels) -> Pixels {
+        crate::plate::plate_height(width)
+    }
+
+    /// Stands the title on a ground of its own instead of under a cover, as a genre does. As a
+    /// tile the cover fills the ground and melts into its own light under the title, and without
+    /// one the ground is a light behind reeded glass that comes from the title alone. As a row
+    /// the light stands in for a cover that is missing.
+    pub fn plate(mut self) -> Self {
+        self.plate = true;
+        self
+    }
+
+    /// Rounds a row to run alongside its cover instead of by the theme's radius, for a row that
+    /// lights up on its own rather than in step with others that hold no cover.
+    pub fn hugging(mut self) -> Self {
+        self.hugging = true;
+        self
+    }
+
+    /// The corner radius of a [hugging](Self::hugging) row.
+    pub fn hug_radius(window: &Window, cx: &App) -> Pixels {
+        let theme = cx.theme();
+        let inset = theme.metrics.pad;
+        let height = snapped(theme.metrics.list_row, window);
+        theme.cover_ground(snapped(height - inset * 2., window), inset)
+    }
+
+    /// Centres the lines of a tile under its cover, as suits a round one.
+    pub fn centered(mut self) -> Self {
+        self.centered = true;
+        self
     }
 
     /// How much taller a tile stands with an eyebrow over its title: the eyebrow's line and the
@@ -230,8 +275,10 @@ impl Card {
         self
     }
 
-    pub fn hint(mut self) -> Self {
-        self.hint = true;
+    /// Has the title run past on its own where it has no room, as [`ClippedText::marquee`] does,
+    /// for the one card of a list that shows what is playing.
+    pub fn marquee(mut self) -> Self {
+        self.marquee = true;
         self
     }
 
@@ -285,11 +332,6 @@ impl Card {
 
     pub fn art(mut self, art: Pixels) -> Self {
         self.art = Some(art);
-        self
-    }
-
-    pub fn art_radius(mut self, radius: Pixels) -> Self {
-        self.art_radius = Some(radius);
         self
     }
 
@@ -450,7 +492,6 @@ impl RenderOnce for Card {
             number,
             accent,
             art,
-            art_radius,
             circle,
             tint,
             explicit,
@@ -465,7 +506,7 @@ impl RenderOnce for Card {
             play,
             warm,
             ahead,
-            hint,
+            marquee,
             underline,
             playing,
             stops,
@@ -476,7 +517,44 @@ impl RenderOnce for Card {
             collapsed,
             drag_start,
             menu,
+            plate,
+            centered,
+            hugging,
         } = self;
+
+        if let Some(width) = tile.filter(|_| plate && !loading) {
+            let overrides = std::mem::take(base.style());
+            let pressable = press.is_some();
+            let base = base
+                .role(match pressable {
+                    true => gpui::accesskit::Role::Button,
+                    false => gpui::accesskit::Role::Group,
+                })
+                .aria_label(title.clone())
+                .when_some(description, |this, about| this.aria_description(about))
+                .group(CARD_GROUP)
+                .when_some(press, |this, press| {
+                    this.cursor_pointer()
+                        .on_click(move |event, window, cx| press(event, window, cx))
+                })
+                .when_some(menu, |this, menu| {
+                    this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        menu(event, window, cx);
+                    })
+                });
+            let look = Plate {
+                id,
+                name: title,
+                cover,
+                width,
+                pressable,
+            };
+            let mut card = look.dress(base, window, cx);
+            card.style().refine(&overrides);
+            return card;
+        }
 
         let theme = *cx.theme();
         let inset = theme.metrics.pad;
@@ -486,15 +564,13 @@ impl RenderOnce for Card {
         // and the theme's primary until then.
         let play_fill =
             theme.cover_fill(cover.as_deref().and_then(|cover| cover_palette(cover, cx)));
-        let art_radius = art_radius.or_else(|| tile.map(|_| theme.radius));
         let art = art
             .or(tile)
             .unwrap_or_else(|| snapped(height - inset * 2., window));
         // How round the cover is, which the scrim over it and a glance card around it follow.
-        let corner = match (circle, art_radius) {
-            (true, _) => art / 2.,
-            (false, Some(radius)) => radius,
-            (false, None) => Artwork::rounding(cx),
+        let corner = match circle {
+            true => art / 2.,
+            false => theme.cover_radius(art),
         };
         let mut hovered = match (hovered, fill) {
             (Some(style), _) => Some(style),
@@ -519,15 +595,19 @@ impl RenderOnce for Card {
         let leading = match loading {
             true => Skeleton::new()
                 .size(art)
+                .smooth(corner)
                 .when(circle, Skeleton::circle)
                 .into_any_element(),
+            false if plate && cover.is_none() => {
+                plate_thumb(&title, art, corner, window, cx).into_any_element()
+            }
             false if circle => Avatar::new(cover)
                 .size(art)
                 .when_some(fallback, Avatar::fallback)
                 .into_any_element(),
             false => Artwork::new(cover)
                 .size(art)
-                .when_some(art_radius, Artwork::corner_radius)
+                .corner_radius(corner)
                 .when_some(fallback, Artwork::fallback)
                 .when(accent, Artwork::accent)
                 .into_any_element(),
@@ -550,7 +630,7 @@ impl RenderOnce for Card {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(corner)
+                        .smooth(corner)
                         .bg(theme.overlay)
                         .child(
                             svg()
@@ -558,6 +638,32 @@ impl RenderOnce for Card {
                                 .size(px((art / px(1.) * SCRIM_RATIO).round()).max(SCRIM_MIN))
                                 .flex_none()
                                 .text_color(theme.overlay_foreground),
+                        ),
+                )
+                .into_any_element(),
+        };
+        // A tile has no ground of its own to light up, so the chosen one is ringed. The ring keeps
+        // a line of the page inside it, which sets it off from a cover of its own colour.
+        let leading = match chosen && tile.is_some() {
+            false => leading,
+            true => div()
+                .relative()
+                .flex_none()
+                .size(art)
+                .child(leading)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .smooth(corner)
+                        .border_2()
+                        .border_color(theme.foreground)
+                        .child(
+                            div()
+                                .size_full()
+                                .smooth((corner - RING).max(Pixels::ZERO))
+                                .border_2()
+                                .border_color(theme.background),
                         ),
                 )
                 .into_any_element(),
@@ -650,7 +756,7 @@ impl RenderOnce for Card {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(corner)
+                                    .smooth(corner)
                                     .cursor_pointer()
                                     // a number has no picture for a veil to dim
                                     .when(!numbered, |this| this.bg(theme.overlay))
@@ -725,8 +831,7 @@ impl RenderOnce for Card {
         let title = div()
             .id("card-title")
             .min_w_0()
-            .truncate()
-            .tails()
+            .max_w_full()
             .when_some(drag_start.clone(), |this, drag_start| {
                 this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                     drag_start(event, window, cx)
@@ -734,14 +839,11 @@ impl RenderOnce for Card {
             })
             .when_some(weight, |this, weight| this.font_weight(weight))
             .when(underline, |this| this.hover(|style| style.underline()))
-            .when(hint && !title.is_empty(), |this| {
-                this.tip_label(title.clone(), Perch::Below)
-            })
             .text_color(tint.unwrap_or(theme.foreground))
             .when_some(size, |this, size| this.text_size(theme.text(size)))
-            .map(|this| match hint {
-                true => this.child(title),
-                false => this.child(ClippedText::new("text", title)),
+            .child(match marquee {
+                true => ClippedText::new("text", title).marquee(),
+                false => ClippedText::new("text", title),
             });
         let heading = match explicit || recommended || mark.is_some() {
             false => title.into_any_element(),
@@ -764,8 +866,6 @@ impl RenderOnce for Card {
             true => div().child(meta),
             false => div()
                 .min_w_0()
-                .truncate()
-                .tails()
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)
                 .child(meta),
@@ -794,8 +894,9 @@ impl RenderOnce for Card {
                     })
                 },
             )
-            .rounded(match (tucked, glance) {
-                (true, _) => crate::metrics::tucked(theme.radius, window),
+            .smooth(match (tucked, glance) {
+                _ if hugging => Self::hug_radius(window, cx),
+                (true, _) => crate::metrics::tucked(theme.panel_radius(), window),
                 // A glance card is its cover with half the inset round it, so its corners run
                 // alongside the cover's.
                 (false, true) => corner + inset / 2.,
@@ -815,7 +916,7 @@ impl RenderOnce for Card {
                 this.justify_center()
                     .tip_label(name_tip.clone(), Perch::Trailing)
             })
-            .when(chosen, |this| this.bg(theme.table_active))
+            .when(chosen && tile.is_none(), |this| this.bg(theme.table_active))
             .when_some(hovered.filter(|_| !chosen), |this, style| {
                 this.hover(move |_| style)
             })
@@ -850,6 +951,7 @@ impl RenderOnce for Card {
                     .tails()
                     .line_height(relative(STACKED_LEADING))
                     .when(tile.is_some(), |this| this.w_full().flex_none())
+                    .when(centered, |this| this.items_center().text_center())
                     .when(glance, |this| this.hidden())
                     .when_else(
                         loading,

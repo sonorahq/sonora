@@ -602,7 +602,7 @@ impl Render for CoverViewer {
             .child(
                 Artwork::new(Some(large.clone()))
                     .size(side)
-                    .sampled_at(theme.metrics.cover)
+                    .sampled_at(PageHero::cover_side(window, cx))
                     .contain()
                     .corner_radius(radius),
             )

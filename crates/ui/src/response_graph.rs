@@ -8,6 +8,7 @@ use gpui::{
 use i18n::t;
 use std::{cell::Cell, ops::RangeInclusive, rc::Rc};
 
+use crate::smooth::Smooth as _;
 use crate::{ActiveTheme as _, Notches as _, Text, Theme};
 
 const HAIRLINE: Pixels = px(1.);
@@ -492,7 +493,7 @@ impl RenderOnce for ResponseGraph {
             .w_full()
             .h(theme.metrics.cover * 2.)
             .overflow_hidden()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .text_size(theme.text(Text::Tiny))
             .child(
                 canvas(

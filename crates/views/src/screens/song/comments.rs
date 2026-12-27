@@ -8,14 +8,13 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, FontWeight, Pixels, SharedString, Window, div, relative};
 use i18n::t;
 use music::Comment;
-use music::features::AccountPages;
 use router::Link as _;
-use state::{Shelf, SongDetail, Sonora};
+use state::{Shelf, SongDetail};
 use ui::{ActiveTheme as _, Button, SMALL_INSET, Skeleton, Text, clock, tabular};
 
 use crate::chrome::comments::{age, hearted, inline, like_count};
 use crate::chrome::jam;
-use crate::shared::cells;
+use crate::shared::account::account_page;
 use crate::shared::shelves::PagedHead;
 use crate::shared::text::short;
 
@@ -88,12 +87,6 @@ impl CommentsPreview {
 
 impl RenderOnce for CommentsPreview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let pages = Sonora::global(cx)
-            .session
-            .read(cx)
-            .features_of(self.shelf)
-            .has::<AccountPages>()
-            .then_some(self.shelf);
         let count = self.comments.len();
         let pending = self.comments.is_empty();
         let small = cx.theme().metrics.control_small;
@@ -107,7 +100,13 @@ impl RenderOnce for CommentsPreview {
                 .iter()
                 .enumerate()
                 .map(|(index, comment)| {
-                    row(comment, (index, count), pages, self.on_moment.clone(), cx)
+                    row(
+                        comment,
+                        (index, count),
+                        self.shelf,
+                        self.on_moment.clone(),
+                        cx,
+                    )
                 })
                 .collect(),
         };
@@ -195,12 +194,12 @@ fn pending_row(words: f32, window: &Window, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// One comment: the face and name of whoever wrote it, which open their page on the provider of
-/// `pages`, the moment it was left at, how long ago, and the start of what it says.
+/// One comment: the face and name of whoever wrote it, which open their page where the provider
+/// of `shelf` keeps one, the moment it was left at, how long ago, and the start of what it says.
 fn row(
     comment: &Comment,
     (index, count): (usize, usize),
-    pages: Option<Shelf>,
+    shelf: Shelf,
     on_moment: Option<OnMoment>,
     cx: &App,
 ) -> AnyElement {
@@ -223,19 +222,13 @@ fn row(
     let author = div()
         .id(SharedString::from(format!("song-comment-author-{key}")))
         .min_w_0()
-        .truncate()
         .font_weight(FontWeight::MEDIUM)
-        .child(name.clone())
-        .when_some(
-            pages.filter(|_| !comment.author.id.is_empty()),
-            |this, shelf| {
-                this.role(Role::Link)
-                    .aria_label(name.clone())
-                    .cursor_pointer()
-                    .hover(|style| style.underline())
-                    .link(cells::account(comment.author.id.clone(), shelf, cx))
-            },
-        );
+        .child(ui::ClippedText::new("name", name.clone()))
+        .when_some(account_page(&comment.author.id, shelf, cx), |this, page| {
+            this.aria_label(name.clone())
+                .hover(|style| style.underline())
+                .link(page)
+        });
     let moment = comment.at.map(|at| {
         let time = clock(at);
         let id = SharedString::from(format!("song-comment-at-{key}"));

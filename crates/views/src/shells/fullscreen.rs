@@ -6,9 +6,9 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, Bounds, ClickEvent, Context, Corners, Entity, EntityId, FocusHandle,
-    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, SharedString, SpringConfig, SpringState,
-    Stateful, StyleRefinement, Task, TextRun, TextShadow,
+    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels,
+    Point, Render, ScrollEvent, SharedString, SpringConfig, SpringState, Stateful, StyleRefinement,
+    Task, TextShadow,
 };
 use gpui::{Div, Window, anchored, canvas, div, phi, px, rems};
 use i18n::t;
@@ -20,25 +20,22 @@ use state::{
     AppSettings, Cover, FullscreenControlsAutohide, Playback, PlaybackState, Queue, SideTab, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, Label, Motion, Motioned as _, Popup, Room,
-    Scrollbar, Scrubber, ScrubberState, Springs, Sprung, TabBar, Text, Veiled as _, Zoom, clock,
-    snapped,
+    ActiveTheme as _, Artwork, Badge, Button, Flight, Motion, Motioned as _, Popup, Room,
+    Scrollbar, ScrubberState, Springs, Sprung, Swell, TabBar, Text, Veiled as _, Zoom, snapped,
 };
 
 use crate::chrome::{
-    Aside, BarParts, COVER_GAP, Footing, PerchMoved, PlayerBar, SessionsButton, TitleBarOptions,
-    Volume, jam, members,
+    Aside, BarParts, COVER_GAP, Footing, PerchMoved, PlayerBar, Released, SessionsButton, Timeline,
+    TitleBarOptions, Volume, jam, members,
 };
+use crate::shared::account::contributor_page;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, ItemMenu};
 use crate::shared::now_playing::{title_page, track_details};
-use crate::shared::seek::{EndClock, SeekTime, clock_ems, moved};
 use crate::shared::shell_swap::{COVER_FLIGHT, Phase, ShellSwap};
 use crate::shared::transport::{LikeButton, Transport};
 use crate::shared::visualizer::{SpectrumLook, SpectrumView, VisualizerDrive};
-use crate::shared::volume::{
-    RisingVolume, VOLUME_BUBBLE_LIFT, VOLUME_RISE, VolumeHost, rising_volume, volume_slider,
-};
+use crate::shared::volume::{RisingVolume, VolumeHost, rising_volume, volume_reach, volume_slider};
 use crate::shared::{self, ambient};
 use crate::shells::Shell;
 use ui::{VeilEdge, VeilRamp, veil};
@@ -86,7 +83,6 @@ const PANEL_LEAVE: SpringConfig = ui::spring(0.24, 0.);
 /// How far the page's foot lifts the row along the bottom, which puts it level with the
 /// corner.
 const DECK_LIFT: f32 = 2.;
-const PILL_GAP: f32 = 2.;
 /// How far above the bar along the bottom the pill floats below `Room::Wide`.
 const PILL_LIFT: f32 = 8.;
 const SEEK_MAX: f32 = 420.;
@@ -133,9 +129,8 @@ pub struct FullscreenView {
     /// steps from the first frame the content draws, so a slow first layout cannot eat the
     /// entrance. The pill itself never takes part.
     switch: Option<Sprung>,
-    seek: ScrubberState,
-    pending: Option<f32>,
-    over_seek: Option<f32>,
+    /// The seek bar and its clocks, which follow playback on their own without redrawing the view.
+    seek: Entity<Timeline>,
     volume: RisingVolume,
     over_pill: bool,
     over_transport: bool,
@@ -193,7 +188,7 @@ pub struct FullscreenView {
     volume_bar: ScrubberState,
     /// The Sessions picker below `Room::Wide`, where the player bar has its own.
     sessions: Entity<SessionsButton>,
-    over_volume: Option<f32>,
+    over_volume: bool,
 }
 
 impl VolumeHost for FullscreenView {
@@ -213,9 +208,15 @@ impl FullscreenView {
         window.rem_size() * PAGE_PAD + px(DECK_LIFT) - PlayerBar::fullscreen_drop(window, cx)
     }
 
-    /// How tall the pill that picks what shows beside the cover stands, border included.
+    /// The corner radius of the big cover, `side` across. It stays tighter than a cover on a page,
+    /// since the same share of a side this long bulges.
+    fn cover_round(side: Pixels, theme: &ui::Theme) -> Pixels {
+        (theme.radius * 2.).min(theme.cover_radius(side))
+    }
+
+    /// How tall the pill that picks what shows beside the cover stands.
     fn pill_height(cx: &App) -> Pixels {
-        cx.theme().metrics.control_small + px(PILL_GAP * 2. + 2.)
+        TabBar::height(cx)
     }
 
     /// Root embeds the player cached, so it renders only when notified. Every entity and global
@@ -223,12 +224,6 @@ impl FullscreenView {
     pub fn new(playback: Entity<Playback>, queue: Entity<Queue>, cx: &mut Context<Self>) -> Self {
         cx.observe(&playback, |this, _, cx| this.redraw(cx))
             .detach();
-        let sponsorblock = Sonora::global(cx).sponsorblock.clone();
-        cx.observe(&sponsorblock, |this, _, cx| this.redraw(cx))
-            .detach();
-        // the seek bar and the lyrics follow the position as it moves
-        let ticks = playback.read(cx).ticks().clone();
-        cx.observe(&ticks, |this, _, cx| this.redraw(cx)).detach();
         let cover = Sonora::global(cx).cover.clone();
         cx.observe(&cover, |this, _, cx| this.redraw(cx)).detach();
         let library = Sonora::global(cx).library.clone();
@@ -284,6 +279,10 @@ impl FullscreenView {
         visualizer.draw_through(spectrum.entity_id());
         let me = cx.entity_id();
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
+        let seek = cx.new(|cx| Timeline::fullscreen(playback.clone(), cx));
+        // Letting go of a seek drag restarts the controls' idle timer.
+        cx.subscribe(&seek, |this, _, _: &Released, cx| this.stir(cx))
+            .detach();
 
         Self {
             playback,
@@ -292,9 +291,7 @@ impl FullscreenView {
             aside,
             panel,
             switch: None,
-            seek: ScrubberState::new("fullscreen-seek"),
-            pending: None,
-            over_seek: None,
+            seek,
             volume: RisingVolume::new("fullscreen-volume-slider"),
             over_pill: false,
             over_transport: false,
@@ -332,7 +329,7 @@ impl FullscreenView {
             leave_width: Rc::default(),
             volume_bar: ScrubberState::new("fullscreen-volume"),
             sessions: cx.new(SessionsButton::new),
-            over_volume: None,
+            over_volume: false,
         }
     }
 
@@ -355,12 +352,13 @@ impl FullscreenView {
                     position: 0.,
                     velocity: 0.,
                 };
-                self.unpark();
+                self.unpark(cx);
                 self.last_pos = None;
                 self.stir(cx);
             }
             false => self.rest = None,
         }
+        self.seek.update(cx, |seek, cx| seek.set_shown(shown, cx));
         self.sync_aside(cx);
         cx.notify();
     }
@@ -453,16 +451,9 @@ impl FullscreenView {
             cx.show_cursor();
         }
         let pad = cx.theme().metrics.pad;
-        let seek = self.seek.hovered(event.position, pad);
-        if moved(self.over_seek, seek) {
-            self.over_seek = seek;
-            cx.notify();
-        }
-        let volume = self.volume_bar.hovered(event.position, pad);
-        if moved(self.over_volume, volume) {
-            self.over_volume = volume;
-            cx.notify();
-        }
+        self.seek
+            .update(cx, |seek, cx| seek.hover(event.position, cx));
+        self.over_volume = self.volume_bar.hovered(event.position, pad).is_some();
         if self.left {
             self.left = false;
             cx.notify();
@@ -494,17 +485,18 @@ impl FullscreenView {
     /// never reaches the view and the cursor would hide under it. A drag holds it as well, since
     /// one reports no hover at all and the queue it may land on has to stay reachable.
     fn busy(&self, cx: &App) -> bool {
+        let seek = self.seek.read(cx);
         let parked = self.volume.parked()
             || self.over_pill
             || self.over_transport
             || self.over_leave
             || self.over_dock
-            || self.over_seek.is_some()
-            || self.over_volume.is_some()
+            || seek.over_seek()
+            || self.over_volume
             || self.scrollbar_held(cx);
         (self.inside && parked)
             || self.volume.held
-            || self.pending.is_some()
+            || seek.dragging(cx)
             || self.context_menu.is_some()
             || cx.has_active_drag()
             || CardMenu::open(cx)
@@ -515,14 +507,14 @@ impl FullscreenView {
 
     /// Clears hover state when the fullscreen view opens or closes. Its elements report their
     /// current hover state when they are mounted again.
-    fn unpark(&mut self) {
+    fn unpark(&mut self, cx: &mut Context<Self>) {
         self.volume.unpark();
         self.over_pill = false;
         self.over_transport = false;
         self.over_leave = false;
         self.over_dock = false;
-        self.over_seek = None;
-        self.over_volume = None;
+        self.seek.update(cx, |seek, cx| seek.leave(cx));
+        self.over_volume = false;
     }
 
     /// Whether the player bar's cover flies to or from this player as it opens or closes, for the
@@ -567,7 +559,7 @@ impl FullscreenView {
         }
         self.inside = inside;
         if !inside {
-            self.unpark();
+            self.unpark(cx);
             self.last_pos = None;
             self.stir(cx);
         }
@@ -635,21 +627,13 @@ impl FullscreenView {
         hidden.clamp(0., 1.)
     }
 
-    fn commit_seek(&mut self, cx: &mut Context<Self>) {
-        let Some(fraction) = self.pending.take() else {
-            return;
-        };
-        self.playback
-            .update(cx, |playback, cx| playback.seek_fraction(fraction, cx));
-        cx.notify();
-    }
-
     fn artwork(
         &mut self,
         layout_side: Pixels,
         raster_side: Pixels,
         presented_side: Pixels,
         narrow: bool,
+        bar_side: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         // The cover leaves the player bar with that cover's tight corners, which round out to
@@ -657,7 +641,9 @@ impl FullscreenView {
         // scales it between two sizes of its own, so it keeps its own corners the whole way.
         // Below `Room::Wide` a panel shrinks it into the corner of the bar, so there it comes
         // back from that cover's tight corners too.
-        let (tight, round) = (Artwork::rounding(cx), cx.theme().radius * 2.);
+        let theme = cx.theme();
+        let tight = theme.cover_radius(bar_side);
+        let round = Self::cover_round(presented_side, theme);
         let zoom = self.cover_zoom.get();
         let radius = match (self.on_show, self.switch.is_some()) {
             (true, true) if !narrow => zoom.radius(round, round),
@@ -887,8 +873,6 @@ impl FullscreenView {
                                 false => this.role(Role::Label).aria_value(title.clone()),
                             })
                             .min_w_0()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
                             .text_size(theme.text(Text::Title))
                             .font_weight(FontWeight::SEMIBOLD)
                             .when_some(page, |this, page| {
@@ -908,7 +892,7 @@ impl FullscreenView {
                                 }),
                             )
                             .when(shadowed, |this| this.text_shadow(shadow))
-                            .child(ui::ClippedText::new("text", title)),
+                            .child(ui::ClippedText::new("text", title).marquee()),
                     )
                     .child(div().flex().flex_1().child(trailing(track))),
             )
@@ -922,7 +906,7 @@ impl FullscreenView {
                             shared::quiet(&theme),
                         )
                         .text_size(theme.text(Text::Body))
-                        .truncate()
+                        .marquee()
                         .when(shadowed, |this| this.text_shadow(shadow)),
                     ),
                 )
@@ -930,11 +914,12 @@ impl FullscreenView {
             .children(self.adder(cx))
     }
 
-    /// The button that names whoever queued the playing song in a Jam and opens their profile.
+    /// The button that names whoever queued the playing song in a Jam and opens their profile where
+    /// they have one.
     fn adder(&self, cx: &mut Context<Self>) -> Option<Button> {
         let theme = *cx.theme();
         let added = members::picked_by(cx)?;
-        let id = added.id.clone();
+        let page = contributor_page(&added, cx);
         Some(
             Button::new("fullscreen-adder")
                 .ghost()
@@ -944,7 +929,10 @@ impl FullscreenView {
                 .label(t!("queue-added-by", name = added.name.as_str()))
                 .tint(shared::quiet(&theme))
                 .when(ambient::shown(cx), Button::frosted)
-                .on_click(move |_, _, cx| navigate(Destination::User(id.clone().into()), cx)),
+                .map(|button| match page {
+                    Some(page) => button.on_click(move |_, _, cx| navigate(page.clone(), cx)),
+                    None => button.hoverless(),
+                }),
         )
     }
 
@@ -974,8 +962,8 @@ impl FullscreenView {
 
     /// The big cover flying down onto the bar's while a panel opens below `Room::Wide`, from
     /// where it stood last frame. The column that held it is gone by then, so this copy stands
-    /// in for it, and it draws only while the switch runs.
-    fn landing(&self, cx: &App) -> Option<impl IntoElement> {
+    /// in for it, and it draws only while the switch runs. The bar's cover is `bar_side` across.
+    fn landing(&self, bar_side: Pixels, cx: &App) -> Option<impl IntoElement> {
         let at = self.cover_bounds.get();
         if at.size.width <= Pixels::ZERO {
             return None;
@@ -992,7 +980,10 @@ impl FullscreenView {
                     "fullscreen-cover-landing",
                     Artwork::new(url)
                         .size(at.size.width)
-                        .corner_radius(zoom.radius(cx.theme().radius * 2., Artwork::rounding(cx))),
+                        .corner_radius(zoom.radius(
+                            Self::cover_round(at.size.width, cx.theme()),
+                            cx.theme().cover_radius(bar_side),
+                        )),
                 )
                 .transfer_spring(Springs::ARTWORK_FLIGHT)
                 .heads_to(Some(STRIP_FLIGHT))
@@ -1030,34 +1021,26 @@ impl FullscreenView {
         // A tucked cover leaves no link or Jam stamp behind for a screen reader to find.
         let album = album.filter(|_| room > 0.);
         let named = track.map(album_name).unwrap_or_default();
-        let cover =
-            div()
-                .id("strip-artwork")
-                .flex_none()
-                .relative()
-                .when_some(album, |this, album| {
-                    this.role(Role::Link)
-                        .aria_label(named)
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| open_album(album.as_str(), cx))
-                })
-                .child(self.strip_cover(track, side, self.landing || self.panel.is_none()))
-                .children(members::picked_by(cx).filter(|_| room > 0.).map(|added| {
-                    jam::stamp("strip-adder", &added, side, theme.background, window)
-                }));
+        let cover = div()
+            .id("strip-artwork")
+            .flex_none()
+            .relative()
+            .when_some(album, |this, album| {
+                this.role(Role::Link)
+                    .aria_label(named)
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| open_album(album.as_str(), cx))
+            })
+            .child(self.strip_cover(track, side, self.landing || self.panel.is_none()))
+            .children(members::picked_by(cx).filter(|_| room > 0.).map(|added| {
+                jam::stamp("strip-adder", &added, side, theme.background, window, cx)
+            }));
         let cover = PlayerBar::tuck(cover, side, room, window);
         let details = PlayerBar::shows_track(window)
             .then(|| track_details(track, &self.playback, false, Self::menu_at, cx));
         let sound = match PlayerBar::volume(window, cx) {
             Volume::Slider(width) => dozing(
-                volume_slider(
-                    &self.volume_bar,
-                    self.over_volume,
-                    self.volume.held,
-                    width,
-                    &self.playback,
-                    cx,
-                ),
+                volume_slider(&self.volume_bar, width, &self.playback, cx),
                 hide,
             )
             .into_any_element(),
@@ -1081,7 +1064,7 @@ impl FullscreenView {
                 .into_any_element(),
             transport: dozing(self.transport_row("fullscreen-transport", false, cx), hide)
                 .into_any_element(),
-            seek: dozing(self.seek(cx), hide).into_any_element(),
+            seek: dozing(self.seek(false, cx), hide).into_any_element(),
             tools: Some(
                 dozing(PlayerBar::tools_like(self.sessions.clone(), cx), hide).into_any_element(),
             ),
@@ -1120,73 +1103,15 @@ impl FullscreenView {
             .child(Transport::new(&self.playback).big(big))
     }
 
-    fn seek(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = *cx.theme();
-        let muted = theme.muted_foreground;
-        let empty = muted.opacity(0.3);
-        let text = theme.text(Text::Tiny);
-        let playback = self.playback.read(cx);
-        let streaming = playback.shown_listen_mode(cx).live();
-        // a Session holding playback for a song this service lacks seeks nowhere either
-        let held = Sonora::global(cx).listening.read(cx).held().is_some();
-        let seekable = playback.has_shown_track(cx) && !streaming && !held;
-        let (elapsed, total) = playback.shown_time(cx);
-        let time_left = self.settings.read(cx).player_bar_time_left();
-        let time = SeekTime::of(elapsed, total, self.pending, streaming, time_left);
-        let width = text * clock_ems(total, time_left);
-
-        let bubble = self
-            .over_seek
-            .or(self.pending)
-            .filter(|_| !streaming)
-            .map(|at| (at, clock(total.mul_f32(at))));
-
-        let label = move |id: &'static str, value: SharedString, align_end: bool| {
-            Label::new(value)
-                .spoken(id)
-                .w(width)
-                .flex_none()
-                .whitespace_nowrap()
-                .text_size(text)
-                .font_features(ui::tabular())
-                .text_color(muted)
-                .when_else(align_end, |this| this.text_right(), |this| this.text_left())
+    /// The seek line between its two clocks. A `big` one belongs to the controls under the cover,
+    /// the other to the bar a narrow window draws them in.
+    fn seek(&self, big: bool, cx: &mut Context<Self>) -> Div {
+        let swell = match big {
+            true => Swell::Large,
+            false => Swell::Slim,
         };
-
-        div()
-            .id("fullscreen-seek")
-            .role(Role::Group)
-            .aria_label(t!("song-position"))
-            .flex()
-            .items_center()
-            .gap_2()
-            .w_full()
-            .child(label("fullscreen-elapsed", time.elapsed, true))
-            .child(
-                div().flex_1().min_w_0().child(
-                    Scrubber::new(&self.seek, time.progress)
-                        .name(t!("song-position"))
-                        .value(clock(elapsed))
-                        .colors(theme.progress_bar, empty, theme.foreground)
-                        .ranges(
-                            Sonora::global(cx).sponsorblock.read(cx).ranges(cx),
-                            theme.foreground.opacity(0.4),
-                        )
-                        .enabled(seekable)
-                        .when_some(bubble, |this, (at, text)| this.bubble(at, text))
-                        .on_move(cx.listener(|this, fraction: &f32, _, cx| {
-                            this.pending = Some(*fraction);
-                            cx.notify();
-                        }))
-                        .on_release(
-                            cx.listener(|this, _: &MouseUpEvent, _, cx| this.commit_seek(cx)),
-                        ),
-                ),
-            )
-            .child(
-                label("fullscreen-total", time.end.text, false)
-                    .when_some(time.end.spoken, |this, spoken| this.said(spoken)),
-            )
+        self.seek.update(cx, |seek, cx| seek.swell(swell, cx));
+        div().w_full().child(self.seek.clone())
     }
 
     /// The seek bar over the transport, with the Sessions button under the elapsed clock and the
@@ -1200,18 +1125,7 @@ impl FullscreenView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = *cx.theme();
-        let size = theme.text(Text::Tiny);
-        let (elapsed, total) = self.playback.read(cx).shown_time(cx);
-        let time_left = self.settings.read(cx).player_bar_time_left();
-        // Each clock sits at the deck's edge in a box this wide, its text pressed to the seek bar.
-        // A button centres in a slot from that edge to twice its clock's middle.
-        let label = size * clock_ems(total, time_left);
-        let slot = |text: SharedString| {
-            snapped((label - clock_width(text, size, window) / 2.) * 2., window)
-        };
-        let start = slot(clock(elapsed));
-        let end = slot(EndClock::of(elapsed, total, time_left).text);
+        let (start, end) = self.seek.read(cx).slots(window, cx);
 
         let stack = div()
             .flex()
@@ -1219,7 +1133,7 @@ impl FullscreenView {
             .items_center()
             .gap_3()
             .w_full()
-            .child(self.seek(cx))
+            .child(self.seek(true, cx))
             .child(
                 self.transport_row("fullscreen-transport", true, cx)
                     .relative()
@@ -1268,9 +1182,9 @@ impl FullscreenView {
                 DECK_FLIGHT,
                 self.switch.is_some(),
                 self.on_show,
-                // The volume slider rises out of the transport and carries a bubble of its
-                // own, which is the farthest anything here paints past the deck.
-                px(VOLUME_RISE) + Scrubber::bubble_reach(VOLUME_BUBBLE_LIFT, cx),
+                // The volume slider rises out of the transport, which is the farthest anything
+                // here paints past the deck.
+                volume_reach(cx),
                 stack.opacity(1. - hide),
             ))
     }
@@ -1339,7 +1253,6 @@ impl FullscreenView {
         let theme = *cx.theme();
         let frosted = ambient::shown(cx);
         let lyrics = self.settings.read(cx).lyrics_enabled();
-        let gap = px(PILL_GAP);
         let linger = cx.listener(|this: &mut Self, hovering: &bool, window, cx| {
             this.over_pill = *hovering;
             if *hovering && hovered(window) && !this.left {
@@ -1357,7 +1270,6 @@ impl FullscreenView {
                 .icon(icon)
                 .tooltip_above(hint)
                 .selected(showing)
-                .rounded(theme.radius)
                 .tint(match showing {
                     true => theme.foreground,
                     false => theme.muted_foreground,
@@ -1373,7 +1285,6 @@ impl FullscreenView {
                 TabBar::new("fullscreen-pill-bar")
                     .name(t!("fullscreen-panels"))
                     .when(frosted, TabBar::blurred)
-                    .rounded(theme.radius + gap)
                     .items(
                         [
                             Some(tab(
@@ -1460,6 +1371,7 @@ impl FullscreenView {
             .ghost()
             .when(frosted, Button::frosted)
             .small()
+            .barred()
             .icon("icons/minimize.svg")
             .tooltip_above("player-fullscreen-leave")
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleFullscreen), cx));
@@ -2072,7 +1984,14 @@ impl Render for FullscreenView {
                         // A split column carries the pill in its dock, and its cover
                         // holds still while the panel beside it enters.
                         .when(!split, |this| this.entering(switching))
-                        .child(self.artwork(side, raster_side, presented_side, narrow, cx))
+                        .child(self.artwork(
+                            side,
+                            raster_side,
+                            presented_side,
+                            narrow,
+                            PlayerBar::cover_side(window, cx),
+                            cx,
+                        ))
                         // The title and artist travel with the cover when a panel
                         // comes or goes. Below `Room::Wide` the bar along the bottom carries
                         // them, and an empty line under the cover only marks where the
@@ -2205,7 +2124,9 @@ impl Render for FullscreenView {
                     })
                     .child(self.dock_zone(pill, window, cx))
                     // After the bar, so the cover it flies down onto has been seen this frame.
-                    .when(self.landing, |this| this.children(self.landing(cx))),
+                    .when(self.landing, |this| {
+                        this.children(self.landing(PlayerBar::cover_side(window, cx), cx))
+                    }),
                 false => this
                     .when(!split, |this| {
                         this.child(self.dock(
@@ -2319,22 +2240,4 @@ fn keep<T: Copy + PartialEq + 'static>(
 /// event alone tells.
 fn hovered(window: &Window) -> bool {
     cfg!(target_os = "macos") || window.is_window_hovered()
-}
-
-/// How wide `text` sets at `size` in the tabular figures the seek bar's clocks use.
-fn clock_width(text: SharedString, size: Pixels, window: &Window) -> Pixels {
-    let mut font = window.text_style().font();
-    font.features = ui::tabular();
-    let run = TextRun {
-        len: text.len(),
-        font,
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    window
-        .text_system()
-        .shape_line(text, size, &[run], None)
-        .width
 }

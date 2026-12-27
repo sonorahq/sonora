@@ -7,7 +7,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, Pixels, Render, Window, div, px};
 use i18n::t;
 use state::{Links, Sonora};
-use ui::{ActiveTheme as _, Button, Look, Modal, ModalFocus, Text, Theme, ThemeKind};
+use ui::{ActiveTheme as _, Button, Look, Modal, ModalFocus, Smooth as _, Text, Theme, ThemeKind};
 
 use crate::shared::overlay::Overlay;
 use crate::shared::theme_miniature::{SLICES, framed, sliced};
@@ -103,7 +103,7 @@ impl Render for ThemeInvite {
                     .flex_none()
                     .w(frame.width)
                     .h(frame.height)
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .border_1()
                     .border_color(theme.border)
                     .child(sliced(&palettes, theme.radius, PREVIEW)),

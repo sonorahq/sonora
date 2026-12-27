@@ -12,7 +12,10 @@ use gpui::{
 use i18n::t;
 use input::{CloseWindow, ShowMainWindow, ShowMembers, WORKSPACE_CONTEXT};
 use state::{Cover, Playback, SideTab, Sonora};
-use ui::{ActiveTheme as _, Artwork, Button, Entrance, Springs, Sprung, TabBar, Text, Veiled as _};
+use ui::{
+    ActiveTheme as _, Artwork, Button, ClippedText, Entrance, Springs, Sprung, TabBar, Text,
+    Veiled as _,
+};
 
 use crate::chrome::{Aside, PlayerBar, Released, SessionsButton, Timeline};
 use crate::root::ui_font;
@@ -170,7 +173,7 @@ impl MiniPlayer {
 
     /// Whether something the pointer holds keeps the controls awake.
     fn busy(&self, cx: &App) -> bool {
-        self.timeline.read(cx).dragging()
+        self.timeline.read(cx).dragging(cx)
             || self.grabbed
             || self.volume.open()
             || self.sessions.read(cx).open()
@@ -269,14 +272,13 @@ impl MiniPlayer {
             .flex()
             .flex_col()
             .min_w_0()
-            .child(div().truncate().child(title))
+            .child(ClippedText::new("title", title).marquee())
             .when_some(track, |this, track| {
                 this.child(
                     div()
-                        .truncate()
                         .text_size(theme.text(Text::Small))
                         .text_color(theme.muted_foreground)
-                        .child(SharedString::from(track.artists)),
+                        .child(ClippedText::new("artists", track.artists).marquee()),
                 )
             })
     }
@@ -316,6 +318,7 @@ impl MiniPlayer {
                 Button::new("mini-close")
                     .ghost()
                     .small()
+                    .barred()
                     .icon("icons/x.svg")
                     .tooltip("app-close-window")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowMainWindow), cx)),
@@ -333,7 +336,6 @@ impl MiniPlayer {
                 .icon(icon)
                 .tooltip_above(hint)
                 .selected(selected)
-                .rounded(theme.radius)
                 .tint(match selected {
                     true => theme.foreground,
                     false => theme.muted_foreground,
@@ -343,7 +345,6 @@ impl MiniPlayer {
         div().flex().flex_none().justify_center().p_2().child(
             TabBar::new("mini-modes")
                 .name(t!("fullscreen-panels"))
-                .rounded(theme.radius + theme.metrics.pad * 0.25)
                 .items(
                     [
                         Some(tab(
@@ -425,7 +426,7 @@ impl MiniPlayer {
                     .flex_none()
                     // One decode at the size it fills, so growing never loads it afresh.
                     .sampled_at(fill)
-                    .corner_radius(Artwork::rounding(cx) * (1. - grown)),
+                    .corner_radius(theme.cover_radius(framed) * (1. - grown)),
             ),
         )
     }

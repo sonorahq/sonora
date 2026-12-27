@@ -167,7 +167,7 @@ impl RenderOnce for CookiePrompt {
                 Button::new("open-cookie-provider")
                     .label(lookup("login-cookie-open", Some(&args)))
                     .icon("icons/external-link.svg")
-                    .outline()
+                    .secondary()
                     .on_click(move |_, _, cx| cx.open_url(guide.url)),
             )
             .child(steps(

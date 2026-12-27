@@ -80,7 +80,8 @@ impl Gallery {
                 div()
                     .w(NAME)
                     .flex_none()
-                    .truncate()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .text_size(theme.text(Text::Small))
                     .child(name),
             )

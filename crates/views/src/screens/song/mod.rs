@@ -1,7 +1,6 @@
 mod chips;
 mod comments;
 mod credits;
-mod description;
 mod fans;
 mod fine_print;
 mod place;
@@ -36,7 +35,6 @@ use ui::{
 use self::chips::Chips;
 use self::comments::CommentsPreview;
 use self::credits::Credits;
-use self::description::Description;
 use self::fans::FansBoard;
 use self::fine_print::FinePrint;
 use self::place::Place;
@@ -47,13 +45,14 @@ use crate::chrome::Chrome;
 use crate::shared::ahead::rest;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cover_viewer::CoverViewer;
+use crate::shared::description::Description;
 use crate::shared::hero::{
     ACTION_GAP, HeroMetaStrip, HeroPlayButton, PageHero, copyright_notice, release_date_label,
 };
 use crate::shared::likers::liked_by;
 use crate::shared::menus::ItemMenu;
 use crate::shared::page::Page;
-use crate::shared::picks::{Picks, Shape};
+use crate::shared::picks::Picks;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelved::{Shelved, routed};
 use crate::shared::stage::Stage;
@@ -87,7 +86,6 @@ pub(crate) struct SongView {
     /// The song whose menu is open, and where the pointer asked for it.
     context_menu: Option<(Menued, Point<Pixels>)>,
     /// Which page of the songs like this one shows.
-    similar_page: usize,
     /// How often the history holds the open song and when last, kept so the history is not
     /// searched every frame.
     plays: Option<(usize, i64)>,
@@ -132,7 +130,6 @@ impl SongView {
                 .scroll()
                 .set_offset(gpui::Point::default());
             this.context_menu = None;
-            this.similar_page = 0;
             this.count_plays(cx);
             this.album = Rc::new(
                 detail
@@ -179,7 +176,6 @@ impl SongView {
             scrollbar: cx.new(|_| Scrollbar::new(gpui::ScrollHandle::new()).watching(me)),
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             context_menu: None,
-            similar_page: 0,
             plays: None,
             popovers: Popovers::default(),
             cover_viewer,
@@ -241,7 +237,7 @@ impl SongView {
             "song-artists",
             &track.artist_refs,
             track.artists.clone(),
-            theme.muted_foreground,
+            theme.foreground,
         ));
         if let Some(album) = self.album_link(track, cx) {
             meta = meta.item(album);
@@ -300,24 +296,24 @@ impl SongView {
         &self,
         track: &Track,
         panel: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &Context<Self>,
     ) -> (Div, Option<AnyElement>) {
         let gap = ACTION_GAP.to_pixels(window.rem_size());
         let play = HeroPlayButton::new("play-song", vec![track.clone()], self.playback.clone());
         let like = self.like_button(track, cx);
 
-        let taken = play.width(window)
+        let taken = play.width(window, cx)
             + gap
-            + Button::width(std::iter::empty::<SharedString>(), window)
+            + cx.theme().metrics.control
             + like
                 .as_ref()
-                .map_or(Pixels::ZERO, |like| like.measure(window) + gap);
+                .map_or(Pixels::ZERO, |like| like.measure(window, cx) + gap);
         let width = Page::content_width(window, cx.theme().metrics.inset * 2., cx);
         let mut spare = PageHero::room(width, window, cx) - taken;
         let mut fits = |button: Option<Button>| {
             let button = button?;
-            let wide = button.measure(window) + gap;
+            let wide = button.measure(window, cx) + gap;
             (wide <= spare).then(|| {
                 spare -= wide;
                 button
@@ -333,6 +329,7 @@ impl SongView {
         let overflow = Picker::icon("song-overflow", &self.popovers, "icons/ellipsis.svg")
             .tooltip("common-more")
             .large()
+            .filled()
             .left()
             .menu(self.overflow(track, reveal.is_none(), cx));
 
@@ -450,7 +447,7 @@ impl SongView {
         let path = local_file(track)?;
         Some(
             Button::new("song-reveal")
-                .outline()
+                .secondary()
                 .icon(REVEAL_ICON)
                 .label(t!("song-show-in-folder"))
                 .on_click(move |_, _, cx| cx.reveal_path(&path)),
@@ -474,7 +471,7 @@ impl SongView {
             .and_then(|tally| tally.likes(&id, cx));
         let target = track.clone();
         let heart = Button::new("song-toggle-library")
-            .outline()
+            .secondary()
             .icon(match saved {
                 true => "icons/heart-filled.svg",
                 false => "icons/heart.svg",
@@ -517,7 +514,7 @@ impl SongView {
             return None;
         }
         let button = Button::new("song-repost")
-            .outline()
+            .secondary()
             .icon("icons/repost.svg")
             .when_some(count, |button, count| {
                 button
@@ -550,7 +547,7 @@ impl SongView {
         let seed = track.clone();
         Some(
             Button::new("song-radio")
-                .outline()
+                .secondary()
                 .icon("icons/radio.svg")
                 .tooltip("menu-start-radio")
                 .on_click(move |_, _, cx| {
@@ -587,7 +584,7 @@ impl SongView {
             .and_then(|tally| tally.comments());
         let song = track.clone();
         let button = Button::new("song-comments")
-            .outline()
+            .secondary()
             .icon("icons/message-circle.svg")
             .when_some(count, |button, count| {
                 button
@@ -679,7 +676,6 @@ impl SongView {
         if tracks.is_empty() && !loading {
             return None;
         }
-        let pages = Shape::deep(width, tracks.len(), SIMILAR_ROWS).pages;
         let origin = track
             .id
             .as_ref()
@@ -689,42 +685,24 @@ impl SongView {
         let view = self.me.clone();
 
         Some(
-            Picks::new(
-                "song-similar",
-                tracks,
-                self.playback.clone(),
-                width,
-                self.similar_page,
-            )
-            .title("song-similar")
-            .rows(SIMILAR_ROWS)
-            .detailed()
-            .credited()
-            .loading(loading)
-            .on_previous(cx.listener(move |this, _, _, cx| {
-                // back from the page that shows, which a deck grown wider leaves below the
-                // one last chosen
-                let shown = this.similar_page.min(pages.saturating_sub(1));
-                this.similar_page = shown.saturating_sub(1);
-                this.context_menu = None;
-                cx.notify();
-            }))
-            .on_next(cx.listener(move |this, _, _, cx| {
-                this.similar_page = (this.similar_page + 1).min(pages.saturating_sub(1));
-                this.context_menu = None;
-                cx.notify();
-            }))
-            .on_context_menu(move |place, event, _, cx| {
-                view.update(cx, |this, cx| {
-                    this.open_menu(Menued::Similar(place), event, cx)
+            Picks::new("song-similar", tracks, self.playback.clone(), width)
+                .title("song-similar")
+                .rows(SIMILAR_ROWS)
+                .detailed()
+                .credited()
+                .loading(loading)
+                .subject(detail.id())
+                .on_context_menu(move |place, event, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.open_menu(Menued::Similar(place), event, cx)
+                    })
+                    .ok();
                 })
-                .ok();
-            })
-            .on_start(move |place, cx| {
-                playback.update(cx, |playback, cx| {
-                    playback.start(queued.as_ref().clone(), place, origin.clone(), cx)
-                });
-            }),
+                .on_start(move |place, cx| {
+                    playback.update(cx, |playback, cx| {
+                        playback.start(queued.as_ref().clone(), place, origin.clone(), cx)
+                    });
+                }),
         )
     }
 
@@ -957,7 +935,7 @@ impl Render for SongView {
                         // A song on no album leaves the leading column short beside a tall
                         // narrow one, so the songs like it join that column. Under an album's
                         // songs they take the page's whole width instead.
-                        let full = Page::framed_width(window, cx);
+                        let full = Page::inset_width(window, cx);
                         let beside = wide && place.is_none() && !side.is_empty();
                         let similar = self.similar(
                             &track,

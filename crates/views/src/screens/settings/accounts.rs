@@ -9,15 +9,16 @@ use gpui::{
 };
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
-use router::{Destination, SettingsPage, navigate};
+use router::{Destination, Link as _, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
-    MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
+    MenuItem, Modal, Picker, Radio, Room, Skeleton, Smooth as _, Text, Theme, mix,
 };
 
 use super::rows::DashedOutline;
 use super::{Group, SettingsView, Slot};
+use crate::shared::account::own_page;
 use crate::shared::device_code::device_code;
 use crate::shared::local;
 use crate::shared::marks::ProviderMark;
@@ -212,11 +213,22 @@ impl SettingsView {
                     .flex_col()
                     .gap_1()
                     .child(match self.session.read(cx).state() {
-                        SessionState::SignedIn(profile) => Label::new(profile.display_name.clone())
-                            .spoken("settings-profile-name")
-                            .text_size(theme.text(Text::Large))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .into_any_element(),
+                        SessionState::SignedIn(profile) => {
+                            let name = SharedString::from(profile.display_name.clone());
+                            let shown = div()
+                                .id("settings-profile-name")
+                                .text_size(theme.text(Text::Large))
+                                .font_weight(FontWeight::SEMIBOLD);
+                            match own_page(cx) {
+                                Some(page) => shown
+                                    .aria_label(name.clone())
+                                    .hover(|style| style.underline())
+                                    .link(page),
+                                None => shown.role(Role::Label).aria_value(name.clone()),
+                            }
+                            .child(name)
+                            .into_any_element()
+                        }
                         _ => Skeleton::new().w(px(140.)).h(px(14.)).into_any_element(),
                     })
                     .min_w_0()
@@ -240,7 +252,6 @@ impl SettingsView {
                                 .aria_value(account.clone())
                                 .child(ClippedText::new("account", account))
                                 .min_w_0()
-                                .truncate()
                                 .text_color(muted)
                                 .text_size(theme.text(Text::Small))
                                 .into_any_element()
@@ -426,7 +437,7 @@ impl SettingsView {
             .w_full()
             .min_h(theme.metrics.control)
             .px_2()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .cursor_pointer()
             .when(cursor, |this| this.bg(theme.secondary_hover))
             .hover(|this| this.bg(theme.secondary_hover))
@@ -439,14 +450,14 @@ impl SettingsView {
                     .min_w_0()
                     .child(
                         div()
-                            .truncate()
+                            .min_w_0()
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Body))
                             .child(ClippedText::new("name", name)),
                     )
                     .children(detail.map(|detail| {
                         div()
-                            .truncate()
+                            .min_w_0()
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
@@ -524,7 +535,7 @@ impl SettingsView {
                             Skeleton::new()
                                 .w_full()
                                 .h(theme.metrics.control)
-                                .rounded(theme.radius),
+                                .smooth(theme.radius),
                         )
                         .into_any_element()
                 }))
@@ -547,7 +558,7 @@ impl SettingsView {
                     Button::new("library-retry")
                         .label(t!("trouble-retry"))
                         .small()
-                        .outline()
+                        .secondary()
                         .on_click(cx.listener(|this, _, _, cx| this.open_library_picker(cx))),
                 )
                 .into_any_element(),
@@ -636,7 +647,7 @@ impl SettingsView {
                     .icon("icons/file-music.svg")
                     .tooltip("settings-update-metadata-tooltip")
                     .small()
-                    .outline()
+                    .secondary()
                     .disabled(scanning.is_some())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.rescan_local_folder(ScanDepth::Changed, cx)
@@ -646,7 +657,7 @@ impl SettingsView {
                     .icon("icons/refresh-cw.svg")
                     .tooltip("settings-rescan-tooltip")
                     .small()
-                    .outline()
+                    .secondary()
                     .disabled(scanning.is_some())
                     .on_click(
                         cx.listener(|this, _, _, cx| this.rescan_local_folder(ScanDepth::Full, cx)),
@@ -734,7 +745,6 @@ impl SettingsView {
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
                             .child(ClippedText::new("path", path.clone())),
                     )
                     .child(
@@ -1183,7 +1193,7 @@ impl SettingsView {
         Button::new(SharedString::from(format!("cancel-{id}")))
             .label(t!("common-cancel"))
             .small()
-            .outline()
+            .secondary()
             .on_click(cx.listener(|this, _, _, cx| this.abandon(cx)))
             .into_any_element()
     }
@@ -1533,7 +1543,7 @@ impl SettingsView {
         Button::new(SharedString::from(id))
             .label(label)
             .map(|button| match guest {
-                true => button.icon("icons/hat-glasses.svg").outline(),
+                true => button.icon("icons/hat-glasses.svg").secondary(),
                 false => button.primary(),
             })
             .disabled(pending)
@@ -1773,7 +1783,7 @@ impl RenderOnce for ProviderCard {
             .min_h(theme.metrics.list_row * CARD_HEIGHT)
             .px_5()
             .relative()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             // a card with no account keeps its border's room, drawn as an outline of long
             // dashes instead
             .border_1()
@@ -1813,7 +1823,7 @@ impl RenderOnce for ProviderCard {
                             .min_w_0()
                             .child(
                                 div()
-                                    .truncate()
+                                    .min_w_0()
                                     .line_height(relative(LEADING))
                                     .text_size(theme.text(Text::Body))
                                     .font_weight(FontWeight::MEDIUM)
@@ -1828,7 +1838,7 @@ impl RenderOnce for ProviderCard {
                             )
                             .children(status.map(|status| {
                                 div()
-                                    .truncate()
+                                    .min_w_0()
                                     .line_height(relative(LEADING))
                                     .text_size(theme.text(Text::Small))
                                     .text_color(match (alert, active) {
@@ -1880,9 +1890,6 @@ pub(super) fn account_error(error: &Failure, cx: &App) -> impl IntoElement {
         .child(
             div()
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
                 .line_height(relative(LEADING))
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)

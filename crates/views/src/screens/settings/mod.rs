@@ -20,8 +20,8 @@ use state::{
 use ui::FocusAfterFrame as _;
 use ui::{
     Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
-    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold,
-    Vacancy, ease_out_quad, paced, snapped,
+    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Smooth as _, Spin,
+    Submit, Unfold, Vacancy, ease_out_quad, paced, snapped,
 };
 
 use crate::chrome::{Chrome, OutputPicker};
@@ -116,6 +116,7 @@ enum Slot {
     PlayerBarIslandPage,
     PlayerBarTransparent,
     PlayerBarTimeLeft,
+    SeekBarStyle,
     FullscreenControlsAutohide,
     OsFullscreen,
     Lyrics,
@@ -1123,6 +1124,10 @@ impl SettingsView {
                 t!("settings-player-bar-time-left"),
                 t!("settings-player-bar-time-left-detail"),
             ),
+            Slot::SeekBarStyle => (
+                t!("settings-seek-bar-style"),
+                t!("settings-seek-bar-style-detail"),
+            ),
             Slot::VisualizerScreens => (
                 t!("settings-visualizer-screens"),
                 t!("settings-visualizer-screens-detail"),
@@ -1421,7 +1426,7 @@ impl SettingsView {
             Slot::CommunityThemes => self.community_themes_row(cx),
             Slot::Ambient => self.ambient_row(cx),
             Slot::Visualizer => self.visualizer_row(cx),
-            Slot::PlayerBarLayout => div().into_any_element(),
+            Slot::PlayerBarLayout | Slot::SeekBarStyle => div().into_any_element(),
             Slot::PlayerBarIsland => self.player_bar_island_row(cx),
             Slot::PlayerBarIslandPage => self.player_bar_island_page_row(cx),
             Slot::PlayerBarTransparent => self.player_bar_transparent_row(cx),
@@ -1513,6 +1518,7 @@ impl SettingsView {
             Slot::Icons => self.icon_cards(window, cx),
             Slot::Corners => self.corner_cards(window, cx),
             Slot::PlayerBarLayout => self.player_bar_cards(window, cx),
+            Slot::SeekBarStyle => self.seek_bar_cards(window, cx),
             Slot::StreamQuality => self.quality_cards(window, cx),
             slot => self.slot_element(slot, window, cx),
         }
@@ -1585,7 +1591,7 @@ impl SettingsView {
                     .absolute()
                     .inset_0()
                     .mx_neg_3()
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .bg(theme.table_active.opacity(level)),
             )
             .child(element)
@@ -1886,7 +1892,7 @@ impl SettingsView {
             .aria_position_in_set(index + 1)
             .aria_size_of_set(count)
             .fallback(tab.icon())
-            .meta(place)
+            .meta(ui::ClippedText::new("meta", place))
             .press(cx.listener(move |this, _, window, cx| this.open_result(page, slot, window, cx)))
     }
 

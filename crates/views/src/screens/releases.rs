@@ -100,7 +100,7 @@ impl ReleasesView {
         };
 
         PageHero::new("releases-hero", t!("nav-releases"))
-            .fallback("icons/bell.svg")
+            .fallback("icons/layout-grid.svg")
             .accent()
             .when(Stage::shown(cx), PageHero::shadowed)
             .when(releases.state() != ReleasesState::Unsupported, |hero| {
@@ -122,7 +122,8 @@ impl ReleasesView {
                 Button::new(filter_id(kind))
                     .label(filter_label(kind))
                     .small()
-                    .outline()
+                    .secondary()
+                    .quiet()
                     .selected(on)
                     .aria_toggled(Toggled::from(on))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(kind, cx)))
@@ -142,7 +143,7 @@ impl ReleasesView {
                     .action(
                         Button::new("releases-retry")
                             .label(t!("trouble-retry"))
-                            .outline()
+                            .secondary()
                             .on_click(move |_, _, cx| feed.update(cx, |feed, cx| feed.retry(cx))),
                     )
                     .into_any_element(),
@@ -180,7 +181,7 @@ impl ReleasesView {
                 .id("releases-empty")
                 .role(Role::Status)
                 .aria_label(label.clone())
-                .child(Vacancy::new(label).icon("icons/bell.svg").py_6())
+                .child(Vacancy::new(label).icon("icons/disc-3.svg").py_6())
                 .into_any_element(),
         )
     }
@@ -314,7 +315,7 @@ impl Render for ReleasesView {
                         content.child(
                             div().flex().justify_center().child(
                                 Button::new("releases-load-more")
-                                    .outline()
+                                    .secondary()
                                     .label(t!("releases-load-more"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.releases.update(cx, |feed, cx| feed.load_more(cx));
@@ -353,7 +354,7 @@ fn period_heading(period: ReleasePeriod, cx: &App) -> AnyElement {
         .flex()
         .items_end()
         .text_size(theme.text(Text::Title))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .into_any_element()
 }
 

@@ -14,7 +14,7 @@ use gpui::{
 };
 use i18n::t;
 use state::Sonora;
-use ui::ActiveTheme as _;
+use ui::{ActiveTheme as _, Smooth as _};
 
 use super::SettingsView;
 use crate::shared::ambient::Ambient;
@@ -231,7 +231,7 @@ impl RenderOnce for PreviewFrame {
             .left(-reach)
             .right(-reach)
             .bottom(-reach)
-            .rounded(theme.radius + reach)
+            .smooth(theme.radius + reach)
             .border_color(theme.background);
         ring.style().border_widths = EdgesRefinement {
             top: Some(reach.into()),
@@ -247,7 +247,7 @@ impl RenderOnce for PreviewFrame {
                 div()
                     .w_full()
                     .overflow_hidden()
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .child(content),
             )
             .when(reach > Pixels::ZERO, |this| this.child(ring))
@@ -255,7 +255,7 @@ impl RenderOnce for PreviewFrame {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .border_1()
                     .border_color(theme.border),
             )

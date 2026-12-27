@@ -72,6 +72,7 @@ toast-radio-failed = Could not start radio for { $name }
 toast-reposted = Reposted to your followers
 toast-repost-removed = Repost removed
 toast-repost-failed = Could not change the repost
+toast-follow-failed = Could not change who you follow
 toast-comment-delete-failed = Could not delete the comment
 toast-similar-failed = Could not find tracks similar to { $name }
 toast-open-failed = Could not open { $name }

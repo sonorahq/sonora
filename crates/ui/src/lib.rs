@@ -4,6 +4,7 @@ mod badge;
 mod button;
 mod card;
 mod checkbox;
+mod clipped_text;
 mod controls;
 mod deck;
 mod drag;
@@ -13,6 +14,7 @@ mod flight;
 mod form;
 mod glass;
 mod glide;
+mod ground;
 mod hint;
 mod hold;
 mod info_card;
@@ -34,10 +36,12 @@ mod notch;
 mod notice;
 mod option_card;
 mod otp;
+mod page_dots;
 mod palette;
 mod panel;
 mod picker;
 mod pin;
+mod plate;
 mod popover;
 mod popup;
 mod qr;
@@ -45,16 +49,21 @@ mod radio;
 mod rail;
 mod response_graph;
 mod response_sketch;
+mod runout;
 mod scrollbar;
 mod scroller;
 mod scrubber;
 mod separator;
+mod shade;
 mod shader;
 mod shield;
 mod skeleton;
 mod slots;
+mod smooth;
+mod soft;
 mod sparkle;
 mod spinner;
+mod split_button;
 mod swipe;
 mod switch;
 mod table;
@@ -83,6 +92,7 @@ pub use button::{Button, SMALL_INSET};
 pub use card::CARD_GROUP;
 pub use card::Card;
 pub use checkbox::Checkbox;
+pub use clipped_text::ClippedText;
 pub use controls::WindowControls;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub use controls::WindowFrame;
@@ -108,16 +118,16 @@ pub use input::{
     single_line,
 };
 pub use kbd::Kbd;
-pub use label::{Faint, Label, SpokenLabel, Tails};
+pub use label::{Faint, Label, SpokenLabel};
 pub use lattice::Lattice;
 pub use layout::{ALWAYS, GRAND, MIN_CONTENT, ROOMY, Room, SNUG, Steady, VAST, WIDE};
 pub use lazy::Lazy;
 pub use level_meter::LevelMeter;
 pub use linger::{Linger, lingers};
-pub use menu::{MENU_CONTEXT, Menu, MenuItem, MenuPress, MenuSearch, SubmenuState};
+pub use menu::{MENU_CONTEXT, Menu, MenuGrip, MenuItem, MenuPress, MenuSearch, SubmenuState};
 pub use metrics::{
     LEADING, MAX_SCALE, MIN_SCALE, Metrics, Rounding, RowSize, SCALE_STEP, Text, snapped,
-    text_width, tucked,
+    text_width, tucked, wrapped,
 };
 pub use modal::{Modal, ModalFocus, corners};
 pub use motion::{
@@ -130,6 +140,7 @@ pub use notch::{Notches, notch_travel};
 pub use notice::Notice;
 pub use option_card::OptionCard;
 pub use otp::{OtpInput, OtpSlots};
+pub use page_dots::PageDots;
 pub use palette::{CoverPalette, palette};
 pub use panel::{Panel, Side};
 pub use picker::Picker;
@@ -145,21 +156,24 @@ pub use response_graph::{
 pub use response_sketch::ResponseSketch;
 pub use scrollbar::{MiddleScroll, RowMarker, Scrollbar, scrolled};
 pub use scroller::{MiddleScrolling, Scroller, perch_room, perched, return_to, return_top};
-pub use scrubber::{Scrubber, ScrubberState};
+pub use scrubber::{Scrubber, ScrubberState, Swell};
 pub use separator::Separator;
+pub use shade::{SHADE_TAIL, Shade, ShadeVeil, Shaded};
 pub use shield::Shield;
 pub use skeleton::{Initials, Skeleton};
 pub use slots::Slots;
+pub use smooth::{Smooth, smooth_curve};
 pub use sparkle::Sparkle;
 pub use spinner::{Spin, Spinner};
+pub use split_button::SplitButton;
 pub use swipe::Swipe;
 pub use switch::Switch;
 pub use table::{
-    Activate, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp, PageDown,
-    PageUp, Pending, Playing, ROW_GROUP, Remove, RowMoves, STACKED_LEADING, SelectAllRows,
-    SelectFirst, SelectLast, SelectNext, SelectPrevious, Sort, Sorting, TABLE_CONTEXT, Table,
-    TableDelegate, TableEvent, TableSource, TableState, Toggle, Viewport, Width, clear_listing,
-    rank, show_listing, shown_listing, table,
+    Activate, CELL_PADDING, Cell, ColumnSpec, Deselect, Layout, Listing, MoveRowDown, MoveRowUp,
+    Overhead, PageDown, PageUp, Pending, Playing, ROW_GROUP, Remove, RowMoves, STACKED_LEADING,
+    SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Sort, Sorting,
+    TABLE_CONTEXT, Table, TableDelegate, TableEvent, TableSource, TableState, Toggle, Viewport,
+    Width, clear_listing, rank, show_listing, shown_listing, table,
 };
 pub use tabs::{TabBar, Tabs};
 pub use theme::{
@@ -168,9 +182,9 @@ pub use theme::{
     ThemeOverrides, WindowBlur, backdrop, contrast,
 };
 pub use themed::Themed;
-pub use time::{clock, runtime, tabular};
+pub use time::{clock, runtime, tabular, total};
 pub use toast::Toast;
-pub use tooltip::{ClippedText, Perch, Tipped, Tooltip};
+pub use tooltip::{Perch, Tipped, Tooltip};
 pub use traffic_light_controls::TrafficLightControls;
 pub use unfold::{Cascade, Unfold};
 pub use vacancy::Vacancy;

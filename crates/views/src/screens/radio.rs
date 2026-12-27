@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, DragMoveEvent, Entity, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, ScrollHandle, SharedString, WeakEntity, Window, div,
+    AnyElement, App, Context, DragMoveEvent, Entity, FontWeight, MouseButton, MouseDownEvent,
+    Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div,
 };
 use i18n::t;
 use music::Track;
@@ -197,7 +197,7 @@ impl RadioView {
             .meta(HeroMetaStrip::new().text(t!("count-stations", count = count)))
             .action(
                 Button::new("radio-create")
-                    .outline()
+                    .secondary()
                     .icon("icons/plus.svg")
                     .label(t!("station-create"))
                     .on_click(|_, window, cx| StationEditor::open(StationEdit::Create, window, cx)),
@@ -205,7 +205,7 @@ impl RadioView {
             .when(exportable, |hero| {
                 hero.action(
                     Button::new("radio-export")
-                        .outline()
+                        .secondary()
                         .icon("icons/upload.svg")
                         .tooltip("stations-export")
                         .on_click(|_, _, cx| export(cx)),
@@ -259,7 +259,7 @@ impl RadioView {
         .cover(listed.station.artwork().map(str::to_owned))
         .fallback("icons/radio.svg")
         .tint(tint)
-        .hint()
+        .weight(FontWeight::MEDIUM)
         .stops()
         .when(!caption.is_empty(), |card| {
             card.description(caption.clone())
@@ -337,7 +337,7 @@ impl RadioView {
         cx: &App,
     ) -> AnyElement {
         let inset = cx.theme().metrics.inset;
-        let room = Page::framed_width(window, cx);
+        let room = Page::inset_width(window, cx);
         let layout = CardGrid::layout(room, window, cx);
         let rows = shown
             .chunks(layout.columns)
@@ -469,6 +469,7 @@ impl Tooled for RadioView {
                     .icon("icons/plus.svg")
                     .tooltip("station-create")
                     .small()
+                    .barred()
                     .ghost()
                     .on_click(|_, window, cx| StationEditor::open(StationEdit::Create, window, cx)),
             ),

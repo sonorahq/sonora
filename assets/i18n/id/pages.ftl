@@ -101,8 +101,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } mengikuti
 }
-user-playlists = Playlist publik
-user-playlists-empty = Belum ada playlist publik
 
 # home page
 home-quick-picks = Pilihan cepat
@@ -132,8 +130,6 @@ search-best-match = Hasil teratas
 search-no-matches = Tidak ada hasil yang cocok
 search-results = Hasil pencarian
 search-artists = Artis
-search-albums-playlists = Album & playlist
-search-songs-stations = Lagu & stasiun radio
 search-tag = { $kind } ·
 search-saved = { $count ->
    *[other] { $count } lagu di Koleksi

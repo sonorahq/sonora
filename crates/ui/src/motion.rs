@@ -38,7 +38,7 @@ const SCALE_REST: f32 = 1e-4;
 const PRESS_LANDED: f32 = 0.85;
 /// The longest step a stepped spring takes in one frame, so a frame that comes late after a
 /// stall resumes the motion rather than jumping to its end.
-const STEP_STALL: Duration = Duration::from_millis(64);
+pub(crate) const STEP_STALL: Duration = Duration::from_millis(64);
 
 type Hover = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
@@ -77,6 +77,18 @@ impl Springs {
     /// A field opening out of the button beside it or folding back into it, springing a little
     /// past its place both ways.
     pub const UNFOLD: SpringConfig = spring(0.33, 0.2);
+
+    /// A seek line or a volume slider swelling under the pointer that takes hold of it and
+    /// thinning once it lets go, at the listener's pace.
+    pub fn grip() -> SpringConfig {
+        spring(0.32 * pace().scale(), 0.12)
+    }
+
+    /// The fill of a seek line or volume slider gliding to a pressed place without overshooting
+    /// the pointer, at the listener's pace.
+    pub fn scrubber() -> SpringConfig {
+        spring(0.15 * pace().scale(), 0.)
+    }
 
     /// Moves artwork between the player bar and fullscreen without a bounce.
     pub const ARTWORK_FLIGHT: SpringConfig = spring(0.32, 0.);

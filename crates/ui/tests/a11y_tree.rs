@@ -23,12 +23,12 @@
 //! entity, since its field div carries the role itself.
 //!
 //! The same goes for the nodes nested below a primitive's own: the named
-//! trigger of a `Popover` face, the Tab buttons of a `TabBar`, the positions of
-//! menu items, the Link and Label items of `InlineLinks`, the two Slider
-//! handles of a `RangeScrubber`, the window control and rail arrow buttons, and
-//! the sort state and focused row of a `Table`. `InfoCard`, `Fact`, `Notice`,
-//! `Vacancy` and `Kbd` return an `AnyElement` once `spoken` gives them an id,
-//! so they are manual passes too.
+//! trigger of a `Popover` face, the two named Button halves of a `SplitButton`,
+//! the Tab buttons of a `TabBar`, the positions of menu items, the Link and Label items of `InlineLinks`, the two Slider
+//! handles of a `RangeScrubber`, the named Tab dots of a `PageDots`, the window
+//! control and rail arrow buttons, and the sort state and focused row of a
+//! `Table`. `InfoCard`, `Fact`, `Notice`, `Vacancy` and `Kbd` return an
+//! `AnyElement` once `spoken` gives them an id, so they are manual passes too.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -36,12 +36,12 @@ use gpui::{
     App, AppContext as _, Context, Element, InteractiveElement as _, IntoElement, Render,
     RenderOnce, StatefulInteractiveElement as _, TestAppContext, Window,
     accesskit::{Action, Node, Role},
-    div,
+    div, px,
 };
 use ui::{
-    Button, Card, Checkbox, DraggedPin, Field, Form, Glowing as _, Hint, Input, Label, OptionCard,
-    OtpInput, Pin, PinKind, Pinnable as _, Radio, RangeScrubber, RangeState, Scrubber,
-    ScrubberState, Spot, Theme, Toast,
+    Button, Card, Checkbox, DraggedPin, Field, Form, Glowing as _, Hint, Input, Label, Menu,
+    MenuItem, OptionCard, OtpInput, PageDots, Pin, PinKind, Pinnable as _, Popovers, Radio,
+    RangeScrubber, RangeState, Scrubber, ScrubberState, SplitButton, Spot, Swell, Theme, Toast,
 };
 
 /// Formats what the frame builder would put in the tree for `element`.
@@ -247,6 +247,45 @@ async fn scrubber_advertises_role_and_value(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+async fn swelling_scrubber_stays_a_slider(cx: &mut TestAppContext) {
+    let state = ScrubberState::new("seek");
+    let lines = open_probe(cx, move |window, cx| {
+        let element = Scrubber::new(&state, 0.5)
+            .swells(Swell::Slim)
+            .name("Song position")
+            .on_move(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        snapshot("swelling-scrubber", &element)
+    });
+    let lines = rendered(&lines, "swelling-scrubber");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("role=Slider") && line.contains("step=true")),
+        "a scrubber without a thumb is no slider a screen reader can step: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn page_dots_advertise_what_they_page(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = PageDots::new("pages", 4, 1.)
+            .name("Pages of Recently played")
+            .on_pick(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        snapshot("page-dots", &element)
+    });
+    let lines = rendered(&lines, "page-dots");
+    assert!(
+        lines.iter().any(|line| line.contains("role=TabList")
+            && line.contains("name=Some(\"Pages of Recently played\")")),
+        "page dots do not say what they page: {lines:?}"
+    );
+}
+
 /// Keeps the linter honest that every snapshot goes through one formatter.
 #[test]
 fn snapshot_marks_missing_role_as_no_node() {
@@ -421,6 +460,27 @@ async fn spoken_text_names_itself_from_its_value(cx: &mut TestAppContext) {
     );
 }
 
+/// The text of a label cut short is drawn by an element screen readers know nothing of, so the
+/// label itself has to say it.
+#[gpui::test]
+async fn label_cut_short_reads_whole(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Label::new("A song name with no room for its end")
+            .truncate()
+            .spoken("song-name")
+            .render(window, cx)
+            .into_element();
+        snapshot("cut-label", &element)
+    });
+    let lines = rendered(&lines, "cut-label");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("role=Label") && line.contains("no room for its end")),
+        "a label cut short is not read whole: {lines:?}"
+    );
+}
+
 #[gpui::test]
 async fn steady_text_speaks_only_its_value(cx: &mut TestAppContext) {
     let lines = open_probe(cx, |window, cx| {
@@ -548,6 +608,34 @@ async fn button_advertises_expanded_and_toggled_state(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn split_button_groups_its_halves_only_while_split(cx: &mut TestAppContext) {
+    let split = |menu: Option<Menu>| {
+        move |window: &mut Window, cx: &mut App| {
+            let action = Button::new("resume").label("Resume").primary();
+            let button = SplitButton::new("play", &Popovers::default(), action);
+            let button = match menu {
+                Some(menu) => button.menu("common-more", menu),
+                None => button,
+            };
+            snapshot("split-button", &button.render(window, cx).into_element())
+        }
+    };
+    let menu = Menu::new("ways").item(MenuItem::new("shuffle", "Shuffle"));
+    let lines = rendered(&open_probe(cx, split(Some(menu))), "split-button");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("role=Group") && line.contains("Resume")),
+        "split button does not group its two halves: {lines:?}"
+    );
+    let lines = rendered(&open_probe(cx, split(None)), "split-button");
+    assert!(
+        lines.iter().all(|line| line.contains("NO NODE")),
+        "a plain action reads as a group of one: {lines:?}"
+    );
+}
+
+#[gpui::test]
 async fn option_card_reads_as_a_named_radio(cx: &mut TestAppContext) {
     let lines = open_probe(cx, |window, cx| {
         let element = OptionCard::new("theme-dark")
@@ -640,6 +728,26 @@ async fn card_reads_its_description_and_choice(cx: &mut TestAppContext) {
             .iter()
             .any(|line| line.contains("selected=Some(true)")),
         "card does not say it is the chosen one: {lines:?}"
+    );
+}
+
+#[gpui::test]
+async fn plate_reads_as_a_button_named_after_its_title(cx: &mut TestAppContext) {
+    let lines = open_probe(cx, |window, cx| {
+        let element = Card::new("genre", "Electronic")
+            .plate()
+            .tile(px(186.))
+            .press(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        snapshot("plate", &element)
+    });
+    let lines = rendered(&lines, "plate");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("role=Button") && line.contains("name=Some(\"Electronic\")")),
+        "a genre on its ground is no named button: {lines:?}"
     );
 }
 

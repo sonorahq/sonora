@@ -55,9 +55,8 @@ pub(crate) fn told_album_card(
             SharedString::from(album.artists.clone()),
         ]))
         .cover(cover)
-        .weight(FontWeight::SEMIBOLD)
+        .weight(FontWeight::MEDIUM)
         .underline()
-        .hint()
         .bare_meta(released(
             SharedString::new_static("album-card-artist"),
             album.year,
@@ -95,7 +94,7 @@ pub(crate) fn playlist_card(
                 .clone()
                 .or_else(|| library_cover(&playlist.id, cx)),
         )
-        .weight(FontWeight::SEMIBOLD)
+        .weight(FontWeight::MEDIUM)
         .underline()
         .meta(ui::ClippedText::new("meta", playlist.owner.clone()))
         .map(|card| playable(card, origin, playing, playback))
@@ -125,7 +124,7 @@ pub(crate) fn station_card(
         .aria_description(kind.clone())
         .cover(station.cover.clone())
         .fallback(PinKind::Station.icon())
-        .weight(FontWeight::SEMIBOLD)
+        .weight(FontWeight::MEDIUM)
         .meta(ui::ClippedText::new("meta", kind))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| {
@@ -155,9 +154,9 @@ pub(crate) fn folder_card(
         .cover(pin.cover.clone())
         .fallback(PinKind::Folder.icon())
         .when(covered, |card| card.glyph(PinKind::Folder.icon()))
-        .weight(FontWeight::SEMIBOLD)
+        .weight(FontWeight::MEDIUM)
         .underline()
-        .meta(holding(folder))
+        .meta(ui::ClippedText::new("meta", holding(folder)))
         .press(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
         .menu(CardMenu::opener(
             Item::Folder(pin.clone()),
@@ -215,7 +214,6 @@ pub(crate) fn track_card(
         .aria_description(track_caption(None, track))
         .cover(track.cover.as_deref().map(str::to_owned))
         .tint(tint)
-        .hint()
         .when(track.explicit, Card::explicit)
         .menu(CardMenu::opener(
             Item::Track(track.clone()),
@@ -274,7 +272,7 @@ pub(crate) fn item_card(
             let restarted = track.clone();
 
             track_card(id, track, playback, cx)
-                .weight(FontWeight::SEMIBOLD)
+                .weight(FontWeight::MEDIUM)
                 .bare_meta(track_artists(
                     SharedString::new_static("item-card-artist"),
                     track,
@@ -291,13 +289,15 @@ pub(crate) fn item_card(
     }
 }
 
+/// A genre as a plate: its name on its picture, or on a light of its own when it has none. It
+/// opens its page.
 pub(crate) fn genre_card(id: impl Into<ElementId>, genre: &Genre) -> Card {
     let opened = SharedString::from(genre.id.text());
 
     Card::new(id, SharedString::from(genre.name.clone()))
         .cover(genre.cover.clone())
-        .fallback("icons/music.svg")
-        .weight(FontWeight::SEMIBOLD)
+        .plate()
+        .weight(FontWeight::MEDIUM)
         .press(move |_, _, cx| navigate(Destination::Genre(opened.clone()), cx))
 }
 
@@ -406,7 +406,11 @@ pub(crate) fn listed(
 }
 
 /// A caption led by what kind of thing it captions: "Song · " and then the rest.
-fn tagged(kind: SharedString, rest: impl IntoElement, theme: &Theme) -> impl IntoElement {
+pub(crate) fn tagged(
+    kind: SharedString,
+    rest: impl IntoElement,
+    theme: &Theme,
+) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -415,7 +419,7 @@ fn tagged(kind: SharedString, rest: impl IntoElement, theme: &Theme) -> impl Int
         .text_size(theme.text(Text::Small))
         .text_color(theme.muted_foreground)
         .child(div().flex_none().child(format!("{kind} {BULLET}")))
-        .child(div().min_w_0().truncate().child(rest))
+        .child(div().min_w_0().child(rest))
 }
 
 /// The line under a playlist on a shelf: who it is by, and how many songs when that is known,
@@ -540,7 +544,7 @@ pub(crate) fn imported_playlist_card(
 
     playlist_card(id, playlist, playback, cx)
         .aria_description(count.clone())
-        .meta(count)
+        .meta(ui::ClippedText::new("meta", count))
 }
 
 pub(crate) fn artist_card(
@@ -559,9 +563,12 @@ pub(crate) fn artist_card(
         .fallback(ui::PinKind::Artist.icon())
         .aria_description(i18n::lookup("artist-eyebrow", None))
         .circle()
-        .weight(FontWeight::SEMIBOLD)
+        .weight(FontWeight::MEDIUM)
         .underline()
-        .meta(i18n::lookup("artist-eyebrow", None))
+        .meta(ui::ClippedText::new(
+            "meta",
+            i18n::lookup("artist-eyebrow", None),
+        ))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| navigate(Destination::Artist(opened.clone()), cx))
         .reads_ahead(Peek::Artist(artist.id.clone()))
