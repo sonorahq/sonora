@@ -28,6 +28,8 @@ pub struct Scroller {
     present_surface: bool,
     owns_scroll: bool,
     bottom_inset: Pixels,
+    /// The least room kept after the content, its own padding and `bottom_inset` counted in.
+    foot_room: Pixels,
     /// How far below the region's top its scrollbar starts, when the caller sets it.
     top_inset: Option<Pixels>,
     /// How far above the region's bottom its scrollbar ends, apart from any `bottom_inset`.
@@ -68,6 +70,7 @@ impl Scroller {
             present_surface: true,
             owns_scroll: true,
             bottom_inset: Pixels::ZERO,
+            foot_room: Pixels::ZERO,
             top_inset: None,
             bar_bottom: Pixels::ZERO,
             fade_top: Pixels::ZERO,
@@ -144,6 +147,14 @@ impl Scroller {
     /// listing keeps only its scrollbar clear; its list must provide its own trailing space.
     pub fn bottom_inset(mut self, inset: Pixels) -> Self {
         self.bottom_inset = inset.max(Pixels::ZERO);
+        self
+    }
+
+    /// Keeps at least `room` after the content, so its end can rise clear of a haze that reaches
+    /// further up than the control `bottom_inset` makes room for. The caller's padding and
+    /// `bottom_inset` count towards it, and the scrollbar stays where they put it.
+    pub fn foot_room(mut self, room: Pixels) -> Self {
+        self.foot_room = room.max(Pixels::ZERO);
         self
     }
 
@@ -245,6 +256,7 @@ impl RenderOnce for Scroller {
             present_surface,
             owns_scroll,
             bottom_inset,
+            foot_room,
             top_inset,
             bar_bottom,
             fade_top,
@@ -326,14 +338,14 @@ impl RenderOnce for Scroller {
             .children(children);
 
         surface.style().refine(&overrides);
-        if owns_scroll && bottom_inset > Pixels::ZERO {
+        if owns_scroll && bottom_inset.max(foot_room) > Pixels::ZERO {
             let padding = surface
                 .style()
                 .padding
                 .bottom
                 .unwrap_or_default()
                 .to_pixels(Pixels::ZERO.into(), window.rem_size());
-            surface = surface.pb(padding + bottom_inset);
+            surface = surface.pb((padding + bottom_inset).max(foot_room));
         }
         if fade_top > Pixels::ZERO {
             let padding = surface

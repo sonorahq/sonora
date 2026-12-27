@@ -190,7 +190,7 @@ impl SearchView {
                 }
             }
         };
-        let covered = self.head(cx) + Chrome::bottom(cx) + cx.theme().metrics.inset;
+        let covered = self.head(cx) + Chrome::foot_room(cx.theme().metrics.inset, cx);
         let least = to + covered - scroll.bounds().size.height;
         let aim = goal.max(least).min(from).max(Pixels::ZERO);
         if aim != goal {
