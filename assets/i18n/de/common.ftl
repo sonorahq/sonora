@@ -39,6 +39,8 @@ range-from = Von
 range-to = Bis
 rail-back = Zurückblättern
 rail-forward = Weiterblättern
+page-dots-page = Seite { $page } von { $pages }
+page-dots-of = Seiten von { $name }
 number-group = { "." }
 
 # units
@@ -98,8 +100,10 @@ panels-slot-title-center = Titelleiste, Mitte
 panels-slot-title-end = Titelleiste, Ende
 panels-slot-sidebar = Seitenleiste
 panels-slot-library = Bibliothek in der Seitenleiste
-panels-slot-player = Player-Leiste
-panels-slot-player-end = Player-Leiste, Ende
+panels-slot-player = Playerleiste
+panels-slot-player-end = Playerleiste, Ende
+
+# library
 library-liked-songs = Favoriten
 library-no-songs = Noch keine Favoriten
 library-no-albums = Noch keine gespeicherten Alben
@@ -119,7 +123,6 @@ library-scanning-progress = Deine Musik wird gelesen… { $read } von { $found }
 library-part-not-loaded = Dieser Teil deiner Bibliothek wurde nicht geladen
 library-local-unconfigured = Richte deine lokale Bibliothek ein
 
-
 # counts
 count-stations =
     { $count ->
@@ -136,6 +139,7 @@ count-folders =
         [one] { $count } Ordner
        *[other] { $count } Ordner
     }
+
 # app menu
 app-refresh = Aktualisieren
 app-dev-badge = dev

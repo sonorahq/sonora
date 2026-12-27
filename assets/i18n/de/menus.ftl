@@ -1,5 +1,6 @@
 # track menu
 menu-new-playlist = Neue Playlist
+menu-new-playlist-more = Weiteres erstellen
 menu-new-folder = Neuer Ordner
 menu-import-playlist = Playlist importieren…
 menu-import-stations = Sender importieren…
@@ -146,7 +147,7 @@ cover-copy-address = Bildadresse kopieren
 # confirm
 confirm-delete-track-files-title = Titeldateien löschen?
 confirm-delete-comment-title = Diesen Kommentar löschen?
-confirm-delete-comment = Er wird für alle beim Song entfernt und kann nicht rückgängig gemacht werden.
+confirm-delete-comment = Er wird für alle vom Song entfernt. Das lässt sich nicht rückgängig machen.
 confirm-delete-track-files = { $count ->
     [one] Die Datei wird endgültig von der Festplatte gelöscht. Das lässt sich nicht rückgängig machen.
    *[other] Die { $count } Dateien werden endgültig von der Festplatte gelöscht. Das lässt sich nicht rückgängig machen.

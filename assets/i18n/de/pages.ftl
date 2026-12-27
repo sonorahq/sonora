@@ -96,8 +96,9 @@ artist-appears-on = Enthalten auf
 album-also-like = Das könnte dir auch gefallen
 album-label = ℗ { $label }
 
-# user profile page
+# account pages
 user-eyebrow = Profil
+user-handle = @{ $handle }
 user-followers = { $count ->
     [one] { $value } Follower
    *[other] { $value } Follower
@@ -105,10 +106,34 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] Folgt { $value }
 }
+user-follow = Folgen
+user-followed = Gefolgt
+user-artist = Zum Künstler
+user-about = Über dieses Konto
+user-uploads = Uploads
+user-top-tracks = Top-Songs
+user-recent-tracks = Kürzlich gespielte Songs
+user-liked-tracks = Lieblingssongs
+user-reposts = Reposts
+user-saved-playlists = Gespeicherte Playlists
+user-top-playlists = Top-Playlists
+user-top-albums = Top-Alben
+user-recent-albums = Kürzlich gespielte Alben
+user-top-artists = Top-Künstler
+user-recent-artists = Kürzlich gespielte Künstler
+user-empty = Noch nichts öffentlich
+user-empty-detail = Dieses Konto teilt keine Songs oder Playlists.
+user-empty-own = Hier erscheint, was dein Dienst in deinem Profil anzeigt.
+people-sides = Personen rund um dieses Konto
+people-followers = Follower
+people-following = Folgt
+people-followers-empty = Noch keine Follower
+people-following-empty = Folgt noch niemandem
 
 # home page
 home-quick-picks = Schnellauswahl
 home-quick-picks-empty = Markiere ein paar Songs als Favoriten, dann erscheinen sie hier
+home-stations = Sender
 home-recently-added = Kürzlich hinzugefügt
 home-newest-releases = Neueste Veröffentlichungen
 home-recently-played = Kürzlich gespielt
@@ -135,6 +160,7 @@ search-best-match = Beste Übereinstimmung
 search-no-matches = Keine Treffer
 search-results = Ergebnisse
 search-artists = Künstler
+search-stations = Radiosender
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -272,9 +298,8 @@ release-countdown-left =
        *[other] { $seconds } Sekunden
     }
 
-# search / song
-search-songs-stations = Songs & Radiosender
-song-credits-performance = Mitwirkende
+# song
+song-credits-performance = Interpreten
 song-credits-production = Produktion & Technik
 song-credits-sources = Quellen
 song-credits-writing = Komposition & Text
@@ -337,4 +362,4 @@ song-yours-plays = { $count ->
     [one] Einmal abgespielt
    *[other] { $count }-mal abgespielt
 }
-tags-album-artists = Albumkünstler
+tags-album-artists = Album-Künstler
