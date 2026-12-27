@@ -2,7 +2,9 @@
 //! the shelves it shows to everyone. `state::Profile` reads it, and this only draws it.
 
 mod header;
+mod people;
 mod shelves;
+mod side;
 
 use std::rc::Rc;
 
@@ -13,6 +15,8 @@ use i18n::t;
 use music::GenreSection;
 use state::{Playback, Profile, Shelf};
 use ui::{ActiveTheme as _, Mode, Scrollbar, Steady, Vacancy};
+
+pub(crate) use self::people::PeopleView;
 
 use crate::chrome::Chrome;
 use crate::shared::description::Description;

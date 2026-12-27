@@ -2,17 +2,17 @@
 //! listener can do with it.
 
 use gpui::prelude::*;
-use gpui::{App, Entity, Pixels, SharedString, Window, transparent_black};
+use gpui::{App, Entity, Pixels, SharedString, Window, div, transparent_black};
 use i18n::t;
 use music::features::BannerShape;
-use music::{ItemId, UserDetail};
-use router::{Destination, navigate};
+use music::{Circle, ItemId, UserDetail};
+use router::{Destination, Link as _, navigate};
 use state::{Profile, Shelf, Sonora};
-use ui::{Button, PinKind, Scrollbar};
+use ui::{ActiveTheme as _, Button, Label, PinKind, Scrollbar};
 
 use super::PERSON;
+use super::side::Side;
 use crate::shared::copy_text;
-use crate::shared::format;
 use crate::shared::hero::{ACTION_GAP, HeroMetaStrip, PageHero};
 use crate::shared::stage::Stage;
 
@@ -50,7 +50,7 @@ pub(super) fn hero(
             PageHero::shadowed,
         )
         .eyebrow(t!("user-eyebrow"))
-        .when_some(user, |hero, user| hero.meta(facts(user)))
+        .when_some(user, |hero, user| hero.meta(facts(user, held, cx)))
         .actions(follow)
         .actions(artist)
         .actions(copy)
@@ -77,23 +77,52 @@ pub(super) fn stage(profile: &Entity<Profile>, bar: &Entity<Scrollbar>, cx: &App
 }
 
 /// The line under the name: the handle, then how many accounts stand on either side.
-fn facts(user: &UserDetail) -> HeroMetaStrip {
-    let handle = user
-        .handle
-        .as_ref()
-        .map(|handle| t!("user-handle", handle = handle));
-    let followers = user.followers.map(|count| {
-        let value = format::count(count);
-        t!("user-followers", count = count, value = &value)
-    });
-    let following = user.following.map(|count| {
-        let value = format::count(count);
-        t!("user-following", count = count, value = &value)
-    });
-    [handle, followers, following]
-        .into_iter()
-        .flatten()
-        .fold(HeroMetaStrip::new(), HeroMetaStrip::text)
+fn facts(user: &UserDetail, profile: &Profile, cx: &App) -> HeroMetaStrip {
+    let listed = profile.has_circles(cx);
+    let strip = match &user.handle {
+        Some(handle) => HeroMetaStrip::new().text(t!("user-handle", handle = handle)),
+        None => HeroMetaStrip::new(),
+    };
+    [
+        (Circle::Followers, user.followers),
+        (Circle::Following, user.following),
+    ]
+    .into_iter()
+    .filter_map(|(circle, count)| Some((Side::of(circle), count?)))
+    .fold(strip, |strip, (side, count)| {
+        strip.item(Count {
+            side,
+            count,
+            // a list of nobody is no page worth opening
+            to: (listed && count > 0).then(|| side.page(&user.who.id)),
+        })
+    })
+}
+
+/// How many accounts stand on one side of the account, as a link to the list of them where
+/// there is one.
+#[derive(IntoElement)]
+struct Count {
+    side: &'static Side,
+    count: u64,
+    to: Option<Destination>,
+}
+
+impl RenderOnce for Count {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let text = self.side.counted(self.count);
+        let lit = cx.theme().foreground;
+        match self.to {
+            Some(to) => div()
+                .id(self.side.name)
+                .aria_label(text.clone())
+                .hover(move |style| style.text_color(lit).underline())
+                .link(to)
+                .child(text)
+                .into_any_element(),
+            None => Label::new(text).spoken(self.side.name).into_any_element(),
+        }
+    }
 }
 
 /// Follows the account or stops following it. The button keeps one width whichever it says.

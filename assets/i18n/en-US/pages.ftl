@@ -173,6 +173,12 @@ user-recent-artists = Recently played artists
 user-artists = Artists
 user-empty = Nothing public yet
 user-empty-detail = This account shares no songs or playlists.
+# The two lists around an account, and the switch between them.
+people-sides = People around this account
+people-followers = Followers
+people-following = Following
+people-followers-empty = No followers yet
+people-following-empty = Not following anyone yet
 
 # home page
 home-quick-picks = Quick picks
