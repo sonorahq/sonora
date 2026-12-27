@@ -125,11 +125,13 @@ impl Reach {
                 key: LOCAL_ONLY,
                 label: t!("filter-local-only"),
                 on: self.0 == Some(Shelf::Local),
+                idle: false,
             }),
             Filter::Flag(FlagAxis {
                 key: STREAMING_ONLY,
                 label: t!("filter-streaming-only"),
                 on: self.0 == Some(Shelf::Streaming),
+                idle: false,
             }),
         ]
     }
