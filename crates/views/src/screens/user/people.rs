@@ -8,7 +8,7 @@ use gpui::{
 };
 use i18n::t;
 use music::{Circle, Contributor, Follower};
-use router::{Destination, Link as _, replace};
+use router::{Destination, Link as _, replace, trail};
 use state::{Peek, People, Shelf};
 use ui::{ActiveTheme as _, Deck, Scrollbar, Skeleton, Steady, TabBar, Text, Vacancy, snapped};
 
@@ -17,6 +17,7 @@ use crate::chrome::{Chrome, jam};
 use crate::shared::account::{PERSON, account_page};
 use crate::shared::page::Page;
 use crate::shared::person_row::{opening, person_row};
+use crate::shared::places::Places;
 use crate::shared::shelves::lanes;
 use crate::shared::trouble;
 
@@ -29,8 +30,9 @@ const PENDING_NAME: f32 = 0.5;
 
 pub(crate) struct PeopleView {
     people: Entity<People>,
-    /// The list on show, so only another one starts the page over at its top.
+    /// The list on show, so only another one moves the page.
     shown: Option<(String, Circle)>,
+    places: Places<(String, Circle)>,
     scrollbar: Entity<Scrollbar>,
     width: Steady,
 }
@@ -41,27 +43,28 @@ impl PeopleView {
         cx.observe(&people, |this, _, cx| this.follow(cx)).detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
+        let scroll = ScrollHandle::new();
 
         Self {
             people,
             shown: None,
-            scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
+            places: Places::new(scroll.clone()),
+            scrollbar: cx.new(|_| Scrollbar::new(scroll).watching(id)),
             width: Steady::default(),
         }
     }
 
+    /// Takes in which list is up now. One the listener comes back to stands where it was left,
+    /// with Back and Forward as well as with the switch between the two sides of an account.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let around = self.people.read(cx).around();
-        let same = match (&self.shown, around) {
-            (Some((id, circle)), Some(around)) => (id.as_str(), *circle) == around,
-            (shown, around) => shown.is_none() && around.is_none(),
-        };
-        if !same {
-            self.shown = around.map(|(id, circle)| (id.to_owned(), circle));
-            self.scrollbar
-                .read(cx)
-                .scroll()
-                .set_offset(gpui::Point::default());
+        let people = self.people.read(cx);
+        let around = people.around().map(|(id, circle)| (id.to_owned(), circle));
+        if self.shown != around {
+            let id = |list: &Option<(String, Circle)>| list.as_ref().map(|(id, _)| id.clone());
+            let resumed = id(&self.shown) == id(&around) || trail(cx).read(cx).returned();
+            let resumed = resumed && !people.people().is_empty();
+            let left = std::mem::replace(&mut self.shown, around);
+            self.places.turn(left, self.shown.as_ref(), resumed);
         }
         cx.notify();
     }

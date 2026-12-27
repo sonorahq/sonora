@@ -1,21 +1,41 @@
 //! The page of an account on the streaming provider: who it is, what it shows to everyone and
-//! whether the listener follows it.
+//! whether the listener follows it. The pages opened last are kept, so going back to one shows it
+//! at once.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
-use gpui::{App, Context, Entity, Task};
+use gpui::{App, Context, Entity, EventEmitter, Task};
 use logic::library::Shelf;
+use logic::profile::{as_artist, follow};
 use music::features::{AccountFollows, Circles, Profiles};
-use music::{GenreItem, ItemId, Playlist, SavedArtist, UserDetail};
+use music::{Contributor, GenreItem, ItemId, Playlist, UserDetail};
 use tokio::task::AbortHandle;
 
-use crate::{Io, Library, LibraryEvent, Outcome, Session, SessionEvent, Toasts, join, mosaic};
+use crate::recent::FRESH;
+use crate::{
+    Io, Library, LibraryEvent, Outcome, Recent, Session, SessionEvent, Toasts, join, mosaic,
+};
+
+/// How many pages are kept.
+const KEPT: usize = 16;
+
+/// The provider has confirmed that the listener follows the account by this id, or no longer does.
+pub struct Followed(pub String);
+
+impl EventEmitter<Followed> for Profile {}
+
+/// A page and when it was read.
+struct Kept {
+    user: Arc<UserDetail>,
+    read: Instant,
+}
 
 pub struct Profile {
+    /// The account on show.
     id: Option<String>,
-    user: Option<Arc<UserDetail>>,
-    loading: bool,
+    pages: Recent<String, Kept>,
     /// Whether the page is asked for while nobody is signed in who could read it.
     waiting: bool,
     error: Option<String>,
@@ -23,6 +43,7 @@ pub struct Profile {
     session: Entity<Session>,
     io: Io,
     task: Option<Task<()>>,
+    /// The read of the page on show, for the first time or again behind the kept one.
     request: Option<AbortHandle>,
     mosaics: mosaic::Tasks,
     /// Follows on their way to the provider, by the account they are of. They outlive the page
@@ -40,26 +61,36 @@ impl Profile {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(&library, |this, _, event, cx| {
-            if let LibraryEvent::ArtistFollowed(artist, followed) = event
-                && let Some(user) = this.user.as_mut()
-                && user.artist.as_ref() == Some(&artist.id)
+            let LibraryEvent::ArtistFollowed(artist, followed) = event else {
+                return;
+            };
+            if this
+                .user()
+                .is_some_and(|user| user.artist.as_ref() == Some(&artist.id))
             {
-                follow(Arc::make_mut(user), *followed);
-                cx.notify();
+                this.stop_reading();
             }
+            for page in this.pages.values_mut() {
+                if page.user.artist.as_ref() == Some(&artist.id) {
+                    follow(Arc::make_mut(&mut page.user), *followed);
+                }
+            }
+            cx.notify();
         })
         .detach();
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
+                this.pages.clear();
                 if let Some(id) = this.id.clone() {
-                    this.clear();
+                    this.close();
                     this.open(&id, cx);
                 }
             }
             SessionEvent::SignedOut => {
                 // the page may still be open, so the next sign-in reads it again
                 let id = this.id.take();
-                this.clear();
+                this.close();
+                this.pages.clear();
                 this.waiting = id.is_some();
                 this.id = id;
                 this.follows.clear();
@@ -71,8 +102,7 @@ impl Profile {
 
         Self {
             id: None,
-            user: None,
-            loading: false,
+            pages: Recent::new(KEPT),
             waiting: false,
             error: None,
             library,
@@ -90,12 +120,18 @@ impl Profile {
     }
 
     pub fn user(&self) -> Option<&UserDetail> {
-        self.user.as_deref()
+        Some(&*self.pages.get(self.id.as_ref()?)?.user)
     }
 
-    /// Whether the page is on its way, also while it waits for a sign-in.
+    /// Who the account `id` is, as far as a kept page tells.
+    pub(crate) fn known(&self, id: &str) -> Option<&Contributor> {
+        Some(&self.pages.get(id)?.user.who)
+    }
+
+    /// Whether the page is on its way with nothing to show meanwhile, also while it waits for a
+    /// sign-in.
     pub fn is_loading(&self) -> bool {
-        self.loading || self.waiting
+        self.waiting || (self.request.is_some() && self.user().is_none())
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -119,14 +155,37 @@ impl Profile {
         self.session.read(cx).features_of(Shelf::Streaming)
     }
 
+    /// Shows the page of the account `id`. A kept one is up at once and is read again behind that
+    /// once it is older than `FRESH`.
     pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.id.as_deref() == Some(id) && (self.loading || self.user.is_some()) {
+        let same = self.id.as_deref() == Some(id);
+        if same && self.request.is_some() {
+            return;
+        }
+        let id = id.to_owned();
+        let fresh = self
+            .pages
+            .get(&id)
+            .is_some_and(|page| page.read.elapsed() < FRESH);
+        if same && fresh {
             return;
         }
 
-        self.clear();
-        self.id = Some(id.to_owned());
+        if !same {
+            self.close();
+        }
+        self.id = Some(id.clone());
+        self.waiting = false;
+        self.error = None;
+        // the page on show is the last one to be let go of
+        if let Some(page) = self.pages.remove(&id) {
+            self.pages.put(id.clone(), page);
+        }
+        self.build_mosaics(cx);
         cx.notify();
+        if fresh {
+            return;
+        }
 
         let Some(profiles) = self.features(cx).get::<dyn Profiles>() else {
             // without anyone signed in the page waits, since the sign-in opens it again
@@ -138,8 +197,6 @@ impl Profile {
             return;
         };
 
-        self.loading = true;
-        let id = id.to_owned();
         let request = self.io.spawn({
             let id = id.clone();
             async move { profiles.user(&id).await }
@@ -149,20 +206,20 @@ impl Profile {
             let loaded = join(request).await;
 
             this.update(cx, |this, cx| {
-                if this.id.as_deref() != Some(id.as_str()) {
-                    return;
-                }
-
-                this.loading = false;
                 this.request = None;
                 match crate::settled(loaded, cx) {
                     Ok(user) => {
-                        this.user = Some(Arc::new(user));
+                        let page = Kept {
+                            user: Arc::new(user),
+                            read: Instant::now(),
+                        };
+                        this.pages.put(id, page);
                         this.build_mosaics(cx);
                     }
                     Err(reason) => {
                         log::warn!("profile: cannot read an account: {reason}");
-                        this.error = Some(reason);
+                        // a kept page stays up without its news
+                        this.error = this.user().is_none().then_some(reason);
                     }
                 }
                 cx.notify();
@@ -177,7 +234,8 @@ impl Profile {
         let Some(id) = self.id.clone() else {
             return;
         };
-        self.clear();
+        self.close();
+        self.pages.remove(&id);
         self.open(&id, cx);
     }
 
@@ -194,6 +252,8 @@ impl Profile {
             return;
         }
 
+        // a read that set out before the press would bring back what was
+        self.stop_reading();
         let artist = self.user().and_then(as_artist);
         self.set_followed(&id, !was);
         cx.notify();
@@ -216,6 +276,7 @@ impl Profile {
                                     library.artist_followed(artist, !was, cx);
                                 });
                             }
+                            cx.emit(Followed(id));
                         }
                         Err(reason) => {
                             log::warn!("profile: cannot change a follow: {reason}");
@@ -232,24 +293,27 @@ impl Profile {
     }
 
     /// Marks the account `id` as followed or not and counts the listener among its followers to
-    /// match, unless the page shows another account or says so already.
+    /// match, unless its page is no longer kept or says so already.
     fn set_followed(&mut self, id: &str, followed: bool) {
-        if self.id.as_deref() != Some(id) {
-            return;
-        }
-        if let Some(user) = self.user.as_mut() {
-            follow(Arc::make_mut(user), followed);
+        if let Some(page) = self.pages.get_mut(id) {
+            follow(Arc::make_mut(&mut page.user), followed);
         }
     }
 
+    /// The account on show, to change.
+    fn shown(&mut self) -> Option<&mut UserDetail> {
+        let page = self.pages.get_mut(self.id.as_ref()?)?;
+        Some(Arc::make_mut(&mut page.user))
+    }
+
     fn adopt_mosaics(&mut self) -> Vec<(ItemId, u32)> {
-        let Some(user) = self.user.as_mut() else {
+        let Some(user) = self.shown() else {
             return Vec::new();
         };
 
         let cache = mosaic::cache();
         let mut wanted = Vec::new();
-        for playlist in playlists(Arc::make_mut(user)) {
+        for playlist in playlists(user) {
             if playlist
                 .cover
                 .as_deref()
@@ -312,23 +376,27 @@ impl Profile {
 
     /// Puts `cover` on the playlist `id` on every shelf it stands on.
     fn set_playlist_cover(&mut self, id: &ItemId, cover: String) {
-        let Some(user) = self.user.as_mut() else {
+        let Some(user) = self.shown() else {
             return;
         };
-        for playlist in playlists(Arc::make_mut(user)).filter(|playlist| playlist.id == *id) {
+        for playlist in playlists(user).filter(|playlist| playlist.id == *id) {
             playlist.cover = Some(cover.clone());
         }
     }
 
-    fn clear(&mut self) {
+    /// Stops reading the page on show.
+    fn stop_reading(&mut self) {
         self.task = None;
-        self.mosaics.clear();
         if let Some(request) = self.request.take() {
             request.abort();
         }
+    }
+
+    /// Leaves the page on show, which stays kept.
+    fn close(&mut self) {
+        self.stop_reading();
+        self.mosaics.clear();
         self.id = None;
-        self.user = None;
-        self.loading = false;
         self.waiting = false;
         self.error = None;
     }
@@ -343,52 +411,4 @@ fn playlists(user: &mut UserDetail) -> impl Iterator<Item = &mut Playlist> {
             GenreItem::Playlist(playlist) => Some(playlist),
             _ => None,
         })
-}
-
-/// The followed artist `user` becomes, for an account that also puts out music.
-fn as_artist(user: &UserDetail) -> Option<SavedArtist> {
-    Some(SavedArtist {
-        id: user.artist.clone()?,
-        name: user.who.name.clone(),
-        cover: user.who.avatar.clone(),
-        added_at: None,
-    })
-}
-
-/// Marks `user` as followed or not, one follower more or fewer. Nothing is counted twice when it
-/// is marked so already, and an account that cannot be followed, as the listener's own, stays so.
-fn follow(user: &mut UserDetail, followed: bool) {
-    if user.followed != Some(!followed) {
-        return;
-    }
-    user.followed = Some(followed);
-    user.followers = user.followers.map(|count| match followed {
-        true => count + 1,
-        false => count.saturating_sub(1),
-    });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_follow_counts_once_and_a_refusal_takes_it_back() {
-        let mut user = UserDetail {
-            followers: Some(7),
-            followed: Some(false),
-            ..UserDetail::default()
-        };
-
-        follow(&mut user, true);
-        follow(&mut user, true);
-        assert_eq!((user.followed, user.followers), (Some(true), Some(8)));
-
-        follow(&mut user, false);
-        assert_eq!((user.followed, user.followers), (Some(false), Some(7)));
-
-        user.followed = None;
-        follow(&mut user, true);
-        assert_eq!((user.followed, user.followers), (None, Some(7)));
-    }
 }

@@ -35,6 +35,7 @@ mod potoken;
 mod profile;
 mod queue;
 mod radio_stations;
+mod recent;
 mod releases;
 mod remote;
 mod reposts;
@@ -107,12 +108,13 @@ pub use people::People;
 pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{PinOrigin, Playback, PlaybackState, PositionTick, ScrubTick, Unreachable};
 pub use portraits::Portraits;
-pub use profile::Profile;
+pub use profile::{Followed, Profile};
 pub use queue::{
     Queue, QueueKind, QueuePlacement, QueuePosition, QueueSections, QueueSlot, QueueView,
     RemoteQueuePick, Resume, Stub,
 };
 pub use radio_stations::RadioStations;
+pub use recent::Recent;
 pub use releases::{Releases, ReleasesState};
 pub use remote::{Remote, attach as attach_remote};
 pub use reposts::Reposts;

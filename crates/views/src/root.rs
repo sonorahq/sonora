@@ -368,8 +368,15 @@ impl Root {
         let user_profile =
             cx.new(|cx| Profile::new(library.clone(), session.clone(), io.clone(), cx));
         let user = cx.new(|cx| UserView::new(user_profile.clone(), playback.clone(), cx));
-        let people_list =
-            cx.new(|cx| People::new(user_profile.clone(), session.clone(), io.clone(), cx));
+        let people_list = cx.new(|cx| {
+            People::new(
+                user_profile.clone(),
+                library.clone(),
+                session.clone(),
+                io.clone(),
+                cx,
+            )
+        });
         let people = cx.new(|cx| PeopleView::new(people_list.clone(), cx));
 
         let start = navigation.read(cx).current();
