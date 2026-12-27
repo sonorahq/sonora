@@ -2311,8 +2311,12 @@ impl Playback {
     }
 
     /// Ends a queue that has run out, moving its last song to history so Play can start it over.
+    /// The engines are paused, since one may have gone on by itself to a song that was lined up.
     fn finish_queue(&mut self, cx: &mut Context<Self>) {
         self.fetch = None;
+        for engine in [&self.engine, &self.local_engine].into_iter().flatten() {
+            engine.pause();
+        }
         self.queue.update(cx, |queue, cx| queue.finish(cx));
         cx.notify();
     }
