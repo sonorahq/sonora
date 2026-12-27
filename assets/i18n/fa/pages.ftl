@@ -152,7 +152,6 @@ user-following = { $count ->
    *[other] { $value } دنبال‌شونده
 }
 user-playlists = لیست‌های پخش عمومی
-user-playlists-empty = هنوز لیست پخش عمومی وجود ندارد
 
 # home page
 home-quick-picks = انتخاب‌های سریع

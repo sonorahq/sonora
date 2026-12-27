@@ -156,7 +156,6 @@ user-following = { $count ->
    *[other] { $value } sledovaných
 }
 user-playlists = Veřejné playlisty
-user-playlists-empty = Zatím žádné veřejné playlisty
 
 # home page
 home-quick-picks = Rychlý výběr

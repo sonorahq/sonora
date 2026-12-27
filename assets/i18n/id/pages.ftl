@@ -102,7 +102,6 @@ user-following = { $count ->
    *[other] { $value } mengikuti
 }
 user-playlists = Playlist publik
-user-playlists-empty = Belum ada playlist publik
 
 # home page
 home-quick-picks = Pilihan cepat
