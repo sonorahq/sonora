@@ -56,6 +56,8 @@ pub struct Detail {
     withheld: Withheld,
     continuation: Option<String>,
     playlist_revision: Option<Vec<u8>>,
+    /// The other versions of the page's album, plainest first.
+    versions: Vec<Album>,
     also_like: Vec<Album>,
     more_by: bool,
     similar: Vec<SavedArtist>,
@@ -245,6 +247,7 @@ impl Detail {
             withheld: Withheld::default(),
             continuation: None,
             playlist_revision: None,
+            versions: Vec::new(),
             also_like: Vec::new(),
             more_by: false,
             similar: Vec::new(),
@@ -292,6 +295,12 @@ impl Detail {
 
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    /// The other versions of the page's album, such as a deluxe edition or a remaster, plainest
+    /// first, filled in behind the tracks.
+    pub fn versions(&self) -> &[Album] {
+        &self.versions
     }
 
     /// What the provider lists as related to the page's album, with more from the same
@@ -1023,6 +1032,7 @@ impl Detail {
         self.withheld = Withheld::default();
         self.continuation = None;
         self.playlist_revision = None;
+        self.versions.clear();
         self.also_like.clear();
         self.more_by = false;
         self.similar.clear();
@@ -1090,6 +1100,9 @@ impl Detail {
     fn absorb(&mut self, catalogue: &AlbumCatalogue) {
         if catalogue.is_empty() {
             return;
+        }
+        if !catalogue.versions.is_empty() {
+            self.versions = catalogue.versions.clone();
         }
         if !catalogue.also_like.is_empty() {
             self.also_like = catalogue.also_like.clone();

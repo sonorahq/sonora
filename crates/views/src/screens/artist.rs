@@ -658,7 +658,15 @@ impl ArtistView {
         let local = detail.id().is_some_and(ItemId::is_local);
         let filters = match loading {
             true => Vec::new(),
-            false => cards::release_filters(local, albums.iter().map(|album| album.release_type)),
+            false => cards::release_filters(
+                local,
+                albums
+                    .iter()
+                    .filter(|album| {
+                        album.release_type == ReleaseType::Single || !detail.is_repeat(&album.id)
+                    })
+                    .map(|album| album.release_type),
+            ),
         };
 
         let grid = CardGrid::layout(self.width.get(), window, cx);
@@ -1276,8 +1284,10 @@ fn artist_meta(listeners: Option<SharedString>, followers: Option<SharedString>)
 }
 
 /// Where the releases that pass `filter` stand among the artist's albums, newest first. A filter
-/// that lets singles through leaves out what a page of them still to come would push down. The
-/// whole list leaves out advance singles, which the filter for their own kind still shows.
+/// that lets singles through leaves out what a page of them still to come would push down. An album
+/// stands there once, as its plainest version, and the others are on that version's own page. The
+/// whole list leaves out advance singles. The filter for singles shows every one of them, since not
+/// every service lists a remix on the page of its song.
 fn releases_in(detail: &ArtistDetail, filter: ReleaseFilter) -> impl Iterator<Item = usize> + '_ {
     let albums = match filter.matches(ReleaseType::Single) {
         true => detail.settled_albums(),
@@ -1287,6 +1297,10 @@ fn releases_in(detail: &ArtistDetail, filter: ReleaseFilter) -> impl Iterator<It
         .iter()
         .enumerate()
         .filter(move |(_, album)| filter.matches(album.release_type))
+        .filter(move |(_, album)| match filter {
+            ReleaseFilter::Singles => true,
+            _ => !detail.is_repeat(&album.id),
+        })
         .filter(move |(_, album)| filter != ReleaseFilter::All || !detail.is_advance(&album.id))
         .map(|(index, _)| index)
 }

@@ -1,9 +1,10 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use archive::catalog::album_release_ended;
 use gpui::{Context, Entity, EventEmitter, Task};
 use logic::discography::{Advances, Reach};
-use music::{Album, Artist, ArtistCatalogue, ItemId, MediaKind, Pages, Playlist, Track};
+use music::{Album, Artist, ArtistCatalogue, ItemId, MediaKind, Pages, Playlist, Track, editions};
 use tokio::task::AbortHandle;
 
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent, Shelf, join};
@@ -38,6 +39,8 @@ pub struct ArtistDetail {
     releases_task: Option<Task<()>>,
     /// How far down the releases the pages read so far have come.
     reach: Reach,
+    /// The releases that are another version of one the page shows, which their pages lead to.
+    repeats: HashSet<ItemId>,
     /// The releases that only gave out songs of a later one, and the read of the track list that
     /// tells more of them.
     advances: Advances,
@@ -113,6 +116,7 @@ impl ArtistDetail {
             reading: false,
             releases_task: None,
             reach: Reach::default(),
+            repeats: HashSet::new(),
             advances: Advances::default(),
             advances_task: None,
         }
@@ -221,6 +225,7 @@ impl ArtistDetail {
         };
         self.reach
             .admit(&mut Arc::make_mut(artist).albums, releases);
+        self.repeats = editions::repeats(self.albums());
     }
 
     pub fn artist(&self) -> Option<&Artist> {
@@ -253,6 +258,11 @@ impl ArtistDetail {
             true => &albums[..self.reach.settled(albums)],
             false => albums,
         }
+    }
+
+    /// Whether the release `id` is another version of one the page shows, such as a deluxe edition.
+    pub fn is_repeat(&self, id: &ItemId) -> bool {
+        self.repeats.contains(id)
     }
 
     /// Whether the release `id` only gave out songs of a later one ahead of it, as far as the
@@ -348,6 +358,7 @@ impl ArtistDetail {
             return;
         };
         if let Some(artist) = catalog.peek_artist(id.as_str()) {
+            self.repeats = editions::repeats(&artist.albums);
             self.artist = Some(artist);
             let id = id.to_owned();
             self.fill(&id, cx);
@@ -410,6 +421,7 @@ impl ArtistDetail {
                 }
                 match loaded {
                     Ok((artist, catalogue)) => {
+                        this.repeats = editions::repeats(&artist.albums);
                         this.artist = Some(artist);
                         match catalogue {
                             Ok(catalogue) => this.absorb(&catalogue),
@@ -470,6 +482,7 @@ impl ArtistDetail {
                 this.request = None;
                 match crate::settled(loaded, cx) {
                     Ok(Some(artist)) => {
+                        this.repeats = editions::repeats(&artist.albums);
                         this.artist = Some(artist);
                         this.fill(&id, cx);
                     }
@@ -563,11 +576,12 @@ impl ArtistDetail {
             artist.top_tracks = catalogue.top_tracks.clone();
         }
         if !catalogue.appears_on.is_empty() {
-            self.appears_on = catalogue.appears_on.clone();
+            self.appears_on = editions::distinct(catalogue.appears_on.clone());
         }
         if !catalogue.playlists.is_empty() {
             self.playlists = catalogue.playlists.clone();
         }
+        self.repeats = editions::repeats(self.albums());
     }
 
     fn clear(&mut self) {
@@ -589,6 +603,7 @@ impl ArtistDetail {
         self.reading = false;
         self.releases_task = None;
         self.reach = Reach::default();
+        self.repeats.clear();
         self.advances = Advances::default();
         self.advances_task = None;
         self.loading = false;
