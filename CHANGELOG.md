@@ -10,7 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Home has a row of stations and smart playlists.
-- Recents lists what you played in other apps on a Subsonic server.
+- Recents lists what you played in other apps on Deezer and Subsonic servers.
+- Songs you play on Deezer show in your Deezer history.
 
 ### Fixed
 
