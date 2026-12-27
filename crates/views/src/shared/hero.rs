@@ -463,6 +463,8 @@ impl RenderOnce for HeroPlayButton {
 type DragStart = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type CoverHandler = dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static;
 type CoverClick = Box<CoverHandler>;
+/// Draws what stands where a hero has no cover, as wide as the cover would be.
+type StandIn = Box<dyn Fn(Pixels) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub(crate) struct PageHero {
@@ -471,6 +473,7 @@ pub(crate) struct PageHero {
     cover: Option<String>,
     cover_preview: Option<String>,
     fallback: Option<SharedString>,
+    stand_in: Option<StandIn>,
     /// A glyph laid over the cover, see [`PageHero::glyph`].
     glyph: Option<SharedString>,
     accent: bool,
@@ -537,6 +540,7 @@ impl PageHero {
             cover: None,
             cover_preview: None,
             fallback: None,
+            stand_in: None,
             glyph: None,
             accent: false,
             eyebrow: None,
@@ -628,6 +632,12 @@ impl PageHero {
 
     pub(crate) fn fallback(mut self, icon: impl Into<SharedString>) -> Self {
         self.fallback = Some(icon.into());
+        self
+    }
+
+    /// Draws `stand_in` in the place of a cover the hero has none of, instead of a glyph.
+    pub(crate) fn stand_in(mut self, stand_in: impl Fn(Pixels) -> AnyElement + 'static) -> Self {
+        self.stand_in = Some(Box::new(stand_in));
         self
     }
 
@@ -823,11 +833,12 @@ impl RenderOnce for PageHero {
                                 .child(artwork(self.cover).overlay()),
                         )
                         .into_any_element(),
-                    None => match (self.glyph, self.cover.is_some()) {
-                        (Some(glyph), true) => {
-                            ui::marked(artwork(self.cover), art, radius, glyph, cx)
+                    None => match (self.cover, self.glyph, self.stand_in) {
+                        (Some(cover), Some(glyph), _) => {
+                            ui::marked(artwork(Some(cover)), art, radius, glyph, cx)
                         }
-                        _ => artwork(self.cover).into_any_element(),
+                        (None, _, Some(stand_in)) => stand_in(art),
+                        (cover, ..) => artwork(cover).into_any_element(),
                     },
                 };
                 // A placeholder tile is see-through, so over a banner the page colour under it

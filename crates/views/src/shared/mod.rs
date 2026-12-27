@@ -32,6 +32,7 @@ pub(crate) mod part;
 pub(crate) mod person_row;
 pub(crate) mod picks;
 pub(crate) mod pins;
+pub(crate) mod places;
 pub(crate) mod playlist_editor;
 pub(crate) mod popups;
 pub(crate) mod powerbar;
