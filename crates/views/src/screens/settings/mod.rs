@@ -177,6 +177,7 @@ enum Slot {
     LaunchAtLogin,
     Provider,
     Panels,
+    AccountIcon,
     RowSize,
     Language,
     Tray,
@@ -1050,6 +1051,10 @@ impl SettingsView {
             ),
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
             Slot::Panels => (t!("panels-customize"), t!("settings-panels-detail")),
+            Slot::AccountIcon => (
+                t!("settings-account-icon"),
+                t!("settings-account-icon-detail"),
+            ),
             Slot::RowSize => (t!("settings-row-size"), t!("settings-row-size-detail")),
             Slot::Language => (t!("settings-language"), t!("settings-language-detail")),
             Slot::Tray => (
@@ -1407,6 +1412,7 @@ impl SettingsView {
             Slot::LaunchAtLogin => self.launch_at_login_row(cx),
             Slot::Provider => self.provider_row(cx),
             Slot::Panels => self.panels_row(cx),
+            Slot::AccountIcon => self.account_icon_row(cx),
             Slot::RowSize => self.row_size_row(cx),
             Slot::Language => self.language_row(cx),
             Slot::Tray => self.tray_row(cx),

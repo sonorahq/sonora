@@ -348,6 +348,7 @@ impl TableSource for PlaylistSource {
             key: "filter-owned",
             label: t!("filter-owned"),
             on: self.owned,
+            idle: false,
         }));
         // Offline mode already keeps the shelf to its downloads, so the filter would do nothing.
         let offered = self.downloaded || !Sonora::global(cx).downloads.read(cx).is_empty();
@@ -356,6 +357,7 @@ impl TableSource for PlaylistSource {
                 key: "filter-downloaded",
                 label: t!("filter-downloaded"),
                 on: self.downloaded,
+                idle: false,
             }));
         }
         axes.extend(self.reach.axes(self.playlists(cx).mixed()));

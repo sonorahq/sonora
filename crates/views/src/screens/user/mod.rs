@@ -13,6 +13,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Render, ScrollHandle, SharedString, Window, div};
 use i18n::t;
 use music::GenreSection;
+use router::trail;
 use state::{Playback, Profile, Shelf};
 use ui::{ActiveTheme as _, Mode, Scrollbar, Steady, Vacancy};
 
@@ -22,6 +23,7 @@ use crate::chrome::Chrome;
 use crate::shared::account::{PERSON, own_account};
 use crate::shared::description::Description;
 use crate::shared::page::Page;
+use crate::shared::places::Places;
 use crate::shared::shelves::{SPARSE, Shelves};
 use crate::shared::trouble;
 
@@ -35,8 +37,9 @@ pub(crate) struct UserView {
     shelves: Entity<Shelves>,
     /// The profile's shelves as the page draws them, built again only when the profile changes.
     sections: Rc<Vec<GenreSection>>,
-    /// The account on show, so only another one starts the page over at its top.
+    /// The account on show, so only another one moves the page.
     shown: Option<String>,
+    places: Places<String>,
     scrollbar: Entity<Scrollbar>,
     width: Steady,
 }
@@ -55,26 +58,27 @@ impl UserView {
         cx.observe(&shelves, |_, _, cx| cx.notify()).detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
+        let scroll = ScrollHandle::new();
 
         Self {
             profile,
             shelves,
             sections: Rc::default(),
             shown: None,
-            scrollbar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
+            places: Places::new(scroll.clone()),
+            scrollbar: cx.new(|_| Scrollbar::new(scroll).watching(id)),
             width: Steady::default(),
         }
     }
 
-    /// Takes in what the profile holds now. Another account starts the page and its shelves over.
+    /// Takes in what the profile holds now. Another account starts the page and its shelves over,
+    /// unless Back or Forward led to one that is still kept, whose page stands where it was left.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let profile = self.profile.read(cx);
         if self.shown.as_deref() != profile.id() {
-            self.shown = profile.id().map(str::to_owned);
-            self.scrollbar
-                .read(cx)
-                .scroll()
-                .set_offset(gpui::Point::default());
+            let resumed = profile.user().is_some() && trail(cx).read(cx).returned();
+            let left = std::mem::replace(&mut self.shown, profile.id().map(str::to_owned));
+            self.places.turn(left, self.shown.as_ref(), resumed);
             self.shelves.update(cx, |shelves, _| shelves.reset());
         }
         let user = self.profile.read(cx).user();

@@ -258,18 +258,6 @@ impl KindName for Kind {
 
 /// The line under a hit's name, where every artist, owner and album links to its page.
 fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement {
-    if let (Hit::Album(album), false) = (hit, compact) {
-        return cards::released(
-            format!("album-artist-{place}"),
-            album.year,
-            None,
-            &album.artist_refs,
-            album.artists.clone(),
-            theme,
-        )
-        .into_any_element();
-    }
-
     let muted = theme.muted_foreground;
     let (kind, id, artists, fallback) = match hit {
         Hit::Song(track) => (

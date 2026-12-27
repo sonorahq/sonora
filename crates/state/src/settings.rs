@@ -517,6 +517,8 @@ struct Appearance {
     rounding: String,
     /// How tall table rows stand, by its id. See `RowSize`.
     row_size: String,
+    /// What the account button in the title bar shows, by its id. See `AccountIcon`.
+    account_icon: String,
     /// How wide pages stretch on a wide window, by its id. See `PageWidth`.
     page_width: String,
     font_size: f32,
@@ -913,6 +915,48 @@ impl PlayerBarIsland {
     }
 }
 
+/// What the account button in the title bar shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccountIcon {
+    /// The same person icon for every account.
+    #[default]
+    Default,
+    /// The logo of the provider in use, in the color of the icons beside it.
+    Provider,
+    /// The picture of the signed-in account.
+    Profile,
+}
+
+impl AccountIcon {
+    pub const ALL: [Self; 3] = [Self::Default, Self::Provider, Self::Profile];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Provider => "provider",
+            Self::Profile => "profile",
+        }
+    }
+
+    /// The segment's Fluent key, resolved by the view when it renders the choice.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Default => "settings-account-icon-default",
+            Self::Provider => "settings-account-icon-provider",
+            Self::Profile => "settings-account-icon-profile",
+        }
+    }
+
+    /// Reads a saved choice, taking the default for missing or unknown ones.
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "provider" => Self::Provider,
+            "profile" => Self::Profile,
+            _ => Self::Default,
+        }
+    }
+}
+
 /// How wide pages stretch on a wide window. `Centered` caps a page at `metrics.page` and stands
 /// it in the middle of the content area, `Wide` lets it fill the whole content area.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1029,6 +1073,7 @@ impl Default for Appearance {
             icons: icons::BASE.to_owned(),
             rounding: Rounding::Rounded.id().to_owned(),
             row_size: RowSize::default().id().to_owned(),
+            account_icon: AccountIcon::default().id().to_owned(),
             page_width: PageWidth::default().id().to_owned(),
             font_size: DEFAULT_FONT_SIZE,
             interface_scale: 1.,
@@ -2227,6 +2272,11 @@ impl AppSettings {
         RowSize::from_id(&self.values.appearance.row_size)
     }
 
+    /// What the account button in the title bar shows. Unknown saved ids use the default.
+    pub fn account_icon(&self) -> AccountIcon {
+        AccountIcon::from_id(&self.values.appearance.account_icon)
+    }
+
     /// How wide pages stretch on a wide window. An unknown saved id reads as centred.
     pub fn page_width(&self) -> PageWidth {
         PageWidth::from_id(&self.values.appearance.page_width)
@@ -3321,6 +3371,11 @@ impl AppSettings {
 
     pub fn set_row_size(&mut self, rows: RowSize, cx: &mut Context<Self>) {
         self.values.appearance.row_size = rows.id().to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_account_icon(&mut self, icon: AccountIcon, cx: &mut Context<Self>) {
+        self.values.appearance.account_icon = icon.id().to_owned();
         self.schedule_save(cx);
     }
 

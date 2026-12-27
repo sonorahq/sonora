@@ -163,6 +163,22 @@ impl ArtistSource {
         })
     }
 
+    /// Whether every filter but Favorites only keeps the artist.
+    fn kept(&self, artist: &SavedArtist, cx: &App) -> bool {
+        self.reach.keeps(&artist.id)
+            && (!Network::downloads_only(Shelf::of(&artist.id), cx)
+                || self.downloaded(&artist.id, cx))
+    }
+
+    /// Whether the other filters leave an artist that is not a favorite, so Favorites only has
+    /// something to drop.
+    fn unstarred(&self, cx: &App) -> bool {
+        let library = self.library.read(cx);
+        self.artists(cx)
+            .iter()
+            .any(|artist| !library.saved_artist(&artist.id) && self.kept(artist, cx))
+    }
+
     /// The day the listener favorited an artist, when a catalog shelf knows it.
     fn liked_at(&self, artist: &SavedArtist, cx: &App) -> Option<i64> {
         self.library
@@ -184,18 +200,9 @@ impl TableSource for ArtistSource {
 
     fn matches(&self, row: usize, query: &str, cx: &App) -> bool {
         self.artists(cx).get(row).is_some_and(|artist| {
-            if self.starred && !self.library.read(cx).saved_artist(&artist.id) {
-                return false;
-            }
-            if !self.reach.keeps(&artist.id) {
-                return false;
-            }
-            if Network::downloads_only(Shelf::of(&artist.id), cx)
-                && !self.downloaded(&artist.id, cx)
-            {
-                return false;
-            }
-            holds(&artist.name, query)
+            self.kept(artist, cx)
+                && (!self.starred || self.library.read(cx).saved_artist(&artist.id))
+                && holds(&artist.name, query)
         })
     }
 
@@ -206,6 +213,7 @@ impl TableSource for ArtistSource {
                 key: "filter-favorites",
                 label: t!("filter-favorites"),
                 on: self.starred,
+                idle: !self.starred && !self.unstarred(cx),
             }));
         }
         axes.extend(self.reach.axes(self.artists(cx).mixed()));

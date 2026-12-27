@@ -77,7 +77,8 @@ pub(crate) fn filters(
     let narrowed = axes.iter().any(|axis| axis.narrowed());
     let filter_fn = Rc::new(filter_fn);
 
-    let items = axes.iter().map(|axis| match axis {
+    let offered = axes.iter().filter(|axis| !axis.idle());
+    let items = offered.map(|axis| match axis {
         Filter::Range(axis) => {
             let key = axis.key;
             let unit = axis.unit;

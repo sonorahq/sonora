@@ -1044,7 +1044,7 @@ impl ArtistView {
         )
     }
 
-    /// The About the artist card, left out when the artist's provider keeps no biographies.
+    /// The About section, left out when the artist's provider keeps no biographies.
     fn about(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let detail = self.detail.read(cx);
         let shelf = Shelf::of(detail.id()?);
@@ -1057,7 +1057,7 @@ impl ArtistView {
             return None;
         }
         let artist = detail.artist()?;
-        let card = AboutArtist::new("artist-about", artist.name.clone())
+        let about = AboutArtist::new("artist-about", artist.name.clone())
             .cover(artist.cover_large.clone())
             .biography(artist.biography.clone())
             .on_open(cx.listener(|this, _, _, cx| {
@@ -1065,7 +1065,16 @@ impl ArtistView {
                 cx.notify();
             }));
 
-        Some(div().pt_6().child(card).into_any_element())
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .pt_6()
+                .child(PagedHead::new("artist-about-section", t!("artist-about")))
+                .child(div().flex().child(about))
+                .into_any_element(),
+        )
     }
 
     /// Closes the open artist dialog and says whether one was dismissed.
