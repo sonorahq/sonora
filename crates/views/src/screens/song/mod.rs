@@ -1,7 +1,6 @@
 mod chips;
 mod comments;
 mod credits;
-mod description;
 mod fans;
 mod fine_print;
 mod place;
@@ -36,7 +35,6 @@ use ui::{
 use self::chips::Chips;
 use self::comments::CommentsPreview;
 use self::credits::Credits;
-use self::description::Description;
 use self::fans::FansBoard;
 use self::fine_print::FinePrint;
 use self::place::Place;
@@ -47,6 +45,7 @@ use crate::chrome::Chrome;
 use crate::shared::ahead::rest;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cover_viewer::CoverViewer;
+use crate::shared::description::Description;
 use crate::shared::hero::{
     ACTION_GAP, HeroMetaStrip, HeroPlayButton, PageHero, copyright_notice, release_date_label,
 };
