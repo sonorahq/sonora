@@ -169,8 +169,9 @@ pub(super) fn fixed_lyrics_lane(rows: &[SharedString], voice: Voice, sung: &Sung
         }))
 }
 
-/// One verse drawn the way the sheet draws it at rest, with its karaoke sweep at `position` and
-/// the text under it, but without the sheet's pointer handling, drift or growth animations.
+/// One verse drawn the way the sheet draws it at rest, with its karaoke sweep at `position`,
+/// the text under it and its translation, but without the sheet's pointer handling, drift or
+/// growth animations.
 pub(crate) fn verse(
     line: &LyricsLine,
     look: VerseLook,
@@ -257,23 +258,30 @@ pub(crate) fn verse(
                         line.voice,
                         &sung,
                     )
-                })),
+                }))
+                .when_some(look.translation.clone(), |this, text| {
+                    this.child(translation_lyrics_lane(text, None, look.lane, theme))
+                }),
         )
         .haze(haze, look.size * BLUR * haze)
 }
 
-/// Unsynced lyrics as one paragraph, each line over its other text when it has one, wrapped to
-/// `width` when they read right to left.
+/// Unsynced lyrics as one paragraph, each line over its other text and its translation when it
+/// has them, wrapped to `width` when they read right to left.
 pub(super) fn plain_lyrics(
     text: &str,
     romanized: Option<&RomanizedText>,
+    translated: Option<String>,
     width: Pixels,
     sung: &Sung,
     window: &mut Window,
 ) -> Stateful<Div> {
     let size = (sung.lane * PLAIN_LYRICS_GROWTH).round();
     let lines = sung.reading.plain(text, romanized).collect::<Vec<_>>();
-    let stacked = lines.iter().any(|line| line.under.is_some());
+    let translated_lines = translated
+        .as_deref()
+        .map_or_else(Vec::new, |text| text.lines().collect::<Vec<_>>());
+    let stacked = lines.iter().any(|line| line.under.is_some()) || translated.is_some();
     let spoken = lines
         .iter()
         .map(|line| line.main.text)
@@ -309,7 +317,8 @@ pub(super) fn plain_lyrics(
         .when(sung.mirrored, |this| this.text_right())
         .map(|this| match rtl || stacked {
             false => this.child(SharedString::from(spoken)),
-            true => this.children(lines.iter().map(|line| {
+            true => this.children(lines.iter().enumerate().map(|(index, line)| {
+                let translated = translated_lines.get(index).filter(|line| !line.is_empty());
                 div()
                     .flex()
                     .flex_col()
@@ -317,6 +326,14 @@ pub(super) fn plain_lyrics(
                     .when_some(line.under, |this, under| {
                         this.child(
                             lane(under.text, sung.lane, Emphasis::Plain.weight())
+                                .text_size(sung.lane)
+                                .text_color(quiet(&sung.theme))
+                                .emphasis(Emphasis::Plain),
+                        )
+                    })
+                    .when_some(translated, |this, translated| {
+                        this.child(
+                            lane(translated, sung.lane, Emphasis::Plain.weight())
                                 .text_size(sung.lane)
                                 .text_color(quiet(&sung.theme))
                                 .emphasis(Emphasis::Plain),
@@ -1137,6 +1154,40 @@ pub(super) fn under_lyrics_lane(
         ..*sung
     };
     still_lyrics_lane(wording, plan, start, singing, voice, &sung).text_color(quiet(&sung.theme))
+}
+
+/// The translation of a line, when translation is shown and the line has one.
+pub(super) fn selected_translation(translated: Option<&str>, show: bool) -> Option<String> {
+    let translated = translated?;
+    show.then(|| translated.to_owned())
+}
+
+/// A translation under a line, set like the text under it but in the regular
+/// weight. The translation reads right to left, so rows `lyrics_wrap_rows`
+/// already broke are laid out one line each and never wrap again, and a line
+/// without rows sits against the right edge.
+pub(super) fn translation_lyrics_lane(
+    text: String,
+    rows: Option<&[SharedString]>,
+    size: Pixels,
+    theme: &ui::Theme,
+) -> Div {
+    let lane = div()
+        .text_size(size)
+        .text_color(quiet(theme))
+        .emphasis(Emphasis::Plain);
+    match rows {
+        Some(rows) => lane.flex().flex_col().children(rows.iter().map(|row| {
+            div()
+                .w_full()
+                .whitespace_nowrap()
+                .text_right()
+                .child(row.clone())
+        })),
+        None => lane
+            .when(has_right_to_left(&text), |this| this.text_right())
+            .child(SharedString::from(text)),
+    }
 }
 
 /// A text at the size of a lane, which holds still while the line above it grows and rises. Its

@@ -33,6 +33,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - See what your friends played lately.
 - Open the song a friend plays on your own service.
 - Sessions show the picture of your Sonora account.
+- Lyrics can be translated into the language chosen in Settings → Lyrics, showing the translation under each line. Translation is off until it is turned on there.
 - Lyrics follow the seek bar while you drag it.
 - Choose a separate font for lyrics.
 - Prioritize duet lyrics over the order of your lyrics sources.

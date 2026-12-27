@@ -58,6 +58,7 @@ struct Look {
     karaoke: bool,
     blur: bool,
     reading: Reading,
+    translation: bool,
 }
 
 impl LyricsPreview {
@@ -89,6 +90,7 @@ impl Render for LyricsPreview {
             karaoke: settings.karaoke_lyrics(),
             blur: settings.blur_lyrics(),
             reading: settings.lyrics_reading(),
+            translation: settings.lyrics_translation_enabled(),
         };
         let sizes = verse_sizes(false, settings.fullscreen_lyrics_scale(), &theme);
         let on = settings.lyrics_enabled();
@@ -128,6 +130,8 @@ fn lines(look: Look, sizes: (Pixels, Pixels), height: Pixels, theme: &Theme) -> 
                 lane,
                 karaoke: look.karaoke,
                 reading: look.reading,
+                translation: (index == SUNG_LINE && look.translation)
+                    .then(|| i18n::lookup("settings-lyrics-sample-translated", None).to_string()),
                 haze,
             },
             position,
