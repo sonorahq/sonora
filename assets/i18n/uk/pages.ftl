@@ -148,7 +148,6 @@ search-best-match = Найкращий збіг
 search-no-matches = Нічого не знайдено
 search-results = Результати
 search-artists = Виконавці
-search-albums-playlists = Альбоми та плейлисти
 search-tag = { $kind } ·
 search-saved =
     { $count ->

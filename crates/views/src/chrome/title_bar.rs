@@ -313,6 +313,7 @@ impl TitleBar {
                 Button::new("sidebar-right-toggle")
                     .ghost()
                     .small()
+                    .barred()
                     .icon(match open {
                         true => "icons/panel-right-close.svg",
                         false => "icons/panel-right-open.svg",
@@ -463,6 +464,7 @@ impl TitleBar {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Picker::icon("account", &self.popovers, "icons/circle-user-round.svg")
+                    .barred()
                     .tooltip("tool-account")
                     .name(t!("tool-account"))
                     // a row that opens a submenu carries a tick and a chevron beside the
@@ -516,8 +518,8 @@ impl TitleBar {
             .child(
                 Button::new("sidebar-toggle")
                     .ghost()
-                    .flex()
                     .small()
+                    .barred()
                     .icon(icon)
                     .tooltip("nav-sidebar")
                     .aria_expanded(self.options.sidebar_open)

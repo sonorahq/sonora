@@ -269,7 +269,8 @@ impl Render for SidebarRight {
                 .into_any_element(),
         };
 
-        Panel::new("sidebar-right", Side::Right, self.breadth())
+        let breadth = window.pixel_snap(self.breadth());
+        Panel::new("sidebar-right", Side::Right, breadth)
             .limits(Pixels::ZERO, MAX_WIDTH)
             .reach(super::cap(MIN_WIDTH, MAX_WIDTH, MIN_CONTENT, window))
             .grip_above(super::Chrome::bottom(cx))

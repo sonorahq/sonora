@@ -187,8 +187,7 @@ search-best-match = Best match
 search-no-matches = No matches
 search-results = Results
 search-artists = Artists
-search-albums-playlists = Albums & playlists
-search-songs-stations = Songs & radio stations
+search-stations = Radio stations
 search-tag = { $kind } ·
 search-saved =
     { $count ->

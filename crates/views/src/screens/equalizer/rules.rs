@@ -131,12 +131,7 @@ impl EqualizerView {
                     .min_w_0()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(ui::ClippedText::new("label", label)),
-                    )
+                    .child(div().min_w_0().child(ui::ClippedText::new("label", label)))
                     .when_some(marker, |line, marker| {
                         line.child(
                             div()
@@ -158,12 +153,7 @@ impl EqualizerView {
                     .gap_2()
                     .w(theme.metrics.cover * SOUND_COLUMN)
                     .children(shape)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(ui::ClippedText::new("sound", sound)),
-                    ),
+                    .child(div().min_w_0().child(ui::ClippedText::new("sound", sound))),
             )
             .child(remove)
             .into_any_element()
@@ -327,7 +317,7 @@ impl EqualizerView {
         let ready = self.rule_device.is_some() && self.rule_sound.is_some();
         let add = Button::new("equalizer-rule-add")
             .small()
-            .outline()
+            .secondary()
             .icon("icons/plus.svg")
             .label(t!("equalizer-rule-add"))
             .disabled(!ready)

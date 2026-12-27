@@ -325,6 +325,8 @@ pub struct Input {
     blurred: bool,
     /// Whether the field draws no fill or border of its own, for one that is the whole surface
     /// it sits on.
+    /// How far the field has turned into glass, see [`Self::set_raised`].
+    raised: f32,
     bare: bool,
     clearable: bool,
     masked: bool,
@@ -369,6 +371,7 @@ impl Input {
             compact: false,
             tucked: false,
             blurred: false,
+            raised: 0.,
             bare: false,
             clearable: false,
             masked: false,
@@ -422,6 +425,15 @@ impl Input {
     pub fn blurred(mut self) -> Self {
         self.blurred = true;
         self
+    }
+
+    /// Turns a field that lies flat on a page into glass by `raised`, from 0 to 1, as content
+    /// comes to pass under it. It keeps its own fill all the while, so nothing jumps.
+    pub fn set_raised(&mut self, raised: f32, cx: &mut Context<Self>) {
+        if self.raised != raised {
+            self.raised = raised;
+            cx.notify();
+        }
     }
 
     /// Drops the field's fill and border and gives it a list row's height and a larger icon,

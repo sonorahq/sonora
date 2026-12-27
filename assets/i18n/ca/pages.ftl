@@ -167,7 +167,6 @@ search-best-match = Millor coincidència
 search-no-matches = No hi ha coincidències
 search-results = Resultats
 search-artists = Artistes
-search-albums-playlists = Àlbums i llistes de reproducció
 search-tag = { $kind } ·
 search-saved =
     { $count ->

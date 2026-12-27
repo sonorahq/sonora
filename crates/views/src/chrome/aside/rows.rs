@@ -24,8 +24,6 @@ pub(super) struct RowLook {
     pub(super) active: bool,
     pub(super) growing: bool,
     pub(super) shrinking: bool,
-    /// The departure a verse leaving the lead dims its lanes with.
-    pub(super) dimming: Option<u64>,
     pub(super) line_has_ended: bool,
     pub(super) primary_karaoke: bool,
     pub(super) size: Pixels,
@@ -33,8 +31,9 @@ pub(super) struct RowLook {
     pub(super) paint: Hsla,
     pub(super) sung: Sung,
     pub(super) touch: Touch,
-    /// How the lanes under the line come in or go out, by tag, take and whether they animate.
-    pub(super) fade: Option<(&'static str, u64, bool)>,
+    /// How far the voices behind the line show, from 0 to 1, or `None` for a line without any or
+    /// far from the lead.
+    pub(super) lanes: Option<f32>,
     pub(super) softness: f32,
     pub(super) row_blur: Pixels,
     /// How far the line has come in on a better sheet that rewrote it, 1 once it stands.
@@ -90,14 +89,13 @@ impl PartialEq for RowLook {
             && self.active == other.active
             && self.growing == other.growing
             && self.shrinking == other.shrinking
-            && self.dimming == other.dimming
             && self.line_has_ended == other.line_has_ended
             && self.primary_karaoke == other.primary_karaoke
             && self.size == other.size
             && self.tint == other.tint
             && self.paint == other.paint
             && self.touch == other.touch
-            && self.fade == other.fade
+            && self.lanes == other.lanes
             && self.softness == other.softness
             && self.row_blur == other.row_blur
             && self.shown == other.shown

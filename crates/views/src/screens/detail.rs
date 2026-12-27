@@ -472,7 +472,7 @@ impl DetailView {
         TableMemory::of(&key).restore(&self.settings, &self.table, cx);
     }
 
-    fn header(&self, window: &Window, cx: &Context<Self>) -> PageHero {
+    fn header(&self, window: &mut Window, cx: &Context<Self>) -> PageHero {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let header = self.detail.read(cx).header();
@@ -503,12 +503,9 @@ impl DetailView {
 
         let mut strip = HeroMetaStrip::new();
         if let Some(artist) = artist {
-            strip = strip.item(InlineLinks::artists(
-                "detail-artist",
-                &artist_refs,
-                artist,
-                muted,
-            ));
+            strip = strip.lead(move |color| {
+                InlineLinks::artists("detail-artist", &artist_refs, artist, color)
+            });
         }
         if let Some(owner) = owner {
             let shelf = self
@@ -553,9 +550,11 @@ impl DetailView {
         let mut spare = match menu.is_some() {
             true => {
                 let gap = ACTION_GAP.to_pixels(window.rem_size());
-                let step = Button::width(std::iter::empty::<SharedString>(), window) + gap;
+                let step = theme.metrics.control + gap;
                 let room = PageHero::room(self.width - theme.metrics.inset * 2., window, cx);
-                ((room - play.width(window) - step) / step).floor().max(0.) as usize
+                ((room - play.width(window, cx) - step) / step)
+                    .floor()
+                    .max(0.) as usize
             }
             false => usize::MAX,
         };
@@ -576,6 +575,7 @@ impl DetailView {
             Picker::icon("detail-overflow", &self.popovers, "icons/ellipsis.svg")
                 .tooltip("common-more")
                 .large()
+                .filled()
                 .left()
                 .menu(menu.lead(folded))
         });
@@ -662,7 +662,7 @@ impl DetailView {
         };
 
         let heart = Button::new("detail-toggle-library")
-            .outline()
+            .secondary()
             .icon(match saved {
                 true => "icons/heart-filled.svg",
                 false => "icons/heart.svg",
@@ -723,7 +723,7 @@ impl DetailView {
         let ring = |done: f32, color: Hsla| {
             ArrowRing::new("detail-download-ring", Some(done)).color(color)
         };
-        let button = Button::new("detail-download").outline();
+        let button = Button::new("detail-download").secondary();
         Some(
             match progress {
                 None => button.icon("icons/download.svg").tooltip("menu-download"),
@@ -834,7 +834,7 @@ impl DetailView {
         }
         Some(
             div()
-                .px(theme.metrics.pad * 2.)
+                .px(theme.metrics.inset)
                 .pt_2()
                 .flex()
                 .flex_col()

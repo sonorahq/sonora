@@ -136,7 +136,6 @@ search-best-match = Përputhja më e mirë
 search-no-matches = Asnjë përputhje
 search-results = Rezultatet
 search-artists = Artistë
-search-albums-playlists = Albume dhe lista luajtjeje
 search-tag = { $kind } ·
 search-saved =
     { $count ->

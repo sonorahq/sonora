@@ -149,7 +149,6 @@ search-best-match = Лучшее совпадение
 search-no-matches = Ничего не найдено
 search-results = Результаты
 search-artists = Исполнители
-search-albums-playlists = Альбомы и плейлисты
 search-tag = { $kind } ·
 search-saved =
     { $count ->

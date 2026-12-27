@@ -298,6 +298,7 @@ impl Render for SessionsButton {
                 }),
         };
         Picker::icon(KEY, &self.popovers, glyph)
+            .barred()
             .tooltip_above("player-sessions")
             .tint(match busy {
                 true => theme.foreground,

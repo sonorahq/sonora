@@ -170,8 +170,9 @@ impl EqualizerView {
     /// The import and export group: a row that reads Equalizer APO text in from a file or the
     /// clipboard, and a row that writes the playing profile out to either.
     pub(super) fn transfer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let button =
-            |id: &'static str, label: SharedString| Button::new(id).small().outline().label(label);
+        let button = |id: &'static str, label: SharedString| {
+            Button::new(id).small().secondary().label(label)
+        };
         let pair = |first: Button, second: Button| {
             div()
                 .flex()

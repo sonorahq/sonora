@@ -13,7 +13,7 @@ use gpui::{
 use i18n::t;
 use music::{Encoding, Normalisation};
 use state::{Following, SignalPath};
-use ui::{ActiveTheme as _, Label, Text, tabular};
+use ui::{ActiveTheme as _, Label, Smooth as _, Text, tabular};
 
 use crate::screens::settings::SettingsView;
 use crate::shared::equalizer::sound_name;
@@ -254,7 +254,7 @@ fn node(step: Step, (index, count): (usize, usize), cx: &gpui::App) -> Stateful<
         .gap_1()
         .py_3()
         .px_2()
-        .rounded(theme.radius)
+        .smooth(theme.radius)
         .border_1()
         .border_color(theme.border)
         .bg(theme.background)
@@ -268,20 +268,18 @@ fn node(step: Step, (index, count): (usize, usize), cx: &gpui::App) -> Stateful<
         .child(
             div()
                 .max_w_full()
-                .truncate()
                 .text_size(theme.text(Text::Small))
                 .font_weight(FontWeight::MEDIUM)
-                .child(step.label),
+                .child(ui::ClippedText::new("label", step.label)),
         )
         .when_some(step.detail, |tile, detail| {
             tile.child(
                 div()
                     .max_w_full()
-                    .truncate()
                     .text_size(theme.text(Text::Tiny))
                     .text_color(theme.muted_foreground)
                     .font_features(tabular())
-                    .child(detail),
+                    .child(ui::ClippedText::new("detail", detail)),
             )
         })
 }

@@ -6,7 +6,7 @@ use gpui::{AnyElement, App, Div, ElementId, FontWeight, Pixels, SharedString, Wi
 use i18n::t;
 use music::{Fan, Fans};
 use state::{Shelf, SongDetail};
-use ui::{ActiveTheme as _, Button, Label, TabBar, Text, tabular};
+use ui::{ActiveTheme as _, Button, Label, Smooth as _, TabBar, Text, tabular};
 
 use super::rail::Rail;
 use crate::chrome::jam;
@@ -193,7 +193,7 @@ fn stand(
         .min_w_0()
         .px(pad / 2.)
         .py(pad)
-        .rounded(theme.radius)
+        .smooth(theme.radius)
         .child(
             div()
                 .relative()
@@ -239,11 +239,10 @@ fn stand(
         .child(
             div()
                 .max_w_full()
-                .truncate()
                 .text_size(small)
                 .text_color(theme.muted_foreground)
                 .font_features(tabular())
-                .child(plays),
+                .child(ui::ClippedText::new("plays", plays)),
         );
     opening(
         stand,
@@ -299,9 +298,8 @@ fn named(fan: &Fan, cx: &App) -> Div {
         .child(
             div()
                 .min_w_0()
-                .truncate()
                 .font_weight(FontWeight::MEDIUM)
-                .child(SharedString::from(fan.who.name.clone())),
+                .child(ui::ClippedText::new("name", fan.who.name.clone())),
         )
         .when(fan.verified, |this| {
             this.child(

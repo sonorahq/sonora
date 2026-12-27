@@ -22,8 +22,7 @@ use state::{
 use ui::{
     ActiveTheme as _, Avatar, Button, Card, ClippedText, Deselect, Dismiss, DraggedPin, Edge,
     Glowing as _, Initials, Label, PREFETCH_REACH, Perch, Pin, PinKind, Pinnable as _, Popup,
-    Scrollbar, Scroller, Spot, Tails as _, Text, drop_gap, drop_marker, picked_gap_sits, prefetch,
-    snapped,
+    Scrollbar, Scroller, Spot, Text, drop_gap, drop_marker, picked_gap_sits, prefetch, snapped,
 };
 
 use crate::chrome::{Chrome, PlayerBar, section_label};
@@ -601,12 +600,16 @@ impl QueuePanel {
                             theme.muted_foreground,
                         )
                         .text_size(theme.text(Text::Small))
-                        .truncate(),
+                        .map(|links| match current {
+                            true => links.marquee(),
+                            false => links.truncate(),
+                        }),
                     )
                     .when_some(added, |this, added| this.child(adder(added, &theme))),
             )
         })
         .tint(title)
+        .when(current, Card::marquee)
         .chosen(look.picked)
         .when(track.explicit, Card::explicit)
         .when(look.recommended, Card::recommended)
@@ -1204,8 +1207,6 @@ fn source_link(name: SharedString, to: Destination, cx: &App) -> impl IntoElemen
         .aria_label(name.clone())
         .min_w_0()
         .flex_shrink(1.)
-        .truncate()
-        .tails()
         .text_size(theme.text(Text::Small))
         .text_color(theme.muted_foreground)
         .font_weight(FontWeight::SEMIBOLD)

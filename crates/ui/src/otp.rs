@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::input::{Backspace, BackspaceToStart, BackspaceWord, INPUT_CONTEXT, Paste};
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 use crate::{Text, tabular};
 
@@ -98,8 +99,8 @@ impl RenderOnce for OtpSlots {
                 .border_y_1()
                 .border_r_1()
                 .border_color(theme.border)
-                .when(first, |this| this.border_l_1().rounded_l(theme.radius))
-                .when(last, |this| this.rounded_r(theme.radius))
+                .when(first, |this| this.border_l_1().smooth_l(theme.radius))
+                .when(last, |this| this.smooth_r(theme.radius))
                 .text_size(text)
                 .font_features(tabular())
                 .text_color(theme.foreground)
@@ -120,8 +121,8 @@ impl RenderOnce for OtpSlots {
                             })
                             .border(RING)
                             .border_color(theme.muted_foreground)
-                            .when(first, |ring| ring.rounded_l(theme.radius))
-                            .when(last, |ring| ring.rounded_r(theme.radius)),
+                            .when(first, |ring| ring.smooth_l(theme.radius))
+                            .when(last, |ring| ring.smooth_r(theme.radius)),
                     )
                     .when(character.is_none(), |this| {
                         this.child(div().w(CARET).h(text).bg(theme.foreground))

@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, FontWeight, Pixels, SharedString, Task, div, px};
 use i18n::t;
 use jiff::Timestamp;
-use ui::{ActiveTheme as _, Motion, Motioned as _, Text};
+use ui::{ActiveTheme as _, Motion, Motioned as _, Smooth as _, Text};
 
 /// How far a new digit drops in from above as the countdown ticks.
 const TICK_DROP: Pixels = px(8.);
@@ -120,7 +120,7 @@ pub(crate) fn pill(id: &'static str, left: Left, cx: &App) -> AnyElement {
         .flex_none()
         .py_2()
         .px_2()
-        .rounded(theme.radius * 2.)
+        .smooth(theme.radius * 2.)
         .bg(theme.secondary)
         .children(
             units

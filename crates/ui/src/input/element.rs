@@ -17,21 +17,24 @@ use crate::input::{
 use crate::menu::{Menu, MenuItem};
 use crate::motion::mix;
 use crate::popup::Popup;
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
-/// How much of the foreground a field takes as its fill. At rest it is edged in the theme's
-/// border, as every other control is, so the adaptive theme tints it with them. Focused, its
-/// edge takes this much of the accent and its ring this much, and a turned down field's ring
-/// this much of the danger colour.
-const FILL: f32 = 0.045;
+/// How much of the accent a focused field's edge takes and how much its ring, and how much of the
+/// danger colour a turned down field's ring takes. At rest a field on the page has no edge, as no control there has.
 const FOCUS_EDGE: f32 = 0.6;
 const FOCUS_RING: f32 = 0.25;
 const RING: f32 = 0.4;
 /// How far that ring reaches past the field.
 const RING_WIDTH: Pixels = px(2.);
+/// How much of the popover colour the glass of a raised field keeps over what it blurs, so words
+/// read over a bright cover.
+const RAISED_FILL: f32 = 0.6;
 /// The room inside a field's edge before its icon, the side of its icon and the room between its
 /// icon and its text, in rems.
 const INSET: f32 = 0.75;
+/// The room before the text of a field with no icon, which would otherwise start in its round end.
+const TEXT_INSET: f32 = 1.;
 const ICON: f32 = 1.;
 const GAP: f32 = 0.5;
 /// How thick a field's edge is, as `border_1` draws it.
@@ -303,8 +306,8 @@ impl Render for Input {
             (false, false) => theme.metrics.field,
         };
         let radius = match self.tucked {
-            true => crate::tucked(theme.radius, window),
-            false => theme.radius,
+            true => crate::tucked(theme.panel_radius(), window),
+            false => theme.capsule(height),
         };
 
         let focused = self.focus_handle.is_focused(window);
@@ -328,7 +331,16 @@ impl Render for Input {
         };
         let edge = match self.invalid {
             true => theme.danger,
-            false => mix(theme.border, theme.primary.opacity(FOCUS_EDGE), shown),
+            // what floats keeps the glass's hairline, and a field on the page has none at rest
+            false => mix(
+                match (self.blurred, self.raised > 0.) {
+                    (true, _) => theme.border,
+                    (false, true) => theme.border.opacity(self.raised),
+                    (false, false) => theme.primary.opacity(0.),
+                },
+                theme.primary.opacity(FOCUS_EDGE),
+                shown,
+            ),
         };
         let ring = (shown > 0.).then(|| BoxShadow {
             color: match self.invalid {
@@ -415,17 +427,32 @@ impl Render for Input {
                 |this, value| this.aria_value(value),
             )
             .map(|this| frame(this, height, radius))
+            .when(self.icon.is_none() && !self.tucked, |this| {
+                this.pl(gpui::rems(TEXT_INSET))
+            })
             // a field tucked into a frosted menu takes the menu's own translucent row fill, since
             // a flat one would sit on the frost as a solid slab
             .map(
                 |this| match (self.bare, self.blurred, self.tucked, blurring(cx)) {
                     (true, ..) => this,
-                    (false, true, _, true) => this.glass(cx),
+                    (false, true, ..) => this.glass(cx),
                     (false, false, true, true) => this.bg(theme.secondary_hover),
                     _ => this.bg(Input::fill(cx)),
                 },
             )
             .when(self.blurred, |this| this.shadow_sm())
+            // the glass comes up under the text and over the field's own fill
+            .when(self.raised > 0., |this| {
+                let glass = div()
+                    .absolute()
+                    .inset_0()
+                    .smooth(radius)
+                    .opacity(self.raised);
+                this.relative().child(match blurring(cx) {
+                    true => glass.bg(theme.popover.opacity(RAISED_FILL)).frost(),
+                    false => glass.bg(theme.popover),
+                })
+            })
             .when_else(
                 self.tucked || self.bare,
                 |this| this.w_full(),
@@ -511,7 +538,6 @@ impl Render for Input {
                         .aria_label(t!("common-clear"))
                         .small()
                         .ghost()
-                        .px_1()
                         .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
                 )
             })
@@ -533,7 +559,7 @@ fn frame<E: Styled>(this: E, height: Pixels, radius: Pixels) -> E {
         .min_w_0()
         .h(height)
         .px(gpui::rems(INSET))
-        .rounded(radius)
+        .smooth(radius)
 }
 
 impl Input {
@@ -550,7 +576,7 @@ impl Input {
 
     /// The fill of a field that stands on its own, rather than tucked into a menu or blurred.
     pub fn fill(cx: &App) -> Hsla {
-        cx.theme().foreground.opacity(FILL)
+        cx.theme().control_wide
     }
 
     /// Draws a compact field with `icon` and the hint `hint` as a working one looks while it is
@@ -559,11 +585,12 @@ impl Input {
     /// unless its row is narrower.
     pub fn still(icon: &str, hint: SharedString, cx: &App) -> Div {
         let theme = cx.theme();
-        frame(div(), theme.metrics.control_small, theme.radius)
+        let height = theme.metrics.control_small;
+        frame(div(), height, theme.capsule(height))
             .flex_initial()
             .bg(Input::fill(cx))
             .border_1()
-            .border_color(theme.border)
+            .border_color(gpui::transparent_black())
             .overflow_hidden()
             .child(
                 svg()

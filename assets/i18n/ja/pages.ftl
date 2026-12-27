@@ -132,7 +132,6 @@ search-best-match = ベストマッチ
 search-no-matches = 一致する項目がありません
 search-results = 検索結果
 search-artists = アーティスト
-search-albums-playlists = アルバムとプレイリスト
 search-tag = { $kind } ·
 search-saved =
     { $count ->

@@ -27,7 +27,7 @@ pub(crate) fn unconfigured(id: impl Into<ElementId>, cx: &App) -> Vacancy {
         .pb(Chrome::bottom(cx))
         .spoken((id.clone(), "caption"))
         .icon("icons/folder-plus.svg")
-        .action(choose_button(id).outline())
+        .action(choose_button(id).secondary())
 }
 
 pub(crate) fn choose_folder(cx: &mut App) {

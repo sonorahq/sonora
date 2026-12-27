@@ -9,7 +9,9 @@ use gpui::{
 };
 use i18n::t;
 use router::{Destination, navigate};
-use ui::{ActiveTheme as _, Artwork, Button, Glowing as _, Label, Modal, Scrollbar, Scroller};
+use ui::{
+    ActiveTheme as _, Artwork, Button, Glowing as _, Label, Modal, Scrollbar, Scroller, Smooth as _,
+};
 
 use crate::shared::effects;
 
@@ -81,7 +83,7 @@ impl RenderOnce for AboutArtist {
             .items_center()
             .gap_5()
             .p_5()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .border_1()
             .border_color(theme.border)
             .when_some(self.on_open, |this, open| {
@@ -173,7 +175,7 @@ pub(crate) fn about_modal(
             modal.action(
                 Button::new("artist-about-open")
                     .label(t!("artist-about-open"))
-                    .outline()
+                    .secondary()
                     .on_click(move |_, _, cx| {
                         navigate(Destination::Artist(artist.clone()), cx);
                     }),

@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use music::features::BannerShape;
-use ui::ActiveTheme as _;
+use ui::{ActiveTheme as _, Smooth as _};
 use ui::{Artwork, contrast, effects};
 
 use crate::chrome::Chrome;
@@ -13,7 +13,7 @@ use crate::chrome::Chrome;
 /// The room every hero leaves above it for the banner behind it, as a share of the cover's edge.
 /// It is the same with any banner and while the page loads, so covers stand at one height on
 /// every page.
-const RISE: f32 = 0.6;
+const RISE: f32 = 0.45;
 /// The aspect past which a banner picture keeps its whole width and ends in a wash below it,
 /// rather than being cropped to fill the box.
 const BOX_ASPECT: f32 = 2.7;
@@ -182,8 +182,8 @@ impl RenderOnce for Banner {
         let opacity = theme.opacity;
         let base = div()
             .h(height)
-            .rounded_tl(corners.top_left)
-            .rounded_tr(corners.top_right);
+            .smooth_tl(corners.top_left)
+            .smooth_tr(corners.top_right);
 
         // The accent banner is one flat colour, so its dim and fade come down to a single
         // dithered gradient into the page, drawn straight into the frame. Inside a layer it would

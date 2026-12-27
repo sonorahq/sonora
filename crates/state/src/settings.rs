@@ -588,6 +588,8 @@ struct PlayerBar {
     /// Whether the player bar's right clock counts down what is left of the track instead of
     /// showing its length.
     time_left: bool,
+    /// How the seek line and the volume slider draw, by its id. See `SeekBarStyle`.
+    seek_style: String,
 }
 
 /// The `[visualizer]` table: the visualizer.
@@ -819,6 +821,44 @@ impl PlayerBarLayout {
     }
 }
 
+/// How the seek line of the playing song and the volume slider beside it draw, everywhere the
+/// song's progress shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SeekBarStyle {
+    /// A bar with round ends that swells under the pointer that holds it.
+    #[default]
+    Fluid,
+    /// A thin track with a round thumb on it.
+    Classic,
+}
+
+impl SeekBarStyle {
+    pub const ALL: [Self; 2] = [Self::Fluid, Self::Classic];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Fluid => "fluid",
+            Self::Classic => "classic",
+        }
+    }
+
+    /// The label's Fluent key, resolved by the view when it renders the style cards.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Fluid => "settings-seek-bar-style-fluid",
+            Self::Classic => "settings-seek-bar-style-classic",
+        }
+    }
+
+    /// Reads a saved style id, taking the default for missing or unknown choices.
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "classic" => Self::Classic,
+            _ => Self::Fluid,
+        }
+    }
+}
+
 /// When the player bar floats over the page as a rounded island rather than running along the
 /// window's foot. The island holds the chosen layout, and a window without room for it keeps
 /// the bar whatever the choice.
@@ -1033,6 +1073,7 @@ impl Default for PlayerBar {
             island_page: true,
             transparent: true,
             time_left: false,
+            seek_style: SeekBarStyle::default().id().to_owned(),
         }
     }
 }
@@ -2109,6 +2150,11 @@ impl AppSettings {
     /// Whether the player bar shows the time left in the track where it would show its length.
     pub fn player_bar_time_left(&self) -> bool {
         self.values.player_bar.time_left
+    }
+
+    /// How the seek line and the volume slider draw. Unknown saved ids use the default.
+    pub fn seek_bar_style(&self) -> SeekBarStyle {
+        SeekBarStyle::from_id(&self.values.player_bar.seek_style)
     }
 
     /// Whether fullscreen paints the ambient background sampled from the cover.
@@ -3196,6 +3242,11 @@ impl AppSettings {
 
     pub fn set_player_bar_time_left(&mut self, time_left: bool, cx: &mut Context<Self>) {
         self.values.player_bar.time_left = time_left;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_seek_bar_style(&mut self, style: SeekBarStyle, cx: &mut Context<Self>) {
+        self.values.player_bar.seek_style = style.id().to_owned();
         self.schedule_save(cx);
     }
 

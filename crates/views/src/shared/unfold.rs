@@ -20,5 +20,6 @@ pub(crate) fn unfold(id: impl Into<ElementId>, expanded: bool) -> Button {
         })
         .small()
         .ghost()
+        .row()
         .aria_expanded(expanded)
 }

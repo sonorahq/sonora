@@ -134,7 +134,6 @@ search-best-match = 最佳匹配
 search-no-matches = 无匹配结果
 search-results = 结果
 search-artists = 歌手
-search-albums-playlists = 专辑和播放列表
 search-tag = { $kind } ·
 search-saved =
     { $count ->

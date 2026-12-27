@@ -137,7 +137,6 @@ search-best-match = Beste Übereinstimmung
 search-no-matches = Keine Treffer
 search-results = Ergebnisse
 search-artists = Künstler
-search-albums-playlists = Alben & Playlists
 search-tag = { $kind } ·
 search-saved =
     { $count ->

@@ -28,7 +28,7 @@ const DOT_INSET: f32 = 0.05;
 /// The spring the room for the dots opens on as a break starts, quick to set out so the dots have
 /// somewhere to stand almost at once. It closes on the same spring, let go `DOTS_CLOSING` before
 /// the next line and hurried so it is shut as that line starts.
-const DOTS_OPENING: SpringConfig = ui::spring(0.45, 0.);
+pub(super) const DOTS_OPENING: SpringConfig = ui::spring(0.45, 0.);
 const DOTS_CLOSING: Duration = Duration::from_millis(320);
 /// How the dots come in, counted from when the room starts to open. The first springs up from
 /// nothing at the text's edge after `DOT_APPEAR`, setting out at `DOT_GROWTH_SPEED` sizes a second

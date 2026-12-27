@@ -15,7 +15,7 @@ use gpui::{
 };
 use lyrics::romanize::{Reading, Stacked, Wording};
 use music::{LyricsLane, LyricsLine, LyricsWord, RomanizedText, Voice};
-use ui::{Motion, Motioned as _, Springs, Text, Vacancy, ease_out_expo, mix, snapped};
+use ui::{Motion, Springs, Text, Vacancy, ease_out_expo};
 use unicode_bidi::{BidiClass, Direction};
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -119,7 +119,7 @@ const PACE_LAG: Duration = Duration::from_millis(400);
 /// a glyph hanging over the start or end of the row is never clipped.
 const SLICE_BLEED: f32 = 0.5;
 // what a lane row actually takes, plus the gaps between lanes
-const LANE_GAP_REM: f32 = 0.25;
+pub(super) const LANE_GAP_REM: f32 = 0.25;
 const LANE_SLACK: f32 = 0.25;
 /// How much larger than the lane text unsynced lyrics are set, while staying below a synced verse.
 const PLAIN_LYRICS_GROWTH: f32 = 1.15;
@@ -1021,7 +1021,6 @@ pub(super) fn secondary_lyrics_lane(
     plans: (Option<&Wrapped>, Option<&Wrapped>),
     line_passed: bool,
     position: Duration,
-    dimming: Option<u64>,
     voice: Voice,
     sung: &Sung,
 ) -> gpui::AnyElement {
@@ -1039,15 +1038,8 @@ pub(super) fn secondary_lyrics_lane(
         (false, false, false) => quiet(theme).opacity(AHEAD),
     };
     let singing = karaoke.then_some(position);
-    let lyrics = still_lyrics_lane(main, plans.0, lane.start, singing, voice, sung);
-    let lyrics = match dimming {
-        Some(departure) => lyrics
-            .motion(("lane-dim", departure as usize), Motion::Quick, {
-                move |this, t| this.text_color(mix(tint, tint, t))
-            })
-            .into_any_element(),
-        None => lyrics.text_color(tint).into_any_element(),
-    };
+    let lyrics =
+        still_lyrics_lane(main, plans.0, lane.start, singing, voice, sung).text_color(tint);
     div()
         .flex()
         .flex_col()
@@ -1782,8 +1774,11 @@ pub(super) fn active_lyrics_row(lines: &[LyricsLine], position: Duration) -> Opt
     if let Some(index) = sung_line(lines, position) {
         return Some(line_row(lines, index));
     }
-    let index = active_instrumental(lines, position)?;
-    line_row(lines, index).checked_sub(1)
+    match active_instrumental(lines, position) {
+        Some(index) => line_row(lines, index).checked_sub(1),
+        // nothing is sung yet, and the sheet stands at its first line
+        None => (!lines.is_empty()).then_some(0),
+    }
 }
 
 pub(super) fn sung_line(lines: &[LyricsLine], position: Duration) -> Option<usize> {
@@ -1830,22 +1825,17 @@ pub(super) fn adrift(
     row: impl Styled + IntoElement,
     shift: Pixels,
     margined: bool,
-    window: &Window,
 ) -> gpui::AnyElement {
     if shift == px(0.) && !margined {
         return row.into_any_element();
     }
-    let grid = snapped(shift, window);
 
     div()
         .w_full()
         .flex()
         .flex_col()
         .items_start()
-        .child(
-            row.top(grid)
-                .layer_translate(gpui::point(px(0.), shift - grid)),
-        )
+        .child(row.top(shift))
         .into_any_element()
 }
 
@@ -1959,6 +1949,8 @@ pub(super) struct Place {
 pub(super) struct Drag {
     pub(super) step: Pixels,
     pub(super) beat: f32,
+    /// How much of the sheet's movement the last row skips.
+    pub(super) trail: f32,
     pub(super) downward: bool,
     pub(super) most: Pixels,
 }

@@ -9,7 +9,9 @@ use gpui::{
 
 use crate::glass::{Glass as _, blurring, popover_fill};
 use crate::linger::Linger;
+use crate::metrics::wrapped;
 use crate::motion::Rising as _;
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
 /// How far below its anchor the panel hangs.
@@ -31,6 +33,8 @@ pub struct Dropdown {
     open: bool,
     children: Vec<AnyElement>,
     close: Option<Close>,
+    /// The corner radius of the rows in the panel, see [`Dropdown::around`].
+    rows: Option<Pixels>,
 }
 
 impl Dropdown {
@@ -42,11 +46,19 @@ impl Dropdown {
             open: false,
             children: Vec::new(),
             close: None,
+            rows: None,
         }
     }
 
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
+        self
+    }
+
+    /// Rounds the panel around rows with corners of `radius`, so the two run together. Without it
+    /// the panel is as round as a menu, which the rows in it follow by being tucked.
+    pub fn around(mut self, radius: Pixels) -> Self {
+        self.rows = Some(radius);
         self
     }
 
@@ -69,7 +81,7 @@ impl ParentElement for Dropdown {
 }
 
 impl RenderOnce for Dropdown {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
         let Self {
             base,
@@ -77,7 +89,9 @@ impl RenderOnce for Dropdown {
             open,
             children,
             close,
+            rows,
         } = self;
+        let radius = rows.map_or_else(|| theme.panel_radius(), |rows| wrapped(rows, window));
         // The panel hangs outside the anchor's box, so a press on it would count as outside.
         // Its bounds from the last prepaint tell the two apart.
         let panel_at: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
@@ -88,7 +102,7 @@ impl RenderOnce for Dropdown {
             .flex_col()
             .p_1()
             .gap_px()
-            .rounded(theme.radius)
+            .smooth(radius)
             .border_1()
             .border_color(theme.border)
             .bg(popover_fill(cx))
@@ -105,7 +119,7 @@ impl RenderOnce for Dropdown {
             div()
                 .relative()
                 .when(blurring(cx), |this| {
-                    this.frost_under(theme.radius, "dropdown-frost")
+                    this.frost_under(radius, "dropdown-frost")
                 })
                 .child(panel),
         );

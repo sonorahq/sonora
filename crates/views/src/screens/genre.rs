@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
@@ -200,10 +202,11 @@ impl Render for GenreView {
             _ => false,
         };
         let shelves = match category_directory(&sections) {
-            Some(categories) => vec![shelves::categories(
+            Some(categories) => vec![shelves::plates(
                 "genre-directory",
-                &categories,
+                Rc::new(categories),
                 width,
+                window,
                 cx,
             )],
             None => self
@@ -243,7 +246,7 @@ impl Render for GenreView {
                                     Label::new(title)
                                         .heading("genre-title", 1)
                                         .text_size(theme.text(Text::Display))
-                                        .font_weight(FontWeight::BOLD),
+                                        .font_weight(FontWeight::SEMIBOLD),
                                 )
                             })
                             .when(empty, |this| {

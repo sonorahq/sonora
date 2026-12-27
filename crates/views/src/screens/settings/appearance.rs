@@ -12,7 +12,7 @@ use state::{Outcome, SYSTEM_FONT, Toasts};
 use ui::{
     ActiveTheme as _, Button, Label, Look, MAX_FONT, MAX_SCALE, MAX_TRANSPARENCY, MIN_FONT,
     MIN_SCALE, MenuItem, OptionCard, Pace, Picker, Rounding, RowSize, SCALE_STEP, Scrubber,
-    Stillness, Switch, Theme, ThemeKind,
+    Smooth as _, Stillness, Switch, Theme, ThemeKind,
 };
 
 use super::Row;
@@ -456,7 +456,7 @@ impl SettingsView {
         let choose = Button::new("background-image-choose")
             .label(label)
             .small()
-            .outline()
+            .secondary()
             .on_click(cx.listener(|this, _, window, cx| this.choose_background_image(window, cx)));
 
         let control = div()
@@ -847,7 +847,7 @@ fn corner(rounding: Rounding, cx: &App) -> Div {
             .left(relative(0.25))
             .w_full()
             .h_full()
-            .rounded(rounding.radius())
+            .smooth(rounding.radius())
             .border_2()
             .border_color(theme.muted_foreground)
             .bg(theme.secondary),
