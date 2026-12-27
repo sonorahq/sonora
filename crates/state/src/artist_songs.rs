@@ -5,6 +5,7 @@ use std::sync::Arc;
 use gpui::{App, Context, Entity, Task};
 use logic::library::Shelf;
 use music::{Artist, ItemId, Track, TrackId};
+use tokio::task::AbortHandle;
 
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent};
 
@@ -28,6 +29,9 @@ pub struct ArtistSongs {
     library: Entity<Library>,
     io: Io,
     task: Option<Task<()>>,
+    /// The read of all the songs, which can take a request for each album and stops when another
+    /// artist is opened.
+    request: Option<AbortHandle>,
 }
 
 impl ArtistSongs {
@@ -62,12 +66,7 @@ impl ArtistSongs {
         })
         .detach();
         cx.subscribe(&library, |this, _, event, cx| {
-            let LibraryEvent::TracksHidden(ids) = event else {
-                return;
-            };
-            let hidden = |track: &Track| track.id.as_ref().is_some_and(|id| ids.contains(id));
-            if this.listed.iter().any(hidden) {
-                Arc::make_mut(&mut this.listed).retain(|track| !hidden(track));
+            if matches!(event, LibraryEvent::TracksHidden(_)) {
                 this.mix(cx);
                 cx.notify();
             }
@@ -87,6 +86,7 @@ impl ArtistSongs {
             library,
             io,
             task: None,
+            request: None,
         }
     }
 
@@ -193,6 +193,8 @@ impl ArtistSongs {
                 return;
             }
             let whole = io.spawn(async move { catalog.artist_songs(id.as_str()).await });
+            let request = whole.abort_handle();
+            this.update(cx, |this, _| this.request = Some(request)).ok();
             let whole = crate::join(whole).await;
             this.update(cx, |this, cx| match crate::settled(whole, cx) {
                 Ok(songs) => {
@@ -222,18 +224,27 @@ impl ArtistSongs {
         favorites.filter_map(|track| track.id.clone()).collect()
     }
 
-    /// Puts the favorites among the songs the provider listed.
+    /// Puts the favorites among the songs the provider listed, without the files deleted here.
     fn mix(&mut self, cx: &App) {
         let Some(id) = &self.id else {
             return;
         };
-        let favorites = self.library.read(cx).favorites_by_artist(id);
+        let library = self.library.read(cx);
+        let hidden = |track: &Track| {
+            let id = track.id.as_ref();
+            id.is_some_and(|id| library.local_track_hidden(id))
+        };
+        let favorites = library.favorites_by_artist(id);
         self.songs = music::with_favorites(self.listed.to_vec(), favorites);
+        self.songs.retain(|track| !hidden(track));
         self.favorites = self.favored(cx);
     }
 
     fn clear(&mut self) {
         self.task = None;
+        if let Some(request) = self.request.take() {
+            request.abort();
+        }
         self.id = None;
         self.artist = None;
         self.listed = Arc::default();

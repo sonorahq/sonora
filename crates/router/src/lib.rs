@@ -507,6 +507,12 @@ pub fn replace(destination: Destination, cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.replace(destination, cx));
 }
 
+/// Changes what the page on show is remembered as without moving, as when a filter that its
+/// destination names is switched on the page itself.
+pub fn amend(destination: Destination, cx: &mut App) {
+    trail(cx).update(cx, |navigation, _| navigation.amend(destination));
+}
+
 pub fn back(cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.back(cx));
 }

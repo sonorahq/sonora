@@ -6,6 +6,7 @@ use gpui::{
 use i18n::t;
 use music::features::Playcounts;
 use music::{ArtistRef, Track};
+use router::{Destination, amend};
 use state::{AppSettings, ArtistSongs, DownloadsChanged, Origin, Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, FilterChange, InlineLinks, Label, Listing as _, MIN_CONTENT, Pending,
@@ -220,6 +221,24 @@ impl ArtistSongsView {
             }
         }
 
+        let play = HeroPlayButton::listed("play-artist-songs", &self.table, self.playback.clone());
+        let shuffle = HeroPlayButton::shuffle_listed(
+            "shuffle-artist-songs",
+            &self.table,
+            self.playback.clone(),
+        );
+        // the queue does not grow with the list, so until that is whole the songs are fetched for it
+        let (play, shuffle) = match songs.is_loading() && !self.table.filtering(cx) {
+            true => {
+                let origin = source.whence(cx);
+                (
+                    play.load_origin(origin.clone()),
+                    shuffle.load_origin(origin),
+                )
+            }
+            false => (play, shuffle),
+        };
+
         let cover = artist.and_then(|artist| artist.cover_large.clone());
         PageHero::new(
             "artist-songs-hero",
@@ -234,16 +253,8 @@ impl ArtistSongsView {
         .circle()
         .eyebrow(t!("kind-artist"))
         .meta(strip)
-        .action(HeroPlayButton::listed(
-            "play-artist-songs",
-            &self.table,
-            self.playback.clone(),
-        ))
-        .action(HeroPlayButton::shuffle_listed(
-            "shuffle-artist-songs",
-            &self.table,
-            self.playback.clone(),
-        ))
+        .action(play)
+        .action(shuffle)
     }
 
     /// What closes the list: a mark that more songs are on their way, that they could not be read,
@@ -305,6 +316,12 @@ impl ArtistSongsView {
 
     fn sift(&mut self, change: FilterChange, cx: &mut Context<Self>) {
         self.table.filter(change, cx);
+        // the route names the favorites filter, so coming back to the page keeps it as it is
+        if let Some(id) = self.songs.read(cx).id() {
+            let id = id.text().into();
+            let favorites = self.table.read(cx).delegate().source().favorites_only();
+            amend(Destination::ArtistSongs { id, favorites }, cx);
+        }
         cx.notify();
     }
 

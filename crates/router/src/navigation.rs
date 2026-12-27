@@ -78,6 +78,12 @@ impl Navigation {
         self.arrive(false, cx);
     }
 
+    /// Changes what the page on show is remembered as, without a move, so Back and Forward bring it
+    /// back the way the listener left it.
+    pub fn amend(&mut self, destination: Destination) {
+        self.trail[self.at] = destination;
+    }
+
     /// Returns from a drill-in to `parent`. Stepping back keeps the trail free of a parent,
     /// drill-in, parent loop when the page before shows the parent's settings tab, which also
     /// puts that tab back where it was scrolled to. Anywhere else the drill-in is replaced so Back

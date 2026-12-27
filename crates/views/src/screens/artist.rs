@@ -862,8 +862,13 @@ impl ArtistView {
     fn all_songs(&self, cx: &App) -> Option<AnyElement> {
         let detail = self.detail.read(cx);
         let id = detail.id()?.text();
-        let released: u32 = detail.albums().iter().map(|album| album.track_count).sum();
-        if self.popular.len() <= LISTED && released as usize <= self.popular.len() {
+        // a release that does not say how many songs it has may hold any number
+        let albums = detail.albums();
+        let released: u32 = albums.iter().map(|album| album.track_count).sum();
+        let more = self.popular.len() > LISTED
+            || released as usize > self.popular.len()
+            || albums.iter().any(|album| album.track_count == 0);
+        if !more {
             return None;
         }
         // The button is as wide as the rows above it, so its label starts where theirs do.
