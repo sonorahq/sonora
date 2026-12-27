@@ -271,7 +271,7 @@ impl Page {
         table.set_viewport(viewport, cx);
         Stand {
             gap: -passed,
-            head: ui::snapped(cx.theme().metrics.header, window),
+            head: table.head_height(window, cx),
             height,
         }
     }
@@ -345,13 +345,12 @@ impl RenderOnce for Page {
             }
             None => None,
         };
-        let head = stand.map(|_| below_head(window, cx));
+        let head = stand.map_or(Pixels::ZERO, |stand| stand.head);
         // Under a pinned hero the scrollbar starts below the compact header, and below the
         // table's head that sticks under it, the same at every step of the fold.
-        let top = match (&sticky, head) {
-            (Some(sticky), head) => sticky.heights.compact + head.unwrap_or_default(),
-            (None, Some(head)) => head,
-            (None, None) => Chrome::sheet_corners(cx).top_right,
+        let top = match &sticky {
+            Some(sticky) => sticky.heights.compact + head,
+            None => head.max(Chrome::sheet_corners(cx).top_right),
         };
         let sides = match self.snapped {
             true => Chrome::snapped_sides(self.side, window, cx),
@@ -443,10 +442,4 @@ impl RenderOnce for Page {
 
         sides.pad(scroller)
     }
-}
-
-/// How far below the top of the page its scrollbar starts when a table fills it, which is under
-/// the table's head that sticks to the top as the page scrolls.
-fn below_head(window: &Window, cx: &App) -> Pixels {
-    ui::snapped(cx.theme().metrics.header, window).max(Chrome::sheet_corners(cx).top_right)
 }
