@@ -228,11 +228,11 @@ impl ArtistSongsView {
             self.playback.clone(),
         );
         // The queue does not grow with the list, so until that is whole the artist plays as on their
-        // own page. A sorted list has to be whole first, since its start is not known before.
-        let (play, shuffle) = match songs.is_loading() && !self.table.filtering(cx) {
+        // own page. A sorted or filtered list has to be whole first. The favorites always are.
+        let (play, shuffle) = match songs.is_loading() && !favorites {
             true => {
-                let sorted = self.table.sorting(cx).is_some();
-                let origin = source.whence(cx).filter(|_| !sorted);
+                let changed = self.table.sorting(cx).is_some() || self.table.narrowed(cx);
+                let origin = source.whence(cx).filter(|_| !changed);
                 (
                     play.load_origin(origin.clone()),
                     shuffle.load_origin(origin),

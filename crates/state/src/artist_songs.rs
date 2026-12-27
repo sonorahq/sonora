@@ -29,8 +29,8 @@ pub struct ArtistSongs {
     library: Entity<Library>,
     io: Io,
     task: Option<Task<()>>,
-    /// The read of all the songs, which can take a request for each album and stops when another
-    /// artist is opened.
+    /// The read under way. The one of all the songs can take a request for each album, so it stops
+    /// when another artist is opened.
     request: Option<AbortHandle>,
 }
 
@@ -52,6 +52,12 @@ impl ArtistSongs {
                     this.clear();
                     this.waiting = id.is_some();
                     this.id = id;
+                    cx.notify();
+                }
+                // the songs up stay, and the page reads the rest once it opens online again
+                SessionEvent::WentOffline if !local && this.loading => {
+                    this.stop();
+                    this.waiting = true;
                     cx.notify();
                 }
                 _ => {}
@@ -159,8 +165,9 @@ impl ArtistSongs {
             if let Some((songs, _)) = catalog.peek_artist_songs(id.as_str()) {
                 self.listed = Arc::new(songs);
             }
-            self.mix(cx);
         }
+        // the favorites come from the library, whatever becomes of the read
+        self.mix(cx);
         let head = self.io.spawn({
             let (catalog, id) = (catalog.clone(), id.clone());
             async move {
@@ -171,6 +178,7 @@ impl ArtistSongs {
                 anyhow::Ok((artist, catalog.peek_artist_songs(id.as_str())))
             }
         });
+        self.request = Some(head.abort_handle());
         let io = self.io.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let head = crate::join(head).await;
@@ -240,17 +248,21 @@ impl ArtistSongs {
         self.favorites = self.favored(cx);
     }
 
-    fn clear(&mut self) {
+    fn stop(&mut self) {
         self.task = None;
         if let Some(request) = self.request.take() {
             request.abort();
         }
+        self.loading = false;
+    }
+
+    fn clear(&mut self) {
+        self.stop();
         self.id = None;
         self.artist = None;
         self.listed = Arc::default();
         self.songs.clear();
         self.favorites.clear();
-        self.loading = false;
         self.waiting = false;
         self.error = None;
     }
