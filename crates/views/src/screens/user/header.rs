@@ -2,7 +2,7 @@
 //! listener can do with it.
 
 use gpui::prelude::*;
-use gpui::{App, Entity, Pixels, SharedString, Window, div, transparent_black};
+use gpui::{App, Entity, Pixels, SharedString, Window, div};
 use i18n::t;
 use music::features::BannerShape;
 use music::{Circle, ItemId, UserDetail};
@@ -10,8 +10,8 @@ use router::{Destination, Link as _, navigate};
 use state::{Profile, Shelf, Sonora};
 use ui::{ActiveTheme as _, Button, Label, PinKind, Scrollbar};
 
-use super::PERSON;
 use super::side::Side;
+use crate::shared::account::PERSON;
 use crate::shared::copy_text;
 use crate::shared::hero::{ACTION_GAP, HeroMetaStrip, PageHero};
 use crate::shared::stage::Stage;
@@ -21,7 +21,7 @@ use crate::shared::stage::Stage;
 pub(super) fn hero(
     profile: &Entity<Profile>,
     width: Pixels,
-    window: &Window,
+    window: &mut Window,
     cx: &App,
 ) -> PageHero {
     let held = profile.read(cx);
@@ -37,7 +37,7 @@ pub(super) fn hero(
     let room = PageHero::room(width, window, cx);
     let artist = user.and_then(|user| user.artist.clone()).map(|artist| {
         let beside = [follow.as_ref(), copy.as_ref()];
-        artist_button(artist, beside.into_iter().flatten(), room, window)
+        artist_button(artist, beside.into_iter().flatten(), room, window, cx)
     });
 
     PageHero::new("user-hero", title)
@@ -50,7 +50,7 @@ pub(super) fn hero(
             PageHero::shadowed,
         )
         .eyebrow(t!("user-eyebrow"))
-        .when_some(user, |hero, user| hero.meta(facts(user, held, cx)))
+        .when_some(user.and_then(|user| facts(user, held, cx)), PageHero::meta)
         .actions(follow)
         .actions(artist)
         .actions(copy)
@@ -76,26 +76,31 @@ pub(super) fn stage(profile: &Entity<Profile>, bar: &Entity<Scrollbar>, cx: &App
     }
 }
 
-/// The line under the name: the handle, then how many accounts stand on either side.
-fn facts(user: &UserDetail, profile: &Profile, cx: &App) -> HeroMetaStrip {
+/// The line under the name: how many accounts stand on either side, then the handle, which is the
+/// first to go where the line is short. `None` for an account that tells neither.
+fn facts(user: &UserDetail, profile: &Profile, cx: &App) -> Option<HeroMetaStrip> {
+    let handle = user.handle.as_ref();
+    if handle.is_none() && user.followers.is_none() && user.following.is_none() {
+        return None;
+    }
     let listed = profile.has_circles(cx);
-    let strip = match &user.handle {
-        Some(handle) => HeroMetaStrip::new().text(t!("user-handle", handle = handle)),
-        None => HeroMetaStrip::new(),
-    };
-    [
+    let strip = [
         (Circle::Followers, user.followers),
         (Circle::Following, user.following),
     ]
     .into_iter()
     .filter_map(|(circle, count)| Some((Side::of(circle), count?)))
-    .fold(strip, |strip, (side, count)| {
+    .fold(HeroMetaStrip::new(), |strip, (side, count)| {
         strip.item(Count {
             side,
             count,
             // a list of nobody is no page worth opening
             to: (listed && count > 0).then(|| side.page(&user.who.id)),
         })
+    });
+    Some(match handle {
+        Some(handle) => strip.text(t!("user-handle", handle = handle)),
+        None => strip,
     })
 }
 
@@ -131,14 +136,8 @@ fn follow_button(profile: Entity<Profile>, followed: bool) -> Button {
     let reserve = [follow.clone(), following.clone()];
     let button = Button::new("user-follow").reserve(reserve);
     match followed {
-        true => button.label(following).icon("icons/check.svg").outline(),
-        // the outline of the other look takes room as well, so this one leaves as much
-        false => button
-            .label(follow)
-            .icon("icons/plus.svg")
-            .primary()
-            .border_1()
-            .border_color(transparent_black()),
+        true => button.label(following).icon("icons/check.svg").secondary(),
+        false => button.label(follow).icon("icons/plus.svg").primary(),
     }
     .toggled(followed)
     .on_click(move |_, _, cx| profile.update(cx, |profile, cx| profile.toggle_follow(cx)))
@@ -150,28 +149,32 @@ fn artist_button<'a>(
     artist: ItemId,
     beside: impl Iterator<Item = &'a Button>,
     room: Pixels,
-    window: &Window,
+    window: &mut Window,
+    cx: &App,
 ) -> Button {
-    let page = Destination::Artist(SharedString::from(artist.text()));
-    let button = Button::new("user-artist")
-        .icon(PinKind::Artist.icon())
-        .outline()
-        .on_click(move |_, _, cx| navigate(page.clone(), cx));
     let gap = ACTION_GAP.to_pixels(window.rem_size());
     let taken = beside.fold(Pixels::ZERO, |taken, button| {
-        taken + button.measure(window) + gap
+        taken + button.measure(window, cx) + gap
     });
-    let label = t!("user-artist");
-    match taken + Button::width([label.clone()], window) <= room {
-        true => button.label(label),
-        false => button.tooltip("user-artist"),
+    let named = artist_opener(artist.clone()).label(t!("user-artist"));
+    match taken + named.measure(window, cx) <= room {
+        true => named,
+        false => artist_opener(artist).tooltip("user-artist"),
     }
+}
+
+fn artist_opener(artist: ItemId) -> Button {
+    let page = Destination::Artist(SharedString::from(artist.text()));
+    Button::new("user-artist")
+        .icon(PinKind::Artist.icon())
+        .secondary()
+        .on_click(move |_, _, cx| navigate(page.clone(), cx))
 }
 
 fn copy_button(url: String) -> Button {
     Button::new("user-copy-link")
         .icon("icons/link.svg")
         .tooltip("menu-copy-link")
-        .outline()
+        .secondary()
         .on_click(move |_, _, cx| copy_text(url.clone(), "toast-link-copied", cx))
 }

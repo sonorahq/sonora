@@ -19,7 +19,7 @@ use ui::{
     STACKED_LEADING, Text, Theme, clock,
 };
 
-use crate::shared::account::contributor_page;
+use crate::shared::account::{PERSON, contributor_page};
 use crate::shared::ahead::LinkAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
@@ -29,7 +29,6 @@ const PLAYING: &str = "icons/music-2.svg";
 const PAUSE: &str = "icons/pause.svg";
 const UNAVAILABLE: &str = "icons/play-off.svg";
 const HOVER_PRELOAD_DELAY: Duration = Duration::from_millis(200);
-const PERSON: &str = "icons/user.svg";
 
 pub(crate) type Tap = Box<dyn Fn(&mut App)>;
 

@@ -47,7 +47,10 @@ impl People {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => this.refresh(cx),
             SessionEvent::SignedOut => {
+                // the page may still be open, so the next sign-in reads it again
+                let around = this.around.take();
                 this.clear();
+                this.around = around;
                 cx.notify();
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
@@ -189,10 +192,13 @@ impl People {
         self.naming = Some(self.io.load(
             async move { profiles.account(&asked).await },
             |this, read, cx| {
-                match read {
-                    Ok(who) => this.who = Some(who),
-                    Err(error) => log::warn!("people: cannot read whose list this is: {error:#}"),
-                }
+                let around = this.around.as_ref().map(|(id, _)| id.clone());
+                this.who = read
+                    .inspect_err(|error| {
+                        log::warn!("people: cannot read whose list this is: {error:#}");
+                    })
+                    .ok()
+                    .or_else(|| around.map(Contributor::unnamed));
                 cx.notify();
             },
             cx,

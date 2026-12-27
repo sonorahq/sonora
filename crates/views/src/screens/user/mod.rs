@@ -19,13 +19,12 @@ use ui::{ActiveTheme as _, Mode, Scrollbar, Steady, Vacancy};
 pub(crate) use self::people::PeopleView;
 
 use crate::chrome::Chrome;
+use crate::shared::account::{PERSON, own_account};
 use crate::shared::description::Description;
 use crate::shared::page::Page;
 use crate::shared::shelves::{SPARSE, Shelves};
 use crate::shared::trouble;
 
-/// The glyph of an account without a picture.
-const PERSON: &str = "icons/user.svg";
 /// How many lines of what an account wrote about itself show until all of it is asked for.
 const ABOUT_LINES: usize = 3;
 /// How wide that text runs, in covers, so its lines stay readable on a wide page.
@@ -101,9 +100,13 @@ impl UserView {
         let profile = self.profile.read(cx);
         let (loading, ready) = (profile.is_loading(), profile.user().is_some());
         if ready && self.sections.is_empty() {
+            let detail = match profile.id().is_some_and(|id| own_account(id, cx)) {
+                true => t!("user-empty-own"),
+                false => t!("user-empty-detail"),
+            };
             return vec![
                 Vacancy::new(t!("user-empty"))
-                    .detail(t!("user-empty-detail"))
+                    .detail(detail)
                     .icon(PERSON)
                     .spoken("user-empty")
                     .into_any_element(),

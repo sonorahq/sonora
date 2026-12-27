@@ -365,7 +365,8 @@ impl Root {
         let song_detail = cx.new(|cx| SongDetail::new(session.clone(), io.clone(), cx));
         let song = cx.new(|cx| SongView::new(song_detail.clone(), playback.clone(), cx));
 
-        let user_profile = cx.new(|cx| Profile::new(session.clone(), io.clone(), cx));
+        let user_profile =
+            cx.new(|cx| Profile::new(library.clone(), session.clone(), io.clone(), cx));
         let user = cx.new(|cx| UserView::new(user_profile.clone(), playback.clone(), cx));
         let people_list =
             cx.new(|cx| People::new(user_profile.clone(), session.clone(), io.clone(), cx));

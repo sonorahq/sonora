@@ -7,6 +7,9 @@ use music::features::Profiles;
 use router::Destination;
 use state::{Shelf, Sonora};
 
+/// The glyph of an account without a picture.
+pub(crate) const PERSON: &str = "icons/user.svg";
+
 /// The page of the account `id` on the provider of `shelf`, or `None` when that provider keeps no
 /// pages for accounts or the account goes by no id. A name without a page is plain text.
 pub fn account_page(id: &str, shelf: Shelf, cx: &App) -> Option<Destination> {
@@ -28,4 +31,9 @@ pub(crate) fn contributor_page(added: &Contributor, cx: &App) -> Option<Destinat
 pub(crate) fn own_page(cx: &App) -> Option<Destination> {
     let session = Sonora::global(cx).session.read(cx);
     account_page(session.own_page()?, Shelf::Streaming, cx)
+}
+
+/// Whether `id` names the signed-in account.
+pub(crate) fn own_account(id: &str, cx: &App) -> bool {
+    Sonora::global(cx).session.read(cx).own_page() == Some(id)
 }

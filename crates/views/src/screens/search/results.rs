@@ -13,6 +13,7 @@ use ui::{ActiveTheme as _, Card, InlineLinks, Pinnable, Smooth as _, Text, Vacan
 use super::walk::{Part, Way};
 use super::{HitMenu, ListSeat, SearchView, cover, menu, on_search_page, pressed, search_in_bar};
 use crate::chrome::Chrome;
+use crate::shared::account::PERSON;
 use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
@@ -327,7 +328,11 @@ impl SearchView {
         let artists = match hit {
             Hit::Song(track) => &*track.artist_refs,
             Hit::Album(album) => &album.artist_refs[..],
-            Hit::Artist(_) | Hit::Playlist(_) | Hit::Radio(_) | Hit::Station(_) => &[][..],
+            Hit::Artist(_)
+            | Hit::Playlist(_)
+            | Hit::Radio(_)
+            | Hit::Station(_)
+            | Hit::Account(_) => &[][..],
         };
         let caption = match rest.is_empty() || rest == kind.noun() {
             true => div()
@@ -345,6 +350,10 @@ impl SearchView {
             .into_any_element(),
         };
         let name = SharedString::from(state::hit_name(hit).to_owned());
+        // A round picture stands in a round end, unless the corners are to stay tight.
+        let round = theme
+            .capsule(BEST_ART + BEST_PAD * 2.)
+            .max(theme.cover_ground(BEST_ART, BEST_PAD));
 
         Some(
             dressed(
@@ -353,12 +362,11 @@ impl SearchView {
             )
             .cover(cover(hit))
             .map(|card| match kind {
-                // A round picture stands in a round end, unless the corners are to stay tight.
-                Kind::Artist => card.circle().fallback(ui::PinKind::Artist.icon()).smooth(
-                    theme
-                        .capsule(BEST_ART + BEST_PAD * 2.)
-                        .max(theme.cover_ground(BEST_ART, BEST_PAD)),
-                ),
+                Kind::Artist => card
+                    .circle()
+                    .fallback(ui::PinKind::Artist.icon())
+                    .smooth(round),
+                Kind::Account => card.circle().fallback(PERSON).smooth(round),
                 Kind::Radio => card.fallback("icons/radio.svg").stops(),
                 Kind::Station => card.fallback(ui::PinKind::Station.icon()),
                 Kind::Song | Kind::Album | Kind::Playlist => card,

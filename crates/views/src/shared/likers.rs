@@ -26,8 +26,8 @@ const RING: Pixels = px(1.5);
 
 /// Who of the people the listener follows liked a song, as a line of their faces and the names
 /// of the first two, with how many more of them liked it. `ring` is the colour behind the line,
-/// which parts the faces. A face opens that person's page where the provider of `shelf` keeps one. `None` when
-/// none of them liked it.
+/// which parts the faces. A face opens that person's page where the provider of `shelf` keeps one.
+/// `None` when none of them liked it.
 pub(crate) fn liked_by(
     id: &'static str,
     likers: &[Contributor],

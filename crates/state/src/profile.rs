@@ -7,16 +7,17 @@ use std::sync::Arc;
 use gpui::{App, Context, Entity, Task};
 use logic::library::Shelf;
 use music::features::{AccountFollows, Circles, Profiles};
-use music::{GenreItem, ItemId, Playlist, UserDetail};
+use music::{GenreItem, ItemId, Playlist, SavedArtist, UserDetail};
 use tokio::task::AbortHandle;
 
-use crate::{Io, Outcome, Session, SessionEvent, Toasts, join, mosaic};
+use crate::{Io, Library, LibraryEvent, Outcome, Session, SessionEvent, Toasts, join, mosaic};
 
 pub struct Profile {
     id: Option<String>,
     user: Option<Arc<UserDetail>>,
     loading: bool,
     error: Option<String>,
+    library: Entity<Library>,
     session: Entity<Session>,
     io: Io,
     task: Option<Task<()>>,
@@ -28,7 +29,24 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn new(session: Entity<Session>, io: Io, cx: &mut Context<Self>) -> Self {
+    /// The pages of `session`'s provider. `library` keeps the followed artists, whom an account
+    /// that puts out music is one of.
+    pub fn new(
+        library: Entity<Library>,
+        session: Entity<Session>,
+        io: Io,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.subscribe(&library, |this, _, event, cx| {
+            if let LibraryEvent::ArtistFollowed(artist, followed) = event
+                && let Some(user) = this.user.as_mut()
+                && user.artist.as_ref() == Some(&artist.id)
+            {
+                follow(Arc::make_mut(user), *followed);
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn => {
                 if let Some(id) = this.id.clone() {
@@ -37,7 +55,10 @@ impl Profile {
                 }
             }
             SessionEvent::SignedOut => {
+                // the page may still be open, so the next sign-in reads it again
+                let id = this.id.take();
                 this.clear();
+                this.id = id;
                 this.follows.clear();
                 cx.notify();
             }
@@ -50,6 +71,7 @@ impl Profile {
             user: None,
             loading: false,
             error: None,
+            library,
             session,
             io,
             task: None,
@@ -131,7 +153,10 @@ impl Profile {
                         this.user = Some(Arc::new(user));
                         this.build_mosaics(cx);
                     }
-                    Err(reason) => this.error = Some(reason),
+                    Err(reason) => {
+                        log::warn!("profile: cannot read an account: {reason}");
+                        this.error = Some(reason);
+                    }
                 }
                 cx.notify();
             })
@@ -162,6 +187,7 @@ impl Profile {
             return;
         }
 
+        let artist = self.user().and_then(as_artist);
         self.set_followed(&id, !was);
         cx.notify();
         let asked = id.clone();
@@ -176,7 +202,14 @@ impl Profile {
                     this.follows.remove(&id);
                     // the page may have been read again meanwhile, so either answer is set
                     match crate::settled(done, cx) {
-                        Ok(()) => this.set_followed(&id, !was),
+                        Ok(()) => {
+                            this.set_followed(&id, !was);
+                            if let Some(artist) = artist {
+                                this.library.update(cx, |library, cx| {
+                                    library.artist_followed(artist, !was, cx);
+                                });
+                            }
+                        }
                         Err(reason) => {
                             log::warn!("profile: cannot change a follow: {reason}");
                             this.set_followed(&id, was);
@@ -302,6 +335,16 @@ fn playlists(user: &mut UserDetail) -> impl Iterator<Item = &mut Playlist> {
             GenreItem::Playlist(playlist) => Some(playlist),
             _ => None,
         })
+}
+
+/// The followed artist `user` becomes, for an account that also puts out music.
+fn as_artist(user: &UserDetail) -> Option<SavedArtist> {
+    Some(SavedArtist {
+        id: user.artist.clone()?,
+        name: user.who.name.clone(),
+        cover: user.who.avatar.clone(),
+        added_at: None,
+    })
 }
 
 /// Marks `user` as followed or not, one follower more or fewer. Nothing is counted twice when it

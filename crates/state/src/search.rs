@@ -38,7 +38,7 @@ impl Picked for Hit {
             Hit::Album(album) => session.slug_for(&album.id),
             Hit::Playlist(list) => session.slug_for(&list.id),
             Hit::Station(station) => session.slug_for(&station.id),
-            Hit::Radio(_) => None,
+            Hit::Radio(_) | Hit::Account(_) => None,
         };
         let Some(slug) = slug else {
             return;
@@ -452,7 +452,8 @@ impl Search {
                 | Hit::Album(_)
                 | Hit::Playlist(_)
                 | Hit::Radio(_)
-                | Hit::Station(_) => None,
+                | Hit::Station(_)
+                | Hit::Account(_) => None,
             })
             .filter(|id| !self.portraits.urls.contains_key(id.as_str()))
             .collect();

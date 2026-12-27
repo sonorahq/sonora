@@ -10,15 +10,11 @@ use i18n::t;
 use music::{Circle, Contributor, Follower};
 use router::{Destination, Link as _, replace};
 use state::{Peek, People, Shelf};
-use ui::{
-    ActiveTheme as _, Deck, Label, Scrollbar, Skeleton, Steady, TabBar, Tails as _, Text, Vacancy,
-    snapped,
-};
+use ui::{ActiveTheme as _, Deck, Scrollbar, Skeleton, Steady, TabBar, Text, Vacancy, snapped};
 
-use super::PERSON;
 use super::side::{SIDES, Side};
 use crate::chrome::{Chrome, jam};
-use crate::shared::account::account_page;
+use crate::shared::account::{PERSON, account_page};
 use crate::shared::page::Page;
 use crate::shared::person_row::{opening, person_row};
 use crate::shared::shelves::lanes;
@@ -239,13 +235,15 @@ impl RenderOnce for Account {
             })
             .child(jam::adder_face(&who, face))
             .child(
-                Label::new(name)
-                    .heading("people-title", 1)
+                div()
+                    .id("people-title")
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .aria_label(name.clone())
                     .min_w_0()
-                    .truncate()
-                    .tails()
                     .text_size(size)
-                    .font_weight(FontWeight::BOLD),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(ui::ClippedText::new("name", name)),
             )
             .into_any_element()
     }
@@ -269,8 +267,6 @@ fn person_of(person: &Follower, (place, count): (usize, usize), cx: &App) -> Any
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .tails()
                 .font_weight(FontWeight::MEDIUM)
                 .child(ui::ClippedText::new("name", name)),
         );

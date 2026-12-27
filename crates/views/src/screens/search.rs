@@ -72,7 +72,7 @@ impl HitMenu {
             Hit::Album(album) => Some(Self::Album(album.clone())),
             Hit::Playlist(list) => Some(Self::Playlist(list.clone())),
             Hit::Artist(artist) if artist.id.is_some() => Some(Self::Artist(artist.clone())),
-            Hit::Artist(_) => None,
+            Hit::Artist(_) | Hit::Account(_) => None,
         }
     }
 }
@@ -718,7 +718,7 @@ impl SearchView {
     fn open_hit(&mut self, hit: Hit, cx: &mut Context<Self>) {
         match hit {
             Hit::Song(_) | Hit::Radio(_) | Hit::Station(_) => hit.toggle(&self.playback, cx),
-            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Account(_) => {
                 hit.remember(cx);
                 hit.open_page(cx);
             }
@@ -783,6 +783,7 @@ impl SearchView {
             Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => {
                 self.playback.read(cx).engaged(&hit.origin()?, cx)
             }
+            Hit::Account(_) => return None,
         };
         let me = me.clone();
         let hit = hit.clone();
@@ -963,6 +964,7 @@ fn cover(hit: &Hit) -> Option<String> {
         Hit::Playlist(list) => list.cover.clone(),
         Hit::Radio(station) => station.artwork().map(str::to_owned),
         Hit::Station(station) => station.cover.clone(),
+        Hit::Account(account) => account.avatar.clone(),
     }
 }
 

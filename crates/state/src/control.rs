@@ -983,7 +983,7 @@ fn typed(ids: Vec<String>) -> Vec<TrackId> {
 /// list a command could queue.
 fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
     let (kind, media, id, title, by, duration) = match hit {
-        Hit::Radio(_) | Hit::Station(_) => return None,
+        Hit::Radio(_) | Hit::Station(_) | Hit::Account(_) => return None,
         Hit::Song(track) => (
             Kind::Song,
             MediaKind::Track,
@@ -1331,7 +1331,7 @@ fn local_source(hit: Hit) -> Option<Source> {
             Linked::Playlist(playlist.id.to_string()),
         )),
         Hit::Radio(station) => Some(Source::Track(Box::new(station.track()))),
-        Hit::Station(_) => None,
+        Hit::Station(_) | Hit::Account(_) => None,
     }
 }
 

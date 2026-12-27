@@ -31,7 +31,7 @@ impl Part {
         match kind {
             Kind::Song => Self::Songs,
             Kind::Radio | Kind::Station => Self::Stations,
-            Kind::Artist => Self::Artists,
+            Kind::Artist | Kind::Account => Self::Artists,
             Kind::Album => Self::Albums,
             Kind::Playlist => Self::Playlists,
         }
