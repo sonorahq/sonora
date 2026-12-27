@@ -470,6 +470,8 @@ pub struct TableDelegate<S: TableSource> {
     limit: Option<usize>,
     revision: u64,
     locked: Option<&'static [&'static str]>,
+    /// Whether the names of the columns stand over the rows.
+    headed: bool,
 }
 
 impl<S: TableSource> TableDelegate<S> {
@@ -507,6 +509,7 @@ impl<S: TableSource> TableDelegate<S> {
             limit: None,
             revision: 0,
             locked: None,
+            headed: true,
         };
         delegate.reorder(cx);
         delegate
@@ -558,6 +561,21 @@ impl<S: TableSource> TableDelegate<S> {
     pub fn with_column_menu(mut self, locked: &'static [&'static str]) -> Self {
         self.locked = Some(locked);
         self
+    }
+
+    /// Leaves out the names of the columns, for a list too short to sort. The rows start at the
+    /// table's top, and nothing in the table sorts, moves or resizes its columns.
+    pub fn without_head(mut self) -> Self {
+        self.headed = false;
+        self
+    }
+
+    /// How tall the names of the columns stand over the rows, zero without them.
+    fn head_height(&self, window: &Window, cx: &App) -> Pixels {
+        match self.headed {
+            true => snapped(cx.theme().metrics.header, window),
+            false => Pixels::ZERO,
+        }
     }
 
     pub fn with_sort(mut self, field: S::Field, direction: Sort, cx: &App) -> Self {
@@ -1849,7 +1867,7 @@ impl<S: TableSource> TableState<S> {
     fn page_rows(&self, ahead: Pixels, window: &Window, cx: &App) -> usize {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let seen = self.seen(snapped(metrics.header, window), ahead);
+        let seen = self.seen(self.delegate.head_height(window, cx), ahead);
         let band = seen.end - seen.start;
 
         ((band / row).floor() as usize).saturating_sub(1).max(1)
@@ -1875,7 +1893,7 @@ impl<S: TableSource> TableState<S> {
     fn in_view(&self, ahead: Pixels, window: &Window, cx: &App) -> Option<RangeInclusive<usize>> {
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = self.delegate.head_height(window, cx);
         let seen = self.seen(head, ahead);
         if seen.end <= seen.start {
             return None;
@@ -1935,7 +1953,7 @@ impl<S: TableSource> TableState<S> {
 
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = self.delegate.head_height(window, cx);
         let top = head + row * self.delegate.slot_of(display) as f32;
         let ahead = self.ahead(glided, cx);
         let seen = self.seen(head, ahead);
@@ -3132,7 +3150,7 @@ impl<S: TableSource> Render for TableState<S> {
 
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
-        let head = snapped(metrics.header, window);
+        let head = self.delegate.head_height(window, cx);
         let placeholders = self.placeholders(row, cx);
         let height = self.height(head, row, self.delegate.slots().max(placeholders));
         let pinned = snapped(self.viewport.top.clamp(Pixels::ZERO, height - head), window);
@@ -3267,7 +3285,7 @@ impl<S: TableSource> Render for TableState<S> {
             .when_some(shade, |this, shade| this.child(shade))
             // The head blocks the pointer from the scroller behind it, so it starts the
             // scroller's middle-button auto-scroll itself.
-            .when(overhead.head > 0., |this| {
+            .when(self.delegate.headed && overhead.head > 0., |this| {
                 this.child(
                     div()
                         .block_mouse_except_scroll()
@@ -3360,6 +3378,8 @@ pub trait Listing {
     fn sortables(&self, cx: &App) -> Vec<SortAxis>;
     fn cycle_sort(&self, column: &str, cx: &mut App);
     fn row_count(&self, cx: &App) -> usize;
+    /// How tall the names of the columns stand over the rows, zero for a table without them.
+    fn head_height(&self, window: &Window, cx: &App) -> Pixels;
     fn filters(&self, cx: &App) -> Vec<Filter>;
     fn filter(&self, change: FilterChange, cx: &mut App);
     fn filtering(&self, cx: &App) -> bool;
@@ -3435,6 +3455,10 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn row_count(&self, cx: &App) -> usize {
         self.read(cx).delegate().row_count()
+    }
+
+    fn head_height(&self, window: &Window, cx: &App) -> Pixels {
+        self.read(cx).delegate().head_height(window, cx)
     }
 
     fn filters(&self, cx: &App) -> Vec<Filter> {
