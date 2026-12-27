@@ -229,6 +229,7 @@ fn main() -> ExitCode {
         }
         ui::Theme::init(look, &overrides, cx);
         ui::set_artwork_variants(thumbnail_at, cx);
+        ui::set_artwork_originals(original_at, cx);
 
         let lingers = tray::install(show_window, toggle_window, cx);
         if lingers {
@@ -346,6 +347,28 @@ fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
     THUMBNAILS
         .iter()
         .find_map(|thumbnail| thumbnail(cover, edge))
+}
+
+/// The unmodified art behind a Subsonic cover url. Some servers only keep a cover's animation
+/// in the original, so the player asks for it when the sized copy is a still. Only the exact url
+/// shape Sonora's Subsonic client hands out is rewritten; other services' urls and reshaped
+/// urls are refused.
+fn original_at(cover: &str) -> Option<String> {
+    let (base, size) = cover.rsplit_once("&size=")?;
+    let (signed, id) = base.rsplit_once("&id=")?;
+    let (origin, _) = signed.split_once("/rest/getCoverArt?")?;
+    let authority = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))?;
+    if size.is_empty()
+        || id.is_empty()
+        || id.contains('&')
+        || authority.is_empty()
+        || authority.contains(['?', '#'])
+    {
+        return None;
+    }
+    Some(base.to_owned())
 }
 
 /// The page a link opens on, for the kinds of link that open a page.
@@ -927,5 +950,36 @@ mod tests {
     fn a_minimized_or_closed_window_is_shown() {
         assert_eq!(window_action(Some(false)), WindowAction::Show);
         assert_eq!(window_action(None), WindowAction::Show);
+    }
+
+    const SUBSONIC_COVERS: &str = "https://navidrome.example/rest/getCoverArt?u=de%40ep.me&t=token&s=salt&v=1.16.1&c=sonora&f=json";
+
+    #[test]
+    fn original_at_drops_the_size_of_a_subsonic_cover() {
+        let sized = format!("{SUBSONIC_COVERS}&id=al-1&size=300");
+        assert_eq!(
+            original_at(&sized).as_deref(),
+            Some(format!("{SUBSONIC_COVERS}&id=al-1").as_str())
+        );
+    }
+
+    #[test]
+    fn original_at_refuses_other_services_and_reshaped_cover_urls() {
+        let other_service =
+            "https://jellyfin.example/Items/abc/Images/Primary?tag=1&id=al-1&size=300";
+        assert_eq!(original_at(other_service), None);
+        assert_eq!(
+            original_at("file:///rest/getCoverArt?u=de%40ep.me&id=al-1&size=300"),
+            None
+        );
+        assert_eq!(original_at(&format!("{SUBSONIC_COVERS}&id=al-1")), None);
+        assert_eq!(
+            original_at(&format!("{SUBSONIC_COVERS}&id=&size=300")),
+            None
+        );
+        assert_eq!(
+            original_at(&format!("{SUBSONIC_COVERS}&id=al-1&x=1&size=300")),
+            None
+        );
     }
 }

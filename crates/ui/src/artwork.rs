@@ -7,6 +7,7 @@ use crate::theme::{ActiveTheme as _, legible};
 use fast_image_resize::images::CroppedImage;
 use fast_image_resize::{FilterType, ResizeAlg, ResizeError, ResizeOptions, Resizer};
 use futures::channel::oneshot;
+use futures::future::BoxFuture;
 use futures::{AsyncReadExt as _, FutureExt as _};
 use gpui::prelude::*;
 use gpui::{
@@ -17,7 +18,7 @@ use gpui::{
 };
 use image::{
     AnimationDecoder, ColorType, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage,
-    codecs::{gif::GifDecoder, webp::WebPDecoder},
+    codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
     imageops,
 };
 use std::cell::Cell;
@@ -61,6 +62,9 @@ const PALETTE_EDGE: u32 = 128;
 /// Set on a decode edge when the image keeps its own aspect and is scaled to that width, for
 /// banners that a square crop would cut down. A wide decode never stands in for a square one.
 const WIDE: u32 = 1 << 31;
+/// Set on a decode edge when the cover should play every frame of an animated GIF, WebP or APNG.
+/// Other covers keep the first frame, so lists never pay for an animation nobody asked to see.
+const ANIMATED: u32 = 1 << 30;
 const GRACE: Duration = Duration::from_secs(5);
 const KEEP_ITEMS: usize = 96;
 const IDLE: Duration = Duration::from_secs(120);
@@ -103,6 +107,12 @@ type ArtworkKey = (Picture, u32);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Picture {
     Cover(Resource),
+    /// A cover that may play the animation of `fallback` instead when `cover` is a still, as an
+    /// album's own art can when a track's own cover cannot animate.
+    AnimatedCover {
+        cover: Resource,
+        fallback: Resource,
+    },
     /// The ground of the plate called `name`, on its cover when it has one. Its edge is the width
     /// it is drawn at.
     Ground {
@@ -132,6 +142,8 @@ struct ArtworkSource {
 }
 
 type ArtworkResize = fn(&str, u32) -> Option<String>;
+type ArtworkOriginal = fn(&str) -> Option<String>;
+type Fetched = BoxFuture<'static, Result<Vec<u8>, ImageCacheError>>;
 
 struct ArtworkVariants(ArtworkResize);
 
@@ -140,6 +152,16 @@ impl Global for ArtworkVariants {}
 /// Registers a CDN variant selector for artwork that has a known decode size.
 pub fn set_artwork_variants(resize: ArtworkResize, cx: &mut App) {
     cx.set_global(ArtworkVariants(resize));
+}
+
+struct ArtworkOriginals(ArtworkOriginal);
+
+impl Global for ArtworkOriginals {}
+
+/// Registers the resolver for a cover's unmodified original, fetched when an animated cover is
+/// wanted but the sized copy is static. Only the urls the provider handed out are rewritten.
+pub fn set_artwork_originals(original: ArtworkOriginal, cx: &mut App) {
+    cx.set_global(ArtworkOriginals(original));
 }
 
 #[derive(Clone)]
@@ -216,12 +238,18 @@ impl Asset for ArtworkAssetLoader {
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         match source.picture {
             Picture::Cover(resource) => load_cover(resource, source.edge, cx).boxed(),
+            Picture::AnimatedCover { cover, .. } => load_cover(cover, source.edge, cx).boxed(),
             Picture::Ground { name, cover } => load_ground(name, cover, source.edge, cx).boxed(),
         }
     }
 }
 
 /// Loads and decodes the cover at `resource` for drawing at `edge`.
+///
+/// An animated cover decodes every frame its primary copy holds and returns at once, even when
+/// that copy is only a still. The cache then asks in the background for the provider's original
+/// or the album's fallback animation and swaps it in when one has more than one frame, so a
+/// slow original never keeps the still off screen.
 fn load_cover(
     resource: Resource,
     edge: u32,
@@ -229,13 +257,8 @@ fn load_cover(
 ) -> impl std::future::Future<Output = Result<Decoded, ImageCacheError>> + Send + 'static {
     // the app's own drawings are the only vector pictures shown as covers
     let svg_renderer = matches!(resource, Resource::Embedded(_)).then(|| cx.svg_renderer());
-    let variant = match &resource {
-        Resource::Uri(uri) if edge > 0 && edge & WIDE == 0 => cx
-            .try_global::<ArtworkVariants>()
-            .and_then(|variants| (variants.0)(uri.as_ref(), edge))
-            .filter(|variant| variant != uri.as_ref()),
-        _ => None,
-    };
+    let animated = edge & ANIMATED != 0;
+    let variant = cover_variant(&resource, edge, cx);
     let bytes = fetch(resource, variant, cx);
 
     async move {
@@ -251,14 +274,85 @@ fn load_cover(
             let palette = of_image(&image);
             return Ok(Decoded { image, palette });
         };
-        on_decoder(move || {
-            let image = Arc::new(RenderImage::new(raster_frames(&bytes, format, edge)?));
-            let palette = of_image(&image);
-            Ok(Decoded { image, palette })
-        })
-        .await
-        .unwrap_or_else(|| Err(ImageCacheError::Asset("artwork decoder stopped".into())))
+        let frames = on_decoder(move || raster_frames(&bytes, format, edge, animated))
+            .await
+            .unwrap_or_else(|| Err(ImageCacheError::Asset("artwork decoder stopped".into())))?;
+        let image = Arc::new(RenderImage::new(frames));
+        let palette = of_image(&image);
+        Ok(Decoded { image, palette })
     }
+}
+
+/// The address a `cover_variant` or `cover_original` returned, as a resource this file can fetch.
+fn uri_resource(url: &str) -> Resource {
+    Resource::Uri(SharedUri::from(url.to_owned()))
+}
+
+/// The sized copy of `resource` a provider offers for drawing at `edge`, when it is a smaller
+/// copy than the cover's own address. A wide cover is never swapped for a square one.
+fn cover_variant(resource: &Resource, edge: u32, cx: &App) -> Option<String> {
+    let size = edge & !(WIDE | ANIMATED);
+    match resource {
+        Resource::Uri(uri) if size > 0 && edge & WIDE == 0 => cx
+            .try_global::<ArtworkVariants>()
+            .and_then(|variants| (variants.0)(uri.as_ref(), size))
+            .filter(|variant| variant != uri.as_ref()),
+        _ => None,
+    }
+}
+
+/// The unmodified original of `resource` when the provider registered a resolver for it.
+fn cover_original(resource: &Resource, cx: &App) -> Option<String> {
+    let Resource::Uri(uri) = resource else {
+        return None;
+    };
+    cx.try_global::<ArtworkOriginals>()
+        .and_then(|originals| (originals.0)(uri.as_ref()))
+        .filter(|original| original != uri.as_ref())
+}
+
+/// The extra requests that may hold an animation for an animated `picture` whose primary copy
+/// is a still: the cover's original, then the album's fallback, sized copy first and original
+/// second.
+fn animation_candidates(picture: &Picture, edge: u32, cx: &App) -> Vec<Fetched> {
+    let original = |resource: &Resource| {
+        cover_original(resource, cx)
+            .map(|original| fetch(uri_resource(&original), None, cx).boxed())
+    };
+    let mut candidates: Vec<Fetched> = Vec::new();
+    match picture {
+        Picture::Cover(resource) => candidates.extend(original(resource)),
+        Picture::AnimatedCover { cover, fallback } => {
+            candidates.extend(original(cover));
+            candidates.push(fetch(fallback.clone(), cover_variant(fallback, edge, cx), cx).boxed());
+            candidates.extend(original(fallback));
+        }
+        Picture::Ground { .. } => {}
+    }
+    candidates
+}
+
+/// The frames of a candidate cover as an animation, or none when its bytes are not an image
+/// with more than one frame, so a still fallback never replaces the cover the caller already
+/// chose.
+async fn animation(bytes: Result<Vec<u8>, ImageCacheError>, edge: u32) -> Option<Vec<Frame>> {
+    let bytes = bytes.ok()?;
+    let format = image::guess_format(&bytes).ok()?;
+    on_decoder(move || raster_frames(&bytes, format, edge, true))
+        .await
+        .and_then(Result::ok)
+        .filter(|frames| frames.len() > 1)
+}
+
+/// The first candidate whose bytes hold an animation, in the order [`animation_candidates`]
+/// lists them.
+async fn first_animation(candidates: Vec<Fetched>, edge: u32) -> Option<Vec<Frame>> {
+    for candidate in candidates {
+        if let Some(frames) = animation(candidate.await, edge).await {
+            return Some(frames);
+        }
+    }
+    None
 }
 
 /// Draws the ground of the plate called `name`, `width` pixels wide. One whose picture does not
@@ -342,13 +436,14 @@ fn raster_frames(
     bytes: &[u8],
     format: ImageFormat,
     edge: u32,
+    animated: bool,
 ) -> Result<Vec<Frame>, ImageCacheError> {
     match format {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
             decoder.set_limits(Limits::default())?;
             affordable(&decoder)?;
-            animated_frames(decoder, edge)
+            animated_frames(decoder, edge, animated)
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
@@ -357,7 +452,16 @@ fn raster_frames(
                 let (width, height) = decoder.dimensions();
                 Limits::default().reserve_buffer(width, height, ColorType::Rgba8)?;
                 let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
-                animated_frames(decoder, edge)
+                animated_frames(decoder, edge, animated)
+            } else {
+                static_frame(decoder, edge)
+            }
+        }
+        ImageFormat::Png if animated => {
+            // The animated decoder shares these limits for its canvas and every frame it mixes.
+            let decoder = PngDecoder::with_limits(Cursor::new(bytes), Limits::default())?;
+            if decoder.is_apng()? {
+                animated_frames(decoder.apng()?, edge, true)
             } else {
                 static_frame(decoder, edge)
             }
@@ -388,11 +492,13 @@ fn static_frame(mut decoder: impl ImageDecoder, edge: u32) -> Result<Vec<Frame>,
     Ok(vec![Frame::new(artwork_frame(image, edge))])
 }
 
-/// Every frame of an animation at `edge`, up to the first one that is broken or past what an animated
-/// cover may take.
+/// The frames of an animation at `edge` a cover may take: every one when `animated`, otherwise
+/// only the first still. Playback stops at the first broken frame or once the frames outgrow
+/// what an animated cover may hold.
 fn animated_frames<'a>(
     decoder: impl AnimationDecoder<'a>,
     edge: u32,
+    animated: bool,
 ) -> Result<Vec<Frame>, ImageCacheError> {
     let mut frames = Vec::new();
     let (mut held, mut worked) = (0_usize, 0_usize);
@@ -411,6 +517,9 @@ fn animated_frames<'a>(
                     break;
                 }
                 frames.push(Frame::from_parts(image, 0, 0, delay));
+                if !animated {
+                    break;
+                }
             }
             // a decoder may answer with the same error for ever
             Err(error) => {
@@ -437,7 +546,7 @@ fn animated_frames<'a>(
 fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
     let (width, height) = (image.width(), image.height());
     if edge & WIDE != 0 {
-        let wide = edge & !WIDE;
+        let wide = edge & !(WIDE | ANIMATED);
         let most = width.saturating_mul(TALLEST);
         let (image, height) = match height > most {
             true => (image.crop_imm(0, (height - most) / 2, width, most), most),
@@ -461,6 +570,7 @@ fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
         bgra(&mut image);
         return image;
     }
+    let edge = edge & !ANIMATED;
     let side = width.min(height);
     let (left, top) = ((width - side) / 2, (height - side) / 2);
     let image = match edge == 0 || side <= edge {
@@ -601,13 +711,15 @@ impl Held {
         self.items.get_mut(key)
     }
 
-    fn insert(&mut self, key: ArtworkKey, cached: Cached) {
+    fn insert(&mut self, key: ArtworkKey, cached: Cached) -> Option<Cached> {
         self.bytes = self.bytes.saturating_add(cached.bytes);
         let (resource, edge) = (key.0.clone(), key.1);
-        match self.items.insert(key, cached) {
+        let replaced = self.items.insert(key, cached);
+        match &replaced {
             Some(replaced) => self.bytes = self.bytes.saturating_sub(replaced.bytes),
             None => self.edges.entry(resource).or_default().push(edge),
         }
+        replaced
     }
 
     fn remove(&mut self, key: &ArtworkKey) -> Option<Cached> {
@@ -684,6 +796,10 @@ struct ArtworkCache {
     condemned_soft: Vec<Arc<RenderImage>>,
     condemned_at: Option<Instant>,
     pending: HashMap<ArtworkKey, Instant>,
+    /// Animated covers whose still has landed and whose optional animation is still being
+    /// looked for, each under the number of the job that looks for it.
+    upgrading: HashMap<ArtworkKey, u64>,
+    upgrades: u64,
     soft: HashMap<ArtworkKey, Soft>,
     softening: Softening,
     /// The palette of every cover decoded this run, kept apart from the frames
@@ -711,6 +827,8 @@ impl ArtworkCache {
             condemned_soft: Vec::new(),
             condemned_at: None,
             pending: HashMap::new(),
+            upgrading: HashMap::new(),
+            upgrades: 0,
             soft: HashMap::new(),
             softening: Softening::default(),
             tints: HashMap::new(),
@@ -742,19 +860,85 @@ impl ArtworkCache {
             self.tints.insert(resource.0.clone(), decoded.palette);
         }
         let value = decoded.map(|decoded| decoded.image);
+        let still = value.as_ref().is_ok_and(|image| image.frame_count() == 1);
+        let candidates = match still && resource.1 & ANIMATED != 0 {
+            true => animation_candidates(&resource.0, resource.1, cx),
+            false => Vec::new(),
+        };
         let bytes = value.as_ref().map_or(0, |image| image_bytes(image));
         advance_epoch();
         self.held.insert(
-            resource,
+            resource.clone(),
             Cached {
                 value,
                 bytes,
                 used: Instant::now(),
             },
         );
+        if !candidates.is_empty() {
+            self.upgrade(resource, candidates, cx);
+        }
 
         self.trim(cx);
         self.arm_sweep(cx);
+    }
+
+    /// Looks in the background for an animation to replace the still just stored under `key`,
+    /// leaving the still on screen until one arrives.
+    fn upgrade(&mut self, key: ArtworkKey, candidates: Vec<Fetched>, cx: &mut App) {
+        if self.upgrading.contains_key(&key) {
+            return;
+        }
+        self.upgrades = self.upgrades.wrapping_add(1);
+        let job = self.upgrades;
+        self.upgrading.insert(key.clone(), job);
+        let edge = key.1;
+        let this = self.this.clone();
+        cx.spawn(async move |cx| {
+            let frames = first_animation(candidates, edge).await;
+            this.update(cx, |this, cx| this.upgraded(key, job, frames, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Swaps in the animation found for the still under `key`, when the cache still waits for
+    /// this job and still holds the cover. A cover that found no animation, was condemned, or
+    /// whose cache was cleared keeps what it already showed.
+    fn upgraded(&mut self, key: ArtworkKey, job: u64, frames: Option<Vec<Frame>>, cx: &mut App) {
+        if self.upgrading.get(&key) != Some(&job) {
+            return;
+        }
+        self.upgrading.remove(&key);
+        let Some(frames) = frames else {
+            return;
+        };
+        if !self.held.contains(&key) {
+            return;
+        }
+        let image = Arc::new(RenderImage::new(frames));
+        let palette = of_image(&image);
+        let bytes = image_bytes(&image);
+        let previous = self.held.insert(
+            key.clone(),
+            Cached {
+                value: Ok(image),
+                bytes,
+                used: Instant::now(),
+            },
+        );
+        self.tints.insert(key.0, palette);
+        advance_epoch();
+        if let Some(Cached {
+            value: Ok(previous),
+            ..
+        }) = previous
+        {
+            cx.drop_image(previous, None);
+        }
+        self.trim(cx);
+        self.arm_sweep(cx);
+        cx.refresh_windows();
     }
 
     /// Drops the palettes of covers no longer held, once the map has grown past
@@ -900,6 +1084,7 @@ impl ArtworkCache {
         self.condemned_soft
             .extend(self.soft.drain().map(|(_, soft)| soft.image));
         self.softening.clear();
+        self.upgrading.clear();
         advance_epoch();
         self.release(cx);
     }
@@ -1227,9 +1412,10 @@ fn sample_edge(size: Pixels, window: &Window) -> u32 {
 }
 
 /// Whether a decode at `held` may stand in for one at `edge`: the same shape, square or wide,
-/// at no less than half the size.
+/// and the same still or animated mode, at no less than half the size.
 fn near(held: u32, edge: u32) -> bool {
-    held & WIDE == edge & WIDE && held & !WIDE >= (edge & !WIDE) / 2
+    let flags = WIDE | ANIMATED;
+    held & flags == edge & flags && held & !flags >= (edge & !flags) / 2
 }
 
 pub(crate) fn resource(url: impl Into<SharedString>) -> Resource {
@@ -1487,6 +1673,10 @@ pub struct Artwork {
     fallback: SharedString,
     accent: bool,
     soft: bool,
+    animated: bool,
+    /// A second cover whose animation plays when `url` is a still, such as an album's own art
+    /// beside a track's still cover.
+    animated_fallback: Option<SharedString>,
     overlay: bool,
     /// Whether the cover goes without the thin outline along its edge.
     bare: bool,
@@ -1506,6 +1696,8 @@ impl Artwork {
             circle: false,
             radius: None,
             soft: false,
+            animated: false,
+            animated_fallback: None,
             overlay: false,
             bare: false,
             fallback: FALLBACK_ICON.into(),
@@ -1553,6 +1745,22 @@ impl Artwork {
         self
     }
 
+    /// Plays every frame of an animated cover. Off by default, so a still cover stays a still
+    /// and a list never animates. A still server copy of an animated cover is replaced by the
+    /// original when the provider can name one.
+    pub fn animated(mut self, animated: bool) -> Self {
+        self.animated = animated;
+        self
+    }
+
+    /// Plays the animation of `fallback` when the cover at `url` is a still, as an album's own
+    /// animated cover can stand in for a track's still cover. A cover that animates itself keeps
+    /// its own frames, and nothing is fetched when `animated` is off.
+    pub fn animated_fallback(mut self, fallback: impl Into<SharedString>) -> Self {
+        self.animated_fallback = Some(fallback.into());
+        self
+    }
+
     /// Keeps the whole image inside the square instead of cropping it to fill, for art whose
     /// edges matter, as in the full-size cover view.
     pub fn contain(mut self) -> Self {
@@ -1570,8 +1778,28 @@ impl Artwork {
     /// Whether the artwork cache holds `url` decoded for drawing at `size`, or near enough to
     /// stand in for it, for an overlay that fades in only once it has something to show.
     pub fn decoded(url: &str, size: Pixels, window: &Window, cx: &mut App) -> bool {
+        Self::decoded_with(url, size, false, window, cx)
+    }
+
+    /// The same check for a cover drawn with [`Artwork::animated`], which is held apart from its
+    /// still copy.
+    pub fn decoded_animated(url: &str, size: Pixels, window: &Window, cx: &mut App) -> bool {
+        Self::decoded_with(url, size, true, window, cx)
+    }
+
+    fn decoded_with(
+        url: &str,
+        size: Pixels,
+        animated: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> bool {
         let cache = ArtworkCache::entity(cx);
-        let edge = sample_edge(snapped(size, window), window);
+        let edge = sample_edge(snapped(size, window), window)
+            | match animated {
+                true => ANIMATED,
+                false => 0,
+            };
         cache
             .read(cx)
             .holds(&Picture::Cover(resource(url.to_owned())), edge, false)
@@ -1620,6 +1848,8 @@ impl RenderOnce for Artwork {
             fallback,
             accent,
             soft,
+            animated,
+            animated_fallback,
             overlay,
             bare,
             fit,
@@ -1654,12 +1884,23 @@ impl RenderOnce for Artwork {
         match url {
             Some(url) => {
                 let cache = ArtworkCache::entity(cx);
-                let resource = Picture::Cover(resource(url));
-                let sampled = sample.map_or(size, |sample| snapped(sample, window));
-                let edge = match wide {
-                    true => sample_edge(sampled, window) | WIDE,
-                    false => sample_edge(sampled, window),
+                let resource = match (animated, animated_fallback) {
+                    (true, Some(fallback)) => Picture::AnimatedCover {
+                        cover: resource(url.clone()),
+                        fallback: resource(fallback),
+                    },
+                    _ => Picture::Cover(resource(url.clone())),
                 };
+                let sampled = sample.map_or(size, |sample| snapped(sample, window));
+                let edge = sample_edge(sampled, window)
+                    | match wide {
+                        true => WIDE,
+                        false => 0,
+                    }
+                    | match animated {
+                        true => ANIMATED,
+                        false => 0,
+                    };
                 if PREFETCHING.get() {
                     let loaded =
                         cache.update(cx, |cache, cx| cache.load_at(&resource, edge, window, cx));
@@ -1732,13 +1973,16 @@ impl RenderOnce for Artwork {
                             )
                         })
                         .child(
+                            // gpui keys frame playback and the redraw of an animated image on
+                            // the image's own element id, so it needs one to play at all.
                             img(source)
                                 .image_cache(&cache)
                                 .w(size)
                                 .h(tall)
                                 .object_fit(fit)
                                 .smooth(rounded)
-                                .with_fallback(placeholder),
+                                .with_fallback(placeholder)
+                                .id((url, edge as usize)),
                         )
                         .when(!bare, |this| this.child(outline(rounded, outlined))),
                     interactivity,
@@ -1883,7 +2127,7 @@ mod tests {
             ))])
             .unwrap();
         bytes[6..10].copy_from_slice(&[0, 64, 0, 64]);
-        assert!(raster_frames(&bytes, ImageFormat::Gif, 64).is_err());
+        assert!(raster_frames(&bytes, ImageFormat::Gif, 64, true).is_err());
     }
 
     /// Every frame of a tiny animation can cover a large canvas, so what is kept adds up.
@@ -1894,7 +2138,7 @@ mod tests {
         GifEncoder::new(&mut bytes)
             .encode_frames((0..40).map(|_| frame()))
             .unwrap();
-        let frames = raster_frames(&bytes, ImageFormat::Gif, 0).unwrap();
+        let frames = raster_frames(&bytes, ImageFormat::Gif, 0, true).unwrap();
         assert_eq!(frames.len(), ANIMATION_BYTES / (1024 * 1024 * 4));
     }
 
@@ -1905,7 +2149,8 @@ mod tests {
             137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 15, 66, 64, 127, 255,
             255, 255, 8, 6, 0, 0, 0, 38, 34, 175, 243, 0, 0, 0, 0, 73, 68, 65, 84, 53, 175, 6, 30,
         ];
-        assert!(raster_frames(&bytes, ImageFormat::Png, 64).is_err());
+        assert!(raster_frames(&bytes, ImageFormat::Png, 64, false).is_err());
+        assert!(raster_frames(&bytes, ImageFormat::Png, 64, true).is_err());
     }
 
     #[test]
@@ -1948,11 +2193,97 @@ mod tests {
             ])
             .unwrap();
 
-        let frames = raster_frames(&bytes, ImageFormat::Gif, 64).unwrap();
+        let frames = raster_frames(&bytes, ImageFormat::Gif, 64, true).unwrap();
 
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0].buffer().dimensions(), (64, 64));
         assert_eq!(frames[0].delay(), Delay::from_numer_denom_ms(80, 1));
         assert_eq!(frames[1].delay(), Delay::from_numer_denom_ms(120, 1));
+
+        let still = raster_frames(&bytes, ImageFormat::Gif, 64, false).unwrap();
+        assert_eq!(still.len(), 1);
+        assert_eq!(still[0].delay(), Delay::from_numer_denom_ms(80, 1));
+    }
+
+    /// An animated PNG keeps its frames only when a surface asks for animation, and plays them
+    /// with the delays the file gives.
+    #[test]
+    fn an_apng_cover_plays_only_when_animated() {
+        let bytes = include_bytes!("../tests/fixtures/two-frame.png");
+
+        let frames = raster_frames(bytes, ImageFormat::Png, 0, true).unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].delay(), Delay::from_numer_denom_ms(80, 1));
+        assert_eq!(frames[1].delay(), Delay::from_numer_denom_ms(120, 1));
+
+        let still = raster_frames(bytes, ImageFormat::Png, 0, false).unwrap();
+        assert_eq!(still.len(), 1);
+    }
+
+    /// A fallback only replaces a still cover when it really animates, so a one-frame fallback
+    /// or one that fails to load leaves the primary cover alone.
+    #[test]
+    fn only_an_animated_fallback_replaces_a_still() {
+        let gif = |frames: usize| {
+            let mut bytes = Vec::new();
+            GifEncoder::new(&mut bytes)
+                .encode_frames(
+                    (0..frames)
+                        .map(|_| Frame::new(RgbaImage::from_pixel(8, 8, Rgba([4, 5, 6, 255])))),
+                )
+                .unwrap();
+            bytes
+        };
+        assert!(futures::executor::block_on(animation(Ok(gif(1)), 0)).is_none());
+        assert_eq!(
+            futures::executor::block_on(animation(Ok(gif(2)), 0)).map(|frames| frames.len()),
+            Some(2)
+        );
+        let failed = Err(ImageCacheError::Asset("no cover".into()));
+        assert!(futures::executor::block_on(animation(failed, 0)).is_none());
+    }
+
+    /// The background upgrade keeps the first candidate that really animates, skipping a
+    /// failed one and a still ahead of it.
+    #[test]
+    fn first_animation_skips_failed_and_still_candidates() {
+        use futures::FutureExt as _;
+
+        let gif = |frames: usize| {
+            let mut bytes = Vec::new();
+            GifEncoder::new(&mut bytes)
+                .encode_frames(
+                    (0..frames)
+                        .map(|_| Frame::new(RgbaImage::from_pixel(8, 8, Rgba([4, 5, 6, 255])))),
+                )
+                .unwrap();
+            bytes
+        };
+        let failed = Err(ImageCacheError::Asset("no cover".into()));
+        let candidates: Vec<Fetched> = vec![
+            futures::future::ready(failed).boxed(),
+            futures::future::ready(Ok(gif(1))).boxed(),
+            futures::future::ready(Ok(gif(2))).boxed(),
+            futures::future::ready(Ok(gif(3))).boxed(),
+        ];
+        let frames = futures::executor::block_on(first_animation(candidates, 0)).unwrap();
+        assert_eq!(frames.len(), 2);
+    }
+
+    /// A still decode never stands in for an animated one, or the other way around, and the
+    /// animation flag never counts as part of the edge.
+    #[test]
+    fn animation_sets_decodes_apart_from_stills() {
+        assert!(!near(64 | ANIMATED, 64));
+        assert!(!near(64, 64 | ANIMATED));
+        assert!(near(128 | ANIMATED, 64 | ANIMATED));
+        assert_eq!(
+            artwork_frame(
+                DynamicImage::ImageRgba8(RgbaImage::from_pixel(16, 16, Rgba([1, 2, 3, 255]))),
+                8 | ANIMATED
+            )
+            .dimensions(),
+            (8, 8)
+        );
     }
 }
