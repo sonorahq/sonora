@@ -14,13 +14,14 @@ use crate::shared::format;
 use i18n::t;
 use music::features::{ArtistBios, BannerShape, Playcounts};
 use music::{ItemId, ReleaseType, SavedArtist, Track};
+use router::{Destination, navigate};
 use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
 use ui::{
-    Button, CELL_PADDING, Card, Deck, Label, MIN_CONTENT, Modal, Mode, Pending, Picker, Pin,
-    PinKind, Popovers, Popup, Scrollbar, Steady, TabBar, TableDelegate, TableEvent, TableState,
-    Text, scrolled, snapped,
+    Button, CELL_PADDING, Card, Deck, Label, MIN_CONTENT, Mode, Pending, Picker, Pin, PinKind,
+    Popovers, Popup, Scrollbar, Steady, TabBar, TableDelegate, TableEvent, TableState, Text,
+    scrolled, snapped,
 };
 
 use crate::chrome::tools;
@@ -46,27 +47,22 @@ use crate::shared::unfold::unfold;
 const SECTION: &str = "artist";
 const RELEASE_ROWS: usize = 2;
 const LISTED: usize = 5;
-const LISTED_MAX: usize = 10;
-/// The favorites dialog gives two song columns enough room for titles and controls.
-const FAVORITES_WIDTH: f32 = 5.;
 
-/// The popular tracks the list can expand to. The table caps how many show, so the collapsed
-/// list is the head of the expanded one.
+/// The popular tracks, of which the table shows the first few.
 struct ArtistTracks {
     detail: Entity<ArtistDetail>,
 }
 
 impl Tracks for ArtistTracks {
     fn tracks<'a>(&self, cx: &'a App) -> Joined<'a, Track> {
-        let tracks = self.detail.read(cx).tracks();
-        tracks[..LISTED_MAX.min(tracks.len())].into()
+        self.detail.read(cx).tracks().into()
     }
 
     fn is_loading(&self, cx: &App) -> bool {
         self.detail.read(cx).is_loading()
     }
 
-    /// As many rows as the list shows before it is expanded.
+    /// As many rows as the list shows.
     fn pending(&self, cx: &App) -> Option<Pending> {
         self.is_loading(cx).then_some(Pending::Rows(LISTED))
     }
@@ -85,10 +81,7 @@ pub(crate) struct ArtistView {
     scrollbar: Entity<Scrollbar>,
     about_bar: Entity<Scrollbar>,
     about_open: bool,
-    favorites_open: bool,
     table: Entity<TableState<TrackSource>>,
-    /// How many popular tracks the list shows, `LISTED` or `LISTED_MAX`.
-    shown: usize,
     mode: Mode,
     popular: Rc<Vec<Track>>,
     /// Whether the popular table holds the keys the workspace walks lists with, which it lets go
@@ -152,7 +145,10 @@ impl ArtistView {
                 }
             })
             .with_liked(Sonora::global(cx).library.clone())
-            .with_artist(detail.clone());
+            .with_artist({
+                let detail = detail.clone();
+                move |cx| Some(detail.read(cx).artist()?.name.clone())
+            });
             let source = source.table(cx.weak_entity());
             let mut delegate = TableDelegate::new(source, width, cx).without_head();
             delegate.set_limit(Some(LISTED), cx);
@@ -181,8 +177,6 @@ impl ArtistView {
                 this.release_padding = Pixels::ZERO;
                 this.release_padding_offset = Pixels::ZERO;
                 this.about_open = false;
-                this.favorites_open = false;
-                this.show(LISTED, cx);
                 this.scrollbar.update(cx, |bar, cx| {
                     bar.set_max_offset(None, cx);
                     bar.scroll().set_offset(gpui::Point::default());
@@ -252,9 +246,7 @@ impl ArtistView {
             scrollbar,
             about_bar: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id)),
             about_open: false,
-            favorites_open: false,
             table,
-            shown: LISTED,
             mode,
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             track_context: None,
@@ -273,14 +265,6 @@ impl ArtistView {
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
             table.rebuild(cx);
-        });
-    }
-
-    fn show(&mut self, count: usize, cx: &mut Context<Self>) {
-        self.shown = count;
-        self.table.update(cx, |table, cx| {
-            table.delegate_mut().set_limit(Some(count), cx);
-            cx.notify();
         });
     }
 
@@ -874,24 +858,24 @@ impl ArtistView {
         .collect()
     }
 
-    fn more_popular(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let expanded = self.shown > LISTED;
+    /// Opens the page of every song, when the artist has more of them than stand here.
+    fn all_songs(&self, cx: &App) -> Option<AnyElement> {
+        let detail = self.detail.read(cx);
+        let id = detail.id()?.text();
+        let released: u32 = detail.albums().iter().map(|album| album.track_count).sum();
+        if self.popular.len() <= LISTED && released as usize <= self.popular.len() {
+            return None;
+        }
         // The button is as wide as the rows above it, so its label starts where theirs do.
         let gutter = cx.theme().metrics.inset - CELL_PADDING;
-        (self.popular.len() > LISTED).then(|| {
-            let more = unfold("artist-popular-more", expanded).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.show(
-                        match expanded {
-                            true => LISTED,
-                            false => LISTED_MAX,
-                        },
-                        cx,
-                    );
-                },
-            ));
-            div().px(gutter).pt_2().child(more).into_any_element()
-        })
+        let more = Button::new("artist-popular-more")
+            .label(t!("common-show-all"))
+            .trailing("icons/chevron-right.svg")
+            .small()
+            .ghost()
+            .row()
+            .on_click(move |_, _, cx| navigate(songs_page(&id, false), cx));
+        Some(div().px(gutter).pt_2().child(more).into_any_element())
     }
 
     fn playing_from(&self, cx: &App) -> Option<Origin> {
@@ -938,8 +922,8 @@ impl ArtistView {
         .into_any_element()
     }
 
-    /// Opens the listener's favorites for this artist without adding songs to the page.
-    fn favorites_link(&self, cx: &mut Context<Self>) -> Option<Button> {
+    /// Opens the page of every song narrowed down to the listener's favorites.
+    fn favorites_link(&self, cx: &App) -> Option<Button> {
         let id = self.detail.read(cx).id()?;
         let count = Sonora::global(cx)
             .library
@@ -949,6 +933,7 @@ impl ArtistView {
         if count == 0 {
             return None;
         }
+        let id = id.text();
         Some(
             Button::new("artist-favorites")
                 .small()
@@ -956,91 +941,7 @@ impl ArtistView {
                 .label(t!("artist-favorite-songs-count", count = count))
                 .trailing("icons/chevron-right.svg")
                 .ghost()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    Modal::rewind("artist-favorites-dialog", cx);
-                    this.favorites_open = true;
-                    cx.notify();
-                })),
-        )
-    }
-
-    /// Keeps a large favorites collection in its own scrollable, virtualized list.
-    fn favorites_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.favorites_open {
-            return None;
-        }
-        let detail = self.detail.read(cx);
-        let tracks = Rc::new(
-            Sonora::global(cx)
-                .library
-                .read(cx)
-                .favorites_by_artist(detail.id()?)
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
-        let count = tracks.len();
-        let from = self.playing_from(cx);
-        let playback = self.playback.clone();
-        let queued = tracks.clone();
-        let start: crate::shared::track_card::StartHandler = Rc::new(move |place, cx| {
-            playback.update(cx, |playback, cx| {
-                playback.start(queued.as_ref().clone(), place, from.clone(), cx)
-            });
-        });
-        let library = Sonora::global(cx).library.clone();
-        let listed = tracks.clone();
-        let remove: crate::shared::track_card::RemoveHandler = Rc::new(move |place, cx| {
-            let Some(track) = listed.get(place).cloned() else {
-                return;
-            };
-            library.update(cx, |library, cx| {
-                library.save_tracks(vec![track], false, cx)
-            });
-        });
-        let row_playback = self.playback.clone();
-        let height = snapped(cx.theme().metrics.list_row, window);
-        let columns = match Chrome::room(window, cx).fits(ui::Room::Roomy) {
-            true => 2,
-            false => 1,
-        };
-        let rows = Deck::new("artist-favorite-songs")
-            .rows(std::iter::repeat_n(height, count.div_ceil(columns)))
-            .draw(move |row, _, cx| {
-                div()
-                    .flex()
-                    .gap_2()
-                    .children((0..columns).map(|column| {
-                        let place = row * columns + column;
-                        div().flex_1().min_w_0().when(place < count, |this| {
-                            this.child(
-                                crate::shared::track_card::TrackCard::new(
-                                    "artist-favorite-song",
-                                    place,
-                                    tracks.clone(),
-                                    row_playback.clone(),
-                                )
-                                .detailed(true)
-                                .start(Some(start.clone()))
-                                .remove("menu-remove-from-library", remove.clone())
-                                .render(cx),
-                            )
-                        })
-                    }))
-                    .into_any_element()
-            });
-        Some(
-            Modal::new("artist-favorites-dialog", t!("artist-favorite-songs"))
-                .w(cx.theme().metrics.cover * FAVORITES_WIDTH)
-                .child(rows)
-                .when(count == 0, |modal| {
-                    modal.child(Label::new(t!("library-no-songs")).vacant())
-                })
-                .close_button()
-                .on_dismiss(cx.listener(|this, _, _, cx| {
-                    this.favorites_open = false;
-                    cx.notify();
-                }))
-                .into_any_element(),
+                .on_click(move |_, _, cx| navigate(songs_page(&id, true), cx)),
         )
     }
 
@@ -1079,11 +980,6 @@ impl ArtistView {
 
     /// Closes the open artist dialog and says whether one was dismissed.
     pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.favorites_open {
-            self.favorites_open = false;
-            cx.notify();
-            return true;
-        }
         if !self.about_open {
             return false;
         }
@@ -1223,6 +1119,7 @@ impl Render for ArtistView {
 
         let release_padding = self.release_padding;
         let tracks = (!silent && self.mode == Mode::Grid).then(|| self.popular(cx));
+        let all_songs = (!silent).then(|| self.all_songs(cx)).flatten();
         let heading = match (listed, silent) {
             (true, _) => Some(
                 PagedHead::new("artist-popular", t!("artist-popular"))
@@ -1250,13 +1147,12 @@ impl Render for ArtistView {
             .on_scroll(cx.listener(Self::release_scroll))
             .sticky_header(self.stage(cx), self.header(cx), window, cx)
             .child(div().px(inset).children(heading))
-            .when(listed, |page| {
-                page.table(&self.table).children(self.more_popular(cx))
-            })
+            .when(listed, |page| page.table(&self.table))
+            .children(tracks.map(|tracks| div().px(inset).child(tracks)))
+            .children(all_songs)
             .child(
                 div()
                     .px(inset)
-                    .children(tracks)
                     .children(upcoming)
                     .children(grid)
                     .children(rails)
@@ -1272,9 +1168,16 @@ impl Render for ArtistView {
             .child(page)
             .when_some(track_menu, |this, menu| this.child(menu))
             .children(self.about_dialog(cx))
-            .children(self.favorites_dialog(window, cx))
             .child(self.cover_viewer.clone())
             .into_any_element()
+    }
+}
+
+/// The page of every song of the artist `id`, or of the listener's favorites among them.
+fn songs_page(id: &str, favorites: bool) -> Destination {
+    Destination::ArtistSongs {
+        id: id.to_owned().into(),
+        favorites,
     }
 }
 

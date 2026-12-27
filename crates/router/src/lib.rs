@@ -395,6 +395,11 @@ pub enum Destination {
     /// A folder of playlists, by the id its provider's library gives it.
     Folder(SharedString),
     Artist(SharedString),
+    /// Every song of an artist, or with `favorites` the listener's favorites among them.
+    ArtistSongs {
+        id: SharedString,
+        favorites: bool,
+    },
     /// The page of an account, by its provider's id of it.
     User(SharedString),
     /// The accounts that follow an account, by the id of the one they follow.

@@ -11,6 +11,7 @@ pub use chrome::traffic_lights;
 pub use mini_player::MiniPlayer;
 pub use root::Root;
 use screens::artist::ArtistView;
+use screens::artist_songs::ArtistSongsView;
 use screens::detail::DetailView;
 use screens::equalizer::EqualizerView;
 use screens::folder::FolderView;

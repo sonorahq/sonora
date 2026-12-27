@@ -11,9 +11,10 @@ use music::features::Playcounts;
 use music::{Circle, TrackId};
 use router::{Destination, LibraryTab, NavigationEvent, back, forward, navigate};
 use state::{
-    ArtistDetail, BrowsePage, Detail, FolderShuffle, GenreDetails, Genres, HistoryState, Home, Io,
-    Library, LibraryState, Network, People, Playback, Profile, Queue, Reconnected, SYSTEM_FONT,
-    Scan, Search, Session, SessionState, Shelf, SideTab, SongDetail, Sonora,
+    ArtistDetail, ArtistSongs, BrowsePage, Detail, FolderShuffle, GenreDetails, Genres,
+    HistoryState, Home, Io, Library, LibraryState, Network, People, Playback, Profile, Queue,
+    Reconnected, SYSTEM_FONT, Scan, Search, Session, SessionState, Shelf, SideTab, SongDetail,
+    Sonora,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
@@ -47,9 +48,9 @@ use crate::shared::widevine::WidevinePrompt;
 use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
-    Adaptive, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView, GenreView,
-    HistoryView, HomeView, LibraryView, LoginView, PeopleView, ReleasesView, SettingsView,
-    SongView, UserView,
+    Adaptive, ArtistSongsView, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView,
+    GenreView, HistoryView, HomeView, LibraryView, LoginView, PeopleView, ReleasesView,
+    SettingsView, SongView, UserView,
 };
 
 /// How much smaller than its size the fullscreen player starts as it opens, zooming up to fill
@@ -73,6 +74,7 @@ struct Screens {
     radio: Entity<RadioView>,
     artist: Option<Entity<ArtistView>>,
     artist_detail: Option<Entity<ArtistDetail>>,
+    artist_songs: Option<(Entity<ArtistSongsView>, Entity<ArtistSongs>)>,
     album: Option<Entity<DetailView>>,
     album_detail: Option<Entity<Detail>>,
     song: Entity<SongView>,
@@ -496,6 +498,7 @@ impl Root {
                 radio,
                 artist: None,
                 artist_detail: None,
+                artist_songs: None,
                 album: None,
                 album_detail: None,
                 song,
@@ -555,6 +558,26 @@ impl Root {
         self.screens.artist = Some(view.clone());
         self.screens.artist_detail = Some(detail.clone());
         (view, detail)
+    }
+
+    fn artist_songs(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> (Entity<ArtistSongsView>, Entity<ArtistSongs>) {
+        if let Some(held) = &self.screens.artist_songs {
+            return held.clone();
+        }
+        let songs = cx.new(|cx| {
+            ArtistSongs::new(
+                self.session.clone(),
+                Sonora::global(cx).library.clone(),
+                self.io.clone(),
+                cx,
+            )
+        });
+        let view = cx.new(|cx| ArtistSongsView::new(songs.clone(), self.playback.clone(), cx));
+        self.screens.artist_songs = Some((view.clone(), songs.clone()));
+        (view, songs)
     }
 
     fn folder(&mut self, cx: &mut Context<Self>) -> Entity<FolderView> {
@@ -892,6 +915,10 @@ impl Root {
                 let detail = self.screens.artist_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
             }
+            Destination::ArtistSongs { .. } => {
+                let (_, songs) = self.screens.artist_songs.clone()?;
+                Box::new(move |cx| songs.read(cx).is_loading())
+            }
             Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 let detail = self.screens.genre_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
@@ -963,6 +990,11 @@ impl Root {
             Destination::Artist(_) => {
                 if let Some(detail) = self.screens.artist_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
+                }
+            }
+            Destination::ArtistSongs { .. } => {
+                if let Some((_, songs)) = self.screens.artist_songs.clone() {
+                    songs.update(cx, |songs, cx| songs.refresh(cx));
                 }
             }
             Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
@@ -1283,6 +1315,12 @@ impl Root {
                 detail.update(cx, |artist, cx| artist.open(&routed(&id), cx));
                 toolbar = Some(artist.read(cx).toolbar());
                 artist.into()
+            }
+            Destination::ArtistSongs { id, favorites } => {
+                let (songs, _) = self.artist_songs(cx);
+                songs.update(cx, |view, cx| view.open(&id, favorites, cx));
+                toolbar = Some(songs.read(cx).toolbar());
+                songs.into()
             }
             Destination::Genre(id) => {
                 let (genre, detail) = self.genre(cx);
