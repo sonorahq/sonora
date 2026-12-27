@@ -1276,7 +1276,8 @@ fn artist_meta(listeners: Option<SharedString>, followers: Option<SharedString>)
 }
 
 /// Where the releases that pass `filter` stand among the artist's albums, newest first. A filter
-/// that lets singles through leaves out what a page of them still to come would push down.
+/// that lets singles through leaves out what a page of them still to come would push down. The
+/// whole list leaves out advance singles, which the filter for their own kind still shows.
 fn releases_in(detail: &ArtistDetail, filter: ReleaseFilter) -> impl Iterator<Item = usize> + '_ {
     let albums = match filter.matches(ReleaseType::Single) {
         true => detail.settled_albums(),
@@ -1286,6 +1287,7 @@ fn releases_in(detail: &ArtistDetail, filter: ReleaseFilter) -> impl Iterator<It
         .iter()
         .enumerate()
         .filter(move |(_, album)| filter.matches(album.release_type))
+        .filter(move |(_, album)| filter != ReleaseFilter::All || !detail.is_advance(&album.id))
         .map(|(index, _)| index)
 }
 
