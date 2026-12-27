@@ -33,6 +33,8 @@ pub(crate) struct PeopleView {
     /// The list on show, so only another one moves the page.
     shown: Option<(String, Circle)>,
     places: Places<(String, Circle)>,
+    /// Whether the switch between the two sides of the account was just pressed.
+    switching: bool,
     scrollbar: Entity<Scrollbar>,
     width: Steady,
 }
@@ -49,6 +51,7 @@ impl PeopleView {
             people,
             shown: None,
             places: Places::new(scroll.clone()),
+            switching: false,
             scrollbar: cx.new(|_| Scrollbar::new(scroll).watching(id)),
             width: Steady::default(),
         }
@@ -60,8 +63,8 @@ impl PeopleView {
         let people = self.people.read(cx);
         let around = people.around().map(|(id, circle)| (id.to_owned(), circle));
         if self.shown != around {
-            let id = |list: &Option<(String, Circle)>| list.as_ref().map(|(id, _)| id.clone());
-            let resumed = id(&self.shown) == id(&around) || trail(cx).read(cx).returned();
+            let switched = std::mem::take(&mut self.switching);
+            let resumed = switched || trail(cx).read(cx).returned();
             let resumed = resumed && !people.people().is_empty();
             let left = std::mem::replace(&mut self.shown, around);
             self.places.turn(left, self.shown.as_ref(), resumed);
@@ -70,13 +73,16 @@ impl PeopleView {
     }
 
     /// Whose list this is, as a way back to their page, over the switch between its two sides.
-    fn header(&self, id: &str, circle: Circle, window: &Window, cx: &App) -> AnyElement {
+    fn header(&self, id: &str, circle: Circle, window: &Window, cx: &Context<Self>) -> AnyElement {
         let around = id.to_owned();
         let sides = TabBar::segmented(
             "people-sides",
             SIDES.iter().map(|side| (side.circle, side.label())),
             circle,
-            move |circle, _, cx| replace(Side::of(*circle).page(&around), cx),
+            cx.listener(move |this, side: &Circle, _, cx| {
+                this.switching = *side != circle;
+                replace(Side::of(*side).page(&around), cx);
+            }),
         )
         .name(t!("people-sides"));
 

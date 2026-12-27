@@ -12,6 +12,7 @@ use ui::{ActiveTheme as _, Button, Label, PinKind, Scrollbar};
 
 use super::side::Side;
 use crate::chrome::jam;
+use crate::shared::account::PERSON;
 use crate::shared::copy_text;
 use crate::shared::hero::{ACTION_GAP, HeroMetaStrip, PageHero};
 use crate::shared::stage::Stage;
@@ -44,6 +45,7 @@ pub(super) fn hero(
         .pending(user.is_none() && held.is_loading())
         .cover(user.and_then(|user| user.who.avatar.clone()))
         .circle()
+        .fallback(PERSON)
         .when_some(user.map(|user| user.who.clone()), |hero, who| {
             hero.stand_in(move |side| jam::adder_face(&who, side))
         })

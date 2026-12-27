@@ -36,6 +36,8 @@ struct List {
     pages: Option<Pages<Follower>>,
     /// When the start of the list was read, or `None` before that and once it has gone out of date.
     read: Option<Instant>,
+    /// Whether the list changed while its start was being read, so that read may be out of date.
+    outdated: bool,
     error: Option<String>,
     /// Reads the start of the list, for the first time or again.
     start: Option<Task<()>>,
@@ -48,9 +50,23 @@ impl List {
         self.read.is_some_and(|read| read.elapsed() < FRESH)
     }
 
+    /// Has the list read from its start again the next time it opens. The people in it show until
+    /// then, and none of them are kept after it, since anyone may have left.
+    fn outdate(&mut self) {
+        (self.read, self.head) = (None, 0);
+        self.outdated = self.start.is_some();
+    }
+
     /// Takes in the start of the list. One that starts as before keeps everyone read since, and
     /// any other starts over.
-    fn begin(&mut self, (people, pages): Lot) {
+    fn begin(&mut self, lot: Lot) {
+        self.renew(lot);
+        if std::mem::take(&mut self.outdated) {
+            self.outdate();
+        }
+    }
+
+    fn renew(&mut self, (people, pages): Lot) {
         self.read = Some(Instant::now());
         self.error = None;
         let same = self.head == people.len()
@@ -277,7 +293,7 @@ impl People {
                     // until the list is opened again, which then starts it over
                     Err(error) => {
                         log::warn!("people: cannot read more: {error:#}");
-                        (list.read, list.head) = (None, 0);
+                        list.outdate();
                     }
                 }
                 cx.notify();
@@ -303,7 +319,7 @@ impl People {
     /// Has the list `around` read again the next time it opens.
     fn outdate(&mut self, around: &Around) {
         if let Some(list) = self.lists.get_mut(around) {
-            list.read = None;
+            list.outdate();
         }
     }
 
@@ -385,6 +401,12 @@ mod tests {
         assert_eq!(ids(&list), ["a", "b", "c"]);
 
         // someone left, and what came after moved up
+        list.begin(lot(&["b", "c"]));
+        assert_eq!(ids(&list), ["b", "c"]);
+
+        // someone past the first page may have left, which the first page does not tell
+        list.add(lot(&["d"]));
+        list.outdate();
         list.begin(lot(&["b", "c"]));
         assert_eq!(ids(&list), ["b", "c"]);
     }

@@ -214,6 +214,8 @@ impl Profile {
                             read: Instant::now(),
                         };
                         this.pages.put(id, page);
+                        // covers on their way are for the playlists as they were
+                        this.mosaics.clear();
                         this.build_mosaics(cx);
                     }
                     Err(reason) => {
