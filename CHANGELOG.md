@@ -27,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shelves have page dots, and quick picks scroll sideways.
 - Page headers blend into the page as you scroll.
 - Singles from an album no longer crowd an artist's releases.
+- The German translation is complete again.
 
 ### Fixed
 
