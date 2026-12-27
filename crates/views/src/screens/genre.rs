@@ -13,13 +13,10 @@ use ui::{ActiveTheme as _, Label, Mode, Popovers, Scrollbar, Skeleton, Steady, T
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
 use crate::shared::cards;
 use crate::shared::page::Page;
-use crate::shared::shelves::{self, CardRail, Shelves};
+use crate::shared::shelves::{self, CardRail, SPARSE, Shelves};
 use crate::shared::trouble;
 use music::{Featured, Genre, GenreItem, GenreSection};
 
-/// The most shelves an Editors' Picks page can have and still show each of them whole. Past that the page
-/// is long enough already, and its shelves scroll sideways like any other's.
-const SPARSE: usize = 2;
 /// How wide the title skeleton reaches while the genre name is on its way.
 const TITLE_SKELETON: Pixels = px(240.);
 const SECTION: &str = "genre";

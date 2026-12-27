@@ -1,5 +1,6 @@
 //! Rows that stand for one person in a list, as a song's credits and fans are.
 
+use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ElementId, Stateful, div};
 use router::{Destination, Link as _};
@@ -25,13 +26,17 @@ pub(crate) fn person_row(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
 }
 
 /// `row` opening `to` when pressed and lit under the pointer, reading `peek` ahead while the
-/// pointer rests on it. The row takes the link role, so it takes no other.
+/// pointer rests on it. The row takes the link role, so it takes no other. Someone without a page
+/// to open leaves the row a plain one, which still reads out under its name.
 pub(crate) fn opening(
     row: Stateful<Div>,
-    to: Destination,
+    to: impl Into<Option<Destination>>,
     peek: Option<Peek>,
     cx: &App,
 ) -> AnyElement {
+    let Some(to) = to.into() else {
+        return row.role(Role::Group).into_any_element();
+    };
     let row = row.link(to).glowed(cx.theme().secondary_hover);
     match peek {
         Some(peek) => row

@@ -1,4 +1,5 @@
 pub(crate) mod about;
+pub(crate) mod account;
 pub(crate) mod adaptive;
 pub(crate) mod ahead;
 pub(crate) mod album_grid;
@@ -12,6 +13,7 @@ pub(crate) mod cells;
 pub(crate) mod confirm;
 pub(crate) mod countdown;
 pub(crate) mod cover_viewer;
+pub(crate) mod description;
 pub(crate) mod device_code;
 pub(crate) mod device_menu;
 pub(crate) mod equalizer;

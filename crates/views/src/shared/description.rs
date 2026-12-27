@@ -1,4 +1,5 @@
-//! What a song's uploader wrote about it, as its page shows where the provider keeps that.
+//! What someone wrote about a song or about themselves, as its page shows where the provider
+//! keeps that.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -14,11 +15,12 @@ use ui::{ActiveTheme as _, SMALL_INSET};
 
 use crate::shared::unfold::unfold;
 
-/// How many lines of a description show until all of it is asked for.
+/// How many lines of a description show until all of it is asked for, unless its page says
+/// otherwise.
 const LINES: usize = 6;
-/// How long a description runs, in characters, before it wraps past those lines in a usual
-/// column and folds even without line breaks.
-const CHARS: usize = 480;
+/// How many characters a line holds in a usual column, which tells a description that wraps past
+/// its lines without any line breaks and so folds too.
+const CHARS: usize = 80;
 /// How thick the line under a link is.
 const UNDERLINE: Pixels = px(1.);
 /// What an address on the web starts with, the only kinds a description opens.
@@ -27,24 +29,26 @@ const SCHEMES: [&str; 2] = ["https://", "http://"];
 /// What pressing a moment of the song named in a description does with it.
 type OnMoment = Rc<dyn Fn(Duration, &mut App)>;
 
-/// A song's description, folded to its first lines while it runs long, until the listener asks
-/// for all of it. It stands without a heading, as the first thing said about the song. Whether
-/// it is unfolded is kept per song.
+/// A description, folded to its first lines while it runs long, until the listener asks for all
+/// of it. It stands without a heading, as the first thing said about what its page shows. Whether
+/// it is unfolded is kept per song or account.
 /// A web address in it opens in the browser, and a time such as `1:23` plays the song from
 /// there once `moments` says how.
 #[derive(IntoElement)]
 pub(crate) struct Description {
-    /// What the fold's own state is kept under, which names the song.
+    /// What the fold's own state is kept under, which names what it describes.
     key: ElementId,
     /// What screen readers call the section, which shows no heading.
     name: SharedString,
     text: SharedString,
+    /// How many lines show while it is folded.
+    lines: usize,
     /// How long the song runs and what a pressed moment of it does.
     moments: Option<(Duration, OnMoment)>,
 }
 
 impl Description {
-    /// The description `text` of the song `key` names, which screen readers reach as `name`.
+    /// The description `text` of what `key` names, which screen readers reach as `name`.
     /// `None` when it is blank.
     pub(crate) fn new(
         key: impl Into<ElementId>,
@@ -59,8 +63,15 @@ impl Description {
             key: key.into(),
             name: name.into(),
             text: SharedString::from(text.to_owned()),
+            lines: LINES,
             moments: None,
         })
+    }
+
+    /// Folds the description to its first `lines` lines.
+    pub(crate) fn lines(mut self, lines: usize) -> Self {
+        self.lines = lines;
+        self
     }
 
     /// Makes the times the description names within a song `length` long play it from there,
@@ -80,17 +91,18 @@ impl RenderOnce for Description {
         let theme = *cx.theme();
         let unfolded = window.use_keyed_state(self.key, cx, |_, _| false);
         let expanded = *unfolded.read(cx);
-        let long = self.text.lines().count() > LINES || self.text.chars().count() > CHARS;
+        let lines = self.lines;
+        let long = self.text.lines().count() > lines || self.text.chars().count() > lines * CHARS;
         let open = expanded || !long;
         let shown = match open {
             true => self.text.clone(),
             false => {
-                SharedString::from(self.text.lines().take(LINES).collect::<Vec<_>>().join("\n"))
+                SharedString::from(self.text.lines().take(lines).collect::<Vec<_>>().join("\n"))
             }
         };
 
         div()
-            .id("song-description")
+            .id("description")
             .role(Role::Group)
             .aria_label(self.name)
             .flex()
@@ -98,18 +110,18 @@ impl RenderOnce for Description {
             .min_w_0()
             .child(
                 div()
-                    .id("song-description-text")
+                    .id("description-text")
                     .role(Role::Paragraph)
                     .aria_label(self.text)
                     .min_w_0()
                     .text_color(theme.muted_foreground)
-                    .when(!open, |this| this.line_clamp(LINES).text_ellipsis())
+                    .when(!open, |this| this.line_clamp(lines).text_ellipsis())
                     .child(rich(shown, self.moments, cx)),
             )
             .when(long, |this| {
                 this.child(
                     div().flex().pt_2().child(
-                        unfold("song-description-more", expanded)
+                        unfold("description-more", expanded)
                             // the label lines up with the text above rather than the button's edge
                             .ml(-SMALL_INSET)
                             .on_click(move |_, _, cx| {
@@ -152,7 +164,7 @@ fn rich(text: SharedString, moments: Option<(Duration, OnMoment)>, cx: &App) -> 
     });
     let styled = StyledText::new(text).with_highlights(highlights);
     let on_moment = moments.map(|(_, on_moment)| on_moment);
-    InteractiveText::new("song-description-rich", styled).on_click(ranges, move |index, _, cx| {
+    InteractiveText::new("description-rich", styled).on_click(ranges, move |index, _, cx| {
         match parts.get(index) {
             Some((_, Pressed::Link(address))) => cx.open_url(address),
             Some((_, Pressed::Moment(at))) => {

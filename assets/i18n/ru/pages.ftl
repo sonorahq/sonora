@@ -118,8 +118,6 @@ user-following = { $count ->
     [few] { $value } подписки
    *[other] { $value } подписок
 }
-user-playlists = Публичные плейлисты
-user-playlists-empty = Пока нет публичных плейлистов
 
 # home page
 home-quick-picks = Быстрый выбор

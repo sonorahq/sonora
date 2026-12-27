@@ -103,8 +103,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 正在关注 { $value } 人
 }
-user-playlists = 公开播放列表
-user-playlists-empty = 还没有公开播放列表
 
 # home page
 home-quick-picks = 快速推荐

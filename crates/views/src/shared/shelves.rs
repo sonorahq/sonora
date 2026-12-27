@@ -37,6 +37,10 @@ const RAIL_STATE: SharedString = SharedString::new_static("rail-state");
 /// The hover group of a shelf heading that opens a page, which lights its chevron.
 const MORE: &str = "shelf-more";
 
+/// The most shelves a page can have and still show each of them whole. Past that the page is long
+/// enough already, and its shelves scroll sideways.
+pub(crate) const SPARSE: usize = 2;
+
 pub(crate) struct Shelves {
     id: &'static str,
     playback: Entity<Playback>,
@@ -205,7 +209,7 @@ impl Shelves {
             .take(total)
             .enumerate()
             .map(|(index, item)| {
-                self.card(place * 100 + index, item, cx)
+                self.card((place, index), item, cx)
                     .bg(cx.theme().secondary)
                     .aria_position_in_set(index + 1)
                     .aria_size_of_set(total)
@@ -246,7 +250,7 @@ impl Shelves {
             .map(|(row, items)| {
                 CardGrid::new(layout).children(items.iter().enumerate().map(|(column, item)| {
                     let index = row * layout.columns + column;
-                    self.card(place * 100 + index, item, cx)
+                    self.card((place, index), item, cx)
                         .tile(layout.card)
                         .flat()
                         .aria_position_in_set(index + 1)
@@ -291,13 +295,14 @@ impl Shelves {
             .cards(section.items.len(), move |index, _, cx| {
                 let view = drawn.upgrade()?;
                 let item = feed.get(place)?.items.get(index)?;
-                Some(view.read(cx).card(place * 100 + index, item, cx))
+                Some(view.read(cx).card((place, index), item, cx))
             })
             .into_any_element()
     }
 
-    fn card(&self, id: usize, item: &GenreItem, cx: &App) -> Card {
-        cards::item_card(slot("item", id), item, &self.playback, cx)
+    /// The card of the item at `index` of the shelf at `place`.
+    fn card(&self, (place, index): (usize, usize), item: &GenreItem, cx: &App) -> Card {
+        cards::item_card((self.tag("item", place), index), item, &self.playback, cx)
     }
 }
 
@@ -1174,10 +1179,6 @@ fn destination(section: &GenreSection) -> Option<Destination> {
 /// Whether a shelf under `title` shows what was played lately. Providers title theirs in English.
 fn played(title: &str) -> bool {
     title == PLAYED_TITLE || title.trim().eq_ignore_ascii_case("recently played")
-}
-
-fn slot(kind: &'static str, place: usize) -> ElementId {
-    ElementId::NamedInteger(SharedString::new_static(kind), place as u64)
 }
 
 #[cfg(test)]

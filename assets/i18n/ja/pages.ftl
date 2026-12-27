@@ -101,8 +101,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] フォロー中 { $value }人
 }
-user-playlists = 公開プレイリスト
-user-playlists-empty = 公開プレイリストはまだありません
 
 # home page
 home-quick-picks = クイックピック

@@ -135,8 +135,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] En segueix { $value }
 }
-user-playlists = Llistes de reproducció públiques
-user-playlists-empty = Encara no hi ha cap llista de reproducció pública
 
 # home page
 home-quick-picks = Selecció ràpida

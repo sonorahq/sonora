@@ -2406,6 +2406,26 @@ impl Library {
         self.toggle_saved(artist, false, None, cx);
     }
 
+    /// Takes in a follow made on the page of an account that stands for `artist`, once the provider
+    /// has confirmed it there.
+    pub(crate) fn artist_followed(
+        &mut self,
+        mut artist: SavedArtist,
+        followed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // an older change to the artist, held back by its Undo or on its way, no longer counts
+        self.pending_artists.remove(&artist.id);
+        let held = (Family::SavedArtists, Subject::from(artist.id.clone()));
+        if self.held_back.remove(&held).is_some() {
+            self.withdraw(held.0, &HashSet::from([held.1]), cx);
+        }
+        artist.stamp_added();
+        self.set_artist_saved(artist.clone(), followed);
+        artist.confirmed(followed, cx);
+        cx.notify();
+    }
+
     fn set_artist_saved(&mut self, artist: SavedArtist, saved: bool) {
         let Some(favorites) = self.held_mut(Shelf::of(&artist.id)).favorites_mut() else {
             return;

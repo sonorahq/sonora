@@ -399,7 +399,10 @@ impl Powerbar {
                 card.aria_selected(true).aria_active_descendant()
             })
             .press(on_open)
-            .play(self.playing(hit, cx), on_play)
+            // an account plays nothing
+            .when(!matches!(hit, Hit::Account(_)), |card| {
+                card.play(self.playing(hit, cx), on_play)
+            })
     }
 
     /// One row per result in the order the search ranked them, each wrapped in its entrance.

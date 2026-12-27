@@ -144,8 +144,10 @@ album-disc = Disc { $number }
 album-disc-work = Disc { $number } · { $work }
 album-other-tracks = Other tracks
 
-# user profile page
+# account pages
 user-eyebrow = Profile
+# The unique name others find an account by.
+user-handle = @{ $handle }
 user-followers = { $count ->
     [one] { $value } follower
    *[other] { $value } followers
@@ -153,8 +155,31 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } following
 }
-user-playlists = Public playlists
-user-playlists-empty = No public playlists yet
+# The button that follows an account, and what it says once the listener does.
+user-follow = Follow
+user-followed = Following
+user-artist = Go to artist
+user-about = About this account
+user-uploads = Uploads
+user-top-tracks = Top songs
+user-recent-tracks = Recently played songs
+user-liked-tracks = Liked songs
+user-reposts = Reposts
+user-saved-playlists = Saved playlists
+user-top-playlists = Top playlists
+user-top-albums = Top albums
+user-recent-albums = Recently played albums
+user-top-artists = Top artists
+user-recent-artists = Recently played artists
+user-empty = Nothing public yet
+user-empty-detail = This account shares no songs or playlists.
+user-empty-own = What your service puts on your profile shows here.
+# The two lists around an account, and the switch between them.
+people-sides = People around this account
+people-followers = Followers
+people-following = Following
+people-followers-empty = No followers yet
+people-following-empty = Not following anyone yet
 
 # home page
 home-quick-picks = Quick picks

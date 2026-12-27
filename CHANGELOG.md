@@ -16,6 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Home has a row of stations and smart playlists.
 - Recents lists what you played in other apps on Deezer and Subsonic servers.
 - Songs you play on Deezer show in your Deezer history.
+- Account profiles with music, links and a follow button where the service has them.
+- See who follows an account and whom it follows.
 
 ### Changed
 

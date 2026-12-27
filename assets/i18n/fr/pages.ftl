@@ -106,8 +106,6 @@ user-following = { $count ->
     [one] { $value } abonnement
    *[other] { $value } abonnements
 }
-user-playlists = Playlists publiques
-user-playlists-empty = Aucune playlist publique pour le moment
 
 # home page
 home-quick-picks = Sélection rapide

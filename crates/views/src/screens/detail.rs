@@ -22,6 +22,7 @@ use ui::{
     TableDelegate, TableEvent, TableState, Text, runtime,
 };
 
+use crate::shared::account::account_page;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::Item;
 use crate::shared::trouble;
@@ -30,7 +31,6 @@ use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::blend::Joined;
 use crate::shared::cards;
-use crate::shared::cells;
 use crate::shared::countdown;
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
@@ -513,14 +513,18 @@ impl DetailView {
                 .read(cx)
                 .id()
                 .map_or(Shelf::Streaming, Shelf::of);
+            let page = account_page(&owner.id, shelf, cx);
+            let link = page.as_ref().map(|_| SharedString::from(owner.id));
             strip = strip.item(
                 InlineLinks::new(
                     SharedString::new_static("detail-owner"),
-                    [InlineLink::new(owner.name.clone(), Some(owner.id.into()))],
+                    [InlineLink::new(owner.name.clone(), link)],
                     owner.name,
                     muted,
                 )
-                .on_click(move |id, cx| navigate(cells::account(id, shelf, cx), cx))
+                .when_some(page, |links, page| {
+                    links.on_click(move |_, cx| navigate(page.clone(), cx))
+                })
                 .truncate(),
             );
         }

@@ -6,12 +6,12 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Hsla, Pixels, SharedString, div, px};
 use i18n::t;
 use music::Contributor;
-use router::Link as _;
+use router::Link;
 use state::Shelf;
 use ui::{ActiveTheme as _, Label, Perch, Text, Tipped as _};
 
 use crate::chrome::jam;
-use crate::shared::cells;
+use crate::shared::account::account_page;
 
 /// How many faces the line stacks.
 const FACES: usize = 3;
@@ -26,8 +26,8 @@ const RING: Pixels = px(1.5);
 
 /// Who of the people the listener follows liked a song, as a line of their faces and the names
 /// of the first two, with how many more of them liked it. `ring` is the colour behind the line,
-/// which parts the faces. A face opens that person's page on the provider of `shelf`. `None` when
-/// none of them liked it.
+/// which parts the faces. A face opens that person's page where the provider of `shelf` keeps one.
+/// `None` when none of them liked it.
 pub(crate) fn liked_by(
     id: &'static str,
     likers: &[Contributor],
@@ -56,16 +56,15 @@ pub(crate) fn liked_by(
         let name = SharedString::from(liker.name.clone());
         div()
             .id((id, index))
-            .role(Role::Link)
+            .role(Role::Image)
             .aria_label(name.clone())
             .flex_none()
             .rounded_full()
             .border(RING)
             .border_color(ring)
             .when(index > 0, |this| this.ml(-face * OVERLAP))
-            .cursor_pointer()
             .tip_label(name, Perch::Above)
-            .link(cells::account(liker.id.clone(), shelf, cx))
+            .when_some(account_page(&liker.id, shelf, cx), Link::link)
             .child(jam::adder_face(liker, face))
     });
     Some(

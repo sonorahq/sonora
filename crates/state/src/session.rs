@@ -9,7 +9,7 @@ use archive::catalog::CatalogSource;
 use gpui::{Context, Entity, EventEmitter, Task};
 use i18n::t;
 use logic::session::{BACKOFF, Failure, HEARTBEAT, offline_mode};
-use music::features::{AccountPages, Downloads, Qualities};
+use music::features::{Downloads, Qualities};
 use music::link::Linked;
 use music::{
     Catalog, Features, ItemId, Libraries, Library, MusicApi, MusicProvider, Offer, PlaybackFactory,
@@ -305,7 +305,7 @@ impl Session {
         UserProfile {
             id: self.local_slug().to_owned(),
             display_name: t!("login-offline-title").to_string(),
-            avatar: None,
+            ..UserProfile::default()
         }
     }
 
@@ -753,25 +753,16 @@ impl Session {
         self.client.is_some() && !self.authenticated
     }
 
-    /// The id of the signed-in account, for telling what it wrote. A guest and an offline run
-    /// have none.
-    pub fn own_id(&self) -> Option<&str> {
-        let SessionState::SignedIn(profile) = &self.state else {
-            return None;
-        };
-        let signed = !self.local_only && !self.guest() && !profile.id.is_empty();
-        signed.then_some(profile.id.as_str())
-    }
-
-    /// The id of the signed-in account's own page, on a provider that keeps a page for every
-    /// account. A guest and an offline run have none.
+    /// The id the signed-in account's page and everything it wrote go by. A guest, an offline run
+    /// and an account without a page have none.
     pub fn own_page(&self) -> Option<&str> {
         let SessionState::SignedIn(profile) = &self.state else {
             return None;
         };
-        let kept = self.features.has::<AccountPages>();
-        let shown = !self.local_only && !self.guest() && kept;
-        (shown && !profile.id.is_empty()).then_some(profile.id.as_str())
+        profile
+            .page
+            .as_deref()
+            .filter(|_| !self.local_only && !self.guest())
     }
 
     /// What the provider of `shelf` can do beyond listing and playing. Nothing is offered while

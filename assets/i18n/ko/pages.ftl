@@ -140,8 +140,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 팔로잉 { $value }명
 }
-user-playlists = 공개 플레이리스트
-user-playlists-empty = 공개 플레이리스트가 아직 없습니다.
 
 # home page
 home-quick-picks = 빠른 선곡

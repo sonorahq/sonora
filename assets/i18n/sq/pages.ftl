@@ -105,8 +105,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } duke ndjekur
 }
-user-playlists = Lista publike luajtjeje
-user-playlists-empty = Ende asnjë listë publike luajtjeje
 
 # home page
 home-quick-picks = Zgjedhje të shpejta
