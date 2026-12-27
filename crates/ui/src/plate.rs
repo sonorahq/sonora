@@ -6,7 +6,7 @@ use gpui::{
     SpringConfig, Stateful, Window, div, img, px, relative, white,
 };
 
-use crate::artwork::plate_ground;
+use crate::artwork::{outline, plate_ground};
 use crate::ground::ASPECT;
 use crate::metrics::Text;
 use crate::motion::{Glowing as _, PRESS_SCALE_CARD, Pressing as _, Sprung, mix, spring};
@@ -90,7 +90,8 @@ impl Plate {
                     .object_fit(ObjectFit::Fill)
                     .smooth(corner)
                     .opacity(shown)
-            }));
+            }))
+            .child(outline(corner, |_| true));
         let (plate, lit) = match pressable {
             true => plate.glow_level(&id, false, 1., window, cx),
             false => (plate, 0.),
@@ -179,10 +180,17 @@ pub(crate) fn plate_thumb(
         .ceil()
         .max(1.) as u32;
     let ground = plate_ground(name, None, wide, window, cx);
-    div().flex_none().size(side).children(ground.map(|ground| {
-        img(ImageSource::Render(ground))
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .smooth(corner)
-    }))
+    div()
+        .relative()
+        .flex_none()
+        .size(side)
+        .when_some(ground, |this, ground| {
+            this.child(
+                img(ImageSource::Render(ground))
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .smooth(corner),
+            )
+            .child(outline(corner, |_| true))
+        })
 }

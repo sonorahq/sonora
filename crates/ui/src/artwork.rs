@@ -10,10 +10,10 @@ use futures::channel::oneshot;
 use futures::{AsyncReadExt as _, FutureExt as _};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Asset, AssetLogger, Bounds, Div, ElementId, Entity, Global, GlobalElementId,
-    Hsla, ImageCache, ImageCacheError, ImageSource, InspectorElementId, Interactivity, LayoutId,
-    ObjectFit, Pixels, Position, RenderImage, Resource, SharedString, SharedUri, Style,
-    StyleRefinement, Styled, Task, WeakEntity, Window, div, img, px, svg,
+    AnyElement, App, Asset, AssetLogger, BorderStyle, Bounds, Div, ElementId, Entity, Global,
+    GlobalElementId, Hsla, ImageCache, ImageCacheError, ImageSource, InspectorElementId,
+    Interactivity, LayoutId, ObjectFit, Pixels, Position, RenderImage, Resource, SharedString,
+    SharedUri, Style, StyleRefinement, Styled, Task, WeakEntity, Window, canvas, div, img, px, svg,
 };
 use image::{
     AnimationDecoder, ColorType, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage,
@@ -38,6 +38,8 @@ const ANIMATION_WORK: usize = 4 * 1024 * 1024 * 1024;
 const TALLEST: u32 = 4;
 
 const FALLBACK_ICON: &str = "icons/music.svg";
+/// How thick the outline of a cover is.
+const OUTLINE: Pixels = px(1.);
 /// How much of a veiled cover its glyph spans, and the least it may be.
 const VEIL_GLYPH_RATIO: f32 = 0.34;
 const VEIL_GLYPH_MIN: Pixels = px(12.);
@@ -1147,6 +1149,20 @@ impl ArtworkCache {
         }
     }
 
+    /// The picture a cover at `edge` is drawn from now, or none while it loads or after it failed.
+    fn drawn(&self, resource: &Picture, edge: u32, soft: bool) -> Option<&RenderImage> {
+        let key = (resource.clone(), edge);
+        if soft {
+            return self.soft.get(&key).map(|soft| &*soft.image);
+        }
+        let edge = match self.held.contains(&key) {
+            true => edge,
+            false => self.held.stand_in(resource, edge)?,
+        };
+        let cached = self.held.items.get(&(key.0, edge))?;
+        cached.value.as_deref().ok()
+    }
+
     /// The largest decode the cache holds of the same cover at no less than half of `edge`, to
     /// draw while the one at `edge` loads. A resize that moves a cover to the next edge step
     /// keeps it on screen instead of flashing the skeleton.
@@ -1472,6 +1488,8 @@ pub struct Artwork {
     accent: bool,
     soft: bool,
     overlay: bool,
+    /// Whether the cover goes without the thin outline along its edge.
+    bare: bool,
     fit: ObjectFit,
     /// The size the image is decoded for, when it differs from the size it is drawn at.
     sample: Option<Pixels>,
@@ -1489,6 +1507,7 @@ impl Artwork {
             radius: None,
             soft: false,
             overlay: false,
+            bare: false,
             fallback: FALLBACK_ICON.into(),
             accent: false,
             fit: ObjectFit::Cover,
@@ -1565,6 +1584,13 @@ impl Artwork {
         self
     }
 
+    /// Leaves out the thin outline that sets a cover off from a page of its own colour, for a
+    /// picture that is part of a ground or of a mock of another app.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
     pub fn accent(mut self) -> Self {
         self.accent = true;
         self
@@ -1595,6 +1621,7 @@ impl RenderOnce for Artwork {
             accent,
             soft,
             overlay,
+            bare,
             fit,
             sample,
             interactivity,
@@ -1607,6 +1634,7 @@ impl RenderOnce for Artwork {
         };
         let size = snapped(size, window);
         let wide = tall.is_some();
+        let bare = bare || wide;
         let tall = tall.map_or(size, |tall| snapped(tall, window));
         let rounded = match (circle, radius) {
             (true, _) => size / 2.,
@@ -1643,6 +1671,22 @@ impl RenderOnce for Artwork {
                 // Drawn at once rather than after `img`'s loading delay, and under the cover,
                 // so a cover that lands mid-pulse simply covers it.
                 let waiting = !overlay && !cache.read(cx).holds(&resource, edge, soft);
+                let whole = matches!(fit, ObjectFit::Contain);
+                let outlined = {
+                    let (cache, resource) = (cache.clone(), resource.clone());
+                    move |cx: &App| {
+                        let cache = cache.read(cx);
+                        match cache.drawn(&resource, edge, soft) {
+                            // One kept whole may not reach the edges of its square.
+                            Some(image) if whole => {
+                                let size = image.size(0);
+                                size.width == size.height
+                            }
+                            Some(_) => true,
+                            None => !overlay && cache.holds(&resource, edge, soft),
+                        }
+                    }
+                };
                 let source = ImageSource::Custom(Arc::new({
                     let cache = cache.clone();
                     move |window, cx| {
@@ -1695,13 +1739,16 @@ impl RenderOnce for Artwork {
                                 .object_fit(fit)
                                 .smooth(rounded)
                                 .with_fallback(placeholder),
-                        ),
+                        )
+                        .when(!bare, |this| this.child(outline(rounded, outlined))),
                     interactivity,
                 )
                 .into_any_element()
             }
             None => refined(
-                blank(size, tall, rounded, muted, glyph, fallback),
+                blank(size, tall, rounded, muted, glyph, fallback).when(!bare, |this| {
+                    this.relative().child(outline(rounded, |_| true))
+                }),
                 interactivity,
             )
             .into_any_element(),
@@ -1715,6 +1762,28 @@ fn refined<T: Styled + InteractiveElement>(mut element: T, mut caller: Interacti
     caller.base_style = style;
     *element.interactivity() = caller;
     element
+}
+
+/// A thin line just inside the edges of the cover it lies on, whose corners are rounded to `corner`.
+/// It asks `shown` as it is painted, since a cover may land after its element was built.
+pub(crate) fn outline(corner: Pixels, shown: impl Fn(&App) -> bool + 'static) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            if !shown(cx) {
+                return;
+            }
+            let color = cx.theme().cover_outline();
+            window.paint_quad(
+                gpui::outline(bounds, color, BorderStyle::Solid)
+                    .border_widths(OUTLINE)
+                    .corner_radii(corner)
+                    .corner_smoothing(1.),
+            );
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn blank(
