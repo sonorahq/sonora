@@ -60,6 +60,7 @@ toast-radio-failed = { $name }의 라디오를 시작할 수 없습니다.
 toast-reposted = 팔로워에게 재게시되었습니다.
 toast-repost-removed = 재게시가 취소되었습니다.
 toast-repost-failed = 재게시 상태를 변경하지 못했습니다.
+toast-follow-failed = 팔로우 상태를 변경하지 못했습니다.
 toast-comment-delete-failed = 댓글을 삭제하지 못했습니다.
 toast-similar-failed = { $name }와(과) 비슷한 트랙을 찾을 수 없습니다.
 toast-open-failed = { $name }을(를) 열 수 없습니다.

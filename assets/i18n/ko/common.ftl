@@ -39,6 +39,8 @@ range-from = 시작
 range-to = 끝
 rail-back = 뒤로 스크롤
 rail-forward = 앞으로 스크롤
+page-dots-page = { $pages }페이지 중 { $page }페이지
+page-dots-of = { $name }의 페이지
 number-group = { "," }
 
 # units
