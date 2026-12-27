@@ -318,7 +318,12 @@ impl Render for Workspace {
             true => bar_height,
             false => Pixels::ZERO,
         };
-        Chrome::set_bottom(bottom, cx);
+        // An island's page blurs and fades out over a band taller than the bar.
+        let band = match floating {
+            true => bar_height * ISLAND_FADE,
+            false => Pixels::ZERO,
+        };
+        Chrome::set_bottom(bottom, bottom.max(band), cx);
         // The sheet meets the window's edge wherever no chrome lies beside it, rounding into a
         // sidebar as it slides out, and its bottom runs under a translucent player bar to the
         // window's foot. Pages pad against the corners the sheet lands with, and only the frame
@@ -610,7 +615,6 @@ impl Render for Workspace {
                                 // the page blurs and fades under the island, as it passes
                                 // behind it rather than through it
                                 let ground = cx.theme().background;
-                                let band = bar_height * ISLAND_FADE;
                                 this.child(foot_fade(
                                     band,
                                     bar_height,
