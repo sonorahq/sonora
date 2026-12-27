@@ -255,7 +255,7 @@ impl Shell for Workspace {
             border: false,
             sheet: true,
             content,
-            transparent: false,
+            transparent: true,  // Enable see-through window for glass effect
         }
     }
 
