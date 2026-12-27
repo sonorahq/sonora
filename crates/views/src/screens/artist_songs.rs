@@ -266,7 +266,6 @@ impl ArtistSongsView {
         .when(cover.is_some() && Stage::shown(cx), PageHero::shadowed)
         .cover(cover)
         .circle()
-        .eyebrow(t!("kind-artist"))
         .meta(strip)
         .action(play)
         .action(shuffle)
