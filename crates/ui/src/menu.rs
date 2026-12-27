@@ -51,7 +51,7 @@ type Close = Rc<dyn Fn(&(), &mut Window, &mut App) + 'static>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type StillHeld = Rc<dyn Fn(&App) -> bool>;
 type Shown = Rc<dyn Fn(&mut App)>;
-type Header = Box<dyn FnOnce(Option<MenuPress>) -> AnyElement + 'static>;
+type Header = Box<dyn FnOnce(MenuGrip) -> AnyElement + 'static>;
 
 #[derive(Default)]
 struct Escape(Rc<RefCell<Option<Close>>>);
@@ -576,7 +576,7 @@ impl MenuItem {
 }
 
 /// The press that opened a menu, which picks the row it is released over. A header drawn with
-/// `Menu::header_with_press` gets it too, so its own buttons can be picked the same way.
+/// `Menu::header_with` gets it too, so its own buttons can be picked the same way.
 #[derive(Clone)]
 pub struct MenuPress {
     button: MouseButton,
@@ -609,6 +609,31 @@ impl MenuPress {
             },
             up: event.clone(),
         }))
+    }
+}
+
+/// What a header's own buttons need to act like the rows below them.
+#[derive(Clone)]
+pub struct MenuGrip {
+    press: Option<MenuPress>,
+    action: Option<Action>,
+    searches: Rc<[MenuSearch]>,
+}
+
+impl MenuGrip {
+    /// The press that opened the menu, when letting go of it can pick a button.
+    pub fn press(&self) -> Option<&MenuPress> {
+        self.press.as_ref()
+    }
+
+    /// Closes the menu the way picking a row does. A menu that stays open after its rows are
+    /// picked stays open here too.
+    pub fn close(&self, window: &mut Window, cx: &mut App) {
+        let Some(action) = self.action.as_ref() else {
+            return;
+        };
+        release(&self.searches, window, cx);
+        action(&ClickEvent::default(), window, cx);
     }
 }
 
@@ -771,13 +796,13 @@ impl Menu {
         self
     }
 
-    /// Draws the header `build` makes from the press that opened the menu, so a button in it
-    /// can be picked by letting go of that press over it, the way a row can.
-    pub fn header_with_press<E: IntoElement>(
+    /// Draws the header `build` makes from the menu's grip, so a button in it can close the menu
+    /// and can be picked by letting go of the press that opened it, the way a row can.
+    pub fn header_with<E: IntoElement>(
         mut self,
-        build: impl FnOnce(Option<MenuPress>) -> E + 'static,
+        build: impl FnOnce(MenuGrip) -> E + 'static,
     ) -> Self {
-        self.header = Some(Box::new(move |press| build(press).into_any_element()));
+        self.header = Some(Box::new(move |grip| build(grip).into_any_element()));
         self
     }
 
@@ -845,7 +870,6 @@ impl RenderOnce for Menu {
             beside,
             shown,
         } = self;
-        let header = header.map(|header| header(pressed.clone()));
         if let Some(shown) = shown {
             cx.defer(move |cx| shown(cx));
         }
@@ -865,6 +889,13 @@ impl RenderOnce for Menu {
             searches.push(inner.clone());
         }
         let searches: Rc<[MenuSearch]> = searches.into();
+        let header = header.map(|header| {
+            header(MenuGrip {
+                press: pressed.clone(),
+                action: action.clone(),
+                searches: searches.clone(),
+            })
+        });
         let dismiss = dismiss.map(|dismiss| -> Close {
             let searches = searches.clone();
             Rc::new(move |_, window, cx| {
