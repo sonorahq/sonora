@@ -2414,6 +2414,11 @@ impl Library {
         followed: bool,
         cx: &mut Context<Self>,
     ) {
+        // the newer follow settles a removal whose Undo still holds it back
+        let key: Subject = artist.id.clone().into();
+        if self.release(Family::SavedArtists, &key, !followed) {
+            self.withdraw(Family::SavedArtists, &HashSet::from([key]), cx);
+        }
         artist.stamp_added();
         self.set_artist_saved(artist.clone(), followed);
         artist.confirmed(followed, cx);

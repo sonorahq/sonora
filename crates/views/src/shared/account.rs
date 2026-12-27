@@ -12,7 +12,7 @@ pub(crate) const PERSON: &str = "icons/user.svg";
 
 /// The page of the account `id` on the provider of `shelf`, or `None` when that provider keeps no
 /// pages for accounts or the account goes by no id. A name without a page is plain text.
-pub fn account_page(id: &str, shelf: Shelf, cx: &App) -> Option<Destination> {
+pub(crate) fn account_page(id: &str, shelf: Shelf, cx: &App) -> Option<Destination> {
     let kept = Sonora::global(cx)
         .session
         .read(cx)

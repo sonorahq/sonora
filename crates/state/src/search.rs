@@ -438,8 +438,9 @@ impl Search {
                     }
                 }
                 trouble.dedup();
-                this.error =
-                    (!trouble.is_empty() && this.catalog.is_empty()).then(|| trouble.join(" · "));
+                // what a link points at stands even when nothing else could be found
+                let bare = this.catalog.is_empty() && this.linked.is_none();
+                this.error = (!trouble.is_empty() && bare).then(|| trouble.join(" · "));
                 this.rank(cx);
             })
             .ok();

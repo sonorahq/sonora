@@ -112,12 +112,13 @@ impl PeopleView {
             (_, true) => filled + 1,
             (_, false) => filled,
         };
+        let more = people.has_more();
         let list = self.people.clone();
         let deck = Deck::new("people-rows")
             .hold_items((0..rows).map(|row| row * columns))
             .rows(std::iter::repeat_n(height, rows))
             .draw(move |row, _, cx| {
-                if row + AHEAD >= filled && count > 0 {
+                if more && row + AHEAD >= filled && count > 0 {
                     let list = list.clone();
                     cx.defer(move |cx| list.update(cx, |list, cx| list.more(cx)));
                 }

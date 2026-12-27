@@ -16,6 +16,8 @@ pub struct Profile {
     id: Option<String>,
     user: Option<Arc<UserDetail>>,
     loading: bool,
+    /// Whether the page is asked for while nobody is signed in who could read it.
+    waiting: bool,
     error: Option<String>,
     library: Entity<Library>,
     session: Entity<Session>,
@@ -58,6 +60,7 @@ impl Profile {
                 // the page may still be open, so the next sign-in reads it again
                 let id = this.id.take();
                 this.clear();
+                this.waiting = id.is_some();
                 this.id = id;
                 this.follows.clear();
                 cx.notify();
@@ -70,6 +73,7 @@ impl Profile {
             id: None,
             user: None,
             loading: false,
+            waiting: false,
             error: None,
             library,
             session,
@@ -89,8 +93,9 @@ impl Profile {
         self.user.as_deref()
     }
 
+    /// Whether the page is on its way, also while it waits for a sign-in.
     pub fn is_loading(&self) -> bool {
-        self.loading
+        self.loading || self.waiting
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -125,8 +130,10 @@ impl Profile {
 
         let Some(profiles) = self.features(cx).get::<dyn Profiles>() else {
             // without anyone signed in the page waits, since the sign-in opens it again
-            if self.session.read(cx).client().is_some() {
-                self.error = Some("the provider keeps no account pages".to_owned());
+            let session = self.session.read(cx);
+            match session.client().is_some() || session.local_only() {
+                true => self.error = Some("the provider keeps no account pages".to_owned()),
+                false => self.waiting = true,
             }
             return;
         };
@@ -322,6 +329,7 @@ impl Profile {
         self.id = None;
         self.user = None;
         self.loading = false;
+        self.waiting = false;
         self.error = None;
     }
 }
@@ -348,11 +356,12 @@ fn as_artist(user: &UserDetail) -> Option<SavedArtist> {
 }
 
 /// Marks `user` as followed or not, one follower more or fewer. Nothing is counted twice when it
-/// is marked so already.
+/// is marked so already, and an account that cannot be followed, as the listener's own, stays so.
 fn follow(user: &mut UserDetail, followed: bool) {
-    if user.followed.replace(followed) == Some(followed) {
+    if user.followed != Some(!followed) {
         return;
     }
+    user.followed = Some(followed);
     user.followers = user.followers.map(|count| match followed {
         true => count + 1,
         false => count.saturating_sub(1),
@@ -377,5 +386,9 @@ mod tests {
 
         follow(&mut user, false);
         assert_eq!((user.followed, user.followers), (Some(false), Some(7)));
+
+        user.followed = None;
+        follow(&mut user, true);
+        assert_eq!((user.followed, user.followers), (None, Some(7)));
     }
 }

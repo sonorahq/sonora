@@ -25,6 +25,8 @@ pub struct People {
     /// The rest of the listing. It is taken while a page is read.
     pages: Option<Pages<Follower>>,
     loading: bool,
+    /// Whether the list is asked for while nobody is signed in who could read it.
+    waiting: bool,
     reading: bool,
     error: Option<String>,
     profile: Entity<Profile>,
@@ -50,6 +52,7 @@ impl People {
                 // the page may still be open, so the next sign-in reads it again
                 let around = this.around.take();
                 this.clear();
+                this.waiting = around.is_some();
                 this.around = around;
                 cx.notify();
             }
@@ -64,6 +67,7 @@ impl People {
             ids: HashSet::new(),
             pages: None,
             loading: false,
+            waiting: false,
             reading: false,
             error: None,
             profile,
@@ -91,8 +95,9 @@ impl People {
         &self.people
     }
 
+    /// Whether the first people are on their way, also while the list waits for a sign-in.
     pub fn is_loading(&self) -> bool {
-        self.loading
+        self.loading || self.waiting
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -106,7 +111,7 @@ impl People {
 
     /// Lists the people on the `circle` side of the account `id`, unless they are up already.
     pub fn open(&mut self, id: &str, circle: Circle, cx: &mut Context<Self>) {
-        if self.around() == Some((id, circle)) && self.error.is_none() {
+        if self.around() == Some((id, circle)) && self.error.is_none() && !self.waiting {
             return;
         }
         // the two sides of one account keep its name between them
@@ -122,8 +127,12 @@ impl People {
         let features = self.session.read(cx).features_of(Shelf::Streaming);
         let Some(circles) = features.get::<dyn Circles>() else {
             // without anyone signed in the page waits, since the sign-in opens it again
-            if self.session.read(cx).client().is_some() {
-                self.error = Some("the provider lists nobody around an account".to_owned());
+            let session = self.session.read(cx);
+            match session.client().is_some() || session.local_only() {
+                true => {
+                    self.error = Some("the provider lists nobody around an account".to_owned());
+                }
+                false => self.waiting = true,
             }
             return;
         };
@@ -229,6 +238,7 @@ impl People {
         self.ids.clear();
         self.pages = None;
         self.loading = false;
+        self.waiting = false;
         self.reading = false;
         self.error = None;
     }
