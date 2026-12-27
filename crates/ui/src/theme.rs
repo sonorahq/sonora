@@ -16,6 +16,9 @@ pub const MIN_FONT: f32 = 10.;
 pub const MAX_FONT: f32 = 24.;
 pub const MAX_TRANSPARENCY: f32 = 1.;
 pub const BACKDROP_TRANSPARENCY: f32 = 0.15;
+/// How see-through the window starts on a fresh profile, so the desktop shows through the
+/// frosted glass panes and covers appear to float on the wallpaper.
+pub const GLASS_TRANSPARENCY: f32 = 0.5;
 pub const MIN_LYRICS_SCALE: f32 = 0.6;
 pub const MAX_LYRICS_SCALE: f32 = 2.;
 
@@ -67,11 +70,11 @@ pub const COMPOSITOR_OPACITY: bool = cfg!(any(target_os = "linux", target_os = "
 /// surface sits over the background and so reads denser than its own alpha; the
 /// table head replaces the background rather than stacking on it, which is why
 /// it holds the least and still lands in the same place.
-const SURFACE_FLOOR: f32 = 0.2;
-const HEADER_FLOOR: f32 = 0.15;
+const SURFACE_FLOOR: f32 = 0.1;
+const HEADER_FLOOR: f32 = 0.08;
 /// What the chrome's edges keep once the window is fully see-through. The fills they part
 /// are gone by then, so a faint line is all that still shows where the sheet lies.
-const EDGE_FLOOR: f32 = 0.2;
+const EDGE_FLOOR: f32 = 0.26;
 
 /// How much of a fill's alpha survives on a see-through window before the
 /// slider takes its share. A surface reads denser than its own alpha because the
@@ -80,8 +83,8 @@ const EDGE_FLOOR: f32 = 0.2;
 /// whole of it. The head is cut harder: it replaces the page rather than sitting
 /// on it, and takes the page back only while it is pinned, so at rest it can be
 /// nearly glass.
-const SURFACE_WEIGHT: f32 = 0.68;
-const HEADER_WEIGHT: f32 = 0.5;
+const SURFACE_WEIGHT: f32 = 0.45;
+const HEADER_WEIGHT: f32 = 0.35;
 /// How much of the desktop a window lets through before the cuts above land in
 /// full. A fill is mixed against the page under it, so a cut taken whole at the top
 /// of the slider would shift every control the moment the window stops being

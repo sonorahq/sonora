@@ -1330,7 +1330,10 @@ impl RenderOnce for Button {
         // A frosted hover blurs what is under it for as long as its tint shows, and the blur
         // thins out with the tint instead of dropping away under it.
         match frosting && hover_fill.is_some() && glow > 0. {
-            true => button.backdrop_blur(GLASS_BLUR * glow),
+            true => button
+                .backdrop_blur(GLASS_BLUR * glow)
+                .backdrop_saturate(1.4)
+                .backdrop_tint(cx.theme().popover, 0.12 * glow),
             false => button,
         }
     }

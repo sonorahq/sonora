@@ -1030,8 +1030,8 @@ impl Default for Appearance {
 impl Default for WindowStyle {
     fn default() -> Self {
         Self {
-            transparent: false,
-            transparency: ui::BACKDROP_TRANSPARENCY,
+            transparent: true,
+            transparency: ui::GLASS_TRANSPARENCY,
             background_image: None,
             background_image_transparency: ui::WALLPAPER_TRANSPARENCY,
             blur: true,

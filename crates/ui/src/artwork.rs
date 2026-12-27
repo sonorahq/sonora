@@ -1,3 +1,4 @@
+use crate::glass::{Glass as _, glassy};
 use crate::ground;
 use crate::metrics::snapped;
 use crate::palette::{CoverPalette, of_image};
@@ -1658,6 +1659,9 @@ impl RenderOnce for Artwork {
                         .relative()
                         .w(size)
                         .h(tall)
+                        .when(glassy(cx) && size >= px(36.) && !wide, |this| {
+                            this.art_rim(rounded, cx)
+                        })
                         .when(waiting, |this| {
                             this.child(
                                 Skeleton::new()

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, Pixels, Render, StyleRefinement, Window, div, px};
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
-use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, Veiled as _};
+use ui::{ActiveTheme as _, Entrance, Glass as _, MIN_CONTENT, Panel, Room, Side, Veiled as _, glassy};
 
 use crate::chrome::{Aside, Comments, Members};
 
@@ -284,6 +284,7 @@ impl Render for SidebarRight {
             // them. Under a see-through window the workspace lays its fill before the sheet, so a
             // blur at the sheet's edge finds the sidebar there rather than the desktop.
             .when(!theme.transparent, |this| this.bg(theme.sidebar))
+            .when(glassy(cx), |this| this.pane_glass(cx))
             .rounded_br(foot)
             .border_color(gpui::transparent_black())
             .child(

@@ -104,7 +104,7 @@ pub use filters::{
 };
 pub use flight::{Flight, Zoom};
 pub use form::{FORM_CONTEXT, Field, Form, NextField, PreviousField, Submit, step_focus};
-pub use glass::{BAR_FILL, GLASS_BLUR, GLASS_FILL, Glass, blurring, popover_fill};
+pub use glass::{BAR_FILL, GLASS_BLUR, GLASS_FILL, Glass, blurring, glassy, popover_fill};
 pub use glide::{Glide, ScrollPosition, scrolling};
 pub use hint::Hint;
 pub use hold::{Held, Hold, held};
@@ -177,7 +177,8 @@ pub use table::{
 };
 pub use tabs::{TabBar, Tabs};
 pub use theme::{
-    ActiveTheme, BACKDROP_TRANSPARENCY, COMPOSITOR_OPACITY, CoverFill, Look, MAX_FONT,
+    ActiveTheme, BACKDROP_TRANSPARENCY, COMPOSITOR_OPACITY, CoverFill, GLASS_TRANSPARENCY, Look,
+    MAX_FONT,
     MAX_LYRICS_SCALE, MAX_TRANSPARENCY, MIN_FONT, MIN_LYRICS_SCALE, Theme, ThemeKind,
     ThemeOverrides, WindowBlur, backdrop, contrast,
 };

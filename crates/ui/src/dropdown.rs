@@ -7,7 +7,7 @@ use gpui::{
     div, px,
 };
 
-use crate::glass::{Glass as _, blurring, popover_fill};
+use crate::glass::{Glass as _, blurring};
 use crate::linger::Linger;
 use crate::metrics::wrapped;
 use crate::motion::Rising as _;
@@ -103,10 +103,7 @@ impl RenderOnce for Dropdown {
             .p_1()
             .gap_px()
             .smooth(radius)
-            .border_1()
-            .border_color(theme.border)
-            .bg(popover_fill(cx))
-            .text_color(theme.popover_foreground)
+            .popover_surface(cx)
             .shadow_md()
             .occlude()
             .capture_any_mouse_down(|_, window, cx| crate::input::keep_focus(window, cx))

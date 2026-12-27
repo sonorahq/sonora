@@ -18,8 +18,8 @@ use state::{
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
 use ui::{
-    ActiveTheme as _, Dismiss, Entrance, INPUT_CONTEXT, Look, Springs, Sprung, Stillness, Theme,
-    ThemeKind, Themed, clear_listing,
+    ActiveTheme as _, Dismiss, Entrance, Glass as _, INPUT_CONTEXT, Look, Springs, Sprung,
+    Stillness, Theme, ThemeKind, Themed, clear_listing,
 };
 
 use crate::chrome::{
@@ -1785,7 +1785,9 @@ impl Render for Root {
             .when_some(radius, |this, radius| {
                 this.rounded(radius).overflow_hidden()
             })
-            .when(paged && !backed, |this| this.bg(theme.background))
+            .when(paged && !backed, |this| {
+                this.body_glass(cx)
+            })
             .text_color(theme.foreground)
             .capture_any_mouse_down(|_, window, cx| {
                 if ui::MiddleScroll::cancel(cx) {

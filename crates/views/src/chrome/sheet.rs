@@ -3,7 +3,7 @@ use gpui::{
     App, BorderStyle, Bounds, Corners, Edges, Hsla, PathBuilder, Pixels, Point, Window, canvas,
     point, quad,
 };
-use ui::ActiveTheme as _;
+use ui::{ActiveTheme as _, glassy};
 
 use super::Chrome;
 
@@ -35,7 +35,13 @@ pub(crate) fn sheet_edge(
     edges: Edges<Pixels>,
     cx: &App,
 ) -> impl IntoElement {
-    let edge = cx.theme().sidebar_border;
+    let theme = cx.theme();
+    // A glass pane catches the light along its edge, so the sheet's rim reads as a specular
+    // hairline instead of a dark divider.
+    let edge = match glassy(cx) {
+        true => theme.foreground.opacity(0.24),
+        false => theme.sidebar_border,
+    };
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| paint_edge(bounds, corners, edges, edge, window),

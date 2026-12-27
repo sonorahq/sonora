@@ -10,9 +10,9 @@ use gpui::{Window, deferred, div};
 use input::WORKSPACE_CONTEXT;
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{
-    Activate, ActiveTheme as _, Deselect, Entrance, Listing, PageDown, PageUp, Remove,
+    Activate, ActiveTheme as _, Deselect, Entrance, Glass as _, Listing, PageDown, PageUp, Remove,
     SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Smooth as _, Sprung,
-    Veiled as _, shown_listing,
+    Veiled as _, glassy, shown_listing,
 };
 
 use crate::chrome::{
@@ -525,7 +525,8 @@ impl Render for Workspace {
                                 .right_0()
                                 .w(right)
                                 .rounded_br(foot)
-                                .bg(theme.sidebar),
+                                .bg(theme.sidebar)
+                                .when(glassy(cx), |this| this.pane_glass(cx)),
                         )
                     })
                     .when(!overlay, |this| this.child(sidebar))
@@ -541,7 +542,7 @@ impl Render for Workspace {
                             // The page lies on the chrome as a sheet. Its fill stops at the
                             // curve of each rounded corner, where the sheet's cuts lay the
                             // chrome's colour instead.
-                            .bg(theme.background)
+                            .body_glass(cx)
                             .smooth_tl(corners.top_left)
                             .smooth_tr(corners.top_right)
                             .smooth_bl(sheet_left)

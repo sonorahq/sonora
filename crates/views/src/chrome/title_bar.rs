@@ -17,8 +17,8 @@ use gpui::{
 use ui::TrafficLightControls;
 use ui::WindowControls;
 use ui::{
-    ActiveTheme as _, Badge, Button, Menu, MenuItem, Picker, Popovers, Popup, Slots, Spin,
-    SubmenuState,
+    ActiveTheme as _, Badge, Button, Glass as _, Menu, MenuItem, Picker, Popovers, Popup, Slots,
+    Spin, SubmenuState, glassy,
 };
 
 use crate::chrome::SidebarRight;
@@ -590,6 +590,9 @@ impl Render for TitleBar {
                     })
                 },
             )
+            // On a see-through window the title bar frosts the desktop itself, so the whole
+            // chrome reads as one pane of glass rather than controls floating in clear air.
+            .when(glassy(cx), |this| this.pane_glass(cx))
             // The height is a border box, so a bar that drops its border centres its controls
             // one pixel lower than one that keeps it. The edge is always an edge; only its
             // colour goes, and fullscreen's controls land where the workspace's do.

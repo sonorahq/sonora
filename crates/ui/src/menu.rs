@@ -14,7 +14,7 @@ use gpui::{
 use crate::Artwork;
 use crate::clipped_text::ClippedText;
 use crate::form::Submit;
-use crate::glass::{Glass as _, blurring, popover_fill};
+use crate::glass::{Glass as _, blurring};
 use crate::input::{FocusAfterFrame as _, FocusFallback, Input};
 use crate::linger::Linger;
 use crate::metrics::snapped;
@@ -1362,7 +1362,6 @@ impl RenderOnce for Menu {
                 }
             });
         let frosting = blurring(cx);
-        let fill = popover_fill(cx);
         let panel_looks = div()
             .on_children_prepainted({
                 let guard = hover_guard.clone();
@@ -1393,10 +1392,8 @@ impl RenderOnce for Menu {
             .smooth(theme.panel_radius())
             .border_1()
             .gap_1()
-            .border_color(theme.border)
-            .bg(fill)
+            .popover_surface(cx)
             .shadow_md()
-            .text_color(theme.popover_foreground)
             .key_context(MENU_CONTEXT)
             .when_some(keys, |this, keys| keys.bind(this))
             .when_some(width, |this, width| this.w(width))

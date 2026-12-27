@@ -18,6 +18,7 @@ use state::{
 };
 use ui::{
     Artwork, Button, Flight, Glass as _, Pinnable, Popup, Room, Scrollbar, ScrubberState, Sprung,
+    glassy,
 };
 
 use crate::chrome::Chrome;
@@ -888,7 +889,10 @@ impl PlayerBar {
                     .left_0()
                     .right_0()
                     .h(EDGE)
-                    .bg(theme.border),
+                    .bg(match glassy(cx) {
+                        true => theme.foreground.opacity(0.3),
+                        false => theme.border,
+                    }),
             )
         })
         .when(island, |this| {

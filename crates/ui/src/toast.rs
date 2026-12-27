@@ -12,6 +12,7 @@ use gpui::{
 use crate::arrow_ring::ArrowRing;
 use crate::button::Button;
 use crate::clipped_text::ClippedText;
+use crate::glass::Glass as _;
 use crate::metrics::Text;
 use crate::modal::corners;
 use crate::motion::mix;
@@ -472,8 +473,7 @@ impl RenderOnce for Toast {
             .overflow_hidden()
             .smooth(corners(theme.radius))
             .border(BORDER)
-            .border_color(theme.border)
-            .bg(theme.popover)
+            .popover_surface(cx)
             .shadow_lg()
             .text_size(theme.text(Text::Label))
             .text_color(theme.popover_foreground)

@@ -21,6 +21,7 @@ use crate::artwork::{PREFETCH_REACH, Prefetch, artwork_epoch};
 use crate::clipped_text::ClippedText;
 use crate::drag::{Edge, drop_gap, drop_marker, picked_gap_sits};
 use crate::filters::FilterChange;
+use crate::glass::{Glass as _, glassy};
 use crate::input::SelectAll;
 use crate::layout::Steady;
 use crate::menu::{Menu, MenuItem};
@@ -2281,6 +2282,7 @@ impl<S: TableSource> TableState<S> {
             .flex_none()
             .w_full()
             .h(head)
+            .when(glassy(cx), |this| this.pane_glass(cx))
             .text_color(theme.table_head_foreground)
             .on_mouse_down(
                 MouseButton::Right,
@@ -2767,6 +2769,7 @@ impl<S: TableSource> TableState<S> {
             .aria_selected(selected)
             .aria_row_index(display)
             .aria_position_in_set(display + 1)
+            .when(glassy(cx) && selected, |this| this.frost())
             // The cells beside a title of two lines step down a size, so the title leads the row.
             .when(tall, |this| this.text_size(side))
             .aria_size_of_set(count)

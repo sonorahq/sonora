@@ -7,19 +7,31 @@ use crate::theme::ActiveTheme as _;
 use crate::wallpaper::Backed;
 
 /// How much of the popover colour a glass control keeps over what it blurs.
-pub const GLASS_FILL: f32 = 0.2;
+pub const GLASS_FILL: f32 = 0.16;
 /// How hard a glass control blurs what is behind it.
-pub const GLASS_BLUR: Pixels = px(8.);
+pub const GLASS_BLUR: Pixels = px(14.);
 /// Raised surfaces retain contrast even over bright artwork, while a faint backdrop remains visible.
-const POPOVER_FILL: f32 = 0.82;
+const POPOVER_FILL: f32 = 0.58;
 /// How far a frosted bar mixes what passes under it towards the popover colour, how far it
 /// blurs it and how much it saturates it first. The fill and the blur are thicker than a
 /// menu's, since a bar sits over the page for good and its text has to read over whatever
 /// scrolls by. The saturation lets the colours under the fill come through as a glow, so the
 /// bar still reads as glass.
-pub const BAR_FILL: f32 = 0.7;
-const BAR_BLUR: Pixels = px(18.);
-const BAR_SATURATION: f32 = 1.8;
+pub const BAR_FILL: f32 = 0.52;
+const BAR_BLUR: Pixels = px(26.);
+const BAR_SATURATION: f32 = 2.;
+/// How hard a chrome pane blurs the wallpaper or page behind it.
+const PANE_BLUR: Pixels = px(24.);
+/// How much a frosted pane saturates what passes under it, so the wallpaper glows through it.
+const PANE_SATURATION: f32 = 1.7;
+/// How far a chrome pane mixes the blurred backdrop towards the popover colour.
+const PANE_TINT: f32 = 0.2;
+/// How much of its own colour a floating tile keeps over what it blurs.
+const TILE_FILL: f32 = 0.26;
+/// How hard a floating tile blurs the wallpaper or page behind it.
+const TILE_BLUR: Pixels = px(18.);
+/// How much a floating tile saturates the wallpaper under it.
+const TILE_SATURATION: f32 = 1.45;
 
 /// Whether a surface that only frosts for the look of it should frost at all. A backdrop blur
 /// is the priciest thing the renderer does per frame, so the setting turns those off and each
@@ -27,6 +39,11 @@ const BAR_SATURATION: f32 = 1.8;
 /// it answers: their haze is what keeps text readable over the content passing under it.
 pub fn blurring(cx: &App) -> bool {
     cx.theme().blur
+}
+
+/// Whether the window is see-through and frosted treatments are painted: the full glass look.
+pub fn glassy(cx: &App) -> bool {
+    blurring(cx) && cx.theme().transparent
 }
 
 /// The fill shared by context menus and raised translucent panels. With blur disabled it
@@ -51,19 +68,91 @@ pub trait Glass: Styled + Sized {
         match blurring(cx) {
             true => element
                 .bg(theme.popover.opacity(GLASS_FILL))
-                .backdrop_blur(GLASS_BLUR),
+                .backdrop_blur(GLASS_BLUR)
+                .backdrop_saturate(PANE_SATURATION)
+                .backdrop_tint(theme.popover, GLASS_FILL),
             false => element.bg(theme.popover),
         }
     }
 
-    /// Gives a raised panel the same fill, foreground and backdrop blur as a context menu.
+    /// Gives a raised panel the same fill, foreground and saturated backdrop blur as a context
+    /// menu, with a bright hairline edge so it reads as a pane of glass over the app.
     fn popover_surface(self, cx: &App) -> Self {
+        let theme = cx.theme();
         let element = self
             .bg(popover_fill(cx))
-            .text_color(cx.theme().popover_foreground);
+            .text_color(theme.popover_foreground);
         match blurring(cx) {
-            true => element.frost(),
+            true => element
+                .backdrop_blur(PANE_BLUR)
+                .backdrop_saturate(PANE_SATURATION)
+                .backdrop_tint(theme.popover, PANE_TINT)
+                .border_1()
+                .border_color(theme.foreground.opacity(GLASS_FILL * 2.)),
             false => element,
+        }
+    }
+
+    /// Gives a wide glass pane — the window body, the title bar, a sidebar or the player bar — a
+    /// frosted backdrop that lets the desktop glow through while keeping the content legible.
+    fn pane_glass(self, cx: &App) -> Self {
+        let theme = cx.theme();
+        match glassy(cx) {
+            true => self
+                .backdrop_blur(PANE_BLUR)
+                .backdrop_saturate(PANE_SATURATION)
+                .backdrop_tint(theme.popover, PANE_TINT),
+            false => self,
+        }
+    }
+
+    /// Gives the window's main body its own pane of frosted glass, thinner than the chrome so
+    /// the wallpaper reads clearly through the page while the whole surface still looks glassy.
+    fn body_glass(self, cx: &App) -> Self {
+        let theme = cx.theme();
+        match glassy(cx) {
+            true => self
+                .bg(theme.background.opacity(theme.background.a * 0.72))
+                .pane_glass(cx),
+            false => self.bg(theme.background),
+        }
+    }
+
+    /// Styles a card or tile that floats over the desktop as a frosted pane with a specular
+    /// hairline edge and a shadow that lifts it off the wallpaper.
+    fn tile_glass(self, cx: &App) -> Self {
+        let theme = cx.theme();
+        match glassy(cx) {
+            true => self
+                .backdrop_blur(TILE_BLUR)
+                .backdrop_saturate(TILE_SATURATION)
+                .backdrop_tint(theme.popover, TILE_FILL)
+                .border_1()
+                .border_color(theme.foreground.opacity(GLASS_FILL * 1.8))
+                .shadow_md(),
+            false => self,
+        }
+    }
+
+    /// Draws a glass rim inside the element's own bounds, with a soft shadow, so artwork reads
+    /// as a pane of glass floating over the wallpaper. The element must be relative.
+    fn art_rim(self, radius: Pixels, cx: &App) -> Self
+    where
+        Self: ParentElement,
+    {
+        let theme = cx.theme();
+        match glassy(cx) {
+            true => self
+                .shadow_md()
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .smooth(radius)
+                        .border_1()
+                        .border_color(theme.foreground.opacity(GLASS_FILL * 1.6)),
+                ),
+            false => self,
         }
     }
 

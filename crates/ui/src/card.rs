@@ -12,7 +12,7 @@ use crate::artwork::cover_palette;
 use crate::artwork::{Artwork, Avatar};
 use crate::button::Button;
 use crate::clipped_text::ClippedText;
-use crate::glass::{Glass, blurring};
+use crate::glass::{Glass, blurring, glassy};
 use crate::label::{TAILS, Tails as _};
 use crate::metrics::{Text, snapped};
 use crate::motion::{
@@ -785,6 +785,7 @@ impl RenderOnce for Card {
                     .relative()
                     .flex_none()
                     .size(art)
+                    .when(glassy(cx) && art >= px(36.), |this| this.art_rim(corner, cx))
                     .child(leading)
                     .child(control);
                 match tile {
@@ -916,6 +917,7 @@ impl RenderOnce for Card {
                 this.justify_center()
                     .tip_label(name_tip.clone(), Perch::Trailing)
             })
+            .when(glassy(cx) && tile.is_some(), |this| this.tile_glass(cx))
             .when(chosen && tile.is_none(), |this| this.bg(theme.table_active))
             .when_some(hovered.filter(|_| !chosen), |this, style| {
                 this.hover(move |_| style)

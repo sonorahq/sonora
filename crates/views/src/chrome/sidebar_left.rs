@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use ui::{
-    ActiveTheme as _, Card, Deck, DraggedPin, Edge, Label, MenuItem, Panel, Picker, Pin, PinKind,
-    Pinnable as _, Popup, SNUG, Scroller, Shield, Side, Smooth as _, Spot, Text, Vacancy, drop_gap,
-    drop_into, drop_marker,
+    ActiveTheme as _, Card, Deck, DraggedPin, Edge, Glass as _, Label, MenuItem, Panel, Picker,
+    Pin, PinKind, Pinnable as _, Popup, SNUG, Scroller, Shield, Side, Smooth as _, Spot, Text,
+    Vacancy, drop_gap, drop_into, drop_marker, glassy,
 };
 
 use gpui::accesskit::Role;
@@ -931,6 +931,7 @@ impl Render for SidebarLeft {
                 |this| this.hidden(),
             )
             .bg(sidebar_bg)
+            .when(glassy(cx), |this| this.pane_glass(cx))
             .rounded_bl(foot)
             // Beside the page the sheet's own edge parts them. An overlaid sidebar floats over
             // the page and keeps its own.
