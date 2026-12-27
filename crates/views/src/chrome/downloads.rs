@@ -13,7 +13,7 @@ use router::{Destination, navigate};
 use state::{Active, Collection, Downloads, Pending, Sonora, Subject};
 use ui::{
     ActiveTheme as _, ArrowRing, Artwork, Button, Faint as _, Glowing as _, Label, Menu, Picker,
-    Popovers, Scrollbar, Scroller, Text, Theme,
+    Popovers, Scrollbar, Scroller, Smooth as _, Text, Theme,
 };
 
 /// How tall the list of running downloads grows before it scrolls.
@@ -156,7 +156,6 @@ impl DownloadsButton {
                                     .faint(cx)
                                     .id("download-name")
                                     .min_w_0()
-                                    .truncate()
                                     .child(ui::ClippedText::new("text", name.clone()))
                                     .glowed_text(theme.muted_foreground, theme.foreground),
                             )
@@ -186,7 +185,7 @@ impl DownloadsButton {
                     .aria_label(pending.name.clone())
                     .aria_position_in_set(*place)
                     .aria_size_of_set(self.songs)
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .cursor_pointer()
                     .child(div().flex_none().child(ring(&key, pending, &theme)))
                     .child(
@@ -200,7 +199,7 @@ impl DownloadsButton {
                                 div()
                                     .flex_none()
                                     .max_w_full()
-                                    .truncate()
+                                    .min_w_0()
                                     .child(ui::ClippedText::new("name", pending.name.clone())),
                             )
                             .when(*credit && !pending.artists.is_empty(), |this| {
@@ -208,7 +207,6 @@ impl DownloadsButton {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .truncate()
                                         .text_color(theme.muted_foreground)
                                         .child(ui::ClippedText::new(
                                             "artists",

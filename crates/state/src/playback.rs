@@ -71,6 +71,7 @@ enum Intent {
 
 use crate::on_air::OnAir;
 use crate::queue::{Queue, QueuePlacement};
+use crate::seeking::{Grasp, Place, Scrub, Sought};
 use crate::{
     AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, QueueKind, QueuePosition,
     Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
@@ -80,10 +81,6 @@ const POSITION_INTERVAL: Duration = Duration::from_millis(500);
 /// one for a packet decoded before the engine read the command. A successful seek keeps the
 /// engine busy, so more than this while one is in flight means it never left the old position.
 const STALE_POSITIONS: u8 = 2;
-/// How far before a seek target the engine may land and still be shown at the target. A decoder
-/// settles on the packet holding the target, a few tens of milliseconds early at most; showing
-/// the target keeps a lyric clicked at its first word on that line, not the one before.
-const SEEK_SNAP: Duration = Duration::from_millis(100);
 const PRELOAD_BEFORE_END: Duration = Duration::from_secs(10);
 const SKIP_DEBOUNCE: Duration = Duration::from_millis(250);
 const RESTART_WINDOW: Duration = Duration::from_secs(3);
@@ -301,6 +298,11 @@ impl Unread {
 /// anything that draws or counts the position observes both.
 pub struct PositionTick;
 
+/// Notified as the held seek bar moves and as it lets go, in place of `Playback`, which notifies
+/// nothing meanwhile. Whatever shows the place of the song observes it next to [`PositionTick`]
+/// and reads [`Playback::scrubbed`] or [`Playback::shown_place`].
+pub struct ScrubTick;
+
 /// Everything the UI knows about what is playing, and the only thing that drives an engine.
 /// Holds one engine for the streaming provider and one for local files, a `Queue` for what
 /// comes next, and a clock for the position between the engine's reports. Views act through
@@ -312,6 +314,10 @@ pub struct Playback {
     clock: LiveClock,
     /// Notified on each position report, which notifies nothing else.
     ticks: Entity<PositionTick>,
+    /// The listener's hold on the seek bar, wherever it is drawn. The song plays on meanwhile.
+    grasp: Grasp,
+    /// Notified as `grasp` moves or lets go, which notifies nothing else.
+    scrubs: Entity<ScrubTick>,
     track: Option<Track>,
     /// What a radio station says it plays, laid over `track` while that station plays.
     on_air: OnAir,
@@ -389,14 +395,14 @@ pub struct Playback {
     /// The seek the engine is carrying out while playing. One is in flight at a time: the clock
     /// waits at its target until the engine reports audio from there, and position reports
     /// from before it are ignored.
-    seek_in_flight: Option<Duration>,
+    seek_in_flight: Option<Sought>,
     /// The latest seek asked for while one was in flight. It goes out when that one lands, so
     /// a burst of seeks costs the engine two rather than one per click.
     seek_next: Option<Duration>,
     /// Position reports seen while a seek is in flight.
     stale_positions: u8,
-    /// Where the last seek asked to go, until the engine reports where it landed.
-    seek_target: Option<Duration>,
+    /// The last seek asked for, until the engine reports where it landed.
+    seek_target: Option<Sought>,
     intent: Intent,
     /// When the user last pressed play or pause, until the engine reports the state they asked
     /// for. Engines answer each press in order, so a quick pause and play gets a late `Paused`
@@ -535,6 +541,8 @@ impl Playback {
             position: Duration::ZERO,
             clock: LiveClock::new(),
             ticks: cx.new(|_| PositionTick),
+            grasp: Grasp::default(),
+            scrubs: cx.new(|_| ScrubTick),
             track: None,
             engine: None,
             local_engine: None,
@@ -743,6 +751,20 @@ impl Playback {
             }
             None => (
                 self.position,
+                self.track
+                    .as_ref()
+                    .map_or(Duration::ZERO, |track| track.duration),
+            ),
+        }
+    }
+
+    /// How far into the shown track playback is right now, advancing smoothly between engine
+    /// position reports while playing, and how long that track is.
+    pub fn shown_live_time(&self, cx: &App) -> (Duration, Duration) {
+        match self.steered(cx) {
+            Some(_) => self.shown_time(cx),
+            None => (
+                self.live_position(),
                 self.track
                     .as_ref()
                     .map_or(Duration::ZERO, |track| track.duration),
@@ -1058,6 +1080,8 @@ impl Playback {
 
         // a station tuned in again starts bare, rather than as the song it last named
         self.track = Some(self.on_air.reset(track));
+        // the same song starting over takes the hold away as another one does
+        self.cancel_scrub(cx);
         self.state = PlaybackState::Loading;
         self.position = at;
         self.clock.reset(at, false);
@@ -2780,7 +2804,7 @@ impl Playback {
         // queue up behind a slow reopen.
         self.position = position;
         self.clock.reset(position, false);
-        self.seek_target = Some(position);
+        self.seek_target = Some(Sought::new(position));
         let playing = self.state == PlaybackState::Playing;
         let parked = playing && self.seek_in_flight.is_some();
         log::debug!(
@@ -2794,7 +2818,7 @@ impl Playback {
         match (playing, self.seek_in_flight) {
             (true, Some(_)) => self.seek_next = Some(position),
             (true, None) => {
-                self.seek_in_flight = Some(position);
+                self.seek_in_flight = self.seek_target;
                 self.stale_positions = 0;
                 self.send_seek(position);
             }
@@ -2812,10 +2836,19 @@ impl Playback {
     /// The position to show for where the engine reports it landed: the seek target itself
     /// when the engine stopped just short of it on a packet boundary.
     fn landed(&mut self, at: Duration) -> Duration {
-        match self.seek_target.take() {
-            Some(target) if at < target && target - at < SEEK_SNAP => target,
-            _ => at,
-        }
+        self.seek_target
+            .take()
+            .map_or(at, |sought| sought.landed(at))
+    }
+
+    /// Whether the engine reports `at` from before the seek it was last sent. A second seek waits
+    /// for the first to land, so a report is measured against the one under way.
+    fn before_seek(&self, at: Duration) -> bool {
+        let under_way = match self.seek_next.is_some() {
+            true => self.seek_in_flight,
+            false => self.seek_target,
+        };
+        under_way.is_some_and(|sought| !sought.led_to(at))
     }
 
     /// Sends the seek that queued up behind the one that just landed. It was counted in `seeks`
@@ -2827,7 +2860,84 @@ impl Playback {
         }
     }
 
-    /// Seeks to a share of the track, as the progress bar asks.
+    /// Takes hold of the seek bar of the shown song, for a press on any seek bar. The song plays
+    /// on where it is while [`Self::scrub`] moves the bar, until [`Self::release_scrub`] seeks
+    /// there or [`Self::cancel_scrub`] gives it back.
+    pub fn grab_scrub(&mut self, cx: &App) {
+        if !self.shown_time(cx).1.is_zero() {
+            self.grasp.take(self.shown_id(cx));
+        }
+    }
+
+    /// Moves the held seek bar to a share of the song. It does nothing once another song has
+    /// started under the hold.
+    pub fn scrub(&mut self, fraction: f32, cx: &mut Context<Self>) {
+        let (_, total) = self.shown_time(cx);
+        let at = total.mul_f32(fraction.clamp(0., 1.));
+        let song = self.shown_id(cx);
+        if self.grasp.move_to(at, song.as_ref()) {
+            self.scrubs.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Lets go of the seek bar and seeks to where it was held.
+    pub fn release_scrub(&mut self, cx: &mut Context<Self>) {
+        let scrub = self.scrubbed(cx);
+        self.cancel_scrub(cx);
+        if let Some(scrub) = scrub {
+            self.seek(scrub.at, cx);
+        }
+    }
+
+    /// Lets go of the seek bar without a seek, for a hold that was lost rather than released.
+    pub fn cancel_scrub(&mut self, cx: &mut Context<Self>) {
+        if self.grasp.taken() {
+            self.grasp.let_go();
+            self.scrubs.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Where the seek bar of the shown song is held, `None` while nobody holds it.
+    pub fn scrubbed(&self, cx: &App) -> Option<Scrub> {
+        if !self.grasp.taken() {
+            return None;
+        }
+        self.grasp.on(self.shown_id(cx).as_ref())
+    }
+
+    /// The entity notified as the seek bar is held, moved and let go of, which `Playback` itself
+    /// is not.
+    pub fn scrubs(&self) -> &Entity<ScrubTick> {
+        &self.scrubs
+    }
+
+    /// The place in the shown song to show it at right now, which is where the seek bar is held
+    /// while it is. What follows the song, such as the lyrics, reads this. What reckons with where
+    /// it really plays reads [`Self::live_position`].
+    pub fn shown_place(&self, cx: &App) -> Place {
+        let (live, playing) = match self.steered(cx) {
+            Some(remote) => (remote.state.live_position(), remote.state.playing),
+            None => (
+                self.live_position(),
+                matches!(self.state, PlaybackState::Playing),
+            ),
+        };
+        Place::of(self.scrubbed(cx), live, playing)
+    }
+
+    /// The id of [`Self::shown_track`], without copying the track.
+    fn shown_id(&self, cx: &App) -> Option<TrackId> {
+        match self.steering(cx) {
+            Some((_, remote)) => remote
+                .state
+                .track
+                .as_ref()
+                .map(|track| TrackId::Provider(track.id.clone())),
+            None => self.track.as_ref()?.id.clone(),
+        }
+    }
+
+    /// Seeks to a share of the track, as the command line asks.
     pub fn seek_fraction(&mut self, fraction: f32, cx: &mut Context<Self>) {
         if self.steered(cx).is_some() {
             let (_, total) = self.shown_time(cx);
@@ -3092,7 +3202,9 @@ impl Playback {
         }
         let at = match self.steered(cx) {
             Some(_) => shown,
-            None => self.seek_target.unwrap_or_else(|| self.live_position()),
+            None => self
+                .seek_target
+                .map_or_else(|| self.live_position(), |sought| sought.target),
         };
         self.seek(seek_target(at, total, forward), cx);
     }
@@ -3679,7 +3791,16 @@ impl Playback {
         {
             return;
         }
+        // A report sent before the engine heard of the last seek names the place that was left.
+        // Showing it would take the seek bar and the lyrics back there until the seek lands.
+        let early = match &event {
+            BackendEvent::Playing { at, .. }
+            | BackendEvent::Paused { at, .. }
+            | BackendEvent::Seeked { at, .. } => self.before_seek(*at),
+            _ => false,
+        };
         match event {
+            BackendEvent::Playing { .. } | BackendEvent::Seeked { .. } if early => {}
             // A Loading with the current id is the engine restarting the load at a seek
             // target, so a seek queued behind it must survive.
             BackendEvent::Position { .. }
@@ -3725,7 +3846,14 @@ impl Playback {
                 self.clock.reset(at, false);
             }
             BackendEvent::Playing { at, .. } => {
-                let at = self.landed(at);
+                let at = match early {
+                    true => {
+                        self.seek_in_flight = self.seek_in_flight.or(self.seek_target);
+                        self.stale_positions = 0;
+                        self.position
+                    }
+                    false => self.landed(at),
+                };
                 let started = self.state != PlaybackState::Playing;
                 self.intent = Intent::Play;
                 self.pressed = None;
@@ -3734,13 +3862,19 @@ impl Playback {
                 self.failures = 0;
                 self.throttles = 0;
                 self.position = at;
-                self.clock.reset(at, true);
+                self.clock.reset(at, !early);
                 if started {
                     cx.emit(PlaybackEvent::StartedPlayback);
                 }
-                self.follow_up_seek(cx);
+                if !early {
+                    self.follow_up_seek(cx);
+                }
             }
             BackendEvent::Paused { at, .. } => {
+                let at = match early {
+                    true => self.position,
+                    false => at,
+                };
                 self.intent = Intent::Pause;
                 self.pressed = None;
                 self.state = PlaybackState::Paused;
@@ -3751,6 +3885,13 @@ impl Playback {
                 cx.emit(PlaybackEvent::Paused);
                 self.follow_up_seek(cx);
             }
+            BackendEvent::Seeked { at, .. } if early => {
+                log::debug!("playback: ignoring {at:?}, which is from before the seek");
+                let under_way = [&mut self.seek_in_flight, &mut self.seek_target];
+                for sought in under_way.into_iter().flatten() {
+                    sought.answered = true;
+                }
+            }
             BackendEvent::Seeked { at, .. } => {
                 let at = self.landed(at);
                 self.position = at;
@@ -3760,18 +3901,26 @@ impl Playback {
                 self.follow_up_seek(cx);
             }
             BackendEvent::Position { at, .. } => {
-                let mut failed = false;
-                if self.seek_in_flight.is_some() {
+                // whether a seek under way ends here, landed or given up on
+                let mut ends_seek = false;
+                if let Some(sought) = self.seek_in_flight {
                     self.stale_positions += 1;
-                    if self.stale_positions <= STALE_POSITIONS {
+                    let landed = sought.answered && !self.before_seek(at);
+                    if !landed && self.stale_positions <= STALE_POSITIONS {
                         return;
                     }
-                    log::warn!("playback: the seek did not land, carrying on from {at:?}");
+                    match landed {
+                        true => cx.emit(PlaybackEvent::Seeked),
+                        false => {
+                            log::warn!("playback: the seek did not land, carrying on from {at:?}")
+                        }
+                    }
                     self.seek_in_flight = None;
-                    failed = true;
+                    self.seek_target = None;
+                    ends_seek = true;
                 }
                 self.position = at;
-                match (self.state == PlaybackState::Playing, failed) {
+                match (self.state == PlaybackState::Playing, ends_seek) {
                     (true, true) => self.clock.reset(at, true),
                     (true, false) => self.clock.correct(at),
                     (false, _) => self.clock.reset(at, false),
@@ -3780,7 +3929,7 @@ impl Playback {
                 self.preload_next(at, cx);
                 self.tick(cx);
                 // a report that only moves the clock reaches the observers of `ticks` alone
-                if !failed {
+                if !ends_seek {
                     return;
                 }
                 self.follow_up_seek(cx);
@@ -3809,6 +3958,7 @@ impl Playback {
             }
             BackendEvent::Ended { .. } => {
                 self.track = None;
+                self.cancel_scrub(cx);
                 self.ends += 1;
                 self.state = PlaybackState::Idle;
                 self.position = Duration::ZERO;

@@ -8,7 +8,10 @@ use music::drm::Origin;
 use music::features::{AiMarks, SkipSegments, Transcodes};
 use music::{Codec, Encoding, Offer, Quality, Transcode};
 use state::{CdmState, Shelf, Sleep, SoloistState};
-use ui::{ActiveTheme as _, Button, Label, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
+use ui::{
+    ActiveTheme as _, Button, Label, MenuItem, OptionCard, Picker, Scrubber, Smooth as _, Switch,
+    Text,
+};
 
 use super::Row;
 use super::rows::{Announced as _, grid};
@@ -419,7 +422,7 @@ impl SettingsView {
                     Button::new("fetch-widevine")
                         .label(t!("settings-widevine-fetch"))
                         .small()
-                        .outline()
+                        .secondary()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.drm.update(cx, |drm, cx| drm.download(cx));
                         })),
@@ -490,7 +493,7 @@ impl SettingsView {
                     Button::new("setup-soloist")
                         .label(t!("settings-soloist-setup"))
                         .small()
-                        .outline()
+                        .secondary()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.soloist.update(cx, |soloist, cx| soloist.begin(cx));
                         })),
@@ -709,7 +712,7 @@ fn signal(rank: usize, steps: usize, cx: &App) -> Div {
             div()
                 .w(theme.metrics.pad)
                 .h(relative(0.2 + 0.5 * (step + 1) as f32 / steps as f32))
-                .rounded(theme.metrics.pad / 4.)
+                .smooth(theme.metrics.pad / 4.)
                 .bg(match step <= rank {
                     true => theme.foreground,
                     false => theme.muted,

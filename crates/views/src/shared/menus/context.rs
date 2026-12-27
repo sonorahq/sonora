@@ -19,7 +19,7 @@ use state::{
 };
 use ui::{
     ActiveTheme as _, ArrowRing, Button, Hint, Menu, MenuGrip, MenuItem, MenuSearch, Perch, Pin,
-    PinKind, Scrollbar, SubmenuState,
+    PinKind, Scrollbar, Smooth as _, SubmenuState,
 };
 
 use crate::shared::blend::LOCAL_MARK;
@@ -776,7 +776,7 @@ struct Tiles(Vec<Tile>, MenuGrip);
 impl RenderOnce for Tiles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
-        let tucked = ui::tucked(theme.radius, window);
+        let tucked = ui::tucked(theme.panel_radius(), window);
         let grip = self.1;
         div()
             .flex()
@@ -796,9 +796,10 @@ impl RenderOnce for Tiles {
                 let grip = grip.clone();
                 Button::new(id)
                     .ghost()
+                    .row()
                     .flex_1()
                     .min_w_0()
-                    .rounded(tucked)
+                    .smooth(tucked)
                     .tooltip_above(tip)
                     .toggled(active)
                     .when(active, |button| {
@@ -2021,35 +2022,54 @@ fn share_link(kind: MediaKind, target: Option<&Shelved>, cx: &App) -> Result<Str
         })
 }
 
-/// The menu behind the playlists of the library page, which creates a playlist on `shelf`, a
-/// smart one where its provider takes them, and a folder where it files playlists into folders.
+/// The menu behind the playlists of the library page, which creates a playlist on `shelf` or
+/// whatever `more_playlist_items` offers there.
 pub(crate) fn new_playlist_menu(
     shelf: Shelf,
     on_create: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Menu {
-    // A provider with smart playlists offers a rules-first playlist next to the plain one.
-    let smart = !shelf.local()
-        && Sonora::global(cx)
-            .session
-            .read(cx)
-            .features_of(shelf)
-            .has::<dyn SmartPlaylists>();
-    let folders = folder_edits(shelf, cx).is_some();
     Menu::new("playlist-background-menu")
         .item(
             MenuItem::new("create-playlist", t!("menu-new-playlist"))
                 .icon("icons/plus.svg")
                 .on_click(on_create),
         )
-        .items(smart.then(|| {
-            MenuItem::new("create-smart-playlist", t!("smart-rules-create-title"))
-                .icon("icons/list-plus.svg")
-                .on_click(move |_, window, cx| {
-                    SmartPlaylistEditor::open(SmartEdit::Create { shelf }, window, cx);
-                })
-        }))
-        .items(folders.then(|| new_folder_item(shelf, None)))
+        .items(more_playlist_items(shelf, cx))
+}
+
+/// What the library page creates on `shelf` besides a plain playlist, as far as it can: a smart
+/// one, a folder to file them in, and with a music folder at hand the playlists read from a file
+/// or a folder.
+pub(crate) fn more_playlist_items(shelf: Shelf, cx: &App) -> Vec<MenuItem> {
+    let session = Sonora::global(cx).session.read(cx);
+    // A provider with smart playlists offers a rules-first playlist next to the plain one.
+    let smart = !shelf.local() && session.features_of(shelf).has::<dyn SmartPlaylists>();
+    let importable = !session.local_paths().is_empty();
+    let folders = folder_edits(shelf, cx).is_some();
+    let smart = smart.then(|| {
+        MenuItem::new("create-smart-playlist", t!("smart-rules-create-title"))
+            .icon("icons/list-plus.svg")
+            .on_click(move |_, window, cx| {
+                SmartPlaylistEditor::open(SmartEdit::Create { shelf }, window, cx);
+            })
+    });
+    let folder = folders.then(|| new_folder_item(shelf, None));
+    let imports = importable.then(|| {
+        [
+            MenuItem::new("import-playlist", t!("menu-import-playlist"))
+                .icon("icons/file-music.svg")
+                .on_click(|_, _, cx| crate::shared::local::import_playlist(cx)),
+            MenuItem::new("playlist-from-folder", t!("menu-playlist-from-folder"))
+                .icon("icons/folder-open.svg")
+                .on_click(|_, _, cx| crate::shared::local::playlist_from_folder(cx)),
+        ]
+    });
+    smart
+        .into_iter()
+        .chain(folder)
+        .chain(imports.into_iter().flatten())
+        .collect()
 }
 
 /// How the provider of `shelf` changes playlist folders, or `None` where it cannot.

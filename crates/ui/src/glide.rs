@@ -50,7 +50,7 @@ impl ScrollPosition for ListState {
 const EASE: f32 = 0.12;
 const HERTZ: f32 = 180.;
 const STALL: Duration = Duration::from_millis(64);
-const REST: Pixels = px(0.5);
+const REST: Pixels = px(0.1);
 const SPRING_REST: Pixels = px(0.05);
 /// How long a requested frame may take before the glide asks for another, in case the window
 /// never delivered the first and the glide would otherwise wait on it forever.
@@ -232,10 +232,13 @@ impl Glide {
         }
     }
 
+    /// The fraction of a pixel a glide under way still has to draw past the scroll's own offset.
+    /// What stands pinned over a gliding page leaves it out, or it would come loose from what is
+    /// beside it.
     pub fn presentation(&self, scroll: &impl ScrollPosition) -> Point<Pixels> {
         let drift = self.drift.borrow();
 
-        match drift.gliding && drift.springing {
+        match drift.gliding {
             true => drift.shown - scroll.offset(),
             false => drift.resting(scroll),
         }
@@ -280,10 +283,7 @@ impl Glide {
                 .map(|beat| now.duration_since(beat).min(STALL))
                 .unwrap_or_else(|| Duration::from_secs_f32(1. / HERTZ));
             let springing = drift.springing;
-            let target = match springing {
-                true => landing(drift.target, scroll, window),
-                false => held(drift.target, scroll),
-            };
+            let target = landing(drift.target, scroll, window);
             let settled = if springing {
                 let spring = self.spring.expect("a springing glide has a spring");
                 let x = spring.step(
@@ -323,11 +323,8 @@ impl Glide {
                     drift.eased = None;
                     target
                 }
-                // layout walks the pixel grid
-                false => match springing {
-                    true => grid(held(drift.shown, scroll), window),
-                    false => held(drift.shown, scroll),
-                },
+                // layout walks the pixel grid, leaving the sub-pixel remainder for presentation
+                false => grid(held(drift.shown, scroll), window),
             }
         };
 

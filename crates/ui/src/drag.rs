@@ -4,7 +4,9 @@ use gpui::{
 };
 
 use crate::artwork::{Artwork, Avatar};
+use crate::clipped_text::ClippedText;
 use crate::metrics::Text;
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
 const CHIP: Pixels = px(240.);
@@ -150,7 +152,6 @@ impl RenderOnce for Ghost {
             true => Avatar::new(self.cover.clone()).size(ART).into_any_element(),
             false => Artwork::new(self.cover.clone())
                 .size(ART)
-                .corner_radius(theme.radius)
                 .when_some(self.fallback.clone(), Artwork::fallback)
                 .into_any_element(),
         });
@@ -163,11 +164,11 @@ impl RenderOnce for Ghost {
             .max_w(CHIP)
             .px_2()
             .py_1()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .bg(theme.secondary)
             .text_color(theme.foreground)
             .children(leading)
-            .child(div().min_w_0().truncate().child(self.label))
+            .child(div().min_w_0().child(ClippedText::new("label", self.label)))
             .when_some(self.more, |chip, more| {
                 chip.child(div().flex_none().whitespace_nowrap().child(more))
             })

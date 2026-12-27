@@ -132,7 +132,7 @@ impl HistoryView {
             .meta(strip)
             .action(
                 Button::new("clear-history")
-                    .outline()
+                    .secondary()
                     .icon("icons/trash-2.svg")
                     .label(t!("history-clear"))
                     .disabled(count == 0)

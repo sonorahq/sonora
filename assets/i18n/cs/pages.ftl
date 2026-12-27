@@ -187,8 +187,6 @@ search-best-match = Nejlepší shoda
 search-no-matches = Žádné výsledky
 search-results = Výsledky
 search-artists = Interpreti
-search-albums-playlists = Alba a playlisty
-search-songs-stations = Skladby a rádiové stanice
 search-tag = { $kind } ·
 search-saved =
     { $count ->

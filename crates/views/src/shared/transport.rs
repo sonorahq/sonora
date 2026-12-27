@@ -62,6 +62,7 @@ impl RenderOnce for LikeButton {
             .ghost()
             .backgroundless()
             .small()
+            .barred()
             .icon(match saved {
                 true => "icons/heart-filled.svg",
                 false => "icons/heart.svg",
@@ -179,6 +180,7 @@ pub(crate) fn toggle(
         .ghost()
         .when(frosted, Button::frosted)
         .when(!big, Button::small)
+        .barred()
         .icon(icon)
         .tooltip_above(tooltip)
         .disabled(idle)
@@ -201,6 +203,7 @@ fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         .ghost()
         .when(frosted, Button::frosted)
         .small()
+        .barred()
         .icon(match mode {
             Shuffle::Smart => "icons/shuffle-smart.svg",
             _ => "icons/shuffle.svg",
@@ -233,6 +236,7 @@ fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         .ghost()
         .when(frosted, Button::frosted)
         .small()
+        .barred()
         .icon(match repeat {
             Repeat::One => "icons/repeat-one.svg",
             _ => "icons/repeat.svg",
@@ -274,6 +278,7 @@ pub(crate) fn previous(
         .ghost()
         .when(frosted, Button::frosted)
         .small()
+        .barred()
         .icon("icons/skip-back.svg")
         .belt(Side::Left)
         .tooltip_above(match live {
@@ -301,6 +306,7 @@ pub(crate) fn next(
         .ghost()
         .when(frosted, Button::frosted)
         .small()
+        .barred()
         .icon("icons/skip-forward.svg")
         .belt(Side::Right)
         .tooltip_above(match live {

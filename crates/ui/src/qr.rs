@@ -74,7 +74,8 @@ fn paint(text: &str, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window
     let origin = bounds.origin;
     window.paint_quad(
         fill(Bounds::new(origin, gpui::size(side, side)), LIGHT)
-            .corner_radii(radius.min(module * 3.)),
+            .corner_radii(radius.min(module * 3.))
+            .corner_smoothing(1.),
     );
 
     for y in 0..code.size() {

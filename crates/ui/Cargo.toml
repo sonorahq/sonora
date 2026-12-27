@@ -15,6 +15,7 @@ log.workspace = true
 qrcodegen.workspace = true
 serde.workspace = true
 unicode-bidi.workspace = true
+unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

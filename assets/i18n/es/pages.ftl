@@ -180,8 +180,6 @@ search-best-match = Mejor coincidencia
 search-no-matches = Sin coincidencias
 search-results = Resultados
 search-artists = Artistas
-search-albums-playlists = Álbumes y listas
-search-songs-stations = Canciones y estaciones de radio
 search-tag = { $kind } ·
 search-saved =
     { $count ->

@@ -184,8 +184,6 @@ search-best-match = بهترین نتیجه
 search-no-matches = نتیجه‌ای نیست
 search-results = نتایج
 search-artists = هنرمندان
-search-albums-playlists = آلبوم‌ها و لیست‌های پخش
-search-songs-stations = آهنگ‌ها و ایستگاه‌های رادیویی
 search-tag = { $kind } ·
 search-saved =
     { $count ->

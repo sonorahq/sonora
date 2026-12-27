@@ -4,15 +4,15 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Background, Div, ElementId, Hsla, Pixels, ScrollEvent, ScrollHandle,
-    SharedString, Stateful, StyleRefinement, Window, div, ease_in_out, linear_color_stop,
-    linear_gradient, px,
+    AnyElement, App, Div, ElementId, Pixels, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, Window, div, ease_in_out, px,
 };
 
-use crate::button::Button;
-use crate::glass::{Glass as _, blurring};
+use crate::button::{Button, SMALL_INSET};
+use crate::glass::Glass as _;
 use crate::glide::Glide;
-use crate::motion::{Motion, Motioned as _, animates};
+use crate::motion::{Motion, animates};
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
 const LINE: f32 = 1.;
@@ -21,6 +21,8 @@ const ICON: f32 = 20.;
 /// The bar's own padding in rem: it paints `.p_1()`, so the items sit this
 /// far inside its curve.
 const PAD: f32 = 0.25;
+/// The bar's edge, drawn only while it floats and kept clear otherwise so both stand as tall.
+const BORDER: Pixels = px(1.);
 /// How wide the fade at an edge with more tabs behind it is.
 const FADE: f32 = 32.;
 /// How far the row has to be off an edge before that edge fades, so a row resting against one
@@ -47,10 +49,10 @@ type Pick<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 /// axis, glides the row sideways and never reaches the page behind, and each edge with tabs
 /// behind it fades them out rather than cutting them off. There is no scrollbar.
 ///
-/// Colours come from the theme (`secondary`, `border`) and any caller style wins over them,
-/// so a call site stays in charge of the tint. `.blurred()` marks a bar that floats over
-/// content: it always casts a soft shadow, and swaps the solid fill for `glass` while
-/// `blurring` is on.
+/// The bar is the theme's quiet control grey, rounded as a button of its height is, and the picked
+/// item stands on it a little lighter with corners that follow the bar's. Any caller style wins
+/// over the fill. `.blurred()` marks a bar that floats over content, which is `glass` and casts a
+/// soft shadow.
 #[derive(IntoElement)]
 pub struct TabBar {
     base: Div,
@@ -98,6 +100,12 @@ impl TabBar {
             })
             .collect::<Vec<_>>();
         Self::new(id).items(items)
+    }
+
+    /// How tall a bar of small buttons stands.
+    pub fn height(cx: &App) -> Pixels {
+        let theme = cx.theme();
+        theme.metrics.control_small + theme.font_size * PAD * 2. + BORDER * 2.
     }
 
     /// Names the bar for screen readers, which read it on entering the bar before the option
@@ -244,21 +252,11 @@ impl RenderOnce for TabBar {
             reveal,
         } = self;
         let theme = *cx.theme();
-        let glassy = blurred && blurring(cx);
         let rem = window.rem_size();
         let overrides = std::mem::take(base.style());
-        // Caller styles win over the bar defaults below, so the rounding the
-        // bar actually paints can differ from the theme radius: read it back
-        // out of the overrides. `.rounded()` sets every corner at once, so
-        // the top left stands in for them all.
-        let rounding = overrides
-            .corner_radii
-            .top_left
-            .map(|length| length.to_pixels(rem))
-            .unwrap_or(theme.radius)
-            .max(px(0.));
-        // Concentric corners: the items sit one padding inside the bar.
-        let radius = (rounding - rem * PAD).max(px(0.));
+        // Concentric corners: the items sit one padding and the edge inside the bar.
+        let rounding = theme.capsule(Self::height(cx));
+        let radius = (rounding - rem * PAD - BORDER).max(px(0.));
         let capped = overrides.max_size.width.is_some();
         let moving = animates(cx);
         let rails = capped.then(|| {
@@ -299,10 +297,14 @@ impl RenderOnce for TabBar {
             .gap_1()
             .min_w_0()
             .when_some(rails.clone(), |row, rails| {
+                let presentation = rails.glide.presentation(&rails.scroll);
                 // No `restrict_scroll_to_axis`: a bar that scrolls in one axis only takes the
                 // wheel whichever way it was turned, which is what a row of tabs wants.
                 row.overflow_x_scroll()
                     .track_scroll(&rails.scroll)
+                    .when(presentation.x != Pixels::ZERO, |row| {
+                        row.layer_translate(presentation)
+                    })
                     .on_scroll(move |event: &ScrollEvent, window, cx| {
                         // gpui has already moved the row by the time this runs, so a row with
                         // nowhere to go is the one case where the page behind still gets the
@@ -321,16 +323,19 @@ impl RenderOnce for TabBar {
                 let count = items.len();
                 items.into_iter().enumerate().map(move |(index, item)| {
                     item.tab()
+                        // set by hand, so an item with only an icon stays as wide as a segment
+                        .px(SMALL_INSET)
+                        .when(!blurred, Button::quiet)
                         .aria_position_in_set(index + 1)
                         .aria_size_of_set(count)
                         .flex_shrink_0()
-                        .rounded(radius)
+                        .smooth(radius)
                 })
             });
-        // A glass bar has no flat fill to paint a fade with: a wash of its own thin fill hides
-        // nothing. It fades the tabs themselves instead, and leaves the blur behind them whole.
-        let row = match (glassy, rails.as_ref()) {
-            (true, Some(rails)) => {
+        // The bar's fill is see-through, so a wash of it hides nothing. The tabs themselves fade
+        // instead, which leaves the fill and any blur behind them whole.
+        let row = match rails {
+            Some(rails) => {
                 // The mask reads its strength off the rail's clock rather than an animation
                 // element, so nothing else asks for the frames it needs while an edge empties.
                 if rails
@@ -349,63 +354,19 @@ impl RenderOnce for TabBar {
             .relative()
             .flex()
             .p_1()
-            .rounded(theme.radius)
-            .bg(theme.secondary)
+            .smooth(rounding)
             .border_1()
-            .border_color(theme.border)
-            .when(blurred, |bar| bar.shadow_sm())
-            .when(glassy, |bar| bar.glass(cx))
-            .child(row)
-            .when_some(rails.filter(|_| !glassy), |bar, rails| {
-                bar.children(
-                    rails
-                        .washes
-                        .into_iter()
-                        .enumerate()
-                        .filter_map(|(side, wash)| fade(theme.secondary, radius, side == 0, wash)),
-                )
-            });
+            .border_color(gpui::transparent_black())
+            .bg(theme.control_wide)
+            .when(blurred, |bar| bar.shadow_sm().glass(cx))
+            .child(row);
 
         bar.style().refine(&overrides);
         bar
     }
 }
 
-/// The gradient over an edge that has tabs behind it: the bar's own fill melting into nothing,
-/// so the row slides out of sight instead of being cut off. It carries no interactivity, so a
-/// tab underneath still takes the click.
-fn fade(fill: Hsla, radius: Pixels, leading: bool, wash: Wash) -> Option<AnyElement> {
-    // gpui measures the angle from the top, clockwise, so the fill leads at the left edge at
-    // 90 degrees and at the right edge at 270.
-    let angle = match leading {
-        true => 90.,
-        false => 270.,
-    };
-    let strip = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .w(px(FADE))
-        .bg(melting(fill, angle, 1.));
-    let strip = match leading {
-        true => strip.left_0().rounded_l(radius),
-        false => strip.right_0().rounded_r(radius),
-    };
-
-    match wash {
-        Wash::None => None,
-        Wash::Full => Some(strip.into_any_element()),
-        Wash::Leaving(_) => Some(
-            strip
-                .motion(("tab-fade", usize::from(leading)), HUSH, move |strip, t| {
-                    strip.bg(melting(fill, angle, 1. - t))
-                })
-                .into_any_element(),
-        ),
-    }
-}
-
-/// The row faded out towards each edge that has tabs behind it, for a glass bar. An edge on
+/// The row faded out towards each edge that has tabs behind it. An edge on
 /// its way out narrows its fade by what `Wash::Leaving` says is left, so the scrolling row is
 /// never wrapped and keeps its place in the tree while an edge empties. With neither edge fading
 /// the row goes back unmasked, since even an empty mask opens a layer and drops every backdrop
@@ -429,15 +390,6 @@ fn remaining(since: Instant, span: Duration) -> f32 {
         true => 0.,
         false => 1. - ease_in_out((since.elapsed().as_secs_f32() / span.as_secs_f32()).min(1.)),
     }
-}
-
-/// The bar's fill at `strength`, melting into nothing across the strip.
-fn melting(fill: Hsla, angle: f32, strength: f32) -> Background {
-    linear_gradient(
-        angle,
-        linear_color_stop(fill.opacity(strength), 0.),
-        linear_color_stop(fill.opacity(0.), 1.),
-    )
 }
 
 impl Default for Tabs {

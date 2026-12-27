@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ElementId, Hsla, Pixels, div, px};
 
 use crate::motion::Fading as _;
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 use crate::wallpaper::Backed;
 
@@ -40,14 +41,19 @@ pub fn popover_fill(cx: &App) -> Hsla {
 
 /// The frosted looks of a surface over what it floats on.
 pub trait Glass: Styled + Sized {
-    /// Styles the element as frosted glass: a faint popover fill over a hard blur of whatever
-    /// it floats on. Over a flat colour the blur shows nothing, so the fill is all that
-    /// separates the control from the page there. A site the blur setting reaches asks
-    /// `blurring` before calling this, since the thin fill needs the wash to read.
+    /// Styles a control that floats over content as frosted glass: a faint popover fill over a
+    /// hard blur of what it floats on, inside a hairline. It is dark, and what scrolls under it
+    /// is all that lightens it. With the blur setting off the fill is solid, so the content never
+    /// runs into the control's text.
     fn glass(self, cx: &App) -> Self {
         let theme = cx.theme();
-        self.bg(theme.popover.opacity(GLASS_FILL))
-            .backdrop_blur(GLASS_BLUR)
+        let element = self.border_1().border_color(theme.border);
+        match blurring(cx) {
+            true => element
+                .bg(theme.popover.opacity(GLASS_FILL))
+                .backdrop_blur(GLASS_BLUR),
+            false => element.bg(theme.popover),
+        }
     }
 
     /// Gives a raised panel the same fill, foreground and backdrop blur as a context menu.
@@ -61,7 +67,7 @@ pub trait Glass: Styled + Sized {
         }
     }
 
-    /// Styles chrome that stays over scrolling content, the player bar and a table's head: a
+    /// Styles chrome that stays over scrolling content, the player bar above all: a
     /// wide, saturated blur mixed most of the way to the popover colour at the window's own
     /// opacity. On a see-through window the bar then hides most of what scrolls under it, and
     /// over the page's own ground lets the desktop through as much as the page does. Artwork
@@ -90,18 +96,6 @@ pub trait Glass: Styled + Sized {
             .backdrop_tint(tint, fill)
     }
 
-    /// Styles chrome pinned over a page's scrolling content, a table's head or a page's compact
-    /// header. An opaque window takes a context menu's material, and a see-through one the
-    /// player bar's, since the menu's would read solid there. The caller asks `blurring` first.
-    /// Chrome that fades in fades its opacity rather than the blur's width: the renderer steps
-    /// between blur passes as a width grows, while the opacity mixes one blurred copy in evenly.
-    fn pinned_glass(self, cx: &App) -> Self {
-        match cx.theme().transparent {
-            true => self.bar_surface(cx),
-            false => self.popover_surface(cx),
-        }
-    }
-
     /// Blurs what is behind the element by the glass width and nothing more, for a hover fill
     /// that is already translucent. Only hovers that float over real content go through it. On
     /// flat paint the blur shows nothing, so those stay plain fills. The caller asks `blurring`
@@ -117,14 +111,7 @@ pub trait Glass: Styled + Sized {
     where
         Self: ParentElement,
     {
-        self.child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(radius)
-                .frost()
-                .fading(id),
-        )
+        self.child(div().absolute().inset_0().smooth(radius).frost().fading(id))
     }
 }
 

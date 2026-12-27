@@ -11,7 +11,7 @@ use i18n::t;
 use music::Contributor;
 use music::connect::JamMember;
 use state::{Devices, Listening, Sonora};
-use ui::{ActiveTheme as _, Button, Glowing as _, Label, Text, snapped};
+use ui::{ActiveTheme as _, Button, Glowing as _, Label, Smooth as _, Text, snapped};
 
 use crate::chrome::{jam, session};
 
@@ -217,7 +217,7 @@ impl Render for Members {
                 .gap_2()
                 .h(theme.metrics.row)
                 .px_2()
-                .rounded(theme.radius)
+                .smooth(theme.radius)
                 .child(
                     div()
                         .flex_none()
@@ -247,7 +247,6 @@ impl Render for Members {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
                         .child(ui::ClippedText::new("name", shown)),
                 )
                 .when(picked, |this| {
@@ -312,7 +311,7 @@ impl Render for Members {
                         .child(
                             div()
                                 .max_w_full()
-                                .truncate()
+                                .min_w_0()
                                 .text_size(theme.text(Text::Small))
                                 .text_color(theme.muted_foreground)
                                 .child(ui::ClippedText::new("status", status)),

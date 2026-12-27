@@ -132,7 +132,6 @@ search-best-match = Kết quả phù hợp nhất
 search-no-matches = Không có kết quả phù hợp
 search-results = Kết quả
 search-artists = Nghệ sĩ
-search-albums-playlists = Album và danh sách phát
 search-tag = { $kind } ·
 search-saved =
     { $count ->

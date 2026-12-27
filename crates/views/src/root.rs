@@ -332,7 +332,7 @@ impl Root {
                 cx,
             )
         };
-        let queries = cx.new(|cx| searcher(cx).with_column_previews());
+        let queries = cx.new(|cx| searcher(cx).whole());
         let suggestions = cx.new(searcher);
         // The quick search asks on its own, so typing in it leaves the search screen as it was.
         let quick = cx.new(searcher);

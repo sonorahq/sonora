@@ -1,9 +1,10 @@
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, ElementId, Hsla, Interactivity, SharedString, Stateful, StyleRefinement,
-    Window, div, px,
+    App, Bounds, ClickEvent, Div, ElementId, Hsla, Interactivity, SharedString, Stateful,
+    StyleRefinement, Window, canvas, div, fill, point, px, size,
 };
 
+use crate::metrics::snapped;
 use crate::motion::{Glowing as _, Motion, Motioned as _, Movement, glow_fill};
 use crate::theme::ActiveTheme as _;
 
@@ -83,13 +84,15 @@ impl RenderOnce for Switch {
             on_click,
         } = self;
         let theme = *cx.theme();
-        let height = px((theme.metrics.control_small / px(1.) * SCALE).round());
-        let width = px((height / px(1.) * WIDTH).round());
-        let thumb = height - px((INSET + BORDER) * 2.);
-        let travel = width - height;
+        let height = snapped(theme.metrics.control_small * SCALE, window);
+        let width = snapped(height * WIDTH, window);
+        let inset = snapped(px(INSET), window);
+        let border = snapped(px(BORDER), window);
+        let thumb = (height - (inset + border) * 2.).max(px(0.));
+        let travel = (width - height).max(px(0.));
         let background = match checked {
             true => theme.primary,
-            false => theme.muted,
+            false => theme.control_wide,
         };
         let overrides = std::mem::take(base.style());
 
@@ -98,8 +101,8 @@ impl RenderOnce for Switch {
             false => (1., 0.),
         };
         let (track_was, track_is) = match checked {
-            true => (theme.muted, theme.primary),
-            false => (theme.primary, theme.muted),
+            true => (theme.control_wide, theme.primary),
+            false => (theme.primary, theme.control_wide),
         };
         let (edge_was, edge_is) = match checked {
             true => (theme.border, theme.primary),
@@ -116,8 +119,20 @@ impl RenderOnce for Switch {
 
         let movement =
             window.use_keyed_state((id.clone(), "movement"), cx, |_, _| Movement::new(checked));
-        let animates = movement.update(cx, |movement, _| movement.turning(checked));
-        let knob = div().size(thumb).flex_none().rounded(thumb / 2.);
+        let (animates, progress) = movement.update(cx, |movement, _| {
+            let animates = movement.turning(checked);
+            (animates, movement.progress())
+        });
+        let (knob_at, knob_color) = match (animates && !cx.reduce_motion(), progress) {
+            (true, Some(t)) => {
+                window.request_animation_frame();
+                (
+                    travel * (from + (to - from) * t),
+                    crate::motion::mix(knob_was, knob_is, t),
+                )
+            }
+            _ => (travel * to, knob_is),
+        };
 
         let mut switch = base
             // The role sits on the inner div because the animation wrapper
@@ -126,12 +141,12 @@ impl RenderOnce for Switch {
             .role(gpui::accesskit::Role::Switch)
             .aria_toggled(gpui::accesskit::Toggled::from(checked))
             .when_some(name, |this, name| this.aria_label(name))
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .w(width)
             .h(height)
-            .p(px(INSET))
             .rounded(height / 2.)
             .bg(background)
             .border_1()
@@ -141,19 +156,22 @@ impl RenderOnce for Switch {
             })
             .when(disabled, |this| this.opacity(0.4))
             .when(!disabled, |this| this.cursor_pointer())
-            .child(match animates {
-                true => knob
-                    .motion(
-                        ("thumb", usize::from(checked)),
-                        Motion::Control,
-                        move |knob, t| {
-                            knob.ml(travel * (from + (to - from) * t))
-                                .bg(crate::motion::mix(knob_was, knob_is, t))
-                        },
-                    )
-                    .into_any_element(),
-                false => knob.ml(travel * to).bg(knob_is).into_any_element(),
-            });
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let y = bounds.top() + snapped((bounds.size.height - thumb) / 2., window);
+                        let x = bounds.left() + inset + knob_at;
+                        let rect = Bounds::new(point(x, y), size(thumb, thumb));
+                        let radius = (thumb / 2.).max(px(0.));
+                        window.with_pixel_snapping(false, |window| {
+                            window.paint_quad(fill(rect, knob_color).corner_radii(radius));
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
 
         switch.style().refine(&overrides);
         if !disabled && let Some(handler) = on_click {

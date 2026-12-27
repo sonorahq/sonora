@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use crate::label::Label;
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
 #[derive(IntoElement)]
@@ -120,7 +121,7 @@ impl RenderOnce for InfoCard {
             .when(flush, |this| this.py_1())
             .when(!plain, |this| {
                 this.when(!flush, |this| this.p_5())
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .bg(theme.secondary.opacity(0.45))
                     .when(!borderless, |this| {
                         this.border_1().border_color(theme.border)
@@ -211,7 +212,7 @@ impl RenderOnce for Fact {
             .min_w_0()
             .px(theme.metrics.pad)
             .py(theme.metrics.pad / 2.)
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .when(striped, |this| this.bg(theme.table_hover.opacity(0.35)))
             .child(said(
                 div().flex_1().min_w_0().text_color(theme.muted_foreground),

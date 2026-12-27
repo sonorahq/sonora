@@ -17,7 +17,7 @@ use router::{Destination, Link as _};
 use state::{Origin, Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, Artwork, Avatar, Badge, Cell, ClippedText, InlineLinks, Pinnable, ROW_GROUP,
-    STACKED_LEADING, Tails as _, Text, Theme, clock,
+    STACKED_LEADING, Text, Theme, clock,
 };
 
 use crate::shared::ahead::LinkAhead as _;
@@ -33,7 +33,8 @@ const PERSON: &str = "icons/user.svg";
 
 pub(crate) type Tap = Box<dyn Fn(&mut App)>;
 
-pub(crate) const NUMBER: Pixels = px(44.);
+/// The column of row numbers, before the table fits it to its digits.
+pub(crate) const NUMBER: Pixels = px(36.);
 pub(crate) const TRAILING: Pixels = px(72.);
 pub(crate) const DATE: Pixels = px(112.);
 pub(crate) const YEAR: Pixels = px(64.);
@@ -111,7 +112,8 @@ type Start = Box<dyn Fn(&mut Playback, &mut Context<Playback>)>;
 impl IndexCell {
     pub(crate) fn new<F>(cell: &Cell<F>) -> Self {
         Self {
-            base: cell.frame(),
+            // not clipped, since the column is only as wide as its digits and the button is wider
+            base: cell.middle().whitespace_nowrap(),
             row: cell.row,
             place: cell.place,
             playing: None,
@@ -199,6 +201,7 @@ impl RenderOnce for IndexCell {
             Some(false) => dimmed(PAUSE, theme.muted_foreground),
             None => div()
                 .id(("index-number", row))
+                .text_size(theme.text(Text::Small))
                 .text_color(match playable {
                     true => theme.muted_foreground,
                     false => faded,
@@ -234,13 +237,14 @@ impl RenderOnce for IndexCell {
         let preload = preload.map(Rc::<dyn Fn(&mut App)>::from);
         let hover_task = Rc::new(RefCell::new(None::<Task<()>>));
 
-        base.h_full().flex().items_center().justify_center().child(
+        // The number, the glyph and the button all start at the left of the column, under the edge
+        // the page's covers and titles stand on.
+        base.child(
             div()
                 .id(("transport-hit", row))
                 .relative()
                 .flex()
                 .items_center()
-                .justify_center()
                 .size(HIT)
                 .when_some(preload.clone(), |this, preload| {
                     let hover_task = hover_task.clone();
@@ -268,7 +272,6 @@ impl RenderOnce for IndexCell {
                         .bottom_0()
                         .flex()
                         .items_center()
-                        .justify_center()
                         .invisible()
                         .group_hover(ROW_GROUP, |style| style.visible())
                         .child(Glyph { icon, color })
@@ -363,7 +366,6 @@ impl RenderOnce for LinkCell {
         let text = div()
             .id((self.id, self.row))
             .min_w_0()
-            .truncate()
             .role(Role::Link)
             .aria_label(value.clone())
             .hover(|style| style.underline())
@@ -500,18 +502,13 @@ impl RenderOnce for TextCell {
                 .items_center()
                 .gap_2()
                 .child(portrait(&added, row))
-                .child(said(
-                    div().min_w_0().truncate(),
-                    ("credited", row),
-                    value,
-                    tipped,
-                ))
+                .child(said(div().min_w_0(), ("credited", row), value, tipped))
                 .into_any_element(),
             (None, true) => base
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .child(said(div().min_w_0().truncate(), id, value, tipped))
+                .child(said(div().min_w_0(), id, value, tipped))
                 .child(LocalBadge::new(row))
                 .into_any_element(),
             (None, false) => said(base, id, value, tipped),
@@ -608,8 +605,9 @@ impl TitleCell {
 }
 
 impl RenderOnce for TitleCell {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let row = self.cell.row;
+        let size = cx.theme().text(Text::Body);
         let value = self.value;
         let shown = ClippedText::new("text", value.clone()).quiet(self.cell.tipped);
         let text = div()
@@ -617,8 +615,6 @@ impl RenderOnce for TitleCell {
             .role(Role::Paragraph)
             .aria_label(value.clone())
             .min_w_0()
-            .truncate()
-            .tails()
             .child(
                 match self.subtitle.filter(|(at, _)| value.is_char_boundary(*at)) {
                     Some((at, faint)) => shown.highlights([(at..value.len(), faint)]),
@@ -634,10 +630,12 @@ impl RenderOnce for TitleCell {
                 .w_full()
                 .min_w_0()
                 .h(rems(STACKED_LEADING))
+                .text_size(size)
                 .line_height(relative(STACKED_LEADING)),
             false => self
                 .cell
                 .frame()
+                .text_size(size)
                 .when_some(color, |this, color| this.text_color(color)),
         };
         let top = top

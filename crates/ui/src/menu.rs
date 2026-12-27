@@ -12,10 +12,10 @@ use gpui::{
 };
 
 use crate::Artwork;
+use crate::clipped_text::ClippedText;
 use crate::form::Submit;
 use crate::glass::{Glass as _, blurring, popover_fill};
 use crate::input::{FocusAfterFrame as _, FocusFallback, Input};
-use crate::label::Tails as _;
 use crate::linger::Linger;
 use crate::metrics::snapped;
 use crate::motion::{Glow, PRESS_SCALE, Pressing as _, Rising as _, glow_fill};
@@ -23,9 +23,10 @@ use crate::scrollbar::Scrollbar;
 use crate::scroller::MiddleScrolling as _;
 use crate::separator::Separator;
 use crate::shield::Shield;
+use crate::smooth::Smooth as _;
 use crate::table::{SelectNext, SelectPrevious};
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::{ClippedText, Perch, Tipped as _};
+use crate::tooltip::{Perch, Tipped as _};
 
 pub const MENU_CONTEXT: &str = "Menu";
 
@@ -658,6 +659,8 @@ pub struct Menu {
     above: bool,
     /// How far from its trigger the panel opens when it stands beside it rather than under it.
     beside: Option<Pixels>,
+    /// What the panel lines up with when that is more than its trigger, see [`Menu::along`].
+    along: Option<Bounds<Pixels>>,
     shown: Option<Shown>,
 }
 
@@ -681,6 +684,7 @@ impl Menu {
             pressed: None,
             above: false,
             beside: None,
+            along: None,
             shown: None,
         }
     }
@@ -756,6 +760,13 @@ impl Menu {
     /// trigger already says which side to open on.
     pub(crate) fn above(mut self) -> Self {
         self.above = true;
+        self
+    }
+
+    /// Lines the panel up with `bounds` rather than with its trigger, for a trigger that is only
+    /// the end of a wider control.
+    pub(crate) fn along(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.along = Some(bounds);
         self
     }
 
@@ -868,6 +879,7 @@ impl RenderOnce for Menu {
             pressed,
             above,
             beside,
+            along,
             shown,
         } = self;
         if let Some(shown) = shown {
@@ -941,7 +953,7 @@ impl RenderOnce for Menu {
             .filter_map(|item| item.submenu.as_ref().map(|submenu| submenu.state.clone()))
             .collect();
         let viewport_width = window.viewport_size().width;
-        let tucked = crate::metrics::tucked(theme.radius, window);
+        let tucked = crate::metrics::tucked(theme.panel_radius(), window);
 
         let keys = search.map(|search| Keys {
             search,
@@ -1046,7 +1058,7 @@ impl RenderOnce for Menu {
                 .gap_3()
                 .px_3()
                 .when_else(detailed, |this| this.py_2(), |this| this.py_1())
-                .rounded(tucked)
+                .smooth(tucked)
                 .role(gpui::accesskit::Role::MenuItem)
                 .aria_label(label.clone())
                 .when_some(positions[place], |this, position| {
@@ -1101,8 +1113,7 @@ impl RenderOnce for Menu {
                                 .min_w_0()
                                 .child(
                                     div()
-                                        .truncate()
-                                        .tails()
+                                        .min_w_0()
                                         .when_some(face, |this, family| {
                                             this.font(gpui::font(family))
                                         })
@@ -1333,23 +1344,23 @@ impl RenderOnce for Menu {
             (true, true) => Anchor::BottomRight,
             (false, true) => Anchor::BottomLeft,
         };
-        let perch =
-            trigger
-                .as_ref()
-                .and_then(|trigger| trigger.bounds())
-                .map(|bounds| match beside {
-                    Some(gap) => (point(bounds.right() + gap, bounds.top()), None),
-                    None => {
-                        let x = match right {
-                            true => bounds.right(),
-                            false => bounds.left(),
-                        };
-                        let position = point(x, bounds.top() - TRIGGER_GAP);
-                        let offset =
-                            point(Pixels::ZERO, bounds.size.height + TRIGGER_GAP + TRIGGER_GAP);
-                        (position, Some(offset))
-                    }
-                });
+        let perch = trigger
+            .as_ref()
+            .and_then(|trigger| trigger.bounds())
+            .map(|bounds| along.unwrap_or(bounds))
+            .map(|bounds| match beside {
+                Some(gap) => (point(bounds.right() + gap, bounds.top()), None),
+                None => {
+                    let x = match right {
+                        true => bounds.right(),
+                        false => bounds.left(),
+                    };
+                    let position = point(x, bounds.top() - TRIGGER_GAP);
+                    let offset =
+                        point(Pixels::ZERO, bounds.size.height + TRIGGER_GAP + TRIGGER_GAP);
+                    (position, Some(offset))
+                }
+            });
         let frosting = blurring(cx);
         let fill = popover_fill(cx);
         let panel_looks = div()
@@ -1379,7 +1390,7 @@ impl RenderOnce for Menu {
             .text_size(theme.text(crate::Text::Body))
             .line_height(phi())
             .p_1()
-            .rounded(theme.radius)
+            .smooth(theme.panel_radius())
             .border_1()
             .gap_1()
             .border_color(theme.border)
@@ -1423,7 +1434,7 @@ impl RenderOnce for Menu {
             div()
                 .relative()
                 .when(frosting, |this| {
-                    this.frost_under(theme.radius, "menu-frost")
+                    this.frost_under(theme.panel_radius(), "menu-frost")
                 })
                 .child(rising),
         )

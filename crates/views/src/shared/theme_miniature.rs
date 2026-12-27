@@ -3,6 +3,7 @@
 
 use gpui::prelude::*;
 use gpui::{Div, Pixels, Size, div, px, size};
+use ui::Smooth as _;
 use ui::Theme;
 
 /// How wide a theme card stands.
@@ -115,11 +116,11 @@ fn miniature(palette: &Theme, outer: Pixels, mark: Pixels, scale: f32) -> Div {
         .top_0()
         .w(px(WIDTH * scale))
         .h(px(HEIGHT * scale))
-        .rounded(outer)
+        .smooth(outer)
         .bg(palette.background)
         .child(
             rect([0., 0., SIDEBAR, HEIGHT], scale)
-                .rounded_l(outer)
+                .smooth_l(outer)
                 .bg(panel),
         )
         .children(ENTRIES.into_iter().enumerate().map(|(index, entry)| {
@@ -138,7 +139,7 @@ fn miniature(palette: &Theme, outer: Pixels, mark: Pixels, scale: f32) -> Div {
                 _ => palette.muted,
             };
             rect([left, TILE_TOP, TILE, TILE], scale)
-                .rounded(mark)
+                .smooth(mark)
                 .bg(fill)
         }))
         .child(rect(PLAYER, scale).rounded_full().bg(panel))

@@ -5,6 +5,7 @@ use gpui::{
     rems, svg,
 };
 
+use crate::clipped_text::ClippedText;
 use crate::metrics::Text;
 use crate::tabular;
 use crate::theme::ActiveTheme as _;
@@ -47,6 +48,7 @@ pub struct Label {
     icon: Option<&'static str>,
     /// The texts whose widest width the label keeps, empty for a label that takes its own.
     widths: Vec<SharedString>,
+    clip: bool,
     style: StyleRefinement,
 }
 
@@ -88,6 +90,7 @@ impl Label {
             look: Look::Plain,
             icon: None,
             widths: Vec::new(),
+            clip: false,
             style: StyleRefinement::default(),
         }
     }
@@ -120,6 +123,13 @@ impl Label {
     /// Supply every possible value or the longest ones, which remain hidden from screen readers.
     pub fn steady(mut self, widths: impl IntoIterator<Item = SharedString>) -> Self {
         self.widths = widths.into_iter().collect();
+        self
+    }
+
+    /// Keeps the text on one line that fades out where it has no room for its end, as
+    /// [`ClippedText`] does. Its parent keeps an id apart from other labels beside it.
+    pub fn truncate(mut self) -> Self {
+        self.clip = true;
         self
     }
 
@@ -184,9 +194,12 @@ impl Label {
                     .items_center()
                     .font_features(tabular())
             })
-            .map(|this| match self.look {
-                Look::Vacant => this.child(div().min_w_0().child(text)),
-                _ => this.child(text),
+            .map(|this| match (self.clip, self.look) {
+                (true, _) => this
+                    .min_w_0()
+                    .child(div().min_w_0().child(ClippedText::new("clipped", text))),
+                (false, Look::Vacant) => this.child(div().min_w_0().child(text)),
+                (false, _) => this.child(text),
             })
             .children(
                 self.widths
@@ -203,6 +216,12 @@ impl SpokenLabel {
     /// such as a clock.
     pub fn said(mut self, said: impl Into<SharedString>) -> Self {
         self.said = Some(said.into());
+        self
+    }
+
+    /// [`Label::truncate`] for a label screen readers reach.
+    pub fn truncate(mut self) -> Self {
+        self.label = self.label.truncate();
         self
     }
 }

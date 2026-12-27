@@ -193,7 +193,6 @@ impl StationEditor {
             .child(
                 Artwork::new(cover)
                     .size(theme.metrics.cover)
-                    .corner_radius(theme.radius)
                     .fallback("icons/radio.svg")
                     .flex_none(),
             )
@@ -224,7 +223,7 @@ impl StationEditor {
                     .child(
                         div().flex().child(
                             Button::new("choose-station-cover")
-                                .outline()
+                                .secondary()
                                 .small()
                                 .icon("icons/image.svg")
                                 .label(t!("station-cover-choose"))
@@ -272,7 +271,7 @@ impl Render for StationEditor {
                 modal.child(
                     div().flex().child(
                         Button::new("import-stations-file")
-                            .outline()
+                            .secondary()
                             .small()
                             .icon("icons/file-music.svg")
                             .label(t!("menu-import-stations"))

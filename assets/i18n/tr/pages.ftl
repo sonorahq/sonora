@@ -183,8 +183,6 @@ search-best-match = En iyi eşleşme
 search-no-matches = Eşleşme yok
 search-results = Sonuçlar
 search-artists = Sanatçılar
-search-albums-playlists = Albümler ve çalma listeleri
-search-songs-stations = Şarkılar ve radyo istasyonları
 search-tag = { $kind } ·
 search-saved =
     { $count ->

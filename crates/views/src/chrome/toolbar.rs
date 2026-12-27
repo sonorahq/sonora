@@ -270,6 +270,7 @@ impl Render for Toolbar {
                             false => "common-search",
                         })
                         .small()
+                        .barred()
                         .ghost()
                         .aria_expanded(self.open)
                         .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),

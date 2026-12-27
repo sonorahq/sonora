@@ -173,8 +173,6 @@ search-best-match = 상위 결과
 search-no-matches = 일치하는 항목 없음
 search-results = 결과
 search-artists = 아티스트
-search-albums-playlists = 앨범 및 플레이리스트
-search-songs-stations = 곡 및 라디오 방송국
 search-tag = { $kind } ·
 search-saved =
     { $count ->

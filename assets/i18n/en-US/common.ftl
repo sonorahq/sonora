@@ -39,6 +39,8 @@ range-from = From
 range-to = To
 rail-back = Scroll back
 rail-forward = Scroll forward
+page-dots-page = Page { $page } of { $pages }
+page-dots-of = Pages of { $name }
 number-group = { "," }
 
 # units

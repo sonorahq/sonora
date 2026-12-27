@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ElementId, Stateful, div};
 use router::{Destination, Link as _};
 use state::{Peek, Spot};
-use ui::{ActiveTheme as _, Glowing as _};
+use ui::{ActiveTheme as _, Glowing as _, Smooth as _};
 
 use crate::shared::ahead::rest;
 
@@ -21,7 +21,7 @@ pub(crate) fn person_row(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
         .gap_3()
         .px(theme.metrics.pad)
         .py(theme.metrics.pad / 2.)
-        .rounded(theme.radius)
+        .smooth(theme.radius)
 }
 
 /// `row` opening `to` when pressed and lit under the pointer, reading `peek` ahead while the

@@ -223,9 +223,8 @@ fn row(
     let author = div()
         .id(SharedString::from(format!("song-comment-author-{key}")))
         .min_w_0()
-        .truncate()
         .font_weight(FontWeight::MEDIUM)
-        .child(name.clone())
+        .child(ui::ClippedText::new("name", name.clone()))
         .when_some(
             pages.filter(|_| !comment.author.id.is_empty()),
             |this, shelf| {
