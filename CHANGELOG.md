@@ -31,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Player controls respond in Spotify Jams that Soloist plays.
 - Spotify recovers in seconds after your network drops, Jam links included.
 - Songs and covers no longer go missing as you scroll a page you just opened.
+- A broken or oversized cover, avatar or lyrics sheet no longer closes Sonora.
 - The page no longer jumps for a moment as Now playing opens.
 - Lyrics match the exact recording, so fewer songs show none or the wrong ones.
 

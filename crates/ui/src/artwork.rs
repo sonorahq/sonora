@@ -16,7 +16,7 @@ use gpui::{
     StyleRefinement, Styled, Task, WeakEntity, Window, div, img, px, svg,
 };
 use image::{
-    AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, RgbaImage,
+    AnimationDecoder, ColorType, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
     imageops,
 };
@@ -29,6 +29,13 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 const FILE_PREFIX: &str = "file://";
+/// The most memory the frames of one animated cover may take at the size they are kept.
+const ANIMATION_BYTES: usize = 128 * 1024 * 1024;
+/// The most bytes one animated cover may decode to at its own size, which bounds the time it takes.
+const ANIMATION_WORK: usize = 4 * 1024 * 1024 * 1024;
+
+/// What a gzip file starts with. usvg unpacks one without a limit.
+const GZIP: [u8; 2] = [0x1f, 0x8b];
 
 const FALLBACK_ICON: &str = "icons/music.svg";
 /// How much of a veiled cover its glyph spans, and the least it may be.
@@ -232,6 +239,9 @@ fn load_cover(
         let bytes = bytes.await?;
 
         let Ok(format) = image::guess_format(&bytes) else {
+            if bytes.starts_with(&GZIP) {
+                return Err(ImageCacheError::Asset("a packed svg is no cover".into()));
+            }
             let image = svg_renderer.render_single_frame(&bytes, 1.0)?;
             let palette = of_image(&image);
             return Ok(Decoded { image, palette });
@@ -329,10 +339,18 @@ fn raster_frames(
     edge: u32,
 ) -> Result<Vec<Frame>, ImageCacheError> {
     match format {
-        ImageFormat::Gif => animated_frames(GifDecoder::new(Cursor::new(bytes))?, edge),
+        ImageFormat::Gif => {
+            let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(Limits::default())?;
+            affordable(&decoder)?;
+            animated_frames(decoder, edge)
+        }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
             if decoder.has_animation() {
+                // its frames come out with an alpha channel, which an opaque one does not count
+                let (width, height) = decoder.dimensions();
+                Limits::default().reserve_buffer(width, height, ColorType::Rgba8)?;
                 let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
                 animated_frames(decoder, edge)
             } else {
@@ -347,30 +365,50 @@ fn raster_frames(
     }
 }
 
+/// Refuses an image that decodes to more than the `image` crate allows by default. A decoder built by
+/// hand allocates whatever its header claims before it reads a pixel, and an allocation that fails
+/// aborts the app.
+pub(crate) fn affordable(decoder: &impl ImageDecoder) -> Result<(), ImageCacheError> {
+    Ok(Limits::default().reserve(decoder.total_bytes())?)
+}
+
 fn static_frame(mut decoder: impl ImageDecoder, edge: u32) -> Result<Vec<Frame>, ImageCacheError> {
+    affordable(&decoder)?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(vec![Frame::new(artwork_frame(image, edge))])
 }
 
+/// Every frame of an animation at `edge`, up to the first one that is broken or past what an animated
+/// cover may take.
 fn animated_frames<'a>(
     decoder: impl AnimationDecoder<'a>,
     edge: u32,
 ) -> Result<Vec<Frame>, ImageCacheError> {
     let mut frames = Vec::new();
+    let (mut held, mut worked) = (0_usize, 0_usize);
     for frame in decoder.into_frames() {
         match frame {
             Ok(frame) => {
                 let delay = frame.delay();
-                frames.push(Frame::from_parts(
-                    artwork_frame(DynamicImage::ImageRgba8(frame.into_buffer()), edge),
-                    0,
-                    0,
-                    delay,
-                ));
+                worked = worked.saturating_add(frame.buffer().as_raw().len());
+                let image = artwork_frame(DynamicImage::ImageRgba8(frame.into_buffer()), edge);
+                held = held.saturating_add(image.as_raw().len());
+                if !frames.is_empty() && (held > ANIMATION_BYTES || worked > ANIMATION_WORK) {
+                    log::debug!(
+                        "artwork: an animated cover ends after {} frames",
+                        frames.len()
+                    );
+                    break;
+                }
+                frames.push(Frame::from_parts(image, 0, 0, delay));
             }
-            Err(error) => log::debug!("Skipping artwork animation frame: {error}"),
+            // a decoder may answer with the same error for ever
+            Err(error) => {
+                log::debug!("artwork: an animated cover ends at a broken frame: {error}");
+                break;
+            }
         }
     }
     if frames.is_empty() {
@@ -1744,6 +1782,43 @@ mod tests {
         assert_eq!(softening.start(&key), None);
         assert!(softening.finish(&key, current));
         assert!(softening.start(&key).is_some());
+    }
+
+    /// The frames of a canvas past the limit fail without end, so none of them may be asked for.
+    #[test]
+    fn an_animation_on_a_giant_canvas_is_refused() {
+        let mut bytes = Vec::new();
+        GifEncoder::new(&mut bytes)
+            .encode_frames([Frame::new(RgbaImage::from_pixel(
+                2,
+                2,
+                Rgba([1, 2, 3, 255]),
+            ))])
+            .unwrap();
+        bytes[6..10].copy_from_slice(&[0, 64, 0, 64]);
+        assert!(raster_frames(&bytes, ImageFormat::Gif, 64).is_err());
+    }
+
+    /// Every frame of a tiny animation can cover a large canvas, so what is kept adds up.
+    #[test]
+    fn an_animation_ends_where_it_would_take_too_much() {
+        let mut bytes = Vec::new();
+        let frame = || Frame::new(RgbaImage::from_pixel(1024, 1024, Rgba([1, 2, 3, 255])));
+        GifEncoder::new(&mut bytes)
+            .encode_frames((0..40).map(|_| frame()))
+            .unwrap();
+        let frames = raster_frames(&bytes, ImageFormat::Gif, 0).unwrap();
+        assert_eq!(frames.len(), ANIMATION_BYTES / (1024 * 1024 * 4));
+    }
+
+    /// A PNG of 45 bytes whose header claims a picture of petabytes.
+    #[test]
+    fn a_picture_that_claims_more_than_it_may_take_is_refused() {
+        let bytes = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 15, 66, 64, 127, 255,
+            255, 255, 8, 6, 0, 0, 0, 38, 34, 175, 243, 0, 0, 0, 0, 73, 68, 65, 84, 53, 175, 6, 30,
+        ];
+        assert!(raster_frames(&bytes, ImageFormat::Png, 64).is_err());
     }
 
     #[test]

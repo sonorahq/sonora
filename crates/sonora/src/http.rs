@@ -240,11 +240,8 @@ async fn exchange(parts: &Parts, body: Option<Vec<u8>>) -> Result<(StatusCode, B
                 value.eq_ignore_ascii_case("no-store") || value.eq_ignore_ascii_case("private")
             })
         });
-    let bytes = incoming
-        .bytes()
-        .await
-        .map_err(reqwest::Error::without_url)?;
-    Ok((status, bytes, is_image && !private))
+    let bytes = music::picture::read(incoming).await?;
+    Ok((status, bytes.into(), is_image && !private))
 }
 
 /// Images kept on disk between launches, one file per url named by its hash. Reads and writes

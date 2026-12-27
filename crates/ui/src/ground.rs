@@ -71,10 +71,12 @@ pub(crate) fn draw(name: &str, picture: Option<&[u8]>, width: u32) -> RgbaImage 
     }
 }
 
-/// The first frame of an encoded picture, turned the way it was taken.
+/// The first frame of an encoded picture, turned the way it was taken. One whose header claims more
+/// than the `image` crate allows by default is refused before anything is allocated for it.
 fn decoded(bytes: &[u8]) -> image::ImageResult<DynamicImage> {
     let format: ImageFormat = image::guess_format(bytes)?;
     let mut decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
+    image::Limits::default().reserve(decoder.total_bytes())?;
     let orientation = decoder.orientation()?;
     let mut picture = DynamicImage::from_decoder(decoder)?;
     picture.apply_orientation(orientation);
