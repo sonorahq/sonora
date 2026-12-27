@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Home has a row of stations and smart playlists.
 - Recents lists what you played in other apps on Deezer and Subsonic servers.
 - Songs you play on Deezer show in your Deezer history.
+- Album pages list the other versions of the album.
 - Account profiles with music, links and a follow button where the service has them.
 - See who follows an account and whom it follows.
 
@@ -26,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Genres have colored cards of their own.
 - Shelves have page dots, and quick picks scroll sideways.
 - Page headers blend into the page as you scroll.
+- An artist's releases show each album once, in its plain version.
 - Singles from an album no longer crowd an artist's releases.
 - The German translation is complete again.
 

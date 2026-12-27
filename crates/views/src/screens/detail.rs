@@ -14,8 +14,8 @@ use state::{
     Progress, Reorder, Shelf, Sonora, Toasts,
 };
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, InlineLink, InlineLinks, Label, Menu, Picker, Popovers,
-    Popup, SortAxis,
+    ActiveTheme as _, ArrowRing, Button, Card, InlineLink, InlineLinks, Label, Menu, Picker,
+    Popovers, Popup, SortAxis,
 };
 use ui::{
     ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar,
@@ -770,9 +770,9 @@ impl DetailView {
         )
     }
 
-    /// The recommendation rails under the table, on album pages only: related releases,
-    /// then similar artists, each shown while its list holds something. While nothing of
-    /// either is up yet, a pending releases rail stands in for both.
+    /// The rails under the table, on album pages only: the other versions of the album, related
+    /// releases, then similar artists, each shown while its list holds something. While nothing
+    /// of them is up yet, a pending releases rail stands in for all.
     fn recommended(&self, cx: &mut App) -> Vec<AnyElement> {
         let width = self.width - cx.theme().metrics.inset * 2.;
         let detail = self.detail.read(cx);
@@ -784,9 +784,10 @@ impl DetailView {
             false => t!("album-also-like"),
         };
         let filling = detail.is_filling();
+        let versions = detail.versions().len();
         let albums = detail.also_like().len();
         let artists = detail.similar().len();
-        if albums == 0 && artists == 0 {
+        if versions == 0 && albums == 0 && artists == 0 {
             return match filling {
                 true => vec![CardRail::new("detail-also-like", 0, title, width).into_any_element()],
                 false => Vec::new(),
@@ -795,6 +796,25 @@ impl DetailView {
 
         let subject = &album.id;
         let mut rails = Vec::new();
+        if versions > 0 {
+            let opened = self.me.clone();
+            rails.push(
+                CardRail::new("detail-versions", 2, t!("album-versions"), width)
+                    .subject(subject)
+                    .cards(versions, move |position, _, cx| {
+                        let view = opened.upgrade()?;
+                        let held = view.read(cx);
+                        let album = held.detail.read(cx).versions().get(position)?;
+                        let id = SharedString::from(format!("detail-version-{}", album.id));
+                        // a clean and an explicit master often have one name between them
+                        Some(
+                            cards::album_card(id, album, &held.playback, cx)
+                                .when(album.explicit, Card::explicit),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
         if albums > 0 {
             let opened = self.me.clone();
             rails.push(
