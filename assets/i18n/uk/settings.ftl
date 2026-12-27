@@ -113,7 +113,6 @@ settings-theme-explore-detail = Знаходьте теми, створені і
 settings-theme-delete = Видалити тему
 settings-theme-delete-title = Видалити { $name }?
 settings-theme-delete-detail = Тему буде вилучено з вашої папки тем. Це неможливо скасувати.
-settings-theme-unavailable = Цю тему можна застосувати лише з вимкненою адаптивною темою
 settings-adaptive = Адаптивна тема
 settings-adaptive-detail = Підфарбовувати палітру обкладинкою альбому, що грає
 settings-ambient = Атмосферне тло

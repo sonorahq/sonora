@@ -114,7 +114,6 @@ settings-theme-explore-detail = Найдите темы, созданные др
 settings-theme-delete = Удалить тему
 settings-theme-delete-title = Удалить { $name }?
 settings-theme-delete-detail = Тема будет удалена из вашей папки тем. Это нельзя отменить.
-settings-theme-unavailable = Эту тему можно применить, только когда адаптивная тема выключена
 settings-adaptive = Адаптивная тема
 settings-adaptive-detail = Подкрашивать палитру обложкой играющего альбома
 settings-ambient = Атмосферный фон

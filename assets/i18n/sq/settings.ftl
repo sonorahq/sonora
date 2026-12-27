@@ -112,7 +112,6 @@ settings-theme-explore-detail = Gjej tema që kanë bërë të tjerët dhe insta
 settings-theme-delete = Fshi temën
 settings-theme-delete-title = Të fshihet { $name }?
 settings-theme-delete-detail = Kjo e heq nga dosja jote e temave. Nuk mund të zhbëhet.
-settings-theme-unavailable = Kjo temë mund të zbatohet vetëm kur tema adaptive është e fikur
 settings-adaptive = Temë adaptive
 settings-adaptive-detail = Ngjyroso paletën me kopertinën e albumit që po luhet
 settings-ambient = Sfond ambiental

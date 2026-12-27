@@ -111,7 +111,6 @@ settings-theme-explore-detail = Temukan tema buatan orang lain dan pasang hanya 
 settings-theme-delete = Hapus tema
 settings-theme-delete-title = Hapus { $name }?
 settings-theme-delete-detail = Ini akan menghapusnya dari folder tema Anda. Tindakan ini tidak dapat dibatalkan.
-settings-theme-unavailable = Tema ini hanya dapat diterapkan saat tema adaptif dinonaktifkan
 settings-adaptive = Tema adaptif
 settings-adaptive-detail = Sesuaikan aksen warna tema dengan gambar sampul album yang sedang diputar
 settings-ambient = Latar ambien

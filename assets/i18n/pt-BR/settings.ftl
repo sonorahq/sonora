@@ -112,7 +112,6 @@ settings-theme-explore-detail = Encontre temas criados por outras pessoas e inst
 settings-theme-delete = Excluir tema
 settings-theme-delete-title = Excluir { $name }?
 settings-theme-delete-detail = O tema será removido da sua pasta de temas. Isto não pode ser desfeito.
-settings-theme-unavailable = Este tema só pode ser aplicado com o tema adaptável desativado
 settings-adaptive = Tema adaptável
 settings-adaptive-detail = Tingir a paleta com a capa do álbum em reprodução
 settings-ambient = Fundo ambiente

@@ -112,7 +112,6 @@ settings-theme-explore-detail = Designs finden, die andere erstellt haben, und m
 settings-theme-delete = Design löschen
 settings-theme-delete-title = { $name } löschen?
 settings-theme-delete-detail = Es wird aus deinem Designordner entfernt. Das lässt sich nicht rückgängig machen.
-settings-theme-unavailable = Dieses Design lässt sich nur ohne adaptives Design anwenden
 settings-adaptive = Adaptives Design
 settings-adaptive-detail = Färbt die Palette nach dem Cover des laufenden Albums
 settings-ambient = Ambient-Hintergrund

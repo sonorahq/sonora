@@ -125,7 +125,6 @@ settings-theme-explore-detail = 다른 사람들이 만든 테마를 찾아 한 
 settings-theme-delete = 테마 삭제
 settings-theme-delete-title = { $name } 테마를 삭제하시겠습니까?
 settings-theme-delete-detail = 테마 폴더에서 제거됩니다. 이 작업은 되돌릴 수 없습니다.
-settings-theme-unavailable = 이 테마는 적응형 테마가 비활성화된 경우에만 적용할 수 있습니다.
 settings-adaptive = 적응형 테마
 settings-adaptive-detail = 재생 중인 앨범의 앨범 아트 색상으로 팔레트를 물들입니다.
 settings-ambient = 앰비언트 배경
