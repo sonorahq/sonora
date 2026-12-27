@@ -22,6 +22,8 @@ unicode-segmentation.workspace = true
 objc2-app-kit.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle.workspace = true
+rf-glass.workspace = true
 windows-sys.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]

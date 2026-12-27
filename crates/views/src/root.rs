@@ -240,7 +240,7 @@ pub struct Root {
     parted: Option<Theme>,
     screens: Screens,
     adaptive: Entity<Adaptive>,
-    background: Option<gpui::WindowBackgroundAppearance>,
+    backdrop: ui::WindowBackdrop,
     /// The image laid behind the window, when the settings name one.
     pub(crate) wallpaper: Wallpaper,
     /// The font the window is set in and the name it was built from, rebuilt only when the
@@ -528,7 +528,7 @@ impl Root {
             dialogs: Dialogs::new(cx),
             overlays: Overlays::default(),
             toasts: cx.new(ToastStack::new),
-            background: None,
+            backdrop: ui::WindowBackdrop::default(),
             wallpaper: Wallpaper::default(),
             font: None,
             #[cfg(target_os = "windows")]
@@ -1544,14 +1544,10 @@ impl Render for Root {
         // the window is opaque to it however thin its fills are.
         let backed = self.wallpaper.follow(window, cx);
         ui::Backed::set(backed, cx);
-        let appearance = ui::backdrop(theme.blur_window, theme.transparent && !backed);
-        if self.background != Some(appearance) {
-            self.background = Some(appearance);
-            window.set_background_appearance(appearance);
-        }
+        self.backdrop.follow(backed, window, cx);
 
         // Windows can only round a window's corners while it's opaque (DWM never rounds a
-        // per-pixel-alpha window), so this only takes effect once `backdrop` above lands on
+        // per-pixel-alpha window), so this only takes effect once the backdrop above lands on
         // `Opaque`; Linux/FreeBSD round their own chrome directly instead, below.
         #[cfg(target_os = "windows")]
         {

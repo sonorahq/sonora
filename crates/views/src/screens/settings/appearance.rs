@@ -10,9 +10,9 @@ use i18n::t;
 use router::{Destination, navigate};
 use state::{AccountIcon, Outcome, SYSTEM_FONT, Toasts};
 use ui::{
-    ActiveTheme as _, Button, Label, Look, MAX_FONT, MAX_SCALE, MAX_TRANSPARENCY, MIN_FONT,
-    MIN_SCALE, MenuItem, OptionCard, Pace, Picker, Rounding, RowSize, SCALE_STEP, Scrubber,
-    Smooth as _, Stillness, Switch, Theme, ThemeKind,
+    ActiveTheme as _, Button, GlassDial, Label, Look, MAX_FONT, MAX_GLASS, MAX_SCALE,
+    MAX_TRANSPARENCY, MIN_FONT, MIN_SCALE, MenuItem, OptionCard, Pace, Picker, Rounding, RowSize,
+    SCALE_STEP, Scrubber, Smooth as _, Stillness, Switch, Theme, ThemeKind,
 };
 
 use super::Row;
@@ -39,7 +39,7 @@ const ROW_SIZE: &str = "row-size";
 impl SettingsView {
     /// The Appearance page: the theme, the icons and corners as cards, then how the interface
     /// reads and moves, and how the window looks on the desktop.
-    pub(super) fn appearance_groups(&self) -> Vec<Group> {
+    pub(super) fn appearance_groups(&self, cx: &App) -> Vec<Group> {
         vec![
             Group::new("settings-theme")
                 .cards(Slot::Theme)
@@ -58,6 +58,7 @@ impl SettingsView {
             Group::new("settings-group-window").rows(
                 [Slot::BackgroundImage, Slot::Opacity, Slot::Blur]
                     .into_iter()
+                    .chain(self.glass_slots(cx))
                     .chain(Self::decoration_slots()),
             ),
         ]
@@ -236,9 +237,10 @@ impl SettingsView {
     }
 
     /// The blur as one row of chips: the window over the desktop, where the platform can blur
-    /// it, and the menus and floating controls over the app. The window's blur needs something
-    /// to show through, so its chip is off and held while the window is opaque, unless the
-    /// compositor can make the window see-through on its own.
+    /// it, the glass that takes that blur's place, where the platform can draw one, and the menus
+    /// and floating controls over the app. The window's blur and glass need something to show
+    /// through, so their chips are off and held while the window is opaque, unless the compositor
+    /// can make the window see-through on its own.
     pub(super) fn blur_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look(cx);
         let overrides = self.settings.read(cx).theme_overrides();
@@ -251,7 +253,7 @@ impl SettingsView {
                 .chip(
                     t!("settings-blur-window-short"),
                     Some(t!("settings-blur-window")),
-                    look.blur_window && !opaque,
+                    look.blur_window && look.glass.is_none() && !opaque,
                     cx,
                 )
                 .disabled(opaque)
@@ -260,17 +262,41 @@ impl SettingsView {
                     false => "settings-blur-window-detail",
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let blur_window = !look.blur_window;
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_blur_window(blur_window, cx));
+                    // The glass stands in for the blur, so choosing the blur puts it away.
+                    let blur_window = look.glass.is_some() || !look.blur_window;
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_blur_window(blur_window, cx);
+                        settings.set_window_glass(false, cx);
+                    });
                     Theme::set(
                         Look {
                             blur_window,
+                            glass: None,
                             ..look
                         },
                         &overrides,
                         cx,
                     );
+                    cx.notify();
+                }))
+        });
+        let glass = ui::WINDOW_GLASS.then(|| {
+            let overrides = overrides.clone();
+            Button::new("window-glass")
+                .icon("icons/sparkles.svg")
+                .chip(
+                    t!("settings-glass-short"),
+                    Some(t!("settings-glass")),
+                    look.glass.is_some() && !opaque,
+                    cx,
+                )
+                .disabled(opaque)
+                .tooltip("settings-glass-detail")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_window_glass(look.glass.is_none(), cx);
+                    });
+                    Theme::set(this.look(cx), &overrides, cx);
                     cx.notify();
                 }))
         });
@@ -297,7 +323,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .children(window.into_iter().chain([interface])),
+                .children(window.into_iter().chain(glass).chain([interface])),
         )
         .into_any_element()
     }
@@ -603,6 +629,59 @@ impl SettingsView {
         Row::new(t!("settings-opacity"), control).into_any_element()
     }
 
+    /// The dials of the glass, listed only while it is behind the window.
+    fn glass_slots(&self, cx: &App) -> impl Iterator<Item = Slot> + use<> {
+        let look = self.settings.read(cx).look();
+        let backed = self.settings.read(cx).background_image().is_some();
+        let shown = look.glass.is_some() && look.transparent && !backed;
+        GlassDial::ALL
+            .into_iter()
+            .filter(move |_| shown)
+            .map(Slot::Glass)
+    }
+
+    pub(super) fn glass_row(&self, dial: GlassDial, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let overrides = self.settings.read(cx).theme_overrides();
+        let (name, _) = dial_text(dial);
+        let value = dial.read(self.settings.read(cx).glass_look()) / MAX_GLASS;
+
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .id(("settings-glass-slider", dial as usize))
+                    .role(Role::Group)
+                    .aria_label(name.clone())
+                    .w(theme.metrics.cover)
+                    .child(
+                        Scrubber::new(&self.glass[dial as usize], value)
+                            .name(name.clone())
+                            .value(percent(value))
+                            .colors(theme.progress_bar, theme.muted, theme.foreground)
+                            .on_move(cx.listener(move |this, fraction: &f32, _, cx| {
+                                this.settings.update(cx, |settings, cx| {
+                                    settings.set_glass_dial(dial, *fraction * MAX_GLASS, cx);
+                                });
+                                Theme::set(this.look(cx), &overrides, cx);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                Label::new(percent(value))
+                    .spoken(("settings-glass-value", dial as usize))
+                    .flex_none()
+                    .w(theme.metrics.control * 1.5)
+                    .whitespace_nowrap()
+                    .text_right(),
+            );
+
+        Row::new(name, control).into_any_element()
+    }
+
     pub(super) fn community_themes_row(&self, cx: &mut Context<Self>) -> AnyElement {
         Button::new("community-themes")
             .label(t!("settings-theme-explore"))
@@ -887,7 +966,26 @@ fn centred(content: impl IntoElement) -> Div {
         .child(content)
 }
 
-/// An interface scale as the percent its stepper shows.
+/// What a dial of the glass is called and what it does.
+pub(super) fn dial_text(dial: GlassDial) -> (SharedString, SharedString) {
+    match dial {
+        GlassDial::Frost => (
+            t!("settings-glass-frost"),
+            t!("settings-glass-frost-detail"),
+        ),
+        GlassDial::Tint => (t!("settings-glass-tint"), t!("settings-glass-tint-detail")),
+        GlassDial::Refraction => (
+            t!("settings-glass-refraction"),
+            t!("settings-glass-refraction-detail"),
+        ),
+        GlassDial::Saturation => (
+            t!("settings-glass-saturation"),
+            t!("settings-glass-saturation-detail"),
+        ),
+    }
+}
+
+/// A share of one, such as an interface scale, as the percent its control shows.
 fn percent(scale: f32) -> SharedString {
     t!("unit-percent", value = (scale * 100.).round() as i64)
 }

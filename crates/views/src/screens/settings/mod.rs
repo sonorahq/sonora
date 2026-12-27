@@ -19,8 +19,8 @@ use state::{
 };
 use ui::FocusAfterFrame as _;
 use ui::{
-    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
-    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Smooth as _, Spin,
+    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, GlassDial, Input, Label,
+    Lazy, Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Smooth as _, Spin,
     Submit, Unfold, Vacancy, ease_out_quad, paced, snapped,
 };
 
@@ -106,6 +106,8 @@ enum Slot {
     Opacity,
     /// The blur of the window over the desktop and of the menus over the app, as chips.
     Blur,
+    /// One dial of the glass behind the window, listed while the glass is chosen.
+    Glass(GlassDial),
     /// The ambient background and its motion, as chips.
     Ambient,
     Visualizer,
@@ -305,6 +307,7 @@ pub struct SettingsView {
     /// The column width, text size and rounding the cached heights were measured for.
     geometry: Option<(Pixels, Pixels, Pixels)>,
     opacity: ScrubberState,
+    glass: [ScrubberState; GlassDial::ALL.len()],
     sleep: ScrubberState,
     pending_sleep: Option<Option<Sleep>>,
     cache: ScrubberState,
@@ -556,6 +559,7 @@ impl SettingsView {
             layout_revision: 0,
             geometry: None,
             opacity: ScrubberState::new("opacity"),
+            glass: GlassDial::ALL.map(|dial| ScrubberState::new(dial.id())),
             sleep: ScrubberState::new("sleep"),
             pending_sleep: None,
             cache: ScrubberState::new("cache-size"),
@@ -886,7 +890,7 @@ impl SettingsView {
     fn groups(&self, page: SettingsPage, cx: &App) -> Vec<Group> {
         match page {
             SettingsPage::Providers => self.accounts_groups(),
-            SettingsPage::Appearance => self.appearance_groups(),
+            SettingsPage::Appearance => self.appearance_groups(cx),
             SettingsPage::PlayerBar => self.player_bar_groups(),
             SettingsPage::NowPlaying => self.now_playing_groups(cx),
             SettingsPage::Lyrics => self.lyrics_groups(cx),
@@ -1145,17 +1149,22 @@ impl SettingsView {
             Slot::Blur => (
                 t!("settings-blur-title"),
                 format!(
-                    "{} {} {} {}",
+                    "{} {} {} {} {}",
                     t!("settings-blur-window"),
                     match ui::COMPOSITOR_OPACITY {
                         true => t!("settings-blur-window-compositor-detail"),
                         false => t!("settings-blur-window-detail"),
                     },
                     t!("settings-blur"),
-                    t!("settings-blur-detail")
+                    t!("settings-blur-detail"),
+                    match ui::WINDOW_GLASS {
+                        true => t!("settings-glass-detail"),
+                        false => SharedString::default(),
+                    }
                 )
                 .into(),
             ),
+            Slot::Glass(dial) => appearance::dial_text(dial),
             Slot::Corners => (t!("settings-corners"), t!("settings-corners-detail")),
             Slot::FullscreenControlsAutohide => (
                 t!("settings-fullscreen-controls-autohide"),
@@ -1436,6 +1445,7 @@ impl SettingsView {
             Slot::BackgroundImage => self.background_image_row(cx),
             Slot::Opacity => self.opacity_row(cx),
             Slot::Blur => self.blur_row(cx),
+            Slot::Glass(dial) => self.glass_row(dial, cx),
             Slot::FullscreenControlsAutohide => self.fullscreen_controls_autohide_row(cx),
             Slot::OsFullscreen => self.os_fullscreen_row(cx),
             Slot::PanelLyricsSize => self.panel_lyrics_size_row(cx),

@@ -45,7 +45,8 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use storage::Database;
 use ui::{
-    Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Sorting, Stillness, ThemeKind, ThemeOverrides,
+    GlassDial, GlassLook, Layout, Look, Mode, Pace, Pin, Rounding, RowSize, Sorting, Stillness,
+    ThemeKind, ThemeOverrides,
 };
 
 use crate::panels::{Item, Panels, StoredPanels};
@@ -537,6 +538,13 @@ struct WindowStyle {
     background_image_transparency: f32,
     /// Whether a see-through window asks the platform to blur the desktop behind it.
     blur: bool,
+    /// Whether a see-through window on Windows lies over the desktop like a sheet of glass, in
+    /// place of the blur.
+    glass: bool,
+    glass_frost: f32,
+    glass_tint: f32,
+    glass_refraction: f32,
+    glass_saturation: f32,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     server_side_decorations: bool,
     /// The window's own corner rounding, independent of `appearance.rounding`, the UI element radius.
@@ -1074,12 +1082,18 @@ impl Default for Appearance {
 
 impl Default for WindowStyle {
     fn default() -> Self {
+        let glass = GlassLook::default();
         Self {
             transparent: false,
             transparency: ui::BACKDROP_TRANSPARENCY,
             background_image: None,
             background_image_transparency: ui::WALLPAPER_TRANSPARENCY,
             blur: true,
+            glass: false,
+            glass_frost: glass.frost,
+            glass_tint: glass.tint,
+            glass_refraction: glass.refraction,
+            glass_saturation: glass.saturation,
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             server_side_decorations: true,
             #[cfg(target_os = "windows")]
@@ -2280,6 +2294,24 @@ impl AppSettings {
         self.values.window.blur
     }
 
+    /// Whether the window lies over the desktop like a sheet of glass. Never where the platform
+    /// cannot draw one, whatever a settings file brought from another computer says.
+    pub fn window_glass(&self) -> bool {
+        ui::WINDOW_GLASS && self.values.window.glass
+    }
+
+    /// How the glass behind the window looks, chosen or not.
+    pub fn glass_look(&self) -> GlassLook {
+        let window = &self.values.window;
+        let dial = |value: f32| value.clamp(0., ui::MAX_GLASS);
+        GlassLook {
+            frost: dial(window.glass_frost),
+            tint: dial(window.glass_tint),
+            refraction: dial(window.glass_refraction),
+            saturation: dial(window.glass_saturation),
+        }
+    }
+
     /// Whether opening the fullscreen view also puts the window into OS fullscreen.
     pub fn os_fullscreen(&self) -> bool {
         self.values.window.os_fullscreen
@@ -2319,6 +2351,7 @@ impl AppSettings {
             transparency: self.transparency(),
             blur: self.blur(),
             blur_window: self.blur_window(),
+            glass: self.window_glass().then(|| self.glass_look()),
             tint: None,
             tint_secondary: None,
         }
@@ -3375,6 +3408,24 @@ impl AppSettings {
 
     pub fn set_blur_window(&mut self, blur: bool, cx: &mut Context<Self>) {
         self.values.window.blur = blur;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_window_glass(&mut self, glass: bool, cx: &mut Context<Self>) {
+        self.values.window.glass = glass;
+        self.schedule_save(cx);
+    }
+
+    /// Turns one dial of the glass, kept to whole steps so the file holds `52.0`.
+    pub fn set_glass_dial(&mut self, dial: GlassDial, value: f32, cx: &mut Context<Self>) {
+        let window = &mut self.values.window;
+        let kept = match dial {
+            GlassDial::Frost => &mut window.glass_frost,
+            GlassDial::Tint => &mut window.glass_tint,
+            GlassDial::Refraction => &mut window.glass_refraction,
+            GlassDial::Saturation => &mut window.glass_saturation,
+        };
+        *kept = value.clamp(0., ui::MAX_GLASS).round();
         self.schedule_save(cx);
     }
 
@@ -4443,6 +4494,22 @@ mod tests {
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
         let settings = AppSettings::load_from(path, store);
         assert_eq!(settings.page_width(), PageWidth::Wide);
+    }
+
+    #[test]
+    fn window_glass_loads_its_dials_and_only_where_it_can_be_drawn() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.toml");
+        fs::write(&path, "[window]\nglass = true\nglass_frost = 250.0\n").unwrap();
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = AppSettings::load_from(path, store);
+
+        let look = GlassLook {
+            frost: ui::MAX_GLASS,
+            ..GlassLook::default()
+        };
+        assert_eq!(settings.glass_look(), look);
+        assert_eq!(settings.look().glass, ui::WINDOW_GLASS.then_some(look));
     }
 
     #[test]

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::metrics::{Metrics, Rounding, RowSize, Text};
 use crate::motion::mix;
 use crate::palette::CoverPalette;
+use crate::window_backdrop::GlassLook;
 
 pub const MIN_FONT: f32 = 10.;
 pub const MAX_FONT: f32 = 24.;
@@ -156,6 +157,8 @@ pub struct Look {
     pub blur: bool,
     /// Whether a see-through window asks the platform to blur the desktop behind it.
     pub blur_window: bool,
+    /// The glass a see-through window lays over the desktop in place of the blur, on Windows.
+    pub glass: Option<GlassLook>,
     pub tint: Option<Hsla>,
     pub tint_secondary: Option<Hsla>,
 }
@@ -467,6 +470,8 @@ pub struct Theme {
     /// Whether a see-through window asks the platform to blur the desktop behind it. Only
     /// `ui::backdrop` reads it.
     pub blur_window: bool,
+    /// The glass a see-through window lays over the desktop. Only `ui::WindowBackdrop` reads it.
+    pub glass: Option<GlassLook>,
     pub tint: Option<Hsla>,
     /// The cover's runner-up hue, carried beside the lead tint for two-colour
     /// surfaces like the fullscreen ambient background. The selection itself stays single.
@@ -530,6 +535,7 @@ impl Theme {
             opacity: 1.,
             blur: false,
             blur_window: false,
+            glass: None,
             tint: None,
             tint_secondary: None,
         }
@@ -582,6 +588,7 @@ impl Theme {
             opacity: 1.,
             blur: false,
             blur_window: false,
+            glass: None,
             tint: None,
             tint_secondary: None,
         }
@@ -989,6 +996,7 @@ impl Theme {
         theme.transparent = look.transparent;
         theme.blur = look.blur;
         theme.blur_window = look.blur_window;
+        theme.glass = look.glass;
         theme.tint = look.tint;
         theme.tint_secondary = look.tint_secondary;
         theme
@@ -1313,6 +1321,7 @@ mod tests {
             transparency: 0.,
             blur: false,
             blur_window: false,
+            glass: None,
             tint: Some(TINT),
             tint_secondary: None,
         };

@@ -81,6 +81,7 @@ mod view;
 mod visualizer;
 mod wallpaper;
 mod waves;
+mod window_backdrop;
 
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
@@ -193,3 +194,4 @@ pub use view::Mode;
 pub use visualizer::{Levels, Visualizer, VisualizerStyle};
 pub use wallpaper::{Backed, WALLPAPER_TRANSPARENCY, wallpaper};
 pub use waves::Waves;
+pub use window_backdrop::{GlassDial, GlassLook, MAX_GLASS, WINDOW_GLASS, WindowBackdrop};
