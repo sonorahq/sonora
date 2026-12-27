@@ -6,8 +6,8 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Div, Entity, EntityId, FocusHandle, KeyDownEvent, MouseButton,
-    MouseMoveEvent, Pixels, Render, SharedString, Stateful, Task, Window,
-    WindowControlArea, canvas, div, point, px,
+    MouseMoveEvent, Pixels, Render, SharedString, Stateful, Task, Window, WindowControlArea,
+    canvas, div, point, px,
 };
 use i18n::t;
 use input::{CloseWindow, ShowMainWindow, ShowMembers, WORKSPACE_CONTEXT};
