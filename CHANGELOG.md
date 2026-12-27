@@ -36,6 +36,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A broken or oversized cover, avatar or lyrics sheet no longer closes Sonora.
 - The page no longer jumps for a moment as Now playing opens.
 - Lyrics match the exact recording, so fewer songs show none or the wrong ones.
+- Local MP3 files no longer end early or restart when you seek.
 
 ## [0.55.2] - 2026-12-27
 
