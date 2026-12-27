@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Album pages list the other versions of the album.
 - Account profiles with music, links and a follow button where the service has them.
 - See who follows an account and whom it follows.
+- Show your provider's logo or your profile picture on the account button.
 
 ### Changed
 

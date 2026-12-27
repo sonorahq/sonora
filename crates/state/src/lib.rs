@@ -125,7 +125,7 @@ pub use search::{Picked, Search};
 pub use seeking::{Place, Scrub};
 pub use session::{ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
-    AppSettings, ConnectName, DiscordBadge, DiscordDisplay, DiscordName, FilterValue,
+    AccountIcon, AppSettings, ConnectName, DiscordBadge, DiscordDisplay, DiscordName, FilterValue,
     FullscreenControlsAutohide, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT,
     SeekBarStyle, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
     equalizer_profile_label, mini_player_placement, remember_mini_player, remember_window,

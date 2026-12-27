@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{
     AlignItems, AnyElement, App, Bounds, Display, Element, ElementId, GlobalElementId,
     InspectorElementId, JustifyContent, LayoutId, SharedString, Style, Window, div, point, px,
-    relative,
+    relative, svg,
 };
 use gpui::{
     AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -23,19 +23,27 @@ use ui::{
 
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
+use crate::chrome::jam;
 use crate::chrome::panels::{self, Look};
 use crate::screens::search::SearchView;
 use crate::shared::account::own_page;
 use crate::shared::marks::ProviderMark;
 use i18n::t;
 use input::{Refresh, ToggleSidebar};
-use music::Identity;
+use music::{Contributor, Identity};
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{AppSettings, Item, ProviderInfo, Session, Slot, Sonora, Source};
+use state::{
+    AccountIcon, AppSettings, Item, ProviderInfo, Session, SessionState, Slot, Sonora, Source,
+};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 /// The rule between the current screen's controls and the account and sidebar segment.
 const SEGMENT_RULE: Pixels = px(1.);
+/// How large a provider's logo draws on the account button. A logo fills its whole box where the
+/// icons beside it keep a margin, so it takes less than their 16 pixels.
+const ACCOUNT_LOGO: Pixels = px(14.);
+/// How wide the profile picture on the account button is.
+const ACCOUNT_PICTURE: Pixels = px(20.);
 /// The room between the back, forward and refresh buttons.
 const HISTORY_GAP: Rems = Rems(0.25);
 /// The branch a debug build was compiled from, as `build.rs` found it, or `None` when it found none.
@@ -343,6 +351,42 @@ impl TitleBar {
         }
     }
 
+    /// The account button with the icon chosen in the settings. The default icon also shows when
+    /// there is nothing else to show, such as offline or as a guest.
+    fn account_picker(&self, cx: &App) -> Picker {
+        let session = Sonora::global(cx).session.read(cx);
+        let picture = match self.settings.read(cx).account_icon() {
+            AccountIcon::Default => None,
+            AccountIcon::Provider => session
+                .provider_slug()
+                .filter(|_| !session.local_only())
+                .map(|slug| {
+                    let mark = ProviderMark::of(slug);
+                    svg()
+                        .path(icons::path(mark.logo()))
+                        .size(ACCOUNT_LOGO * mark.evened())
+                        .flex_none()
+                        .text_color(cx.theme().foreground)
+                        .into_any_element()
+                }),
+            AccountIcon::Profile => match session.state() {
+                SessionState::SignedIn(profile) if !session.local_only() && !session.guest() => {
+                    let who = Contributor {
+                        id: profile.page.clone().unwrap_or_else(|| profile.id.clone()),
+                        name: profile.display_name.clone(),
+                        avatar: profile.avatar.clone(),
+                    };
+                    Some(jam::adder_face(&who, ACCOUNT_PICTURE))
+                }
+                _ => None,
+            },
+        };
+        match picture {
+            Some(picture) => Picker::picture("account", &self.popovers, picture),
+            None => Picker::icon("account", &self.popovers, "icons/circle-user-round.svg"),
+        }
+    }
+
     /// The account button and the menu it opens: the connected services to switch between, a
     /// stored guest session, offline, a way to manage them, then Settings. Guest mode
     /// itself starts from its provider's sign-in.
@@ -462,7 +506,7 @@ impl TitleBar {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                Picker::icon("account", &self.popovers, "icons/circle-user-round.svg")
+                self.account_picker(cx)
                     .barred()
                     .tooltip("tool-account")
                     .name(t!("tool-account"))

@@ -82,6 +82,22 @@ impl ProviderMark {
         }
     }
 
+    /// How much larger the logo has to draw to look the size of a round or square one. A wide or a
+    /// narrow logo leaves much of its square box empty.
+    pub(crate) fn evened(self) -> f32 {
+        match self {
+            Self::SoundCloud => 1.3,
+            Self::Tidal | Self::Subsonic => 1.2,
+            Self::Plex => 1.15,
+            Self::Spotify
+            | Self::YouTube
+            | Self::Deezer
+            | Self::Apple
+            | Self::Jellyfin
+            | Self::Other => 1.,
+        }
+    }
+
     /// The brand colour of the mark. Tidal's mark is plain black or white, so it takes the
     /// foreground, as does any provider without a colour of its own.
     pub(crate) fn brand(self, cx: &App) -> Hsla {
