@@ -3691,6 +3691,7 @@ impl Playback {
     }
 
     /// Applies rescanned tags without restarting audio; a moved file reopens at the same position.
+    /// The length the engine reported stays, since a scan may only have guessed at it.
     fn refresh_local_metadata(&mut self, cx: &mut Context<Self>) {
         let Some(previous) = self.track.as_ref() else {
             return;
@@ -3702,6 +3703,10 @@ impl Playback {
             .cloned()
         else {
             return;
+        };
+        let track = Track {
+            duration: previous.duration,
+            ..track
         };
         if previous == &track {
             return;
