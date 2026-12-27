@@ -268,8 +268,8 @@ async fn trim_when_quiet(mut requests: tokio::sync::watch::Receiver<()>) {
 
 /// Returns free glibc heap pages to the kernel. Call it off the main thread, since it locks the
 /// heap while it walks it.
-pub(crate) fn trim_heap() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_heap() {
     unsafe {
         libc::malloc_trim(0);
     }
