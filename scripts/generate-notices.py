@@ -33,6 +33,7 @@ The binary embeds:
 - Libre.fm, Maloja and teal.fm marks — redrawn from each project's own logo, `assets/icons/common/LICENSE`
 - Widevine CDM host shim — MIT License by the kopuz contributors, `assets/widevine/LICENSE`
 - Chromium CDM interface headers — BSD 3-Clause License by The Chromium Authors, `assets/widevine/LICENSE.chromium-cdm`
+- HyperGlass, the window glass of RustyFiles — MIT License by Özer Güzel (gelenmedya), <https://github.com/gelenmedya/rustyfiles>
 
 Several dependencies are covered by the Mozilla Public License 2.0 — notably the
 Symphonia decoders, `option-ext` and `priority-queue`. Symphonia is built from
