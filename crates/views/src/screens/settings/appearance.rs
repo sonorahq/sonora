@@ -681,7 +681,6 @@ impl SettingsView {
         Row::tabs(t!("settings-row-size"), choices).into_any_element()
     }
 
-    /// The way into the customize page, where the bars are arranged.
     /// What the account button in the title bar shows, as one segmented control.
     pub(super) fn account_icon_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.settings.read(cx).account_icon();
@@ -704,6 +703,7 @@ impl SettingsView {
         .into_any_element()
     }
 
+    /// The way into the customize page, where the bars are arranged.
     pub(super) fn panels_row(&self, cx: &mut Context<Self>) -> AnyElement {
         Button::new("customize-panels")
             .label(t!("panels-customize"))
