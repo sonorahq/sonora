@@ -544,6 +544,8 @@ fn open_mini_player(cx: &mut App) {
             is_resizable: true,
             is_minimizable: false,
             app_owns_titlebar_drag: true,
+            // Glass behind the window is drawn on the layer below its child windows.
+            content_above_child_windows: ui::WINDOW_GLASS,
             window_min_size: Some(least),
             inactive_frame_interval: Sonora::global(cx).settings.read(cx).battery_saver(),
             app_id: Some(assets::app_id().into()),
@@ -654,6 +656,8 @@ fn open_window(cx: &mut App) -> gpui::Task<()> {
             is_movable: true,
             is_resizable: true,
             app_owns_titlebar_drag: true,
+            // Glass behind the window is drawn on the layer below its child windows.
+            content_above_child_windows: ui::WINDOW_GLASS,
             app_id: Some(assets::app_id().into()),
             window_min_size: Some(LEAST_SIZE),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
