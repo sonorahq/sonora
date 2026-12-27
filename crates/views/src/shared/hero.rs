@@ -1003,6 +1003,8 @@ struct Folding {
     /// The space the text leaves before the actions where they stand beside it.
     aside: Pixels,
     lines: Lines,
+    /// How many device pixels a logical one spans.
+    scale: f32,
 }
 
 /// A folding hero at one point of its fold. Placements are measured from the top of the
@@ -1040,13 +1042,25 @@ struct Pose {
     beside: f32,
     /// How much wider the text column stands than at rest, as the cover and its gap shrink.
     grown: Pixels,
-    /// How opaque the eyebrow stands, and how far it has drifted up.
+    /// How opaque the eyebrow stands, and how far above the box's foot. It drifts up as it fades.
     eyebrow: f32,
-    drift: Pixels,
+    eyebrow_foot: Pixels,
     /// How strong the text shadows still are.
     shade: f32,
     /// How far the lead of the meta line has sunk into the facts after it.
     sunk: f32,
+}
+
+impl Pose {
+    /// The places that stand on whole device pixels at either end of a fold.
+    const PLACES: [fn(&mut Self) -> &mut Pixels; 6] = [
+        |pose| &mut pose.cover_top,
+        |pose| &mut pose.title_top,
+        |pose| &mut pose.meta_top,
+        |pose| &mut pose.below_top,
+        |pose| &mut pose.edge_top,
+        |pose| &mut pose.eyebrow_foot,
+    ];
 }
 
 /// The parts of a folding hero's text column, which it places for a pose.
@@ -1106,9 +1120,9 @@ impl Folding {
             cover,
             rest: snapped(cover.max(column + raise), window),
             foot: snapped(COVER_FOOT.to_pixels(rem), window),
-            gap: COVER_GAP.to_pixels(rem),
-            thumb: metrics.table_thumb,
-            thumb_gap: metrics.pad * 1.5,
+            gap: window.pixel_snap(COVER_GAP.to_pixels(rem)),
+            thumb: window.pixel_snap(metrics.table_thumb),
+            thumb_gap: window.pixel_snap(metrics.pad * 1.5),
             pad: snapped(metrics.pad * 1.25, window),
             inner: snapped(metrics.table_thumb.max(metrics.control).max(stack), window),
             radius: (
@@ -1125,6 +1139,7 @@ impl Folding {
             raise,
             aside: metrics.pad * 2.,
             lines,
+            scale: window.scale_factor(),
         };
         // A column rounds the edges it stacks up to the nearest pixel, while a length set by hand
         // rounds a half toward zero, so the text takes the column's pixel before it is placed.
@@ -1191,7 +1206,32 @@ impl Folding {
     /// scroll, so the hero's foot stays on the content below it; the type and the places it
     /// settles into ease in and out. The actions under the meta are gone before those at the
     /// right edge come, so only one row of them ever stands.
+    ///
+    /// Every part stands on whole device pixels at either end. gpui keeps a moving part as far off
+    /// the grid as it was when it started and eases it on only once it stops, so one that started
+    /// or ended between pixels would still creep after the page has landed.
     fn at(&self, progress: f32, above: Pixels) -> Pose {
+        let [rest, compact] = [0., 1.].map(|end| self.between(end, above));
+        let mut pose = self.between(progress, above);
+        for place in Pose::PLACES {
+            let [rest, compact] = [rest, compact].map(|mut end| {
+                let at = *place(&mut end);
+                self.whole(at) - at
+            });
+            *place(&mut pose) += lerp(rest, compact, progress.clamp(0., 1.));
+        }
+        pose
+    }
+
+    /// The whole device pixel gpui lays the length `at` out on, which takes a half toward zero.
+    fn whole(&self, at: Pixels) -> Pixels {
+        let device = at.as_f32() * self.scale;
+        px((device.abs() - 0.5).ceil().copysign(device) / self.scale)
+    }
+
+    /// The hero `progress` of the way through its fold, before [`Self::at`] stands its ends on
+    /// whole pixels.
+    fn between(&self, progress: f32, above: Pixels) -> Pose {
         let linear = progress.clamp(0., 1.);
         let eased = smoothstep(linear);
         let art = lerp(self.rest, self.inner, linear);
@@ -1241,7 +1281,7 @@ impl Folding {
             beside: smoothstep((linear - ACTIONS_OUT) / (ACTIONS_IN - ACTIONS_OUT)),
             grown: (self.cover - cover) + (self.gap - gap),
             eyebrow: 1. - fade,
-            drift: EYEBROW_DRIFT * fade,
+            eyebrow_foot: art - title_top + self.spacing + EYEBROW_DRIFT * fade,
             shade: 1. - smoothstep(linear / SHADOW_FADE),
             sunk: smoothstep(linear),
         }
@@ -1266,19 +1306,23 @@ impl Column {
             true => (pose.title_line - line(pose.title_size, window)) / 2.,
             false => Pixels::ZERO,
         };
+        let room = folding.whole(SHADOW_ROOM);
         div()
             .relative()
             .flex_1()
             .min_w_0()
             .h(pose.art)
             .line_height(relative(LEADING))
-            .children(self.eyebrow.filter(|_| pose.eyebrow > 0.).map(|eyebrow| {
+            // The eyebrow keeps its place while it is out of sight, since one that came back
+            // halfway through a fold would start between pixels.
+            .children(self.eyebrow.map(|eyebrow| {
                 eyebrow
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom(pose.art - pose.title_top + folding.spacing + pose.drift)
+                    .bottom(pose.eyebrow_foot)
                     .opacity(pose.eyebrow)
+                    .when(pose.eyebrow <= 0., |this| this.invisible())
             }))
             // Opting out on an inset wrapper whose own origin stays on the grid keeps the title's
             // fractional top and unhinted outlines off the grid for the whole fold.
@@ -1300,19 +1344,14 @@ impl Column {
             .children(self.meta.map(|meta| {
                 div()
                     .absolute()
-                    .top(pose.meta_top - SHADOW_ROOM)
-                    .left(-SHADOW_ROOM)
+                    .top(pose.meta_top - room)
+                    .left(-room)
                     .right(meta_clip)
-                    .h(folding.small + SHADOW_ROOM * 2.)
+                    .h(folding.small + room * 2.)
                     .when(overhang > Pixels::ZERO, |this| this.overflow_hidden())
-                    .child(
-                        meta.absolute()
-                            .top(SHADOW_ROOM)
-                            .left(SHADOW_ROOM)
-                            .right(-overhang),
-                    )
+                    .child(meta.absolute().top(room).left(room).right(-overhang))
             }))
-            .children(self.actions.and_then(|actions| actions.place(pose)))
+            .children(self.actions.map(|actions| actions.place(pose)))
     }
 }
 
@@ -1344,11 +1383,12 @@ impl Actions {
 
     /// Stands the row where `pose` puts it: under the meta in its own order near rest, or
     /// centred against the right edge in the reverse order near compact. In between it stands
-    /// nowhere, so the buttons are never laid out twice in one frame. A row the text has not
-    /// made way for yet, since it was never measured, stands unseen for the frame it takes.
-    fn place(self, pose: &Pose) -> Option<Div> {
-        let (row, alpha) = match (pose.below > 0., pose.edge > 0.) {
-            (true, _) => (
+    /// unseen under the meta, since a row that came back halfway through a fold would start
+    /// between pixels. A row the text has not made way for yet, since it was never measured,
+    /// stands unseen for the frame it takes.
+    fn place(self, pose: &Pose) -> Div {
+        let (row, alpha) = match pose.edge > 0. {
+            false => (
                 div()
                     .absolute()
                     .left_0()
@@ -1356,7 +1396,7 @@ impl Actions {
                     .child(action_row(self.buttons)),
                 pose.below,
             ),
-            (false, true) => (
+            true => (
                 div()
                     .absolute()
                     .right(-pose.slide)
@@ -1367,10 +1407,11 @@ impl Actions {
                     None => 0.,
                 },
             ),
-            (false, false) => return None,
         };
-        let row = row.when(alpha < 1., |row| row.opacity(alpha));
-        Some(match self.measured {
+        let row = row
+            .when(alpha < 1., |row| row.opacity(alpha))
+            .when(alpha <= 0., |row| row.invisible());
+        match self.measured {
             Some(measured) => row.on_children_prepainted(move |bounds, _, cx| {
                 let Some(bounds) = bounds.first() else {
                     return;
@@ -1384,7 +1425,7 @@ impl Actions {
                 }
             }),
             None => row,
-        })
+        }
     }
 }
 
@@ -1459,6 +1500,7 @@ mod tests {
                 meta,
                 actions: true,
             },
+            scale: 1.,
         }
     }
 
@@ -1652,7 +1694,7 @@ mod tests {
                     (pose.slide, last.slide),
                     (pose.title_size, last.title_size),
                     (pose.radius, last.radius),
-                    (pose.drift, last.drift),
+                    (pose.eyebrow_foot, last.eyebrow_foot),
                 ] {
                     assert!((now - then).abs() < px(0.5), "{progress}");
                 }
@@ -1666,6 +1708,24 @@ mod tests {
                     assert!((now - then).abs() < 0.05, "{progress}");
                 }
                 last = pose;
+            }
+        }
+    }
+
+    #[test]
+    fn every_part_stands_on_whole_pixels_at_either_end() {
+        let folding = Folding {
+            scale: 1.25,
+            ..folding(true)
+        };
+        for progress in [0., 1.] {
+            let raw = folding.between(progress, folding.pad);
+            let pose = folding.at(progress, folding.pad);
+            for (index, place) in Pose::PLACES.into_iter().enumerate() {
+                let (raw, at) = (*place(&mut raw.clone()), *place(&mut pose.clone()));
+                let device = at.as_f32() * 1.25;
+                assert!((device - device.round()).abs() < 0.001, "{index} {at:?}");
+                assert!((at - raw).abs() <= px(0.401), "{index} {at:?} {raw:?}");
             }
         }
     }
