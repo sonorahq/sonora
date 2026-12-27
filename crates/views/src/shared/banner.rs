@@ -336,6 +336,7 @@ impl Picture {
                         .size(edge)
                         .sampled_at(sample)
                         .overlay()
+                        .bare()
                         .absolute()
                         .left((wide - edge) / 2.)
                         .top((high - edge) / 2.),

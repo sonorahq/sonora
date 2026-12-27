@@ -29,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Genres have colored cards of their own.
 - Shelves have page dots, and quick picks scroll sideways.
 - Page headers blend into the page as you scroll.
+- Covers have a thin outline, so black and white ones stand out.
 - An artist's releases show each album once, in its plain version.
 - Singles from an album no longer crowd an artist's releases.
 - An artist's favorites open as a page you can sort and filter.
