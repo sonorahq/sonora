@@ -34,7 +34,7 @@ const ANIMATION_BYTES: usize = 128 * 1024 * 1024;
 /// The most bytes one animated cover may decode to at its own size, which bounds the time it takes.
 const ANIMATION_WORK: usize = 4 * 1024 * 1024 * 1024;
 
-/// How many times its width a picture that keeps its own aspect may be tall.
+/// How many times its shorter side the longer one of a picture may be where it is kept whole.
 const TALLEST: u32 = 4;
 
 const FALLBACK_ICON: &str = "icons/music.svg";
@@ -427,10 +427,11 @@ fn animated_frames<'a>(
 
 /// Crops a decoded cover to its centre square, scales it down to `edge` and swaps it to
 /// BGRA. The scaling happens in the decoder's own pixel format, so an RGB JPEG only grows
-/// a fourth channel at the size it is drawn. A square no bigger than `edge`, or any image
-/// when `edge` is zero, keeps its size. An edge flagged `WIDE` keeps the image, up to
-/// [`TALLEST`] times its width, and scales its width down to the rest of the edge. A cover shrunk by more than half takes the
-/// Hamming filter, which comes closest to averaging every source pixel under each one drawn.
+/// a fourth channel at the size it is drawn. An image no bigger than `edge`, or any image
+/// when `edge` is zero, keeps its size, less what makes it longer than [`TALLEST`] allows.
+/// An edge flagged `WIDE` keeps the image, up to [`TALLEST`] times its width, and scales its
+/// width down to the rest of the edge. A cover shrunk by more than half takes the Hamming
+/// filter, which comes closest to averaging every source pixel under each one drawn.
 fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
     let (width, height) = (image.width(), image.height());
     if edge & WIDE != 0 {
@@ -461,8 +462,12 @@ fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
     let side = width.min(height);
     let (left, top) = ((width - side) / 2, (height - side) / 2);
     let image = match edge == 0 || side <= edge {
-        true if edge == 0 || width == height => image,
-        true => image.crop_imm(left, top, side, side),
+        true if edge == 0 || width.max(height) <= side.saturating_mul(TALLEST) => image,
+        true => {
+            let long = side * TALLEST;
+            let (across, down) = (width.min(long), height.min(long));
+            image.crop_imm((width - across) / 2, (height - down) / 2, across, down)
+        }
         false => {
             let square = [left, top, side, side];
             let filter = match side > edge.saturating_mul(2) {
@@ -1847,7 +1852,9 @@ mod tests {
     #[test]
     fn a_narrow_picture_is_not_held_at_its_full_height() {
         let tall = || DynamicImage::ImageRgba8(RgbaImage::new(16, 4_000));
-        assert_eq!(artwork_frame(tall(), 64).dimensions(), (16, 16));
+        assert_eq!(artwork_frame(tall(), 64).dimensions(), (16, 64));
+        let small = DynamicImage::ImageRgba8(RgbaImage::new(16, 32));
+        assert_eq!(artwork_frame(small, 64).dimensions(), (16, 32));
         assert_eq!(artwork_frame(tall(), WIDE | 64).dimensions(), (16, 64));
         assert_eq!(artwork_frame(tall(), WIDE | 8).dimensions(), (8, 32));
     }

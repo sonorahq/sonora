@@ -73,7 +73,8 @@ assignees="$(jq -r \
    | unique | .[0:2] | join(",")' <<<"$verdict")"
 
 missing="$(jq -r "$plain"'
-  [(.missing // [])[] | select(type == "string") | plain(160) | select(test("\\S"))] | .[0:7] | .[]' <<<"$verdict")"
+  [(.missing // [])[] | select(type == "string") | select(test("\\S")) | plain(160)
+   | if test("\\S") then . else "more details about the problem" end] | unique | .[0:7] | .[]' <<<"$verdict")"
 note="$(jq -r '.note // ""' <<<"$verdict")"
 
 has_label() { jq -e --arg name "$1" 'any(.labels[]; .name == $name)' <<<"$issue_json" >/dev/null; }

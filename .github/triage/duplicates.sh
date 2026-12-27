@@ -135,7 +135,8 @@ found="$(jq -c \
      | select(.issue | type == "number")
      | select(.why | type == "string" and length > 0)
      | select(.issue as $n | $details | any(.number == $n))
-     | { issue, why: (.why | plain(300)) } ]
+     | { issue, why: (.why | plain(300)) }
+     | select(.why | test("\\S")) ]
    | unique_by(.issue) | .[0:$cap]' <<<"$verdict")"
 
 say "note: $(jq -r '.note // ""' <<<"$verdict")"
