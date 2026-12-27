@@ -5,7 +5,7 @@ use gpui::{
 };
 use i18n::t;
 use music::features::Playcounts;
-use music::{ArtistRef, Track};
+use music::{ArtistRef, Track, TrackId};
 use router::{Destination, amend};
 use state::{AppSettings, ArtistSongs, DownloadsChanged, Origin, Playback, Shelf, Sonora};
 use ui::{
@@ -60,6 +60,8 @@ pub(crate) struct ArtistSongsView {
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
     sliders: Sliders,
+    /// The songs as the table last had them, by id.
+    listed: Vec<Option<TrackId>>,
     me: WeakEntity<Self>,
 }
 
@@ -104,7 +106,17 @@ impl ArtistSongsView {
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
 
-        cx.observe(&songs, |this, _, cx| {
+        cx.observe(&songs, |this, songs, cx| {
+            // the table marks rows by their place, so a mark goes once another song may stand there
+            let listed = songs.read(cx).songs();
+            let moved = !this
+                .listed
+                .iter()
+                .eq(listed.iter().take(this.listed.len()).map(|song| &song.id));
+            this.listed = listed.iter().map(|song| song.id.clone()).collect();
+            if moved {
+                this.table.deselect(cx);
+            }
             this.table.rebuild(cx);
             cx.notify();
         })
@@ -156,6 +168,7 @@ impl ArtistSongsView {
             toolbar,
             popovers: Popovers::default(),
             sliders: Sliders::default(),
+            listed: Vec::new(),
             me: cx.entity().downgrade(),
         }
     }
@@ -277,9 +290,7 @@ impl ArtistSongsView {
         }
         let note = match (songs.error().is_some(), rows) {
             (true, _) if !favorites => t!("trouble-not-loaded"),
-            (_, 0) if favorites && self.table.read(cx).delegate().query().is_empty() => {
-                t!("library-no-songs")
-            }
+            (_, 0) if favorites && !songs.has_favorites() => t!("library-no-songs"),
             (_, 0) if self.table.filtering(cx) => t!("library-no-matches"),
             (_, 0) => t!("artist-popular-empty"),
             _ => return None,

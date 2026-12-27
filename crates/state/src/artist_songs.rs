@@ -110,6 +110,11 @@ impl ArtistSongs {
         &self.songs
     }
 
+    /// Whether the listener has a favorite by the artist.
+    pub fn has_favorites(&self) -> bool {
+        !self.favorites.is_empty()
+    }
+
     /// Whether more songs may be on their way.
     pub fn is_loading(&self) -> bool {
         self.loading || self.waiting
@@ -157,6 +162,7 @@ impl ArtistSongs {
         let Some(catalog) = self.session.read(cx).catalog(Shelf::of(&id)) else {
             // the sign-in or the scan that brings the catalog opens the page again
             self.waiting = true;
+            self.mix(cx);
             return;
         };
         self.loading = true;
