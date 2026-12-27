@@ -219,7 +219,14 @@ impl RenderOnce for Account {
         let theme = *cx.theme();
         let face = theme.metrics.list_row;
         let size = theme.text(Text::Display);
-        let row = div().flex().items_center().gap_4().min_w_0();
+        // the row opens the page, so it is no wider than what it shows
+        let row = div()
+            .flex()
+            .self_start()
+            .max_w_full()
+            .items_center()
+            .gap_4()
+            .min_w_0();
         let Some(who) = self.who else {
             return row
                 .child(Skeleton::new().circle().flex_none().size(face))

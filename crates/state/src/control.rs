@@ -1400,6 +1400,7 @@ async fn fetch(
             error: Some(error),
         }
     };
+    let account = matches!(linked, Linked::User(_));
     let linked = match links::as_music(linked, features).await {
         Ok(linked) => linked,
         Err(error) => return Err(unfetched(link, error)),
@@ -1445,7 +1446,15 @@ async fn fetch(
             });
         }
     };
-    fetched.map_err(|error| unfetched(link, error))
+    match fetched {
+        // the artist page of an account that never put out music
+        Ok(batch) if account && batch.tracks.is_empty() => Err(Missed {
+            failure: Failure::Unqueueable(link),
+            error: None,
+        }),
+        Ok(batch) => Ok(batch),
+        Err(error) => Err(unfetched(link, error)),
+    }
 }
 
 #[cfg(test)]

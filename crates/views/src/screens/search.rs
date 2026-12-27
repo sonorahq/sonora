@@ -383,7 +383,8 @@ impl SearchView {
         cx.notify();
     }
 
-    /// Searches by the resolved name or lets the full search load the link's metadata.
+    /// Searches by the resolved name or lets the full search load the link's metadata. A search by
+    /// name never finds an account, so its link is searched as it is.
     fn run(&mut self, query: &str, cx: &mut Context<Self>) {
         let query = query.trim().to_owned();
         if query.is_empty() {
@@ -391,7 +392,7 @@ impl SearchView {
         }
         let suggestions = self.suggestions.read(cx);
         if suggestions.query() == query
-            && let Some(name) = suggestions.linked_query().map(str::to_owned)
+            && let Some(name) = suggestions.linked_name().map(str::to_owned)
         {
             self.search_text(&name, cx);
             return;

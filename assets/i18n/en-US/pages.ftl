@@ -173,7 +173,7 @@ user-top-artists = Top artists
 user-recent-artists = Recently played artists
 user-empty = Nothing public yet
 user-empty-detail = This account shares no songs or playlists.
-user-empty-own = Playlists you make public show here.
+user-empty-own = What your service puts on your profile shows here.
 # The two lists around an account, and the switch between them.
 people-sides = People around this account
 people-followers = Followers

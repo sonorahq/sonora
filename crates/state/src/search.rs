@@ -192,6 +192,13 @@ impl Search {
         self.linked.as_ref().map(|_| self.matching.as_str())
     }
 
+    /// The name to search by in place of the link, or `None` when only the link finds what it
+    /// points at.
+    pub fn linked_name(&self) -> Option<&str> {
+        self.linked_query()
+            .filter(|_| !matches!(self.linked, Some(Hit::Account(_))))
+    }
+
     pub fn hits(&self) -> &[Hit] {
         &self.hits
     }
