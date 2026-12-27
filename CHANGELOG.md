@@ -20,7 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Account profiles with music, links and a follow button where the service has them.
 - See who follows an account and whom it follows.
 - Show your provider's logo or your profile picture on the account button.
-- Show all on an artist lists every song of theirs.
+- Show all on an artist lists every song of theirs, newest release first.
 
 ### Changed
 
