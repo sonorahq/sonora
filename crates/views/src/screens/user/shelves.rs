@@ -22,11 +22,14 @@ fn title(kind: UserShelfKind) -> &'static str {
         UserShelfKind::RecentTracks => "user-recent-tracks",
         UserShelfKind::LikedTracks => "user-liked-tracks",
         UserShelfKind::Reposts => "user-reposts",
-        UserShelfKind::Playlists => "user-playlists",
+        UserShelfKind::Playlists => "nav-playlists",
         UserShelfKind::SavedPlaylists => "user-saved-playlists",
-        UserShelfKind::Albums => "user-albums",
+        UserShelfKind::TopPlaylists => "user-top-playlists",
+        UserShelfKind::Albums => "nav-albums",
+        UserShelfKind::TopAlbums => "user-top-albums",
+        UserShelfKind::RecentAlbums => "user-recent-albums",
         UserShelfKind::TopArtists => "user-top-artists",
         UserShelfKind::RecentArtists => "user-recent-artists",
-        UserShelfKind::Artists => "user-artists",
+        UserShelfKind::Artists => "nav-artists",
     }
 }

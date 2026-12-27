@@ -106,7 +106,6 @@ user-following = { $count ->
     [one] { $value } seguito
    *[other] { $value } seguiti
 }
-user-playlists = Playlist pubbliche
 
 # home page
 home-quick-picks = Scelte rapide

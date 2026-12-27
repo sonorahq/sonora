@@ -101,7 +101,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] Đang theo dõi { $value }
 }
-user-playlists = Danh sách phát công khai
 
 # home page
 home-quick-picks = Lựa chọn nhanh

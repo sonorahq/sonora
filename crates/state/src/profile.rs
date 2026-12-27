@@ -75,13 +75,6 @@ impl Profile {
         self.error.as_deref()
     }
 
-    /// The link that opens the account on its service, or `None` where it has no public page.
-    pub fn url(&self, cx: &App) -> Option<String> {
-        self.features(cx)
-            .get::<dyn Profiles>()?
-            .user_url(self.id()?)
-    }
-
     /// Whether the accounts around this one can be listed.
     pub fn has_circles(&self, cx: &App) -> bool {
         self.features(cx).has::<dyn Circles>()

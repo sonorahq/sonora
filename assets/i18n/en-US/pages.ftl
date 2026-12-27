@@ -165,12 +165,12 @@ user-top-tracks = Top songs
 user-recent-tracks = Recently played songs
 user-liked-tracks = Liked songs
 user-reposts = Reposts
-user-playlists = Public playlists
 user-saved-playlists = Saved playlists
-user-albums = Albums
+user-top-playlists = Top playlists
+user-top-albums = Top albums
+user-recent-albums = Recently played albums
 user-top-artists = Top artists
 user-recent-artists = Recently played artists
-user-artists = Artists
 user-empty = Nothing public yet
 user-empty-detail = This account shares no songs or playlists.
 # The two lists around an account, and the switch between them.

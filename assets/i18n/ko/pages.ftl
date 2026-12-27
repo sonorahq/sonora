@@ -140,7 +140,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 팔로잉 { $value }명
 }
-user-playlists = 공개 플레이리스트
 
 # home page
 home-quick-picks = 빠른 선곡

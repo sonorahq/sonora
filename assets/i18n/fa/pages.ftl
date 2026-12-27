@@ -151,7 +151,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } دنبال‌شونده
 }
-user-playlists = لیست‌های پخش عمومی
 
 # home page
 home-quick-picks = انتخاب‌های سریع

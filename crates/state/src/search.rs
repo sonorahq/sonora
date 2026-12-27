@@ -7,7 +7,6 @@ use gpui::{App, Context, Entity, Task};
 use logic::search::{
     Catalog, Hit, Kind, SearchRows, hit_name, linked_hit, rank_kept, salvaged, same_hit,
 };
-use music::features::Stations;
 use music::link::{self, Linked};
 use music::{Album, Found, ItemId, MusicApi, Playlist, RadioStation, Track, TrackId};
 use tokio::task::AbortHandle;
@@ -291,11 +290,7 @@ impl Search {
         };
         // an offline run searches the local files, which say nothing about the network
         let local = self.session.read(cx).local_only();
-        let stations = self
-            .session
-            .read(cx)
-            .features_of(Shelf::Streaming)
-            .get::<dyn Stations>();
+        let features = self.session.read(cx).features_of(Shelf::Streaming).clone();
 
         if let Some((slug, _)) = &linked
             && self.session.read(cx).provider_slug() != Some(*slug)
@@ -334,9 +329,9 @@ impl Search {
                     linked = resolved.unwrap_or(Linked::Short);
                 }
                 let api = client.clone();
-                let found = join(io.spawn(async move {
-                    linked_hit(api.as_ref(), stations.as_deref(), linked).await
-                }))
+                let found = join(
+                    io.spawn(async move { linked_hit(api.as_ref(), &features, linked).await }),
+                )
                 .await;
                 let Ok(hit) = found else {
                     this.update(cx, |this, cx| {

@@ -117,7 +117,6 @@ user-following = { $count ->
     [few] { $value } підписки
    *[other] { $value } підписок
 }
-user-playlists = Публічні плейлісти
 
 # home page
 home-quick-picks = Швидкий вибір

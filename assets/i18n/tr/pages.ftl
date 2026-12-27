@@ -150,7 +150,6 @@ user-following =
     { $count ->
        *[other] { $value } takip ediliyor
     }
-user-playlists = Herkese açık çalma listeleri
 
 # home page
 home-quick-picks = Hızlı seçimler

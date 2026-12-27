@@ -279,7 +279,7 @@ impl Comments {
             && self
                 .session
                 .read(cx)
-                .own_id()
+                .own_page()
                 .is_some_and(|me| me == comment.author.id)
     }
 

@@ -33,7 +33,7 @@ pub(super) fn hero(
     let follow = held
         .followed(cx)
         .map(|followed| follow_button(profile.clone(), followed));
-    let copy = user.and_then(|_| held.url(cx)).map(copy_button);
+    let copy = user.and_then(|user| user.url.clone()).map(copy_button);
     let room = PageHero::room(width, window, cx);
     let artist = user.and_then(|user| user.artist.clone()).map(|artist| {
         let beside = [follow.as_ref(), copy.as_ref()];

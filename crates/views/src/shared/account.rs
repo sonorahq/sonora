@@ -27,5 +27,5 @@ pub(crate) fn contributor_page(added: &Contributor, cx: &App) -> Option<Destinat
 /// The signed-in account's own page. A guest and an offline run have none.
 pub(crate) fn own_page(cx: &App) -> Option<Destination> {
     let session = Sonora::global(cx).session.read(cx);
-    account_page(session.own_id()?, Shelf::Streaming, cx)
+    account_page(session.own_page()?, Shelf::Streaming, cx)
 }
