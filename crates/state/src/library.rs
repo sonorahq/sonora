@@ -2414,10 +2414,11 @@ impl Library {
         followed: bool,
         cx: &mut Context<Self>,
     ) {
-        // the newer follow settles a removal whose Undo still holds it back
-        let key: Subject = artist.id.clone().into();
-        if self.release(Family::SavedArtists, &key, !followed) {
-            self.withdraw(Family::SavedArtists, &HashSet::from([key]), cx);
+        // an older change to the artist, held back by its Undo or on its way, no longer counts
+        self.pending_artists.remove(&artist.id);
+        let held = (Family::SavedArtists, Subject::from(artist.id.clone()));
+        if self.held_back.remove(&held).is_some() {
+            self.withdraw(held.0, &HashSet::from([held.1]), cx);
         }
         artist.stamp_added();
         self.set_artist_saved(artist.clone(), followed);
