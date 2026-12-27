@@ -2,6 +2,7 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Render, ScrollHandle, SharedString, Window, div};
 use i18n::t;
+use music::GenreItem;
 use state::{Playback, Profile, Shelf};
 use ui::{ActiveTheme as _, Card, Label, Scrollbar, Steady};
 
@@ -56,7 +57,7 @@ impl UserView {
         let profile = self.profile.read(cx);
         let user = profile.user();
         let title = user
-            .map(|user| SharedString::from(user.name.clone()))
+            .map(|user| SharedString::from(user.who.name.clone()))
             .or_else(|| profile.id().map(|id| SharedString::from(id.to_owned())))
             .unwrap_or_default();
 
@@ -72,7 +73,7 @@ impl UserView {
 
         PageHero::new("user-hero", title)
             .pending(user.is_none() && profile.is_loading())
-            .cover(user.and_then(|user| user.avatar.clone()))
+            .cover(user.and_then(|user| user.who.avatar.clone()))
             .circle()
             .fallback(FALLBACK)
             .eyebrow(t!("user-eyebrow"))
@@ -82,7 +83,16 @@ impl UserView {
     fn playlists(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let profile = self.profile.read(cx);
         let loading = profile.is_loading();
-        let listed = profile.playlists();
+        let listed: Vec<_> = profile
+            .user()
+            .iter()
+            .flat_map(|user| &user.shelves)
+            .flat_map(|shelf| &shelf.items)
+            .filter_map(|item| match item {
+                GenreItem::Playlist(playlist) => Some(playlist),
+                _ => None,
+            })
+            .collect();
         let layout = CardGrid::layout(self.width.get(), window, cx);
 
         let total = listed.len();

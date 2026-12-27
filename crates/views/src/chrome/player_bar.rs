@@ -427,7 +427,7 @@ impl PlayerBar {
                 true => theme.popover,
                 false => theme.secondary,
             };
-            jam::stamp("now-playing-adder", &added, artwork, ring, window)
+            jam::stamp("now-playing-adder", &added, artwork, ring, window, cx)
         });
         div()
             .id("now-playing-artwork")

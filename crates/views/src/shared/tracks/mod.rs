@@ -9,6 +9,7 @@ use std::hash::{BuildHasher as _, DefaultHasher, Hash as _, Hasher as _, RandomS
 use std::rc::Rc;
 use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 
+use crate::shared::account::contributor_page;
 use crate::shared::cells::{
     ArtistsCell, ArtistsUnder, ArtworkCell, IndexCell, LinkCell, LocalBadge, TextCell, TitleCell,
 };
@@ -1152,7 +1153,7 @@ impl TableSource for TrackSource {
                     &cell,
                     "added-name",
                     added.name.clone(),
-                    Destination::User(added.id.clone().into()),
+                    contributor_page(&added, cx),
                 )
                 .text_color(detail)
                 .credit(added)

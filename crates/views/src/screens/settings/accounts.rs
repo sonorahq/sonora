@@ -9,7 +9,7 @@ use gpui::{
 };
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
-use router::{Destination, SettingsPage, navigate};
+use router::{Destination, Link as _, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
@@ -18,6 +18,7 @@ use ui::{
 
 use super::rows::DashedOutline;
 use super::{Group, SettingsView, Slot};
+use crate::shared::account::own_page;
 use crate::shared::device_code::device_code;
 use crate::shared::local;
 use crate::shared::marks::ProviderMark;
@@ -212,11 +213,22 @@ impl SettingsView {
                     .flex_col()
                     .gap_1()
                     .child(match self.session.read(cx).state() {
-                        SessionState::SignedIn(profile) => Label::new(profile.display_name.clone())
-                            .spoken("settings-profile-name")
-                            .text_size(theme.text(Text::Large))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .into_any_element(),
+                        SessionState::SignedIn(profile) => {
+                            let name = SharedString::from(profile.display_name.clone());
+                            let shown = div()
+                                .id("settings-profile-name")
+                                .text_size(theme.text(Text::Large))
+                                .font_weight(FontWeight::SEMIBOLD);
+                            match own_page(cx) {
+                                Some(page) => shown
+                                    .aria_label(name.clone())
+                                    .hover(|style| style.underline())
+                                    .link(page),
+                                None => shown.role(Role::Label).aria_value(name.clone()),
+                            }
+                            .child(name)
+                            .into_any_element()
+                        }
                         _ => Skeleton::new().w(px(140.)).h(px(14.)).into_any_element(),
                     })
                     .min_w_0()

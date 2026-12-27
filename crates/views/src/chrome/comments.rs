@@ -16,7 +16,6 @@ use gpui::{
     StyleRefinement, StyledText, Window, canvas, div, list, px, svg,
 };
 use i18n::t;
-use music::features::AccountPages;
 use music::{Comment, TrackId};
 use router::{Destination, Link as _};
 use state::{CommentsState, Playback, Shelf, Sonora};
@@ -27,7 +26,7 @@ use ui::{
 };
 
 use crate::chrome::{Chrome, PlayerBar, foot_fade, jam};
-use crate::shared::cells;
+use crate::shared::account::account_page;
 use crate::shared::confirm::{Confirm, Kind};
 use crate::shared::likers::liked_by;
 use crate::shared::text::short;
@@ -656,8 +655,8 @@ struct CommentList {
 /// What a row may offer, the same for every row of the song.
 #[derive(Clone, Copy)]
 struct Offers {
-    /// The shelf whose provider keeps a page for every commenter, which their name opens.
-    pages: Option<Shelf>,
+    /// The shelf whose provider the commenters are on, which may keep a page for each.
+    shelf: Shelf,
     likes: bool,
     replies: bool,
     /// Whether a comment's moment plays the song from there, which only the song playing does.
@@ -811,13 +810,8 @@ impl CommentList {
     fn offers(cx: &App) -> Offers {
         let sonora = Sonora::global(cx);
         let thread = sonora.comments.read(cx);
-        // a commenter's page opens where the provider keeps one for every account
-        let pages = thread.track().map(Shelf::of_track).filter(|shelf| {
-            let session = sonora.session.read(cx);
-            session.features_of(*shelf).has::<AccountPages>()
-        });
         Offers {
-            pages,
+            shelf: thread.track().map_or(Shelf::Streaming, Shelf::of_track),
             likes: thread.can_like(cx),
             replies: thread.can_write(cx),
             plays: thread.of_playing(),
@@ -939,13 +933,11 @@ impl CommentList {
             .text_color(theme.foreground)
             .child(ClippedText::new("name", name.clone()))
             .when_some(
-                offers.pages.filter(|_| !comment.author.id.is_empty()),
-                |this, shelf| {
-                    this.role(Role::Link)
-                        .aria_label(name.clone())
-                        .cursor_pointer()
+                account_page(&comment.author.id, offers.shelf, cx),
+                |this, page| {
+                    this.aria_label(name.clone())
                         .hover(|style| style.underline())
-                        .link(cells::account(comment.author.id.clone(), shelf, cx))
+                        .link(page)
                 },
             );
         let moment = comment.at.map(|at| {

@@ -25,13 +25,13 @@ use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::panels::{self, Look};
 use crate::screens::search::SearchView;
-use crate::shared::cells;
+use crate::shared::account::own_page;
 use crate::shared::marks::ProviderMark;
 use i18n::t;
 use input::{Refresh, ToggleSidebar};
 use music::Identity;
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{AppSettings, Item, ProviderInfo, Session, Shelf, Slot, Sonora, Source};
+use state::{AppSettings, Item, ProviderInfo, Session, Slot, Sonora, Source};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 /// The rule between the current screen's controls and the account and sidebar segment.
@@ -446,8 +446,7 @@ impl TitleBar {
         services.extend(guest());
         services.extend(offline.map(|active| offline_item(&session, active)));
         // the account's own page leads the menu, on a provider that keeps one
-        let own = session.read(cx).own_page().map(|id| {
-            let page = cells::account(id.to_owned(), Shelf::Streaming, cx);
+        let own = own_page(cx).map(|page| {
             MenuItem::new("account-view", t!("account-view"))
                 .icon("icons/user.svg")
                 .on_click(move |_, _, cx| navigate(page.clone(), cx))

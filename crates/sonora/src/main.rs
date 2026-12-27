@@ -255,7 +255,7 @@ fn main() -> ExitCode {
                     playback.update(cx, |playback, cx| playback.play_origin(origin, cx));
                 }
                 linked => {
-                    if let Some(destination) = destination(linked) {
+                    if let Some(destination) = destination(linked, cx) {
                         router::navigate(destination, cx);
                     }
                 }
@@ -348,14 +348,15 @@ fn thumbnail_at(cover: &str, edge: u32) -> Option<String> {
         .find_map(|thumbnail| thumbnail(cover, edge))
 }
 
-/// The page a link opens on, for the kinds of link that open a page.
-fn destination(linked: &Linked) -> Option<Destination> {
+/// The page a link opens on, for the kinds of link that open a page. A link to an account opens
+/// only on a provider that keeps pages for them.
+fn destination(linked: &Linked, cx: &App) -> Option<Destination> {
     match linked {
         Linked::Track(id) => Some(Destination::Song(id.clone().into())),
         Linked::Album(id) => Some(Destination::Album(id.clone().into())),
         Linked::Artist(id) => Some(Destination::Artist(id.clone().into())),
         Linked::Playlist(id) => Some(Destination::Playlist(id.clone().into())),
-        Linked::User(id) => Some(Destination::User(id.clone().into())),
+        Linked::User(id) => views::account_page(id, state::Shelf::Streaming, cx),
         Linked::Station(_) | Linked::Jam(_) | Linked::Short => None,
     }
 }

@@ -28,6 +28,7 @@ use crate::chrome::{
     Aside, BarParts, COVER_GAP, Footing, PerchMoved, PlayerBar, Released, SessionsButton, Timeline,
     TitleBarOptions, Volume, jam, members,
 };
+use crate::shared::account::contributor_page;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, ItemMenu};
 use crate::shared::now_playing::{title_page, track_details};
@@ -913,11 +914,12 @@ impl FullscreenView {
             .children(self.adder(cx))
     }
 
-    /// The button that names whoever queued the playing song in a Jam and opens their profile.
+    /// The button that names whoever queued the playing song in a Jam and opens their profile where
+    /// they have one.
     fn adder(&self, cx: &mut Context<Self>) -> Option<Button> {
         let theme = *cx.theme();
         let added = members::picked_by(cx)?;
-        let id = added.id.clone();
+        let page = contributor_page(&added, cx);
         Some(
             Button::new("fullscreen-adder")
                 .ghost()
@@ -927,7 +929,10 @@ impl FullscreenView {
                 .label(t!("queue-added-by", name = added.name.as_str()))
                 .tint(shared::quiet(&theme))
                 .when(ambient::shown(cx), Button::frosted)
-                .on_click(move |_, _, cx| navigate(Destination::User(id.clone().into()), cx)),
+                .map(|button| match page {
+                    Some(page) => button.on_click(move |_, _, cx| navigate(page.clone(), cx)),
+                    None => button.hoverless(),
+                }),
         )
     }
 
@@ -1016,21 +1021,20 @@ impl FullscreenView {
         // A tucked cover leaves no link or Jam stamp behind for a screen reader to find.
         let album = album.filter(|_| room > 0.);
         let named = track.map(album_name).unwrap_or_default();
-        let cover =
-            div()
-                .id("strip-artwork")
-                .flex_none()
-                .relative()
-                .when_some(album, |this, album| {
-                    this.role(Role::Link)
-                        .aria_label(named)
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| open_album(album.as_str(), cx))
-                })
-                .child(self.strip_cover(track, side, self.landing || self.panel.is_none()))
-                .children(members::picked_by(cx).filter(|_| room > 0.).map(|added| {
-                    jam::stamp("strip-adder", &added, side, theme.background, window)
-                }));
+        let cover = div()
+            .id("strip-artwork")
+            .flex_none()
+            .relative()
+            .when_some(album, |this, album| {
+                this.role(Role::Link)
+                    .aria_label(named)
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| open_album(album.as_str(), cx))
+            })
+            .child(self.strip_cover(track, side, self.landing || self.panel.is_none()))
+            .children(members::picked_by(cx).filter(|_| room > 0.).map(|added| {
+                jam::stamp("strip-adder", &added, side, theme.background, window, cx)
+            }));
         let cover = PlayerBar::tuck(cover, side, room, window);
         let details = PlayerBar::shows_track(window)
             .then(|| track_details(track, &self.playback, false, Self::menu_at, cx));

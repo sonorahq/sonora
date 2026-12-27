@@ -11,15 +11,15 @@ use gpui::{
     SharedString, Stateful, StyleRefinement, Task, Window, div, px, relative, rems, svg,
 };
 use i18n::t;
-use music::features::AccountPages;
 use music::{ArtistRef, Contributor};
-use router::{Destination, Link as _};
-use state::{Origin, Playback, Shelf, Sonora};
+use router::{Destination, Link};
+use state::{Origin, Playback, Sonora};
 use ui::{
     ActiveTheme as _, Artwork, Avatar, Badge, Cell, ClippedText, InlineLinks, Pinnable, ROW_GROUP,
     STACKED_LEADING, Text, Theme, clock,
 };
 
+use crate::shared::account::contributor_page;
 use crate::shared::ahead::LinkAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
@@ -296,20 +296,9 @@ impl RenderOnce for IndexCell {
     }
 }
 
-/// The page of the account `id` on `shelf`'s provider: its artist page where every account is
-/// an artist, its profile otherwise.
-pub(crate) fn account(id: impl Into<SharedString>, shelf: Shelf, cx: &App) -> Destination {
-    let id = id.into();
-    let session = Sonora::global(cx).session.read(cx);
-    match session.features_of(shelf).get::<AccountPages>().as_deref() {
-        Some(AccountPages::Artists) => Destination::Artist(id),
-        Some(AccountPages::Profiles) | None => Destination::User(id),
-    }
-}
-
-/// A cell whose text opens `to` when clicked. With a `menu` item the text hauls that item when
-/// dragged and opens the item's menu when right-clicked, in place of the row's. The rest of the
-/// cell stays the row's.
+/// A cell whose text opens `to` when clicked, or is plain text without a page to open. With a
+/// `menu` item the text hauls that item when dragged and opens the item's menu when
+/// right-clicked, in place of the row's. The rest of the cell stays the row's.
 #[derive(IntoElement)]
 pub(crate) struct LinkCell {
     base: Div,
@@ -317,7 +306,7 @@ pub(crate) struct LinkCell {
     tipped: bool,
     id: &'static str,
     value: SharedString,
-    to: Destination,
+    to: Option<Destination>,
     menu: Option<Item>,
     credit: Option<Arc<Contributor>>,
 }
@@ -327,7 +316,7 @@ impl LinkCell {
         cell: &Cell<F>,
         id: &'static str,
         value: impl Into<SharedString>,
-        to: Destination,
+        to: impl Into<Option<Destination>>,
     ) -> Self {
         Self {
             base: cell.frame(),
@@ -335,7 +324,7 @@ impl LinkCell {
             tipped: cell.tipped,
             id,
             value: value.into(),
-            to,
+            to: to.into(),
             menu: None,
             credit: None,
         }
@@ -346,7 +335,8 @@ impl LinkCell {
         self
     }
 
-    /// Puts the face of whoever added the row before the text, linked to their page.
+    /// Puts the face of whoever added the row before the text, linked to their page where they
+    /// have one.
     pub(crate) fn credit(mut self, added: Arc<Contributor>) -> Self {
         self.credit = Some(added);
         self
@@ -360,16 +350,23 @@ impl Styled for LinkCell {
 }
 
 impl RenderOnce for LinkCell {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let value = self.value;
         let menu = self.menu;
         let text = div()
             .id((self.id, self.row))
             .min_w_0()
-            .role(Role::Link)
-            .aria_label(value.clone())
-            .hover(|style| style.underline())
-            .link_ahead(self.to)
+            .map(|this| match self.to {
+                Some(to) => this
+                    .role(Role::Link)
+                    .aria_label(value.clone())
+                    .hover(|style| style.underline())
+                    .link_ahead(to),
+                // a cell without text stays out of the tree
+                None => this.when(!value.is_empty(), |this| {
+                    this.role(Role::Label).aria_value(value.clone())
+                }),
+            })
             .when_some(menu.as_ref().and_then(Item::pin), Pinnable::pin)
             .when_some(menu, |this, item| {
                 this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -385,7 +382,7 @@ impl RenderOnce for LinkCell {
             .flex()
             .items_center()
             .when_some(self.credit, |this, added| {
-                this.gap_2().child(portrait(&added, self.row))
+                this.gap_2().child(portrait(&added, self.row, cx))
             })
             .child(text)
     }
@@ -470,7 +467,8 @@ impl TextCell {
         self
     }
 
-    /// Puts the face of whoever added the row before the text, linked to their page.
+    /// Puts the face of whoever added the row before the text, linked to their page where they
+    /// have one.
     pub(crate) fn credit(mut self, added: Arc<Contributor>) -> Self {
         self.credit = Some(added);
         self
@@ -484,7 +482,7 @@ impl Styled for TextCell {
 }
 
 impl RenderOnce for TextCell {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             base,
             row,
@@ -501,7 +499,7 @@ impl RenderOnce for TextCell {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(portrait(&added, row))
+                .child(portrait(&added, row, cx))
                 .child(said(div().min_w_0(), ("credited", row), value, tipped))
                 .into_any_element(),
             (None, true) => base
@@ -757,14 +755,14 @@ impl RenderOnce for ArtworkCell {
     }
 }
 
-fn portrait(added: &Contributor, row: usize) -> Stateful<Div> {
+/// The face of whoever added the track in `row`, which opens their page where they have one.
+fn portrait(added: &Contributor, row: usize, cx: &App) -> Stateful<Div> {
     div()
         .id(("added-face", row))
-        .role(Role::Link)
+        .role(Role::Image)
         .aria_label(SharedString::from(added.name.clone()))
         .flex_none()
-        .cursor_pointer()
-        .link(Destination::User(added.id.clone().into()))
+        .when_some(contributor_page(added, cx), Link::link)
         .child(
             Artwork::new(added.avatar.clone())
                 .circle()

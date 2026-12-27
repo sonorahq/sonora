@@ -23,5 +23,6 @@ use screens::releases::ReleasesView;
 pub use screens::settings::SettingsView;
 use screens::song::SongView;
 use screens::user::UserView;
+pub use shared::account::account_page;
 use shared::adaptive::Adaptive;
 use shells::fullscreen::FullscreenView;

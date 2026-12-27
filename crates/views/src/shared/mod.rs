@@ -1,4 +1,5 @@
 pub(crate) mod about;
+pub(crate) mod account;
 pub(crate) mod adaptive;
 pub(crate) mod ahead;
 pub(crate) mod album_grid;
