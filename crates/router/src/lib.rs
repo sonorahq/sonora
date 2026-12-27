@@ -395,6 +395,11 @@ pub enum Destination {
     /// A folder of playlists, by the id its provider's library gives it.
     Folder(SharedString),
     Artist(SharedString),
+    /// Every song of an artist, or with `favorites` the listener's favorites among them.
+    ArtistSongs {
+        id: SharedString,
+        favorites: bool,
+    },
     /// The page of an account, by its provider's id of it.
     User(SharedString),
     /// The accounts that follow an account, by the id of the one they follow.
@@ -500,6 +505,12 @@ pub fn navigate(destination: Destination, cx: &mut App) {
 /// Replaces the current destination so Back and Forward do not revisit a page that disappeared.
 pub fn replace(destination: Destination, cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.replace(destination, cx));
+}
+
+/// Changes what the page on show is remembered as without moving, as when a filter that its
+/// destination names is switched on the page itself.
+pub fn amend(destination: Destination, cx: &mut App) {
+    trail(cx).update(cx, |navigation, _| navigation.amend(destination));
 }
 
 pub fn back(cx: &mut App) {

@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Account profiles with music, links and a follow button where the service has them.
 - See who follows an account and whom it follows.
 - Show your provider's logo or your profile picture on the account button.
+- Show all on an artist lists every song of theirs.
 
 ### Changed
 
@@ -30,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Page headers blend into the page as you scroll.
 - An artist's releases show each album once, in its plain version.
 - Singles from an album no longer crowd an artist's releases.
+- An artist's favorites open as a page you can sort and filter.
 - The German translation is complete again.
 
 ### Fixed
