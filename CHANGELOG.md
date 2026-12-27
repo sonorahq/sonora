@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Spotify recovers in seconds after your network drops, Jam links included.
 - Songs and covers no longer go missing as you scroll a page you just opened.
 - The page no longer jumps for a moment as Now playing opens.
+- Lyrics match the exact recording, so fewer songs show none or the wrong ones.
 
 ## [0.55.2] - 2026-12-27
 
