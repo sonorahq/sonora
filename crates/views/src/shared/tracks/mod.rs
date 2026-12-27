@@ -594,6 +594,31 @@ impl TrackSource {
         }
     }
 
+    /// Whether every filter but Favorites only keeps the track.
+    fn kept(&self, track: &Track, cx: &App) -> bool {
+        if !self.sieve.keeps(track) {
+            return false;
+        }
+        let shelf = track.id.as_ref().map_or(Shelf::Streaming, Shelf::of_track);
+        if (self.sieve.downloaded || self.downloads_only(shelf, cx))
+            && !track
+                .provider_id()
+                .is_some_and(|id| state::downloaded(id, cx))
+        {
+            return false;
+        }
+        !self.reach.active() || (track.id.is_some() && self.reach.keeps_shelf(shelf))
+    }
+
+    /// Whether the other filters leave a track that is not a favorite, so Favorites only has
+    /// something to drop.
+    fn unstarred(&self, cx: &App) -> bool {
+        self.provider
+            .tracks(cx)
+            .iter()
+            .any(|track| !self.starred(track, cx) && self.kept(track, cx))
+    }
+
     /// The day the listener favorited a track, when a catalog shelf knows it.
     fn liked_at(&self, track: &Track, cx: &App) -> Option<i64> {
         let (Some(library), Some(id)) = (&self.is_liked, track.id.as_ref()) else {
@@ -960,24 +985,9 @@ impl TableSource for TrackSource {
 
     fn matches(&self, row: usize, query: &str, cx: &App) -> bool {
         self.peek(row, cx).is_some_and(|track| {
-            if !self.sieve.keeps(track) {
-                return false;
-            }
-            if self.sieve.favorites && !self.starred(track, cx) {
-                return false;
-            }
-            let shelf = track.id.as_ref().map_or(Shelf::Streaming, Shelf::of_track);
-            if (self.sieve.downloaded || self.downloads_only(shelf, cx))
-                && !track
-                    .provider_id()
-                    .is_some_and(|id| state::downloaded(id, cx))
-            {
-                return false;
-            }
-            if self.reach.active() && (track.id.is_none() || !self.reach.keeps_shelf(shelf)) {
-                return false;
-            }
-            hits(track, query)
+            self.kept(track, cx)
+                && (!self.sieve.favorites || self.starred(track, cx))
+                && hits(track, query)
         })
     }
 
@@ -1001,12 +1011,14 @@ impl TableSource for TrackSource {
             key: "filter-hide-explicit",
             label: t!("filter-hide-explicit"),
             on: self.sieve.hide_explicit,
+            idle: false,
         }));
         if self.starrable(cx) {
             axes.push(Filter::Flag(FlagAxis {
                 key: "filter-favorites",
                 label: t!("filter-favorites"),
                 on: self.sieve.favorites,
+                idle: !self.sieve.favorites && !self.unstarred(cx),
             }));
         }
         // Offline mode already keeps a shelf to its downloads, so the filter would do nothing.
@@ -1016,6 +1028,7 @@ impl TableSource for TrackSource {
                 key: "filter-downloaded",
                 label: t!("filter-downloaded"),
                 on: self.sieve.downloaded,
+                idle: false,
             }));
         }
         if self.shelved {
