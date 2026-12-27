@@ -73,6 +73,7 @@ impl Profile {
             for page in this.pages.values_mut() {
                 if page.user.artist.as_ref() == Some(&artist.id) {
                     follow(Arc::make_mut(&mut page.user), *followed);
+                    cx.emit(Followed(page.user.who.id.clone()));
                 }
             }
             cx.notify();
@@ -183,7 +184,8 @@ impl Profile {
         }
         self.build_mosaics(cx);
         cx.notify();
-        if fresh {
+        // a read beside a follow on its way could bring back what was before it
+        if fresh || (self.user().is_some() && self.follows.contains_key(&id)) {
             return;
         }
 

@@ -221,7 +221,7 @@ impl People {
         // the list on show is the last one to be let go of
         let list = self.lists.remove(&around);
         let list = list.filter(|list| list.error.is_none()).unwrap_or_default();
-        let current = list.start.is_some() || list.fresh();
+        let current = (list.start.is_some() && !list.outdated) || list.fresh();
         self.lists.put(around.clone(), list);
 
         let features = self.session.read(cx).features_of(Shelf::Streaming);
@@ -264,6 +264,7 @@ impl People {
         );
         if let Some(list) = self.lists.get_mut(&around) {
             list.start = Some(start);
+            list.outdated = false;
         }
     }
 
