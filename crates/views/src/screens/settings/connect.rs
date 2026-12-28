@@ -11,8 +11,8 @@ const CONNECT_NAME: &str = "spotify-connect-name";
 
 impl SettingsView {
     /// The device list group, left out while the signed-in provider has no device list: Spotify
-    /// Connect, whose name rows only stand while the device is on, which it never is while
-    /// Soloist plays, Jellyfin's remote control, named by the sign-in, or YouTube's Cast devices,
+    /// Connect, whose name rows only stand while Sonora lists itself, which it leaves to Soloist
+    /// while that plays, Jellyfin's remote control, named by the sign-in, or YouTube's Cast devices,
     /// which never list Sonora at all.
     pub(super) fn connect_groups(&self, cx: &App) -> Vec<Group> {
         if !Sonora::global(cx).devices.read(cx).supported() {
@@ -36,10 +36,10 @@ impl SettingsView {
         vec![Group::new("settings-group-spotify-connect").rows(slots)]
     }
 
-    /// The switch that lists this app on the account's devices. Soloist is the account's
-    /// device while it plays, so the switch is out of use then and shows off.
+    /// The switch that lists this app on the account's devices. Soloist is always listed while it
+    /// plays, so the switch is locked on then and an info mark says why.
     pub(super) fn spotify_connect_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let unavailable = self.soloist_plays(cx);
+        let soloist = self.soloist_plays(cx);
         let on = self.settings.read(cx).spotify_connect();
 
         let label = match () {
@@ -49,14 +49,17 @@ impl SettingsView {
         };
         Row::switch(
             label,
-            Switch::new("spotify-connect", on && !unavailable)
-                .disabled(unavailable)
+            Switch::new("spotify-connect", on || soloist)
+                .disabled(soloist)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings
                         .update(cx, |settings, cx| settings.set_spotify_connect(!on, cx));
                 })),
         )
-        .taken_by_soloist(unavailable)
+        .disabled(soloist)
+        .when(soloist, |row| {
+            row.detail(t!("settings-spotify-connect-soloist"))
+        })
         .into_any_element()
     }
 

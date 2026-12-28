@@ -236,6 +236,7 @@ settings-spotify-connect-name-custom = Custom
 settings-spotify-connect-custom = Custom name
 settings-spotify-connect-custom-detail = The name to show. Left empty, Sonora and the computer's name are used
 settings-spotify-connect-detail = List Sonora in the device picker of Spotify's apps, so you can control it from your phone and Spotify shows what you play
+settings-spotify-connect-soloist = Always on with Soloist
 settings-jellyfin-remote = Let Jellyfin apps control Sonora
 settings-jellyfin-remote-detail = List Sonora among the devices Jellyfin's apps and dashboard can control, and play on your other Jellyfin apps from the devices menu
 settings-youtube-cast = Cast to devices on your network

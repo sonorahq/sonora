@@ -62,6 +62,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Apple Music songs keep playing after the connection drops.
 - Radio stations show Cyrillic song titles correctly.
 - Local songs without an album tag share one album per folder.
+- Playback moves back to the Spotify device that handed it to Sonora.
 
 ## [0.55.2] - 2026-12-27
 
