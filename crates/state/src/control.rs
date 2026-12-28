@@ -134,9 +134,10 @@ impl Control {
         let Some(page) = self.home.as_ref().and_then(|home| home.upgrade()) else {
             return Vec::new();
         };
-        let Some(client) = self.session.read(cx).browsing_client() else {
+        let session = self.session.read(cx);
+        if session.browsing_client().is_none() {
             return Vec::new();
-        };
+        }
         let home = page.read(cx);
         let picks = home.quick_picks();
         let sections = home.sections();
@@ -154,7 +155,11 @@ impl Control {
                 let items: Vec<_> = cards
                     .iter()
                     .take(CARDS)
-                    .filter_map(|card| home_hit(card, client.as_ref()))
+                    .filter_map(|card| {
+                        home_hit(card, |shelf, media, id| {
+                            session.client_of(shelf)?.share_url(media, id)
+                        })
+                    })
                     .collect();
                 home_section(title, items)
             })
@@ -1025,18 +1030,26 @@ fn home_section(title: &str, items: Vec<wire::Hit>) -> Option<wire::HomeSection>
 }
 
 /// Only cards with a link the queue commands understand belong in the snapshot.
-fn home_hit(card: &music::GenreItem, client: &dyn MusicApi) -> Option<wire::Hit> {
+fn home_hit(
+    card: &music::GenreItem,
+    share: impl FnOnce(Shelf, MediaKind, &str) -> Option<String>,
+) -> Option<wire::Hit> {
     use music::GenreItem;
-    let (kind, id, title, by, duration) = match card {
+    let (shelf, kind, id, title, by, duration) = match card {
         GenreItem::Genre(_) | GenreItem::Station(_) => return None,
-        GenreItem::Track(track) => (
-            Kind::Song,
-            track.id.as_ref()?.to_string(),
-            track.name.clone(),
-            track.artists.to_string(),
-            Some(track.duration.as_secs()),
-        ),
+        GenreItem::Track(track) => {
+            let id = track.id.as_ref()?;
+            (
+                Shelf::of_track(id),
+                Kind::Song,
+                id.to_string(),
+                track.name.clone(),
+                track.artists.to_string(),
+                Some(track.duration.as_secs()),
+            )
+        }
         GenreItem::Album(album) => (
+            Shelf::of(&album.id),
             Kind::Album,
             album.id.to_string(),
             album.name.clone(),
@@ -1044,6 +1057,7 @@ fn home_hit(card: &music::GenreItem, client: &dyn MusicApi) -> Option<wire::Hit>
             None,
         ),
         GenreItem::Artist(artist) => (
+            Shelf::of(&artist.id),
             Kind::Artist,
             artist.id.to_string(),
             artist.name.clone(),
@@ -1051,6 +1065,7 @@ fn home_hit(card: &music::GenreItem, client: &dyn MusicApi) -> Option<wire::Hit>
             None,
         ),
         GenreItem::Playlist(list) => (
+            Shelf::of(&list.id),
             Kind::Playlist,
             list.id.to_string(),
             list.name.clone(),
@@ -1058,7 +1073,9 @@ fn home_hit(card: &music::GenreItem, client: &dyn MusicApi) -> Option<wire::Hit>
             None,
         ),
     };
-    linked_hit(client, kind, id, title, by, duration)
+    linked_hit(kind, id, title, by, duration, |media, id| {
+        share(shelf, media, id)
+    })
 }
 
 /// A search hit as the command line lists it, or `None` for one with no link to act on, as an
@@ -1096,16 +1113,18 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
             None,
         ),
     };
-    linked_hit(client, kind, id, title, by, duration)
+    linked_hit(kind, id, title, by, duration, |media, id| {
+        client.share_url(media, id)
+    })
 }
 
 fn linked_hit(
-    client: &dyn MusicApi,
     kind: Kind,
     id: String,
     title: String,
     by: String,
     duration: Option<u64>,
+    share: impl FnOnce(MediaKind, &str) -> Option<String>,
 ) -> Option<wire::Hit> {
     let media = match kind {
         Kind::Song => MediaKind::Track,
@@ -1113,7 +1132,7 @@ fn linked_hit(
         Kind::Artist => MediaKind::Artist,
         Kind::Playlist => MediaKind::Playlist,
     };
-    let link = client.share_url(media, &id)?;
+    let link = share(media, &id)?;
     Some(wire::Hit {
         kind,
         id,
@@ -1583,6 +1602,56 @@ mod tests {
         );
         let literal = "Mezclas para viajar";
         assert_eq!(home_section(literal, vec![item]).unwrap().title, literal);
+    }
+
+    #[test]
+    fn home_links_use_the_shelf_that_owns_each_card() {
+        use music::{Album, GenreItem};
+
+        let local_id = TrackId::Local(PathBuf::from("/music/fixture.flac"));
+        let local_track = GenreItem::Track(Track {
+            id: Some(local_id.clone()),
+            ..Track::default()
+        });
+        let local_album_id = ItemId::local("fixture-album");
+        let local_album = GenreItem::Album(Album {
+            id: local_album_id.clone(),
+            ..Album::default()
+        });
+        let provider_track = GenreItem::Track(Track {
+            id: Some(TrackId::Provider("provider-track".into())),
+            ..Track::default()
+        });
+        let share = |shelf, media, id: &str| match (shelf, media) {
+            (Shelf::Local, MediaKind::Track) => {
+                assert_eq!(id, local_id.to_string());
+                Some("file:///music/fixture.flac".into())
+            }
+            (Shelf::Local, MediaKind::Album) => {
+                assert_eq!(id, local_album_id.as_str());
+                Some("file:///music".into())
+            }
+            (Shelf::Streaming, MediaKind::Track) => Some(format!("https://example.com/track/{id}")),
+            _ => None,
+        };
+
+        assert_eq!(
+            home_hit(&local_track, share).unwrap().link,
+            "file:///music/fixture.flac"
+        );
+        assert_eq!(home_hit(&local_album, share).unwrap().link, "file:///music");
+        assert_eq!(
+            home_hit(&provider_track, share).unwrap().link,
+            "https://example.com/track/provider-track"
+        );
+        assert!(
+            home_hit(&local_track, |shelf, media, id| {
+                (shelf == Shelf::Streaming)
+                    .then(|| share(shelf, media, id))
+                    .flatten()
+            })
+            .is_none()
+        );
     }
 
     #[test]
