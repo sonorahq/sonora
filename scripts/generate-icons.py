@@ -17,6 +17,7 @@ MASTER = ROOT / "assets" / "icon.svg"
 LINUX_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512]
 WINDOWS_SIZES = [16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 256]
 TRAY_SIZES = [18, 36]
+WINDOWS_NOTE_SIZES = [48, 64, 96]
 TRAY_STROKE = 3.2
 
 ICNS_TYPES = [
@@ -416,6 +417,9 @@ def main():
             (tray / f"music-note-{pixels}.png").write_bytes(alt)
             blob = rasterize(template_svg(master), pixels, workdir, f"t{pixels}")
             (tray / f"template-{pixels}.png").write_bytes(blob)
+        for pixels in WINDOWS_NOTE_SIZES:
+            alt = rasterize(music_note, pixels, workdir, f"note{pixels}")
+            (tray / f"music-note-{pixels}.png").write_bytes(alt)
         for obsolete in ["template-32.png", "template-64.png", "sonora.png"]:
             (tray / obsolete).unlink(missing_ok=True)
 
@@ -432,7 +436,7 @@ def main():
 
     print(
         f"icons: {len(LINUX_SIZES)} linux png, 1 linux svg, 1 icns, 1 ico,"
-        f" {2 * len(TRAY_SIZES)} tray png, 1 readme svg, 1 macos svg, 1 windows svg"
+        f" {2 * len(TRAY_SIZES) + len(WINDOWS_NOTE_SIZES)} tray png, 1 readme svg, 1 macos svg, 1 windows svg"
         f"{', 1 icon bundle, 1 car' if compiled else ''}"
     )
 

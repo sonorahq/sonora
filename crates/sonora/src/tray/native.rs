@@ -9,7 +9,9 @@ use tray_icon::menu::{
 };
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use super::{Art, Event, MUSIC_NOTE, Shown};
+#[cfg(target_os = "macos")]
+use super::MUSIC_NOTE;
+use super::{Art, Event, Shown};
 
 const TOOLTIP: &str = "Sonora";
 #[cfg(target_os = "macos")]
@@ -232,14 +234,7 @@ fn logo() -> Result<tray_icon::Icon> {
 #[cfg(windows)]
 fn note_icon() -> Result<tray_icon::Icon> {
     let (width, height) = tray_size();
-    let png = match width.max(height) <= 18 {
-        true => MUSIC_NOTE[0],
-        false => MUSIC_NOTE[1],
-    };
-    let image = image::load_from_memory(png)
-        .context("cannot decode the music note tray icon")?
-        .resize_exact(width, height, image::imageops::FilterType::Lanczos3)
-        .into_rgba8();
+    let image = super::windows_note::render(width, height)?;
     tray_icon::Icon::from_rgba(image.into_raw(), width, height)
         .context("cannot build the music note tray icon")
 }

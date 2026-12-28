@@ -2,6 +2,8 @@
 mod native;
 #[cfg(target_os = "linux")]
 mod sni;
+#[cfg(any(windows, test))]
+mod windows_note;
 
 use std::sync::Arc;
 
