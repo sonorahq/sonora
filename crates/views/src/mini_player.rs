@@ -424,6 +424,7 @@ impl MiniPlayer {
                 Artwork::new(self.cover_url(cx))
                     .size(side)
                     .flex_none()
+                    .animated(true)
                     // One decode at the size it fills, so growing never loads it afresh.
                     .sampled_at(fill)
                     .corner_radius(theme.cover_radius(framed) * (1. - grown)),
