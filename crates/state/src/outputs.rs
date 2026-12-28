@@ -4,6 +4,7 @@ use anyhow::Result;
 use gpui::{App, Context, Entity, Subscription, Task};
 use i18n::t;
 use music::output::{self, DeviceInfo, DeviceOption, Failure, Opened, OutputId, Sink};
+use tokio::sync::oneshot;
 
 use crate::{AppSettings, Io, Outcome, Playback, Toasts, join};
 
@@ -387,21 +388,34 @@ impl Outputs {
 
     /// Opens `id`, or the system's default when `None`, and once it opens moves playback onto
     /// it, paused or not, and saves it. A device that will not open leaves playback and the saved
-    /// device as they were, with a toast saying so.
-    pub fn choose(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+    /// device as they were, with a toast saying so. The receiver hears whether Sonora is on the
+    /// device in the end.
+    pub fn choose(
+        &mut self,
+        id: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
+        let (completion, chosen) = oneshot::channel();
         if self.switching() {
-            return;
+            completion.send(false).ok();
+            return chosen;
         }
         // the same device again, with nothing wrong, would only cut the sound for a moment
         if id == self.selected && self.failure.is_none() {
-            return;
+            completion.send(true).ok();
+            return chosen;
         }
         self.trying = Some(id.clone());
         let io = Io::global(cx);
         let wanted = id.clone();
         self.opening = Some(cx.spawn(async move |this, cx| {
             let opened = join(io.spawn_blocking(move || output::open(wanted.as_deref()))).await;
-            this.update(cx, |this, cx| this.picked(id, opened, cx)).ok();
+            this.update(cx, |this, cx| {
+                let moved = opened.is_ok();
+                this.picked(id, opened, cx);
+                completion.send(moved).ok();
+            })
+            .ok();
         }));
         self.holding = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SWITCH_TIMEOUT).await;
@@ -412,6 +426,7 @@ impl Outputs {
             .ok();
         }));
         cx.notify();
+        chosen
     }
 
     /// Takes the answer to a pick: moves playback onto a device that opened and saves it, or
@@ -501,8 +516,10 @@ impl Outputs {
     /// Reads the system's devices again, with what the sound server says of its sinks, as when a
     /// settings page comes into view. A saved device that can never be found again, such as an
     /// ALSA device saved before a sound server played, is forgotten here, and the system's
-    /// default plays in its place.
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// default plays in its place. The receiver hears once the list is in, or closes when a later
+    /// read took over.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<()> {
+        let (completion, read) = oneshot::channel();
         let selected = self.selected.clone();
         let listed = cx.background_executor().spawn(async move {
             let retired = selected.filter(|id| output::retired(id));
@@ -527,8 +544,10 @@ impl Outputs {
                     this.devices = devices;
                     cx.notify();
                 }
+                completion.send(()).ok();
             })
             .ok();
         }));
+        read
     }
 }

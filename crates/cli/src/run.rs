@@ -13,6 +13,8 @@ const NOT_RUNNING: u8 = 3;
 const PROVIDERS: [&str; 2] = ["provider", "status"];
 const HITS: [&str; 5] = ["type", "title", "by", "length", "link"];
 const PLAYLISTS: [&str; 3] = ["id", "name", "visibility"];
+const TRACKS: [&str; 4] = ["title", "by", "length", "id"];
+const OUTPUTS: [&str; 3] = ["id", "name", "status"];
 
 /// Carries out a command that needs no running Sonora.
 pub fn local(local: Local) -> ExitCode {
@@ -36,7 +38,8 @@ pub fn run<S: Read + Write>(stream: &mut S, request: &Request, format: Format) -
                 Format::Json => json(&value),
             };
             if !printed.is_empty() {
-                println!("{printed}");
+                // a reader that stopped early, as `head` does, is no failure
+                writeln!(io::stdout(), "{printed}").ok();
             }
             ExitCode::SUCCESS
         }
@@ -161,6 +164,36 @@ fn show(value: &Value) -> String {
                 ]
             }),
         ),
+        Value::Tracks(tracks) if tracks.is_empty() => String::new(),
+        Value::Tracks(tracks) => table(
+            TRACKS,
+            tracks.iter().map(|track| {
+                [
+                    track.title.clone(),
+                    track.artists.join(", "),
+                    clock(track.duration),
+                    track.id.clone().unwrap_or_default(),
+                ]
+            }),
+        ),
+        Value::Outputs(outputs) if outputs.is_empty() => String::new(),
+        Value::Outputs(outputs) => table(
+            OUTPUTS,
+            outputs.iter().map(|output| {
+                let marks = [
+                    (output.current, "current"),
+                    (output.system, "system default"),
+                    (output.direct, "direct"),
+                ];
+                let status: Vec<_> = marks
+                    .into_iter()
+                    .filter_map(|(set, mark)| set.then_some(mark))
+                    .collect();
+                [output.id.clone(), output.name.clone(), status.join(", ")]
+            }),
+        ),
+        Value::Output(None) => "default".to_owned(),
+        Value::Output(Some(output)) => output.name.clone(),
         Value::Lyrics(lyrics) => show_lyrics(lyrics),
         Value::Liked(liked) => match liked {
             true => "on".to_owned(),
@@ -276,6 +309,9 @@ fn json(value: &Value) -> String {
         Value::Lyrics(lyrics) => serde_json::to_string(lyrics),
         Value::Liked(liked) => serde_json::to_string(liked),
         Value::Playlists(playlists) => serde_json::to_string(playlists),
+        Value::Tracks(tracks) => serde_json::to_string(tracks),
+        Value::Outputs(outputs) => serde_json::to_string(outputs),
+        Value::Output(output) => serde_json::to_string(output),
     };
     printed.unwrap_or_default()
 }
@@ -341,6 +377,12 @@ fn describe(failure: &Failure) -> String {
         Failure::FavoriteUpdateFailed => {
             "could not update the current track's favorite state".to_owned()
         }
+        Failure::PlaylistUpdateFailed => "could not change the playlist".to_owned(),
+        Failure::ForeignTrack(id) => format!("'{id}' cannot go in this playlist"),
+        Failure::UnknownOutput(device) => {
+            format!("no output device is called '{device}'; see `sonora outputs`")
+        }
+        Failure::OutputFailed(name) => format!("cannot play on {name}"),
         Failure::NothingFound(query) => format!("nothing found for '{query}'"),
         Failure::SteeredReadOnly => {
             "another device has playback; its queue cannot be edited here".to_owned()
@@ -367,6 +409,7 @@ mod tests {
                 album: "album".to_owned(),
                 cover: Some("cover".to_owned()),
                 duration: 125,
+                link: None,
             },
             kind,
             uid: None,
