@@ -117,6 +117,34 @@ impl Shortcut {
             .collect()
     }
 
+    /// Some layouts report the Russian letter on the F or K key instead of its Latin name.
+    /// Keep these spellings out of settings and let an explicit binding take precedence.
+    fn binding_keys(&self, overrides: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+        let mut keys = self.keys(overrides);
+        let equivalents = match self.id {
+            "open-search" => [
+                ("cmd-f", ["cmd-а", "cmd-А"]),
+                ("ctrl-f", ["ctrl-а", "ctrl-А"]),
+            ],
+            "toggle-powerbar" => [
+                ("cmd-k", ["cmd-л", "cmd-Л"]),
+                ("ctrl-k", ["ctrl-л", "ctrl-Л"]),
+            ],
+            _ => return keys,
+        };
+        for (key, letters) in equivalents {
+            if keys.iter().any(|bound| same(bound, key))
+                && !overrides
+                    .values()
+                    .flatten()
+                    .any(|own| letters.iter().any(|letter| same(own, letter)))
+            {
+                keys.extend(letters.map(str::to_owned));
+            }
+        }
+        keys
+    }
+
     /// Whether the user changed the shortcut's keys from its defaults.
     pub fn changed(&self, overrides: &BTreeMap<String, Vec<String>>) -> bool {
         overrides.contains_key(self.id)
@@ -451,7 +479,7 @@ pub(crate) fn bindings(overrides: &BTreeMap<String, Vec<String>>, cx: &App) -> V
     shortcuts()
         .flat_map(|shortcut| {
             shortcut
-                .keys(overrides)
+                .binding_keys(overrides)
                 .into_iter()
                 .filter(|key| parse(key).is_some())
                 .filter_map(|key| (shortcut.bind)(&key, shortcut.context(&key).as_deref(), cx))
@@ -655,6 +683,38 @@ mod tests {
                 Some(Section::Playback)
             );
         }
+    }
+
+    #[gpui::test]
+    fn russian_search_keys_leave_typing_and_custom_shortcuts_alone(cx: &mut TestAppContext) {
+        let bindings = cx.update(|cx| crate::bindings(&BTreeMap::new(), cx));
+        for key in ["cmd-а", "ctrl-а", "cmd-А", "ctrl-А"] {
+            assert!(matches::<OpenSearch>(&bindings, key), "{key}");
+        }
+        for key in ["cmd-л", "ctrl-л", "cmd-Л", "ctrl-Л"] {
+            assert!(matches::<TogglePowerbar>(&bindings, key), "{key}");
+        }
+        for key in ["а", "л", "shift-а", "shift-л"] {
+            assert!(!matches::<OpenSearch>(&bindings, key));
+            assert!(!matches::<TogglePowerbar>(&bindings, key));
+        }
+
+        let mut keys = BTreeMap::new();
+        assign(&mut keys, "open-search", "ctrl-g");
+        assign(&mut keys, "refresh", "ctrl-л");
+        let bindings = cx.update(|cx| crate::bindings(&keys, cx));
+        assert!(matches::<OpenSearch>(&bindings, "ctrl-g"));
+        assert!(!matches::<OpenSearch>(&bindings, "ctrl-а"));
+        assert!(matches::<Refresh>(&bindings, "ctrl-л"));
+        assert!(!matches::<TogglePowerbar>(&bindings, "ctrl-л"));
+    }
+
+    fn matches<A: Action>(bindings: &[KeyBinding], key: &str) -> bool {
+        let stroke = parse(key).unwrap();
+        bindings.iter().any(|binding| {
+            binding.action().as_any().is::<A>()
+                && binding.match_keystrokes(std::slice::from_ref(&stroke)) == Some(false)
+        })
     }
 
     #[gpui::test]
