@@ -1898,7 +1898,7 @@ mod tests {
         let sections = [
             GenreSection {
                 title: "Mixed shelf".into(),
-                items: vec![local.clone(), streaming.clone()],
+                items: vec![local, streaming.clone()],
                 ..GenreSection::default()
             },
             GenreSection {
