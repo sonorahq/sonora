@@ -825,8 +825,10 @@ jobs:
           # Actions cache.
           cache: false
 
+  # Pushes to the branch Flatpak users update from, so it waits for every build the release needs.
+  # It cannot run after the release, which publishes the signed bundles this job exports.
   flatpak-repo:
-    needs: flatpak
+    needs: [build, windows, bundle, appimage, flatpak]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
