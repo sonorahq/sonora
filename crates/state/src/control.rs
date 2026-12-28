@@ -144,35 +144,16 @@ impl Control {
             return Vec::new();
         };
         let session = self.session.read(cx);
-        if session.browsing_client().is_none() {
-            return Vec::new();
-        }
         let home = page.read(cx);
         let picks = home.quick_picks();
         let sections = home.sections();
-        // Bound the work on the main thread even for a provider with very long shelves.
-        const SHELVES: usize = 24;
-        const CARDS: usize = 24;
-        std::iter::once(("home-quick-picks", picks.as_slice()))
-            .chain(
-                sections
-                    .iter()
-                    .map(|section| (section.title.as_str(), section.items.as_slice())),
-            )
-            .take(SHELVES)
-            .filter_map(|(title, cards)| {
-                let items: Vec<_> = cards
-                    .iter()
-                    .take(CARDS)
-                    .filter_map(|card| {
-                        home_hit(card, |shelf, media, id| {
-                            session.client_of(shelf)?.share_url(media, id)
-                        })
-                    })
-                    .collect();
-                home_section(title, items)
-            })
-            .collect()
+        home_snapshot(
+            session.state(),
+            session.browsing_client().is_some(),
+            picks.as_slice(),
+            sections.as_slice(),
+            |shelf, media, id| session.client_of(shelf)?.share_url(media, id),
+        )
     }
 
     /// Follows what plays for a `sonora watch`: what plays now at once, then again on every
@@ -1225,6 +1206,39 @@ fn typed(ids: Vec<String>) -> Vec<TrackId> {
     ids.into_iter().map(TrackId::from).collect()
 }
 
+/// A retained offline account can still expose local cards, even after the streaming
+/// client goes away. Signed-out and other unavailable sessions keep the empty reply.
+fn home_snapshot(
+    state: &SessionState,
+    has_browsing_client: bool,
+    picks: &[music::GenreItem],
+    sections: &[music::GenreSection],
+    share: impl Fn(Shelf, MediaKind, &str) -> Option<String>,
+) -> Vec<wire::HomeSection> {
+    if !has_browsing_client && !matches!(state, SessionState::Offline(_)) {
+        return Vec::new();
+    }
+    // Bound the work on the main thread even for a provider with very long shelves.
+    const SHELVES: usize = 24;
+    const CARDS: usize = 24;
+    std::iter::once(("home-quick-picks", picks))
+        .chain(
+            sections
+                .iter()
+                .map(|section| (section.title.as_str(), section.items.as_slice())),
+        )
+        .take(SHELVES)
+        .filter_map(|(title, cards)| {
+            let items = cards
+                .iter()
+                .take(CARDS)
+                .filter_map(|card| home_hit(card, &share))
+                .collect();
+            home_section(title, items)
+        })
+        .collect()
+}
+
 fn home_section(title: &str, items: Vec<wire::Hit>) -> Option<wire::HomeSection> {
     (!items.is_empty()).then(|| wire::HomeSection {
         title: i18n::translate(title).to_string(),
@@ -1864,6 +1878,73 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn offline_home_keeps_local_cards_but_not_unavailable_streaming_cards() {
+        use music::{GenreItem, GenreSection, UserProfile};
+
+        let local = GenreItem::Track(Track {
+            id: Some(TrackId::Local(PathBuf::from("/music/local.flac"))),
+            name: "Local".into(),
+            ..Track::default()
+        });
+        let streaming = GenreItem::Track(Track {
+            id: Some(TrackId::Provider("streaming".into())),
+            name: "Streaming".into(),
+            ..Track::default()
+        });
+        let picks = [streaming.clone(), local.clone()];
+        let sections = [
+            GenreSection {
+                title: "Mixed shelf".into(),
+                items: vec![local.clone(), streaming.clone()],
+                ..GenreSection::default()
+            },
+            GenreSection {
+                title: "Streaming shelf".into(),
+                items: vec![streaming],
+                ..GenreSection::default()
+            },
+        ];
+        let offline_share = |shelf, _, _: &str| {
+            (shelf == Shelf::Local).then(|| "file:///music/local.flac".to_owned())
+        };
+        let offline = SessionState::Offline(logic::session::offline_mode());
+        let snapshot = home_snapshot(&offline, false, &picks, &sections, offline_share);
+        assert_eq!(snapshot.len(), 2);
+        assert_eq!(snapshot[0].title, "Quick picks");
+        assert_eq!(snapshot[1].title, "Mixed shelf");
+        for section in &snapshot {
+            assert_eq!(section.items.len(), 1);
+            assert_eq!(section.items[0].title, "Local");
+            assert_eq!(section.items[0].link, "file:///music/local.flac");
+        }
+        assert!(home_snapshot(&offline, false, &picks, &sections, |_, _, _| None).is_empty());
+
+        // Local-only has a live browsing client and keeps the same behavior.
+        let signed_in = SessionState::SignedIn(UserProfile::default());
+        assert_eq!(
+            home_snapshot(&signed_in, true, &picks, &sections, offline_share),
+            snapshot
+        );
+
+        // Stale shelves must not become visible when the session has signed out or is
+        // otherwise unavailable. In particular these cases must not request any links.
+        for state in [
+            SessionState::SignedOut,
+            SessionState::Restoring,
+            SessionState::Authorizing(None),
+            SessionState::Failed(logic::session::offline_mode()),
+            signed_in,
+        ] {
+            assert!(
+                home_snapshot(&state, false, &picks, &sections, |_, _, _| {
+                    panic!("unavailable session must not read links")
+                })
+                .is_empty()
+            );
+        }
     }
 
     #[test]
