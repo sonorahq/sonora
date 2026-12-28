@@ -4,6 +4,7 @@
 //! has to make one before it can be copied.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, Task};
 use logic::links::{UNIVERSAL_KEPT, instant, universal_key};
@@ -58,9 +59,26 @@ enum Copying {
         _task: Task<()>,
     },
     Universal(String),
+    Lyrics(Rc<()>),
 }
 
 impl Copying {
+    /// The lyrics lookup belongs to the copy click, not to the time it finishes.
+    /// Its task is held by the song page; dropping this token only discards the copy.
+    fn begin_lyrics(&mut self) -> Rc<()> {
+        let request = Rc::new(());
+        *self = Self::Lyrics(request.clone());
+        request
+    }
+
+    fn take_lyrics(&mut self, request: &Rc<()>) -> bool {
+        let wanted = matches!(self, Self::Lyrics(current) if Rc::ptr_eq(current, request));
+        if wanted {
+            *self = Self::None;
+        }
+        wanted
+    }
+
     /// A universal result may copy only while its key is still the one requested.
     fn take_universal(&mut self, key: &str) -> bool {
         let wanted = matches!(self, Self::Universal(current) if current == key);
@@ -210,6 +228,16 @@ impl Links {
     /// still fills the cache when its answer arrives.
     pub fn supersede_copy(&mut self) {
         self.copying = Copying::None;
+    }
+
+    /// Owns a clipboard copy while the song page looks up its lyrics.
+    pub(crate) fn begin_lyrics_copy(&mut self) -> Rc<()> {
+        self.copying.begin_lyrics()
+    }
+
+    /// Only the current lyrics request may publish its result, including a failure.
+    pub(crate) fn take_lyrics_copy(&mut self, request: &Rc<()>) -> bool {
+        self.copying.take_lyrics(request)
     }
 
     /// Starts looking up the sono.rs link of `lookup` unless it is known or on its way, by its
@@ -461,6 +489,83 @@ mod tests {
         assert!(!copying.take_universal("one"));
         assert!(copying.take_universal("two"));
         assert!(!copying.take_universal("two"));
+    }
+
+    #[test]
+    fn only_the_latest_lyrics_copy_can_take_its_answer() {
+        let mut copying = Copying::default();
+        let old = copying.begin_lyrics();
+        // Another copy can begin even if a prior lyrics lookup is still running.
+        let new = copying.begin_lyrics();
+        assert!(!copying.take_lyrics(&old));
+        assert!(copying.take_lyrics(&new));
+        assert!(!copying.take_lyrics(&new));
+
+        let lyrics = copying.begin_lyrics();
+        copying = Copying::Universal("share".into());
+        assert!(!copying.take_lyrics(&lyrics));
+        assert!(copying.take_universal("share"));
+
+        copying = Copying::Universal("cached lookup".into());
+        let lyrics = copying.begin_lyrics();
+        assert!(!copying.take_universal("cached lookup"));
+        assert!(copying.take_lyrics(&lyrics));
+
+        let lyrics = copying.begin_lyrics();
+        // A new immediate standard clipboard copy supersedes the pending one.
+        copying = Copying::None;
+        assert!(!copying.take_lyrics(&lyrics));
+
+        for event in [SessionEvent::SignedOut, SessionEvent::WentOffline] {
+            let lyrics = copying.begin_lyrics();
+            copying.session_changed(&SessionEvent::LocalChanged);
+            assert!(matches!(copying, Copying::Lyrics(_)));
+            copying.session_changed(&event);
+            assert!(!copying.take_lyrics(&lyrics));
+        }
+    }
+
+    #[gpui::test]
+    fn lyrics_and_server_copies_follow_click_order(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        for succeeds in [true, false] {
+            // An earlier server task is dropped when the lyrics click starts,
+            // not when the result arrives.
+            let (send, receive) = futures::channel::oneshot::channel();
+            let applied = Rc::new(Cell::new(None));
+            let result = applied.clone();
+            let mut copying = Copying::Server {
+                _task: cx.foreground_executor().spawn(async move {
+                    result.set(receive.await.ok());
+                }),
+            };
+            cx.run_until_parked();
+            let lyrics = copying.begin_lyrics();
+            let _ = send.send(succeeds);
+            cx.run_until_parked();
+            assert_eq!(applied.get(), None);
+            assert!(copying.take_lyrics(&lyrics));
+
+            // The old lyrics result (success or failure) must not take or drop
+            // a newer server task, even if it arrives before the server result.
+            let lyrics = copying.begin_lyrics();
+            let (send, receive) = futures::channel::oneshot::channel();
+            let applied = Rc::new(Cell::new(None));
+            let result = applied.clone();
+            copying = Copying::Server {
+                _task: cx.foreground_executor().spawn(async move {
+                    result.set(receive.await.ok());
+                }),
+            };
+            cx.run_until_parked();
+            assert!(!copying.take_lyrics(&lyrics));
+            assert!(matches!(copying, Copying::Server { .. }));
+            send.send(succeeds).unwrap();
+            cx.run_until_parked();
+            assert_eq!(applied.get(), Some(succeeds));
+        }
     }
 
     #[gpui::test]
