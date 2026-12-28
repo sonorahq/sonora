@@ -18,6 +18,8 @@ queue-return-playing = بازگشت به آهنگ در حال پخش
 # player bar
 player-nothing-playing = چیزی در حال پخش نیست
 player-shuffle = پخش تصادفی
+player-shuffle-on = پخش تصادفی روشن
+player-shuffle-smart = پخش تصادفی هوشمند
 player-repeat = تکرار
 player-repeat-all = تکرار همه
 player-repeat-one = تکرار یک آهنگ
@@ -189,3 +191,9 @@ likers-more = پسندیده‌شده توسط { $first }، { $second } و { $ot
     [one] یک نفر دیگر که دنبال می‌کنید
    *[other] { $others } نفر دیگر که دنبال می‌کنید
 }
+
+mini-player-title = پخش‌کنندهٔ کوچک Sonora
+mini-player-new = باز کردن پخش‌کنندهٔ کوچک
+mini-player-main = نمایش پنجرهٔ اصلی
+output-stream-track = Sonora · { $title } - { $artists }
+output-stream-title = Sonora · { $title }

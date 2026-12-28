@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Show your provider's logo or your profile picture on the account button.
 - Show all on an artist lists every song of theirs, newest release first.
 - Choose a music note as the system tray icon.
+- Hide cover art in song lists from the column menu.
 
 ### Changed
 
@@ -50,6 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The next song no longer sounds after you turn autoplay off.
 - Songs no longer restart or skip as a Spotify Jam ends.
 - Opening the mini player on Windows no longer closes Sonora.
+- Internet radio stations play even when your music server is unreachable.
 
 ## [0.55.2] - 2026-12-27
 
