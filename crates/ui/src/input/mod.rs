@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::actions;
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, Global,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, TextRun,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString,
     UTF16Selection, Window, point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -1092,8 +1092,7 @@ impl EntityInputHandler for Input {
         self.selected_range = clamp_range(&self.content, &selected);
         self.selection_reversed = false;
         cx.notify();
-        // Refresh the IME candidate window so it follows the caret while a composition is in
-        // progress. Without this, Windows leaves it at its default screen position (bottom).
+        // long text scrolls as it grows, so the input method's window has to follow the caret
         window.invalidate_character_coordinates();
     }
 
@@ -1101,41 +1100,25 @@ impl EntityInputHandler for Input {
         &mut self,
         range_utf16: Range<usize>,
         bounds: Bounds<Pixels>,
-        window: &mut Window,
+        _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        // an empty field has no line of its own, and an input method opening its window there
+        // needs the caret all the same
+        let Some(line) = &self.last_layout else {
+            let caret = self.last_bounds.unwrap_or(bounds).left();
+            return Some(Bounds::from_corners(
+                point(caret, bounds.top()),
+                point(caret, bounds.bottom()),
+            ));
+        };
         let range = clamp_range(&self.content, &self.range_from_utf16(&range_utf16));
         let at = |offset: usize| match self.masked && !self.content.is_empty() {
             true => mask_map(&self.content)[offset],
             false => offset,
         };
-        // The IME asks for these bounds in a next-frame callback, which runs before the
-        // element paints the composing text. Its cached layout still describes the previous
-        // frame - an empty field on the very first keystroke - so Windows drops the candidate
-        // window at the screen's bottom. Shape the current text here so even the first
-        // composition lands beside the caret.
-        let text = match self.masked && !self.content.is_empty() {
-            true => masked_text(&self.content).0,
-            false => self.content.clone(),
-        };
-        let style = window.text_style();
-        let font_size = style.font_size.to_pixels(window.rem_size());
-        let len = text.len();
-        let line = window.text_system().shape_line(
-            text,
-            font_size,
-            &[TextRun {
-                len,
-                font: style.font(),
-                color: style.color,
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }],
-            None,
-        );
         Some(span(
-            &line,
+            line,
             at(range.start)..at(range.end),
             bounds.left() - self.scroll,
             bounds,
@@ -1161,6 +1144,8 @@ impl EntityInputHandler for Input {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
+
     use super::*;
 
     const MULTI: &str = "héllo wörld";
@@ -1238,5 +1223,32 @@ mod tests {
         assert_eq!(offset_to_utf16("😀a", 99), 3);
         assert_eq!(offset_from_utf16("", 25), 0);
         assert_eq!(offset_to_utf16("", 25), 0);
+    }
+
+    /// Windows asks where the caret is as a composition opens, before any text is there, and
+    /// puts the candidate window in a corner of the screen without an answer.
+    #[gpui::test]
+    fn an_empty_field_knows_where_its_caret_is(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::theme::Theme::dark()));
+        let (input, mut cx) = cx.add_window_view(|_, cx| Input::new("hint", cx));
+        cx.run_until_parked();
+
+        let painted = input.read_with(&cx, |input, _| input.last_bounds.unwrap());
+        let mut caret = || {
+            input.update_in(&mut cx, |input, window, cx| {
+                input.bounds_for_range(0..0, painted, window, cx).unwrap()
+            })
+        };
+        let empty = caret();
+        assert_eq!(empty.origin, painted.origin);
+        assert_eq!(empty.size.height, painted.size.height);
+
+        input.update_in(&mut cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            assert_eq!(
+                input.bounds_for_range(0..0, painted, window, cx),
+                Some(empty)
+            );
+        });
     }
 }
