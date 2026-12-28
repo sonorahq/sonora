@@ -23,7 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Show your provider's logo or your profile picture on the account button.
 - Show all on an artist lists every song of theirs, newest release first.
 - Hide cover art in song lists from the column menu.
-- Themes can follow the desktop's accent colour.
+- Themes can follow your system's accent color.
 
 ### Changed
 

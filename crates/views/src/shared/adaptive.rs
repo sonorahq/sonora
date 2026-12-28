@@ -30,7 +30,7 @@ struct Worn {
     kind: ThemeKind,
     /// Whether the theme file's colours were left off.
     plain: bool,
-    /// The desktop's accent colour, while the theme follows it.
+    /// The system's accent colour, while the theme follows it.
     accent: Option<Hsla>,
 }
 

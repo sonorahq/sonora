@@ -158,7 +158,7 @@ pub struct Look {
     pub blur_window: bool,
     pub tint: Option<Hsla>,
     pub tint_secondary: Option<Hsla>,
-    /// The desktop's accent colour, worn over the theme's own unless a cover tints it.
+    /// The system's accent colour, worn over the theme's own unless a cover tints it.
     pub accent: Option<Hsla>,
 }
 
@@ -597,6 +597,8 @@ impl Theme {
     }
 
     pub fn tinted(mut self, tint: Hsla) -> Self {
+        let dark = self.background.l < 0.5;
+
         macro_rules! wash {
             ($strength:expr, $($field:ident),+ $(,)?) => {
                 $(self.$field = wash(self.$field, tint, $strength);)+
@@ -987,7 +989,7 @@ impl Theme {
         }
         theme.radius = look.rounding.radius();
         theme = theme.with_overrides(overrides);
-        // a desktop may name a grey, whose hue means nothing once it is saturated
+        // a system may name a grey, whose hue means nothing once it is saturated
         if let Some(accent) = look.accent.filter(|_| look.tint.is_none()) {
             theme = theme.accented(accent, accent.s.min(MAX_ACCENT_SATURATION));
         }

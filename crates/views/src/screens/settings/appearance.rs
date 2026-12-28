@@ -43,7 +43,6 @@ impl SettingsView {
         vec![
             Group::new("settings-theme").cards(Slot::Theme).rows([
                 Slot::Adaptive,
-                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 Slot::SystemAccent,
                 Slot::CommunityThemes,
             ]),
@@ -651,7 +650,6 @@ impl SettingsView {
         .into_any_element()
     }
 
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub(super) fn system_accent_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).system_accent();
 

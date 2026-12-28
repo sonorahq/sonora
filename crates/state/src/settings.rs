@@ -500,7 +500,7 @@ struct Updates {
 struct Appearance {
     theme: String,
     adaptive_theme: bool,
-    /// Whether the theme wears the desktop's accent colour. Only Linux reads one.
+    /// Whether the theme wears the system's accent colour in place of its own.
     system_accent: bool,
     ambient: bool,
     ambient_motion: bool,
@@ -1493,8 +1493,8 @@ pub struct AppSettings {
     themes: Vec<ThemeVariant>,
     /// The bundled themes and `themes`, grouped the way the Appearance page lists them.
     families: Vec<ThemeFamily>,
-    /// The accent colour the desktop last reported, `None` while it reports none.
-    desktop_accent: Option<Hsla>,
+    /// The accent colour the system last reported, `None` while it reports none.
+    system_accent_colour: Option<Hsla>,
     store: Arc<StateStore>,
     save: Option<Task<()>>,
     save_state: Option<Task<()>>,
@@ -1633,7 +1633,7 @@ impl AppSettings {
             save_profiles: None,
             themes,
             families,
-            desktop_accent: None,
+            system_accent_colour: None,
             store: Arc::new(store),
             save: None,
             save_state: None,
@@ -2164,7 +2164,7 @@ impl AppSettings {
         self.values.appearance.adaptive_theme
     }
 
-    /// Whether the theme wears the desktop's accent colour in place of its own.
+    /// Whether the theme wears the system's accent colour in place of its own.
     pub fn system_accent(&self) -> bool {
         self.values.appearance.system_accent
     }
@@ -2332,7 +2332,7 @@ impl AppSettings {
             blur_window: self.blur_window(),
             tint: None,
             tint_secondary: None,
-            accent: self.desktop_accent.filter(|_| self.system_accent()),
+            accent: self.system_accent_colour.filter(|_| self.system_accent()),
         }
     }
 
@@ -3279,11 +3279,12 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    /// Keeps the accent colour the desktop reports, which nothing saves.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    pub(crate) fn set_desktop_accent(&mut self, accent: Option<Hsla>, cx: &mut Context<Self>) {
-        self.desktop_accent = accent;
-        cx.notify();
+    /// Keeps the accent colour the system reports, which nothing saves.
+    pub(crate) fn report_accent(&mut self, accent: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.system_accent_colour != accent {
+            self.system_accent_colour = accent;
+            cx.notify();
+        }
     }
 
     pub fn set_ambient(&mut self, ambient: bool, cx: &mut Context<Self>) {

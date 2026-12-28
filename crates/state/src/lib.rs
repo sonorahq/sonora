@@ -1,4 +1,3 @@
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod accent;
 mod ahead;
 mod ai_filter;
@@ -382,7 +381,6 @@ pub fn init(
     let settings = cx.new(|cx| {
         let mut settings = AppSettings::load(database.clone());
         settings.watch_files(cx);
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         accent::watch(cx);
         settings.report_broken(cx);
         settings.save_state_on_quit(cx);
