@@ -11,11 +11,14 @@ use clap::{
 use clap_complete::Shell;
 
 use crate::commands::{
-    CommandType, Format, Item, Kind, Level, Local, PlaybackCommand, PlaylistCommand,
-    ProviderCommand, QueueCommand, Repeat, Request, SearchQuery, SessionCommand, Switch, Time,
-    Watch,
+    CommandType, Format, Item, Kind, Level, Local, OutputChoice, OutputCommand, PlaybackCommand,
+    PlaylistCommand, ProviderCommand, QueueCommand, Repeat, Request, SearchQuery, SessionCommand,
+    Switch, Time, Watch,
 };
 use crate::item;
+
+/// What `sonora output` takes to follow the system's default device.
+const SYSTEM_OUTPUT: &str = "default";
 
 /// The command line as the user types it. It is flat where `Request` is grouped, so the two
 /// shapes are kept apart and joined in `into_command`.
@@ -177,6 +180,15 @@ enum Sub {
         /// A provider as `sonora providers` lists it, such as `spotify`.
         slug: Option<String>,
     },
+    /// List the audio output devices and which one is chosen.
+    Outputs,
+    /// Print the audio output device chosen, or play on another one.
+    Output {
+        /// A device by the id or name `sonora outputs` lists, or `default` to follow the
+        /// system.
+        #[arg(value_parser = output)]
+        device: Option<OutputChoice>,
+    },
     /// Print the Sonora Session Sonora is in, or start, join or leave one.
     Session {
         #[command(subcommand)]
@@ -191,6 +203,10 @@ enum Sub {
 enum PlaylistArg {
     /// List the playlists in the library.
     List,
+    /// List every track of a playlist.
+    Tracks { id: String },
+    /// Play a playlist now; the queue carries on after.
+    Play { id: String },
     /// Create a playlist, optionally filled with track ids.
     Create {
         name: String,
@@ -385,6 +401,8 @@ fn into_command(args: Args, line: &mut Command) -> Result<CommandType, clap::Err
         Sub::Like { switch } => Request::Like(switch.map(Switch::from)),
         Sub::Playlist { action } => Request::Playlists(match action {
             PlaylistArg::List => PlaylistCommand::List,
+            PlaylistArg::Tracks { id } => PlaylistCommand::Tracks { id },
+            PlaylistArg::Play { id } => PlaylistCommand::Play { id },
             PlaylistArg::Create {
                 name,
                 tracks,
@@ -423,6 +441,11 @@ fn into_command(args: Args, line: &mut Command) -> Result<CommandType, clap::Err
         }),
         Sub::Providers => Request::Provider(ProviderCommand::List),
         Sub::Provider { slug } => Request::Provider(ProviderCommand::Current(slug)),
+        Sub::Outputs => Request::Output(OutputCommand::List),
+        Sub::Output { device } => Request::Output(match device {
+            None => OutputCommand::Current,
+            Some(choice) => OutputCommand::Choose(choice),
+        }),
         Sub::Session { action } => Request::Session(match action {
             None => SessionCommand::Status,
             Some(SessionSub::Start) => SessionCommand::Start,
@@ -542,6 +565,14 @@ fn clock(text: &str) -> Option<u64> {
         seconds = seconds.checked_mul(60)?.checked_add(value)?;
     }
     (count <= 3).then_some(seconds)
+}
+
+/// An output device as typed: `default`, or the id or name of one.
+fn output(text: &str) -> Result<OutputChoice, String> {
+    Ok(match text {
+        SYSTEM_OUTPUT => OutputChoice::System,
+        device => OutputChoice::Device(device.to_owned()),
+    })
 }
 
 /// Playlist visibility as `on` or `off`.
@@ -754,6 +785,18 @@ mod tests {
         for (args, command) in [
             (&["playlist", "list"][..], PlaylistCommand::List),
             (
+                &["playlist", "tracks", "p1"][..],
+                PlaylistCommand::Tracks {
+                    id: "p1".to_owned(),
+                },
+            ),
+            (
+                &["playlist", "play", "p1"][..],
+                PlaylistCommand::Play {
+                    id: "p1".to_owned(),
+                },
+            ),
+            (
                 &["playlist", "create", "Road trip"][..],
                 PlaylistCommand::Create {
                     name: "Road trip".to_owned(),
@@ -810,6 +853,27 @@ mod tests {
                 panic!("a playlist action should ask the running Sonora");
             };
             assert_eq!(request, Request::Playlists(command));
+        }
+    }
+
+    #[test]
+    fn output_tells_the_system_default_from_a_device() {
+        for (args, command) in [
+            (&["outputs"][..], OutputCommand::List),
+            (&["output"][..], OutputCommand::Current),
+            (
+                &["output", "default"][..],
+                OutputCommand::Choose(OutputChoice::System),
+            ),
+            (
+                &["output", "USB DAC"][..],
+                OutputCommand::Choose(OutputChoice::Device("USB DAC".to_owned())),
+            ),
+        ] {
+            let CommandType::Remote(request, _) = parsed(args) else {
+                panic!("an output command should ask the running Sonora");
+            };
+            assert_eq!(request, Request::Output(command));
         }
     }
 

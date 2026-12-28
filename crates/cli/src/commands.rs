@@ -50,6 +50,8 @@ pub enum Request {
     Session(SessionCommand),
     /// Commands serving the listener's playlists. Stands for `sonora playlist ...`
     Playlists(PlaylistCommand),
+    /// Commands serving the audio output device
+    Output(OutputCommand),
     /// The lyrics of the current track, as already held, without looking any up. Stands for
     /// `sonora lyrics`
     Lyrics,
@@ -69,8 +71,14 @@ impl Request {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlaylistCommand {
-    /// Lists the playlists in the library. Stands for `sonora playlist list`
+    /// Lists the playlists in the library, once they have loaded. Stands for
+    /// `sonora playlist list`
     List,
+    /// Lists every track of a playlist. Stands for `sonora playlist tracks <id>`
+    Tracks { id: String },
+    /// Plays a playlist at once, as `QueueCommand::Play` plays a link to one. Stands for
+    /// `sonora playlist play <id>`
+    Play { id: String },
     /// Creates a playlist, optionally filled with track ids. Stands for
     /// `sonora playlist create <name>`
     Create {
@@ -88,6 +96,28 @@ pub enum PlaylistCommand {
     RemoveTracks { id: String, tracks: Vec<String> },
     /// Deletes a playlist. Stands for `sonora playlist delete <id>`
     Delete { id: String },
+}
+
+/// Commands serving the device Sonora plays its sound on
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutputCommand {
+    /// Lists the output devices the system offers. Stands for `sonora outputs`
+    List,
+    /// Returns the device chosen to play on. Stands for `sonora output`
+    Current,
+    /// Moves playback onto a device and keeps it. Stands for `sonora output <device>`
+    Choose(OutputChoice),
+}
+
+/// The output device to play on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutputChoice {
+    /// Whatever the system plays on, following it when it changes.
+    System,
+    /// A device by the id or the name `sonora outputs` lists it under.
+    Device(String),
 }
 
 /// How `sonora watch` follows what plays.

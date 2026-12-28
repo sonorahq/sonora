@@ -28,6 +28,8 @@ sonora search crescent shaped depression | fzf | awk '{print $NF}' | xargs sonor
 | `sonora lyrics` | Print the lyrics of the current track, without looking any up |
 | `sonora like [on\|off\|toggle]` | Print or change whether the current track is a favorite |
 | `sonora playlist list` | List your playlists |
+| `sonora playlist tracks <id>` | List every track of a playlist |
+| `sonora playlist play <id>` | Play a playlist now; the rest of the queue carries on after |
 | `sonora playlist create <name> [--tracks ID...] [--local]` | Create a playlist, optionally with tracks |
 | `sonora playlist rename <id> <name>` | Rename a playlist |
 | `sonora playlist public <id> on\|off` | Change a playlist's visibility |
@@ -48,6 +50,8 @@ sonora search crescent shaped depression | fzf | awk '{print $NF}' | xargs sonor
 | `sonora home` | List the current Home shelves |
 | `sonora providers` | List the providers and which one is current |
 | `sonora provider [slug]` | Print the current provider, or switch to one that has an account |
+| `sonora outputs` | List the audio output devices and which one is chosen |
+| `sonora output [device]` | Print the chosen output device, or play on another one |
 | `sonora completions <shell>` | Print a completion script for bash, zsh, fish, elvish or PowerShell |
 | `sonora -v` | Print the version |
 
@@ -67,10 +71,26 @@ Spotify Connect, that device is the one that pauses or skips.
 
 ### Playlists
 
-`sonora playlist list --json` prints each playlist's `id`, which the other actions take. Track
-arguments are provider track ids, the `id` field of `sonora search --json`. An action answers once
-Sonora accepts the change; the app posts a toast when the provider finishes it, as it does for
-edits made in the UI. Use `--local` on `create` to make the playlist in the local library.
+`sonora playlist list --json` prints each playlist's `id`, which the other actions take, and
+`editable`, which is `true` when you can add and remove its tracks. Right after Sonora starts, the
+command waits until the playlists have loaded. Track arguments are provider track ids, the `id`
+field of `sonora search --json`.
+
+`create`, `rename`, `public`, `add` and `delete` answer once the provider has made the change. If the
+provider refuses it, the command prints `could not change the playlist` and exits with 1. `remove`
+answers earlier, because the app shows an Undo toast before it sends the removal to the provider.
+Use `--local` on `create` to make the playlist in the local library. A local playlist only takes
+files, and a provider's playlist only takes that provider's tracks.
+
+`playlist tracks` lists the tracks in playlist order with the fields of `track` in `sonora current`.
+A track that was added twice is listed twice. The answer comes from Sonora's cache while the cached
+playlist is current, and from the provider otherwise. Changes made with `add` and `remove` are
+included.
+
+```sh
+# is the current track already in this playlist?
+sonora playlist tracks "$id" --json | jq --arg track "$(sonora current | jq -r .track.id)" 'any(.id == $track)'
+```
 
 ### Queueing
 
@@ -94,6 +114,21 @@ given. `play` puts them right after the current track and skips to them, as `pla
 the `uid` instead of a row number: positions change as tracks play. A gap counts from the current
 track, so `0` puts the row next and a gap past the end appends. While another device has playback
 its queue is the one on show, with no `uid`, and queue edits are refused.
+
+### Output device
+
+`sonora output` takes an `id` or a `name` from `sonora outputs`, or `default` to follow the system.
+It answers once the device has opened. A device that does not open leaves playback where it was,
+and the command exits with 1.
+
+```sh
+sonora outputs --json         # [{"id":"…","name":"USB DAC","detail":null,"current":true,"system":false,"direct":false},…]
+sonora output "USB DAC"
+sonora output --json          # the chosen device, or null while Sonora follows the system
+```
+
+`system` marks the system's default device. `direct` marks an entry that Sonora opens exclusively
+for bit-perfect output. It can have the same name as the shared entry, so pass its `id`.
 
 ### Seeking
 
@@ -159,7 +194,8 @@ sonora search daft punk --json | jq -r '.[0].link'
     "artists": ["Daft Punk"],
     "album": "Discovery",
     "cover": "https://…",
-    "duration": 320
+    "duration": 320,
+    "link": "https://…"
   },
   "position": 75,
   "volume": 80,
@@ -180,8 +216,8 @@ sonora search daft punk --json | jq -r '.[0].link'
 ```
 
 `queue` answers a read-only snapshot in play order, without mutating playback or fetching
-anything from a provider. Each track carries `id`, `title`, `artists`, `album`, `cover` and
-`duration`, and a `kind`: `context` for the collection being played, `queued` for a track added
+anything from a provider. Each track carries `id`, `title`, `artists`, `album`, `cover`,
+`duration` and `link`, and a `kind`: `context` for the collection being played, `queued` for a track added
 by hand, or `suggested` for a recommendation, when that is known. While another device is
 steered over Spotify Connect, only the tracks whose metadata Sonora has already read are
 listed. At most 100 previous and 100 upcoming tracks are listed (`wire::QUEUE_LIMIT`), most
@@ -193,14 +229,15 @@ sonora queue --json | jq '.upcoming[].track.title'
 ```
 
 ```json
-{"previous":[],"current":{"track":{"id":"…","title":"One More Time","artists":["Daft Punk"],"album":"Discovery","cover":"https://…","duration":320},"kind":"context","uid":"sonora-4514d84b51f6a941"},"upcoming":[],"truncated":false}
+{"previous":[],"current":{"track":{"id":"…","title":"One More Time","artists":["Daft Punk"],"album":"Discovery","cover":"https://…","duration":320,"link":"https://…"},"kind":"context","uid":"sonora-4514d84b51f6a941"},"upcoming":[],"truncated":false}
 ```
 
 An empty queue prints `Queue is empty.` as text, and the same shape with empty lists and a
 `null` current as JSON.
 
 `state` is `playing`, `paused`, `loading` or `idle`. Times are whole seconds, the volume a percent.
-`provider` is the slug `sonora providers` lists, `local` for a file. `origin` is what the track was
+`provider` is the slug `sonora providers` lists, `local` for a file. `link` is the track's web page
+at the provider, `null` for a file, a radio station or a track without one. `origin` is what the track was
 queued from, `null` when it was queued on its own; its `kind` is `album`, `playlist`, `artist`,
 `radio`, `liked` or `local`.
 
@@ -293,14 +330,14 @@ One line of JSON each way: the request, then the reply. A watch is the one excep
 comes again on every change, on the same connection, until the command line hangs up.
 
 ```
-→ {"v":1,"body":{"playback":"next"}}
-→ {"v":1,"body":{"playback":{"volume":{"by":5}}}}
-→ {"v":1,"body":{"queue":"snapshot"}}
-→ {"v":1,"body":{"queue":{"add":[{"search":{"text":"one more time","kind":"song"}}]}}}
-→ {"v":1,"body":{"watch":{"position":false}}}
-← {"v":1,"body":"done"}
-← {"v":1,"body":{"value":{"volume":80}}}
-← {"v":1,"body":{"failed":{"no-account":"Deezer"}}}
+→ {"v":2,"body":{"playback":"next"}}
+→ {"v":2,"body":{"playback":{"volume":{"by":5}}}}
+→ {"v":2,"body":{"queue":"snapshot"}}
+→ {"v":2,"body":{"queue":{"add":[{"search":{"text":"one more time","kind":"song"}}]}}}
+→ {"v":2,"body":{"watch":{"position":false}}}
+← {"v":2,"body":"done"}
+← {"v":2,"body":{"value":{"volume":80}}}
+← {"v":2,"body":{"failed":{"no-account":"Deezer"}}}
 ```
 
 `v` is `wire::VERSION`. A line of another version is refused before its body is read, so an older

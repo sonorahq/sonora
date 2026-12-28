@@ -158,6 +158,7 @@ tray-pause = 일시정지
 # table columns
 column-played-at = 재생한 시간
 column-index = #
+column-cover = 커버
 column-title = 제목
 column-artist = 아티스트
 column-album = 앨범
@@ -186,6 +187,7 @@ history-clear-title = 재생 기록 지우기
 history-clear-confirm = 이 기기에서 모든 재생 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.
 filter-library = 라이브러리 필터링
 filter-album = 앨범 트랙 필터링
+filter-artist-songs = 이 아티스트의 곡 필터링
 filter-reset = 필터 초기화
 filter-duration = 재생 시간
 filter-year = 연도

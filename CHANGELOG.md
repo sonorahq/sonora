@@ -25,6 +25,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Show all on an artist lists every song of theirs, newest release first.
 - Hide cover art in song lists from the column menu.
 - Themes can follow your system's accent color.
+- List and play playlists from the command line.
+- Choose the audio output device from the command line.
 
 ### Changed
 
@@ -54,6 +56,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Opening the mini player on Windows no longer closes Sonora.
 - Internet radio stations play even when your music server is unreachable.
 - Chinese and Japanese suggestions open beside the caret from the first letter.
+- Plex artists list their singles, EPs, live albums and compilations.
+- Lyrics are found for songs with a featured artist in the title.
+- Playlist songs no longer turn into queued songs when Soloist plays.
+- Apple Music songs keep playing after the connection drops.
+- Radio stations show Cyrillic song titles correctly.
+- Local songs without an album tag share one album per folder.
 
 ## [0.55.2] - 2026-12-27
 
