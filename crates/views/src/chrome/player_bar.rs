@@ -18,7 +18,7 @@ use state::{
 };
 use ui::{
     Artwork, Button, Flight, Glass as _, Pinnable, Popovers, Popup, Room, Scrollbar, ScrubberState,
-    Sprung,
+    Spinner, Sprung,
 };
 
 use crate::chrome::Chrome;
@@ -52,6 +52,8 @@ const COLUMN_GAP: f32 = 1.;
 const SIDE_GAP: f32 = 0.5;
 const TOOL_GAP: f32 = 0.25;
 const VOLUME_GAP: f32 = 0.25;
+/// The output picker's `gap_2` between its spinner and its button while a switch runs, in rems.
+const SPINNER_GAP: f32 = 0.5;
 /// The gap between the cover and the title in a now playing row, in rems.
 pub(crate) const COVER_GAP: f32 = 0.75;
 /// The width the classic bar's middle column holds while the volume slider gives way beside
@@ -111,8 +113,13 @@ pub(crate) enum Volume {
 /// What the bar's right side holds: icon buttons `TOOL_GAP` apart, in groups `SIDE_GAP` apart.
 #[derive(Clone, Copy)]
 pub(crate) enum Side {
-    /// The bar's own slot: one run of icon buttons, the mute button among them with `volume`.
-    Slot { tools: usize, volume: bool },
+    /// The bar's own slot: one run of icon buttons, the mute button among them with `volume`,
+    /// and the output picker's spinner before its button while `switching`.
+    Slot {
+        tools: usize,
+        volume: bool,
+        switching: bool,
+    },
     /// The narrow fullscreen player's tools, mute button and corner. An empty group keeps its gaps.
     Fullscreen { tools: usize, corner: usize },
 }
@@ -133,7 +140,17 @@ impl Side {
             px(ICON_BUTTON) * count + rem * TOOL_GAP * (count - 1.).max(0.)
         };
         match self {
-            Self::Slot { tools, volume } => run(tools + usize::from(volume)),
+            Self::Slot {
+                tools,
+                volume,
+                switching,
+            } => {
+                let spinner = match switching {
+                    true => Spinner::SIZE + rem * SPINNER_GAP,
+                    false => Pixels::ZERO,
+                };
+                run(tools + usize::from(volume)) + spinner
+            }
             Self::Fullscreen { tools, corner } => {
                 run(tools) + run(1) + run(corner) + rem * SIDE_GAP * 2.
             }
@@ -233,6 +250,18 @@ impl PlayerBar {
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         cx.observe(&listening, |_, _, cx| cx.notify()).detach();
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+        // The classic layout leaves room for the output picker's spinner while a switch runs,
+        // so the bar lays out again when one starts or ends, and not on every device refresh.
+        let sound_outputs = Sonora::global(cx).outputs.clone();
+        let mut switching = sound_outputs.read(cx).switching();
+        cx.observe(&sound_outputs, move |_, outputs, cx| {
+            let now = outputs.read(cx).switching();
+            if now != switching {
+                switching = now;
+                cx.notify();
+            }
+        })
+        .detach();
 
         let me = cx.entity_id();
         let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(me));
@@ -528,10 +557,12 @@ impl PlayerBar {
         let row = row - window.rem_size() * COLUMN_GAP * 2.;
         let rising = side.width(window);
         let keep = (row / 3.).max(px(SEEK_KEEP)).min(px(SEEK_MAX));
+        // A right side too wide for the row leaves the middle nothing rather than less.
         let fallback = (row - title * 2.)
             .max(px(SEEK_FLOOR))
             .min(keep)
-            .min(row - rising * 2.);
+            .min(row - rising * 2.)
+            .max(Pixels::ZERO);
         if !side.volume() {
             let middle = match (row - keep) / 2. >= rising {
                 true => keep,
@@ -773,6 +804,7 @@ impl PlayerBar {
             return Side::Slot {
                 tools: panels::shown(Slot::Player, cx).max(2),
                 volume: false,
+                switching: false,
             };
         }
         let items = panels::items(Slot::Player, cx);
@@ -782,6 +814,9 @@ impl PlayerBar {
                 .filter(|item| **item != Item::Volume && panels::present(**item, window, cx))
                 .count(),
             volume: items.contains(&Item::Volume),
+            switching: items.contains(&Item::Outputs)
+                && panels::present(Item::Outputs, window, cx)
+                && Sonora::global(cx).outputs.read(cx).switching(),
         }
     }
 
@@ -838,15 +873,17 @@ impl PlayerBar {
             .children(row)
     }
 
-    /// The items after the bar's volume that the fullscreen player's corner draws.
+    /// The items after the bar's volume that the fullscreen player's corner draws. Without the
+    /// volume in the bar, the fullscreen player still draws its own, and every item follows it.
     fn corner_items(window: &Window, cx: &App) -> Vec<Item> {
         let items = panels::items(Slot::Player, cx);
-        let Some(volume) = items.iter().position(|item| *item == Item::Volume) else {
-            return Vec::new();
-        };
+        let after = items
+            .iter()
+            .position(|item| *item == Item::Volume)
+            .map_or(0, |volume| volume + 1);
         items
             .into_iter()
-            .skip(volume + 1)
+            .skip(after)
             .filter(|item| {
                 *item == Item::Fullscreen
                     || (panels::follows_fullscreen(*item)

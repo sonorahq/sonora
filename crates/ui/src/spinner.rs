@@ -14,8 +14,6 @@ const TURN: Duration = Duration::from_millis(900);
 /// How many times a second a spinner redraws. It still turns smoothly at 30 Hz, and every
 /// redraw renders the view that holds it.
 const TURN_RATE: f32 = 30.;
-/// The spinner's size, the same as a button's icon.
-const SIZE: Pixels = px(16.);
 /// How close to rest, in turns, a settling icon has to come before it counts as still.
 const REST: f32 = 0.002;
 /// How far short of the whole turn, in turns, a stopping icon hands over to its spring.
@@ -33,6 +31,10 @@ pub struct Spinner {
 }
 
 impl Spinner {
+    /// The spinner's size, the same as a button's icon, which a layout that reserves room for
+    /// one counts.
+    pub const SIZE: Pixels = px(16.);
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
@@ -54,7 +56,7 @@ impl RenderOnce for Spinner {
 
         let mut icon = base
             .path(icons::path("icons/loader-circle.svg"))
-            .size(SIZE)
+            .size(Self::SIZE)
             .flex_none()
             .text_color(cx.theme().muted_foreground);
         icon.style().refine(&overrides);
