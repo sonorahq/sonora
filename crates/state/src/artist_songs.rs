@@ -158,9 +158,20 @@ impl ArtistSongs {
         !self.favorites.is_empty()
     }
 
-    /// Whether the songs may still be on their way. The favorites wait for the account alone.
+    /// Whether the songs of the list are still on their way.
     pub fn is_loading(&self) -> bool {
-        self.waiting || (self.loading && !self.narrowed)
+        self.waiting || (self.loading && !self.is_listed())
+    }
+
+    /// Whether a read is under way, which can go on behind a list that is up.
+    pub fn is_reading(&self) -> bool {
+        self.loading || self.waiting
+    }
+
+    /// Whether the list can stand as it is. The favorites wait for the artist alone, whose releases
+    /// date them, and stand without those once the artist cannot be read.
+    fn is_listed(&self) -> bool {
+        self.listed.is_some() || (self.narrowed && (self.artist.is_some() || !self.loading))
     }
 
     /// Why the songs could not be read.
@@ -215,7 +226,6 @@ impl ArtistSongs {
             self.artist = catalog.peek_artist(id.as_str());
             if let Some(songs) = catalog.peek_artist_songs(id.as_str()) {
                 self.listed = Some(songs);
-                self.loading = false;
             }
         }
         // the favorites come from the library, whatever becomes of the read
@@ -268,6 +278,8 @@ impl ArtistSongs {
     fn fail(&mut self, reason: String, cx: &mut Context<Self>) {
         self.loading = false;
         self.error = Some(reason);
+        // the favorites no longer wait for the artist
+        self.mix(cx);
         cx.notify();
     }
 
@@ -292,7 +304,7 @@ impl ArtistSongs {
             id.is_some_and(|id| library.local_track_hidden(id))
         };
         let mut songs = Vec::new();
-        if self.narrowed || self.listed.is_some() {
+        if self.is_listed() {
             let favorites = library.favorites_by_artist(id);
             let listed = self
                 .listed
@@ -313,6 +325,9 @@ impl ArtistSongs {
     /// The covers the picture of the list is made of, or `None` while too few are known: those of
     /// the artist's albums and then of the songs, or of the favorites alone.
     fn covers(&self) -> Option<Vec<String>> {
+        if self.narrowed && !self.is_listed() {
+            return None;
+        }
         if self.narrowed {
             let favorites: HashSet<_> = self.favorites.iter().collect();
             let kept = self.songs.iter().filter(|track| {
@@ -375,11 +390,14 @@ impl ArtistSongs {
             let made = crate::join(made).await;
             this.update(cx, |this, cx| {
                 this.painting = None;
-                this.cover = made
-                    .inspect_err(|error| {
-                        log::warn!("artist songs: cannot make a picture: {error:#}")
-                    })
-                    .ok();
+                match made {
+                    Ok(cover) => this.cover = Some(cover),
+                    Err(error) => {
+                        log::warn!("artist songs: cannot make a picture: {error:#}");
+                        this.cover = None;
+                        this.pictured = None;
+                    }
+                }
                 cx.notify();
             })
             .ok();

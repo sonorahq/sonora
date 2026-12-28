@@ -297,13 +297,14 @@ impl ArtistSongsView {
     fn failure(&self, cx: &App) -> Option<AnyElement> {
         let songs = self.songs.read(cx);
         let id = songs.id()?;
+        let favorites = self.table.read(cx).delegate().source().favorites_only();
         let reason = match trouble::unreachable(Shelf::of(id), cx) {
             true => None,
-            false if songs.songs().is_empty() => Some(songs.error()?.to_owned()),
+            // the favorites come from the library, so none of them is no failure
+            false if songs.songs().is_empty() && !favorites => Some(songs.error()?.to_owned()),
             false => return None,
         };
         let (id, songs) = (id.clone(), self.songs.clone());
-        let favorites = self.table.read(cx).delegate().source().favorites_only();
         Some(
             trouble::lost(
                 "artist-songs-lost",

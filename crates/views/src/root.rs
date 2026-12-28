@@ -918,7 +918,7 @@ impl Root {
             }
             Destination::ArtistSongs { .. } => {
                 let (_, songs) = self.screens.artist_songs.clone()?;
-                Box::new(move |cx| songs.read(cx).is_loading())
+                Box::new(move |cx| songs.read(cx).is_reading())
             }
             Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 let detail = self.screens.genre_detail.clone()?;
