@@ -51,6 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Songs no longer restart or skip as a Spotify Jam ends.
 - Opening the mini player on Windows no longer closes Sonora.
 - Internet radio stations play even when your music server is unreachable.
+- Chinese and Japanese suggestions open beside the caret from the first letter.
 
 ## [0.55.2] - 2026-12-27
 

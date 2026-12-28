@@ -290,10 +290,16 @@ impl Element for Text {
             }
         });
 
-        self.input.update(cx, |input, _| {
+        let slid = self.input.update(cx, |input, _| {
             input.last_layout = (!input.content.is_empty()).then_some(line);
-            input.last_bounds = Some(Bounds::from_corners(origin, bounds.bottom_right()));
+            let painted = Bounds::from_corners(origin, bounds.bottom_right());
+            let before = input.last_bounds.replace(painted);
+            input.marked_range.is_some() && before != Some(painted)
         });
+        // text that scrolls while it is composed carries the input method's window along
+        if focused && slid {
+            window.invalidate_character_coordinates();
+        }
     }
 }
 
