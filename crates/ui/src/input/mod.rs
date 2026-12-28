@@ -1075,7 +1075,7 @@ impl EntityInputHandler for Input {
         range_utf16: Option<Range<usize>>,
         text: &str,
         selected: Option<Range<usize>>,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let range = self.edited_range(range_utf16.as_ref());
@@ -1092,8 +1092,6 @@ impl EntityInputHandler for Input {
         self.selected_range = clamp_range(&self.content, &selected);
         self.selection_reversed = false;
         cx.notify();
-        // long text scrolls as it grows, so the input method's window has to follow the caret
-        window.invalidate_character_coordinates();
     }
 
     fn bounds_for_range(
