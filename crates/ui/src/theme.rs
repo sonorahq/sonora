@@ -38,6 +38,10 @@ const MIN_ACCENT_SATURATION: f32 = 0.6;
 const MAX_ACCENT_SATURATION: f32 = 0.85;
 /// The contrast secondary text keeps against every fill it sits on, the WCAG minimum for text.
 const READABLE: f32 = 4.5;
+/// The contrast a primary button's label keeps against its fill, the WCAG minimum for controls.
+const LEGIBLE: f32 = 3.;
+/// The lightness of a label dark enough for any primary fill.
+const DARK_LABEL: f32 = 0.08;
 /// How far `readable_muted` moves secondary text's lightness per try.
 const LIFT_STEP: f32 = 0.005;
 /// Art lighter than this wears a dark control and art darker than it a light
@@ -674,7 +678,7 @@ impl Theme {
         };
         self.primary_foreground = Hsla {
             s: hue.s.min(0.25),
-            l: if dark { 0.08 } else { 0.98 },
+            l: if dark { DARK_LABEL } else { 0.98 },
             ..self.primary
         };
         self.progress_bar = self.primary;
@@ -992,6 +996,10 @@ impl Theme {
         // a system may name a grey, whose hue means nothing once it is saturated
         if let Some(accent) = look.accent.filter(|_| look.tint.is_none()) {
             theme = theme.accented(accent, accent.s.min(MAX_ACCENT_SATURATION));
+            // a yellow or a green is far brighter than its lightness says
+            if contrast(theme.primary_foreground, theme.primary) < LEGIBLE {
+                theme.primary_foreground.l = DARK_LABEL;
+            }
         }
         theme.opacity = match look.transparent {
             true => 1. - look.transparency.clamp(0., MAX_TRANSPARENCY),
@@ -1353,6 +1361,30 @@ mod tests {
             &ThemeOverrides::default(),
         );
         assert_eq!(covered.primary, Theme::dark().tinted(TINT).primary);
+    }
+
+    #[test]
+    fn a_label_reads_on_every_accent() {
+        for kind in [ThemeKind::Dark, ThemeKind::Light] {
+            for hue in 0..36 {
+                let look = Look {
+                    kind,
+                    rounding: Rounding::Subtle,
+                    font: 14.,
+                    rows: RowSize::default(),
+                    transparent: false,
+                    transparency: 0.,
+                    blur: false,
+                    blur_window: false,
+                    tint: None,
+                    tint_secondary: None,
+                    accent: Some(gpui::hsla(hue as f32 / 36., 1., 0.5, 1.)),
+                };
+                let theme = Theme::for_look(look, &ThemeOverrides::default());
+                let ratio = contrast(theme.primary_foreground, theme.primary);
+                assert!(ratio >= LEGIBLE, "{hue} reads at {ratio}");
+            }
+        }
     }
 
     #[test]
