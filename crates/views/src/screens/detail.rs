@@ -46,8 +46,6 @@ use crate::shared::tracks::{
     playlist_columns,
 };
 
-const PINNED: [&str; 3] = ["cover", "title", "name"];
-
 enum Saveable {
     Album(Album),
     Playlist(Playlist),
@@ -190,7 +188,7 @@ impl DetailView {
                 }
             });
             let source = source.table(cx.weak_entity());
-            let mut delegate = TableDelegate::new(source, width, cx).with_column_menu(&PINNED);
+            let mut delegate = TableDelegate::new(source, width, cx).with_column_menu(&["title"]);
             delegate.set_layout(saved, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });

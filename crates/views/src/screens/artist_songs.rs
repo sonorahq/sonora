@@ -31,7 +31,6 @@ use crate::shared::trouble;
 /// The settings key the table keeps its columns and its order under.
 const SECTION: &str = "artist-songs";
 const FAVORITES: &str = "filter-favorites";
-const PINNED: [&str; 3] = ["cover", "title", "name"];
 
 struct AllTracks(Entity<ArtistSongs>);
 
@@ -103,7 +102,7 @@ impl ArtistSongsView {
             })
             .table(cx.weak_entity());
             let mut delegate =
-                TableDelegate::new(source, MIN_CONTENT, cx).with_column_menu(&PINNED);
+                TableDelegate::new(source, MIN_CONTENT, cx).with_column_menu(&["title"]);
             TableMemory::of(SECTION).recall(&settings, &mut delegate, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
