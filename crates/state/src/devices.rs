@@ -534,11 +534,18 @@ impl Devices {
         }
     }
 
-    /// Moves playback onto another device, which shows as connecting until it has taken it.
+    /// Moves playback onto another device, which shows as connecting until it has taken it. The
+    /// device that has playback already keeps it as it is.
     pub fn transfer(&mut self, device: &str, cx: &mut Context<Self>) {
         let Some(link) = self.link.clone() else {
             return;
         };
+        if self
+            .elsewhere()
+            .is_some_and(|elsewhere| elsewhere.device.id == device)
+        {
+            return;
+        }
         match self.mode {
             // Soloist plays for this app, or nothing plays. A transfer from Soloist would carry
             // only what Soloist holds, so the device starts this app's queue and this app pauses.
