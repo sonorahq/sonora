@@ -6,8 +6,8 @@ use crate::shared::popups::{AccountPicker, CookiePrompt, Credentials, Credential
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, Hsla, IntoElement, Pixels, Point, Render,
-    SharedString, Task, Window, div, hsla, img, point, px, relative, svg,
+    AnyElement, App, Context, Entity, Hsla, IntoElement, Pixels, Point, Render, SharedString, Task,
+    Window, div, hsla, img, point, px, relative, svg,
 };
 use i18n::t;
 use music::{AccountChoices, SignIn, SignInPrompt};
@@ -419,10 +419,7 @@ impl LoginView {
             .secondary()
             .small()
             .on_click(move |_, _, cx| {
-                cx.write_clipboard(
-                    gpui::ClipboardKind::Standard,
-                    ClipboardItem::new_string(url.clone()),
-                );
+                ui::ClipboardCopy::write(url.clone(), cx);
             })
     }
 

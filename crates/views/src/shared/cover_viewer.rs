@@ -10,9 +10,9 @@ use std::time::Instant;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Hsla, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent,
-    SharedString, Size, WeakEntity, Window, anchored, canvas, deferred, div, point, px, rems, size,
+    App, Context, DispatchPhase, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent, SharedString, Size,
+    WeakEntity, Window, anchored, canvas, deferred, div, point, px, rems, size,
 };
 use input::{COVER_VIEWER_CONTEXT, ToggleFullscreen, ZoomIn, ZoomOut, ZoomReset};
 use ui::FocusAfterFrame as _;
@@ -21,7 +21,7 @@ use ui::{
     css_ease_out, snapped,
 };
 
-use state::{Outcome, SessionEvent, Shelf, Sonora, Toasts};
+use state::{SessionEvent, Shelf, Sonora};
 
 use crate::chrome::{Footing, Timeline};
 use crate::shared::hero::{COVER_FLIGHT, PageHero};
@@ -674,11 +674,11 @@ impl Render for CoverViewer {
                         this.child(
                             button("cover-copy-address", "icons/copy.svg", "cover-copy-address")
                                 .on_click(move |_, _, cx| {
-                                    cx.write_clipboard(
-                                        gpui::ClipboardKind::Standard,
-                                        ClipboardItem::new_string(address.clone()),
+                                    crate::shared::copy_text(
+                                        address.clone(),
+                                        "toast-link-copied",
+                                        cx,
                                     );
-                                    Toasts::show(Outcome::Done, "toast-link-copied", cx);
                                 }),
                         )
                     })

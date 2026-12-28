@@ -13,7 +13,10 @@ use music::link::{self, Linked};
 use music::universal::{self, Lookup};
 
 use crate::settings::{is_own_link, read_theme_link};
-use crate::{AppSettings, Devices, Io, Outcome, Session, SessionState, Shelf, ThemeOffer, Toasts};
+use crate::{
+    AppSettings, Devices, Io, Outcome, Session, SessionEvent, SessionState, Shelf, ThemeOffer,
+    Toasts,
+};
 
 /// A page a link asked for, for the app to navigate to. It never carries a Jam or a short link.
 pub struct Opened(pub Linked);
@@ -37,14 +40,42 @@ pub struct Links {
     settings: Entity<AppSettings>,
     waiting: Option<Waiting>,
     following: Option<Task<()>>,
-    /// The share link the provider's server is making, copied once it arrives.
-    sharing: Option<Task<()>>,
     /// The sono.rs links asked for so far, keyed by what found them, so a menu that fetches one
     /// as it opens has it ready by the click.
     universal: HashMap<String, Universal>,
-    /// The universal link a click is waiting for, copied once it arrives.
-    copying: Option<String>,
+    /// Only the latest copy request may write to the clipboard or report its failure.
+    copying: Copying,
     theme: Option<ThemeOffer>,
+}
+
+/// The copy that is still waiting for an answer. Replacing a server copy drops its task,
+/// while a universal lookup may finish and fill the cache without copying anything.
+#[derive(Default)]
+enum Copying {
+    #[default]
+    None,
+    Server {
+        _task: Task<()>,
+    },
+    Universal(String),
+}
+
+impl Copying {
+    /// A universal result may copy only while its key is still the one requested.
+    fn take_universal(&mut self, key: &str) -> bool {
+        let wanted = matches!(self, Self::Universal(current) if current == key);
+        if wanted {
+            *self = Self::None;
+        }
+        wanted
+    }
+
+    /// A pending copy from an old account must not outlive that account.
+    fn session_changed(&mut self, event: &SessionEvent) {
+        if matches!(event, SessionEvent::SignedOut | SessionEvent::WentOffline) {
+            *self = Self::None;
+        }
+    }
 }
 
 /// A sono.rs link asked for.
@@ -68,15 +99,18 @@ impl Links {
     ) -> Self {
         cx.observe(&session, |this, _, cx| this.advance(cx))
             .detach();
+        cx.subscribe(&session, |this, _, event: &SessionEvent, _| {
+            this.copying.session_changed(event);
+        })
+        .detach();
         Self {
             session,
             devices,
             settings,
             waiting: None,
             following: None,
-            sharing: None,
             universal: HashMap::new(),
-            copying: None,
+            copying: Copying::None,
             theme: None,
         }
     }
@@ -139,7 +173,7 @@ impl Links {
     /// Asks the signed-in provider's server for a public link to `id` and copies it. A newer
     /// request replaces one still running, and a failure shows as a toast.
     pub fn share(&mut self, kind: MediaKind, id: String, cx: &mut Context<Self>) {
-        self.copying = None;
+        self.supersede_copy();
         let shares = self
             .session
             .read(cx)
@@ -149,10 +183,10 @@ impl Links {
             return Toasts::show(Outcome::Failed, "toast-share-failed", cx);
         };
         let work = async move { shares.server_share(kind, &id).await };
-        self.sharing = Some(Io::global(cx).load(
+        let task = Io::global(cx).load(
             work,
             |this: &mut Self, made, cx| {
-                this.sharing = None;
+                this.copying = Copying::None;
                 match made {
                     Ok(url) => {
                         cx.write_clipboard(
@@ -168,13 +202,14 @@ impl Links {
                 }
             },
             cx,
-        ));
+        );
+        self.copying = Copying::Server { _task: task };
     }
 
-    /// Drops the universal link a click is waiting for, so a copy made since wins and the late
-    /// answer only fills the cache.
+    /// Drops the copy a click is waiting for, so a copy made since wins. A universal lookup
+    /// still fills the cache when its answer arrives.
     pub fn supersede_copy(&mut self) {
-        self.copying = None;
+        self.copying = Copying::None;
     }
 
     /// Starts looking up the sono.rs link of `lookup` unless it is known or on its way, by its
@@ -204,19 +239,16 @@ impl Links {
         address: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.supersede_copy();
         if let Some(url) = instant(&lookup, address.as_deref()) {
-            self.copying = None;
             return copy_link(url, cx);
         }
         let key = universal_key(&lookup, address.as_deref());
         match self.universal.get(&key) {
-            Some(Universal::Found(url)) => {
-                self.copying = None;
-                copy_link(url.clone(), cx);
-            }
-            Some(Universal::Pending { .. }) => self.copying = Some(key),
+            Some(Universal::Found(url)) => copy_link(url.clone(), cx),
+            Some(Universal::Pending { .. }) => self.copying = Copying::Universal(key),
             Some(Universal::Missing) | None => {
-                self.copying = Some(key.clone());
+                self.copying = Copying::Universal(key.clone());
                 self.ask_universal(key, lookup, address, cx);
             }
         }
@@ -237,10 +269,7 @@ impl Links {
         let task = Io::global(cx).load(
             universal::resolve(lookup, address),
             move |this: &mut Self, found, cx| {
-                let wanted = this.copying.as_ref() == Some(&asked);
-                if wanted {
-                    this.copying = None;
-                }
+                let wanted = this.copying.take_universal(&asked);
                 let answer = match found {
                     Ok(url) => {
                         if wanted {
@@ -422,6 +451,86 @@ fn copy_link(url: String, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_latest_universal_copy_can_take_its_answer() {
+        let mut copying = Copying::Universal("one".into());
+        assert!(!copying.take_universal("two"));
+        assert!(matches!(copying, Copying::Universal(ref key) if key == "one"));
+        copying = Copying::Universal("two".into());
+        assert!(!copying.take_universal("one"));
+        assert!(copying.take_universal("two"));
+        assert!(!copying.take_universal("two"));
+    }
+
+    #[gpui::test]
+    fn replacing_a_server_copy_drops_its_callback(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        // The request can finish successfully or fail after a newer copy. Neither answer
+        // should reach the foreground callback that copies or posts a toast.
+        for succeeds in [true, false] {
+            let (send, receive) = futures::channel::oneshot::channel();
+            let applied = Rc::new(Cell::new(None));
+            let result = applied.clone();
+            let mut copying = Copying::Server {
+                _task: cx.foreground_executor().spawn(async move {
+                    result.set(receive.await.ok());
+                }),
+            };
+            cx.run_until_parked();
+            assert!(matches!(copying, Copying::Server { .. }));
+            copying = Copying::Universal("new".into());
+            assert!(copying.take_universal("new"));
+            let _ = send.send(succeeds);
+            cx.run_until_parked();
+            assert_eq!(applied.get(), None);
+        }
+
+        let applied = Rc::new(Cell::new(None));
+        let result = applied.clone();
+        let (send, receive) = futures::channel::oneshot::channel();
+        let _copying = Copying::Server {
+            _task: cx.foreground_executor().spawn(async move {
+                result.set(receive.await.ok());
+            }),
+        };
+        send.send(true).unwrap();
+        cx.run_until_parked();
+        assert_eq!(applied.get(), Some(true));
+    }
+
+    #[gpui::test]
+    fn an_account_change_discards_pending_copies(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        for event in [SessionEvent::SignedOut, SessionEvent::WentOffline] {
+            let applied = Rc::new(Cell::new(false));
+            let result = applied.clone();
+            let (send, receive) = futures::channel::oneshot::channel();
+            let mut copying = Copying::Server {
+                _task: cx.foreground_executor().spawn(async move {
+                    if receive.await.is_ok() {
+                        result.set(true);
+                    }
+                }),
+            };
+            cx.run_until_parked();
+            copying.session_changed(&SessionEvent::LocalChanged);
+            assert!(matches!(copying, Copying::Server { .. }));
+            copying.session_changed(&event);
+            assert!(matches!(copying, Copying::None));
+            let _ = send.send(());
+            cx.run_until_parked();
+            assert!(!applied.get());
+
+            let mut copying = Copying::Universal("old account".into());
+            copying.session_changed(&event);
+            assert!(!copying.take_universal("old account"));
+        }
+    }
 
     #[test]
     fn only_a_sonora_link_with_nothing_to_open_is_bare() {
