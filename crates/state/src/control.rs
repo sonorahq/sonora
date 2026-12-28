@@ -140,11 +140,10 @@ impl Control {
         let home = page.read(cx);
         let picks = home.quick_picks();
         let sections = home.sections();
-        let quick = i18n::t!("home-quick-picks");
         // Bound the work on the main thread even for a provider with very long shelves.
         const SHELVES: usize = 24;
         const CARDS: usize = 24;
-        std::iter::once((quick.as_ref(), picks.as_slice()))
+        std::iter::once(("home-quick-picks", picks.as_slice()))
             .chain(
                 sections
                     .iter()
@@ -157,10 +156,7 @@ impl Control {
                     .take(CARDS)
                     .filter_map(|card| home_hit(card, client.as_ref()))
                     .collect();
-                (!items.is_empty()).then(|| wire::HomeSection {
-                    title: title.to_owned(),
-                    items,
-                })
+                home_section(title, items)
             })
             .collect()
     }
@@ -1021,6 +1017,13 @@ fn typed(ids: Vec<String>) -> Vec<TrackId> {
     ids.into_iter().map(TrackId::from).collect()
 }
 
+fn home_section(title: &str, items: Vec<wire::Hit>) -> Option<wire::HomeSection> {
+    (!items.is_empty()).then(|| wire::HomeSection {
+        title: i18n::translate(title).to_string(),
+        items,
+    })
+}
+
 /// Only cards with a link the queue commands understand belong in the snapshot.
 fn home_hit(card: &music::GenreItem, client: &dyn MusicApi) -> Option<wire::Hit> {
     use music::GenreItem;
@@ -1555,6 +1558,32 @@ mod tests {
     use music::{LyricsLine, RomanizedText};
 
     use super::*;
+
+    #[test]
+    fn home_snapshot_translates_shelf_keys_and_keeps_provider_titles() {
+        let item = wire::Hit {
+            kind: Kind::Playlist,
+            id: "fixture".into(),
+            title: "Fixture".into(),
+            by: String::new(),
+            duration: None,
+            link: "https://example.com/playlist/fixture".into(),
+        };
+        assert_eq!(
+            home_section("home-newest-releases", vec![item.clone()])
+                .unwrap()
+                .title,
+            "Newest releases",
+        );
+        assert_eq!(
+            home_section("home-quick-picks", vec![item.clone()])
+                .unwrap()
+                .title,
+            "Quick picks",
+        );
+        let literal = "Mezclas para viajar";
+        assert_eq!(home_section(literal, vec![item]).unwrap().title, literal);
+    }
 
     #[test]
     fn queue_position_one_uses_the_next_placement() {
