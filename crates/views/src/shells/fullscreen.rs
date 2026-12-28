@@ -652,16 +652,14 @@ impl FullscreenView {
         };
         let pad = px(COVER_LAYER_PAD);
         let inset = (layout_side - raster_side) / 2. - pad;
-        let (album, small, local_id, named, animated_fallback) =
-            match self.playback.read(cx).shown_track(cx) {
-                Some(track) => {
-                    let local = track.id.as_ref().is_some_and(music::TrackId::is_local);
-                    let named = album_name(&track);
-                    let fallback = self.animated_fallback(&track, cx);
-                    (track.album_id, track.cover, local, named, fallback)
-                }
-                None => (None, None, false, SharedString::default(), None),
-            };
+        let (album, small, local_id, named) = match self.playback.read(cx).shown_track(cx) {
+            Some(track) => {
+                let local = track.id.as_ref().is_some_and(music::TrackId::is_local);
+                let named = album_name(&track);
+                (track.album_id, track.cover, local, named)
+            }
+            None => (None, None, false, SharedString::default()),
+        };
         let cover = self.cover.read(cx);
         let cover_large = album.as_ref().and_then(|album| cover.large_for(album));
         let cover_full = album.as_ref().and_then(|album| cover.full_for(album));
@@ -729,9 +727,6 @@ impl FullscreenView {
                                 .size(raster_side)
                                 .corner_radius(radius)
                                 .animated(alone)
-                                .when_some(animated_fallback.clone(), |art, fallback| {
-                                    art.animated_fallback(fallback)
-                                })
                                 .soft(waiting),
                         ),
                     )
@@ -750,10 +745,6 @@ impl FullscreenView {
                                                 .size(raster_side)
                                                 .corner_radius(radius)
                                                 .animated(true)
-                                                .when_some(
-                                                    animated_fallback.clone(),
-                                                    |art, fallback| art.animated_fallback(fallback),
-                                                )
                                                 .overlay(),
                                         )
                                         .motion((layer, revision), Motion::Slow, |art, t| {
@@ -962,40 +953,17 @@ impl FullscreenView {
     /// wherever the big cover shows or flies into it or out of it, since growing this small raster
     /// would show its pixels. It only marks where it stands and never flies itself,
     /// so it moves with the title when the bar lowers them.
-    fn strip_cover(
-        &self,
-        track: Option<&music::Track>,
-        side: Pixels,
-        hidden: bool,
-        cx: &App,
-    ) -> Flight {
-        let fallback = track.and_then(|track| self.animated_fallback(track, cx));
+    fn strip_cover(&self, track: Option<&music::Track>, side: Pixels, hidden: bool) -> Flight {
         Flight::new(
             "fullscreen-strip-cover",
             div().when(hidden, |this| this.invisible()).child(
                 Artwork::new(track.and_then(|track| track.cover.clone()))
                     .size(side)
-                    .animated(true)
-                    .when_some(fallback, |art, fallback| art.animated_fallback(fallback)),
+                    .animated(true),
             ),
         )
         .seen_as(STRIP_FLIGHT)
         .follows(false)
-    }
-
-    /// The album's own artwork to animate when `track`'s cover is a still, once the cover state
-    /// has loaded it. Local and embedded artwork keeps its own cover.
-    fn animated_fallback(&self, track: &music::Track, cx: &App) -> Option<SharedString> {
-        let local = track.id.as_ref().is_some_and(music::TrackId::is_local)
-            || track
-                .cover
-                .as_deref()
-                .is_some_and(|url| url.starts_with("file://"));
-        let album = track.album_id.as_ref().filter(|_| !local)?;
-        self.cover
-            .read(cx)
-            .album_large_for(album)
-            .map(SharedString::from)
     }
 
     /// The big cover flying down onto the bar's while a panel opens below `Room::Wide`, from
@@ -1007,13 +975,10 @@ impl FullscreenView {
             return None;
         }
         let origin = at.origin - self.root_origin.get();
-        let shown = self.playback.read(cx).shown_track(cx);
-        let track = shown.as_ref();
-        let fallback = track.and_then(|track| self.animated_fallback(track, cx));
-        let url = self
-            .large
-            .clone()
-            .or_else(|| track.and_then(|track| track.cover.clone().map(SharedString::from)));
+        let url = self.large.clone().or_else(|| {
+            let track = self.playback.read(cx).shown_track(cx)?;
+            track.cover.map(SharedString::from)
+        });
         let zoom = self.cover_zoom.get();
         Some(
             div().absolute().left(origin.x).top(origin.y).child(
@@ -1022,7 +987,6 @@ impl FullscreenView {
                     Artwork::new(url)
                         .size(at.size.width)
                         .animated(true)
-                        .when_some(fallback, |art, fallback| art.animated_fallback(fallback))
                         .corner_radius(zoom.radius(
                             Self::cover_round(at.size.width, cx.theme()),
                             cx.theme().cover_radius(bar_side),
@@ -1074,7 +1038,7 @@ impl FullscreenView {
                     .cursor_pointer()
                     .on_click(move |_, _, cx| open_album(album.as_str(), cx))
             })
-            .child(self.strip_cover(track, side, self.landing || self.panel.is_none(), cx))
+            .child(self.strip_cover(track, side, self.landing || self.panel.is_none()))
             .children(members::picked_by(cx).filter(|_| room > 0.).map(|added| {
                 jam::stamp("strip-adder", &added, side, theme.background, window, cx)
             }));

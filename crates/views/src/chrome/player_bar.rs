@@ -13,8 +13,8 @@ use gpui::{Div, Window, div, px, rems};
 use i18n::t;
 use input::ToggleFullscreen;
 use state::{
-    AppSettings, Cover, Item, Playback, PlayerBarIsland, PlayerBarLayout, Queue, QueuePosition,
-    Slot, Sonora, Variant,
+    AppSettings, Item, Playback, PlayerBarIsland, PlayerBarLayout, Queue, QueuePosition, Slot,
+    Sonora, Variant,
 };
 use ui::{
     Artwork, Button, Flight, Glass as _, Pinnable, Popup, Room, Scrollbar, ScrubberState, Sprung,
@@ -123,8 +123,6 @@ pub(crate) struct BarParts {
 
 pub(crate) struct PlayerBar {
     playback: Entity<Playback>,
-    /// The playing album's own artwork, which may animate where the track's cover is a still.
-    cover: Entity<Cover>,
     settings: Entity<AppSettings>,
     track_menu: ItemMenu,
     sessions: Entity<SessionsButton>,
@@ -171,9 +169,7 @@ impl PlayerBar {
         let library = Sonora::global(cx).library.clone();
         let settings = Sonora::global(cx).settings.clone();
         let devices = Sonora::global(cx).devices.clone();
-        let cover = Sonora::global(cx).cover.clone();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
-        cx.observe(&cover, |_, _, cx| cx.notify()).detach();
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
         cx.observe(&queue, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
@@ -209,7 +205,6 @@ impl PlayerBar {
 
         Self {
             playback,
-            cover,
             settings,
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             sessions,
@@ -423,20 +418,6 @@ impl PlayerBar {
         let shown = self.playback.read(cx).shown_track(cx);
         let track = shown.as_ref();
         let cover = track.and_then(|track| track.cover.clone());
-        let local = track.is_some_and(|track| {
-            track.id.as_ref().is_some_and(music::TrackId::is_local)
-                || track
-                    .cover
-                    .as_deref()
-                    .is_some_and(|url| url.starts_with("file://"))
-        });
-        let animated_fallback = match local {
-            true => None,
-            false => track
-                .and_then(|track| track.album_id.as_ref())
-                .and_then(|album| self.cover.read(cx).album_large_for(album))
-                .map(SharedString::from),
-        };
         let album = track.map(|track| match track.album.is_empty() {
             true => t!("song-view-album"),
             false => SharedString::from(track.album.clone()),
@@ -471,14 +452,9 @@ impl PlayerBar {
                 // while that one is in the air.
                 Flight::new(
                     "now-playing-cover",
-                    div().when(away, |this| this.invisible()).child(
-                        Artwork::new(cover)
-                            .size(artwork)
-                            .animated(true)
-                            .when_some(animated_fallback, |art, fallback| {
-                                art.animated_fallback(fallback)
-                            }),
-                    ),
+                    div()
+                        .when(away, |this| this.invisible())
+                        .child(Artwork::new(cover).size(artwork).animated(true)),
                 )
                 .seen_as(COVER_FLIGHT)
                 // The island rides along with the sheet as a sidebar slides, and a cover that flew

@@ -394,22 +394,6 @@ impl MiniPlayer {
         url.map(Into::into)
     }
 
-    /// The album's own artwork to animate when the track's cover is a still. Local and embedded
-    /// artwork keeps its own cover.
-    fn cover_fallback(&self, cx: &App) -> Option<SharedString> {
-        let track = self.playback.read(cx).shown_track(cx)?;
-        let local = track.id.as_ref().is_some_and(music::TrackId::is_local)
-            || track
-                .cover
-                .as_deref()
-                .is_some_and(|url| url.starts_with("file://"));
-        let album = track.album_id.as_ref().filter(|_| !local)?;
-        self.cover
-            .read(cx)
-            .album_large_for(album)
-            .map(SharedString::from)
-    }
-
     /// The cover, `grown` of the way from its square framed between the header and the controls
     /// to a square that fills the whole window, which it covers once the controls sleep. It
     /// stands under the rest of the player and moves through layout. `None` until the window has
@@ -441,9 +425,6 @@ impl MiniPlayer {
                     .size(side)
                     .flex_none()
                     .animated(true)
-                    .when_some(self.cover_fallback(cx), |art, fallback| {
-                        art.animated_fallback(fallback)
-                    })
                     // One decode at the size it fills, so growing never loads it afresh.
                     .sampled_at(fill)
                     .corner_radius(theme.cover_radius(framed) * (1. - grown)),
