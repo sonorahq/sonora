@@ -580,6 +580,13 @@ fn stamp() -> i64 {
         .as_secs() as i64
 }
 
+/// What a caller waiting for a change hears when there was nothing to ask the provider.
+fn settled(succeeded: bool) -> oneshot::Receiver<bool> {
+    let (completion, result) = oneshot::channel();
+    completion.send(succeeded).ok();
+    result
+}
+
 /// Reports whether a provider accepted a favorite update when a caller is waiting for it.
 fn finish_save(completion: Option<oneshot::Sender<bool>>, succeeded: bool) {
     if let Some(completion) = completion {
@@ -2438,15 +2445,16 @@ impl Library {
         }
     }
 
-    /// Creates a playlist called `name` and fills it with `addition`, which may be empty.
+    /// Creates a playlist called `name` and fills it with `addition`, which may be empty. The
+    /// receiver hears whether the provider made it.
     pub fn create_playlist(
         &mut self,
         name: String,
         addition: Addition,
         shelf: Shelf,
         cx: &mut Context<Self>,
-    ) {
-        self.mutate_playlist(
+    ) -> oneshot::Receiver<bool> {
+        self.change_playlist(
             PlaylistMutation {
                 action: "create playlist",
                 done: Some("toast-playlist-created"),
@@ -2514,7 +2522,7 @@ impl Library {
                 }
             },
             cx,
-        );
+        )
     }
 
     /// Opens a playlist in the rules editor: the provider's smart view lands in
@@ -2791,9 +2799,15 @@ impl Library {
         );
     }
 
-    pub fn rename_playlist(&mut self, id: ItemId, name: String, cx: &mut Context<Self>) {
+    /// Renames a playlist. The receiver hears whether the provider did.
+    pub fn rename_playlist(
+        &mut self,
+        id: ItemId,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
         let renamed = (id.clone(), name.clone());
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "rename playlist",
                 done: Some("toast-playlist-renamed"),
@@ -2808,13 +2822,20 @@ impl Library {
                 this.amend_playlist(&id, |playlist| playlist.name = name, cx);
             },
             cx,
-        );
+        )
     }
 
-    pub fn set_playlist_public(&mut self, id: ItemId, public: bool, cx: &mut Context<Self>) {
+    /// Shows a playlist to everyone or to the listener alone. The receiver hears whether the
+    /// provider changed it.
+    pub fn set_playlist_public(
+        &mut self,
+        id: ItemId,
+        public: bool,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
         let changed = id.clone();
         let visibility = self.feature::<dyn PlaylistVisibility>(Shelf::of(&id), cx);
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "change playlist visibility",
                 done: Some("toast-playlist-visibility"),
@@ -2833,7 +2854,7 @@ impl Library {
                 this.amend_playlist(&changed, |playlist| playlist.public = public, cx);
             },
             cx,
-        );
+        )
     }
 
     /// Saves what the edit dialog changed about a playlist: a new name, a new cover or both, in
@@ -2955,21 +2976,21 @@ impl Library {
         playlist_id: ItemId,
         mut addition: Addition,
         cx: &mut Context<Self>,
-    ) {
+    ) -> oneshot::Receiver<bool> {
         // a track whose removal from the playlist still waits on its toast is only taken back
         if let Addition::Tracks(ids) = &mut addition {
             let back = self.take_back_tracks(&playlist_id, ids, cx);
             ids.retain(|id| !back.contains(id));
         }
         if addition.is_empty() {
-            return;
+            return settled(true);
         }
         if self
             .playlist(&playlist_id)
             .is_some_and(|playlist| playlist.read_only)
         {
             Toasts::show(Outcome::Info, "toast-playlist-ruled", cx);
-            return;
+            return settled(false);
         }
         let added = playlist_id.clone();
         let shelf = Shelf::of(&playlist_id);
@@ -2986,7 +3007,7 @@ impl Library {
             .playlist(&playlist_id)
             .map(|playlist| playlist.name.clone());
         let target = Some(Target::Playlist(SharedString::from(playlist_id.text())));
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "add track to playlist",
                 done: Some("toast-track-added"),
@@ -3026,7 +3047,7 @@ impl Library {
                 }
             },
             cx,
-        );
+        )
     }
 
     /// Adds a track to a playlist and takes it out of `leaving`, reported in one toast whose
@@ -3827,9 +3848,14 @@ impl Library {
         }
     }
 
-    pub fn delete_playlist(&mut self, id: ItemId, cx: &mut Context<Self>) {
+    /// Deletes a playlist. The receiver hears whether the provider did.
+    pub fn delete_playlist(
+        &mut self,
+        id: ItemId,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
         let deleted = id.clone();
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "delete playlist",
                 done: Some("toast-playlist-deleted"),
@@ -3841,7 +3867,7 @@ impl Library {
             move |client| async move { client.delete_playlist(id.as_str()).await },
             move |this, _, cx| this.forget_playlist(&deleted, cx),
             cx,
-        );
+        )
     }
 
     pub fn add_playlist_to_library(&mut self, playlist: Playlist, cx: &mut Context<Self>) {
@@ -3966,6 +3992,11 @@ impl Library {
         held.ready()
             .and_then(|ready| ready.albums.find(id))
             .or_else(|| held.starred.albums.find(id))
+    }
+
+    /// The ids of a playlist's tracks once they have been read, with every edit made here since.
+    pub(crate) fn contents(&self, playlist_id: &ItemId) -> Option<&HashSet<TrackId>> {
+        Some(&self.contents.get(playlist_id)?.tracks)
     }
 
     pub fn holds(&self, playlist_id: &ItemId, track_id: &TrackId) -> Option<bool> {
@@ -4214,6 +4245,38 @@ impl Library {
         self.held_mut(Shelf::of(id))
             .ready_mut()
             .map(|ready| &mut ready.playlists)
+    }
+
+    /// Runs one playlist change as [`Self::mutate_playlist`] does, for a caller that waits for its
+    /// end. The receiver hears whether the provider made the change, and `false` at once for one
+    /// that was turned away.
+    fn change_playlist<F, R, T, A>(
+        &mut self,
+        mutation_info: PlaylistMutation,
+        mutation: F,
+        on_done: A,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool>
+    where
+        F: FnOnce(Arc<dyn MusicApi>) -> R + Send + 'static,
+        R: Future<Output = anyhow::Result<T>> + Send + 'static,
+        T: Send + 'static,
+        A: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        let (completion, changed) = oneshot::channel();
+        self.mutate_playlist_result(
+            mutation_info,
+            mutation,
+            |this, result, cx| {
+                let done = result.is_ok();
+                if let Ok(outcome) = result {
+                    on_done(this, outcome, cx);
+                }
+                completion.send(done).ok();
+            },
+            cx,
+        );
+        changed
     }
 
     /// Runs one playlist change on the provider, and answers whether it started. Another change
