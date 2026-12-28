@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- List Home recommendations from the command line with `sonora home`.
 - Animated covers from Subsonic servers play on the player and headers.
 - Lyrics follow the seek bar while you drag it.
 - Pick Fluid or Classic for the seek and volume bars.

@@ -43,6 +43,7 @@ pub struct Control {
     session: Entity<Session>,
     playback: Entity<Playback>,
     library: Entity<Library>,
+    home: Option<gpui::WeakEntity<crate::Home>>,
     /// Queue commands and searches still fetching, each removing itself once it answers.
     pending: HashMap<u64, Task<()>>,
     issued: u64,
@@ -114,6 +115,7 @@ impl Control {
             session,
             playback,
             library,
+            home: None,
             pending: HashMap::new(),
             issued: 0,
             switching: None,
@@ -121,6 +123,46 @@ impl Control {
             watching: None,
             _session,
         }
+    }
+
+    /// Read the same shelves the window draws without keeping the window's feed alive.
+    pub fn set_home(&mut self, home: gpui::WeakEntity<crate::Home>) {
+        self.home = Some(home);
+    }
+
+    fn home(&self, cx: &App) -> Vec<wire::HomeSection> {
+        let Some(page) = self.home.as_ref().and_then(|home| home.upgrade()) else {
+            return Vec::new();
+        };
+        let Some(client) = self.session.read(cx).browsing_client() else {
+            return Vec::new();
+        };
+        let home = page.read(cx);
+        let picks = home.quick_picks();
+        let sections = home.sections();
+        let quick = i18n::t!("home-quick-picks");
+        // Bound the work on the main thread even for a provider with very long shelves.
+        const SHELVES: usize = 24;
+        const CARDS: usize = 24;
+        std::iter::once((quick.as_ref(), picks.as_slice()))
+            .chain(
+                sections
+                    .iter()
+                    .map(|section| (section.title.as_str(), section.items.as_slice())),
+            )
+            .take(SHELVES)
+            .filter_map(|(title, cards)| {
+                let items: Vec<_> = cards
+                    .iter()
+                    .take(CARDS)
+                    .filter_map(|card| home_hit(card, client.as_ref()))
+                    .collect();
+                (!items.is_empty()).then(|| wire::HomeSection {
+                    title: title.to_owned(),
+                    items,
+                })
+            })
+            .collect()
     }
 
     /// Follows what plays for a `sonora watch`: what plays now at once, then again on every
@@ -196,6 +238,7 @@ impl Control {
             Request::Queue(command) => return self.queue(command, reply, cx),
             Request::Playlists(command) => return self.playlists(command, reply, cx),
             Request::Provider(command) => return self.provider(command, reply, cx),
+            Request::Home => Reply::Value(Value::Home(self.home(cx))),
             Request::Search(query) => return self.search(query, reply, cx),
             Request::Session(command) => session(command, cx),
             Request::Lyrics => return lyrics(self.playback.read(cx), reply, cx),
@@ -978,15 +1021,51 @@ fn typed(ids: Vec<String>) -> Vec<TrackId> {
     ids.into_iter().map(TrackId::from).collect()
 }
 
+/// Only cards with a link the queue commands understand belong in the snapshot.
+fn home_hit(card: &music::GenreItem, client: &dyn MusicApi) -> Option<wire::Hit> {
+    use music::GenreItem;
+    let (kind, id, title, by, duration) = match card {
+        GenreItem::Genre(_) | GenreItem::Station(_) => return None,
+        GenreItem::Track(track) => (
+            Kind::Song,
+            track.id.as_ref()?.to_string(),
+            track.name.clone(),
+            track.artists.to_string(),
+            Some(track.duration.as_secs()),
+        ),
+        GenreItem::Album(album) => (
+            Kind::Album,
+            album.id.to_string(),
+            album.name.clone(),
+            album.artists.clone(),
+            None,
+        ),
+        GenreItem::Artist(artist) => (
+            Kind::Artist,
+            artist.id.to_string(),
+            artist.name.clone(),
+            String::new(),
+            None,
+        ),
+        GenreItem::Playlist(list) => (
+            Kind::Playlist,
+            list.id.to_string(),
+            list.name.clone(),
+            list.owner.clone(),
+            None,
+        ),
+    };
+    linked_hit(client, kind, id, title, by, duration)
+}
+
 /// A search hit as the command line lists it, or `None` for one with no link to act on, as an
 /// artist drawn from a track that names no id or a radio station. A provider's station has no
 /// list a command could queue.
 fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
-    let (kind, media, id, title, by, duration) = match hit {
+    let (kind, id, title, by, duration) = match hit {
         Hit::Radio(_) | Hit::Station(_) | Hit::Account(_) => return None,
         Hit::Song(track) => (
             Kind::Song,
-            MediaKind::Track,
             track.id?.to_string(),
             track.name,
             track.artists.to_string(),
@@ -994,7 +1073,6 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
         ),
         Hit::Album(album) => (
             Kind::Album,
-            MediaKind::Album,
             album.id.to_string(),
             album.name,
             album.artists,
@@ -1002,7 +1080,6 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
         ),
         Hit::Artist(artist) => (
             Kind::Artist,
-            MediaKind::Artist,
             artist.id?.to_string(),
             artist.name,
             String::new(),
@@ -1010,12 +1087,28 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
         ),
         Hit::Playlist(playlist) => (
             Kind::Playlist,
-            MediaKind::Playlist,
             playlist.id.to_string(),
             playlist.name,
             playlist.owner,
             None,
         ),
+    };
+    linked_hit(client, kind, id, title, by, duration)
+}
+
+fn linked_hit(
+    client: &dyn MusicApi,
+    kind: Kind,
+    id: String,
+    title: String,
+    by: String,
+    duration: Option<u64>,
+) -> Option<wire::Hit> {
+    let media = match kind {
+        Kind::Song => MediaKind::Track,
+        Kind::Album => MediaKind::Album,
+        Kind::Artist => MediaKind::Artist,
+        Kind::Playlist => MediaKind::Playlist,
     };
     let link = client.share_url(media, &id)?;
     Some(wire::Hit {

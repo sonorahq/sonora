@@ -155,6 +155,8 @@ enum Sub {
         #[command(flatten)]
         searched: Searched,
     },
+    /// List the linkable items on Home, grouped by shelf.
+    Home,
     /// Search the current provider. Each hit ends in the link `add` and `play-next` take.
     Search {
         /// Words to look for; quote them when they hold characters the shell reads, such as
@@ -413,6 +415,7 @@ fn into_command(args: Args, line: &mut Command) -> Result<CommandType, clap::Err
         Sub::PlayNext { items, searched } => {
             Request::Queue(QueueCommand::PlayNext(searched.or(items)))
         }
+        Sub::Home => Request::Home,
         Sub::Search { query, kind, limit } => Request::Search(SearchQuery {
             text: query.join(" "),
             kind: kind.map(Kind::from),
@@ -591,6 +594,16 @@ mod tests {
             Ok(command) => command,
             Err(_) => panic!("arguments should parse"),
         }
+    }
+
+    #[test]
+    fn home_json_requests_a_single_snapshot() {
+        let CommandType::Remote(request, format) = parsed(&["home", "--json"]) else {
+            panic!("`sonora home --json` should ask the running Sonora");
+        };
+        assert_eq!(request, Request::Home);
+        assert_eq!(format, Format::Json);
+        assert!(!request.streams());
     }
 
     #[test]

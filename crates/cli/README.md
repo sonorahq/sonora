@@ -45,6 +45,7 @@ sonora search crescent shaped depression | fzf | awk '{print $NF}' | xargs sonor
 | `sonora add -s <query> [-t TYPE]` | Queue the best hit of a search, the one `search` lists first |
 | `sonora play -s <query> --local` | Search the local library instead of the current provider; `add` and `play-next` take `--local` too |
 | `sonora search <query> [-t TYPE] [-n N]` | Search the current provider |
+| `sonora home` | List the current Home shelves |
 | `sonora providers` | List the providers and which one is current |
 | `sonora provider [slug]` | Print the current provider, or switch to one that has an account |
 | `sonora completions <shell>` | Print a completion script for bash, zsh, fish, elvish or PowerShell |
@@ -104,6 +105,14 @@ track, so `-10` near the start goes back to it. Bound to keys, as in Hyprland:
 bind = SUPER, right, exec, sonora seek +10
 bind = SUPER, left, exec, sonora seek -10
 ```
+
+### Home
+
+`sonora home --json` returns the current Home shelves in order, starting with Quick picks when
+available. Each shelf has a `title` and an array of `items` with the same fields as search hits.
+The snapshot considers the first 24 shelves and the first 24 cards on each.
+Only items with a share link are listed, and empty shelves are skipped. The command reads the
+running app without refreshing it. While Home loads, the array may be partial or empty.
 
 ### Searching
 

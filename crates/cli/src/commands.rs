@@ -39,6 +39,8 @@ pub enum Request {
     Queue(QueueCommand),
     /// Commands serving provider manipulation
     Provider(ProviderCommand),
+    /// The current Home shelves, as `sonora home` lists them.
+    Home,
     /// A search on the current provider. Stands for `sonora search <query>`
     Search(SearchQuery),
     /// What plays, sent again every time it changes, until the command line hangs up. Stands
