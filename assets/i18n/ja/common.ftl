@@ -218,7 +218,7 @@ kind-album = アルバム
 kind-playlist = プレイリスト
 
 kind-folder = フォルダ
-kind-station = ステーション
+kind-station = ラジオステーション
 kind-provider-station = ステーション
 # song languages
 language-ar = アラビア語
