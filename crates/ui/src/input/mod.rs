@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::actions;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, Global,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString,
-    UTF16Selection, Window, point, px,
+    App, Bounds, Context, EntityInputHandler, FocusHandle, Focusable, Global, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, UTF16Selection, Window,
+    point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -750,10 +750,7 @@ impl Input {
         if range.is_empty() {
             return false;
         }
-        cx.write_clipboard(
-            gpui::ClipboardKind::Standard,
-            ClipboardItem::new_string(self.content[range].to_owned()),
-        );
+        crate::ClipboardCopy::write(self.content[range].to_owned(), cx);
         true
     }
 
@@ -984,7 +981,7 @@ impl Input {
         }
         cx.write_clipboard(
             gpui::ClipboardKind::Primary,
-            ClipboardItem::new_string(self.content[range].to_owned()),
+            gpui::ClipboardItem::new_string(self.content[range].to_owned()),
         );
     }
 
@@ -1142,7 +1139,7 @@ impl EntityInputHandler for Input {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use gpui::{AppContext as _, GlobalContext as _, TestAppContext};
 
     use super::*;
 
@@ -1221,6 +1218,43 @@ mod tests {
         assert_eq!(offset_to_utf16("😀a", 99), 3);
         assert_eq!(offset_from_utf16("", 25), 0);
         assert_eq!(offset_to_utf16("", 25), 0);
+    }
+
+    #[gpui::test]
+    fn only_a_nonempty_standard_copy_notifies_the_app(cx: &mut TestAppContext) {
+        #[derive(Default)]
+        struct Copies(usize);
+        impl Global for Copies {}
+
+        cx.update(|cx| {
+            cx.set_global(Copies::default());
+            crate::ClipboardCopy::observe(
+                |cx| cx.update_global::<Copies, _>(|copies, _| copies.0 += 1),
+                cx,
+            );
+        });
+        let input = cx.new(|cx| Input::new("hint", cx));
+        input.update(cx, |input, cx| {
+            input.set_text("hello", cx);
+            input.selected_range = 0..0;
+            assert!(!input.write_selection(cx));
+            assert_eq!(cx.global::<Copies>().0, 0);
+
+            input.selected_range = 0..5;
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            {
+                input.publish_selection(cx);
+                assert_eq!(cx.global::<Copies>().0, 0);
+            }
+            assert!(input.write_selection(cx));
+            assert_eq!(cx.global::<Copies>().0, 1);
+            assert_eq!(
+                cx.read_clipboard(gpui::ClipboardKind::Standard)
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("hello"),
+            );
+        });
     }
 
     /// Windows asks where the caret is as a composition opens, before any text is there, and

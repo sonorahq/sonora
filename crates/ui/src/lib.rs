@@ -4,6 +4,7 @@ mod badge;
 mod button;
 mod card;
 mod checkbox;
+mod clipboard;
 mod clipped_text;
 mod controls;
 mod deck;
@@ -92,6 +93,7 @@ pub use button::{Button, SMALL_INSET};
 pub use card::CARD_GROUP;
 pub use card::Card;
 pub use checkbox::Checkbox;
+pub use clipboard::ClipboardCopy;
 pub use clipped_text::ClippedText;
 pub use controls::WindowControls;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

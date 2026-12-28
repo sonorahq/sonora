@@ -605,4 +605,11 @@ pub fn init(
         wake,
         autostart,
     });
+    ui::ClipboardCopy::observe(
+        |cx| {
+            let links = Sonora::global(cx).links.clone();
+            links.update(cx, |links, _| links.supersede_copy());
+        },
+        cx,
+    );
 }

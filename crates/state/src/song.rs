@@ -229,7 +229,8 @@ impl SongDetail {
         self.lyrics_task.is_some()
     }
 
-    /// Finds the open song's lyrics on demand. Leaving or clearing the page cancels the request.
+    /// Finds the open song's lyrics for a clipboard copy on demand. Leaving or clearing the
+    /// page cancels the request; a newer copy supersedes its result.
     pub fn load_lyrics(
         &mut self,
         done: impl FnOnce(Result<music::Lyrics, LyricsState>, &mut App) + 'static,
@@ -243,11 +244,14 @@ impl SongDetail {
             return;
         };
         let lookup = sonora.lyrics.read(cx).for_song(id, track, cx);
+        let links = sonora.links.clone();
+        let request = links.update(cx, |links, _| links.begin_lyrics_copy());
         self.lyrics_task = Some(cx.spawn(async move |this, cx| {
             let result = lookup.await;
             this.update(cx, |this, cx| {
                 this.lyrics_task = None;
-                if Sonora::global(cx).settings.read(cx).lyrics_enabled() {
+                let wanted = links.update(cx, |links, _| links.take_lyrics_copy(&request));
+                if wanted && Sonora::global(cx).settings.read(cx).lyrics_enabled() {
                     done(result, cx);
                 }
                 cx.notify();
