@@ -47,6 +47,8 @@ pub struct Outputs {
     /// The picked device's stream, kept open until the engines have joined it.
     handover: Option<(Opened, Task<()>)>,
     listing: Option<Task<()>>,
+    /// Who waits for `listing`. A read that replaces it answers them too.
+    waiting: Vec<oneshot::Sender<()>>,
     _watch: Task<()>,
     /// Why the chosen device could not be taken for direct output, the last time it tried. It is
     /// toasted when it first appears.
@@ -114,6 +116,7 @@ impl Outputs {
             holding: None,
             handover: None,
             listing: None,
+            waiting: Vec::new(),
             hold_failure: output::hold_failure(),
             rate_failure: output::rate_failure(),
             _quit: quit,
@@ -516,10 +519,11 @@ impl Outputs {
     /// Reads the system's devices again, with what the sound server says of its sinks, as when a
     /// settings page comes into view. A saved device that can never be found again, such as an
     /// ALSA device saved before a sound server played, is forgotten here, and the system's
-    /// default plays in its place. The receiver hears once the list is in, or closes when a later
+    /// default plays in its place. The receiver hears once the list is in, also when a later
     /// read took over.
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<()> {
         let (completion, read) = oneshot::channel();
+        self.waiting.push(completion);
         let selected = self.selected.clone();
         let listed = cx.background_executor().spawn(async move {
             let retired = selected.filter(|id| output::retired(id));
@@ -544,7 +548,9 @@ impl Outputs {
                     this.devices = devices;
                     cx.notify();
                 }
-                completion.send(()).ok();
+                for waiting in this.waiting.drain(..) {
+                    waiting.send(()).ok();
+                }
             })
             .ok();
         }));

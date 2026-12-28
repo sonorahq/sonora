@@ -418,9 +418,10 @@ impl Control {
 
         if let PlaylistCommand::Create { tracks, .. } | PlaylistCommand::AddTracks { tracks, .. } =
             &command
-            && let Some(foreign) = tracks
-                .iter()
-                .find(|id| Shelf::of_track(&TrackId::from(*id)) != shelf)
+            && let Some(foreign) = tracks.iter().find(|id| {
+                let track = TrackId::from(*id);
+                track.is_station() || Shelf::of_track(&track) != shelf
+            })
         {
             let failure = Failure::ForeignTrack(foreign.clone());
             reply.send(Reply::Failed(failure)).ok();
@@ -538,8 +539,11 @@ impl Control {
         }
         let library = self.library.read(cx);
         let streaming = library.state(Shelf::Streaming).playlists();
-        let arriving = self.session.read(cx).is_pending()
-            || library.waiting(Shelf::Streaming, LibraryPart::Playlists, cx);
+        let session = self.session.read(cx);
+        // with no client, as when the account cannot be reached, nothing is on its way
+        let arriving = session.is_pending()
+            || (session.client().is_some()
+                && library.waiting(Shelf::Streaming, LibraryPart::Playlists, cx));
         if streaming.is_empty() && arriving {
             return;
         }
@@ -641,7 +645,6 @@ impl Control {
         let key = self.issued;
         self.issued += 1;
         let task = cx.spawn(async move |this, cx| {
-            // a later read that took over leaves the list as fresh as this one would
             read.await.ok();
             this.update(cx, |this, cx| {
                 this.pending.remove(&key);
