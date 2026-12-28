@@ -52,11 +52,28 @@ libc.workspace = true
 souvlaki.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Media", "Storage_Streams", "Win32_System_WinRT"] }
+windows = { workspace = true, features = [
+    "Media",
+    "Storage_Streams",
+    "UI_ViewManagement",
+    "Win32_System_WinRT",
+] }
 windows-sys.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2-app-kit = { workspace = true, features = [
+    "NSColor",
+    "NSColorSpace",
+    "objc2-core-foundation",
+] }
 objc2-core-foundation.workspace = true
+objc2-foundation = { workspace = true, features = [
+    "block2",
+    "NSNotification",
+    "NSOperation",
+    "NSString",
+] }
 objc2-io-kit.workspace = true
 
 [build-dependencies]

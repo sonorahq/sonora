@@ -1,3 +1,4 @@
+mod accent;
 mod ahead;
 mod ai_filter;
 mod artist;
@@ -380,6 +381,7 @@ pub fn init(
     let settings = cx.new(|cx| {
         let mut settings = AppSettings::load(database.clone());
         settings.watch_files(cx);
+        accent::watch(cx);
         settings.report_broken(cx);
         settings.save_state_on_quit(cx);
         settings
