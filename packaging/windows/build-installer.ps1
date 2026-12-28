@@ -37,6 +37,12 @@ try {
 }
 
 $env:SONORA_VERSION = $Version.TrimStart("v")
+if (-not $env:SONORA_ARCH) {
+    $env:SONORA_ARCH = "x64compatible"
+}
+if (-not $env:SONORA_SETUP) {
+    $env:SONORA_SETUP = "Sonora-Setup-$env:SONORA_VERSION-x64"
+}
 $env:SONORA_LICENSES = (Resolve-Path (Join-Path $root "target/licenses")).Path
 $env:SONORA_EXE = $source.Path
 $env:SONORA_DIST = (Resolve-Path $outputPath).Path
