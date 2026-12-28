@@ -64,7 +64,6 @@ nav-new = Redaktionstipps
 nav-search = Suche
 nav-releases = Neuerscheinungen
 nav-library = Deine Bibliothek
-sidebar-library = Bibliothek
 nav-settings = Einstellungen
 account-view = Konto anzeigen
 account-manage = Konten verwalten
@@ -99,9 +98,7 @@ panels-slot-title-start = Titelleiste, Anfang
 panels-slot-title-center = Titelleiste, Mitte
 panels-slot-title-end = Titelleiste, Ende
 panels-slot-sidebar = Seitenleiste
-panels-slot-library = Bibliothek in der Seitenleiste
 panels-slot-player = Playerleiste
-panels-slot-player-end = Playerleiste, Ende
 
 # library
 library-liked-songs = Favoriten

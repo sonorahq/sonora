@@ -473,7 +473,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Control remoto de Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Sesiones
-settings-sessions-button = Mostrar el botón de Sesiones
 settings-sessions-official = Usar el servidor oficial de Sonora Sessions
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Menú contextual adaptativo

@@ -58,7 +58,6 @@ nav-releases = Noves publicacions
 nav-home = Inici
 nav-search = Cerca
 nav-library = La teva biblioteca
-sidebar-library = Biblioteca
 nav-settings = Configuració
 account-manage = Gestiona els comptes
 account-label-numbered = { $label } ({ $number })
