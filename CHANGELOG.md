@@ -47,6 +47,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local MP3 files no longer end early or restart when you seek.
 - The next song no longer sounds after you turn autoplay off.
 - Songs no longer restart or skip as a Spotify Jam ends.
+- Opening the mini player on Windows no longer closes Sonora.
 
 ## [0.55.2] - 2026-12-27
 
