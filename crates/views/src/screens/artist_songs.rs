@@ -10,7 +10,8 @@ use router::{Destination, amend};
 use state::{AppSettings, ArtistSongs, DownloadsChanged, Origin, Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, FilterChange, InlineLinks, Label, Listing as _, MIN_CONTENT, Pending,
-    Popovers, Scrollbar, Spinner, TableDelegate, TableEvent, TableState, runtime, total,
+    Popovers, Scrollbar, Skeleton, Smooth as _, TableDelegate, TableEvent, TableState, runtime,
+    total,
 };
 
 use crate::chrome::tools::{self, Sliders};
@@ -40,7 +41,8 @@ impl Tracks for AllTracks {
     }
 
     fn is_loading(&self, cx: &App) -> bool {
-        self.0.read(cx).is_loading()
+        let songs = self.0.read(cx);
+        songs.is_loading() && songs.songs().is_empty()
     }
 
     fn pending(&self, cx: &App) -> Option<Pending> {
@@ -190,7 +192,8 @@ impl ArtistSongsView {
         }
         self.table
             .filter(FilterChange::Flag(FAVORITES, favorites), cx);
-        self.songs.update(cx, |songs, cx| songs.open(&id, cx));
+        self.songs
+            .update(cx, |songs, cx| songs.open(&id, favorites, cx));
         cx.notify();
     }
 
@@ -222,8 +225,8 @@ impl ArtistSongsView {
                 InlineLinks::artists("artist-songs-artist", &[link], name, color)
             });
         }
-        // every favorite is here from the start, and of the rest nobody knows how many there are
-        // until they are all read
+        // the favorites are here from the start, and nobody knows how many songs there are until
+        // they are all read
         if favorites || !songs.is_loading() {
             let kept = delegate.kept();
             let listed = kept.iter().filter_map(|&row| source.peek(row, cx));
@@ -240,21 +243,10 @@ impl ArtistSongsView {
             &self.table,
             self.playback.clone(),
         );
-        // The queue does not grow with the list, so until that is whole the artist plays as on their
-        // own page. A sorted or filtered list has to be whole first. The favorites always are.
-        let (play, shuffle) = match songs.is_loading() && !favorites {
-            true => {
-                let changed = self.table.sorting(cx).is_some() || self.table.narrowed(cx);
-                let origin = source.whence(cx).filter(|_| !changed);
-                (
-                    play.load_origin(origin.clone()),
-                    shuffle.load_origin(origin),
-                )
-            }
-            false => (play, shuffle),
-        };
 
-        let cover = artist.and_then(|artist| artist.cover_large.clone());
+        let theme = *cx.theme();
+        let cover = songs.cover().map(str::to_owned);
+        let painting = songs.is_painting();
         PageHero::new(
             "artist-songs-hero",
             match favorites {
@@ -265,27 +257,25 @@ impl ArtistSongsView {
         .pending(artist.is_none() && songs.is_loading())
         .when(cover.is_some() && Stage::shown(cx), PageHero::shadowed)
         .cover(cover)
-        .circle()
+        .when(painting, |hero| {
+            hero.stand_in(move |side| {
+                let radius = theme.cover_radius(side);
+                Skeleton::new().size(side).smooth(radius).into_any_element()
+            })
+        })
+        .fallback("icons/music.svg")
         .meta(strip)
         .action(play)
         .action(shuffle)
     }
 
-    /// What closes the list: a mark that more songs are on their way, that they could not be read,
-    /// or that there is nothing to show.
+    /// What closes the list: that the songs could not be read or that there is nothing to show.
     fn footing(&self, cx: &App) -> Option<AnyElement> {
         let songs = self.songs.read(cx);
         let rows = self.table.row_count(cx);
         let favorites = self.table.read(cx).delegate().source().favorites_only();
         if songs.is_loading() {
-            return (rows > 0 && !favorites).then(|| {
-                div()
-                    .flex()
-                    .justify_center()
-                    .py_4()
-                    .child(Spinner::new("artist-songs-loading"))
-                    .into_any_element()
-            });
+            return None;
         }
         let note = match (songs.error().is_some(), rows) {
             (true, _) if !favorites => t!("trouble-not-loaded"),
@@ -307,9 +297,11 @@ impl ArtistSongsView {
     fn failure(&self, cx: &App) -> Option<AnyElement> {
         let songs = self.songs.read(cx);
         let id = songs.id()?;
+        let favorites = self.table.read(cx).delegate().source().favorites_only();
         let reason = match trouble::unreachable(Shelf::of(id), cx) {
             true => None,
-            false if songs.songs().is_empty() => Some(songs.error()?.to_owned()),
+            // the favorites come from the library, so none of them is no failure
+            false if songs.songs().is_empty() && !favorites => Some(songs.error()?.to_owned()),
             false => return None,
         };
         let (id, songs) = (id.clone(), self.songs.clone());
@@ -318,7 +310,7 @@ impl ArtistSongsView {
                 "artist-songs-lost",
                 t!("trouble-not-loaded"),
                 reason.as_deref(),
-                move |_, _, cx| songs.update(cx, |songs, cx| songs.open(&id, cx)),
+                move |_, _, cx| songs.update(cx, |songs, cx| songs.open(&id, favorites, cx)),
                 cx,
             )
             .size_full()
@@ -328,10 +320,12 @@ impl ArtistSongsView {
 
     fn sift(&mut self, change: FilterChange, cx: &mut Context<Self>) {
         self.table.filter(change, cx);
+        let favorites = self.table.read(cx).delegate().source().favorites_only();
+        self.songs
+            .update(cx, |songs, cx| songs.narrow(favorites, cx));
         // the route names the favorites filter, so coming back to the page keeps it as it is
         if let Some(id) = self.songs.read(cx).id() {
             let id = id.text().into();
-            let favorites = self.table.read(cx).delegate().source().favorites_only();
             amend(Destination::ArtistSongs { id, favorites }, cx);
         }
         cx.notify();
@@ -355,10 +349,11 @@ impl Render for ArtistSongsView {
         }
         let inset = cx.theme().metrics.inset;
         let songs = self.songs.read(cx);
-        let stage = Stage::backdrop(&self.scrollbar).map(|stage| match songs.artist() {
-            Some(artist) if artist.cover_large.is_none() => stage,
-            artist => stage.cover(artist.and_then(|artist| artist.cover_large.clone()), None),
-        });
+        let cover = songs.cover().map(str::to_owned);
+        let stage = Stage::backdrop(&self.scrollbar)
+            .when(cover.is_some() || songs.is_painting(), |stage| {
+                stage.cover(cover, None)
+            });
         Page::new("artist-songs-page", &self.scrollbar)
             .pt(inset)
             .pb(inset)
