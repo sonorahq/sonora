@@ -372,7 +372,9 @@ fn raster_frames(
         ImageFormat::Png if animated => {
             // The animated decoder shares these limits for its canvas and every frame it mixes.
             let decoder = PngDecoder::with_limits(Cursor::new(bytes), Limits::default())?;
-            if decoder.is_apng()? {
+            let color = decoder.color_type();
+            // Frames of 16 bits a channel cannot be composed, so such a cover shows its still.
+            if decoder.is_apng()? && color.bytes_per_pixel() == color.channel_count() {
                 animated_frames(decoder.apng()?, edge, true)
             } else {
                 static_frame(decoder, edge)
@@ -2034,6 +2036,19 @@ mod tests {
 
         let still = raster_frames(bytes, ImageFormat::Png, 0, false).unwrap();
         assert_eq!(still.len(), 1);
+    }
+
+    /// The decoder composes no animation of 16 bits a channel, and the cover must not go missing.
+    #[test]
+    fn a_16_bit_apng_cover_shows_its_still() {
+        let bytes = include_bytes!("../tests/fixtures/two-frame-16-bit.png");
+
+        assert_eq!(
+            raster_frames(bytes, ImageFormat::Png, 0, true)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     /// A still decode never stands in for an animated one, or the other way around, and the
