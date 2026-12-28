@@ -1,0 +1,39 @@
+/* The sign-in window is far narrower than the web player's page, which sets the sign-in form at a
+   fixed offset from its left edge and cuts it off. The form is a frame of its own, so it is laid
+   over the whole window instead, and the page's header and cookie banner go with the rest of the
+   page underneath. Without a choice in the banner, no optional cookies are set, and the session
+   is thrown away with the window anyway. Should SoundCloud rename any of this, the page is merely
+   shown as it is. */
+
+.webAuthContainerWrapper:not(.hidden) {
+  position: fixed !important;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 16px !important;
+  box-sizing: border-box !important;
+  z-index: 2147483647 !important;
+  background: var(--background-surface-color, #121212) !important;
+  pointer-events: auto !important;
+}
+
+.webAuthContainerWrapper:not(.hidden) iframe {
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Closing the form would only uncover the page; the window's own close cancels the sign-in. */
+.webAuthContainerWrapper > .modal__closeButton {
+  display: none !important;
+}
+
+html:has(.webAuthContainerWrapper:not(.hidden)),
+html:has(.webAuthContainerWrapper:not(.hidden)) body {
+  overflow: hidden !important;
+}
+
+#onetrust-consent-sdk {
+  display: none !important;
+}

@@ -2305,8 +2305,10 @@ impl Playback {
     fn advance(&mut self, cx: &mut Context<Self>) {
         self.fetch = None;
         if let Some(track) = self.queue.update(cx, |queue, cx| queue.ended(cx)) {
+            log::info!("playback: advancing to queued track");
             return self.load_after(&track, Start::Segue, cx);
         }
+        log::info!("playback: waiting for queue refill");
         self.keep_going(cx);
     }
 
@@ -3650,6 +3652,7 @@ impl Playback {
     fn start_engine(&mut self, playback: Arc<dyn PlaybackFactory>, cx: &mut Context<Self>) {
         let (engine, events) = playback.start(self.config());
 
+        log::info!("playback: starting provider engine, has track={}", self.track.is_some());
         self.listen(events, false, cx);
         engine.repeat(self.repeat(cx));
         self.engine = Some(engine);
@@ -3966,6 +3969,14 @@ impl Playback {
                 self.load_after(&station, Start::Retry, cx);
             }
             BackendEvent::Ended { .. } => {
+                log::info!(
+                    "playback: ended at {:?}, upcoming={}, repeat_one={}, sleep_at_end={}, paused={}",
+                    self.position,
+                    self.queue.read(cx).upcoming().len(),
+                    self.repeat(cx) == Repeat::One,
+                    self.sleep == Some(Sleep::EndOfTrack),
+                    self.intent == Intent::Pause,
+                );
                 self.track = None;
                 self.cancel_scrub(cx);
                 self.ends += 1;

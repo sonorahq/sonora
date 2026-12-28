@@ -1,0 +1,62 @@
+[package]
+name = "mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The phone apps link the library by this name, and their bindings carry it too. An iPhone app takes
+# the static library and an Android app the shared one.
+[lib]
+name = "sonora_core"
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+anyhow.workspace = true
+apple.workspace = true
+archive.workspace = true
+async-trait.workspace = true
+deezer.workspace = true
+fastrand.workspace = true
+futures.workspace = true
+jellyfin.workspace = true
+jiff.workspace = true
+log = { workspace = true, features = ["std"] }
+logic.workspace = true
+lyric-sources.workspace = true
+lyrics.workspace = true
+music.workspace = true
+plex.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+rooms.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+scrobble.workspace = true
+serde.workspace = true
+# YouTube replies are read by the first picture found, so their keys have to keep their order. The
+# desktop app builds with the same feature.
+serde_json = { workspace = true, features = ["preserve_order"] }
+soundcloud.workspace = true
+spotify.workspace = true
+storage.workspace = true
+subsonic.workspace = true
+tidal.workspace = true
+tokio.workspace = true
+uniffi.workspace = true
+youtube.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
+
+# QuickJS ships no prebuilt bindings for the phones, so they are generated from its headers there.
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+rquickjs = { version = "0.15", features = ["bindgen"] }
+
+# The audio output reaches the system through Java, which needs the app's context.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+[lints]
+workspace = true

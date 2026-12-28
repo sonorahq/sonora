@@ -1,0 +1,27 @@
+[package]
+name = "archive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+dirs.workspace = true
+futures.workspace = true
+image.workspace = true
+jiff.workspace = true
+log.workspace = true
+logic.workspace = true
+moka.workspace = true
+music.workspace = true
+rusqlite.workspace = true
+scrobble.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+storage.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

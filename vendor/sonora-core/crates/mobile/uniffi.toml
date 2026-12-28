@@ -1,0 +1,10 @@
+[bindings.kotlin]
+package_name = "org.sonorahq.sonora.core"
+cdylib_name = "sonora_core"
+android = true
+
+# Kotlin's errors have a `message` of their own, which a field of that name would clash with.
+[bindings.kotlin.rename]
+"CoreError.SignIn.message" = "detail"
+"CoreError.Failed.message" = "detail"
+"PlaylistError.Failed.message" = "detail"
