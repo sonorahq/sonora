@@ -45,6 +45,7 @@ impl ThemeInvite {
         if !self.links.update(cx, |links, cx| links.install_theme(cx)) {
             return;
         }
+        let (tint, tint_secondary) = (cx.theme().tint, cx.theme().tint_secondary);
         let (look, overrides) = {
             let settings = Sonora::global(cx).settings.read(cx);
             (settings.look(), settings.theme_overrides())
@@ -52,6 +53,8 @@ impl ThemeInvite {
         Theme::fade(
             Look {
                 kind: ThemeKind::Dark,
+                tint,
+                tint_secondary,
                 ..look
             },
             &overrides,

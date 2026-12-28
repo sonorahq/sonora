@@ -77,6 +77,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Quick picks made from your library include albums and new songs.
 - Home opens with Recently played and New releases on every service.
 - The Korean translation is complete again.
+- Adaptive theme tints custom and bundled themes too.
 
 ### Fixed
 

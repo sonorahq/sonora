@@ -112,7 +112,6 @@ settings-theme-explore-detail = 发现其他人制作的主题，一键安装
 settings-theme-delete = 删除主题
 settings-theme-delete-title = 删除 { $name }？
 settings-theme-delete-detail = 这会将其从你的主题文件夹中移除。此操作无法撤销。
-settings-theme-unavailable = 仅在关闭自适应主题时才能应用此主题
 settings-adaptive = 自适应主题
 settings-adaptive-detail = 使用正在播放专辑的封面为配色方案着色
 settings-ambient = 氛围背景

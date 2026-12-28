@@ -111,7 +111,6 @@ settings-theme-explore-detail = Tìm giao diện do người khác tạo và cà
 settings-theme-delete = Xóa giao diện
 settings-theme-delete-title = Xóa { $name }?
 settings-theme-delete-detail = Thao tác này xóa giao diện khỏi thư mục giao diện của bạn. Không thể hoàn tác.
-settings-theme-unavailable = Chỉ có thể áp dụng giao diện này khi tắt giao diện thích ứng
 settings-adaptive = Giao diện thích ứng
 settings-adaptive-detail = Phủ màu bảng màu theo ảnh bìa của album đang phát
 settings-ambient = Nền ánh màu
