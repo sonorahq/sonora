@@ -40,7 +40,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Search and quick search shortcuts work with Russian keyboard layouts.
+- Search shortcuts follow the pressed key across keyboard layouts.
 - Animations no longer jump by whole pixels on fast displays.
 - Player controls respond in Spotify Jams that Soloist plays.
 - Spotify recovers in seconds after your network drops, Jam links included.

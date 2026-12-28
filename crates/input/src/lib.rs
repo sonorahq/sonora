@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use gpui::{App, KeyBinding, actions};
+use gpui::{App, Global, KeyBinding, KeyDownEvent, Window, actions};
 use ui::{
     Activate, Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd,
     DeleteWord, Deselect, Dismiss, End, FORM_CONTEXT, Home, INPUT_CONTEXT, Left, MENU_CONTEXT,
@@ -89,6 +89,48 @@ pub const CHECKLIST_CONTEXT: &str = "Checklist";
 /// played without the query being left behind.
 pub const FILTER_CONTEXT: &str = "Filter";
 
+/// GPUI also matches the character produced by a key, which can select the other search
+/// command on a different layout. Match search letters in [`search_key_down`] instead.
+struct SearchKeys(Vec<KeyBinding>);
+
+impl Global for SearchKeys {}
+
+/// Installs the current shortcuts, including any changes made in Settings.
+pub fn bind_keys(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
+    let mut keys = bindings(overrides, cx);
+    let search = keys
+        .extract_if(.., |binding| {
+            let action = binding.action().as_any();
+            if !action.is::<OpenSearch>() && !action.is::<TogglePowerbar>() {
+                return false;
+            }
+            let key = binding.keystrokes()[0].inner();
+            (key.modifiers.control || key.modifiers.platform)
+                && key.key.parse::<char>().is_ok_and(char::is_alphabetic)
+        })
+        .collect();
+    cx.set_global(SearchKeys(search));
+    cx.bind_keys(keys);
+}
+
+/// Runs after focused controls have had their turn, so macOS text fields keep Ctrl-F and Ctrl-K.
+pub fn search_key_down(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let pressed = &event.keystroke;
+    if event.prefer_character_input || !(pressed.modifiers.control || pressed.modifiers.platform) {
+        return;
+    }
+    let Some(keys) = cx.try_global::<SearchKeys>() else {
+        return;
+    };
+    if let Some(binding) = keys.0.iter().rev().find(|binding| {
+        let bound = binding.keystrokes()[0].inner();
+        bound.key == pressed.key && bound.modifiers == pressed.modifiers
+    }) {
+        window.dispatch_action(binding.action().boxed_clone(), cx);
+        cx.stop_propagation();
+    }
+}
+
 /// Every key binding, in precedence order: GPUI prefers the deepest matching context and,
 /// within one, the binding registered last, so the macOS set at the end overrides the shared one.
 /// The shortcuts come before the shared set so that a key the page takes for a list, such as
@@ -96,7 +138,7 @@ pub const FILTER_CONTEXT: &str = "Filter";
 /// tries the next binding, which is how the arrow keys reach the volume and seek shortcuts.
 /// `overrides` holds the keys the user chose for shortcuts under Settings, Keybinds, by
 /// shortcut id. A shortcut missing from it keeps its defaults, and an empty list unbinds it.
-pub fn bindings(overrides: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyBinding> {
+fn bindings(overrides: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyBinding> {
     let mut bindings = shortcuts::bindings(overrides, cx);
     bindings.extend(shared());
     if cfg!(target_os = "macos") {
@@ -286,4 +328,76 @@ fn macos() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-d", Delete, editing),
         KeyBinding::new("ctrl-k", DeleteToEnd, editing),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::prelude::*;
+    use gpui::{Context, TestAppContext, Window, div};
+
+    use super::*;
+
+    /// Records which actions reach a focused field with the window's search shortcuts.
+    struct Searches {
+        focus: gpui::FocusHandle,
+        actions: Vec<&'static str>,
+    }
+
+    impl Render for Searches {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .on_key_down(search_key_down)
+                .on_action(cx.listener(|this, _: &OpenSearch, _, _| this.actions.push("search")))
+                .on_action(cx.listener(|this, _: &TogglePowerbar, _, _| this.actions.push("quick")))
+                .child(
+                    div()
+                        .track_focus(&self.focus)
+                        .key_context(INPUT_CONTEXT)
+                        .on_action(cx.listener(|this, _: &Right, _, _| this.actions.push("right")))
+                        .on_action(
+                            cx.listener(|this, _: &DeleteToEnd, _, _| this.actions.push("delete")),
+                        ),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn search_follows_the_key_and_modifiers_not_the_typed_character(cx: &mut TestAppContext) {
+        cx.update(|cx| bind_keys(&BTreeMap::new(), cx));
+        let (searches, mut cx) = cx.add_window_view(|window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            Searches {
+                focus,
+                actions: Vec::new(),
+            }
+        });
+        cx.simulate_keystrokes("cmd-f->k cmd-k->λ cmd-shift-f cmd-shift-g->f cmd-j->k");
+        searches.update(&mut cx, |seen, _| {
+            assert_eq!(seen.actions, ["search", "quick"]);
+            seen.actions.clear();
+        });
+
+        cx.simulate_keystrokes("ctrl-f ctrl-k");
+        searches.update(&mut cx, |seen, _| {
+            if cfg!(target_os = "macos") {
+                assert_eq!(seen.actions, ["right", "delete"]);
+            } else {
+                assert_eq!(seen.actions, ["search", "quick"]);
+            }
+            seen.actions.clear();
+        });
+
+        let mut keys = BTreeMap::new();
+        assign(&mut keys, "open-search", "ctrl-g");
+        clear(&mut keys, "toggle-powerbar");
+        cx.update(|_, cx| {
+            cx.clear_key_bindings();
+            bind_keys(&keys, cx);
+        });
+        cx.simulate_keystrokes("cmd-f cmd-k ctrl-x->g");
+        searches.read_with(&cx, |seen, _| assert!(seen.actions.is_empty()));
+        cx.simulate_keystrokes("ctrl-g->م");
+        searches.read_with(&cx, |seen, _| assert_eq!(seen.actions, ["search"]));
+    }
 }

@@ -1897,6 +1897,7 @@ impl Render for Root {
             )
             // A held toggle key would open and close its screen on every repeat.
             .throttle_toggles()
+            .on_key_down(input::search_key_down)
             .on_action(cx.listener(|_, _: &NavigateBack, _, cx| back(cx)))
             .on_action(cx.listener(|_, _: &NavigateForward, _, cx| forward(cx)))
             .on_action(cx.listener(|this, _: &OpenFilter, window, cx| this.open_filter(window, cx)))
