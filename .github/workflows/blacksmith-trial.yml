@@ -28,13 +28,8 @@ jobs:
         include:
           - name: github
             runner: macos-15
-            cache: true
-          - name: github without cache
-            runner: macos-15
-            cache: false
           - name: blacksmith
             runner: blacksmith-6vcpu-macos-15
-            cache: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,7 +42,6 @@ jobs:
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: matrix.cache
         with:
           key: lint-aarch64-apple-darwin
           save-if: ${{ matrix.name == 'blacksmith' }}
@@ -65,13 +59,8 @@ jobs:
         include:
           - name: github
             runner: ubuntu-22.04
-            cache: true
-          - name: github without cache
-            runner: ubuntu-22.04
-            cache: false
           - name: blacksmith
             runner: blacksmith-4vcpu-ubuntu-2404
-            cache: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -96,7 +85,6 @@ jobs:
         run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: matrix.cache
         with:
           key: ci-test
           save-if: ${{ matrix.name == 'blacksmith' }}
