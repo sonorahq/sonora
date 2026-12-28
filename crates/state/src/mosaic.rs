@@ -129,6 +129,20 @@ pub(crate) async fn build(
     .await
 }
 
+/// The picture for the list `key` names out of those of `covers` that differ, see
+/// [`archive::mosaic::collage`].
+pub(crate) async fn collage(
+    http: Arc<dyn HttpClient>,
+    key: &str,
+    covers: Vec<String>,
+) -> Result<String> {
+    archive::mosaic::collage(key, covers, |url| {
+        let http = http.clone();
+        async move { fetch(&http, &url).await }
+    })
+    .await
+}
+
 async fn fetch(http: &Arc<dyn HttpClient>, url: &str) -> Result<Vec<u8>> {
     let mut response = http
         .get(url, AsyncBody::empty(), true)

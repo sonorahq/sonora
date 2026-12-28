@@ -660,6 +660,7 @@ fn image(art: Option<String>, badge: Badge) -> Div {
         Some(url) => Artwork::new(Some(url))
             .size(ART)
             .corner_radius(ART_RADIUS)
+            .bare()
             .into_any_element(),
         None => app_icon(ART, ART_RADIUS, APP_MARK_SHARE),
     };
@@ -687,6 +688,7 @@ fn image(art: Option<String>, badge: Badge) -> Div {
         Some(Face::Artist(url)) => Artwork::new(Some(url))
             .size(BADGE_SIZE)
             .circle()
+            .bare()
             .into_any_element(),
         Some(Face::Sonora) => app_icon(BADGE_SIZE, BADGE_SIZE / 2., SONORA_MARK_SHARE),
         None if menu.is_some() => div()

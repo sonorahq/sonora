@@ -454,7 +454,7 @@ impl PlayerBar {
                     "now-playing-cover",
                     div()
                         .when(away, |this| this.invisible())
-                        .child(Artwork::new(cover).size(artwork)),
+                        .child(Artwork::new(cover).size(artwork).animated(true)),
                 )
                 .seen_as(COVER_FLIGHT)
                 // The island rides along with the sheet as a sidebar slides, and a cover that flew

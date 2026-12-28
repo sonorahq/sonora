@@ -555,14 +555,14 @@ impl Render for CoverViewer {
             .filter(|url| url.starts_with("http://") || url.starts_with("https://"));
         let large_in = fade_in(
             &mut open.large_at,
-            Artwork::decoded(&large, sample, window, cx),
+            Artwork::decoded_animated(&large, sample, window, cx),
             window,
             cx,
         );
         let full_in = full.as_ref().map_or(0., |full| {
             fade_in(
                 &mut open.full_at,
-                Artwork::decoded(full, sample, window, cx),
+                Artwork::decoded_animated(full, sample, window, cx),
                 window,
                 cx,
             )
@@ -574,6 +574,7 @@ impl Render for CoverViewer {
                     .sampled_at(sample)
                     .contain()
                     .corner_radius(radius)
+                    .animated(true)
                     .overlay(),
             )
         };
@@ -604,7 +605,8 @@ impl Render for CoverViewer {
                     .size(side)
                     .sampled_at(PageHero::cover_side(window, cx))
                     .contain()
-                    .corner_radius(radius),
+                    .corner_radius(radius)
+                    .animated(true),
             )
             .child(layer(large, large_in))
             .children(full.map(|full| layer(full, full_in)));

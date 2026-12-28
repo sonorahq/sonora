@@ -54,6 +54,8 @@ const CARD: Pixels = px(156.);
 /// How much of that roundness the Rounded corners give a cover. Tighter corners give less in step
 /// with their radius, and Round ones all of it.
 const COVER_ROUNDED: f32 = 0.73;
+/// How strong the outline of a cover is, on a dark theme and on a light one.
+const COVER_OUTLINE: (f32, f32) = (0.08, 0.1);
 /// How many times the theme radius a menu's corners take.
 const PANEL_ROUNDING: f32 = 1.4;
 const SYSTEM_FILLS: bool = cfg!(target_os = "windows");
@@ -1019,6 +1021,15 @@ impl Theme {
             }
         };
         most * share
+    }
+
+    /// The colour of the outline along the edge of a cover, which sets one in the colour of the
+    /// page off from it.
+    pub fn cover_outline(&self) -> Hsla {
+        self.foreground.opacity(match self.background.l < 0.5 {
+            true => COVER_OUTLINE.0,
+            false => COVER_OUTLINE.1,
+        })
     }
 
     /// The corner radius of a ground that keeps `room` around a cover `side` across, so that the two

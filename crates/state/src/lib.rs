@@ -1,6 +1,7 @@
 mod ahead;
 mod ai_filter;
 mod artist;
+mod artist_songs;
 mod autostart;
 mod challenge;
 mod comments;
@@ -64,6 +65,7 @@ pub use ai_filter::AiFilter;
 pub use archive::equalizer::{DeviceRule, RuleDevice, Sound};
 pub use archive::stations::{Keeper, Listed};
 pub use artist::{ArtistDetail, ArtistDetailEvent};
+pub use artist_songs::ArtistSongs;
 pub use autostart::Autostart;
 pub use comments::{Comments, CommentsState};
 pub use contributors::{Contributor, Contributors};

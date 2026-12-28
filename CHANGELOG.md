@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Animated covers from Subsonic servers play on the player and headers.
 - Lyrics follow the seek bar while you drag it.
 - Pick Fluid or Classic for the seek and volume bars.
 - Create smart playlists, folders and imports from the New playlist button.
@@ -20,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Account profiles with music, links and a follow button where the service has them.
 - See who follows an account and whom it follows.
 - Show your provider's logo or your profile picture on the account button.
+- Show all on an artist lists every song of theirs, newest release first.
 - Choose a music note as the system tray icon.
 
 ### Changed
@@ -29,8 +31,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Genres have colored cards of their own.
 - Shelves have page dots, and quick picks scroll sideways.
 - Page headers blend into the page as you scroll.
+- Covers have a thin outline, so black and white ones stand out.
 - An artist's releases show each album once, in its plain version.
 - Singles from an album no longer crowd an artist's releases.
+- An artist's favorites open as a page you can sort and filter.
 - The German translation is complete again.
 
 ### Fixed
@@ -45,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local MP3 files no longer end early or restart when you seek.
 - The next song no longer sounds after you turn autoplay off.
 - Songs no longer restart or skip as a Spotify Jam ends.
+- Opening the mini player on Windows no longer closes Sonora.
 
 ## [0.55.2] - 2026-12-27
 

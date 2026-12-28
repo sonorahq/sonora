@@ -276,14 +276,17 @@ impl Page {
         }
     }
 
-    /// The padding the caller gave the top of the page, which is where the first child starts.
+    /// The padding the caller gave the top of the page, on the device pixel it is laid out on,
+    /// which is where the first child starts.
     fn lead(&mut self, window: &Window) -> Pixels {
-        self.scroller
+        let lead = self
+            .scroller
             .style()
             .padding
             .top
             .unwrap_or_default()
-            .to_pixels(Pixels::ZERO.into(), window.rem_size())
+            .to_pixels(Pixels::ZERO.into(), window.rem_size());
+        window.pixel_snap(lead)
     }
 }
 

@@ -25,8 +25,8 @@ use gpui::{
 use music::{Album, Arrival, ArtistRef, Track, TrackId};
 use router::Destination;
 use state::{
-    ArtistDetail, Detail, History, Library, LibraryPart, Network, Origin, Playback, Progress,
-    Reorder, Shelf, Sonora,
+    Detail, History, Library, LibraryPart, Network, Origin, Playback, Progress, Reorder, Shelf,
+    Sonora,
 };
 use ui::{
     ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, Playing,
@@ -290,6 +290,7 @@ fn forget(
 }
 
 type Whence = Rc<dyn Fn(&App) -> Option<Origin>>;
+type Named = Rc<dyn Fn(&App) -> Option<String>>;
 
 pub(crate) struct TrackSource {
     columns: &'static [ColumnSpec<TrackField>],
@@ -304,8 +305,8 @@ pub(crate) struct TrackSource {
     reach: Reach,
     album: Option<Entity<Detail>>,
     playlist: Option<Entity<Detail>>,
-    /// The artist whose page lists the tracks, whose name the rows leave out.
-    artist: Option<Entity<ArtistDetail>>,
+    /// Names the artist whose page lists the tracks, whose name the rows leave out.
+    artist: Option<Named>,
     history: Option<Entity<History>>,
     /// Whether the rows are the listener's radio stations, which they put in order by dragging.
     stations: bool,
@@ -517,15 +518,15 @@ impl TrackSource {
         }
     }
 
-    /// Whether a favorites filter has something to drop. An album or a playlist can hold songs
-    /// that are not favorites on any shelf, and a library page only when a catalog shelf has
+    /// Whether a favorites filter has something to drop. An album, a playlist or an artist can hold
+    /// songs that are not favorites on any shelf, and a library page only when a catalog shelf has
     /// songs listed here.
     fn starrable(&self, cx: &App) -> bool {
         let Some(library) = self.is_liked.as_ref() else {
             return false;
         };
         if !self.shelved {
-            return self.album.is_some() || self.playlist.is_some();
+            return self.album.is_some() || self.playlist.is_some() || self.artist.is_some();
         }
         let library = library.read(cx);
         [Shelf::Streaming, Shelf::Local].into_iter().any(|shelf| {
@@ -637,8 +638,9 @@ impl TrackSource {
         self
     }
 
-    pub(crate) fn with_artist(mut self, detail: Entity<ArtistDetail>) -> Self {
-        self.artist = Some(detail);
+    /// Marks the rows as the songs of one artist, whose name `named` gives once it is known.
+    pub(crate) fn with_artist(mut self, named: impl Fn(&App) -> Option<String> + 'static) -> Self {
+        self.artist = Some(Rc::new(named));
         self
     }
 
@@ -806,12 +808,9 @@ impl TrackSource {
                 .read(cx)
                 .header()
                 .map(|header| (lowered(&header.artist_refs), header.artist.clone())),
-            (None, Some(artist)) => artist.read(cx).artist().map(|artist| {
-                (
-                    BTreeSet::from([artist.name.to_lowercase()]),
-                    Some(artist.name.clone()),
-                )
-            }),
+            (None, Some(named)) => {
+                named(cx).map(|name| (BTreeSet::from([name.to_lowercase()]), Some(name)))
+            }
             (None, None) => None,
         };
         let Some((names, joined)) = page else {

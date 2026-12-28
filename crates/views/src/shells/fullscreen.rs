@@ -683,6 +683,8 @@ impl FullscreenView {
         let full = self.full.clone();
         let revision = self.revision;
         let waiting = !local && album.is_some() && cover_large.is_none();
+        // The thumbnail animates only when no larger copy will cover it.
+        let alone = large.is_none() && full.is_none();
 
         // As the player opens, its cover comes into view with the rest of it while it flies. Below
         // `Room::Wide` it is the bar's own cover rising whole out of the bar beside controls that
@@ -724,6 +726,7 @@ impl FullscreenView {
                             Artwork::new(small)
                                 .size(raster_side)
                                 .corner_radius(radius)
+                                .animated(alone)
                                 .soft(waiting),
                         ),
                     )
@@ -741,6 +744,7 @@ impl FullscreenView {
                                             Artwork::new(Some(url))
                                                 .size(raster_side)
                                                 .corner_radius(radius)
+                                                .animated(true)
                                                 .overlay(),
                                         )
                                         .motion((layer, revision), Motion::Slow, |art, t| {
@@ -952,9 +956,11 @@ impl FullscreenView {
     fn strip_cover(&self, track: Option<&music::Track>, side: Pixels, hidden: bool) -> Flight {
         Flight::new(
             "fullscreen-strip-cover",
-            div()
-                .when(hidden, |this| this.invisible())
-                .child(Artwork::new(track.and_then(|track| track.cover.clone())).size(side)),
+            div().when(hidden, |this| this.invisible()).child(
+                Artwork::new(track.and_then(|track| track.cover.clone()))
+                    .size(side)
+                    .animated(true),
+            ),
         )
         .seen_as(STRIP_FLIGHT)
         .follows(false)
@@ -980,6 +986,7 @@ impl FullscreenView {
                     "fullscreen-cover-landing",
                     Artwork::new(url)
                         .size(at.size.width)
+                        .animated(true)
                         .corner_radius(zoom.radius(
                             Self::cover_round(at.size.width, cx.theme()),
                             cx.theme().cover_radius(bar_side),

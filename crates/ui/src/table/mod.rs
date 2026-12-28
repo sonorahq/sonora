@@ -1397,8 +1397,8 @@ struct Prefetched {
 /// before instead of building them again. It builds its row from its table, which has it render
 /// whenever what the row shows changed. The row paints its own ground, its
 /// fill and rule, while its hover light is dark, so the ground moves with it. While the light is
-/// on or fading the table paints the ground just before the view instead, so a fading hover
-/// redraws the table alone.
+/// on or fading the table paints the ground just before the view instead, and the rules the light
+/// covers, so a fading hover redraws the table alone.
 pub struct TableRow<S: TableSource> {
     table: WeakEntity<TableState<S>>,
     look: RowLook,
@@ -1424,7 +1424,8 @@ struct RowLook {
     joined: (bool, bool),
     /// Whether the row above has a fill of its own, which this one then stops at.
     capped: bool,
-    /// Where the rule under the row starts, or `None` for a row that shows none.
+    /// Where the rule under the row starts, or `None` for a row that shows none or leaves it to
+    /// the table while a hover light covers it.
     rule: Option<Pixels>,
     marker: Option<Edge>,
     moves: RowMoves,
@@ -2570,12 +2571,20 @@ impl<S: TableSource> TableState<S> {
                 let playing = |row: usize| playing.has(row, &self.delegate.source, cx);
                 let plays = playing(row);
                 let held = |row: Option<usize>| picked(row) || row.is_some_and(playing);
-                let lit = |row: usize| {
-                    self.drawn_rows.get(&row).is_some_and(|(view, drawn)| {
-                        *drawn + 1 == turn && !view.read(cx).glow.read(cx).dark()
-                    })
+                let light = |row: usize| {
+                    self.drawn_rows
+                        .get(&row)
+                        .filter(|(_, drawn)| *drawn + 1 == turn)
+                        .map(|(view, _)| view.read(cx).glow.clone())
+                        .filter(|glow| !glow.read(cx).dark())
                 };
-                let filled = selected || plays || held(below) || lit(row) || below.is_some_and(lit);
+                let ruled = below.is_some() && !(selected || plays || held(below));
+                let lights: Vec<_> = [Some(row), below]
+                    .into_iter()
+                    .flatten()
+                    .filter(|_| ruled)
+                    .filter_map(light)
+                    .collect();
                 let capped = held(above);
                 // A row back on screen or new to the table starts with its light off.
                 let grounded = selected
@@ -2594,7 +2603,7 @@ impl<S: TableSource> TableState<S> {
                     playing: plays,
                     joined: (selected && picked(above), selected && picked(below)),
                     capped,
-                    rule: (below.is_some() && !filled).then_some(rule_start),
+                    rule: (ruled && lights.is_empty()).then_some(rule_start),
                     marker: match gap {
                         Some(gap) if gap == display => Some(Edge::Above),
                         Some(gap) if gap == display + 1 && tail => Some(Edge::Below),
@@ -2643,12 +2652,27 @@ impl<S: TableSource> TableState<S> {
                     true => None,
                     false => {
                         let (ground, fades) = Self::ground(&view, place.clone(), cx);
-                        // A light that has just gone out gives the rules it hid back in the
-                        // next frame.
-                        fading |= fades || view.read(cx).glow.read(cx).dark();
+                        fading |= fades;
                         Some(ground)
                     }
                 };
+                // A light over the row or the one below covers the rule between them, which
+                // comes back as the light goes. The table paints it until then, so its fade
+                // builds no row again.
+                let rule = (!lights.is_empty()).then(|| {
+                    let level = lights.iter().fold(0_f32, |level, glow| {
+                        let (lit, fades) = glow.update(cx, |glow, cx| glow.fading_level(false, cx));
+                        fading |= fades;
+                        level.max(lit)
+                    });
+                    let theme = cx.theme();
+                    let mut rule = div();
+                    *rule.style() = place.clone();
+                    rule.child(
+                        rule_at(rule_start, theme).bg(theme.table_row_border.opacity(1. - level)),
+                    )
+                    .into_any_element()
+                });
                 // A row whose look changed renders through its cache, which keeps what it drew
                 // for the frames after.
                 let row = match plain {
@@ -2663,7 +2687,7 @@ impl<S: TableSource> TableState<S> {
                         .stale(changed)
                         .into_any_element(),
                 };
-                ground.into_iter().chain([row]).collect()
+                ground.into_iter().chain(rule).chain([row]).collect()
             })
             .collect();
         rows.extend(
