@@ -533,7 +533,12 @@ fn open_mini_player(cx: &mut App) {
             window_bounds: Some(placement),
             display_id,
             window_background: ui::backdrop(theme.blur_window, theme.transparent),
-            kind: WindowKind::Floating,
+            // On Windows the active window owns a floating one, and destroying the owner destroys
+            // both. The main window closes once the mini player opens, so it must not own it.
+            kind: match cfg!(target_os = "windows") {
+                true => WindowKind::Normal,
+                false => WindowKind::Floating,
+            },
             titlebar: Some(TitlebarOptions {
                 title: Some(i18n::t!("mini-player-title")),
                 appears_transparent: true,
@@ -560,7 +565,7 @@ fn open_mini_player(cx: &mut App) {
                     Sonora::global(cx).settings.read(cx).window_rounding(),
                 );
                 if let Some(handle) = platform_handle(window) {
-                    // GPUI's floating kind does not set the Windows topmost style.
+                    // GPUI does not set the Windows topmost style on a normal window.
                     let pinned = unsafe {
                         SetWindowPos(
                             handle,
