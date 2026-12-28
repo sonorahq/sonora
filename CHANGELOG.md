@@ -63,6 +63,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Radio stations show Cyrillic song titles correctly.
 - Local songs without an album tag share one album per folder.
 - Playback moves back to the Spotify device that handed it to Sonora.
+- Highlights no longer stay on after the pointer leaves.
 
 ## [0.55.2] - 2026-12-27
 
