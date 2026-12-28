@@ -24,6 +24,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Show all on an artist lists every song of theirs, newest release first.
 - Hide cover art in song lists from the column menu.
 - Themes can follow your system's accent color.
+- List and play playlists from the command line.
+- Choose the audio output device from the command line.
 
 ### Changed
 

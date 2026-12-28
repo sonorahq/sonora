@@ -123,6 +123,7 @@ artist-filter-singles = 싱글
 artist-filter-eps = EP
 artist-playlists = 플레이리스트
 artist-appears-on = 참여 앨범
+album-versions = 다른 버전
 album-also-like = 추천 앨범
 album-more-by = { $artist }의 다른 발매작
 album-similar-artists = 비슷한 아티스트
