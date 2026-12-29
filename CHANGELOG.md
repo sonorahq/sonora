@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Recents lists what you played in other apps on Deezer and Subsonic servers.
 - Songs you play on Deezer show in your Deezer history.
 - Album pages list the other versions of the album.
+- Artist pages list similar artists.
 - Account profiles with music, links and a follow button where the service has them.
 - See who follows an account and whom it follows.
 - Show your provider's logo or your profile picture on the account button.
@@ -68,6 +69,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local songs without an album tag share one album per folder.
 - Playback moves back to the Spotify device that handed it to Sonora.
 - Highlights no longer stay on after the pointer leaves.
+- Songs you play on YouTube Music show in your YouTube Music history again.
 - Music no longer goes silent after quick output changes on Linux.
 
 ## [0.55.2] - 2026-12-27
