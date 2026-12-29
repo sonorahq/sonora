@@ -49,6 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The fullscreen visualizer stays blurred in Lyrics and Queue.
 - Animations no longer jump by whole pixels on fast displays.
 - Player controls respond in Spotify Jams that Soloist plays.
 - Spotify recovers in seconds after your network drops, Jam links included.
