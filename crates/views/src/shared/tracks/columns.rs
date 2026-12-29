@@ -271,13 +271,27 @@ pub(crate) const ARTIST_COLUMNS_LEAN: &[ColumnSpec<TrackField>] = &[
 pub(crate) const ALBUM_COLUMNS: &[ColumnSpec<TrackField>] = &[
     INDEX,
     ALBUM_TITLE,
+    ARTISTS,
+    GENRE,
     RELEASE_YEAR,
+    OPTIONAL_ADDED_AT,
+    LIKED_AT,
     ALBUM_PLAYCOUNT,
     ALBUM_DURATION,
+    RANDOM,
 ];
 
-pub(crate) const ALBUM_COLUMNS_LEAN: &[ColumnSpec<TrackField>] =
-    &[INDEX, ALBUM_TITLE, RELEASE_YEAR, ALBUM_DURATION];
+pub(crate) const ALBUM_COLUMNS_LEAN: &[ColumnSpec<TrackField>] = &[
+    INDEX,
+    ALBUM_TITLE,
+    ARTISTS,
+    GENRE,
+    RELEASE_YEAR,
+    OPTIONAL_ADDED_AT,
+    LIKED_AT,
+    ALBUM_DURATION,
+    RANDOM,
+];
 
 pub(crate) fn playlist_columns(blend: bool, shared: bool) -> &'static [ColumnSpec<TrackField>] {
     match (blend, shared) {
