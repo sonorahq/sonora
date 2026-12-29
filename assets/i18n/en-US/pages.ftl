@@ -136,6 +136,7 @@ artist-filter-singles = Singles
 artist-filter-eps = EPs
 artist-playlists = Playlists
 artist-appears-on = Appears on
+artist-similar-artists = Similar artists
 album-versions = Other versions
 album-also-like = You might also like
 album-more-by = More by { $artist }

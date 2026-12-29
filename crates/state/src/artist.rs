@@ -4,7 +4,10 @@ use std::sync::Arc;
 use archive::catalog::album_release_ended;
 use gpui::{Context, Entity, EventEmitter, Task};
 use logic::discography::{Advances, Reach};
-use music::{Album, Artist, ArtistCatalogue, ItemId, MediaKind, Pages, Playlist, Track, editions};
+use music::{
+    Album, Artist, ArtistCatalogue, ItemId, MediaKind, Pages, Playlist, SavedArtist, Track,
+    editions,
+};
 use tokio::task::AbortHandle;
 
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent, Shelf, join};
@@ -31,6 +34,8 @@ pub struct ArtistDetail {
     release: Option<Task<()>>,
     /// The playlists the artist put together, filled in behind the overview.
     playlists: Vec<Playlist>,
+    /// The artists the provider lists as similar, filled in behind the overview.
+    similar: Vec<SavedArtist>,
     /// The rest of the releases, where the provider hands them out a page at a time, while it
     /// may have more of them, and whether a page is on its way. It is taken while one is read.
     releases: Option<Pages<Album>>,
@@ -111,6 +116,7 @@ impl ArtistDetail {
             filling_request: None,
             release: None,
             playlists: Vec::new(),
+            similar: Vec::new(),
             releases: None,
             more: false,
             reading: false,
@@ -125,6 +131,11 @@ impl ArtistDetail {
     /// The playlists the artist put together.
     pub fn playlists(&self) -> &[Playlist] {
         &self.playlists
+    }
+
+    /// The artists the provider lists as similar.
+    pub fn similar(&self) -> &[SavedArtist] {
+        &self.similar
     }
 
     /// Whether the provider may have releases the page has not read yet.
@@ -581,6 +592,9 @@ impl ArtistDetail {
         if !catalogue.playlists.is_empty() {
             self.playlists = catalogue.playlists.clone();
         }
+        if !catalogue.similar.is_empty() {
+            self.similar = catalogue.similar.clone();
+        }
         self.repeats = editions::repeats(self.albums());
     }
 
@@ -598,6 +612,7 @@ impl ArtistDetail {
         self.artist = None;
         self.appears_on.clear();
         self.playlists.clear();
+        self.similar.clear();
         self.releases = None;
         self.more = false;
         self.reading = false;
