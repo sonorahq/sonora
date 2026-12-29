@@ -196,6 +196,7 @@ filter-hide-explicit = 성인용 콘텐츠 숨기기
 filter-favorites = 즐겨찾기만
 filter-downloaded = 다운로드됨
 filter-owned = 내가 만든 항목
+filter-smart = 스마트 플레이리스트
 filter-local-only = 로컬 파일만
 filter-streaming-only = 스트리밍만
 
