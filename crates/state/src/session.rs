@@ -193,9 +193,10 @@ impl Session {
             })
             .collect();
         let local_folders = settings.read(cx).local_folders().to_vec();
+        let local_only = remembered.as_deref() == Some(local_provider.slug());
         // a further account signed out since leaves its slug behind, and its provider's first
         // account takes over, handing on from there like any account that cannot be opened
-        let active = remembered.as_deref().and_then(|remembered| {
+        let known = remembered.as_deref().and_then(|remembered| {
             providers
                 .iter()
                 .position(|provider| provider.slug() == remembered)
@@ -210,6 +211,11 @@ impl Session {
                         .flatten()
                 })
         });
+        // with no provider to go back to, an account that is still stored opens
+        let active = match local_only {
+            true => None,
+            false => known.or_else(|| first_stored(&providers)),
+        };
         let local_playback = local_provider.playback_factory();
         let mut session = Self {
             state: SessionState::SignedOut,
@@ -232,7 +238,7 @@ impl Session {
             input: None,
             window: None,
             window_task: None,
-            local_only: remembered.as_deref() == Some(local_provider.slug()),
+            local_only,
             local_provider,
             local_order: local_folders.clone(),
             local_folders,
@@ -912,7 +918,7 @@ impl Session {
         Ok(())
     }
 
-    /// Opens the active provider's stored sign-in. With no provider remembered the sign-in page
+    /// Opens the active provider's stored sign-in. With no provider active the sign-in page
     /// comes up. An account that cannot be opened hands over to the next provider with an
     /// account stored and then to a guest session.
     pub fn restore(&mut self, cx: &mut Context<Self>) {
@@ -1331,12 +1337,15 @@ impl Session {
         }
     }
 
+    /// Signs the account in use out and moves on to another stored one. An offline run has no
+    /// account to forget, so it only ends. The sign-in page comes up once nothing is stored.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         if self.local_only {
             self.settings
                 .update(cx, |settings, cx| settings.set_provider(None, cx));
             self.release(cx);
-            return;
+            self.active = first_stored(&self.providers);
+            return self.restore(cx);
         }
         let target = self.active.or(self.awaiting);
         let pending = self.awaiting;
@@ -1876,6 +1885,11 @@ impl Session {
         cx.notify();
         cx.emit(SessionEvent::LocalChanged);
     }
+}
+
+/// The first provider in the list with an account stored.
+fn first_stored(providers: &[Arc<dyn MusicProvider>]) -> Option<usize> {
+    providers.iter().position(|provider| provider.stored())
 }
 
 /// The folder's own name for a toast, or the whole path when it has none, such as `/`.

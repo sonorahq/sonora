@@ -1333,6 +1333,10 @@ impl Library {
                 this.pending_artists.clear();
                 this.pending_library.clear();
                 this.held_mut(Shelf::Streaming).clear(Shape::Saved);
+                // the next account may have settled offline before this was heard
+                if matches!(session.read(cx).state(), SessionState::Offline(_)) {
+                    this.prime(Shelf::Streaming, cx);
+                }
                 // once every entity has let go of the account's rows, the heap is handed back
                 let io = this.io.clone();
                 cx.defer(move |_| io.trim_heap_after_burst());
@@ -1542,13 +1546,18 @@ impl Library {
         }));
     }
 
-    /// Drops what a shelf remembered, so signing out of a provider takes its library with it.
+    /// Drops what a shelf remembered once its account is gone. The session may already be on
+    /// another account that is still stored, and that one keeps its library.
     fn forget(&mut self, shelf: Shelf, cx: &App) {
         let Some(provider) = self.provider_of(shelf, cx) else {
             return;
         };
         self.priming[shelf.slot()] = None;
         self.primed[shelf.slot()] = true;
+        let account = self.session.read(cx).account(provider);
+        if account.is_some_and(|(_, stored)| stored) {
+            return;
+        }
         let snapshots = self.snapshots.clone();
         drop(self.io.spawn_blocking(move || snapshots.forget(provider)));
     }
@@ -5290,30 +5299,42 @@ mod tests {
         }
     }
 
+    fn account(slug: &'static str) -> Arc<dyn MusicProvider> {
+        Arc::new(Account {
+            slug,
+            stored: AtomicBool::new(true),
+        })
+    }
+
+    fn keep_a_song(snapshots: &Snapshots, slug: &'static str) {
+        let songs = [Track::default()];
+        snapshots.keep(
+            slug,
+            Kind::Listed,
+            LibraryPart::Tracks,
+            Shape::Saved,
+            &songs,
+        );
+        assert!(snapshots.restore(slug).is_some());
+    }
+
+    /// Whether the library of `slug` goes from the disk within three seconds.
+    fn leaves(snapshots: &Snapshots, slug: &'static str) -> bool {
+        (0..300).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            snapshots.restore(slug).is_none()
+        })
+    }
+
     #[gpui::test]
     fn a_signed_out_account_leaves_no_library_behind(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
         let root = tempfile::tempdir().unwrap();
         let cache = storage::Cache::at(root.path().join("cache.sqlite"));
         let snapshots = Snapshots::new(cache.clone());
-        let account = |slug| -> Arc<dyn MusicProvider> {
-            Arc::new(Account {
-                slug,
-                stored: AtomicBool::new(true),
-            })
-        };
         let accounts = ["used", "next", "spare"].map(account).to_vec();
-        for slug in ["used", "spare"] {
-            let songs = [Track::default()];
-            snapshots.keep(
-                slug,
-                Kind::Listed,
-                LibraryPart::Tracks,
-                Shape::Saved,
-                &songs,
-            );
-            assert!(snapshots.restore(slug).is_some());
-        }
+        keep_a_song(&snapshots, "used");
+        keep_a_song(&snapshots, "spare");
 
         let io = Io::new().unwrap();
         let settings = cx.new(|cx| {
@@ -5331,11 +5352,37 @@ mod tests {
             session.forget("spare", cx);
         });
         for slug in ["used", "spare"] {
-            let gone = (0..300).any(|_| {
-                std::thread::sleep(Duration::from_millis(10));
-                snapshots.restore(slug).is_none()
-            });
-            assert!(gone, "the library of {slug} is still on disk");
+            assert!(
+                leaves(&snapshots, slug),
+                "the library of {slug} is still on disk"
+            );
         }
+    }
+
+    #[gpui::test]
+    fn leaving_offline_keeps_the_library_of_the_account_it_opens(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let snapshots = Snapshots::new(cache.clone());
+        keep_a_song(&snapshots, "next");
+
+        let io = Io::new().unwrap();
+        let settings = cx.new(|cx| {
+            let mut settings = crate::AppSettings::kept_in(root.path());
+            settings.set_provider(Some("local"), cx);
+            settings
+        });
+        let accounts = vec![account("next")];
+        let session =
+            cx.new(|cx| Session::new(accounts, account("local"), settings, io.clone(), cx));
+        let _library = cx.new(|cx| Library::new(session.clone(), io, cache, cx));
+
+        session.update(cx, |session, cx| {
+            assert!(session.local_only());
+            session.sign_out(cx);
+            assert_eq!(session.provider_slug(), Some("next"));
+        });
+        assert!(!leaves(&snapshots, "next"));
     }
 }

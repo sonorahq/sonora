@@ -209,6 +209,7 @@ impl SettingsView {
             status,
             alert,
             offer,
+            open: false,
             press,
             error: None,
             place,
