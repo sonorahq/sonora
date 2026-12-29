@@ -333,8 +333,9 @@ impl PlayerBar {
             .into_iter()
             .map(|item| {
                 let element = match item {
-                    Item::Sessions => panels::present(item, window, cx)
-                        .then(|| self.sessions.clone().into_any_element()),
+                    Item::Sessions => {
+                        SessionsButton::in_slot(&self.sessions, slot, Variant::Compact, window, cx)
+                    }
                     Item::Fullscreen => Some(self.fullscreen_button(slot, cx)),
                     item => panels::control(item, slot, Variant::Compact, window, cx),
                 };
@@ -737,15 +738,15 @@ impl PlayerBar {
         }
     }
 
-    /// Whether the bar shows its Sessions picker.
+    /// Whether a bar shows the Sessions picker.
     fn picker_shown(cx: &App) -> bool {
         Sonora::global(cx).settings.read(cx).sessions_button()
             && (Sonora::global(cx).devices.read(cx).available()
                 || Sonora::global(cx).listening.read(cx).available(cx))
     }
 
-    /// The tools for a view below `Room::Wide` that copies the bar's layout: `sessions` where the
-    /// bar shows its picker. The bar has no panel buttons there, and its tools take their place
+    /// The tools for a view below `Room::Wide` that copies the bar's layout: `sessions` where any
+    /// bar shows the picker. The bar has no panel buttons there, and its tools take their place
     /// in the row even when they draw nothing, so the copy's do too and its seek bar ends where
     /// the bar's does.
     pub(crate) fn tools_like(sessions: Entity<SessionsButton>, cx: &App) -> Div {
