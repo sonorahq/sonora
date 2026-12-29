@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Sort songs by release year in libraries, playlists and albums.
+- Sort playlists randomly or by Date liked, and blends by Date added.
+- Sort album tracks by artist, genre, added, liked or randomly.
 - Send your favorites to Last.fm, Libre.fm and ListenBrainz.
 - Animated covers from Subsonic servers play on the player and headers.
 - Lyrics follow the seek bar while you drag it.
@@ -50,6 +53,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Date liked shows when you favorited a song.
 - The fullscreen visualizer stays blurred in Lyrics and Queue.
 - Animations no longer jump by whole pixels on fast displays.
 - Player controls respond in Spotify Jams that Soloist plays.
