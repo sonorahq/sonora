@@ -71,6 +71,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Highlights no longer stay on after the pointer leaves.
 - Songs you play on YouTube Music show in your YouTube Music history again.
 - Music no longer goes silent after quick output changes on Linux.
+- YouTube Music search ranks results the way YouTube Music does.
 
 ## [0.55.2] - 2026-12-27
 
