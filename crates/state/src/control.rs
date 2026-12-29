@@ -912,14 +912,16 @@ impl Control {
             albums,
             playlists,
             artists,
-            ..
+            mixed,
         } = found;
+        // a kind that failed has no place in the provider's order, so the rest is ranked by text
+        let whole = tracks.is_ok() && albums.is_ok() && playlists.is_ok() && artists.is_ok();
         let catalog = Catalog {
             tracks: tracks.unwrap_or_default(),
             albums: albums.unwrap_or_default(),
             playlists: playlists.unwrap_or_default(),
             artists: artists.unwrap_or_default(),
-            mixed: None,
+            mixed: mixed.filter(|_| whole),
         };
         let library = self.library.read(cx).state(Shelf::Streaming);
         let ranked = search::rank(
