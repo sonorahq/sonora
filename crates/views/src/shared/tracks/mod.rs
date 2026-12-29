@@ -957,6 +957,7 @@ impl TableSource for TrackSource {
         match field {
             TrackField::Artists => shown.any(|track| !track.artists.is_empty()),
             TrackField::Album => shown.any(|track| !track.album.is_empty()),
+            TrackField::Year => shown.any(|track| track.release_date.is_some()),
             TrackField::Genre => shown.any(|track| !track.genres.is_empty()),
             TrackField::AddedAt => shown.any(|track| self.provider.added_at(track, cx).is_some()),
             TrackField::LikedAt => shown.any(|track| self.liked_at(track, cx).is_some()),
@@ -1149,6 +1150,15 @@ impl TableSource for TrackSource {
             TrackField::Genre => TextCell::new(&cell, track.genres.join(", "))
                 .text_color(detail)
                 .into_any_element(),
+            TrackField::Year => TextCell::new(
+                &cell,
+                track
+                    .release_date
+                    .map(|date| date.year().to_string())
+                    .unwrap_or_default(),
+            )
+            .text_color(detail)
+            .into_any_element(),
             TrackField::AddedAt => {
                 TextCell::new(&cell, format::stamp(self.provider.added_at(track, cx)))
                     .text_color(detail)

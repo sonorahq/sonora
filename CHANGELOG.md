@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Sort songs by release year in libraries, playlists and albums.
+
 - Send your favorites to Last.fm, Libre.fm and ListenBrainz.
 - Animated covers from Subsonic servers play on the player and headers.
 - Lyrics follow the seek bar while you drag it.

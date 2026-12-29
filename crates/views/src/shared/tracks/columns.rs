@@ -2,7 +2,7 @@ use gpui::{Pixels, TextAlign, px};
 use ui::rank::{ESSENTIAL, HANDY, NICE, SPARE, USEFUL};
 use ui::{ColumnSpec, Sort, Width};
 
-use crate::shared::cells::{DATE, NUMBER};
+use crate::shared::cells::{DATE, NUMBER, YEAR};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrackField {
@@ -12,6 +12,7 @@ pub(crate) enum TrackField {
     Artists,
     Album,
     Genre,
+    Year,
     AddedAt,
     LikedAt,
     AddedBy,
@@ -74,6 +75,18 @@ const GENRE: ColumnSpec<TrackField> = ColumnSpec {
     header: "column-genre",
     width: Width::Fixed(FILED),
     rank: SPARE,
+    optional: true,
+    ..COLUMN
+};
+
+/// The release year, with all available date components used for sorting.
+const RELEASE_YEAR: ColumnSpec<TrackField> = ColumnSpec {
+    field: TrackField::Year,
+    key: "year",
+    header: "column-year",
+    align: TextAlign::Right,
+    width: Width::Fixed(YEAR),
+    rank: HANDY,
     optional: true,
     ..COLUMN
 };
@@ -167,12 +180,30 @@ const RANDOM: ColumnSpec<TrackField> = ColumnSpec {
 };
 
 pub(crate) const LIBRARY_COLUMNS: &[ColumnSpec<TrackField>] = &[
-    INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_AT, DURATION,
+    INDEX,
+    COVER,
+    TITLE,
+    ARTISTS,
+    ALBUM,
+    GENRE,
+    RELEASE_YEAR,
+    ADDED_AT,
+    DURATION,
 ];
 
 /// The songs of the library page.
 pub(crate) const SONGS_COLUMNS: &[ColumnSpec<TrackField>] = &[
-    INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_AT, LIKED_AT, DURATION, RANDOM,
+    INDEX,
+    COVER,
+    TITLE,
+    ARTISTS,
+    ALBUM,
+    GENRE,
+    RELEASE_YEAR,
+    ADDED_AT,
+    LIKED_AT,
+    DURATION,
+    RANDOM,
 ];
 
 pub(crate) const PLAYLIST_COLUMNS_SHARED: &[ColumnSpec<TrackField>] = &[
@@ -182,12 +213,21 @@ pub(crate) const PLAYLIST_COLUMNS_SHARED: &[ColumnSpec<TrackField>] = &[
     ARTISTS,
     ALBUM,
     GENRE,
+    RELEASE_YEAR,
     CREDITED_AT,
     DURATION,
 ];
 
 pub(crate) const PLAYLIST_COLUMNS_BLEND: &[ColumnSpec<TrackField>] = &[
-    INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_BY, DURATION,
+    INDEX,
+    COVER,
+    TITLE,
+    ARTISTS,
+    ALBUM,
+    GENRE,
+    RELEASE_YEAR,
+    ADDED_BY,
+    DURATION,
 ];
 
 /// Internet radio stations, which have a name and a logo and none of a song's other columns.
@@ -216,11 +256,16 @@ pub(crate) const ARTIST_COLUMNS_LEAN: &[ColumnSpec<TrackField>] = &[
     DURATION,
 ];
 
-pub(crate) const ALBUM_COLUMNS: &[ColumnSpec<TrackField>] =
-    &[INDEX, ALBUM_TITLE, ALBUM_PLAYCOUNT, ALBUM_DURATION];
+pub(crate) const ALBUM_COLUMNS: &[ColumnSpec<TrackField>] = &[
+    INDEX,
+    ALBUM_TITLE,
+    RELEASE_YEAR,
+    ALBUM_PLAYCOUNT,
+    ALBUM_DURATION,
+];
 
 pub(crate) const ALBUM_COLUMNS_LEAN: &[ColumnSpec<TrackField>] =
-    &[INDEX, ALBUM_TITLE, ALBUM_DURATION];
+    &[INDEX, ALBUM_TITLE, RELEASE_YEAR, ALBUM_DURATION];
 
 pub(crate) fn playlist_columns(blend: bool, shared: bool) -> &'static [ColumnSpec<TrackField>] {
     match (blend, shared) {
