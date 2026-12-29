@@ -22,6 +22,7 @@ use ui::{
 };
 
 use crate::BuildBranch;
+use crate::chrome::SessionsButton;
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::jam;
@@ -115,6 +116,8 @@ pub(crate) struct TitleBar {
     /// The place of the refresh button, which grows and folds as pages that reload come and go.
     slots: Slots,
     downloads: Entity<DownloadsButton>,
+    /// The Sessions picker, drawn while one of the bar's slots holds it.
+    sessions: Entity<SessionsButton>,
     /// The account menu's group, so it closes when another of the bar's menus opens.
     popovers: Popovers,
     /// The account menu's submenu for each provider with several accounts, by the provider's
@@ -148,6 +151,13 @@ impl TitleBar {
         // and Comments while a song can carry them
         cx.observe(&Sonora::global(cx).comments.clone(), |_, _, cx| cx.notify())
             .detach();
+        // and Sessions once there is something to connect to.
+        cx.observe(&Sonora::global(cx).devices.clone(), |_, _, cx| cx.notify())
+            .detach();
+        cx.observe(&Sonora::global(cx).listening.clone(), |_, _, cx| {
+            cx.notify()
+        })
+        .detach();
         Self {
             navigation,
             settings,
@@ -158,6 +168,7 @@ impl TitleBar {
             spin: Spin::default(),
             slots: Slots::new(HISTORY_GAP),
             downloads: cx.new(DownloadsButton::new),
+            sessions: cx.new(SessionsButton::new),
             popovers: Popovers::default(),
             providers: HashMap::new(),
             context_menu: None,
@@ -237,6 +248,9 @@ impl TitleBar {
             .map(|item| {
                 let element = match item {
                     Item::Refresh => self.refresh(slot, turn, window, cx),
+                    Item::Sessions => {
+                        SessionsButton::in_slot(&self.sessions, slot, slot.variant(), window, cx)
+                    }
                     Item::Search if panels::look(item, slot) != Look::Button => {
                         let width = panels::field_width(cx);
                         Some(

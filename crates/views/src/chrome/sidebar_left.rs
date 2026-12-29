@@ -17,10 +17,11 @@ use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
-    Addition, AppSettings, Leaving, Library, PinOrigin as _, PinSort, Pins, Playback, Shelf, Slot,
-    Sonora, Variant,
+    Addition, AppSettings, Item, Leaving, Library, PinOrigin as _, PinSort, Pins, Playback, Shelf,
+    Slot, Sonora, Variant,
 };
 
+use crate::chrome::SessionsButton;
 use crate::chrome::panels;
 use crate::shared::cards::track_status;
 use crate::shared::menus::{ItemMenu, item_menu};
@@ -73,6 +74,8 @@ pub(crate) struct SidebarLeft {
     playback: Entity<Playback>,
     pins: Entity<Pins>,
     library: Entity<Library>,
+    /// The Sessions picker, drawn while one of the sidebar's slots holds it.
+    sessions: Entity<SessionsButton>,
     track_menu: ItemMenu,
     context_menu: Option<(Pin, Point<Pixels>)>,
     scrollbar: Entity<ui::Scrollbar>,
@@ -95,6 +98,11 @@ impl SidebarLeft {
         // a Comments item placed here shows while a song can carry them
         let comments = Sonora::global(cx).comments.clone();
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+        // and Sessions once there is something to connect to
+        let devices = Sonora::global(cx).devices.clone();
+        cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        let listening = Sonora::global(cx).listening.clone();
+        cx.observe(&listening, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();
@@ -142,6 +150,7 @@ impl SidebarLeft {
             playback,
             pins,
             library,
+            sessions: cx.new(SessionsButton::new),
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             context_menu: None,
             scrollbar,
@@ -330,10 +339,18 @@ impl SidebarLeft {
             rows.push(self.gap(cx));
             return rows;
         }
-        let draw = |slot: Slot, cx: &App| {
+        let draw = |slot: Slot, cx: &mut App| {
             let drawn = panels::items(slot, cx)
                 .into_iter()
-                .map(|item| (item, panels::control(item, slot, variant, window, cx)))
+                .map(|item| {
+                    let element = match item {
+                        Item::Sessions => {
+                            SessionsButton::in_slot(&self.sessions, slot, variant, window, cx)
+                        }
+                        item => panels::control(item, slot, variant, window, cx),
+                    };
+                    (item, element)
+                })
                 .collect();
             panels::lay_out(slot, drawn, cx)
         };

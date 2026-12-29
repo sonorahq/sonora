@@ -1754,7 +1754,7 @@ impl AppSettings {
         &self.values.spotify.connect_custom_name
     }
 
-    /// Whether the player bar holds the Sessions button.
+    /// Whether any bar holds the Sessions button.
     pub fn sessions_button(&self) -> bool {
         self.panels().holds(Item::Sessions)
     }
