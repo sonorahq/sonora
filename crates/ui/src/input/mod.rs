@@ -745,9 +745,11 @@ impl Input {
         self.erase(|text, _| text.len(), window, cx);
     }
 
+    /// Copies the selected text and says whether it did. A masked field never gives its text away,
+    /// so neither copying nor cutting takes anything from it.
     fn write_selection(&self, cx: &mut Context<Self>) -> bool {
         let range = clamp_range(&self.content, &self.selected_range);
-        if range.is_empty() {
+        if self.masked || range.is_empty() {
             return false;
         }
         crate::ClipboardCopy::write(self.content[range].to_owned(), cx);
@@ -1254,6 +1256,18 @@ mod tests {
                     .as_deref(),
                 Some("hello"),
             );
+        });
+    }
+
+    /// A dialog that edits a sign-in fills its masked field with the stored secret.
+    #[gpui::test]
+    fn a_masked_field_gives_nothing_to_the_clipboard(cx: &mut TestAppContext) {
+        let input = cx.new(|cx| Input::new("hint", cx).masked());
+        input.update(cx, |input, cx| {
+            input.set_text("secret", cx);
+            input.selected_range = 0..6;
+            assert!(!input.write_selection(cx));
+            assert!(cx.read_clipboard(gpui::ClipboardKind::Standard).is_none());
         });
     }
 

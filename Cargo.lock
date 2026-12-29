@@ -8651,6 +8651,7 @@ dependencies = [
  "qrcodegen",
  "serde",
  "serde_json",
+ "tempfile",
  "unicode-bidi",
  "unicode-normalization",
  "unicode-segmentation",

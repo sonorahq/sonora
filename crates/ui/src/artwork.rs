@@ -22,13 +22,15 @@ use image::{
 };
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::{Cursor, Read as _};
 use std::panic::Location;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 const FILE_PREFIX: &str = "file://";
+/// The most bytes a picture file may take, well above a cover scanned without loss.
+const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 /// The most memory the frames of one animated cover may take at the size they are kept.
 const ANIMATION_BYTES: usize = 128 * 1024 * 1024;
 /// The most bytes one animated cover may decode to at its own size, which bounds the time it takes.
@@ -150,6 +152,19 @@ enum ArtworkAssetLoader {}
 
 type ArtworkResourceLoader = AssetLogger<ArtworkAssetLoader>;
 
+/// Reads a picture file. One larger than `LARGEST_FILE` is refused, since a file in a music folder
+/// can be of any size and is held whole while it decodes.
+pub fn read_picture(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(LARGEST_FILE + 1)
+        .read_to_end(&mut bytes)?;
+    match bytes.len() as u64 > LARGEST_FILE {
+        true => Err(std::io::ErrorKind::FileTooLarge.into()),
+        false => Ok(bytes),
+    }
+}
+
 /// Reads the encoded bytes of a cover. Nothing holds on to them once the decode has
 /// landed, because the HTTP disk cache makes a second read cheap.
 fn fetch(
@@ -162,7 +177,7 @@ fn fetch(
 
     async move {
         match resource {
-            Resource::Path(path) => Ok(std::fs::read(path.as_ref())?),
+            Resource::Path(path) => Ok(read_picture(path.as_ref())?),
             Resource::Uri(uri) => {
                 let mut response = match variant {
                     Some(variant) => {
@@ -1946,6 +1961,17 @@ mod tests {
             .unwrap();
         bytes[6..10].copy_from_slice(&[0, 64, 0, 64]);
         assert!(raster_frames(&bytes, ImageFormat::Gif, 64, true).is_err());
+    }
+
+    #[test]
+    fn a_picture_file_past_the_limit_is_not_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("cover.jpg");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(LARGEST_FILE).unwrap();
+        assert!(read_picture(&path).is_ok());
+        file.set_len(LARGEST_FILE + 1).unwrap();
+        assert!(read_picture(&path).is_err());
     }
 
     /// Every frame of a tiny animation can cover a large canvas, so what is kept adds up.
