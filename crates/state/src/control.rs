@@ -254,7 +254,9 @@ impl Control {
                         Ok(tracks) => Reply::Value(Value::Tracks(tracks)),
                         Err(error) => {
                             log::warn!("control: cannot list liked songs: {error:#}");
-                            Reply::Failed(Failure::Unfetched("liked songs".to_owned()))
+                            Reply::Failed(Failure::Unfetched(
+                                i18n::t!("library-liked-songs").to_string(),
+                            ))
                         }
                     }
                 };
