@@ -8,7 +8,7 @@ use ksni::{Category, ToolTip};
 use state::TrayIconStyle;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{Art, Event, MUSIC_NOTE, Shown};
+use super::{Art, Event, MUSIC_NOTE, MUSIC_NOTE_LARGE, Shown};
 
 const ID: &str = "sonora";
 const ICON_NAME: &str = "sonora";
@@ -161,7 +161,9 @@ impl ksni::Tray for Item {
                         .map(|(_, png)| *png),
                 )
             }),
-            TrayIconStyle::MusicNote => NOTE_PIXMAP.get_or_init(|| pixmap(MUSIC_NOTE)),
+            TrayIconStyle::MusicNote => {
+                NOTE_PIXMAP.get_or_init(|| pixmap(MUSIC_NOTE.into_iter().chain(MUSIC_NOTE_LARGE)))
+            }
         }
         .clone()
     }
@@ -317,14 +319,18 @@ mod tests {
                 .iter()
                 .map(|icon| (icon.width, icon.height))
                 .collect::<Vec<_>>(),
-            [(18, 18), (36, 36)],
+            [(18, 18), (36, 36), (48, 48), (64, 64), (96, 96)],
         );
-        assert_eq!(&pixmaps[0].data[..4], &[0, 0, 0, 0]);
-        let opaque_background = (9 * 18 + 4) * 4;
-        assert_eq!(
-            &pixmaps[0].data[opaque_background..opaque_background + 4],
-            &[255, 79, 70, 184],
-        );
+        for icon in &pixmaps {
+            let size = icon.width as usize;
+            assert_eq!(icon.data.len(), size * size * 4);
+            assert_eq!(&icon.data[..4], &[0, 0, 0, 0]);
+            let opaque_background = (size / 2 * size + size / 4) * 4;
+            assert_eq!(
+                &icon.data[opaque_background..opaque_background + 4],
+                &[255, 79, 70, 184],
+            );
+        }
 
         item.style = TrayIconStyle::Sonora;
         assert_eq!(item.icon_name(), ICON_NAME);

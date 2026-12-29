@@ -1,15 +1,15 @@
 use anyhow::{Context as _, Result};
 use image::RgbaImage;
 
-use super::MUSIC_NOTE;
+use super::{MUSIC_NOTE, MUSIC_NOTE_LARGE};
 
 /// Windows may request more than the 36 pixels used by the Retina tray icon.
 const SOURCES: &[(u32, &[u8])] = &[
     (18, MUSIC_NOTE[0]),
     (36, MUSIC_NOTE[1]),
-    (48, artwork!("tray/music-note-48.png")),
-    (64, artwork!("tray/music-note-64.png")),
-    (96, artwork!("tray/music-note-96.png")),
+    (48, MUSIC_NOTE_LARGE[0]),
+    (64, MUSIC_NOTE_LARGE[1]),
+    (96, MUSIC_NOTE_LARGE[2]),
 ];
 
 /// Chooses the smallest artwork that covers both dimensions, or the largest available.

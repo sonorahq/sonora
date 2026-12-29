@@ -26,6 +26,14 @@ const MUSIC_NOTE: [&[u8]; 2] = [
     artwork!("tray/music-note-36.png"),
 ];
 
+/// Larger pixmaps for Windows and Linux, kept out of the macOS 18-point image.
+#[cfg(any(windows, target_os = "linux", test))]
+const MUSIC_NOTE_LARGE: [&[u8]; 3] = [
+    artwork!("tray/music-note-48.png"),
+    artwork!("tray/music-note-64.png"),
+    artwork!("tray/music-note-96.png"),
+];
+
 const CAPTION_LIMIT: usize = 26;
 
 /// The longest side of the cover handed to the menu. macOS draws it 18pt tall whatever it
