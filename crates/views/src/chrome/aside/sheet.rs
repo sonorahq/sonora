@@ -10,9 +10,9 @@ use gpui::prelude::*;
 
 use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, Font, FontWeight, MouseUpEvent, Pixels, Render,
-    ScrollHandle, SharedString, Size, SpringState, Stateful, StyleRefinement, Task, Window, canvas,
-    div, ease_in_out, px,
+    AnyElement, App, Bounds, Context, Div, Entity, Font, FontWeight, HitboxBehavior, MouseUpEvent,
+    Pixels, Render, ScrollHandle, SharedString, Size, SpringState, Stateful, StyleRefinement, Task,
+    Window, canvas, div, ease_in_out, px,
 };
 use i18n::t;
 use lyrics::romanize::{Reading, Wording};
@@ -24,6 +24,7 @@ use ui::{
 };
 
 use crate::chrome::{Chrome, PlayerBar};
+use crate::root::lyrics_font;
 use crate::shared::{effects, quiet};
 
 use super::body::{BodyPlan, BreakItem, CreditItem, Item, ScrollerLook, SheetBody, VerseItem};
@@ -563,8 +564,15 @@ impl LyricsSheet {
     }
 
     /// A row of the sheet for `spot`, which the pointer warms and presses and which seeks to `at`
-    /// when clicked, holding the sheet on `row`.
-    fn spot(spot: Warm, row: usize, at: Duration, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// when clicked, holding the sheet on `row`. `lit` tells whether the row is
+    /// highlighted.
+    fn spot(
+        spot: Warm,
+        row: usize,
+        at: Duration,
+        lit: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         div()
             .id(match spot {
                 Warm::Verse(index) => ("verse", index),
@@ -582,6 +590,29 @@ impl LyricsSheet {
                 cx.listener(move |this, _, _, cx| this.press_verse(spot, true, cx)),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.seek_verse(row, at, cx)))
+            .when(lit, |this| this.child(Self::unlit(spot, cx)))
+    }
+
+    /// An empty element over a highlighted row that clears the highlight when the pointer is not
+    /// over the row. A row whose element was created again, as when fullscreen reopens or a sung
+    /// row leaves its own view, has no hover state of its own and never reports the pointer leaving.
+    fn unlit(spot: Warm, cx: &mut Context<Self>) -> impl IntoElement {
+        let sheet = cx.entity().downgrade();
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, cx| {
+                if hitbox.is_hovered(window) {
+                    return;
+                }
+                window.defer(cx, move |_, cx| {
+                    sheet
+                        .update(cx, |sheet, cx| sheet.set_hovered(spot, false, cx))
+                        .ok();
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn press_verse(&mut self, spot: Warm, down: bool, cx: &mut Context<Self>) {
@@ -988,6 +1019,7 @@ impl LyricsSheet {
         // Both voices and wrapped phrases share the same inset from either panel edge.
         let wrap_width = (row_width - verse_pad * 2.).max(Pixels::ZERO);
         let wrap_font = window.text_style().font();
+        let font = font_key(&wrap_font.family);
         let rewrapped = self
             .wrapped_at
             .as_ref()
@@ -1014,7 +1046,7 @@ impl LyricsSheet {
             reading,
             rem: window.rem_size(),
             scale: window.scale_factor(),
-            font: font_key(self.settings.read(cx).font()),
+            font,
         };
         let laid = self.laid.replace(false);
         let measured = laid && self.sheet_layout == Some(layout);
@@ -1672,7 +1704,8 @@ impl LyricsSheet {
             .when(notes.touch.warmth > 0., |this| {
                 this.bg(theme.table_hover.opacity(notes.touch.warmth))
             });
-        let element = Self::spot(Warm::Break(notes.index), notes.row, notes.at, cx)
+        let lit = notes.touch.waking;
+        let element = Self::spot(Warm::Break(notes.index), notes.row, notes.at, lit, cx)
             .aria_label(t!("lyrics-instrumental-break"))
             .aria_selected(notes.interlude.cut.is_none())
             .when(notes.mirrored, |this| this.justify_end())
@@ -1937,7 +1970,7 @@ impl LyricsSheet {
             })
             .when(shown < 1., |this| this.opacity(shown));
 
-        Self::spot(Warm::Verse(index), row, line.start, cx)
+        Self::spot(Warm::Verse(index), row, line.start, touch.waking, cx)
             .aria_label(SharedString::from(stacked.main.text.to_owned()))
             .when(!lanes_spoken.is_empty(), |this| {
                 this.aria_description(SharedString::from(lanes_spoken))
@@ -2183,7 +2216,10 @@ impl LyricsSheet {
 impl Render for LyricsSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.panel.remeasure.wanted.set(false);
-        let verses = self.verses(window, cx).into_any_element();
+        let font = lyrics_font(self.settings.read(cx));
+        // the sheet measures its words as it renders, so the font has to be in effect by then
+        let typed = StyleRefinement::default().font(font.clone()).text;
+        let verses = window.with_text_style(Some(typed), |window| self.verses(window, cx));
         if self
             .perch_drawn
             .get()
@@ -2208,7 +2244,15 @@ impl Render for LyricsSheet {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(verses)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .font(font)
+                            .child(verses),
+                    )
                     .child(self.witness())
                     .when(self.panel.titled, |this| this.children(self.follow(cx))),
             )

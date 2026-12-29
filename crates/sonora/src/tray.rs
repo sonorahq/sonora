@@ -294,10 +294,12 @@ fn thumbnail(cover: &str, fetched: Option<Vec<u8>>) -> Result<Art> {
         Some(bytes) => bytes,
         None => {
             let path = cover.strip_prefix("file://").unwrap_or(cover);
-            std::fs::read(path).context("cannot read the cover")?
+            ui::read_picture(path.as_ref()).context("cannot read the cover")?
         }
     };
-    let image = image::load_from_memory(&bytes)
+    let format =
+        ui::picture_format(&bytes).context("the menu cannot show the format of the cover")?;
+    let image = image::load_from_memory_with_format(&bytes, format)
         .context("cannot decode the cover")?
         .thumbnail(COVER, COVER)
         .into_rgba8();

@@ -22,13 +22,15 @@ use image::{
 };
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::{Cursor, Read as _};
 use std::panic::Location;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 const FILE_PREFIX: &str = "file://";
+/// The most bytes a picture file may take, well above a cover scanned without loss.
+const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 /// The most memory the frames of one animated cover may take at the size they are kept.
 const ANIMATION_BYTES: usize = 128 * 1024 * 1024;
 /// The most bytes one animated cover may decode to at its own size, which bounds the time it takes.
@@ -150,6 +152,19 @@ enum ArtworkAssetLoader {}
 
 type ArtworkResourceLoader = AssetLogger<ArtworkAssetLoader>;
 
+/// Reads a picture file. One larger than `LARGEST_FILE` is refused, since a file in a music folder
+/// can be of any size and is held whole while it decodes.
+pub fn read_picture(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(LARGEST_FILE + 1)
+        .read_to_end(&mut bytes)?;
+    match bytes.len() as u64 > LARGEST_FILE {
+        true => Err(std::io::ErrorKind::FileTooLarge.into()),
+        false => Ok(bytes),
+    }
+}
+
 /// Reads the encoded bytes of a cover. Nothing holds on to them once the decode has
 /// landed, because the HTTP disk cache makes a second read cheap.
 fn fetch(
@@ -162,7 +177,7 @@ fn fetch(
 
     async move {
         match resource {
-            Resource::Path(path) => Ok(std::fs::read(path.as_ref())?),
+            Resource::Path(path) => Ok(read_picture(path.as_ref())?),
             Resource::Uri(uri) => {
                 let mut response = match variant {
                     Some(variant) => {
@@ -246,7 +261,7 @@ fn load_cover(
     async move {
         let bytes = bytes.await?;
 
-        let Ok(format) = image::guess_format(&bytes) else {
+        let Some(format) = picture_format(&bytes) else {
             // a drawing of a few hundred bytes can overflow the stack or ask for gigabytes, which ends
             // the app wherever it is drawn
             let Some(svg_renderer) = svg_renderer else {
@@ -386,6 +401,24 @@ fn raster_frames(
             static_frame(decoder, edge)
         }
     }
+}
+
+/// The format of an encoded picture, or `None` when it is none the app shows. OpenEXR and the other
+/// formats linked with gpui stay out, since an OpenEXR picture allocates by the size of its blocks,
+/// which `affordable` does not see.
+pub fn picture_format(bytes: &[u8]) -> Option<ImageFormat> {
+    image::guess_format(bytes).ok().filter(|format| {
+        matches!(
+            format,
+            ImageFormat::Jpeg
+                | ImageFormat::Png
+                | ImageFormat::WebP
+                | ImageFormat::Gif
+                | ImageFormat::Bmp
+                | ImageFormat::Tiff
+                | ImageFormat::Ico
+        )
+    })
 }
 
 /// Refuses an image that decodes to more than the `image` crate allows by default. A decoder built by
@@ -1948,6 +1981,17 @@ mod tests {
         assert!(raster_frames(&bytes, ImageFormat::Gif, 64, true).is_err());
     }
 
+    #[test]
+    fn a_picture_file_past_the_limit_is_not_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("cover.jpg");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(LARGEST_FILE).unwrap();
+        assert!(read_picture(&path).is_ok());
+        file.set_len(LARGEST_FILE + 1).unwrap();
+        assert!(read_picture(&path).is_err());
+    }
+
     /// Every frame of a tiny animation can cover a large canvas, so what is kept adds up.
     #[test]
     fn an_animation_ends_where_it_would_take_too_much() {
@@ -1969,6 +2013,51 @@ mod tests {
         ];
         assert!(raster_frames(&bytes, ImageFormat::Png, 64, false).is_err());
         assert!(raster_frames(&bytes, ImageFormat::Png, 64, true).is_err());
+    }
+
+    /// An OpenEXR picture that is drawn `shown` wide and tall and stores its one block `stored` wide.
+    fn open_exr(shown: i32, stored: i32) -> Vec<u8> {
+        let attribute = |name: &str, kind: &str, value: &[u8]| {
+            let size = (value.len() as i32).to_le_bytes();
+            [name.as_bytes(), b"\0", kind.as_bytes(), b"\0", &size, value].concat()
+        };
+        let window =
+            |across: i32, down: i32| [0, 0, across - 1, down - 1].map(i32::to_le_bytes).concat();
+        let channels: Vec<u8> = ["B", "G", "R"]
+            .into_iter()
+            .flat_map(|name| {
+                let numbers = [1, 0, 1, 1].map(i32::to_le_bytes).concat();
+                [name.as_bytes(), b"\0", &numbers].concat()
+            })
+            .chain([0])
+            .collect();
+        let one = 1_f32.to_le_bytes();
+        let block = [120, 156, 3, 0, 0, 0, 0, 1];
+        let head = [
+            vec![0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0],
+            attribute("channels", "chlist", &channels),
+            attribute("compression", "compression", &[3]),
+            attribute("dataWindow", "box2i", &window(stored, 16)),
+            attribute("displayWindow", "box2i", &window(shown, shown)),
+            attribute("lineOrder", "lineOrder", &[0]),
+            attribute("pixelAspectRatio", "float", &one),
+            attribute("screenWindowCenter", "v2f", &[0; 8]),
+            attribute("screenWindowWidth", "float", &one),
+            vec![0],
+        ]
+        .concat();
+        let at = (head.len() as u64 + 8).to_le_bytes();
+        let size = (block.len() as i32).to_le_bytes();
+        [&head[..], &at, &[0; 4], &size, &block].concat()
+    }
+
+    /// The size of an OpenEXR picture says nothing about the block it is stored in, which is
+    /// allocated whole.
+    #[test]
+    fn a_small_picture_stored_in_a_giant_block_is_refused() {
+        let bytes = open_exr(1, 1_000_000_000);
+        assert_eq!(image::guess_format(&bytes).unwrap(), ImageFormat::OpenExr);
+        assert_eq!(picture_format(&bytes), None);
     }
 
     #[test]

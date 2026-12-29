@@ -2206,7 +2206,10 @@ impl Overlay {
                 this.opacity(self.opacity.clamp(0., 1.))
             })
             .children(shadow)
-            .child(figure_at(self.item, pose, self.fill, self.content, cx).clip_corners())
+            .child(
+                blank(pose, self.fill, cx)
+                    .child(contents(self.item, pose, self.content, window, cx).clip_corners()),
+            )
             .children(self.button);
         deferred(WindowPin {
             child: div()
@@ -2282,17 +2285,48 @@ impl Element for WindowPin {
 /// `item` drawn at `pose`: a card with its icon, and its name beside the icon or below it as
 /// far as the pose shows them, all at `content` of their strength. Static tiles on the customize
 /// page call this directly.
-pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
+pub(crate) fn figure(item: Item, pose: Pose, content: f32, window: &Window, cx: &App) -> Div {
     let tint = ui::mix(
         composite(cx.theme().sidebar, cx.theme().table_hover),
         card(cx),
         pose.solid,
     );
-    figure_at(item, pose, tint, content, cx)
+    blank(pose, tint, cx).child(contents(item, pose, content, window, cx))
 }
 
-/// Builds the card, icon and labels for `item` at `pose`, its card filled with `tint`.
-fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div {
+/// The empty card of a figure at `pose`, filled with `tint`. It draws its own round corners, so
+/// a clip along the same curve goes on what it holds and never on the card, whose edge it would
+/// antialias twice.
+fn blank(pose: Pose, tint: Hsla, cx: &App) -> Div {
+    let Pose {
+        size,
+        radius,
+        fill,
+        solid,
+        ..
+    } = pose;
+    div()
+        .relative()
+        .flex_none()
+        .w(size.width)
+        .h(size.height)
+        .overflow_hidden()
+        .smooth(radius)
+        .bg(tint.opacity(fill))
+        // Its edge lies over it rather than around it, so the card's edge never moves what it
+        // holds off the place its tile draws it.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .smooth(radius)
+                .border_1()
+                .border_color(cx.theme().border.opacity(fill * solid)),
+        )
+}
+
+/// The icon and labels of `item` at `pose`, over the whole of its card.
+fn contents(item: Item, pose: Pose, content: f32, window: &Window, cx: &App) -> Div {
     let theme = *cx.theme();
     let name = i18n::lookup(label(item), None);
     let Pose {
@@ -2303,7 +2337,6 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
         beside,
         below,
         fill,
-        solid,
         bright,
         hint,
         ..
@@ -2344,24 +2377,11 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
     let icon_at = centre - point(base / 2., base / 2.);
 
     div()
-        .relative()
-        .flex_none()
-        .w(size.width)
-        .h(size.height)
+        .absolute()
+        .inset_0()
         .overflow_hidden()
         .smooth(radius)
-        .bg(tint.opacity(fill))
         .text_color(ink)
-        // Its edge lies over it rather than around it, so the card's edge never moves what it
-        // holds off the place its tile draws it.
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .smooth(radius)
-                .border_1()
-                .border_color(theme.border.opacity(fill * solid)),
-        )
         .child(
             div()
                 .absolute()
@@ -2448,7 +2468,8 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
         })
         .when(below > 0., |this| {
             let tile = tile_size(cx);
-            let caption_top = (tile.height * TILE_CAPTION).round();
+            // On the device pixel its tile rounds it to, or it would step there on landing.
+            let caption_top = window.pixel_snap((tile.height * TILE_CAPTION).round());
             this.child(
                 div()
                     .absolute()

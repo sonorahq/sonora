@@ -2,7 +2,7 @@ name: sign through SignPath
 description: >
   Uploads one Windows executable, has SignPath sign it with Sonora's Authenticode certificate and
   puts the signed copy back at the same path. Waits for the request, so a policy with manual
-  approval holds the job until someone approves it.
+  approval holds the job until someone approves it. Fails when a release signature is not valid.
 
 inputs:
   file:
@@ -46,7 +46,13 @@ runs:
       env:
         FILE: ${{ inputs.file }}
         SIGNED: ${{ runner.temp }}/signed-${{ inputs.artifact }}
+        POLICY: ${{ inputs.policy }}
       run: |
         $signed = Join-Path $env:SIGNED (Split-Path $env:FILE -Leaf)
         Copy-Item -Force $signed $env:FILE
-        Get-AuthenticodeSignature $env:FILE | Format-List Status, StatusMessage, SignerCertificate
+        $signature = Get-AuthenticodeSignature $env:FILE
+        $signature | Format-List Status, StatusMessage, SignerCertificate
+        # Windows does not trust the test certificate, so only other policies need a valid signature.
+        if ($env:POLICY -ne "test-signing" -and $signature.Status -ne "Valid") {
+          throw "$env:FILE came back with the signature status $($signature.Status)"
+        }

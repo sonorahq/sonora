@@ -8,11 +8,12 @@ use std::f64::consts::TAU;
 use std::io::Cursor;
 
 use fast_image_resize::FilterType;
-use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader, RgbaImage};
+use gpui::ImageCacheError;
+use image::{DynamicImage, ImageDecoder as _, ImageReader, RgbaImage};
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::artwork::scaled;
+use crate::artwork::{affordable, picture_format, scaled};
 
 /// How many times wider than tall a plate stands.
 pub(crate) const ASPECT: f32 = 175. / 112.;
@@ -73,10 +74,11 @@ pub(crate) fn draw(name: &str, picture: Option<&[u8]>, width: u32) -> RgbaImage 
 
 /// The first frame of an encoded picture, turned the way it was taken. One whose header claims more
 /// than the `image` crate allows by default is refused before anything is allocated for it.
-fn decoded(bytes: &[u8]) -> image::ImageResult<DynamicImage> {
-    let format: ImageFormat = image::guess_format(bytes)?;
+fn decoded(bytes: &[u8]) -> Result<DynamicImage, ImageCacheError> {
+    let format = picture_format(bytes)
+        .ok_or_else(|| ImageCacheError::Asset("the format is not one a plate shows".into()))?;
     let mut decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
-    image::Limits::default().reserve(decoder.total_bytes())?;
+    affordable(&decoder)?;
     let orientation = decoder.orientation()?;
     let mut picture = DynamicImage::from_decoder(decoder)?;
     picture.apply_orientation(orientation);

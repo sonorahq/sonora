@@ -26,7 +26,7 @@ use music::{
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::AbortHandle;
 
-use crate::session::folder_name;
+use crate::session::{AccountRemoved, folder_name};
 use crate::{
     Io, Network, Outcome, Session, SessionEvent, SessionState, Target, Toast, Toasts, join, mosaic,
 };
@@ -1015,6 +1015,13 @@ impl Savable for Track {
         arrival.admit(&mut ready.tracks, track);
     }
 
+    fn confirmed(&self, saved: bool, cx: &mut Context<Library>) {
+        cx.emit(LibraryEvent::TrackFavoriteChanged(
+            Box::new(self.clone()),
+            saved,
+        ));
+    }
+
     async fn ask(client: Arc<dyn MusicApi>, id: TrackId, saved: bool) -> anyhow::Result<()> {
         client.set_track_saved(&id.to_string(), saved).await
     }
@@ -1162,6 +1169,8 @@ pub enum LibraryEvent {
     TracksHidden(Vec<TrackId>),
     /// The provider agreed to favorite a track the listener liked in Sonora.
     TrackSaved,
+    /// The provider confirmed that a track joined or left the listener's favorites.
+    TrackFavoriteChanged(Box<Track>, bool),
     /// The provider confirmed a change to the listener's followed artists.
     ArtistFollowed(SavedArtist, bool),
     /// A playlist a failed change may have altered in part, or whose cover changed, so a page
@@ -1266,6 +1275,11 @@ impl Library {
         cache: storage::Cache,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.subscribe(&session, |this, _, AccountRemoved(slug), _| {
+            let (snapshots, slug) = (this.snapshots.clone(), *slug);
+            drop(this.io.spawn_blocking(move || snapshots.forget(slug)));
+        })
+        .detach();
         cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::SignedIn => {
                 this.epochs[Shelf::Streaming.slot()] += 1;
@@ -1328,6 +1342,10 @@ impl Library {
                 this.pending_artists.clear();
                 this.pending_library.clear();
                 this.held_mut(Shelf::Streaming).clear(Shape::Saved);
+                // the next account may have settled offline before this was heard
+                if matches!(session.read(cx).state(), SessionState::Offline(_)) {
+                    this.prime(Shelf::Streaming, cx);
+                }
                 // once every entity has let go of the account's rows, the heap is handed back
                 let io = this.io.clone();
                 cx.defer(move |_| io.trim_heap_after_burst());
@@ -1537,13 +1555,18 @@ impl Library {
         }));
     }
 
-    /// Drops what a shelf remembered, so signing out of a provider takes its library with it.
+    /// Drops what a shelf remembered once its account is gone. The session may already be on
+    /// another account that is still stored, and that one keeps its library.
     fn forget(&mut self, shelf: Shelf, cx: &App) {
         let Some(provider) = self.provider_of(shelf, cx) else {
             return;
         };
         self.priming[shelf.slot()] = None;
         self.primed[shelf.slot()] = true;
+        let account = self.session.read(cx).account(provider);
+        if account.is_some_and(|(_, stored)| stored) {
+            return;
+        }
         let snapshots = self.snapshots.clone();
         drop(self.io.spawn_blocking(move || snapshots.forget(provider)));
     }
@@ -2246,18 +2269,27 @@ impl Library {
             .and_then(|id| self.held(Shelf::of_track(id)).arrival)
             .unwrap_or(Arrival::NewestFirst);
         track.stamp_added();
-        self.set_in_library(MediaKind::Track, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.tracks.retain(|known| known.id != track.id);
-                if present {
-                    arrival.admit(&mut ready.tracks, track);
-                    return;
+        self.set_in_library(
+            MediaKind::Track,
+            present,
+            gone,
+            cx,
+            move |this, shelf, cx| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.tracks.retain(|known| known.id != track.id);
+                    if present {
+                        arrival.admit(&mut ready.tracks, track);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_saved(track, false);
-            }
-        });
+                if !present {
+                    if track.id.as_ref().is_some_and(|id| this.saved(id)) {
+                        track.confirmed(false, cx);
+                    }
+                    this.set_saved(track, false);
+                }
+            },
+        );
     }
 
     pub fn set_album_in_library(
@@ -2268,18 +2300,24 @@ impl Library {
     ) {
         let gone = Gone::LibraryAlbum(album.clone());
         album.stamp_added();
-        self.set_in_library(MediaKind::Album, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.albums.retain(|known| known.id != album.id);
-                if present {
-                    ready.albums.insert(0, album);
-                    return;
+        self.set_in_library(
+            MediaKind::Album,
+            present,
+            gone,
+            cx,
+            move |this, shelf, _| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.albums.retain(|known| known.id != album.id);
+                    if present {
+                        ready.albums.insert(0, album);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_album_saved(album, false);
-            }
-        });
+                if !present {
+                    this.set_album_saved(album, false);
+                }
+            },
+        );
     }
 
     /// Asks the provider to put one item into its library or take it out, and applies
@@ -2294,7 +2332,7 @@ impl Library {
         present: bool,
         gone: Gone,
         cx: &mut Context<Self>,
-        place: impl FnOnce(&mut Self, Shelf) + 'static,
+        place: impl FnOnce(&mut Self, Shelf, &mut Context<Self>) + 'static,
     ) {
         let Some(id) = gone.id() else {
             return;
@@ -2322,7 +2360,7 @@ impl Library {
                 this.pending_library.remove(&answered);
                 match result {
                     Ok(()) => {
-                        place(this, shelf);
+                        place(this, shelf, cx);
                         match sweep {
                             Some(sweep) => this.answer(sweep, Some(gone), cx),
                             None => Toasts::show(Outcome::Done, "toast-library-added", cx),
@@ -3108,6 +3146,7 @@ impl Library {
                     }
                     (None, Some(track)) => {
                         this.set_saved(track.clone(), false);
+                        track.confirmed(false, cx);
                         cx.notify();
                         Some(Left::Liked(Box::new(track)))
                     }
@@ -3234,6 +3273,7 @@ impl Library {
                     this.note_added(&origin, vec![track_id.clone()], cx);
                 }
                 if let Some(track) = liked {
+                    track.confirmed(true, cx);
                     this.set_saved(track, true);
                     cx.notify();
                 }
@@ -5187,6 +5227,10 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use gpui::{AppContext as _, TestBackgroundExecutorExt as _};
+    use music::{InputSource, MusicProvider, PromptSink, ProviderSession, SignIn};
 
     use super::*;
 
@@ -5237,5 +5281,134 @@ mod tests {
         let failed_read =
             read_after_local_add(async { Ok(()) }, || async { anyhow::bail!("read failed") }).await;
         assert!(matches!(failed_read, Ok(Err(_))));
+    }
+
+    /// An account that is stored until it is signed out and never opens.
+    struct Account {
+        slug: &'static str,
+        stored: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl MusicProvider for Account {
+        fn name(&self) -> &'static str {
+            self.slug
+        }
+
+        fn slug(&self) -> &'static str {
+            self.slug
+        }
+
+        fn sign_in_options(&self) -> Vec<SignIn> {
+            Vec::new()
+        }
+
+        fn stored(&self) -> bool {
+            self.stored.load(Ordering::Relaxed)
+        }
+
+        async fn restore(&self) -> anyhow::Result<Option<ProviderSession>> {
+            std::future::pending().await
+        }
+
+        async fn sign_in(
+            &self,
+            _: SignIn,
+            _: PromptSink,
+            _: InputSource,
+        ) -> anyhow::Result<ProviderSession> {
+            anyhow::bail!("this account never signs in")
+        }
+
+        fn sign_out(&self) {
+            self.stored.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn account(slug: &'static str) -> Arc<dyn MusicProvider> {
+        Arc::new(Account {
+            slug,
+            stored: AtomicBool::new(true),
+        })
+    }
+
+    fn keep_a_song(snapshots: &Snapshots, slug: &'static str) {
+        let songs = [Track::default()];
+        snapshots.keep(
+            slug,
+            Kind::Listed,
+            LibraryPart::Tracks,
+            Shape::Saved,
+            &songs,
+        );
+        assert!(snapshots.restore(slug).is_some());
+    }
+
+    /// Whether the library of `slug` goes from the disk within three seconds.
+    fn leaves(snapshots: &Snapshots, slug: &'static str) -> bool {
+        (0..300).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            snapshots.restore(slug).is_none()
+        })
+    }
+
+    #[gpui::test]
+    fn a_signed_out_account_leaves_no_library_behind(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let snapshots = Snapshots::new(cache.clone());
+        let accounts = ["used", "next", "spare"].map(account).to_vec();
+        keep_a_song(&snapshots, "used");
+        keep_a_song(&snapshots, "spare");
+
+        let io = Io::new().unwrap();
+        let settings = cx.new(|cx| {
+            let mut settings = crate::AppSettings::kept_in(root.path());
+            settings.set_provider(Some("used"), cx);
+            settings
+        });
+        let session =
+            cx.new(|cx| Session::new(accounts, account("local"), settings, io.clone(), cx));
+        let _library = cx.new(|cx| Library::new(session.clone(), io, cache, cx));
+
+        session.update(cx, |session, cx| session.sign_out(cx));
+        session.update(cx, |session, cx| {
+            assert_eq!(session.provider_slug(), Some("next"));
+            session.forget("spare", cx);
+        });
+        for slug in ["used", "spare"] {
+            assert!(
+                leaves(&snapshots, slug),
+                "the library of {slug} is still on disk"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn leaving_offline_keeps_the_library_of_the_account_it_opens(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let snapshots = Snapshots::new(cache.clone());
+        keep_a_song(&snapshots, "next");
+
+        let io = Io::new().unwrap();
+        let settings = cx.new(|cx| {
+            let mut settings = crate::AppSettings::kept_in(root.path());
+            settings.set_provider(Some("local"), cx);
+            settings
+        });
+        let accounts = vec![account("next")];
+        let session =
+            cx.new(|cx| Session::new(accounts, account("local"), settings, io.clone(), cx));
+        let _library = cx.new(|cx| Library::new(session.clone(), io, cache, cx));
+
+        session.update(cx, |session, cx| {
+            assert!(session.local_only());
+            session.sign_out(cx);
+            assert_eq!(session.provider_slug(), Some("next"));
+        });
+        assert!(!leaves(&snapshots, "next"));
     }
 }

@@ -11,27 +11,27 @@ repository = "https://github.com/sonorahq/sonora"
 
 [workspace.dependencies]
 # The crates every Sonora app shares, all at one revision of sonorahq/sonora-core. Move them together.
-agent = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-apple = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-archive = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-artwork = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-deezer = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-jellyfin = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-local = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-logic = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-lyric-sources = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-music = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-plex = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-rooms = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-scrobble = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-soloist = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-soundcloud = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-spotify = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-storage = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-subsonic = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-tidal = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
-youtube = { git = "https://github.com/sonorahq/sonora-core", rev = "b62fbe28a2ebd1d6ff145cb68299c13ca73dd4aa" }
+agent = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+apple = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+archive = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+artwork = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+deezer = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+jellyfin = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+local = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+logic = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+lyric-sources = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+music = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+plex = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+rooms = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+scrobble = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+soloist = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+soundcloud = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+spotify = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+storage = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+subsonic = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+tidal = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
+youtube = { git = "https://github.com/sonorahq/sonora-core", rev = "b02f144af34654224e94e5b5c694acc8afc5a68a" }
 
 cli = { path = "crates/cli" }
 embed = { path = "crates/embed" }
@@ -62,8 +62,8 @@ env_logger = "0.11"
 fastrand = "2.5"
 futures = "0.3"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "9848d5b6b0b4454dbc7d63321ebf50b37fae0e4e" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "9848d5b6b0b4454dbc7d63321ebf50b37fae0e4e", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "062a67c7c66876d08b0ce8c6441edb7645ed9e46" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "062a67c7c66876d08b0ce8c6441edb7645ed9e46", features = [
     "font-kit",
     "wayland",
     "x11",
@@ -238,7 +238,9 @@ cpal = { git = "https://github.com/sonorahq/cpal", rev = "1be948b02370287ca34d83
 # pulseaudio 0.3.2 renaming a stream by its channel, which is how servers look it up, rather than
 # its sink-input index, so volume mixers can show the playing song. It also reads the negative
 # sink states pipewire-pulse sends for a sink in error, which otherwise fail the whole device list.
-pulseaudio = { git = "https://github.com/sonorahq/pulseaudio-rs", rev = "76a8baadf81ebe07b3fdef1bf8c67fb243477ca7" }
+# A closed stream is deleted once, since a second delete could remove the next stream on its channel
+# and leave the output waiting forever.
+pulseaudio = { git = "https://github.com/sonorahq/pulseaudio-rs", rev = "29560d7b53eeaa3ed38cf96d17091c6393a5d779" }
 opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "cde9bfc9af236aadf88cc65dceb50b6dab743209" }
 
 [workspace.lints.clippy]

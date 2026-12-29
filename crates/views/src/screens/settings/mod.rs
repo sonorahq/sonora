@@ -72,7 +72,6 @@ const MARK_HOLD: Duration = Duration::from_millis(1400);
 const MARK_FADE: Duration = Duration::from_millis(900);
 /// The picker keys the page's render watches, shared with the rows that open them.
 const LANGUAGES: &str = "languages";
-const TYPEFACES: &str = "typefaces";
 /// The shortcut that puts the caret in the search field, whose key the field shows.
 const OPEN_FILTER: &str = "open-filter";
 /// How often the storage section measures the cache and the downloads again while its tab shows.
@@ -126,6 +125,7 @@ enum Slot {
     ScrollPlainLyrics,
     Romanized,
     RomanizedFirst,
+    LyricsFont,
     PanelLyricsSize,
     FullscreenLyricsSize,
     LyricsSources,
@@ -170,6 +170,8 @@ enum Slot {
     DiscordCoverServer,
     /// Every scrobbling service, as cards.
     Scrobbles,
+    /// Sharing favorites with the scrobbling service at this place in the list of services.
+    ScrobbleFavorites(usize),
     ScrobbleProvider,
     /// The shortcut at this place in `input::shortcuts`.
     Keybind(usize),
@@ -1170,6 +1172,10 @@ impl SettingsView {
                 t!("settings-os-fullscreen"),
                 t!("settings-os-fullscreen-detail"),
             ),
+            Slot::LyricsFont => (
+                t!("settings-lyrics-font"),
+                t!("settings-lyrics-font-detail"),
+            ),
             Slot::PanelLyricsSize => (
                 t!("settings-panel-lyrics-size"),
                 t!("settings-panel-lyrics-size-detail"),
@@ -1382,6 +1388,7 @@ impl SettingsView {
             ),
             Slot::DiscordCoverServer => (t!("common-server-address"), SharedString::default()),
             Slot::Scrobbles => self.scrobbles_meta(cx),
+            Slot::ScrobbleFavorites(index) => self.scrobble_favorites_meta(index, cx)?,
             Slot::ScrobbleProvider => self.scrobble_provider_meta(cx)?,
             Slot::Keybind(index) => self.keybind_meta(index, cx)?,
             Slot::KeybindsReset => (t!("keybinds-reset-all"), SharedString::default()),
@@ -1444,6 +1451,7 @@ impl SettingsView {
             Slot::Blur => self.blur_row(cx),
             Slot::FullscreenControlsAutohide => self.fullscreen_controls_autohide_row(cx),
             Slot::OsFullscreen => self.os_fullscreen_row(cx),
+            Slot::LyricsFont => self.lyrics_font_row(cx),
             Slot::PanelLyricsSize => self.panel_lyrics_size_row(cx),
             Slot::FullscreenLyricsSize => self.fullscreen_lyrics_size_row(cx),
             Slot::BlurLyrics => self.blur_lyrics_row(cx),
@@ -1501,6 +1509,7 @@ impl SettingsView {
             Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
             Slot::DiscordCoverServer => self.discord_cover_server_row(cx),
             Slot::Scrobbles => div().into_any_element(),
+            Slot::ScrobbleFavorites(index) => self.scrobble_favorites_row(index, cx),
             Slot::ScrobbleProvider => self.scrobble_provider_row(cx),
             Slot::Keybind(index) => self.keybind_row(index, cx),
             Slot::KeybindsReset => self.keybinds_reset_row(cx),
@@ -1922,10 +1931,12 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Starts reading the installed fonts the first time the typeface picker could need them.
+    /// Starts reading the installed fonts the first time a font picker could need them.
     fn load_fonts(&mut self, cx: &mut Context<Self>) {
-        let picking = self.popovers.shows(TYPEFACES);
-        let wanted = self.page.tab() == SettingsTab::Appearance || picking;
+        let wanted = matches!(
+            self.page.tab(),
+            SettingsTab::Appearance | SettingsTab::Lyrics
+        ) || self.picking_typeface().is_some();
         if !wanted || self.installed.is_some() || self.loading_fonts {
             return;
         }
@@ -1943,12 +1954,8 @@ impl SettingsView {
                 this.font_task = None;
                 // the picker may already be open on an empty list: put the
                 // cursor on the chosen face now that it can be found
-                if this.popovers.shows(TYPEFACES) {
-                    let chosen = this.settings.read(cx).font();
-                    let place = this
-                        .typeface_entries()
-                        .iter()
-                        .position(|name| name.as_ref() == chosen);
+                if let Some(typeface) = this.picking_typeface() {
+                    let place = this.typeface_place(typeface, cx);
                     this.typefaces.place(place, cx);
                 }
                 cx.notify();
@@ -1986,15 +1993,12 @@ impl Render for SettingsView {
             self.languages.sync(false, None, window, cx);
         }
 
-        if self.popovers.shows(TYPEFACES) {
-            let chosen_typeface = self.settings.read(cx).font();
-            let typeface_selected = self
-                .typeface_entries()
-                .iter()
-                .position(|name| name.as_ref() == chosen_typeface);
-            self.typefaces.sync(true, typeface_selected, window, cx);
-        } else {
-            self.typefaces.sync(false, None, window, cx);
+        match self.picking_typeface() {
+            Some(typeface) => {
+                let selected = self.typeface_place(typeface, cx);
+                self.typefaces.sync(true, selected, window, cx);
+            }
+            None => self.typefaces.sync(false, None, window, cx),
         }
 
         let accounts = match self.session.read(cx).state() {

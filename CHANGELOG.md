@@ -9,8 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Send your favorites to Last.fm, Libre.fm and ListenBrainz.
 - Animated covers from Subsonic servers play on the player and headers.
 - Lyrics follow the seek bar while you drag it.
+- Choose a separate font for lyrics.
 - Pick Fluid or Classic for the seek and volume bars.
 - Create smart playlists, folders and imports from the New playlist button.
 - Long titles fade out and scroll instead of ending in dots.
@@ -23,9 +25,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Show your provider's logo or your profile picture on the account button.
 - Show all on an artist lists every song of theirs, newest release first.
 - Hide cover art in song lists from the column menu.
+- Each account and library keeps its own queue and position.
 - Themes can follow your system's accent color.
 - List and play playlists from the command line.
 - Choose the audio output device from the command line.
+- Match sample rate works on PipeWire and PulseAudio outputs.
+- The Windows installer shows the privacy policy.
 
 ### Changed
 
@@ -61,6 +66,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Apple Music songs keep playing after the connection drops.
 - Radio stations show Cyrillic song titles correctly.
 - Local songs without an album tag share one album per folder.
+- Playback moves back to the Spotify device that handed it to Sonora.
+- Highlights no longer stay on after the pointer leaves.
+- Music no longer goes silent after quick output changes on Linux.
 
 ## [0.55.2] - 2026-12-27
 

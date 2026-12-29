@@ -47,8 +47,9 @@ env:
 
 jobs:
   plain:
-    # A manual run on another branch would replace main's snapshot under the same tag.
-    if: github.ref == 'refs/heads/main'
+    # A manual run on another branch would replace main's snapshot under the same tag, and a copy of
+    # this repository in the organization would push its own build to the same public package.
+    if: github.repository == 'sonorahq/sonora' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:

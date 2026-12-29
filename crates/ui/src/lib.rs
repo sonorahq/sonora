@@ -4,6 +4,7 @@ mod badge;
 mod button;
 mod card;
 mod checkbox;
+mod clipboard;
 mod clipped_text;
 mod controls;
 mod deck;
@@ -85,13 +86,14 @@ mod waves;
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
     Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, clear_artwork_cache, cover_palette,
-    marked, prefetch, prefetching, set_artwork_variants,
+    marked, picture_format, prefetch, prefetching, read_picture, set_artwork_variants,
 };
 pub use badge::Badge;
 pub use button::{Button, SMALL_INSET};
 pub use card::CARD_GROUP;
 pub use card::Card;
 pub use checkbox::Checkbox;
+pub use clipboard::ClipboardCopy;
 pub use clipped_text::ClippedText;
 pub use controls::WindowControls;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

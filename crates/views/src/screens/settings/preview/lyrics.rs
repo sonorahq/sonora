@@ -15,6 +15,7 @@ use ui::{ActiveTheme as _, Theme};
 use super::PreviewFrame;
 use super::Stage;
 use crate::chrome::{VerseLook, verse, verse_gap, verse_sizes};
+use crate::root::lyrics_font;
 use crate::screens::settings::Layout;
 use crate::shared::ambient::Landed;
 
@@ -97,7 +98,7 @@ impl Render for LyricsPreview {
             .h(height)
             .bg(theme.background)
             .children(field)
-            .child(lines(look, sizes, height, &theme))
+            .child(lines(look, sizes, height, &theme).font(lyrics_font(settings)))
             .when(!on, |sheet| sheet.opacity(super::DIMMED));
 
         PreviewFrame::new(sheet)

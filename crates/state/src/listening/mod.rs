@@ -263,7 +263,7 @@ impl Listening {
         };
         log::info!(
             "listening {}: {}",
-            room.code,
+            room.tag(),
             match room.hosting() {
                 true => "ending the session",
                 false => "leaving the session",
@@ -740,10 +740,10 @@ impl Listening {
             && matches!(session.state(), SessionState::SignedIn(_))
     }
 
-    /// The code of the session, for the log, so the logs of two members can be read side by
-    /// side. A session not joined yet has none.
+    /// The end of the session's code, for the log, so the logs of two members can be read side
+    /// by side and nobody can join with it. A session not joined yet has none.
     fn tag(&self) -> &str {
-        self.room.as_ref().map_or("?", |room| room.code.as_str())
+        self.room.as_ref().map_or("?", Room::tag)
     }
 
     /// The name the session gives the member `id`, for the log.
@@ -764,7 +764,7 @@ impl Listening {
         };
         log::info!(
             "listening {}: joined a session of {} on {} as {}, protocol v{VERSION}",
-            room.code,
+            room.tag(),
             room.members.len(),
             room.provider,
             match room.hosting() {
@@ -775,7 +775,7 @@ impl Listening {
         if !room.cross_provider() {
             log::info!(
                 "listening {}: every member plays from {} for now",
-                room.code,
+                room.tag(),
                 room.provider
             );
         }
@@ -794,11 +794,11 @@ impl Listening {
         if room.cross_provider() && !mixed {
             log::info!(
                 "listening {}: the session spans several providers now",
-                room.code
+                room.tag()
             );
         }
         let name = |member: &Member| member.name.clone();
-        let code = room.code.clone();
+        let code = room.tag().to_owned();
         let joined: Vec<String> = room
             .members
             .iter()
