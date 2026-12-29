@@ -180,14 +180,11 @@ fn fetch(
             Resource::Path(path) => Ok(read_picture(path.as_ref())?),
             Resource::Uri(uri) => {
                 let mut response = match variant {
-                    Some(variant) => {
-                        let response = client.get(&variant, ().into(), true).await?;
-                        if response.status().is_success() {
-                            response
-                        } else {
-                            client.get(uri.as_ref(), ().into(), true).await?
-                        }
-                    }
+                    // offline, the listed cover may still be on disk when its variant is not
+                    Some(variant) => match client.get(&variant, ().into(), true).await {
+                        Ok(response) if response.status().is_success() => response,
+                        _ => client.get(uri.as_ref(), ().into(), true).await?,
+                    },
                     None => client.get(uri.as_ref(), ().into(), true).await?,
                 };
                 let mut body = Vec::new();
@@ -2155,5 +2152,25 @@ mod tests {
             .dimensions(),
             (8, 8)
         );
+    }
+
+    /// Offline a sized variant fails with an error rather than a status, and the listed cover may
+    /// still answer from the disk cache.
+    #[gpui::test]
+    async fn a_cover_whose_variant_cannot_be_reached_loads_as_listed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let client = gpui::http_client::FakeHttpClient::create(|request| async move {
+            match request.uri().path() {
+                "/listed.jpg" => Ok(gpui::http_client::Response::new("listed".into())),
+                _ => Err(std::io::Error::from(std::io::ErrorKind::NetworkUnreachable).into()),
+            }
+        });
+        let bytes = cx.update(|cx| {
+            cx.set_http_client(client);
+            let listed = Resource::Uri(SharedUri::from("https://covers.test/listed.jpg"));
+            fetch(listed, Some("https://covers.test/hd.jpg".into()), cx).boxed()
+        });
+        assert_eq!(bytes.await.ok().as_deref(), Some(b"listed".as_slice()));
     }
 }
