@@ -1,8 +1,12 @@
 # track menu
 menu-new-playlist = Nova playlist
+menu-new-playlist-more = Mais opções para criar
+menu-new-folder = Nova pasta
 menu-import-playlist = Importar playlist…
+menu-playlist-from-folder = Playlist a partir de uma pasta…
 menu-no-playlists = Nenhuma playlist
 menu-search-playlists = Pesquisar playlist
+menu-search-folders = Pesquisar pasta
 menu-save-library = Biblioteca
 menu-add-to-library = Adicionar às Favoritas
 menu-remove-from-library = Remover das Favoritas
@@ -18,10 +22,18 @@ menu-download = Baixar
 menu-remove-download = Remover download
 menu-downloading = Baixando. Clique para parar
 menu-start-radio = Iniciar rádio
+menu-repost = Repostar
+menu-unrepost = Remover repost
 menu-go-to-album = Ir para o álbum
 menu-go-to-artist = Ir para o artista
+menu-go-to-folder = Ir para a pasta
+menu-move-to-folder = Mover para a pasta
+menu-folder-top = Sem pasta
 menu-view-details = Ver detalhes
 menu-copy-link = Copiar link
+menu-copy-link-universal = Sonora
+menu-copy-link-universal-hint = Abre em qualquer serviço pelo sono.rs
+menu-copy-local-path = Caminho local
 menu-select-all = Selecionar tudo
 menu-remove-from-queue = Remover da fila
 menu-export-playlist = Exportar playlist…
@@ -30,6 +42,9 @@ menu-remove-playlist-from-library = Remover da Biblioteca
 menu-make-playlist-public = Tornar pública
 menu-make-playlist-private = Tornar privada
 menu-play-artist = Tocar artista
+menu-play-album = Tocar álbum
+menu-play-playlist = Tocar playlist
+menu-play-station = Tocar estação
 
 # playlist editor
 menu-copy-link-none = Isto não tem link para compartilhar
@@ -75,6 +90,9 @@ smart-rules-remove-group = Remover este grupo
 smart-rules-remove-condition = Remover esta regra
 smart-rules-empty-group = Nenhuma regra neste grupo ainda
 smart-rules-field = Campo
+smart-rules-custom-field = Campo personalizado
+smart-rules-custom-field-pick = Campo personalizado…
+smart-rules-custom-field-placeholder = Nome da tag
 smart-rules-operator = Operador
 smart-rules-value-placeholder = Valor
 smart-rules-range-and = e
@@ -114,9 +132,38 @@ playlist-cover-not-a-picture = Este arquivo não é uma imagem JPEG, PNG ou WebP
 
 # cover viewer
 playlist-delete-title = Excluir playlist
+folder-name-placeholder = Nome da pasta
+folder-create-title = Criar pasta
+folder-rename-title = Renomear pasta
+folder-delete-title = Excluir pasta
+folder-delete-confirm = Excluir “{ $name }”? As playlists dentro dela continuam na sua biblioteca.
 playlist-again-title = Adicionar novamente?
 playlist-again-confirm = Esta faixa já está em "{ $name }". Adicionar outra cópia?
 playlist-again-add = Adicionar novamente
+station-create = Nova estação
+station-create-title = Nova estação de rádio
+station-edit-title = Editar estação de rádio
+station-delete-title = Remover estação de rádio
+station-name = Nome
+station-name-placeholder = Nome da estação
+station-name-missing = Dê um nome à estação
+station-address = Endereço da transmissão
+station-address-placeholder = https://example.com/stream.mp3
+station-address-wrong = Digite um endereço que comece com http:// ou https://
+station-homepage = Site
+station-homepage-placeholder = Opcional
+station-cover = Logo
+station-cover-placeholder = Endereço da imagem, opcional
+station-cover-choose = Escolher imagem
+station-play = Tocar
+station-website = Abrir site
+station-copy-address = Copiar endereço da transmissão
+station-edit = Editar
+station-remove = Remover
+stations-import = Importar estações
+stations-export = Exportar estações
+menu-import-stations = Importar estações…
+menu-export-stations = Exportar estações…
 
 # confirm
 
@@ -125,6 +172,7 @@ cover-view = Ver capa
 cover-zoom-in = Ampliar
 cover-zoom-out = Reduzir
 cover-zoom-fit = Ajustar à janela
+cover-copy-address = Copiar endereço da imagem
 
 # confirm
 confirm-delete-track-files-title = Excluir arquivos das faixas?
@@ -139,6 +187,8 @@ confirm-remove-soloist = O Sonora exclui o programa Soloist, sua chave de API e 
 confirm-remove-downloads-title = Remover todos os downloads?
 confirm-remove-downloads = Todas as músicas que você baixou são excluídas deste computador, de todos os serviços. Elas voltam a ser transmitidas até você baixá-las de novo.
 confirm-delete-named = Excluir "{ $name }"? Isto não pode ser desfeito.
+confirm-delete-comment-title = Excluir este comentário?
+confirm-delete-comment = Ele some da música para todo mundo, e isto não pode ser desfeito.
 confirm-open-website-title = Abrir um site?
 confirm-open-website = { $url } será aberto no seu navegador.
 confirm-continue = Continuar

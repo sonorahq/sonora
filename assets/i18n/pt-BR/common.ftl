@@ -8,6 +8,7 @@ common-not-available = Indisponível
 common-unavailable = { $name } (indisponível)
 common-cancel = Cancelar
 common-save = Salvar
+common-required = Obrigatório
 common-delete = Excluir
 common-play = Tocar
 common-more = Mais
@@ -22,6 +23,8 @@ common-copy = Copiar
 common-paste = Colar
 common-show-all = Mostrar tudo
 common-show-less = Mostrar menos
+common-open-named = Abrir { $name }
+shelf-earlier = Antes
 common-local-files = Arquivos locais
 common-server-address = Endereço do servidor
 common-api-key = Chave de API
@@ -36,6 +39,8 @@ range-from = De
 range-to = Até
 rail-back = Rolar para trás
 rail-forward = Rolar para frente
+page-dots-page = Página { $page } de { $pages }
+page-dots-of = Páginas de { $name }
 number-group = { "." }
 
 # units
@@ -54,17 +59,21 @@ runtime-hours = { $hours }h { $minutes }min
 
 # navigation
 nav-history = Recentes
+nav-releases = Lançamentos
 nav-home = Início
+nav-new = Escolhas dos editores
 nav-search = Buscar
 nav-library = Sua Biblioteca
 sidebar-library = Biblioteca
 nav-settings = Configurações
+account-view = Ver conta
 account-manage = Gerenciar contas
 account-label-numbered = { $label } ({ $number })
 nav-songs = Músicas
 nav-albums = Álbuns
 nav-playlists = Playlists
 nav-artists = Artistas
+nav-radio = Rádio
 nav-local = Música Local
 nav-back = Voltar
 nav-forward = Avançar
@@ -74,6 +83,23 @@ nav-sidebar-right = Mostrar ou ocultar letras e fila
 nav-pinned = Fixados
 nav-unpin = Desafixar
 nav-pin-hint = Solte aqui para fixar
+panels-customize = Personalizar painéis
+panels-title = Personalizar painéis
+panels-offers = Itens para adicionar
+panels-remove = Remover { $name }
+panels-restore = Redefinir
+panels-done = Concluir
+panels-separator = Separador
+toolbar-menu = Barra de ferramentas
+toolbar-sidebar = Barra lateral
+toolbar-sidebar-right = Letras e fila
+panels-slot-title-start = Barra de título, início
+panels-slot-title-center = Barra de título, centro
+panels-slot-title-end = Barra de título, fim
+panels-slot-sidebar = Barra lateral
+panels-slot-library = Biblioteca da barra lateral
+panels-slot-player = Barra do player
+panels-slot-player-end = Barra do player, fim
 library-liked-songs = Favoritas
 library-no-songs = Nenhuma favorita ainda
 library-no-albums = Nenhum álbum salvo ainda
@@ -130,6 +156,7 @@ tray-pause = Pausar
 # table columns
 column-played-at = Tocada em
 column-index = #
+column-cover = Capa
 column-title = Título
 column-artist = Artista
 column-album = Álbum
@@ -150,11 +177,15 @@ column-tracks = Faixas
 filter-history = Filtrar histórico de reprodução
 history-empty = As faixas que você tocar aparecerão aqui.
 history-not-loaded = O histórico de reprodução não pôde ser carregado.
+filter-stations = Filtrar estações de rádio
+stations-empty = Adicione uma estação pelo endereço da transmissão ou importe uma playlist de estações.
+stations-not-loaded = Não foi possível carregar as estações de rádio.
 history-clear = Limpar histórico
 history-clear-title = Limpar histórico de reprodução
 history-clear-confirm = Todas as reproduções serão removidas deste dispositivo. Isto não pode ser desfeito.
 filter-library = Filtrar sua biblioteca
 filter-album = Filtrar faixas do álbum
+filter-artist-songs = Filtrar as músicas deste artista
 filter-reset = Redefinir filtros
 filter-duration = Duração
 filter-year = Ano
@@ -163,6 +194,7 @@ filter-hide-explicit = Ocultar explícitas
 filter-favorites = Apenas favoritas
 filter-downloaded = Baixadas
 filter-owned = Suas
+filter-smart = Playlists inteligentes
 filter-local-only = Apenas arquivos locais
 filter-streaming-only = Apenas streaming
 
@@ -186,6 +218,9 @@ kind-song = Música
 kind-artist = Artista
 kind-album = Álbum
 kind-playlist = Playlist
+kind-folder = Pasta
+kind-station = Estação de rádio
+kind-provider-station = Estação
 
 # song languages
 language-ar = Árabe
@@ -210,11 +245,27 @@ count-songs =
         [one] { $count } música
        *[other] { $count } músicas
     }
+count-releases = { $count ->
+    [one] { $count } lançamento
+   *[other] { $count } lançamentos
+}
 count-tracks =
     { $count ->
         [one] { $count } faixa
        *[other] { $count } faixas
     }
+count-stations = { $count ->
+    [one] { $count } estação
+   *[other] { $count } estações
+}
+count-playlists = { $count ->
+    [one] { $count } playlist
+   *[other] { $count } playlists
+}
+count-folders = { $count ->
+    [one] { $count } pasta
+   *[other] { $count } pastas
+}
 
 # dates
 date-just-now = Agora mesmo
@@ -247,3 +298,4 @@ nav-return-top = Voltar ao topo
 
 # power
 wake-reason = Música tocando
+autostart-reason = Abrir o Sonora ao iniciar a sessão no computador

@@ -6,11 +6,16 @@ toast-playlist-cover-removed = Capa da playlist removida
 toast-playlist-reorder-unsupported = Este serviço não permite que o Sonora altere a ordem de uma playlist
 toast-playlist-reorder-ruled = A ordem desta playlist é definida pelas regras. Altere a ordenação em Regras inteligentes
 toast-playlist-ruled = Esta playlist seleciona suas músicas automaticamente com base nas regras
+toast-playlist-not-yours = Você não pode alterar a playlist de outra pessoa
 toast-playlist-deleted = Playlist excluída
 toast-local-delete-failed = Alguns arquivos de faixa não puderam ser excluídos
 toast-playlist-added = Playlist adicionada à sua biblioteca
 toast-playlist-removed = Playlist removida da sua biblioteca
 toast-playlist-visibility = Visibilidade da playlist alterada
+toast-folder-created = Pasta criada
+toast-folder-renamed = Pasta renomeada
+toast-folder-deleted = Pasta excluída
+toast-folder-left = Removida da pasta
 toast-track-added = Adicionada a { $name }
 toast-track-removed = Removida de { $name }
 toast-track-moved = Movida para { $name }
@@ -26,8 +31,10 @@ toast-playlist-imported-partly = Playlist { $name } importada sem { $count ->
        *[other] { $count } músicas que não estão
     } na sua biblioteca
 toast-playlist-import-empty = Nenhuma música de { $name } está na sua biblioteca
+toast-playlist-folder-unscanned = { $name } não é uma das suas pastas de música
 toast-playlist-exported = Playlist exportada
 toast-file-dialog-failed = Não foi possível abrir a janela de arquivos
+toast-background-image-failed = Não foi possível usar essa imagem como fundo
 toast-queued-track = { $name } adicionada à fila
 toast-next-track = { $name } tocará a seguir
 toast-last-track = { $name } tocará por último
@@ -63,6 +70,11 @@ toast-queue-removed-tracks = { $count ->
 }
 toast-sleep-ended = Timer de desligamento encerrado
 toast-radio-failed = Não foi possível iniciar a rádio de { $name }
+toast-reposted = Repostada para seus seguidores
+toast-repost-removed = Repost removido
+toast-repost-failed = Não foi possível alterar o repost
+toast-follow-failed = Não foi possível alterar quem você segue
+toast-comment-delete-failed = Não foi possível excluir o comentário
 toast-similar-failed = Não foi possível encontrar faixas semelhantes a { $name }
 toast-open-failed = Não foi possível abrir { $name }
 toast-open-unsupported = { $name } não é um arquivo de áudio que o Sonora consegue tocar
@@ -78,13 +90,19 @@ toast-soloist-refused = O Soloist não consegue mais fazer login
 toast-soloist-ready = O Spotify agora toca pelo Soloist
 toast-soloist-remove-failed = Não foi possível remover o Soloist
 toast-sign-in-to-play = { $name } só reproduz para um ouvinte conectado
+toast-plan-refused = O { $name } só toca música em um plano pago
+toast-plan-upgrade = Ver planos
 toast-restore-failed = { $name } não conseguiu reconectar, então o Sonora seguiu sem ele
 toast-session-invalidated = Sua sessão no { $name } foi invalidada
 toast-sign-in = Entrar
 toast-track-unplayable = { $name } não pôde ser reproduzida
+toast-track-unavailable = { $name } não está disponível para streaming
+toast-nothing-available = Nenhuma dessas músicas está disponível para streaming
 toast-playback-stopped = A reprodução parou porque várias faixas seguidas não puderam ser tocadas
 toast-track-timed-out = { $name } excedeu o tempo limite. Verifique sua conexão
 toast-playback-timed-out = A reprodução parou porque várias faixas seguidas não puderam ser tocadas. A última excedeu o tempo limite, então verifique sua conexão
+toast-track-unverified = O SoundCloud não deixa o Sonora tocar { $name } no Windows nem no macOS
+toast-playback-unverified = Reprodução interrompida. O SoundCloud não deixa o Sonora tocar essas músicas no Windows nem no macOS
 toast-widevine-failed = Falha na reprodução
 toast-widevine-borrowed = Tente atualizar o Widevine
 toast-throttled = { $name } está limitando a reprodução por enquanto. Tentando de novo em instantes
@@ -143,8 +161,14 @@ toast-jam-ended = Jam encerrada
 toast-jam-left = Você saiu da Jam
 toast-jam-leave-failed = Não foi possível encerrar ou sair da Jam.
 toast-session-needs-provider = Entre em um serviço de streaming para iniciar uma sessão.
+toast-session-join-needs-provider = Entre em um serviço de streaming para participar de uma sessão.
 toast-session-not-found = Nenhuma sessão encontrada com esse código.
 toast-session-provider = Esta sessão reproduz músicas do { $name }. Entre no { $name } para participar.
+toast-session-not-here = { $name } não está neste serviço. A reprodução fica pausada aqui até a sessão avançar.
+toast-session-lookup-failed = Não foi possível procurar { $name } neste serviço. A reprodução fica pausada aqui até a sessão avançar.
+toast-session-clean-only = Só existe uma versão sem conteúdo explícito de { $name } neste serviço, então é ela que está tocando aqui.
+toast-session-track-failed = { $name } não toca aqui. A sessão continua nela, e a reprodução volta na próxima música.
+toast-session-unsupported = Os membros desta sessão ouvem em serviços diferentes. Atualize o Sonora para participar.
 toast-session-full = Esta sessão está lotada.
 toast-session-rate-limited = Muitos códigos incorretos. Tente novamente em alguns minutos.
 toast-session-too-many = Sua rede atingiu o limite de sessões que pode hospedar. Encerre uma para iniciar outra.
@@ -158,6 +182,8 @@ toast-sessions-server-saved = Servidor de sessões salvo
 toast-sessions-server-empty = Digite o endereço do seu servidor primeiro
 toast-sessions-server-malformed = O endereço do servidor não é válido
 toast-sessions-server-silent = Nenhum servidor Sonora Sessions responde neste endereço, por isso ele não foi salvo
+toast-cover-server-saved = Servidor de capas salvo
+toast-cover-server-empty = Digite primeiro o endereço do seu servidor de capas
 
 # trouble
 trouble-offline = Sem conexão
@@ -186,8 +212,13 @@ toast-downloads-cancelled = { $count ->
    *[other] Download de { $count } faixas cancelado
 }
 toast-settings-broken = Corrija a linha { $name } do settings.toml para salvar as alterações
+toast-settings-unmoved = Corrija { $name } e reinicie o Sonora para manter suas configurações
 toast-tray-unavailable = Não há área de notificação para colocar o ícone
+toast-autostart-failed = Não foi possível alterar se o Sonora abre ao iniciar a sessão
 toast-link-copied = Link copiado
+toast-path-copied = Caminho copiado
+toast-share-failed = O servidor não conseguiu criar um link de compartilhamento
+toast-universal-link-failed = O sono.rs não encontrou esta música
 toast-lyrics-copied = Letras copiadas
 toast-link-sign-in = Entre no { $name } para abrir este link
 toast-keybind-taken = { $name } não usa mais esse atalho
@@ -212,6 +243,16 @@ toast-scan-issues = { $count ->
 }
 toast-folder-removed = Pasta { $name } removida
 toast-folder-missing = { $name } não está mais no disco
+toast-station-not-saved = Não foi possível salvar a estação de rádio
+toast-station-not-removed = Não foi possível remover a estação de rádio
+toast-stations-imported = { $count ->
+    [one] Uma estação de rádio importada
+   *[other] { $count } estações de rádio importadas
+}
+toast-stations-none-found = Nenhuma estação de rádio encontrada neste arquivo
+toast-stations-not-imported = Não foi possível importar as estações de rádio
+toast-stations-exported = Estações de rádio exportadas
+toast-stations-not-exported = Não foi possível exportar as estações de rádio
 toast-history-removed = { $count ->
     [one] Removida do histórico
    *[other] { $count } músicas removidas do histórico
@@ -241,3 +282,4 @@ toast-sample-save-failed-detail = O servidor respondeu 503 Service Unavailable
 toast-sample-lasting = Este fica até você fechá-lo
 toast-sample-burst = Aviso número { $name }
 toast-scrobble-key-refused = { $name } recusou sua chave de API
+toast-scrobble-key-refused-note = Reconecte nas Configurações ou use sua própria chave de API.
