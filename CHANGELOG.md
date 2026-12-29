@@ -74,6 +74,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Songs you play on YouTube Music show in your YouTube Music history again.
 - Music no longer goes silent after quick output changes on Linux.
 - YouTube Music search ranks results the way YouTube Music does.
+- YouTube Music search still finds songs while Google blocks your network.
 - Covers of YouTube videos are sharp in the fullscreen player.
 - Music plays over AirPlay on macOS without stopping every few seconds.
 
