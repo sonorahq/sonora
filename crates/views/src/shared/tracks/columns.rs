@@ -101,6 +101,11 @@ const ADDED_AT: ColumnSpec<TrackField> = ColumnSpec {
     ..COLUMN
 };
 
+const OPTIONAL_ADDED_AT: ColumnSpec<TrackField> = ColumnSpec {
+    optional: true,
+    ..ADDED_AT
+};
+
 /// The day a track was favorited. The column stays off until the listener turns it on.
 const LIKED_AT: ColumnSpec<TrackField> = ColumnSpec {
     field: TrackField::LikedAt,
@@ -179,7 +184,7 @@ const RANDOM: ColumnSpec<TrackField> = ColumnSpec {
     ..COLUMN
 };
 
-pub(crate) const LIBRARY_COLUMNS: &[ColumnSpec<TrackField>] = &[
+pub(crate) const PLAYLIST_COLUMNS: &[ColumnSpec<TrackField>] = &[
     INDEX,
     COVER,
     TITLE,
@@ -188,7 +193,9 @@ pub(crate) const LIBRARY_COLUMNS: &[ColumnSpec<TrackField>] = &[
     GENRE,
     RELEASE_YEAR,
     ADDED_AT,
+    LIKED_AT,
     DURATION,
+    RANDOM,
 ];
 
 /// The songs of the library page.
@@ -215,7 +222,9 @@ pub(crate) const PLAYLIST_COLUMNS_SHARED: &[ColumnSpec<TrackField>] = &[
     GENRE,
     RELEASE_YEAR,
     CREDITED_AT,
+    LIKED_AT,
     DURATION,
+    RANDOM,
 ];
 
 pub(crate) const PLAYLIST_COLUMNS_BLEND: &[ColumnSpec<TrackField>] = &[
@@ -227,7 +236,10 @@ pub(crate) const PLAYLIST_COLUMNS_BLEND: &[ColumnSpec<TrackField>] = &[
     GENRE,
     RELEASE_YEAR,
     ADDED_BY,
+    OPTIONAL_ADDED_AT,
+    LIKED_AT,
     DURATION,
+    RANDOM,
 ];
 
 /// Internet radio stations, which have a name and a logo and none of a song's other columns.
@@ -271,7 +283,7 @@ pub(crate) fn playlist_columns(blend: bool, shared: bool) -> &'static [ColumnSpe
     match (blend, shared) {
         (true, _) => PLAYLIST_COLUMNS_BLEND,
         (false, true) => PLAYLIST_COLUMNS_SHARED,
-        (false, false) => LIBRARY_COLUMNS,
+        (false, false) => PLAYLIST_COLUMNS,
     }
 }
 

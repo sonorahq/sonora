@@ -43,7 +43,7 @@ use crate::shared::smart_playlist::SmartPlaylistEditor;
 use crate::shared::soloist::SoloistSetup;
 use crate::shared::station_editor::StationEditor;
 use crate::shared::tag_editor::TagEditor;
-use crate::shared::tracks::{LIBRARY_COLUMNS, album_columns};
+use crate::shared::tracks::{PLAYLIST_COLUMNS, album_columns};
 use crate::shared::widevine::WidevinePrompt;
 use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
@@ -676,7 +676,7 @@ impl Root {
             DetailView::new(
                 detail.clone(),
                 self.playback.clone(),
-                LIBRARY_COLUMNS,
+                PLAYLIST_COLUMNS,
                 true,
                 "playlist",
                 cx,

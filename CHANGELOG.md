@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Sort songs by release year in libraries, playlists and albums.
+- Sort playlists randomly or by Date liked, and blends by Date added.
 
 - Send your favorites to Last.fm, Libre.fm and ListenBrainz.
 - Animated covers from Subsonic servers play on the player and headers.

@@ -78,11 +78,15 @@ impl Tracks for DetailTracks {
     }
 
     /// The songs of a playlist the listener fills by hand come in the order its provider says.
-    /// Anyone else's playlist is in its curator's order, a smart playlist in its rules' order,
-    /// and an album's never by when they were added.
+    /// Blends and other lists whose order comes from recommendations, a curator or rules use
+    /// the dates on the rows when the provider supplies them.
     fn arrival(&self, cx: &App) -> Option<Arrival> {
         let detail = self.0.read(cx);
-        if detail.kind() != Some(Collection::Playlist) || !detail.playlist()?.takes_tracks() {
+        if detail.kind() != Some(Collection::Playlist) {
+            return None;
+        }
+        let playlist = detail.playlist()?;
+        if playlist.blend || !playlist.takes_tracks() {
             return None;
         }
         let shelf = Shelf::of(detail.id()?);
@@ -98,7 +102,9 @@ impl Tracks for DetailTracks {
     /// so the loading page keeps no room for a Date added column it would drop on arrival.
     fn dates_rows(&self, cx: &App) -> bool {
         let detail = self.0.read(cx);
-        if detail.kind() != Some(Collection::Playlist) {
+        if detail.kind() != Some(Collection::Playlist)
+            || detail.playlist().is_some_and(|playlist| playlist.blend)
+        {
             return true;
         }
         let Some(id) = detail.id() else {
@@ -215,14 +221,9 @@ impl DetailView {
 
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, move |this, _, cx| {
-            // A favorites filter has to read the rows again to drop a song just unfavorited.
+            // Changes to favorites can update the filter, Date liked column and sort order.
             if show_liked {
-                this.table.update(cx, |table, cx| {
-                    match table.delegate().source().favorites_only() {
-                        true => table.rebuild(cx),
-                        false => table.refresh(cx),
-                    }
-                });
+                this.table.update(cx, TableState::rebuild);
             }
             cx.notify();
         })

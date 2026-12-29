@@ -36,7 +36,7 @@ use crate::shared::blend::{Joined, Reach};
 use crate::shared::pins::{Pinned as _, origin_tag};
 
 pub(crate) use columns::{
-    HISTORY_COLUMNS, LIBRARY_COLUMNS, SONGS_COLUMNS, STATION_COLUMNS, TrackField, album_columns,
+    HISTORY_COLUMNS, PLAYLIST_COLUMNS, SONGS_COLUMNS, STATION_COLUMNS, TrackField, album_columns,
     artist_columns, playlist_columns,
 };
 pub(crate) use sieve::TrackSieve;
@@ -1162,7 +1162,15 @@ impl TableSource for TrackSource {
             TrackField::AddedAt => {
                 TextCell::new(&cell, format::stamp(self.provider.added_at(track, cx)))
                     .text_color(detail)
-                    .when_some(track.meta.added_by.clone(), TextCell::credit)
+                    .when_some(
+                        track.meta.added_by.clone().filter(|_| {
+                            !self
+                                .columns
+                                .iter()
+                                .any(|spec| spec.field == TrackField::AddedBy)
+                        }),
+                        TextCell::credit,
+                    )
                     .into_any_element()
             }
             TrackField::LikedAt => TextCell::new(&cell, format::stamp(self.liked_at(track, cx)))
