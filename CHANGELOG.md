@@ -49,6 +49,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Date liked shows when you favorited a song.
+
 - The fullscreen visualizer stays blurred in Lyrics and Queue.
 - Animations no longer jump by whole pixels on fast displays.
 - Player controls respond in Spotify Jams that Soloist plays.

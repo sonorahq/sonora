@@ -88,8 +88,7 @@ const ADDED_AT: ColumnSpec<TrackField> = ColumnSpec {
     ..COLUMN
 };
 
-/// The day a favorite was made, for a shelf that lists its whole catalog and so dates each row by
-/// when it joined. It stays off until the listener turns it on, and sorts from the sort menu.
+/// The day a track was favorited. The column stays off until the listener turns it on.
 const LIKED_AT: ColumnSpec<TrackField> = ColumnSpec {
     field: TrackField::LikedAt,
     key: "liked-at",
@@ -171,7 +170,7 @@ pub(crate) const LIBRARY_COLUMNS: &[ColumnSpec<TrackField>] = &[
     INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_AT, DURATION,
 ];
 
-/// The songs of the library page, which alone can date the favorites apart from the catalog.
+/// The songs of the library page.
 pub(crate) const SONGS_COLUMNS: &[ColumnSpec<TrackField>] = &[
     INDEX, COVER, TITLE, ARTISTS, ALBUM, GENRE, ADDED_AT, LIKED_AT, DURATION, RANDOM,
 ];
