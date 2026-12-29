@@ -34,7 +34,7 @@ pub enum Language {
 }
 
 impl Language {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::English,
         Self::German,
         Self::Spanish,
@@ -61,7 +61,8 @@ impl Language {
 
     pub fn id(self) -> &'static str {
         match self {
-            Self::English => "en-US",
+            Self::English
+            | Self::Malay => "en-US",
             Self::German => "de",
             Self::Spanish => "es",
             Self::Catalan => "ca",
@@ -88,7 +89,8 @@ impl Language {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::English => "English",
+            Self::English
+            | Self::Malay => "English",
             Self::German => "Deutsch",
             Self::Spanish => "Español",
             Self::Catalan => "Català",
@@ -123,6 +125,7 @@ impl Language {
     pub fn decimal_separator(self) -> char {
         match self {
             Self::English
+            | Self::Malay
             | Self::Japanese
             | Self::Korean
             | Self::ChineseSimplified
@@ -171,7 +174,8 @@ impl Language {
 
     pub(crate) fn tag(self) -> LanguageIdentifier {
         match self {
-            Self::English => langid!("en-US"),
+            Self::English
+            | Self::Malay => langid!("en-US"),
             Self::German => langid!("de"),
             Self::Spanish => langid!("es"),
             Self::Catalan => langid!("ca"),

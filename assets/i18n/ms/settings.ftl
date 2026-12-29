@@ -325,8 +325,14 @@ settings-sleep-off = Tidak aktif
 settings-sleep-end-of-track = Akhir lagu ini
 settings-sleep-minutes = { $count } min
 settings-widevine = Modul Widevine
-settings-widevine-detail = Lagu Apple Music disulitkan dan memerlukan modul Widevine daripada Google. Sonora menggunakan modul yang dimuat turunnya daripada Google dengan persetujuan anda, atau salinan yang sudah ada dalam pelayar di komputer ini.
-settings-widevine-none = Lagu Apple Music disulitkan dan memerlukan modul Widevine daripada Google. Tiada pelayar di komputer ini yang memilikinya, jadi Sonora boleh memuat turunnya daripada Google dengan persetujuan anda.
+-protected-tracks = { PLATFORM() ->
+    [windows] Lagu Apple Music
+    [macos] Lagu Apple Music
+   *[other] Lagu Apple Music dan keluaran label di SoundCloud
+}
+
+settings-widevine-detail = { -protected-tracks } disulitkan dan memerlukan modul Widevine daripada Google. Sonora menggunakan modul yang dimuat turunnya daripada Google dengan persetujuan anda, atau salinan yang sudah ada dalam pelayar di komputer ini.
+settings-widevine-none = { -protected-tracks } disulitkan dan memerlukan modul Widevine daripada Google. Tiada pelayar di komputer ini yang memilikinya, jadi Sonora boleh memuat turunnya daripada Google dengan persetujuan anda.
 settings-widevine-asking = Menunggu jawapan anda
 settings-widevine-installed = Ditemui dalam pelayar
 settings-widevine-fetched = Dimuat turun daripada Google
@@ -369,8 +375,8 @@ soloist-problem-account-detail = Aplikasi Spotify tersebut dilog masuk sebagai {
 soloist-problem-waited = Tiada sesiapa yang memilih peranti
 soloist-problem-waited-detail = Proses pemadanan menunggu selama sepuluh minit. Cuba lagi dengan aplikasi Spotify yang sedia ada.
 soloist-problem-pairing = Pemadanan gagal
-widevine-prompt-wanted = Lagu Apple Music disulitkan dan memerlukan modul Widevine daripada Google. Tiada pelayar di komputer ini yang memilikinya. Sonora boleh memuat turunnya daripada pelayan Google, fail yang sama yang dipasang oleh Chrome, dan menyimpannya dalam foldernya sendiri.
-widevine-prompt-replace = Lagu Apple Music disulitkan dan memerlukan modul Widevine daripada Google. Pelayar di komputer ini sudah memilikinya, tetapi Sonora boleh memuat turun salinan rasmi Google untuk digunakan, fail yang sama yang dipasang oleh Chrome, dan menyimpannya dalam foldernya sendiri.
+widevine-prompt-wanted = { -protected-tracks } disulitkan dan memerlukan modul Widevine daripada Google. Tiada pelayar di komputer ini yang memilikinya. Sonora boleh memuat turunnya daripada pelayan Google, fail yang sama yang dipasang oleh Chrome, dan menyimpannya dalam foldernya sendiri.
+widevine-prompt-replace = { -protected-tracks } disulitkan dan memerlukan modul Widevine daripada Google. Pelayar di komputer ini sudah memilikinya, tetapi Sonora boleh memuat turun salinan rasmi Google untuk digunakan, fail yang sama yang dipasang oleh Chrome, dan menyimpannya dalam foldernya sendiri.
 widevine-prompt-terms = Versi { $version } telah dimuat turun. Dengan memasangnya, anda bersetuju dengan terma Google untuk modul ini:
 widevine-prompt-download = Muat turun
 widevine-prompt-accept = Setuju dan pasang
