@@ -912,8 +912,8 @@ impl Session {
         Ok(())
     }
 
-    /// Opens the active provider's stored sign-in. With no provider remembered the sign-in page
-    /// comes up. An account that cannot be opened hands over to the next provider with an
+    /// Opens the active provider's stored sign-in, or the first stored one when no provider is
+    /// remembered. With nothing stored either, the sign-in page comes up. An account that cannot be opened hands over to the next provider with an
     /// account stored and then to a guest session.
     pub fn restore(&mut self, cx: &mut Context<Self>) {
         if self.is_pending() {
@@ -923,7 +923,8 @@ impl Session {
             return self.use_local(cx);
         }
         self.passed.clear();
-        let Some(active) = self.active else {
+        let stored = || self.providers.iter().position(|provider| provider.stored());
+        let Some(active) = self.active.or_else(stored) else {
             self.state = SessionState::SignedOut;
             cx.notify();
             cx.emit(SessionEvent::SignedOut);
@@ -1331,12 +1332,14 @@ impl Session {
         }
     }
 
+    /// Signs the account in use out and moves on to another stored one. An offline run has no
+    /// account to forget, so it only ends. The sign-in page comes up once nothing is stored.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         if self.local_only {
             self.settings
                 .update(cx, |settings, cx| settings.set_provider(None, cx));
             self.release(cx);
-            return;
+            return self.restore(cx);
         }
         let target = self.active.or(self.awaiting);
         let pending = self.awaiting;

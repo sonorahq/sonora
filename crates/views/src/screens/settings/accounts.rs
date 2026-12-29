@@ -955,6 +955,7 @@ impl SettingsView {
             error,
         } = account;
         let kind = music::credentials::kind(slug);
+        let open = self.popovers.shows(kind);
         let several = kept.len() > 1;
         // the account in use whose plan streams nothing says so in red
         let unplayable = active && self.playback.read(cx).plan_refused();
@@ -1007,10 +1008,8 @@ impl SettingsView {
                 });
                 let edit =
                     connection.map(|connection| self.edit_button(slug, connection, pending, cx));
-                Offer::Choice {
-                    tools: edit.into_iter().chain(accounts).collect(),
-                    leave: Some(self.sign_out_button(slug, slug, pending, cx)),
-                }
+                let leave = self.sign_out_button(slug, slug, pending, cx);
+                Offer::Choice(edit.into_iter().chain(accounts).chain([leave]).collect())
             }
             (false, false) => Offer::SignIn {
                 tools: Vec::new(),
@@ -1042,6 +1041,7 @@ impl SettingsView {
             status,
             alert: unplayable,
             offer,
+            open,
             press: press.filter(|_| !pending),
             error,
             place,
@@ -1051,7 +1051,7 @@ impl SettingsView {
 
     /// The offline card, which plays only the music folders and keeps every account stored.
     /// Picking it with no folder chosen asks for one first, and its sign out button leaves it
-    /// for the sign-in screen.
+    /// for a stored account, or for the sign-in screen when there is none.
     pub(super) fn offline_card(
         &self,
         active: bool,
@@ -1088,10 +1088,8 @@ impl SettingsView {
             name: t!("login-offline-title"),
             status,
             alert: false,
-            offer: Offer::Choice {
-                tools: Vec::new(),
-                leave,
-            },
+            offer: Offer::Choice(leave.into_iter().collect()),
+            open: false,
             press: press.filter(|_| !pending),
             error: None,
             place,
@@ -1632,12 +1630,9 @@ fn line(theme: &Theme, step: Text) -> Pixels {
 
 /// What a service card ends with.
 pub(super) enum Offer {
-    /// The card is a choice between accounts. The `tools` always show, and the sign out button
-    /// after them, at the card's very end, shows on hover when there is an account to leave.
-    Choice {
-        tools: Vec<AnyElement>,
-        leave: Option<AnyElement>,
-    },
+    /// The card is a choice between accounts. Its buttons show while the pointer is on the card
+    /// or the menu of one of them is open.
+    Choice(Vec<AnyElement>),
     /// A quiet word (`hint`), as "Sign in", for a service with no account yet. The card's own
     /// click answers it, and the `tools` before it are buttons for another way in.
     SignIn {
@@ -1654,10 +1649,10 @@ pub(super) enum Offer {
 /// `offer` at the end. A streaming provider and a scrobbler both draw as one. The service in use
 /// (`active`) has its mark in its `brand` colour, and its status and border in the theme's
 /// primary colour. One with an account (`stored`) shares its secondary fill with a muted mark,
-/// and one without has only a dashed outline and a faint mark. Under the pointer the mark warms to its colour and the fill
-/// lightens. The sign out button keeps a slot of its own at the very end, shown on hover and
-/// always on the active card, so nothing moves as it comes and goes. A sign-in error wraps under the name on a
-/// line of its own, and a status that reports trouble (`alert`) is red. Screen readers hear the
+/// and one without has only a dashed outline and a faint mark. Under the pointer the mark warms to
+/// its colour, the fill lightens and the buttons of an account fade in. They keep their room and
+/// stay reachable for screen readers while unseen. A sign-in error wraps under the name on a line
+/// of its own, and a status that reports trouble (`alert`) is red. Screen readers hear the
 /// card as one node named after the service, a radio button for an account to switch to, a
 /// button for one to sign in to and a group around controls of its own, with the status, hint
 /// and error as its description.
@@ -1672,6 +1667,9 @@ pub(super) struct ProviderCard {
     pub(super) status: Option<SharedString>,
     pub(super) alert: bool,
     pub(super) offer: Offer,
+    /// Whether the menu of one of the card's buttons is open, which keeps the card lit while the
+    /// pointer is on the menu.
+    pub(super) open: bool,
     pub(super) press: Option<Press>,
     pub(super) error: Option<Failure>,
     /// The card's index in the list and the list's length.
@@ -1690,13 +1688,14 @@ impl RenderOnce for ProviderCard {
             status,
             alert,
             offer,
+            open,
             press,
             error,
             place: (position, count),
         } = self;
         let theme = *cx.theme();
         let role = match offer {
-            Offer::Choice { .. } => Role::RadioButton,
+            Offer::Choice(_) => Role::RadioButton,
             Offer::SignIn { .. } => Role::Button,
             Offer::Cancel(_) | Offer::Control(_) => Role::Group,
         };
@@ -1715,9 +1714,12 @@ impl RenderOnce for ProviderCard {
         let fade = window.use_keyed_state((ElementId::from(id.clone()), "mark"), cx, |_, _| {
             HoverFade::new(MARK_FADE)
         });
-        let hover = fade.update(cx, |fade, cx| fade.level(window, cx));
+        let lit = fade.update(cx, |fade, cx| {
+            fade.hold(open);
+            fade.level(window, cx)
+        });
         let hover = match press.is_some() {
-            true => hover,
+            true => lit,
             false => 0.,
         };
         let rest = match stored {
@@ -1734,21 +1736,11 @@ impl RenderOnce for ProviderCard {
             (false, false) => (theme.secondary.opacity(hover), theme.border),
         };
         let trailing = match offer {
-            Offer::Choice { tools, leave } => div()
+            Offer::Choice(buttons) => div()
                 .flex()
                 .items_center()
-                .children(tools)
-                .child(
-                    div()
-                        .flex()
-                        .justify_center()
-                        .w(theme.metrics.control_small)
-                        .opacity(match active {
-                            true => 1.,
-                            false => hover,
-                        })
-                        .children(leave.filter(|_| active || hover > 0.)),
-                )
+                .opacity(lit)
+                .children(buttons)
                 .into_any_element(),
             Offer::SignIn { tools, hint } => div()
                 .flex()
