@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Animated covers from Subsonic servers play on the player and headers.
 - Lyrics follow the seek bar while you drag it.
+- Choose a separate font for lyrics.
 - Pick Fluid or Classic for the seek and volume bars.
 - Create smart playlists, folders and imports from the New playlist button.
 - Long titles fade out and scroll instead of ending in dots.

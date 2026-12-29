@@ -24,6 +24,7 @@ use ui::{
 };
 
 use crate::chrome::{Chrome, PlayerBar};
+use crate::root::lyrics_font;
 use crate::shared::{effects, quiet};
 
 use super::body::{BodyPlan, BreakItem, CreditItem, Item, ScrollerLook, SheetBody, VerseItem};
@@ -1018,6 +1019,7 @@ impl LyricsSheet {
         // Both voices and wrapped phrases share the same inset from either panel edge.
         let wrap_width = (row_width - verse_pad * 2.).max(Pixels::ZERO);
         let wrap_font = window.text_style().font();
+        let font = font_key(&wrap_font.family);
         let rewrapped = self
             .wrapped_at
             .as_ref()
@@ -1044,7 +1046,7 @@ impl LyricsSheet {
             reading,
             rem: window.rem_size(),
             scale: window.scale_factor(),
-            font: font_key(self.settings.read(cx).font()),
+            font,
         };
         let laid = self.laid.replace(false);
         let measured = laid && self.sheet_layout == Some(layout);
@@ -2214,7 +2216,10 @@ impl LyricsSheet {
 impl Render for LyricsSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.panel.remeasure.wanted.set(false);
-        let verses = self.verses(window, cx).into_any_element();
+        let font = lyrics_font(self.settings.read(cx));
+        // the sheet measures its words as it renders, so the font has to be in effect by then
+        let typed = StyleRefinement::default().font(font.clone()).text;
+        let verses = window.with_text_style(Some(typed), |window| self.verses(window, cx));
         if self
             .perch_drawn
             .get()
@@ -2239,7 +2244,15 @@ impl Render for LyricsSheet {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(verses)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .font(font)
+                            .child(verses),
+                    )
                     .child(self.witness())
                     .when(self.panel.titled, |this| this.children(self.follow(cx))),
             )
