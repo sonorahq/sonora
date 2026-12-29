@@ -80,6 +80,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Music plays over AirPlay on macOS without stopping every few seconds.
 - A song's radio no longer plays that song again.
 - Shuffled playlists keep all their songs after a restart.
+- Quick picks on Home fill up even if you have no liked songs.
 
 ## [0.55.2] - 2026-12-27
 
