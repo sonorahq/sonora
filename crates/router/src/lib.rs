@@ -9,6 +9,8 @@ use gpui::{App, AppContext as _, Entity, Global, SharedString};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryTab {
     Songs,
+    /// The account's streaming favorites, opened from its Liked Songs pin.
+    LikedSongs,
     Albums,
     Playlists,
     Artists,
@@ -19,6 +21,7 @@ impl LibraryTab {
     pub const fn icon(self) -> &'static str {
         match self {
             Self::Songs => ui::PinKind::Song.icon(),
+            Self::LikedSongs => ui::PinKind::Liked.icon(),
             Self::Albums => ui::PinKind::Album.icon(),
             Self::Playlists => ui::PinKind::Playlist.icon(),
             Self::Artists => ui::PinKind::Artist.icon(),
@@ -432,7 +435,7 @@ impl From<&ui::Pin> for Destination {
             ui::PinKind::Playlist => Destination::Playlist(id),
             ui::PinKind::Folder => Destination::Folder(id),
             ui::PinKind::Song => Destination::Song(id),
-            ui::PinKind::Liked => Destination::Library(LibraryTab::Songs),
+            ui::PinKind::Liked => Destination::Library(LibraryTab::LikedSongs),
             ui::PinKind::Radio => Destination::Radio,
             // A provider's station has no page, and Home is where its stations are listed.
             ui::PinKind::Station => Destination::Home,
@@ -530,4 +533,18 @@ pub fn up(parent: Destination, cx: &mut App) {
 /// Opens settings on the page they last showed, or on General the first time.
 pub fn open_settings(cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.open_settings(cx));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn liked_pin_opens_a_distinct_library_page() {
+        let pin = ui::Pin::new(ui::PinKind::Liked, "liked", "Liked Songs");
+        assert_eq!(
+            Destination::from(&pin),
+            Destination::Library(LibraryTab::LikedSongs)
+        );
+    }
 }
