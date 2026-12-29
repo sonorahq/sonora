@@ -34,6 +34,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Adopt native Liquid Glass window controls on macOS 26.
 - A new look with round buttons, smooth corners and larger covers.
 - Search shows the best match, then songs, artists, albums and playlists.
 - Genres have colored cards of their own.
