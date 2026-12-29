@@ -648,7 +648,7 @@ settings-background-image-remove = Hapus gambar latar
 
 settings-lyrics-provider-unison = Unison
 
-settings-seek-bar-style = Gaya bilah pencari
+settings-seek-bar-style = Gaya bilah pencarian
 
 settings-seek-bar-style-detail = Pilih tampilan progres lagu dan penggeser volume
 
