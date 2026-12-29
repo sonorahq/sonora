@@ -1539,6 +1539,13 @@ impl AppSettings {
         Self::load_from(settings_path(), StateStore::new(database))
     }
 
+    /// Loads from `folder` instead, for a test that needs settings of its own.
+    #[cfg(test)]
+    pub(crate) fn kept_in(folder: &Path) -> Self {
+        let database = Database::at(folder.join("state.sqlite"));
+        Self::load_from(folder.join("settings.toml"), StateStore::new(database))
+    }
+
     /// A missing or unreadable `state.sqlite` row yields the default runtime state. Without a
     /// `settings.toml`, the `settings.json` an older Sonora kept beside it is moved over once,
     /// and without either a file holding only the header is made, so there is one to edit.

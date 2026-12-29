@@ -26,7 +26,7 @@ use music::{
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::AbortHandle;
 
-use crate::session::folder_name;
+use crate::session::{AccountRemoved, folder_name};
 use crate::{
     Io, Network, Outcome, Session, SessionEvent, SessionState, Target, Toast, Toasts, join, mosaic,
 };
@@ -1266,6 +1266,11 @@ impl Library {
         cache: storage::Cache,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.subscribe(&session, |this, _, AccountRemoved(slug), _| {
+            let (snapshots, slug) = (this.snapshots.clone(), *slug);
+            drop(this.io.spawn_blocking(move || snapshots.forget(slug)));
+        })
+        .detach();
         cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::SignedIn => {
                 this.epochs[Shelf::Streaming.slot()] += 1;
@@ -5187,6 +5192,10 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use gpui::{AppContext as _, TestBackgroundExecutorExt as _};
+    use music::{InputSource, MusicProvider, PromptSink, ProviderSession, SignIn};
 
     use super::*;
 
@@ -5237,5 +5246,96 @@ mod tests {
         let failed_read =
             read_after_local_add(async { Ok(()) }, || async { anyhow::bail!("read failed") }).await;
         assert!(matches!(failed_read, Ok(Err(_))));
+    }
+
+    /// An account that is stored until it is signed out and never opens.
+    struct Account {
+        slug: &'static str,
+        stored: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl MusicProvider for Account {
+        fn name(&self) -> &'static str {
+            self.slug
+        }
+
+        fn slug(&self) -> &'static str {
+            self.slug
+        }
+
+        fn sign_in_options(&self) -> Vec<SignIn> {
+            Vec::new()
+        }
+
+        fn stored(&self) -> bool {
+            self.stored.load(Ordering::Relaxed)
+        }
+
+        async fn restore(&self) -> anyhow::Result<Option<ProviderSession>> {
+            std::future::pending().await
+        }
+
+        async fn sign_in(
+            &self,
+            _: SignIn,
+            _: PromptSink,
+            _: InputSource,
+        ) -> anyhow::Result<ProviderSession> {
+            anyhow::bail!("this account never signs in")
+        }
+
+        fn sign_out(&self) {
+            self.stored.store(false, Ordering::Relaxed);
+        }
+    }
+
+    #[gpui::test]
+    fn a_signed_out_account_leaves_no_library_behind(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let snapshots = Snapshots::new(cache.clone());
+        let account = |slug| -> Arc<dyn MusicProvider> {
+            Arc::new(Account {
+                slug,
+                stored: AtomicBool::new(true),
+            })
+        };
+        let accounts = ["used", "next", "spare"].map(account).to_vec();
+        for slug in ["used", "spare"] {
+            let songs = [Track::default()];
+            snapshots.keep(
+                slug,
+                Kind::Listed,
+                LibraryPart::Tracks,
+                Shape::Saved,
+                &songs,
+            );
+            assert!(snapshots.restore(slug).is_some());
+        }
+
+        let io = Io::new().unwrap();
+        let settings = cx.new(|cx| {
+            let mut settings = crate::AppSettings::kept_in(root.path());
+            settings.set_provider(Some("used"), cx);
+            settings
+        });
+        let session =
+            cx.new(|cx| Session::new(accounts, account("local"), settings, io.clone(), cx));
+        let _library = cx.new(|cx| Library::new(session.clone(), io, cache, cx));
+
+        session.update(cx, |session, cx| session.sign_out(cx));
+        session.update(cx, |session, cx| {
+            assert_eq!(session.provider_slug(), Some("next"));
+            session.forget("spare", cx);
+        });
+        for slug in ["used", "spare"] {
+            let gone = (0..300).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                snapshots.restore(slug).is_none()
+            });
+            assert!(gone, "the library of {slug} is still on disk");
+        }
     }
 }
