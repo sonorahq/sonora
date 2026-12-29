@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Choose a separate font for lyrics.
 - Pick Fluid or Classic for the seek and volume bars.
 - Create smart playlists, folders and imports from the New playlist button.
+- Filter your playlists down to smart ones on Navidrome and Plex.
 - Long titles fade out and scroll instead of ending in dots.
 - Home has a row of stations and smart playlists.
 - Recents lists what you played in other apps on Deezer and Subsonic servers.

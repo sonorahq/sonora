@@ -196,6 +196,7 @@ filter-hide-explicit = Hide explicit
 filter-favorites = Favorites only
 filter-downloaded = Downloaded
 filter-owned = By you
+filter-smart = Smart playlists
 filter-local-only = Local only
 filter-streaming-only = Streaming only
 
