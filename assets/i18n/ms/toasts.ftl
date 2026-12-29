@@ -272,3 +272,15 @@ toast-session-clean-only = Hanya versi bersih bagi { $name } wujud pada perkhidm
 toast-session-track-failed = { $name } tidak dapat dimainkan di sini. Sesi kekal pada lagu ini, dan main balik diteruskan ke lagu seterusnya.
 
 toast-session-unsupported = Ahli Sesi ini mendengar pada perkhidmatan yang berbeza. Kemas kini Sonora untuk menyertainya.
+
+toast-follow-failed = Tidak dapat menukar siapa yang anda ikuti
+
+toast-track-unverified = SoundCloud tidak membenarkan Sonora memainkan { $name } pada Windows atau macOS
+
+toast-playback-unverified = Main balik dihentikan. SoundCloud tidak membenarkan Sonora memainkan lagu-lagu ini pada Windows atau macOS
+
+toast-path-copied = Laluan disalin
+
+toast-universal-link-failed = sono.rs tidak dapat menemuinya
+
+toast-scrobble-key-refused-note = Sambung semula dalam Tetapan, atau gunakan kunci API anda sendiri.

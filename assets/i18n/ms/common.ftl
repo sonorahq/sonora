@@ -291,3 +291,19 @@ count-folders =
 autostart-reason = Buka Sonora apabila anda log masuk
 
 account-view = Lihat akaun
+
+common-required = Diperlukan
+
+page-dots-page = Halaman { $page } daripada { $pages }
+
+page-dots-of = Halaman bagi { $name }
+
+panels-slot-title-center = Bar tajuk, tengah
+
+panels-slot-player-end = Bar pemain, hujung
+
+column-cover = Kulit album
+
+filter-artist-songs = Tapis lagu artis ini
+
+kind-provider-station = Stesen

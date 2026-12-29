@@ -188,3 +188,13 @@ menu-play-playlist = Mainkan senarai main
 confirm-delete-comment-title = Padam komen ini?
 
 confirm-delete-comment = Komen ini akan dipadamkan daripada lagu untuk semua orang, dan tindakan ini tidak boleh dibatalkan.
+
+menu-new-playlist-more = Lagi untuk dicipta
+
+menu-copy-link-universal = Sonora
+
+menu-copy-link-universal-hint = Terbuka pada mana-mana perkhidmatan melalui sono.rs
+
+menu-copy-local-path = Laluan setempat
+
+menu-play-station = Mainkan stesen

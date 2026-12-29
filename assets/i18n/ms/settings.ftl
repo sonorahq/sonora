@@ -647,3 +647,57 @@ settings-background-image-change = Tukar
 settings-background-image-remove = Alih keluar imej latar belakang
 
 settings-lyrics-provider-unison = Unison
+
+settings-seek-bar-style = Gaya bar carian
+
+settings-seek-bar-style-detail = Pilih rupa kemajuan lagu dan pelungsur kelantangan
+
+settings-seek-bar-style-fluid = Lancar
+
+settings-seek-bar-style-classic = Klasik
+
+settings-system-accent = Warna aksen sistem
+
+settings-system-accent-detail = Gunakan warna aksen yang ditetapkan dalam sistem anda, jika ada
+
+settings-scale = Skala antara muka
+
+settings-scale-detail = Besarkan atau kecilkan segala-galanya, termasuk ikon dan jarak, seperti penskalaan paparan sistem
+
+settings-scale-smaller = Antara muka lebih kecil
+
+settings-scale-larger = Antara muka lebih besar
+
+settings-account-icon = Ikon akaun
+
+settings-account-icon-detail = Apa yang dipaparkan oleh butang akaun pada bar tajuk
+
+settings-account-icon-default = Lalai
+
+settings-account-icon-provider = Logo penyedia
+
+settings-account-icon-profile = Gambar profil
+
+settings-spotify-connect-soloist = Sentiasa hidup dengan Soloist
+
+settings-discord-display = Senarai ahli
+
+settings-discord-display-detail = Apa yang rakan lihat di bawah nama anda dalam senarai ahli: nama status, artis atau tajuk
+
+settings-discord-provider-button-warning = Hanya muncul untuk lagu dengan halaman awam, bukan fail setempat atau lagu daripada pelayan anda sendiri
+
+settings-discord-preview-member-list = Pratonton senarai ahli Discord
+
+settings-romanized-first = Romanisasi di atas teks asal
+
+settings-romanized-first-detail = Jadikan teks romanisasi sebagai baris utama dan paparkan teks asal di bawahnya
+
+settings-lyrics-provider-genius = Genius
+
+settings-provider-edit = Sunting pelayan
+
+settings-lastfm-detail = Sambungan berfungsi tanpa kunci anda sendiri. Jika anda lebih suka menggunakannya, ambil perhatian bahawa Last.fm hanya memberikan kunci baharu kepada akaun Last.fm Pro.
+
+settings-scrobble-key-refused = Kunci API ditolak
+
+settings-scrobble-own-key = Gunakan kunci API anda sendiri

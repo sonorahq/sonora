@@ -229,3 +229,17 @@ likers-more = Disukai oleh { $first }, { $second }, dan { $others ->
     [one] seorang lagi yang anda ikuti
    *[other] { $others } lagi yang anda ikuti
 }
+
+player-shuffle-on = Kocok dihidupkan
+
+player-shuffle-smart = Kocok pintar
+
+mini-player-title = Pemain mini Sonora
+
+mini-player-new = Buka pemain mini
+
+mini-player-main = Paparkan tetingkap utama
+
+output-stream-track = Sonora · { $title } - { $artists }
+
+output-stream-title = Sonora · { $title }

@@ -339,3 +339,65 @@ song-fan-plays = { $count ->
     [one] { $shown } mainan
    *[other] { $shown } mainan
 }
+
+login-server-edit-title = Sunting pelayan
+
+login-password-keep = Biarkan kosong untuk mengekalkan kata laluan semasa.
+
+login-connection-name = Nama
+
+login-connection-name-hint = Pelayan rumah
+
+album-versions = Versi lain
+
+user-handle = @{ $handle }
+
+user-follow = Ikuti
+
+user-followed = Mengikuti
+
+user-artist = Pergi ke artis
+
+user-about = Mengenai akaun ini
+
+user-uploads = Muat naik
+
+user-top-tracks = Lagu teratas
+
+user-recent-tracks = Lagu yang baru dimainkan
+
+user-liked-tracks = Lagu yang disukai
+
+user-reposts = Repost
+
+user-saved-playlists = Senarai main disimpan
+
+user-top-playlists = Senarai main teratas
+
+user-top-albums = Album teratas
+
+user-recent-albums = Album yang baru dimainkan
+
+user-top-artists = Artis teratas
+
+user-recent-artists = Artis yang baru dimainkan
+
+user-empty = Tiada yang umum lagi
+
+user-empty-detail = Akaun ini belum berkongsi sebarang lagu atau senarai main.
+
+user-empty-own = Apa yang dipaparkan perkhidmatan anda pada profil akan muncul di sini.
+
+people-sides = Orang di sekitar akaun ini
+
+people-followers = Pengikut
+
+people-following = Mengikuti
+
+people-followers-empty = Belum ada pengikut
+
+people-following-empty = Belum mengikuti sesiapa
+
+home-stations = Stesen
+
+search-stations = Stesen radio
