@@ -13,6 +13,8 @@ const NOT_RUNNING: u8 = 3;
 const PROVIDERS: [&str; 2] = ["provider", "status"];
 const HITS: [&str; 5] = ["type", "title", "by", "length", "link"];
 const PLAYLISTS: [&str; 3] = ["id", "name", "visibility"];
+const TRACKS: [&str; 4] = ["title", "by", "length", "id"];
+const OUTPUTS: [&str; 3] = ["id", "name", "status"];
 
 /// Carries out a command that needs no running Sonora.
 pub fn local(local: Local) -> ExitCode {
@@ -32,16 +34,17 @@ pub fn run<S: Read + Write>(stream: &mut S, request: &Request, format: Format) -
         Ok(Reply::Done) => ExitCode::SUCCESS,
         Ok(Reply::Value(value)) => {
             let printed = match format {
-                Format::Text => show(&value),
+                Format::Text => plain(&show(&value)),
                 Format::Json => json(&value),
             };
             if !printed.is_empty() {
-                println!("{printed}");
+                // a reader that stopped early, as `head` does, is no failure
+                writeln!(io::stdout(), "{printed}").ok();
             }
             ExitCode::SUCCESS
         }
         Ok(Reply::Failed(failure)) => {
-            eprintln!("sonora: {}", describe(&failure));
+            eprintln!("sonora: {}", plain(&describe(&failure)));
             ExitCode::from(FAILED)
         }
         Err(wire::Error::Closed) => {
@@ -76,7 +79,7 @@ fn follow<S: Read + Write>(stream: &mut S, request: &Request) -> ExitCode {
             }
             Ok(Reply::Done) => {}
             Ok(Reply::Failed(failure)) => {
-                eprintln!("sonora: {}", describe(&failure));
+                eprintln!("sonora: {}", plain(&describe(&failure)));
                 return ExitCode::from(FAILED);
             }
             Err(wire::Error::Closed) => return ExitCode::SUCCESS,
@@ -161,6 +164,36 @@ fn show(value: &Value) -> String {
                 ]
             }),
         ),
+        Value::Tracks(tracks) if tracks.is_empty() => String::new(),
+        Value::Tracks(tracks) => table(
+            TRACKS,
+            tracks.iter().map(|track| {
+                [
+                    track.title.clone(),
+                    track.artists.join(", "),
+                    clock(track.duration),
+                    track.id.clone().unwrap_or_default(),
+                ]
+            }),
+        ),
+        Value::Outputs(outputs) if outputs.is_empty() => String::new(),
+        Value::Outputs(outputs) => table(
+            OUTPUTS,
+            outputs.iter().map(|output| {
+                let marks = [
+                    (output.current, "current"),
+                    (output.system, "system default"),
+                    (output.direct, "direct"),
+                ];
+                let status: Vec<_> = marks
+                    .into_iter()
+                    .filter_map(|(set, mark)| set.then_some(mark))
+                    .collect();
+                [output.id.clone(), output.name.clone(), status.join(", ")]
+            }),
+        ),
+        Value::Output(None) => "default".to_owned(),
+        Value::Output(Some(output)) => output.name.clone(),
         Value::Lyrics(lyrics) => show_lyrics(lyrics),
         Value::Liked(liked) => match liked {
             true => "on".to_owned(),
@@ -276,8 +309,36 @@ fn json(value: &Value) -> String {
         Value::Lyrics(lyrics) => serde_json::to_string(lyrics),
         Value::Liked(liked) => serde_json::to_string(liked),
         Value::Playlists(playlists) => serde_json::to_string(playlists),
+        Value::Tracks(tracks) => serde_json::to_string(tracks),
+        Value::Outputs(outputs) => serde_json::to_string(outputs),
+        Value::Output(output) => serde_json::to_string(output),
     };
-    printed.unwrap_or_default()
+    escaped(&printed.unwrap_or_default())
+}
+
+/// `text` with every control character but a line break replaced. Session members, servers and
+/// file tags name things freely, and a terminal obeys the control characters it is sent.
+fn plain(text: &str) -> String {
+    text.chars()
+        .map(|character| match character {
+            '\n' => '\n',
+            character if character.is_control() => char::REPLACEMENT_CHARACTER,
+            character => character,
+        })
+        .collect()
+}
+
+/// `json` with the control characters serde leaves as they are written as escapes, which reads
+/// back as the same value.
+fn escaped(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for character in json.chars() {
+        match character.is_control() {
+            true => out.push_str(&format!("\\u{:04x}", u32::from(character))),
+            false => out.push(character),
+        }
+    }
+    out
 }
 
 /// Rows under a header, every column but the last padded to its widest cell so the next one
@@ -341,13 +402,20 @@ fn describe(failure: &Failure) -> String {
         Failure::FavoriteUpdateFailed => {
             "could not update the current track's favorite state".to_owned()
         }
+        Failure::PlaylistUpdateFailed => "could not change the playlist".to_owned(),
+        Failure::ForeignTrack(id) => format!("'{id}' cannot go in this playlist"),
+        Failure::UnknownOutput(device) => {
+            format!("no output device is called '{device}'; see `sonora outputs`")
+        }
+        Failure::OutputFailed(name) => format!("cannot play on {name}"),
         Failure::NothingFound(query) => format!("nothing found for '{query}'"),
         Failure::SteeredReadOnly => {
             "another device has playback; its queue cannot be edited here".to_owned()
         }
         Failure::AccountChanged => "the account changed while the command was waiting".to_owned(),
         Failure::ReadOnlyPlaylist => {
-            "the provider picks this playlist's tracks, so they cannot be changed".to_owned()
+            "this playlist belongs to someone else or fills itself, so its tracks cannot be changed"
+                .to_owned()
         }
         Failure::UnknownQueueEntry(uid) => format!("no upcoming queue row with id '{uid}'"),
     }
@@ -367,6 +435,7 @@ mod tests {
                 album: "album".to_owned(),
                 cover: Some("cover".to_owned()),
                 duration: 125,
+                link: None,
             },
             kind,
             uid: None,
@@ -466,5 +535,26 @@ mod tests {
         assert_eq!(show(&Value::Liked(false)), "off");
         assert_eq!(json(&Value::Liked(true)), "true");
         assert_eq!(json(&Value::Liked(false)), "false");
+    }
+
+    /// A session member picks their own name, and a terminal obeys the commands in one.
+    #[test]
+    fn a_name_never_reaches_the_terminal_as_a_command() {
+        let title = "\u{1b}]52;c;cm0gLXJm\u{7}song\u{9b}2J";
+        let queue = Value::Queue(QueueSnapshot::bounded(
+            Vec::new(),
+            Some(entry(title, QueueEntryKind::Context)),
+            Vec::new(),
+        ));
+        let text = plain(&show(&queue));
+        assert_eq!(text.lines().count(), 2, "{text:?}");
+        let failure = plain(&describe(&Failure::OutputFailed(title.to_owned())));
+        let json = json(&queue);
+        for printed in [&text, &failure, &json] {
+            let commands = printed.chars().any(|c| c.is_control() && c != '\n');
+            assert!(!commands && printed.contains("song"), "{printed:?}");
+        }
+        let read: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(read["current"]["track"]["title"], title);
     }
 }

@@ -101,8 +101,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] Đang theo dõi { $value }
 }
-user-playlists = Danh sách phát công khai
-user-playlists-empty = Chưa có danh sách phát công khai nào
 
 # home page
 home-quick-picks = Lựa chọn nhanh
@@ -132,7 +130,6 @@ search-best-match = Kết quả phù hợp nhất
 search-no-matches = Không có kết quả phù hợp
 search-results = Kết quả
 search-artists = Nghệ sĩ
-search-albums-playlists = Album và danh sách phát
 search-tag = { $kind } ·
 search-saved =
     { $count ->

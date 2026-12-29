@@ -7,13 +7,14 @@ use input::{
     OpenSongs, Refresh, ShowMembers, Throttle as _, ToggleComments, ToggleFullscreen, ToggleLyrics,
     TogglePowerbar, ToggleQueue, ToggleSidebar, ToggleWindowFullscreen, ZoomWindow,
 };
-use music::TrackId;
 use music::features::Playcounts;
+use music::{Circle, TrackId};
 use router::{Destination, LibraryTab, NavigationEvent, back, forward, navigate};
 use state::{
-    ArtistDetail, BrowsePage, Detail, FolderShuffle, GenreDetails, Genres, HistoryState, Home, Io,
-    Library, LibraryState, Network, Playback, Profile, Queue, Reconnected, SYSTEM_FONT, Scan,
-    Search, Session, SessionState, Shelf, SideTab, SongDetail, Sonora,
+    AppSettings, ArtistDetail, ArtistSongs, BrowsePage, Detail, FolderShuffle, GenreDetails,
+    Genres, HistoryState, Home, Io, Library, LibraryState, Network, People, Playback, Profile,
+    Queue, Reconnected, SYSTEM_FONT, Scan, Search, Session, SessionState, Shelf, SideTab,
+    SongDetail, Sonora,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
@@ -47,8 +48,9 @@ use crate::shared::widevine::WidevinePrompt;
 use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
-    Adaptive, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView, GenreView,
-    HistoryView, HomeView, LibraryView, LoginView, ReleasesView, SettingsView, SongView, UserView,
+    Adaptive, ArtistSongsView, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView,
+    GenreView, HistoryView, HomeView, LibraryView, LoginView, PeopleView, ReleasesView,
+    SettingsView, SongView, UserView,
 };
 
 /// How much smaller than its size the fullscreen player starts as it opens, zooming up to fill
@@ -56,6 +58,9 @@ use crate::{
 const SHELL_ZOOM: f32 = 0.03;
 /// How close the opening zoom comes to its end before it counts as landed.
 const SHELL_ZOOM_REST: f32 = 1e-3;
+/// The most a fading layer shows of itself. It still lands every pixel whole yet keeps the layer
+/// a backdrop root, which a layer at full opacity is not.
+const NEARLY_WHOLE: f32 = 0.9999;
 /// The paint layer toasts take. Dialogs paint at 0 and menus at 1, so a toast shows over an
 /// open dialog and a menu opened after it still shows over the toast.
 const TOAST_LAYER: usize = 1;
@@ -69,12 +74,15 @@ struct Screens {
     radio: Entity<RadioView>,
     artist: Option<Entity<ArtistView>>,
     artist_detail: Option<Entity<ArtistDetail>>,
+    artist_songs: Option<(Entity<ArtistSongsView>, Entity<ArtistSongs>)>,
     album: Option<Entity<DetailView>>,
     album_detail: Option<Entity<Detail>>,
     song: Entity<SongView>,
     song_detail: Entity<SongDetail>,
     user: Entity<UserView>,
     user_profile: Entity<Profile>,
+    people: Entity<PeopleView>,
+    people_list: Entity<People>,
     playlist: Option<Entity<DetailView>>,
     playlist_detail: Option<Entity<Detail>>,
     folder: Option<Entity<FolderView>>,
@@ -269,6 +277,7 @@ impl Root {
                     .update(cx, |workspace, cx| workspace.finish_transition(cx));
                 this.screens.artist = None;
                 this.screens.artist_detail = None;
+                this.screens.artist_songs = None;
                 this.screens.album = None;
                 this.screens.album_detail = None;
                 this.screens.playlist = None;
@@ -298,8 +307,19 @@ impl Root {
 
         let io = Io::global(cx);
         let newest = Sonora::global(cx).releases.clone();
-        let home_state =
-            cx.new(|cx| Home::new(library.clone(), session.clone(), newest, io.clone(), cx));
+        let settings = Sonora::global(cx).settings.clone();
+        let plays = Sonora::global(cx).history.clone();
+        let home_state = cx.new(|cx| {
+            Home::new(
+                library.clone(),
+                session.clone(),
+                settings,
+                newest,
+                plays,
+                io.clone(),
+                cx,
+            )
+        });
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
@@ -318,7 +338,7 @@ impl Root {
                 cx,
             )
         };
-        let queries = cx.new(|cx| searcher(cx).with_column_previews());
+        let queries = cx.new(|cx| searcher(cx).whole());
         let suggestions = cx.new(searcher);
         // The quick search asks on its own, so typing in it leaves the search screen as it was.
         let quick = cx.new(searcher);
@@ -348,8 +368,19 @@ impl Root {
         let song_detail = cx.new(|cx| SongDetail::new(session.clone(), io.clone(), cx));
         let song = cx.new(|cx| SongView::new(song_detail.clone(), playback.clone(), cx));
 
-        let user_profile = cx.new(|cx| Profile::new(session.clone(), io.clone(), cx));
+        let user_profile =
+            cx.new(|cx| Profile::new(library.clone(), session.clone(), io.clone(), cx));
         let user = cx.new(|cx| UserView::new(user_profile.clone(), playback.clone(), cx));
+        let people_list = cx.new(|cx| {
+            People::new(
+                user_profile.clone(),
+                library.clone(),
+                session.clone(),
+                io.clone(),
+                cx,
+            )
+        });
+        let people = cx.new(|cx| PeopleView::new(people_list.clone(), cx));
 
         let start = navigation.read(cx).current();
         let workspace = cx.new(|cx| {
@@ -468,12 +499,15 @@ impl Root {
                 radio,
                 artist: None,
                 artist_detail: None,
+                artist_songs: None,
                 album: None,
                 album_detail: None,
                 song,
                 song_detail,
                 user,
                 user_profile,
+                people,
+                people_list,
                 playlist: None,
                 playlist_detail: None,
                 search,
@@ -527,6 +561,26 @@ impl Root {
         (view, detail)
     }
 
+    fn artist_songs(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> (Entity<ArtistSongsView>, Entity<ArtistSongs>) {
+        if let Some(held) = &self.screens.artist_songs {
+            return held.clone();
+        }
+        let songs = cx.new(|cx| {
+            ArtistSongs::new(
+                self.session.clone(),
+                Sonora::global(cx).library.clone(),
+                self.io.clone(),
+                cx,
+            )
+        });
+        let view = cx.new(|cx| ArtistSongsView::new(songs.clone(), self.playback.clone(), cx));
+        self.screens.artist_songs = Some((view.clone(), songs.clone()));
+        (view, songs)
+    }
+
     fn folder(&mut self, cx: &mut Context<Self>) -> Entity<FolderView> {
         if let Some(view) = &self.screens.folder {
             return view.clone();
@@ -549,6 +603,14 @@ impl Root {
         });
         self.screens.folder = Some(view.clone());
         view
+    }
+
+    /// The page that lists the `circle` side of the account `id`.
+    fn people(&self, id: &str, circle: Circle, cx: &mut Context<Self>) -> AnyView {
+        self.screens
+            .people_list
+            .update(cx, |people, cx| people.open(id, circle, cx));
+        self.screens.people.clone().into()
     }
 
     fn genre(&mut self, cx: &mut Context<Self>) -> (Entity<GenreView>, Entity<GenreDetails>) {
@@ -854,6 +916,10 @@ impl Root {
                 let detail = self.screens.artist_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
             }
+            Destination::ArtistSongs { .. } => {
+                let (_, songs) = self.screens.artist_songs.clone()?;
+                Box::new(move |cx| songs.read(cx).is_reading())
+            }
             Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 let detail = self.screens.genre_detail.clone()?;
                 Box::new(move |cx| detail.read(cx).is_loading())
@@ -865,6 +931,10 @@ impl Root {
             Destination::User(_) => {
                 let profile = self.screens.user_profile.clone();
                 Box::new(move |cx| profile.read(cx).is_loading())
+            }
+            Destination::Followers(_) | Destination::Following(_) => {
+                let people = self.screens.people_list.clone();
+                Box::new(move |cx| people.read(cx).is_loading())
             }
             Destination::Folder(id) => {
                 let shelf = Shelf::of(&routed(id));
@@ -923,6 +993,11 @@ impl Root {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
             }
+            Destination::ArtistSongs { .. } => {
+                if let Some((_, songs)) = self.screens.artist_songs.clone() {
+                    songs.update(cx, |songs, cx| songs.refresh(cx));
+                }
+            }
             Destination::Genre(_) | Destination::Picks | Destination::Shelf(_) => {
                 if let Some(detail) = self.screens.genre_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
@@ -936,6 +1011,10 @@ impl Root {
                 .screens
                 .user_profile
                 .update(cx, |profile, cx| profile.refresh(cx)),
+            Destination::Followers(_) | Destination::Following(_) => self
+                .screens
+                .people_list
+                .update(cx, |people, cx| people.refresh(cx)),
             Destination::Folder(id) => library.update(cx, |library, cx| {
                 library.refresh(Shelf::of(&routed(&id)), cx)
             }),
@@ -1230,11 +1309,19 @@ impl Root {
                     .update(cx, |profile, cx| profile.open(&id, cx));
                 self.screens.user.clone().into()
             }
+            Destination::Followers(id) => self.people(&id, Circle::Followers, cx),
+            Destination::Following(id) => self.people(&id, Circle::Following, cx),
             Destination::Artist(id) => {
                 let (artist, detail) = self.artist(cx);
                 detail.update(cx, |artist, cx| artist.open(&routed(&id), cx));
                 toolbar = Some(artist.read(cx).toolbar());
                 artist.into()
+            }
+            Destination::ArtistSongs { id, favorites } => {
+                let (songs, _) = self.artist_songs(cx);
+                songs.update(cx, |view, cx| view.open(&id, favorites, cx));
+                toolbar = Some(songs.read(cx).toolbar());
+                songs.into()
             }
             Destination::Genre(id) => {
                 let (genre, detail) = self.genre(cx);
@@ -1332,6 +1419,15 @@ pub(crate) fn ui_font(chosen: &str, persian: bool) -> Font {
             ..font(SharedString::from(chosen.to_owned()))
         },
     }
+}
+
+/// The font lyrics are set in, which is the interface's until one is picked for them.
+pub(crate) fn lyrics_font(settings: &AppSettings) -> Font {
+    let chosen = match settings.lyrics_font() {
+        SYSTEM_FONT => settings.font(),
+        chosen => chosen,
+    };
+    ui_font(chosen, i18n::language() == i18n::Language::Persian)
 }
 
 fn scripts(custom: bool) -> &'static FontFallbacks {
@@ -1551,7 +1647,9 @@ impl Render for Root {
         // page colour under them would stack a second alpha beneath both.
         let grounded = dissolving && !show_sign_in && matches!(self.view, RootView::Workspace);
         // Opening fullscreen fades the player in while it zooms up from a little smaller. The zoom
-        // lets go as soon as what is left of it is under half a pixel.
+        // lets go as soon as what is left of it is under half a pixel. The player fades as one
+        // layer, so the visualizer's band blurs only the player and arrives with it at full
+        // strength rather than frosting the workspace under the fade.
         let zooming = self.fullscreen_hidden(window, cx);
         let left = self.fullscreen_left(window, cx);
         let away = (zooming > 0. || left.is_some_and(|left| left > 0.))
@@ -1681,7 +1779,9 @@ impl Render for Root {
                     .when(hidden > 0. && dissolving, |this| {
                         this.opacity(stacked(hidden, parted.background.a))
                     })
-                    .when(zooming > 0., |this| this.opacity(1. - zooming).occlude())
+                    .when(zooming > 0., |this| {
+                        this.layer_opacity(1. - zooming).occlude()
+                    })
                     .when_some(zoom, |this, zoom| this.layer_scale(zoom))
                     .child(shell),
             )
@@ -1699,7 +1799,10 @@ impl Render for Root {
                         .opacity(hidden),
                 )
             })
-            // The fullscreen player fades out over the workspace it gives way to.
+            // The fullscreen player fades out over the workspace it gives way to, as one layer
+            // that keeps the visualizer's band blurring at full strength until it is gone. The
+            // layer stays just short of whole from its first frame, so the band never blurs the
+            // workspace under it.
             // Its cover draws above the fade and flies down onto the player bar's. Over a
             // see-through workspace it fades out with that workspace's entrance instead.
             .when_some(left, |this, left| {
@@ -1710,10 +1813,13 @@ impl Render for Root {
                         .right_0()
                         .bottom_0()
                         .top(-bar)
-                        .opacity(match grounded {
-                            true => hidden,
-                            false => left * left,
-                        })
+                        .layer_opacity(
+                            match grounded {
+                                true => hidden,
+                                false => left * left,
+                            }
+                            .min(NEARLY_WHOLE),
+                        )
                         .child(parting(
                             &parted,
                             bar,

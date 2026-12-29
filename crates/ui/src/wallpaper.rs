@@ -7,7 +7,7 @@ use image::{
     imageops,
 };
 
-use crate::artwork::bgra;
+use crate::artwork::{affordable, bgra, picture_format};
 
 /// The transparency a window takes when an image is first laid behind it. Any more and the
 /// muted text is lost over a bright picture.
@@ -18,6 +18,9 @@ const MAX_EDGE: u32 = 4096;
 /// What the frames of an animated background may take together. Every frame is held decoded
 /// and uploaded to the GPU once shown, so a long animation is kept at a lower resolution.
 const ANIMATION_BYTES: usize = 128 * 1024 * 1024;
+/// The most bytes an animated background may decode to at its own size, which bounds the time it
+/// takes. It holds over two minutes of a GIF of 1920x1080 at 30 frames a second.
+const ANIMATION_WORK: usize = 32 * 1024 * 1024 * 1024;
 
 /// Whether an image is laid behind the window, which is then opaque to the desktop. A surface
 /// that thins its own alpha to let the desktop through has nothing behind it there and would
@@ -49,12 +52,13 @@ impl Backed {
 pub fn wallpaper(bytes: &[u8], room: (u32, u32)) -> Result<RenderImage, ImageCacheError> {
     let started = std::time::Instant::now();
     let room = (room.0.clamp(1, MAX_EDGE), room.1.clamp(1, MAX_EDGE));
-    let format = image::guess_format(bytes)?;
+    let format = picture_format(bytes)
+        .ok_or_else(|| ImageCacheError::Asset("the format is not one a background shows".into()))?;
     let frames = match format {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
             decoder.set_limits(Limits::default())?;
-            animation(decoder, room)?
+            animation(decoder, room, ANIMATION_WORK)?
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
@@ -65,7 +69,7 @@ pub fn wallpaper(bytes: &[u8], room: (u32, u32)) -> Result<RenderImage, ImageCac
             match decoder.has_animation() {
                 true => {
                     let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
-                    animation(decoder, room)?
+                    animation(decoder, room, ANIMATION_WORK)?
                 }
                 false => vec![still(decoder, room)?],
             }
@@ -92,6 +96,10 @@ pub fn wallpaper(bytes: &[u8], room: (u32, u32)) -> Result<RenderImage, ImageCac
 }
 
 fn still(mut decoder: impl ImageDecoder, room: (u32, u32)) -> Result<Frame, ImageCacheError> {
+    affordable(&decoder)?;
+    // whatever it decodes to, it is held with four channels
+    let (width, height) = decoder.dimensions();
+    Limits::default().reserve_buffer(width, height, ColorType::Rgba8)?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -103,14 +111,17 @@ fn still(mut decoder: impl ImageDecoder, room: (u32, u32)) -> Result<Frame, Imag
 
 /// Decodes every frame of an animation at the size that covers `room`, halving all of them
 /// each time they outgrow `ANIMATION_BYTES`. The animation ends at the first frame that does not
-/// decode, and fails when that is the first one or when its frames cannot be made to fit.
+/// decode or once its frames have decoded to more than `work` bytes. It fails when the first frame
+/// does not decode or when its frames cannot be made to fit.
 fn animation<'a>(
     decoder: impl AnimationDecoder<'a>,
     room: (u32, u32),
+    work: usize,
 ) -> Result<Vec<Frame>, ImageCacheError> {
     let mut frames: Vec<Frame> = Vec::new();
     let mut size = None;
     let mut spent = 0_usize;
+    let mut worked = 0_usize;
 
     for frame in decoder.into_frames() {
         let frame = match frame {
@@ -123,6 +134,14 @@ fn animation<'a>(
                 break;
             }
         };
+        worked = worked.saturating_add(frame.buffer().as_raw().len());
+        if worked > work && !frames.is_empty() {
+            log::debug!(
+                "wallpaper: the animation ends after {} frames",
+                frames.len()
+            );
+            break;
+        }
         let delay = frame.delay();
         let mut buffer = frame.into_buffer();
         premultiply(&mut buffer);
@@ -221,9 +240,10 @@ fn scaled(image: DynamicImage, size: (u32, u32)) -> RgbaImage {
 mod tests {
     use std::io::Cursor;
 
-    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+    use image::codecs::gif::{GifDecoder, GifEncoder};
+    use image::{DynamicImage, Frame, ImageFormat, Rgba, RgbaImage};
 
-    use super::wallpaper;
+    use super::{animation, wallpaper};
 
     /// A 1x1 GIF of one frame.
     const GIF: &str = "47494638396101000100800000000000ffffff2c00000000010001000002024401003b";
@@ -245,6 +265,19 @@ mod tests {
     fn animation_with_a_huge_logical_screen_is_refused_before_allocating_it() {
         let huge = format!("{}ffffffff{}", &GIF[..12], &GIF[20..]);
         assert!(wallpaper(&gif(&huge), (1, 1)).is_err());
+    }
+
+    /// A frame of a few bytes can cover the whole canvas, so a small file can ask for hours of work.
+    #[test]
+    fn animation_ends_once_its_frames_have_taken_enough_work() {
+        let mut bytes = Vec::new();
+        let frame = || Frame::new(RgbaImage::from_pixel(8, 8, Rgba([1, 2, 3, 255])));
+        GifEncoder::new(&mut bytes)
+            .encode_frames((0..10).map(|_| frame()))
+            .unwrap();
+        let decoder = GifDecoder::new(Cursor::new(&bytes)).unwrap();
+        let frames = animation(decoder, (1, 1), 3 * 8 * 8 * 4).unwrap();
+        assert_eq!(frames.len(), 3);
     }
 
     #[test]

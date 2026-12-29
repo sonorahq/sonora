@@ -19,7 +19,7 @@ pub(crate) fn station_menu(listed: &Listed, cx: &App) -> Menu {
 /// The station menu's items in its groups, for a menu that adds its own beside them.
 pub(crate) fn station_groups(listed: &Listed) -> Vec<Vec<MenuItem>> {
     let track = listed.station.track();
-    let homepage = listed.station.homepage.clone();
+    let homepage = listed.station.website().map(str::to_owned);
     let address = listed.station.address.clone();
     let (changed, removed) = (listed.clone(), listed.clone());
 

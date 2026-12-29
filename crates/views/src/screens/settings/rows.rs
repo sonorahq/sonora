@@ -234,13 +234,13 @@ impl<V: Copy + 'static> RenderOnce for Stepper<V> {
             steps: [lower, higher],
             on_step,
         } = self;
-        let button = |(id, name, next): (_, _, Option<V>), label: &'static str| {
+        let button = |(id, name, next): (_, _, Option<V>), icon: &'static str| {
             let handler = next.zip(on_step.clone());
             Button::new(id)
-                .label(label)
+                .icon(icon)
                 .name(name)
                 .small()
-                .outline()
+                .secondary()
                 .disabled(next.is_none())
                 .when_some(handler, |button, (next, on_step)| {
                     button.on_click(move |_, window, cx| on_step(&next, window, cx))
@@ -250,9 +250,9 @@ impl<V: Copy + 'static> RenderOnce for Stepper<V> {
             .flex()
             .items_center()
             .gap_2()
-            .child(button(lower, "\u{2212}"))
+            .child(button(lower, "icons/minus.svg"))
             .child(value)
-            .child(button(higher, "+"));
+            .child(button(higher, "icons/plus.svg"));
 
         match group {
             Some((id, name)) => steps

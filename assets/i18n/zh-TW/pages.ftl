@@ -109,8 +109,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 正在追蹤 { $value } 人
 }
-user-playlists = 公開播放清單
-user-playlists-empty = 還沒有公開播放清單
 
 # home page
 home-quick-picks = 快速推薦
@@ -141,7 +139,6 @@ search-best-match = 最相符的結果
 search-no-matches = 沒有相符的結果
 search-results = 結果
 search-artists = 藝人
-search-albums-playlists = 專輯和播放清單
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -243,7 +240,6 @@ album-disc = 第 { $number } 張光碟
 album-disc-work = 第 { $number } 張 · { $work }
 album-other-tracks = 其他曲目
 powerbar-queue = 播放佇列
-search-songs-stations = 歌曲與電台
 tags-album-artists = 專輯藝人
 releases-eyebrow = 來自你追蹤的藝人
 releases-checking = 正在檢查藝人…{ $done } / { $total }

@@ -8,6 +8,7 @@ common-not-available = データなし
 common-unavailable = { $name }（利用不可）
 common-cancel = キャンセル
 common-save = 保存
+common-required = 必須
 common-delete = 削除
 common-play = 再生
 common-more = その他
@@ -22,6 +23,8 @@ common-copy = コピー
 common-paste = ペースト
 common-show-all = すべて表示
 common-show-less = 折りたたむ
+common-open-named = { $name } を開く
+shelf-earlier = それ以前
 common-local-files = ローカルファイル
 common-server-address = サーバーアドレス
 common-api-key = API キー
@@ -36,6 +39,8 @@ range-from = 開始
 range-to = 終了
 rail-back = 前にスクロール
 rail-forward = 次にスクロール
+page-dots-page = { $pages }ページ中{ $page }ページ目
+page-dots-of = { $name } のページ
 number-group = { "," }
 
 # units
@@ -54,17 +59,21 @@ runtime-hours = { $hours }時間{ $minutes }分
 
 # navigation
 nav-history = 最近再生した曲
+nav-releases = 新着リリース
 nav-home = ホーム
+nav-new = エディターズピック
 nav-search = 検索
 nav-library = ライブラリ
 sidebar-library = ライブラリ
 nav-settings = 設定
+account-view = アカウントを表示
 account-manage = アカウントを管理
 account-label-numbered = { $label }（{ $number }）
 nav-songs = 曲
 nav-albums = アルバム
 nav-playlists = プレイリスト
 nav-artists = アーティスト
+nav-radio = ラジオ
 nav-local = ローカル音楽
 nav-back = 戻る
 nav-forward = 進む
@@ -74,6 +83,23 @@ nav-sidebar-right = 歌詞と再生キューを表示・非表示
 nav-pinned = ピン留め
 nav-unpin = ピン留めを解除
 nav-pin-hint = ここにドロップしてピン留め
+panels-customize = パネルをカスタマイズ
+panels-title = パネルをカスタマイズ
+panels-offers = 追加できる項目
+panels-remove = { $name } を外す
+panels-restore = リセット
+panels-done = 完了
+panels-separator = 区切り線
+toolbar-menu = ツールバー
+toolbar-sidebar = サイドバー
+toolbar-sidebar-right = 歌詞と再生キュー
+panels-slot-title-start = タイトルバー、左
+panels-slot-title-center = タイトルバー、中央
+panels-slot-title-end = タイトルバー、右
+panels-slot-sidebar = サイドバー
+panels-slot-library = サイドバーのライブラリ
+panels-slot-player = プレイヤーバー
+panels-slot-player-end = プレイヤーバー、右
 library-liked-songs = お気に入り
 library-no-songs = お気に入りはまだありません
 library-no-albums = 保存したアルバムはまだありません
@@ -129,6 +155,7 @@ tray-pause = 一時停止
 # table columns
 column-played-at = 再生日時
 column-index = #
+column-cover = カバー
 column-title = タイトル
 column-artist = アーティスト
 column-album = アルバム
@@ -149,11 +176,15 @@ column-tracks = 曲数
 filter-history = 再生履歴を絞り込む
 history-empty = 再生した曲がここに表示されます。
 history-not-loaded = 再生履歴を読み込めませんでした。
+filter-stations = ステーションを絞り込む
+stations-empty = ストリームのアドレスでステーションを追加するか、ステーションのプレイリストをインポートしてください。
+stations-not-loaded = ステーションを読み込めませんでした
 history-clear = 履歴をクリア
 history-clear-title = 再生履歴をクリア
 history-clear-confirm = このデバイスからすべての再生記録が削除されます。この操作は取り消せません。
 filter-library = ライブラリを絞り込む
 filter-album = アルバムの曲を絞り込む
+filter-artist-songs = このアーティストの曲を絞り込む
 filter-reset = フィルターをリセット
 filter-duration = 長さ
 filter-year = 年
@@ -186,6 +217,9 @@ kind-artist = アーティスト
 kind-album = アルバム
 kind-playlist = プレイリスト
 
+kind-folder = フォルダ
+kind-station = ラジオステーション
+kind-provider-station = ステーション
 # song languages
 language-ar = アラビア語
 language-de = ドイツ語
@@ -208,11 +242,27 @@ count-songs =
     { $count ->
        *[other] { $count }曲
     }
+count-releases =
+    { $count ->
+       *[other] { $count }件のリリース
+    }
 count-tracks =
     { $count ->
        *[other] { $count }曲
     }
 
+count-stations =
+    { $count ->
+       *[other] ステーション { $count }件
+    }
+count-playlists =
+    { $count ->
+       *[other] { $count }件のプレイリスト
+    }
+count-folders =
+    { $count ->
+       *[other] { $count }件のフォルダ
+    }
 # dates
 date-just-now = たった今
 date-minute-ago = 1分前
@@ -244,3 +294,4 @@ nav-return-top = 先頭に戻る
 
 # power
 wake-reason = 音楽を再生中
+autostart-reason = ログイン時に Sonora を開く

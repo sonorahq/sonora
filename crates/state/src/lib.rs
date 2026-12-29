@@ -1,8 +1,9 @@
+mod accent;
 mod ahead;
 mod ai_filter;
 mod artist;
+mod artist_songs;
 mod autostart;
-mod catalog;
 mod challenge;
 mod comments;
 mod contributors;
@@ -26,18 +27,17 @@ mod lyrics;
 mod mosaic;
 mod network;
 mod on_air;
-mod outline;
 mod outputs;
-mod overload;
 mod panels;
+mod people;
 mod pins;
 mod playback;
-mod playlist_pages;
 mod portraits;
 mod potoken;
 mod profile;
 mod queue;
 mod radio_stations;
+mod recent;
 mod releases;
 mod remote;
 mod reposts;
@@ -45,11 +45,10 @@ mod requirements;
 mod scan;
 mod scrobble;
 mod search;
+mod seeking;
 mod session;
 mod settings;
-mod sheets;
 mod signal;
-mod snapshot;
 mod soloist;
 mod song;
 mod sponsorblock;
@@ -62,72 +61,82 @@ mod vault;
 mod wake;
 mod window_shape;
 
-pub use ahead::{Ahead, Peek, Spot};
+pub use ahead::{Ahead, Spot};
 pub use ai_filter::AiFilter;
+pub use archive::equalizer::{DeviceRule, RuleDevice, Sound};
+pub use archive::stations::{Keeper, Listed};
 pub use artist::{ArtistDetail, ArtistDetailEvent};
+pub use artist_songs::ArtistSongs;
 pub use autostart::Autostart;
 pub use comments::{Comments, CommentsState};
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;
 pub use cover::Cover;
-pub use detail::{Collection, Detail, DetailEvent, Header, Reorder};
-pub use devices::Devices;
-pub use downloads::{
-    Active, Downloads, DownloadsChanged, Pending, Progress, Remaining, Subject, downloaded,
-};
+pub use detail::{Detail, DetailEvent};
+pub use devices::{Devices, member_account};
+pub use discord::song_page as discord_song_page;
+pub use downloads::{Active, Downloads, DownloadsChanged, Pending, Remaining, downloaded};
 pub use drm::{CdmState, Drm};
-pub use equalizer::{DeviceRule, Equalizer, RuleDevice, Sound};
+pub use equalizer::Equalizer;
 pub use folder::FolderShuffle;
 pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
-pub use library::{
-    Addition, CoverEdit, Leaving, Library, LibraryEvent, LibraryPart, LibraryState, Problem, Ready,
-    Shelf, cover_problem,
-};
+pub use library::{Addition, CoverEdit, Leaving, Library, LibraryEvent, cover_problem};
 pub use links::{Links, Opened};
-pub use listening::{
-    CODE_LENGTH as SESSION_CODE_LENGTH, Held, Listening, Member as RoomMember, Room,
-};
+pub use listening::Listening;
 pub use logging::log_file;
+pub use logic::downloads::{Progress, Subject};
+pub use logic::library::{LibraryPart, LibraryState, Problem, Ready, Shelf};
 pub use logic::live::ListenMode;
-pub use lyrics::{Lyrics, LyricsState};
-pub use music::connect::{Elsewhere, Repeat};
-pub use network::{Network, Reconnected};
-pub use outline::{Filed, Folder, Outline};
-pub use outputs::Outputs;
-pub use overload::OutputLevel;
-pub use panels::{Item, Panels, Slot, Variant};
-pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
-pub use playback::{
-    Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
+pub use logic::lyrics::found::LyricsState;
+pub use logic::lyrics::sources::{LYRICS_SOURCES, RomanizationScripts};
+pub use logic::origin::{Origin, Whence};
+pub use logic::outline::{Filed, Folder, Outline};
+pub use logic::overload::OutputLevel;
+pub use logic::pages::{Collection, Header, Peek, Reorder};
+pub use logic::playback::{Sleep, VOLUME_STEP};
+pub use logic::releases::{
+    NewRelease, ReleaseGroup, ReleaseKind, ReleasePeriod, groups as release_groups,
 };
+pub use logic::search::{AlbumHit, ArtistHit, Hit, Kind, PlaylistHit, hit_name};
+pub use logic::session::Failure;
+pub use logic::signal::{Change, Equalizing, FLOAT_BITS, SignalPath};
+pub use lyrics::Lyrics;
+pub use music::connect::{Elsewhere, Repeat, Shuffle};
+pub use network::{Network, Reconnected};
+pub use outputs::Outputs;
+pub use panels::{Item, Panels, Slot, Variant};
+pub use people::People;
+pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
+pub use playback::{PinOrigin, Playback, PlaybackState, PositionTick, ScrubTick, Unreachable};
 pub use portraits::Portraits;
-pub use profile::Profile;
+pub use profile::{Followed, Profile};
 pub use queue::{
     Queue, QueueKind, QueuePlacement, QueuePosition, QueueSections, QueueSlot, QueueView,
     RemoteQueuePick, Resume, Stub,
 };
-pub use radio_stations::{Keeper, Listed, RadioStations};
-pub use releases::{
-    NewRelease, ReleaseGroup, ReleaseKind, ReleasePeriod, Releases, ReleasesState,
-    groups as release_groups,
-};
+pub use radio_stations::RadioStations;
+pub use recent::Recent;
+pub use releases::{Releases, ReleasesState};
 pub use remote::{Remote, attach as attach_remote};
 pub use reposts::Reposts;
 pub use requirements::{Requirement, Requirements};
+pub use rooms::room::{CODE_LENGTH as SESSION_CODE_LENGTH, Held, Room};
+pub use rooms::wire::Member as RoomMember;
 pub use scan::Scan;
 pub use scrobble::{ScrobbleRow, ScrobbleState, Scrobbling};
-pub use search::{AlbumHit, ArtistHit, Hit, Kind, PlaylistHit, Search};
-pub use session::{Failure, ProviderInfo, Session, SessionEvent, SessionState, Source};
+pub use search::{Picked, Search};
+pub use seeking::{Place, Scrub};
+pub use session::{ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
-    AppSettings, ConnectName, DiscordBadge, DiscordName, FilterValue, FullscreenControlsAutohide,
-    LYRICS_SOURCES, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, RomanizationScripts,
-    SYSTEM_FONT, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
+    AccountIcon, AppSettings, ConnectName, DiscordBadge, DiscordDisplay, DiscordName, FilterValue,
+    FullscreenControlsAutohide, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT,
+    SeekBarStyle, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
     equalizer_profile_label, mini_player_placement, remember_mini_player, remember_window,
     window_placement,
 };
-pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
+pub use signal::{Following, Signal};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
 pub use sponsorblock::SponsorBlock;
@@ -266,8 +275,8 @@ async fn trim_when_quiet(mut requests: tokio::sync::watch::Receiver<()>) {
 
 /// Returns free glibc heap pages to the kernel. Call it off the main thread, since it locks the
 /// heap while it walks it.
-pub(crate) fn trim_heap() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_heap() {
     unsafe {
         libc::malloc_trim(0);
     }
@@ -326,6 +335,8 @@ pub struct Sonora {
     /// Takes songs marked as made by AI out of the queue. Nothing reads it; it is held so that
     /// it keeps watching the queue.
     pub ai_filter: Entity<AiFilter>,
+    /// Mixes recommendations into the queue while smart shuffle is on. Nothing reads it; it is
+    /// held so that it keeps watching the queue.
     /// The window that mints YouTube's proof-of-origin token. Nothing reads it; it is held so
     /// that it keeps ticking.
     pub potoken: Entity<potoken::PoToken>,
@@ -370,6 +381,7 @@ pub fn init(
     let settings = cx.new(|cx| {
         let mut settings = AppSettings::load(database.clone());
         settings.watch_files(cx);
+        accent::watch(cx);
         settings.report_broken(cx);
         settings.save_state_on_quit(cx);
         settings
@@ -458,9 +470,9 @@ pub fn init(
             playback.clone(),
             session.clone(),
             settings.clone(),
+            &library,
             &network,
             database.clone(),
-            io.clone(),
             cx,
         )
     });
@@ -519,6 +531,7 @@ pub fn init(
             cx,
         )
     });
+    playback.update(cx, |playback, cx| playback.follow(&devices, &network, cx));
     let listening = cx.new(|cx| {
         Listening::new(
             playback.clone(),
@@ -592,4 +605,11 @@ pub fn init(
         wake,
         autostart,
     });
+    ui::ClipboardCopy::observe(
+        |cx| {
+            let links = Sonora::global(cx).links.clone();
+            links.update(cx, |links, _| links.supersede_copy());
+        },
+        cx,
+    );
 }

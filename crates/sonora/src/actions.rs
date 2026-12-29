@@ -41,8 +41,11 @@ pub fn register(lingers: bool, cx: &mut App) {
     cx.on_action(|_: &input::ShowMainWindow, cx: &mut App| crate::show_window(cx));
 
     cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
+    #[cfg(target_os = "macos")]
     cx.on_action(|_: &Hide, cx: &mut App| cx.hide());
+    #[cfg(target_os = "macos")]
     cx.on_action(|_: &HideOthers, cx: &mut App| cx.hide_other_apps());
+    #[cfg(target_os = "macos")]
     cx.on_action(|_: &ShowAll, cx: &mut App| cx.unhide_other_apps());
 
     cx.on_window_closed(move |cx, _| {

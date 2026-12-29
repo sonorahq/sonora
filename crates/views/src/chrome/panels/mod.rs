@@ -24,7 +24,7 @@ use gpui::{
 use i18n::t;
 use router::Destination;
 use state::{Item, Slot, Sonora, Variant};
-use ui::{ActiveTheme as _, Button, Flight, Springs, Sprung, Text};
+use ui::{ActiveTheme as _, Button, Flight, Smooth as _, Springs, Sprung, Text};
 
 pub(crate) use self::tools::Look;
 use self::tools::tool;
@@ -1222,21 +1222,18 @@ pub(crate) fn face(item: Item, slot: Slot, variant: Variant, id: SharedString, c
             .small()
             .icon(glyph)
             .label(i18n::lookup(key, None)),
-        (false, Variant::Compact) => match slot.in_player_bar() {
-            true => Button::new(id).ghost().small().icon(glyph),
-            false => Button::new(id).ghost().icon(glyph).size_8().px_0(),
-        },
+        (false, Variant::Compact) => Button::new(id).ghost().small().barred().icon(glyph),
     };
     let button = match (slot.in_player_bar(), variant) {
         (_, Variant::Full) => button,
         (true, Variant::Compact) => button.tooltip_above(key),
         (false, Variant::Compact) => button.tooltip(key),
     };
-    match slot.in_player_bar() {
-        true => button,
-        false => button
+    match (slot.in_player_bar(), variant) {
+        (false, Variant::Full) => button
             .hover(move |style| style.bg(accent))
             .active(move |style| style.bg(accent)),
+        _ => button,
     }
 }
 
@@ -1420,7 +1417,7 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
         .bottom_0()
         .left(-beside)
         .right(-beside)
-        .rounded(radius)
+        .smooth(radius)
         .bg(theme.foreground.opacity(GROUND * shown * outlined));
     // Its edge is dotted while the slot can take the held item and turns solid in the accent
     // while the item would land in it.
@@ -1431,7 +1428,7 @@ pub(crate) fn frame(slot: Slot, base: Stateful<Div>, window: &Window, cx: &App) 
             .bottom(-EDGE_REACH)
             .left(-EDGE_REACH)
             .right(-EDGE_REACH)
-            .rounded(radius + EDGE_REACH)
+            .smooth(radius + EDGE_REACH)
             .border_1()
             .border_color(colour)
     };
@@ -2190,7 +2187,7 @@ impl Overlay {
     fn draw(self, window: &Window, cx: &App) -> AnyElement {
         let pose = self.pose;
         let shadow = (pose.lift > SCALE_NEAR).then(|| {
-            let mut drop = div().absolute().inset_0().rounded(pose.radius).shadow_lg();
+            let mut drop = div().absolute().inset_0().smooth(pose.radius).shadow_lg();
             if let Some(shadows) = drop.style().box_shadow.as_mut() {
                 for shadow in shadows.iter_mut() {
                     shadow.color = shadow.color.opacity(pose.lift);
@@ -2204,12 +2201,15 @@ impl Overlay {
             .top(self.origin.y)
             .w(pose.size.width)
             .h(pose.size.height)
-            .rounded(pose.radius)
+            .smooth(pose.radius)
             .when(self.opacity < 1., |this| {
                 this.opacity(self.opacity.clamp(0., 1.))
             })
             .children(shadow)
-            .child(figure_at(self.item, pose, self.fill, self.content, cx).clip_corners())
+            .child(
+                blank(pose, self.fill, cx)
+                    .child(contents(self.item, pose, self.content, window, cx).clip_corners()),
+            )
             .children(self.button);
         deferred(WindowPin {
             child: div()
@@ -2285,17 +2285,48 @@ impl Element for WindowPin {
 /// `item` drawn at `pose`: a card with its icon, and its name beside the icon or below it as
 /// far as the pose shows them, all at `content` of their strength. Static tiles on the customize
 /// page call this directly.
-pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
+pub(crate) fn figure(item: Item, pose: Pose, content: f32, window: &Window, cx: &App) -> Div {
     let tint = ui::mix(
         composite(cx.theme().sidebar, cx.theme().table_hover),
         card(cx),
         pose.solid,
     );
-    figure_at(item, pose, tint, content, cx)
+    blank(pose, tint, cx).child(contents(item, pose, content, window, cx))
 }
 
-/// Builds the card, icon and labels for `item` at `pose`, its card filled with `tint`.
-fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div {
+/// The empty card of a figure at `pose`, filled with `tint`. It draws its own round corners, so
+/// a clip along the same curve goes on what it holds and never on the card, whose edge it would
+/// antialias twice.
+fn blank(pose: Pose, tint: Hsla, cx: &App) -> Div {
+    let Pose {
+        size,
+        radius,
+        fill,
+        solid,
+        ..
+    } = pose;
+    div()
+        .relative()
+        .flex_none()
+        .w(size.width)
+        .h(size.height)
+        .overflow_hidden()
+        .smooth(radius)
+        .bg(tint.opacity(fill))
+        // Its edge lies over it rather than around it, so the card's edge never moves what it
+        // holds off the place its tile draws it.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .smooth(radius)
+                .border_1()
+                .border_color(cx.theme().border.opacity(fill * solid)),
+        )
+}
+
+/// The icon and labels of `item` at `pose`, over the whole of its card.
+fn contents(item: Item, pose: Pose, content: f32, window: &Window, cx: &App) -> Div {
     let theme = *cx.theme();
     let name = i18n::lookup(label(item), None);
     let Pose {
@@ -2306,7 +2337,6 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
         beside,
         below,
         fill,
-        solid,
         bright,
         hint,
         ..
@@ -2347,24 +2377,11 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
     let icon_at = centre - point(base / 2., base / 2.);
 
     div()
-        .relative()
-        .flex_none()
-        .w(size.width)
-        .h(size.height)
+        .absolute()
+        .inset_0()
         .overflow_hidden()
-        .rounded(radius)
-        .bg(tint.opacity(fill))
+        .smooth(radius)
         .text_color(ink)
-        // Its edge lies over it rather than around it, so the card's edge never moves what it
-        // holds off the place its tile draws it.
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(radius)
-                .border_1()
-                .border_color(theme.border.opacity(fill * solid)),
-        )
         .child(
             div()
                 .absolute()
@@ -2451,7 +2468,8 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
         })
         .when(below > 0., |this| {
             let tile = tile_size(cx);
-            let caption_top = (tile.height * TILE_CAPTION).round();
+            // On the device pixel its tile rounds it to, or it would step there on landing.
+            let caption_top = window.pixel_snap((tile.height * TILE_CAPTION).round());
             this.child(
                 div()
                     .absolute()
@@ -2463,8 +2481,7 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
                     .text_size(theme.text(Text::Label))
                     .text_color(theme.muted_foreground)
                     .opacity(below * content)
-                    .truncate()
-                    .child(name),
+                    .child(ui::ClippedText::new("caption", name)),
             )
         })
 }

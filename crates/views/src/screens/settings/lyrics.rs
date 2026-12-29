@@ -16,6 +16,7 @@ use crate::shared::format::percent;
 use crate::shared::row_button::RowButton as _;
 
 use super::Row;
+use super::appearance::Typeface;
 use super::rows::Stepper;
 use super::{Group, SettingsView, Slot};
 
@@ -35,14 +36,21 @@ impl SettingsView {
         if !self.settings.read(cx).lyrics_enabled() {
             return groups;
         }
-        groups.push(Group::new("settings-group-display").rows([
+        let mut display = vec![
             Slot::Karaoke,
             Slot::BlurLyrics,
             Slot::ScrollPlainLyrics,
             Slot::Romanized,
+        ];
+        if self.settings.read(cx).romanized_lyrics() {
+            display.push(Slot::RomanizedFirst);
+        }
+        display.extend([
+            Slot::LyricsFont,
             Slot::PanelLyricsSize,
             Slot::FullscreenLyricsSize,
-        ]));
+        ]);
+        groups.push(Group::new("settings-group-display").rows(display));
         groups.push(
             Group::new("settings-group-sources").rows([Slot::LyricsSources, Slot::LyricsForLocal]),
         );
@@ -83,6 +91,12 @@ impl SettingsView {
             )),
         )
         .into_any_element()
+    }
+
+    pub(super) fn lyrics_font_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let picker = self.typeface_picker(Typeface::Lyrics, cx);
+
+        Row::new(Typeface::Lyrics.title(), picker).into_any_element()
     }
 
     pub(super) fn panel_lyrics_size_row(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -275,9 +289,8 @@ impl SettingsView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .text_color(theme.muted_foreground)
-                    .child(source_name(provider)),
+                    .child(ui::ClippedText::new("name", source_name(provider))),
             )
             .child(self.lyrics_source_switch(provider, false, cx))
             .into_any_element()
@@ -331,7 +344,12 @@ impl SettingsView {
                     .text_color(theme.muted_foreground)
                     .child(SharedString::from((index + 1).to_string())),
             )
-            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(ui::ClippedText::new("name", name)),
+            )
             .children(switch)
             .on_drag(dragged, |dragged, position, _, cx| {
                 cx.new(|_| DraggedSource {
@@ -442,6 +460,19 @@ impl SettingsView {
             );
 
         Row::new(t!("settings-romanized-lyrics"), action).into_any_element()
+    }
+
+    pub(super) fn romanized_first_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).romanized_first();
+
+        Row::switch(
+            t!("settings-romanized-first"),
+            Switch::new("romanized-first", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_romanized_first(!on, cx));
+            })),
+        )
+        .into_any_element()
     }
 }
 

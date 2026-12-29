@@ -8,6 +8,7 @@ common-not-available = 사용할 수 없음
 common-unavailable = { $name } (사용 불가)
 common-cancel = 취소
 common-save = 저장
+common-required = 필수
 common-delete = 삭제
 common-play = 재생
 common-more = 더보기
@@ -38,6 +39,8 @@ range-from = 시작
 range-to = 끝
 rail-back = 뒤로 스크롤
 rail-forward = 앞으로 스크롤
+page-dots-page = { $pages }페이지 중 { $page }페이지
+page-dots-of = { $name }의 페이지
 number-group = { "," }
 
 # units
@@ -155,6 +158,7 @@ tray-pause = 일시정지
 # table columns
 column-played-at = 재생한 시간
 column-index = #
+column-cover = 커버
 column-title = 제목
 column-artist = 아티스트
 column-album = 앨범
@@ -183,6 +187,7 @@ history-clear-title = 재생 기록 지우기
 history-clear-confirm = 이 기기에서 모든 재생 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.
 filter-library = 라이브러리 필터링
 filter-album = 앨범 트랙 필터링
+filter-artist-songs = 이 아티스트의 곡 필터링
 filter-reset = 필터 초기화
 filter-duration = 재생 시간
 filter-year = 연도

@@ -57,10 +57,10 @@ enum Command {
     Forward(Duration),
     Back(Duration),
     Volume(f64),
-    /// Only MPRIS carries shuffle and repeat, souvlaki has neither.
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    /// MPRIS and the Windows transport controls carry shuffle and repeat, macOS has neither.
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
     Shuffle(bool),
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
     Repeat(Repeat),
 }
 
@@ -200,9 +200,9 @@ impl Remote {
                     shift(playback, playback.position().saturating_sub(step), cx)
                 }
                 Command::Volume(level) => playback.set_volume(level as f32, cx),
-                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
                 Command::Repeat(repeat) => playback.set_repeat(repeat, cx),
-                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
                 Command::Shuffle(on) => playback.set_shuffle(on, cx),
             });
     }
@@ -379,17 +379,9 @@ async fn artwork(url: &str) -> Result<PathBuf> {
         return Ok(cached);
     }
 
-    let bytes = music::tls::client()
-        .get(url)
-        .timeout(COVER_TIMEOUT)
-        .send()
+    let bytes = music::picture::get(url, COVER_TIMEOUT)
         .await
-        .context("cannot request the cover")?
-        .error_for_status()
-        .context("the cover request was refused")?
-        .bytes()
-        .await
-        .context("cannot read the cover")?;
+        .context("cannot fetch the cover")?;
     tokio::task::spawn_blocking(move || store(&dir, &key, &bytes)).await?
 }
 

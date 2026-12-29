@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, Task};
-use music::{ItemId, MediaKind};
+use logic::pages::Peek;
 use tokio::task::AbortHandle;
 
 use crate::{Io, Library, Network, Session, SessionEvent, Shelf, Sonora};
@@ -20,15 +20,6 @@ const WINDOW: Duration = Duration::from_secs(60);
 /// The most rows a playlist may say it has and still be read ahead, since the whole of it is
 /// read and some providers list it a hundred rows a request.
 const ROWS: u32 = 500;
-
-/// A page a link opens, as the pointer resting on the link names it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Peek {
-    Album(ItemId),
-    Artist(ItemId),
-    /// A playlist and how many rows it says it has, `0` when the link does not know.
-    Playlist(ItemId, u32),
-}
 
 /// What the pointer rests on: a card, or a link in a line of text, which can sit inside a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,22 +55,6 @@ struct Reading {
     peek: Peek,
     read: AbortHandle,
     _heard: Task<()>,
-}
-
-impl Peek {
-    fn id(&self) -> &ItemId {
-        match self {
-            Peek::Album(id) | Peek::Artist(id) | Peek::Playlist(id, _) => id,
-        }
-    }
-
-    fn kind(&self) -> MediaKind {
-        match self {
-            Peek::Album(_) => MediaKind::Album,
-            Peek::Artist(_) => MediaKind::Artist,
-            Peek::Playlist(..) => MediaKind::Playlist,
-        }
-    }
 }
 
 impl Ahead {

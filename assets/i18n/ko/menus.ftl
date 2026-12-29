@@ -1,5 +1,6 @@
 # track menu
 menu-new-playlist = 새 플레이리스트
+menu-new-playlist-more = 더 만들기
 menu-new-folder = 새 폴더
 menu-import-playlist = 플레이리스트 가져오기…
 menu-playlist-from-folder = 폴더에서 플레이리스트 만들기…

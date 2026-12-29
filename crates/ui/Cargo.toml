@@ -15,6 +15,7 @@ log.workspace = true
 qrcodegen.workspace = true
 serde.workspace = true
 unicode-bidi.workspace = true
+unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -30,6 +31,7 @@ ashpd.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

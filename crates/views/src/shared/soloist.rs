@@ -160,7 +160,7 @@ impl SoloistSetup {
                             Button::new("soloist-dashboard")
                                 .label(t!("soloist-key-open"))
                                 .icon("icons/external-link.svg")
-                                .outline()
+                                .secondary()
                                 .on_click(|_, _, cx| cx.open_url(DASHBOARD)),
                         )
                         .into_any_element(),

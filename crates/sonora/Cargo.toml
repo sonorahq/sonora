@@ -13,6 +13,7 @@ hot-reload = ["gpui/hot-reload"]
 runtime-shaders = ["gpui_platform/runtime_shaders"]
 
 [dependencies]
+agent.workspace = true
 anyhow.workspace = true
 bytes.workspace = true
 cli.workspace = true
@@ -47,7 +48,7 @@ reqwest.workspace = true
 rustls.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "time"] }
 interprocess.workspace = true
 image.workspace = true
 

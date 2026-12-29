@@ -80,7 +80,8 @@ impl Gallery {
                 div()
                     .w(NAME)
                     .flex_none()
-                    .truncate()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .text_size(theme.text(Text::Small))
                     .child(name),
             )
@@ -151,6 +152,7 @@ fn main() {
                     blur_window: false,
                     tint: None,
                     tint_secondary: None,
+                    accent: None,
                 },
                 &Default::default(),
                 cx,

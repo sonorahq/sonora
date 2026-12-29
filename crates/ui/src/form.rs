@@ -10,9 +10,9 @@ use gpui::{
 
 use i18n::t;
 
+use crate::clipped_text::ClippedText;
 use crate::metrics::Text;
 use crate::theme::ActiveTheme as _;
-use crate::tooltip::ClippedText;
 
 actions!(form, [Submit, NextField, PreviousField]);
 
@@ -312,12 +312,7 @@ impl RenderOnce for Field {
                         .line_height(body)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(foreground)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(ClippedText::new("label", label)),
-                        )
+                        .child(div().min_w_0().child(ClippedText::new("label", label)))
                         .when(required, |line| {
                             line.child(div().flex_none().text_color(danger).child("*"))
                         })

@@ -40,6 +40,7 @@ pub(crate) fn sorts(
     let rank = Rc::new(rank);
 
     let picker = Picker::icon(SORTS, group, "icons/arrow-up-down.svg")
+        .barred()
         .tooltip("tool-sort")
         .sticky()
         .tint(match sorted {
@@ -76,7 +77,8 @@ pub(crate) fn filters(
     let narrowed = axes.iter().any(|axis| axis.narrowed());
     let filter_fn = Rc::new(filter_fn);
 
-    let items = axes.iter().map(|axis| match axis {
+    let offered = axes.iter().filter(|axis| !axis.idle());
+    let items = offered.map(|axis| match axis {
         Filter::Range(axis) => {
             let key = axis.key;
             let unit = axis.unit;
@@ -134,6 +136,7 @@ pub(crate) fn filters(
     let reset = filter_fn.clone();
 
     let picker = Picker::icon(FILTERS, group, "icons/funnel.svg")
+        .barred()
         .tooltip("tool-filters")
         .sticky()
         .width(Picker::WIDE)
@@ -167,6 +170,7 @@ pub(crate) fn views(
             .icon(next.icon())
             .tooltip(next.key())
             .small()
+            .barred()
             .ghost()
             .on_click(move |_, _, cx| {
                 group.close();

@@ -39,6 +39,8 @@ range-from = From
 range-to = To
 rail-back = Scroll back
 rail-forward = Scroll forward
+page-dots-page = Page { $page } of { $pages }
+page-dots-of = Pages of { $name }
 number-group = { "," }
 
 # units
@@ -156,6 +158,7 @@ tray-pause = Pause
 # table columns
 column-played-at = Played
 column-index = #
+column-cover = Cover
 column-title = Title
 column-artist = Artist
 column-album = Album
@@ -185,6 +188,7 @@ history-clear-title = Clear listening history
 history-clear-confirm = Every play is removed from this device. This cannot be undone.
 filter-library = Filter your library
 filter-album = Filter album tracks
+filter-artist-songs = Filter this artist's songs
 filter-reset = Reset filters
 filter-duration = Duration
 filter-year = Year
@@ -193,6 +197,7 @@ filter-hide-explicit = Hide explicit
 filter-favorites = Favorites only
 filter-downloaded = Downloaded
 filter-owned = By you
+filter-smart = Smart playlists
 filter-local-only = Local only
 filter-streaming-only = Streaming only
 

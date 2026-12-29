@@ -1,12 +1,12 @@
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::Duration;
 
-use gpui::{FontFeatures, SharedString};
+use gpui::{FontFeatureTag, FontFeatures, SharedString};
 use i18n::t;
 
 /// Built once and shared, since every clock and number column on screen asks for it each frame.
 static TABULAR: LazyLock<FontFeatures> =
-    LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+    LazyLock::new(|| FontFeatures::new([(FontFeatureTag::expect_valid(*b"tnum"), 1)]));
 
 pub fn clock(value: Duration) -> SharedString {
     let total = value.as_secs();
@@ -31,6 +31,12 @@ pub fn runtime(value: Duration) -> SharedString {
         (0, _) => t!("runtime-minutes", minutes = minutes, seconds = seconds),
         _ => t!("runtime-hours", hours = hours, minutes = minutes),
     }
+}
+
+/// How long songs of these lengths run together. A sum past what a `Duration` holds stops there, where
+/// `sum` would panic, since a file can claim any length.
+pub fn total(lengths: impl Iterator<Item = Duration>) -> Duration {
+    lengths.fold(Duration::ZERO, Duration::saturating_add)
 }
 
 /// Font features that give every digit the same width, so a column of clock

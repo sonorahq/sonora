@@ -1,22 +1,20 @@
 use std::ops::Range;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Corners, Div, Entity, Pixels, StyleRefinement, Window, div, point};
+use gpui::{AnyElement, App, Div, Entity, Pixels, StyleRefinement, Window, div, point, px};
 use music::features::BannerShape;
 use state::Sonora;
 use ui::{
-    ActiveTheme as _, Glass as _, MiddleScrolling as _, Scrollbar, blurring, smoothstep, snapped,
+    ActiveTheme as _, MiddleScrolling as _, SHADE_TAIL, Scrollbar, Shade, Smooth as _, smoothstep,
+    snapped,
 };
 
-use crate::chrome::{Chrome, Sides, inner_corners};
+use crate::chrome::{Chrome, Sides};
 use crate::shared::banner::Banner;
 use crate::shared::hero::PageHero;
-use crate::shared::page::TABLE_BORDER;
 
-/// The part of a pinned hero's fold before its frosted ground starts to fade in.
-const FROST_FROM: f32 = 0.3;
-/// The part of the fold its ground takes to fade in, done before any content passes under it.
-const FROST_SPAN: f32 = 0.6;
+/// The shortest way the last row passes under a table's head over which the head fades out.
+const HEAD_FADE: Pixels = px(8.);
 
 /// A page's hero with a banner behind it, bled to the edges of the content area and up over the
 /// page's top padding, which has to be `metrics.inset`. The hero stands lower to leave the banner
@@ -85,7 +83,7 @@ impl Stage {
 
     fn banner_rise(&self, window: &Window, cx: &App) -> Option<Pixels> {
         self.banner_shown(cx)
-            .then(|| snapped(Banner::rise(cx.theme().metrics.cover), window))
+            .then(|| snapped(Banner::rise(PageHero::cover_side(window, cx)), window))
     }
 
     /// Lays the cover at `url` behind the hero, washed down to its colours, drawing `preview`
@@ -133,15 +131,15 @@ impl Styled for Stage {
 impl RenderOnce for Stage {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let overrides = std::mem::take(self.base.style());
-        let metrics = cx.theme().metrics;
-        let inset = metrics.inset;
+        let inset = cx.theme().metrics.inset;
+        let cover = PageHero::cover_side(window, cx);
         let mut stage = div().relative().px(inset);
         stage.style().refine(&overrides);
         let (Some(rise), Some(behind)) = (self.banner_rise(window, cx), self.behind) else {
             return stage.children(self.hero);
         };
         let span = Chrome::content(window, cx);
-        let (height, hero) = (inset + rise + metrics.cover, inset + rise);
+        let (height, hero) = (inset + rise + cover, inset + rise);
         let sides = Chrome::sides(Pixels::ZERO, window, cx);
         let bar = self.bar.read(cx);
         let scrolled = bar.offset();
@@ -155,7 +153,7 @@ impl RenderOnce for Stage {
                 url: Some(url),
                 preview,
             } => Banner::new(url, span, height, hero)
-                .washed(metrics.cover)
+                .washed(cover)
                 .preview(preview),
             Behind::Picture { url, shape } => {
                 Banner::new(url, span, height, hero).when_some(shape, Banner::shape)
@@ -180,8 +178,8 @@ impl RenderOnce for Stage {
             .right(-sides.right)
             .when(clip, |this| {
                 this.h(height)
-                    .rounded_tl(corners.top_left)
-                    .rounded_tr(corners.top_right)
+                    .smooth_tl(corners.top_left)
+                    .smooth_tr(corners.top_right)
                     .overflow_hidden()
                     .clip_corners()
             })
@@ -212,6 +210,8 @@ pub(crate) struct Fold {
     /// How far down the viewport the hero reaches, which is where the page's content shows
     /// from while the hero folds and what the compact hero covers of it after.
     pub(crate) covered: Pixels,
+    /// How far the page's content has passed under the compact hero, zero until it stands compact.
+    pub(crate) passed: Pixels,
 }
 
 impl Fold {
@@ -233,18 +233,15 @@ impl Fold {
         };
         let height = expanded - shrink * progress;
         // The room the stage keeps for the hero ends here, and the content below it starts.
-        let covered = (start + expanded - scroll).max(compact);
+        let foot = start + expanded - scroll;
+        let covered = foot.max(compact);
         Self {
             progress,
             height,
             top: covered - height,
             covered,
+            passed: covered - foot,
         }
-    }
-
-    /// How far the hero's ground has faded in, from 0 at rest to 1 well before it stands compact.
-    pub(crate) fn frost(&self) -> f32 {
-        smoothstep((self.progress - FROST_FROM) / FROST_SPAN)
     }
 
     /// The scroll offsets across which a hero that `at` describes folds, from at rest to compact.
@@ -253,11 +250,84 @@ impl Fold {
     }
 }
 
-/// The hero a page pins over its top, on a frosted ground that fades in as it folds, so the
-/// content passing under the compact header blurs rather than shows through it. The ground
-/// spans the sheet from edge to edge, or the framed table's bounds on a centred page. As it folds
-/// the hero moves from the page's content to as far from the ground's sides as the compact header
-/// pads its top and bottom, or past the curve of a rounded corner when that is further.
+/// Where a page's table stands under what the page pins over its top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stand {
+    /// How far the table's top stands below the pinned hero's foot, or below the viewport's top on
+    /// a page without one. It goes negative once the rows pass under the head.
+    pub(crate) gap: Pixels,
+    /// How tall the table's head is.
+    pub(crate) head: Pixels,
+    /// How tall the whole table is, its head included.
+    pub(crate) height: Pixels,
+}
+
+/// The shade a page lays under its folded hero and its table's head, as one, and what the head
+/// does as the table ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Passing {
+    pub(crate) shade: Shade,
+    /// How visible the table's head is. It is gone before the last row leaves it, so the names
+    /// of columns never stand over what comes after the table.
+    pub(crate) head: f32,
+    /// Whether the table lays the shade, under its head. Otherwise the page does, over
+    /// everything it holds.
+    pub(crate) tabled: bool,
+}
+
+impl Passing {
+    /// The shade under a hero that reaches `covered` down the viewport with `passed` of the
+    /// page's content gone under it. Both are zero on a page without a pinned hero, whose content
+    /// passes only under the head of its table.
+    pub(crate) fn at(covered: Pixels, passed: Pixels, table: Option<Stand>) -> Self {
+        let Some(Stand { gap, head, height }) = table else {
+            return Self {
+                shade: shade(covered, passed),
+                head: 1.,
+                tabled: false,
+            };
+        };
+        let passed = match covered > Pixels::ZERO {
+            true => passed,
+            false => (-gap).max(Pixels::ZERO),
+        };
+        // The head fades over the last stretch of rows, and has gone once the end of the table
+        // comes within the shade's tail.
+        let rows = height - head;
+        let span = (rows - SHADE_TAIL).min(head).max(HEAD_FADE);
+        let end = SHADE_TAIL.min(rows - span);
+        let left = gap + rows;
+        let visible = match gap >= Pixels::ZERO {
+            true => 1.,
+            false => ((left - end) / span).clamp(0., 1.),
+        };
+        // The shade reaches down with the head as it docks under the hero, and back up as the
+        // table's end takes its place.
+        let docked = (head - gap.max(Pixels::ZERO)).max(Pixels::ZERO);
+        let spent = match visible > 0. {
+            true => Pixels::ZERO,
+            false => (end - left).max(Pixels::ZERO),
+        };
+        Self {
+            shade: shade(covered + (docked - spent).max(Pixels::ZERO), passed),
+            head: visible,
+            tabled: visible > 0.,
+        }
+    }
+}
+
+/// The shade down to `depth`, which comes in as the first of the content passes under it.
+fn shade(depth: Pixels, passed: Pixels) -> Shade {
+    Shade {
+        depth,
+        tail: passed.clamp(Pixels::ZERO, SHADE_TAIL),
+        strength: smoothstep(passed / SHADE_TAIL),
+    }
+}
+
+/// The hero a page pins over its top. It stands on the page itself, with its cover and its
+/// actions on the same edges as the rest of the page's content from rest until it is compact. What
+/// passes under it goes under the page's shade first, see [`Passing`].
 #[derive(IntoElement)]
 pub(crate) struct StickyHero {
     hero: PageHero,
@@ -268,10 +338,6 @@ pub(crate) struct StickyHero {
     bar: Entity<Scrollbar>,
     /// The page's padding on either side of its content.
     sides: Sides,
-    /// The room the compact header keeps above and below what it holds.
-    pad: Pixels,
-    /// Whether the page stands centred with its table framed.
-    centred: bool,
 }
 
 impl StickyHero {
@@ -281,7 +347,6 @@ impl StickyHero {
         above: Pixels,
         bar: &Entity<Scrollbar>,
         sides: Sides,
-        pad: Pixels,
     ) -> Self {
         Self {
             hero,
@@ -289,51 +354,14 @@ impl StickyHero {
             above,
             bar: bar.clone(),
             sides,
-            pad,
-            centred: false,
         }
-    }
-
-    /// Keeps the ground to the bounds of the framed table on a page that stands centred.
-    pub(crate) fn centred(mut self, centred: bool) -> Self {
-        self.centred = centred;
-        self
     }
 }
 
 impl RenderOnce for StickyHero {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = *cx.theme();
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let inset = cx.theme().metrics.inset;
         let fold = self.fold;
-        let frost = fold.frost();
-        // The ground only shows once the hero stands at the top, where it meets the sheet's
-        // rounded corners. Its fill and its blur both stop at the curve, and it stays out of a
-        // layer of its own, which would drop the blur.
-        let corners = inner_corners(cx);
-        // Without blurs the ground is the table head's, so a head docked under the header
-        // reads as one bar with it.
-        let ground = match theme.transparent {
-            true => theme.table_head,
-            false => theme.background.blend(theme.table_head),
-        };
-        let inset = theme.metrics.inset;
-        // Where the ground's sides stand, inside a framed table's border, and how round its
-        // top corners are.
-        let (left, right, rounded) = match self.centred {
-            true => (
-                self.sides.left + inset + TABLE_BORDER,
-                self.sides.right + inset + TABLE_BORDER,
-                Corners::default(),
-            ),
-            false => (Pixels::ZERO, Pixels::ZERO, corners),
-        };
-        // Beside a rounded corner the folded hero starts past the end of its curve, since one
-        // only `pad` from the side looks crowded against it.
-        let room = |corner: Pixels| snapped(self.pad.max(corner), window);
-        let folded_left = left + room(rounded.top_left);
-        let folded_right = right + room(rounded.top_right);
-        let rest_left = self.sides.left + inset;
-        let rest_right = self.sides.right + inset;
 
         div()
             .absolute()
@@ -345,48 +373,9 @@ impl RenderOnce for StickyHero {
             // and the middle button on to the page.
             .block_mouse_except_scroll()
             .middle_scroll(&self.bar)
-            .when(frost > 0., |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .map(|this| match self.centred {
-                            true => this
-                                .left(left - TABLE_BORDER)
-                                .right(right - TABLE_BORDER)
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .inset_0()
-                                        .border_x_1()
-                                        .border_color(theme.border),
-                                ),
-                            false => this
-                                .left_0()
-                                .right_0()
-                                .rounded_tl(corners.top_left)
-                                .rounded_tr(corners.top_right),
-                        })
-                        .map(|this| match blurring(cx) {
-                            true => this.pinned_glass(cx),
-                            false => this.bg(ground),
-                        })
-                        .border_b_1()
-                        .border_color(theme.table_row_border)
-                        // The whole ground fades in at once, its blur at full width from the
-                        // first frame, so the backdrop mixes in evenly rather than stepping as
-                        // a widening blur would.
-                        .when(frost < 1., |this| this.opacity(frost)),
-                )
-            })
-            .child(
-                div()
-                    .relative()
-                    .pl(rest_left + (folded_left - rest_left) * frost)
-                    .pr(rest_right + (folded_right - rest_right) * frost)
-                    .child(self.hero.folded(fold.progress, self.above)),
-            )
+            .pl(self.sides.left + inset)
+            .pr(self.sides.right + inset)
+            .child(self.hero.folded(fold.progress, self.above))
     }
 }
 
@@ -464,6 +453,76 @@ mod tests {
                 assert!(near(fold.covered, top + EXPANDED - scroll));
             }
         }
+    }
+
+    #[test]
+    fn content_passes_under_the_hero_only_once_it_stands_compact() {
+        let end = START + EXPANDED - COMPACT;
+        for scroll in scrolls() {
+            let fold = Fold::at(scroll, START, EXPANDED, COMPACT, false);
+            assert!(near(fold.passed, (scroll - end).max(px(0.))));
+        }
+    }
+
+    const HEAD: Pixels = px(32.);
+
+    /// A page scrolled so that `gap` is left between a compact hero's foot and a table `rows`
+    /// tall under its head.
+    fn passing(gap: Pixels, rows: Pixels) -> Passing {
+        let stand = Stand {
+            gap,
+            head: HEAD,
+            height: HEAD + rows,
+        };
+        Passing::at(COMPACT, px(400.) - gap, Some(stand))
+    }
+
+    #[test]
+    fn the_shade_reaches_down_with_a_docking_head_and_back_up_as_the_table_ends() {
+        let rows = px(260.);
+        assert_eq!(passing(px(200.), rows).shade.depth, COMPACT);
+        assert_eq!(passing(px(0.), rows).shade.depth, COMPACT + HEAD);
+        assert_eq!(passing(-rows / 2., rows).shade.depth, COMPACT + HEAD);
+        assert_eq!(passing(-rows - HEAD, rows).shade.depth, COMPACT);
+
+        let mut last = passing(px(200.), rows);
+        for step in 1..=1200 {
+            let next = passing(px(200. - step as f32 / 2.), rows);
+            assert!((next.shade.depth - last.shade.depth).abs() <= px(0.501));
+            assert!(next.head <= last.head);
+            last = next;
+        }
+    }
+
+    #[test]
+    fn the_head_is_gone_before_what_follows_the_table_reaches_the_shade() {
+        for rows in [px(52.), px(104.), px(2600.)] {
+            // whole while the table has not passed under it yet
+            assert_eq!(passing(px(0.), rows).head, 1.);
+            for step in 0..=6000 {
+                let gap = px(-(step as f32) / 2.);
+                let at = passing(gap, rows);
+                assert_eq!(at.tabled, at.head > 0.);
+                if at.tabled {
+                    assert!(gap + rows > at.shade.tail - px(0.001), "{rows:?} {gap:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_shaded_until_content_passes_under_the_head() {
+        let stand = |gap| Stand {
+            gap,
+            head: HEAD,
+            height: px(5200.),
+        };
+        let rest = Passing::at(px(0.), px(0.), Some(stand(px(90.))));
+        assert_eq!((rest.shade.strength, rest.head), (0., 1.));
+        let docked = Passing::at(px(0.), px(0.), Some(stand(px(0.))));
+        assert_eq!((docked.shade.strength, docked.shade.tail), (0., px(0.)));
+        let scrolled = Passing::at(px(0.), px(0.), Some(stand(px(-300.))));
+        assert_eq!((scrolled.shade.strength, scrolled.shade.depth), (1., HEAD));
     }
 
     #[test]

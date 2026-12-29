@@ -2,7 +2,7 @@ use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, SharedString, Window, div};
 use i18n::t;
-use state::{Held, ListenMode, Playback, Repeat, Sonora};
+use state::{Held, ListenMode, Playback, Repeat, Shuffle, Sonora};
 use ui::{ActiveTheme as _, Button, Side};
 
 use crate::shared::ambient;
@@ -62,6 +62,7 @@ impl RenderOnce for LikeButton {
             .ghost()
             .backgroundless()
             .small()
+            .barred()
             .icon(match saved {
                 true => "icons/heart-filled.svg",
                 false => "icons/heart.svg",
@@ -179,6 +180,7 @@ pub(crate) fn toggle(
         .ghost()
         .when(frosted, Button::frosted)
         .when(!big, Button::small)
+        .barred()
         .icon(icon)
         .tooltip_above(tooltip)
         .disabled(idle)
@@ -192,7 +194,8 @@ pub(crate) fn toggle(
 
 fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
     let theme = *cx.theme();
-    let on = playback.read(cx).shown_shuffle(cx);
+    let mode = playback.read(cx).shown_shuffle_mode(cx);
+    let on = mode.shuffles();
     let live = playback.read(cx).shown_listen_mode(cx).live();
     let playback = playback.clone();
 
@@ -200,17 +203,26 @@ fn shuffle(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         .ghost()
         .when(frosted, Button::frosted)
         .small()
-        .icon("icons/shuffle.svg")
+        .barred()
+        .icon(match mode {
+            Shuffle::Smart => "icons/shuffle-smart.svg",
+            _ => "icons/shuffle.svg",
+        })
+        .blending()
         .indicator(on)
         .aria_toggled(Toggled::from(on))
-        .tooltip_above("player-shuffle")
+        .tooltip_above(match mode {
+            Shuffle::Off => "player-shuffle",
+            Shuffle::On => "player-shuffle-on",
+            Shuffle::Smart => "player-shuffle-smart",
+        })
         .tint(match on {
             true => theme.primary,
             false => theme.muted_foreground,
         })
         .disabled(live)
         .on_click(move |_, _, cx| {
-            playback.update(cx, |playback, cx| playback.toggle_shuffle(cx));
+            playback.update(cx, |playback, cx| playback.cycle_shuffle(cx));
         })
 }
 
@@ -224,6 +236,7 @@ fn repeat(playback: &Entity<Playback>, frosted: bool, cx: &App) -> Button {
         .ghost()
         .when(frosted, Button::frosted)
         .small()
+        .barred()
         .icon(match repeat {
             Repeat::One => "icons/repeat-one.svg",
             _ => "icons/repeat.svg",
@@ -265,6 +278,7 @@ pub(crate) fn previous(
         .ghost()
         .when(frosted, Button::frosted)
         .small()
+        .barred()
         .icon("icons/skip-back.svg")
         .belt(Side::Left)
         .tooltip_above(match live {
@@ -292,6 +306,7 @@ pub(crate) fn next(
         .ghost()
         .when(frosted, Button::frosted)
         .small()
+        .barred()
         .icon("icons/skip-forward.svg")
         .belt(Side::Right)
         .tooltip_above(match live {

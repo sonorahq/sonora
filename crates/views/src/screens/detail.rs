@@ -14,14 +14,15 @@ use state::{
     Progress, Reorder, Shelf, Sonora, Toasts,
 };
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, InlineLink, InlineLinks, Label, Menu, Picker, Popovers,
-    Popup, SortAxis,
+    ActiveTheme as _, ArrowRing, Button, Card, InlineLink, InlineLinks, Label, Menu, Picker,
+    Popovers, Popup, SortAxis,
 };
 use ui::{
     ColumnSpec, FilterChange, Listing as _, MIN_CONTENT, Pending, Pin, PinKind, Scrollbar,
-    TableDelegate, TableEvent, TableState, Text, runtime,
+    TableDelegate, TableEvent, TableState, Text, runtime, total,
 };
 
+use crate::shared::account::account_page;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::Item;
 use crate::shared::trouble;
@@ -30,7 +31,6 @@ use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::blend::Joined;
 use crate::shared::cards;
-use crate::shared::cells;
 use crate::shared::countdown;
 use crate::shared::cover_viewer::CoverViewer;
 use crate::shared::hero::{
@@ -45,8 +45,6 @@ use crate::shared::tracks::{
     PlaybackStatus, TrackField, TrackSource, TrackTable as _, Tracks, playback_status,
     playlist_columns,
 };
-
-const PINNED: [&str; 3] = ["cover", "title", "name"];
 
 enum Saveable {
     Album(Album),
@@ -191,7 +189,7 @@ impl DetailView {
                 }
             });
             let source = source.table(cx.weak_entity());
-            let mut delegate = TableDelegate::new(source, width, cx).with_column_menu(&PINNED);
+            let mut delegate = TableDelegate::new(source, width, cx).with_column_menu(&["title"]);
             delegate.set_layout(saved, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
         });
@@ -495,7 +493,7 @@ impl DetailView {
         TableMemory::of(&key).restore(&self.settings, &self.table, cx);
     }
 
-    fn header(&self, window: &Window, cx: &Context<Self>) -> PageHero {
+    fn header(&self, window: &mut Window, cx: &Context<Self>) -> PageHero {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let header = self.detail.read(cx).header();
@@ -518,7 +516,7 @@ impl DetailView {
         let owner_name = header.and_then(|header| header.owner_name.clone());
         let track_count = header.map(|header| header.track_count).unwrap_or(0);
         let listed = self.detail.read(cx).tracks();
-        let duration: std::time::Duration = listed.iter().map(|track| track.duration).sum();
+        let duration = total(listed.iter().map(|track| track.duration));
         let eyebrow = match kind {
             Collection::Playlist => t!("kind-playlist"),
             Collection::Album => i18n::lookup(cards::release_key(release), None),
@@ -526,12 +524,9 @@ impl DetailView {
 
         let mut strip = HeroMetaStrip::new();
         if let Some(artist) = artist {
-            strip = strip.item(InlineLinks::artists(
-                "detail-artist",
-                &artist_refs,
-                artist,
-                muted,
-            ));
+            strip = strip.lead(move |color| {
+                InlineLinks::artists("detail-artist", &artist_refs, artist, color)
+            });
         }
         if let Some(owner) = owner {
             let shelf = self
@@ -539,14 +534,18 @@ impl DetailView {
                 .read(cx)
                 .id()
                 .map_or(Shelf::Streaming, Shelf::of);
+            let page = account_page(&owner.id, shelf, cx);
+            let link = page.as_ref().map(|_| SharedString::from(owner.id));
             strip = strip.item(
                 InlineLinks::new(
                     SharedString::new_static("detail-owner"),
-                    [InlineLink::new(owner.name.clone(), Some(owner.id.into()))],
+                    [InlineLink::new(owner.name.clone(), link)],
                     owner.name,
                     muted,
                 )
-                .on_click(move |id, cx| navigate(cells::account(id, shelf, cx), cx))
+                .when_some(page, |links, page| {
+                    links.on_click(move |_, cx| navigate(page.clone(), cx))
+                })
                 .truncate(),
             );
         }
@@ -576,9 +575,11 @@ impl DetailView {
         let mut spare = match menu.is_some() {
             true => {
                 let gap = ACTION_GAP.to_pixels(window.rem_size());
-                let step = Button::width(std::iter::empty::<SharedString>(), window) + gap;
+                let step = theme.metrics.control + gap;
                 let room = PageHero::room(self.width - theme.metrics.inset * 2., window, cx);
-                ((room - play.width(window) - step) / step).floor().max(0.) as usize
+                ((room - play.width(window, cx) - step) / step)
+                    .floor()
+                    .max(0.) as usize
             }
             false => usize::MAX,
         };
@@ -599,6 +600,7 @@ impl DetailView {
             Picker::icon("detail-overflow", &self.popovers, "icons/ellipsis.svg")
                 .tooltip("common-more")
                 .large()
+                .filled()
                 .left()
                 .menu(menu.lead(folded))
         });
@@ -685,7 +687,7 @@ impl DetailView {
         };
 
         let heart = Button::new("detail-toggle-library")
-            .outline()
+            .secondary()
             .icon(match saved {
                 true => "icons/heart-filled.svg",
                 false => "icons/heart.svg",
@@ -746,7 +748,7 @@ impl DetailView {
         let ring = |done: f32, color: Hsla| {
             ArrowRing::new("detail-download-ring", Some(done)).color(color)
         };
-        let button = Button::new("detail-download").outline();
+        let button = Button::new("detail-download").secondary();
         Some(
             match progress {
                 None => button.icon("icons/download.svg").tooltip("menu-download"),
@@ -789,9 +791,9 @@ impl DetailView {
         )
     }
 
-    /// The recommendation rails under the table, on album pages only: related releases,
-    /// then similar artists, each shown while its list holds something. While nothing of
-    /// either is up yet, a pending releases rail stands in for both.
+    /// The rails under the table, on album pages only: the other versions of the album, related
+    /// releases, then similar artists, each shown while its list holds something. While nothing
+    /// of them is up yet, a pending releases rail stands in for all.
     fn recommended(&self, cx: &mut App) -> Vec<AnyElement> {
         let width = self.width - cx.theme().metrics.inset * 2.;
         let detail = self.detail.read(cx);
@@ -803,9 +805,10 @@ impl DetailView {
             false => t!("album-also-like"),
         };
         let filling = detail.is_filling();
+        let versions = detail.versions().len();
         let albums = detail.also_like().len();
         let artists = detail.similar().len();
-        if albums == 0 && artists == 0 {
+        if versions == 0 && albums == 0 && artists == 0 {
             return match filling {
                 true => vec![CardRail::new("detail-also-like", 0, title, width).into_any_element()],
                 false => Vec::new(),
@@ -814,6 +817,25 @@ impl DetailView {
 
         let subject = &album.id;
         let mut rails = Vec::new();
+        if versions > 0 {
+            let opened = self.me.clone();
+            rails.push(
+                CardRail::new("detail-versions", 2, t!("album-versions"), width)
+                    .subject(subject)
+                    .cards(versions, move |position, _, cx| {
+                        let view = opened.upgrade()?;
+                        let held = view.read(cx);
+                        let album = held.detail.read(cx).versions().get(position)?;
+                        let id = SharedString::from(format!("detail-version-{}", album.id));
+                        // a clean and an explicit master often have one name between them
+                        Some(
+                            cards::album_card(id, album, &held.playback, cx)
+                                .when(album.explicit, Card::explicit),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
         if albums > 0 {
             let opened = self.me.clone();
             rails.push(
@@ -857,7 +879,7 @@ impl DetailView {
         }
         Some(
             div()
-                .px(theme.metrics.pad * 2.)
+                .px(theme.metrics.inset)
                 .pt_2()
                 .flex()
                 .flex_col()

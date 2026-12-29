@@ -38,7 +38,7 @@ const SCALE_REST: f32 = 1e-4;
 const PRESS_LANDED: f32 = 0.85;
 /// The longest step a stepped spring takes in one frame, so a frame that comes late after a
 /// stall resumes the motion rather than jumping to its end.
-const STEP_STALL: Duration = Duration::from_millis(64);
+pub(crate) const STEP_STALL: Duration = Duration::from_millis(64);
 
 type Hover = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
@@ -77,6 +77,18 @@ impl Springs {
     /// A field opening out of the button beside it or folding back into it, springing a little
     /// past its place both ways.
     pub const UNFOLD: SpringConfig = spring(0.33, 0.2);
+
+    /// A seek line or a volume slider swelling under the pointer that takes hold of it and
+    /// thinning once it lets go, at the listener's pace.
+    pub fn grip() -> SpringConfig {
+        spring(0.32 * pace().scale(), 0.12)
+    }
+
+    /// The fill of a seek line or volume slider gliding to a pressed place without overshooting
+    /// the pointer, at the listener's pace.
+    pub fn scrubber() -> SpringConfig {
+        spring(0.15 * pace().scale(), 0.)
+    }
 
     /// Moves artwork between the player bar and fullscreen without a bounce.
     pub const ARTWORK_FLIGHT: SpringConfig = spring(0.32, 0.);
@@ -448,6 +460,8 @@ pub fn animates(cx: &App) -> bool {
 /// drawing.
 pub struct HoverFade {
     hovered: bool,
+    /// Whether the owner keeps the element lit without the pointer.
+    held: bool,
     /// Where the fade stood, unbent by easing, when the pointer last came or went.
     from: f32,
     since: Option<Instant>,
@@ -458,6 +472,7 @@ impl HoverFade {
     pub fn new(span: Duration) -> Self {
         Self {
             hovered: false,
+            held: false,
             from: 0.,
             since: None,
             span,
@@ -466,18 +481,33 @@ impl HoverFade {
 
     /// Turns the fade towards `hovered`, starting from wherever it stands now.
     pub fn set(&mut self, hovered: bool) {
-        if hovered == self.hovered {
-            return;
-        }
-        self.from = self.linear();
+        self.turn(hovered, self.held);
+    }
+
+    /// Keeps the element lit while `held`, wherever the pointer is, as for one whose menu is open.
+    pub fn hold(&mut self, held: bool) {
+        self.turn(self.hovered, held);
+    }
+
+    fn turn(&mut self, hovered: bool, held: bool) {
+        let from = self.linear();
+        let turned = (hovered || held) != self.lit();
         self.hovered = hovered;
-        self.since = Some(Instant::now());
+        self.held = held;
+        if turned {
+            self.from = from;
+            self.since = Some(Instant::now());
+        }
+    }
+
+    fn lit(&self) -> bool {
+        self.hovered || self.held
     }
 
     /// How lit the element is, from 0 at rest to 1 hovered, eased. It asks for the next frame
     /// while the fade runs and lands at once under reduced motion.
     pub fn level(&mut self, window: &mut gpui::Window, cx: &App) -> f32 {
-        let target = f32::from(u8::from(self.hovered));
+        let target = f32::from(u8::from(self.lit()));
         if cx.reduce_motion() {
             self.since = None;
             self.from = target;
@@ -495,12 +525,12 @@ impl HoverFade {
     /// Where the fade stands before easing, moving from `from` towards the target at one span
     /// for the whole way.
     fn linear(&self) -> f32 {
-        let target = f32::from(u8::from(self.hovered));
+        let target = f32::from(u8::from(self.lit()));
         let Some(since) = self.since else {
             return self.from;
         };
         let travelled = since.elapsed().as_secs_f32() / self.span.as_secs_f32().max(f32::EPSILON);
-        match self.hovered {
+        match self.lit() {
             true => (self.from + travelled).min(target),
             false => (self.from - travelled).max(target),
         }

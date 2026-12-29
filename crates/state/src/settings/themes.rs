@@ -220,16 +220,16 @@ pub(super) fn catalog(user: &[ThemeVariant]) -> Vec<ThemeFamily> {
     families
 }
 
-/// Loads every valid theme in `directory`: loose JSON files and JSON files one folder down. A
-/// file that fails to read or parse keeps its `previous` value, so a half-written save does not
-/// make a theme flicker away.
+/// Loads every valid theme in `directory`: loose JSON files and JSON files one folder down, any of
+/// which may be a symlink. A file that fails to read or parse keeps its `previous` value, so a
+/// half-written save does not make a theme flicker away.
 pub(super) fn load(directory: &Path, previous: &[ThemeVariant]) -> Loaded {
     let kept = |retry| Loaded {
         themes: previous.to_vec(),
         retry,
     };
-    match fs::symlink_metadata(directory) {
-        Ok(metadata) if metadata.file_type().is_dir() => {}
+    match fs::metadata(directory) {
+        Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => {
             log::warn!(
                 "settings: themes path is not a directory: {}",
@@ -476,7 +476,7 @@ fn clean(value: &serde_json::Value) -> Result<(ThemeVariant, Vec<u8>)> {
 /// becomes a loose file and a family a folder, under the id the offer asks for. It replaces an
 /// installed family only when that one has the same name and authors, and then deletes the
 /// variants the offer no longer has. Otherwise it takes the first numbered id that no bundled
-/// theme, reserved id or existing file or folder holds.
+/// theme, reserved id or existing file or folder holds. A symlinked theme is never written over.
 pub(super) fn install(
     offer: &ThemeOffer,
     directory: &Path,
@@ -506,7 +506,11 @@ pub(super) fn install(
             .filter(|theme| theme.family == id)
             .cloned()
             .collect::<Vec<_>>();
-        if taken(&path) && !same(&id, earlier.clone(), &offer.family) {
+        let linked = path.is_symlink()
+            || earlier
+                .iter()
+                .any(|theme| directory.join(format!("{}.json", theme.id)).is_symlink());
+        if linked || taken(&path) && !same(&id, earlier.clone(), &offer.family) {
             continue;
         }
 
@@ -567,9 +571,24 @@ fn stem(id: &str) -> &str {
 }
 
 /// Deletes every file of the user's `family` from `directory`, then its folder once nothing else
-/// is left in it. A file already gone counts as deleted. Bundled families are refused.
+/// is left in it. A file already gone counts as deleted. Only the link of a symlinked file or
+/// folder is deleted, never what it points at. Bundled families are refused.
 pub(super) fn remove(family: &ThemeFamily, directory: &Path) -> Result<()> {
     anyhow::ensure!(!family.bundled, "cannot delete bundled theme {}", family.id);
+    // only the variants of a folder carry a slash in their id
+    let folder = family
+        .variants
+        .iter()
+        .any(|variant| variant.id.contains('/'))
+        .then(|| directory.join(&family.id));
+    if let Some(folder) = folder.as_ref().filter(|folder| folder.is_symlink()) {
+        // Windows deletes a link to a folder the way it deletes a folder
+        match cfg!(windows) {
+            true => fs::remove_dir(folder),
+            false => fs::remove_file(folder),
+        }
+        .with_context(|| format!("cannot delete {}", folder.display()))?;
+    }
     for variant in &family.variants {
         let path = directory.join(format!("{}.json", variant.id));
         match fs::remove_file(&path) {
@@ -580,14 +599,9 @@ pub(super) fn remove(family: &ThemeFamily, directory: &Path) -> Result<()> {
             }
         }
     }
-    // only the variants of a folder carry a slash in their id, and a folder that still holds
-    // anything else stays
-    if family
-        .variants
-        .iter()
-        .any(|variant| variant.id.contains('/'))
-    {
-        fs::remove_dir(directory.join(&family.id)).ok();
+    // a folder that still holds anything else stays
+    if let Some(folder) = folder {
+        fs::remove_dir(folder).ok();
     }
     Ok(())
 }
@@ -642,8 +656,9 @@ fn parse(bytes: &[u8], origin: &str, family: &str) -> Result<ThemeVariant> {
     })
 }
 
-/// The JSON files and the folders directly inside `directory`, each sorted. Symlinks are
-/// skipped. Fails on the first entry that cannot be read, after logging it.
+/// The JSON files and the folders directly inside `directory`, each sorted. Symlinks count as what
+/// they point at, and one that leads nowhere is skipped. Fails on the first entry that cannot be
+/// read, after logging it.
 fn entries(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), ()> {
     let failed = |error: std::io::Error| {
         log::warn!("settings: cannot read {}: {error}", directory.display());
@@ -653,7 +668,16 @@ fn entries(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), ()> {
     for entry in fs::read_dir(directory).map_err(failed)? {
         let entry = entry.map_err(failed)?;
         let path = entry.path();
-        let kind = entry.file_type().map_err(failed)?;
+        let mut kind = entry.file_type().map_err(failed)?;
+        if kind.is_symlink() {
+            kind = match fs::metadata(&path) {
+                Ok(metadata) => metadata.file_type(),
+                Err(error) => {
+                    log::warn!("settings: cannot follow {}: {error}", path.display());
+                    continue;
+                }
+            };
+        }
         if kind.is_dir() {
             folders.push(path);
         } else if kind.is_file()
@@ -762,4 +786,86 @@ fn write(directory: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(std::io::Error::from)
         .with_context(|| format!("cannot publish {}", path.display()))?;
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    /// A valid theme file called `title`.
+    fn theme(title: &str) -> String {
+        format!(r#"{{"name":"{title}","author":"Tester","version":1,"theme":{{}}}}"#)
+    }
+
+    /// A themes folder and, outside it, a loose theme file and a family of one for it to link to.
+    fn dotfiles() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let (themes, source) = (root.path().join("themes"), root.path().join("source"));
+        fs::create_dir(&themes).unwrap();
+        fs::create_dir_all(source.join("family")).unwrap();
+        fs::write(source.join("loose.json"), theme("Loose")).unwrap();
+        fs::write(source.join("family/dark.json"), theme("Family Dark")).unwrap();
+        (root, themes, source)
+    }
+
+    fn ids(directory: &Path) -> Vec<String> {
+        let themes = load(directory, &[]).themes;
+        themes.into_iter().map(|theme| theme.id).collect()
+    }
+
+    #[test]
+    fn linked_files_and_folders_load_and_a_broken_link_is_skipped() {
+        let (root, themes, source) = dotfiles();
+        symlink(source.join("loose.json"), themes.join("loose.json")).unwrap();
+        symlink(source.join("family"), themes.join("family")).unwrap();
+        symlink(source.join("gone.json"), themes.join("gone.json")).unwrap();
+        assert_eq!(ids(&themes), ["loose", "family/dark"]);
+        assert!(!load(&themes, &[]).retry);
+
+        let linked = root.path().join("linked");
+        symlink(&source, &linked).unwrap();
+        assert_eq!(ids(&linked), ["loose", "family/dark"]);
+    }
+
+    #[test]
+    fn deleting_a_linked_family_leaves_the_files_it_points_at() {
+        let (_root, themes, source) = dotfiles();
+        symlink(source.join("loose.json"), themes.join("loose.json")).unwrap();
+        symlink(source.join("family"), themes.join("family")).unwrap();
+        for family in catalog(&load(&themes, &[]).themes) {
+            if !family.bundled {
+                remove(&family, &themes).unwrap();
+            }
+        }
+        assert_eq!(fs::read_dir(&themes).unwrap().count(), 0);
+        assert!(source.join("loose.json").exists());
+        assert!(source.join("family/dark.json").exists());
+    }
+
+    #[test]
+    fn installing_over_a_linked_theme_writes_a_copy_beside_it() {
+        let (_root, themes, source) = dotfiles();
+        symlink(source.join("loose.json"), themes.join("loose.json")).unwrap();
+        let payload = URL_SAFE_NO_PAD.encode(theme("Loose"));
+        let offer = read_link(&format!("{THEME_LINK}{payload}")).unwrap();
+        let installed = load(&themes, &[]).themes;
+        assert_eq!(install(&offer, &themes, &installed).unwrap(), "loose-2");
+        assert!(themes.join("loose.json").is_symlink());
+
+        let family = themes.join("family");
+        fs::create_dir(&family).unwrap();
+        symlink(source.join("family/dark.json"), family.join("dark.json")).unwrap();
+        fs::write(family.join("light.json"), theme("Family Light")).unwrap();
+        let payload = URL_SAFE_NO_PAD.encode(format!(
+            r#"{{"family":"family","variants":{{"dark":{},"light":{}}}}}"#,
+            theme("Family Dark"),
+            theme("Family Light")
+        ));
+        let offer = read_link(&format!("{THEME_LINK}{payload}")).unwrap();
+        let installed = load(&themes, &[]).themes;
+        assert_eq!(install(&offer, &themes, &installed).unwrap(), "family-2");
+        assert!(family.join("dark.json").is_symlink());
+    }
 }

@@ -36,6 +36,11 @@ fn main() {
         resource.set("ProductName", "Sonora");
         resource.set("FileDescription", "Sonora");
         resource.compile().expect("cannot embed the windows icon");
+        if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            // The portable executable runs from Downloads, where a file a website saved could pass
+            // for one of the system's libraries.
+            println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        }
     }
 }
 

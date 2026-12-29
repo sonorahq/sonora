@@ -6,10 +6,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, Task};
+use logic::library::Shelf;
 use music::TrackId;
 use music::features::Reposts as Reposting;
 
-use crate::library::Shelf;
 use crate::{Io, Outcome, Session, SessionEvent, Toasts, join};
 
 pub struct Reposts {

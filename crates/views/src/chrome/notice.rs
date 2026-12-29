@@ -13,7 +13,8 @@ use i18n::t;
 use music::SoundServer;
 use state::{AppSettings, Requirement, Requirements, Sonora, UpdateState, Updates};
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, Linger, Springs, Sprung, Text, Unfold, corners, spring,
+    ActiveTheme as _, ArrowRing, Button, Linger, Smooth as _, Springs, Sprung, Text, Unfold,
+    corners, spring,
 };
 
 const ICON: Pixels = px(18.);
@@ -36,8 +37,12 @@ const SWAP_FROM: f32 = 0.4;
 const SWAP_REST: f32 = 0.002;
 /// How close the progress bar has to come to the amount done to stop moving.
 const FILL_REST: f32 = 0.001;
-/// Where the README says what to install alongside Sonora.
-const INSTALL: &str = "https://github.com/sonorahq/sonora#linux";
+/// Where the FAQ explains the missing ALSA plugin.
+const BRIDGE_FAQ: &str = "https://sonorahq.org/faq#linux-no-sound";
+/// Where the FAQ explains an output device that would not open.
+const OUTPUT_FAQ: &str = "https://sonorahq.org/faq#no-sound-output";
+/// Where the FAQ explains the missing browser engine.
+const WEB_ENGINE_FAQ: &str = "https://sonorahq.org/faq#sign-in-window";
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -144,7 +149,7 @@ impl AppNotice {
     }
 
     fn requirement(&self, requirement: Requirement) -> Card {
-        let (id, icon, title, detail) = match requirement {
+        let (id, icon, title, detail, help, page) = match requirement {
             Requirement::AudioBridge(server) => (
                 "requirement-audio-bridge",
                 "icons/volume-x.svg",
@@ -156,18 +161,24 @@ impl AppNotice {
                         SoundServer::PulseAudio => "pulseaudio",
                     }
                 ),
+                t!("requirement-help"),
+                BRIDGE_FAQ,
             ),
             Requirement::AudioOutput => (
                 "requirement-audio-output",
                 "icons/volume-x.svg",
                 t!("requirement-audio-output-title"),
                 t!("requirement-audio-output"),
+                t!("toast-why"),
+                OUTPUT_FAQ,
             ),
             Requirement::WebEngine => (
                 "requirement-web-engine",
                 "icons/circle-alert.svg",
                 t!("requirement-web-engine-title"),
                 t!("requirement-web-engine"),
+                t!("requirement-help"),
+                WEB_ENGINE_FAQ,
             ),
         };
         let close = self.requirements.clone();
@@ -189,8 +200,8 @@ impl AppNotice {
             )),
             link: Some(link(
                 SharedString::from(format!("{id}-help")),
-                t!("requirement-help"),
-                INSTALL.to_owned(),
+                help,
+                page.to_owned(),
             )),
             actions: Vec::new(),
             progress: None,
@@ -364,8 +375,6 @@ fn card_element(card: Card, window: &mut Window, cx: &mut App) -> AnyElement {
     });
 
     let outer = corners(theme.radius);
-    // Concentric corners: the close button sits one padding inside the card.
-    let inner = (outer - theme.metrics.pad).max(Pixels::ZERO);
     let line = theme.text(Text::Body) * LEADING;
     let pad = theme.metrics.pad * 2;
 
@@ -426,7 +435,6 @@ fn card_element(card: Card, window: &mut Window, cx: &mut App) -> AnyElement {
                         .text_size(theme.text(Text::Body))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.popover_foreground)
-                        .truncate()
                         .child(ui::ClippedText::new("title", title.clone())),
                 )
                 .when_some(detail, |this, detail| {
@@ -502,7 +510,7 @@ fn card_element(card: Card, window: &mut Window, cx: &mut App) -> AnyElement {
         .occlude()
         .relative()
         .w_full()
-        .rounded(outer)
+        .smooth(outer)
         .border_1()
         .border_color(theme.border)
         .shadow_lg()
@@ -521,7 +529,6 @@ fn card_element(card: Card, window: &mut Window, cx: &mut App) -> AnyElement {
                         .small()
                         .icon("icons/x.svg")
                         .tint(theme.muted_foreground)
-                        .rounded(inner)
                         .tooltip("common-dismiss")
                         .on_click(close),
                 ),
@@ -536,10 +543,10 @@ fn card_element(card: Card, window: &mut Window, cx: &mut App) -> AnyElement {
     Linger::new(SharedString::from(format!("{id}-linger")), card).into_any_element()
 }
 
-/// An outlined button that opens `url`, with the external-link arrow after its label.
+/// A grey button that opens `url`, with the external-link arrow after its label.
 fn link(id: SharedString, label: SharedString, url: String) -> Button {
     Button::new(id)
-        .outline()
+        .secondary()
         .small()
         .label(label)
         .trailing("icons/external-link.svg")

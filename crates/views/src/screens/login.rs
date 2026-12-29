@@ -6,8 +6,8 @@ use crate::shared::popups::{AccountPicker, CookiePrompt, Credentials, Credential
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, Hsla, IntoElement, Pixels, Point, Render,
-    SharedString, Task, Window, div, hsla, img, point, px, relative, svg,
+    AnyElement, App, Context, Entity, Hsla, IntoElement, Pixels, Point, Render, SharedString, Task,
+    Window, div, hsla, img, point, px, relative, svg,
 };
 use i18n::t;
 use music::{AccountChoices, SignIn, SignInPrompt};
@@ -15,8 +15,8 @@ use music::{AccountChoices, SignIn, SignInPrompt};
 use crate::shared::row_button::RowButton as _;
 use crate::shared::sign_in::SignInChoice as _;
 use state::{ProviderInfo, Session, SessionState, Sonora, Usage};
-use ui::ActiveTheme as _;
 use ui::Label;
+use ui::{ActiveTheme as _, Smooth as _};
 use ui::{
     Button, Checkbox, Hint, Input, LEADING, Lattice, Modal, Scrollbar, Scroller, Separator, Text,
     mix,
@@ -399,7 +399,8 @@ impl LoginView {
         Button::new("login-offline")
             .label(t!("login-offline-use"))
             .icon(crate::shared::blend::LOCAL_MARK)
-            .outline()
+            .secondary()
+            .quiet()
             .w_full()
             .disabled(pending)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -415,10 +416,10 @@ impl LoginView {
         Button::new("copy-login-url")
             .icon("icons/copy.svg")
             .label(t!("menu-copy-link"))
-            .outline()
+            .secondary()
             .small()
             .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                ui::ClipboardCopy::write(url.clone(), cx);
             })
     }
 
@@ -491,7 +492,7 @@ impl LoginView {
                 Button::new(SharedString::from(format!("sign-in-{slug}-guest")))
                     .label(t!("login-guest-use"))
                     .icon("icons/hat-glasses.svg")
-                    .outline()
+                    .secondary()
                     .disabled(pending)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.choice_running = true;
@@ -685,7 +686,7 @@ impl Render for LoginView {
             .min_h_0()
             .max_h_full()
             .p_8()
-            .rounded(ui::corners(theme.radius))
+            .smooth(ui::corners(theme.radius))
             .border_1()
             .border_color(theme.border.opacity(0.7))
             .bg(theme.background.opacity(0.62))

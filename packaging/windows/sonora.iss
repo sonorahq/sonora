@@ -10,6 +10,11 @@
 #if LicenseDir == ""
   #error SONORA_LICENSES is not set, run scripts/install-licenses.sh first
 #endif
+; docs/PRIVACY.md as the installer shows it, rendered again by every compile
+#define PrivacyPolicy SourcePath + "..\..\target\privacy-policy.rtf"
+#if Exec("powershell.exe", '-NoProfile -ExecutionPolicy Bypass -File "' + SourcePath + 'render-privacy-policy.ps1" "' + PrivacyPolicy + '"', SourcePath, 1, SW_HIDE) != 0
+  #error render-privacy-policy.ps1 could not render docs/PRIVACY.md
+#endif
 ; x64compatible for the x64 build, arm64 for the ARM one
 #define Arch GetEnv("SONORA_ARCH")
 ; Sonora-Setup for the x64 build, Sonora-Setup-arm64 for the ARM one
@@ -35,6 +40,13 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=commandline dialog
 WizardStyle=modern
 ChangesAssociations=yes
+InfoBeforeFile={#PrivacyPolicy}
+
+; Names the InfoBeforeFile page, which Inno Setup titles "Information"
+[Messages]
+WizardInfoBefore=Privacy Policy
+InfoBeforeLabel=This policy lists where Sonora sends data and what it sends.
+InfoBeforeClickLabel=You can decline the installation count when Sonora first starts, and turn off update checks, lyrics and Spotify Connect in its settings. Click Next to continue.
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"

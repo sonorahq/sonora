@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::metrics::Metrics;
 
-const SLACK: Pixels = px(2.);
 const MIN_FLEX: Pixels = px(96.);
 const MIN_RIGID: Pixels = px(48.);
 const MIN_TABLE: Pixels = px(160.);
@@ -14,8 +13,12 @@ const COMFORT: Pixels = px(164.);
 /// drops a column before the titles start to cut off.
 const STACKED_COMFORT: f32 = 2.;
 
-pub(super) const PADDING: Pixels = px(8.);
-pub(super) const TRAIL: Pixels = px(4.);
+/// The room a cell keeps on either side of what it holds. A page sets its table this much less
+/// far in than the rest of its content, so what the outer cells hold lines up with that content.
+pub const PADDING: Pixels = px(8.);
+/// How far the ground of a hovered, selected or playing row reaches past its outer cells on either
+/// side, which leaves a sliver of the page between it and the edge.
+pub const OVERHANG: Pixels = px(10.);
 pub(super) const SORT_ROOM: Pixels = px(16.);
 const CUSHION: Pixels = px(1.);
 
@@ -131,7 +134,6 @@ impl<F: Copy + 'static> ColumnSpec<F> {
         Self {
             key: "index",
             header: "column-index",
-            align: TextAlign::Center,
             width: Width::Fixed(width),
             anchored: true,
             ..Self::filling(field)
@@ -150,6 +152,11 @@ impl<F: Copy + 'static> ColumnSpec<F> {
 }
 
 impl<F: 'static> ColumnSpec<F> {
+    /// Whether the column holds the numbers of the rows.
+    pub(super) fn numbers(&self) -> bool {
+        self.anchored && matches!(self.width, Width::Fixed(_))
+    }
+
     pub fn label(&self) -> SharedString {
         match self.header.is_empty() {
             true => SharedString::default(),
@@ -157,7 +164,7 @@ impl<F: 'static> ColumnSpec<F> {
         }
     }
 
-    fn natural(&self, metrics: Metrics) -> Pixels {
+    pub(super) fn natural(&self, metrics: Metrics) -> Pixels {
         match self.width {
             Width::Fixed(width) => width,
             Width::Thumb => metrics.table_thumb + metrics.pad * 2.,
@@ -171,7 +178,7 @@ impl<F: 'static> ColumnSpec<F> {
             false => Pixels::ZERO,
         };
 
-        PADDING * 2. + sorting + TRAIL + CUSHION
+        PADDING * 2. + sorting + CUSHION
     }
 
     fn floor(&self, metrics: Metrics, head: Pixels) -> Pixels {
@@ -290,7 +297,7 @@ pub fn resolve<F: 'static>(
     heads: &[Pixels],
     blank: &[bool],
 ) -> Vec<Resolved<F>> {
-    let available = (room - SLACK).max(MIN_TABLE);
+    let available = room.max(MIN_TABLE);
     let head = |ix: usize| heads.get(ix).copied().unwrap_or_default();
     let mut visible = ordered(specs, layout)
         .into_iter()
@@ -869,7 +876,7 @@ mod tests {
     fn columns_exactly_fill_the_room() {
         for room in [px(400.), px(700.), px(1200.), px(2400.)] {
             let columns = laid(room, &Layout::default());
-            let expected = (room - SLACK).max(MIN_TABLE);
+            let expected = room.max(MIN_TABLE);
             assert!(
                 (total(&columns) - expected).abs() < px(0.5),
                 "room {room:?} produced {:?}",
@@ -882,7 +889,7 @@ mod tests {
     fn narrow_rooms_drop_columns_but_still_fill() {
         let columns = laid(px(400.), &Layout::default());
         assert!(!keys(&columns).contains(&"added"));
-        assert!((total(&columns) - px(398.)).abs() < px(0.5));
+        assert!((total(&columns) - px(400.)).abs() < px(0.5));
     }
 
     #[test]
@@ -913,7 +920,7 @@ mod tests {
         let columns = laid(px(1000.), &layout);
 
         assert!(!keys(&columns).contains(&"artist"));
-        assert!((total(&columns) - px(998.)).abs() < px(0.5));
+        assert!((total(&columns) - px(1000.)).abs() < px(0.5));
     }
 
     #[test]
@@ -939,7 +946,7 @@ mod tests {
         let columns = laid(px(1200.), &layout);
 
         assert_eq!(keys(&columns)[4], "genre");
-        assert!((total(&columns) - px(1198.)).abs() < px(0.5));
+        assert!((total(&columns) - px(1200.)).abs() < px(0.5));
     }
 
     #[test]
@@ -990,7 +997,7 @@ mod tests {
         let columns = laid(px(1000.), &layout);
 
         assert!((width(&columns, "length") - px(140.)).abs() < px(0.5));
-        assert!((total(&columns) - px(998.)).abs() < px(0.5));
+        assert!((total(&columns) - px(1000.)).abs() < px(0.5));
     }
 
     #[test]
@@ -1027,7 +1034,7 @@ mod tests {
         let after = laid(px(1000.), &layout);
 
         assert!((width(&after, "title") - (before + px(60.))).abs() < px(1.));
-        assert!((total(&after) - px(998.)).abs() < px(0.5));
+        assert!((total(&after) - px(1000.)).abs() < px(0.5));
     }
 
     #[test]
@@ -1041,7 +1048,7 @@ mod tests {
         let after = laid(px(1000.), &layout);
 
         assert!(width(&after, "artist") >= MIN_FLEX - px(0.5));
-        assert!((total(&after) - px(998.)).abs() < px(0.5));
+        assert!((total(&after) - px(1000.)).abs() < px(0.5));
     }
 
     #[test]
@@ -1084,8 +1091,8 @@ mod tests {
             .find(|column| column.spec.key == "length")
             .expect("kept");
 
-        assert!(length.width >= px(120.) + PADDING * 2. + SORT_ROOM + TRAIL);
-        assert!((total(&columns) - px(1198.)).abs() < px(0.5));
+        assert!(length.width >= px(120.) + PADDING * 2. + SORT_ROOM);
+        assert!((total(&columns) - px(1200.)).abs() < px(0.5));
     }
 
     #[test]
@@ -1094,7 +1101,7 @@ mod tests {
         let columns = headed(px(700.), &heads);
 
         assert!(!keys(&columns).contains(&"artist"));
-        assert!((total(&columns) - px(698.)).abs() < px(0.5));
+        assert!((total(&columns) - px(700.)).abs() < px(0.5));
     }
 
     #[test]

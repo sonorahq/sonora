@@ -12,7 +12,10 @@ use gpui::{
 use i18n::t;
 use input::{CloseWindow, ShowMainWindow, ShowMembers, WORKSPACE_CONTEXT};
 use state::{Cover, Playback, SideTab, Sonora};
-use ui::{ActiveTheme as _, Artwork, Button, Entrance, Springs, Sprung, TabBar, Text, Veiled as _};
+use ui::{
+    ActiveTheme as _, Artwork, Button, ClippedText, Entrance, Springs, Sprung, TabBar, Text,
+    Veiled as _,
+};
 
 use crate::chrome::{Aside, PlayerBar, Released, SessionsButton, Timeline};
 use crate::root::ui_font;
@@ -170,7 +173,7 @@ impl MiniPlayer {
 
     /// Whether something the pointer holds keeps the controls awake.
     fn busy(&self, cx: &App) -> bool {
-        self.timeline.read(cx).dragging()
+        self.timeline.read(cx).dragging(cx)
             || self.grabbed
             || self.volume.open()
             || self.sessions.read(cx).open()
@@ -269,21 +272,20 @@ impl MiniPlayer {
             .flex()
             .flex_col()
             .min_w_0()
-            .child(div().truncate().child(title))
+            .child(ClippedText::new("title", title).marquee())
             .when_some(track, |this, track| {
                 this.child(
                     div()
-                        .truncate()
                         .text_size(theme.text(Text::Small))
                         .text_color(theme.muted_foreground)
-                        .child(SharedString::from(track.artists)),
+                        .child(ClippedText::new("artists", track.artists).marquee()),
                 )
             })
     }
 
-    /// The title and artist with the heart right after them, as the fullscreen player has it,
-    /// and the close button, which brings the main window back. The rest of the row drags the
-    /// window. The heart keeps its room even for a station.
+    /// The title and artist, inset as far as the lyrics panel's own title, with the heart and the
+    /// close button, which brings the main window back, together at the far end. The title's part
+    /// of the row drags the window. The heart keeps its room even for a station.
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
         let track = self.playback.read(cx).shown_track(cx);
@@ -292,7 +294,10 @@ impl MiniPlayer {
             .flex_none()
             .items_center()
             .gap_1()
-            .p_2()
+            .pt_3()
+            .pb_2()
+            .pl_4()
+            .pr_2()
             .child(
                 self.grip(
                     div()
@@ -300,6 +305,7 @@ impl MiniPlayer {
                         .role(Role::Group)
                         .aria_label(t!("mini-player-title"))
                         .flex()
+                        .flex_1()
                         .min_w_0()
                         .min_h(theme.metrics.control_small)
                         .items_center()
@@ -308,11 +314,11 @@ impl MiniPlayer {
                 ),
             )
             .child(LikeButton::new(track.as_ref(), &self.playback, cx))
-            .child(self.grip(div().id("mini-drag-rest").flex_1().self_stretch(), cx))
             .child(
                 Button::new("mini-close")
                     .ghost()
                     .small()
+                    .barred()
                     .icon("icons/x.svg")
                     .tooltip("app-close-window")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowMainWindow), cx)),
@@ -330,7 +336,6 @@ impl MiniPlayer {
                 .icon(icon)
                 .tooltip_above(hint)
                 .selected(selected)
-                .rounded(theme.radius)
                 .tint(match selected {
                     true => theme.foreground,
                     false => theme.muted_foreground,
@@ -340,7 +345,6 @@ impl MiniPlayer {
         div().flex().flex_none().justify_center().p_2().child(
             TabBar::new("mini-modes")
                 .name(t!("fullscreen-panels"))
-                .rounded(theme.radius + theme.metrics.pad * 0.25)
                 .items(
                     [
                         Some(tab(
@@ -420,9 +424,10 @@ impl MiniPlayer {
                 Artwork::new(self.cover_url(cx))
                     .size(side)
                     .flex_none()
+                    .animated(true)
                     // One decode at the size it fills, so growing never loads it afresh.
                     .sampled_at(fill)
-                    .corner_radius(Artwork::rounding(cx) * (1. - grown)),
+                    .corner_radius(theme.cover_radius(framed) * (1. - grown)),
             ),
         )
     }

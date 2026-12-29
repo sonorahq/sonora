@@ -105,7 +105,7 @@ pub(crate) fn lost(
         Button::new(id)
             .label(t!("trouble-retry"))
             .icon("icons/refresh-cw.svg")
-            .outline()
+            .secondary()
             .on_click(retry),
     )
 }
@@ -118,7 +118,7 @@ pub(crate) fn offline() -> Vacancy {
         .action(
             Button::new("go-online")
                 .label(t!("offline-go-online"))
-                .outline()
+                .secondary()
                 .on_click(|_, _, cx| {
                     let network = Network::global(cx);
                     network.update(cx, |network, cx| network.set_offline(false, cx));

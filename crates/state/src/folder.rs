@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use gpui::{Context, Entity, Task};
+use logic::library::Shelf;
 use music::{ItemId, MusicApi, Track};
 use tokio::task::JoinSet;
 
-use crate::library::Shelf;
 use crate::session::{Session, SessionEvent};
 use crate::{Io, Playback, join};
 

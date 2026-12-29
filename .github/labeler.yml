@@ -10,13 +10,6 @@
 playback:
   - changed-files:
       - any-glob-to-any-file:
-          - crates/engine/**
-          - crates/sound/src/audio.rs
-          - crates/sound/src/sink.rs
-          - crates/sound/src/equalizer/**
-          - crates/sound/src/spectrum/**
-          - crates/spotify/src/playback.rs
-          - crates/spotify/src/sink.rs
           - crates/state/src/playback.rs
           - crates/views/src/shared/visualizer.rs
 
@@ -25,7 +18,6 @@ player:
       - any-glob-to-any-file:
           - crates/state/src/queue.rs
           - crates/state/src/remote.rs
-          - crates/artwork/**
           - crates/state/src/discord/**
           - crates/views/src/chrome/player_bar.rs
           - crates/views/src/chrome/sidebar_right.rs
@@ -35,8 +27,6 @@ player:
 lyrics:
   - changed-files:
       - any-glob-to-any-file:
-          - crates/lyrics/**
-          - crates/lyric-sources/**
           - crates/state/src/lyrics.rs
           - crates/views/src/shells/fullscreen.rs
 
@@ -44,7 +34,6 @@ library:
   - changed-files:
       - any-glob-to-any-file:
           - crates/state/src/library.rs
-          - crates/state/src/catalog.rs
           - crates/state/src/detail.rs
           - crates/state/src/artist.rs
           - crates/state/src/genre.rs
@@ -95,24 +84,6 @@ ui:
           - crates/views/src/chrome/tools.rs
           - crates/views/src/chrome/toasts.rs
           - crates/views/src/shells/workspace.rs
-
-spotify:
-  - changed-files:
-      - any-glob-to-any-file:
-          - crates/spotify/**
-          - crates/soloist/**
-
-youtube:
-  - changed-files:
-      - any-glob-to-any-file: crates/youtube/**
-
-subsonic:
-  - changed-files:
-      - any-glob-to-any-file: crates/subsonic/**
-
-local:
-  - changed-files:
-      - any-glob-to-any-file: crates/local/**
 
 # Only when the change is nothing but translation work. A feature that happens to add a string
 # is not an i18n pull request, so every changed file has to fall inside this one pattern.

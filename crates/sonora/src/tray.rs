@@ -294,10 +294,12 @@ fn thumbnail(cover: &str, fetched: Option<Vec<u8>>) -> Result<Art> {
         Some(bytes) => bytes,
         None => {
             let path = cover.strip_prefix("file://").unwrap_or(cover);
-            std::fs::read(path).context("cannot read the cover")?
+            ui::read_picture(path.as_ref()).context("cannot read the cover")?
         }
     };
-    let image = image::load_from_memory(&bytes)
+    let format =
+        ui::picture_format(&bytes).context("the menu cannot show the format of the cover")?;
+    let image = image::load_from_memory_with_format(&bytes, format)
         .context("cannot decode the cover")?
         .thumbnail(COVER, COVER)
         .into_rgba8();
@@ -351,7 +353,7 @@ fn shown(artwork: Option<Arc<Art>>, cx: &App) -> Shown {
     };
     let song = track.is_some_and(|track| track.id.is_some());
     let shuffle_on = Sonora::global(cx).queue.read(cx).shuffle();
-    let repeat_on = playback.repeat() != Repeat::Off;
+    let repeat_on = playback.repeat(cx) != Repeat::Off;
     Shown {
         artwork,
         caption,

@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, MouseButton, Pixels, SharedString, div, px, svg};
 use i18n::t;
 use router::{Destination, navigate};
-use ui::{ActiveTheme as _, Button, Glowing as _, Label, Picker, Switch, Text};
+use ui::{ActiveTheme as _, Button, Glowing as _, Label, Picker, Smooth as _, Switch, Text};
 
 use super::rows::Stepper;
 use super::{Group, Row, SettingsView, Slot};
@@ -65,7 +65,7 @@ impl SettingsView {
                 .aria_value(detail.clone())
                 .child(ui::ClippedText::new("text", detail))
                 .max_w(theme.metrics.cover * 2.)
-                .truncate()
+                .min_w_0()
                 .text_size(theme.text(Text::Label))
                 .text_color(theme.muted_foreground),
         )
@@ -150,7 +150,7 @@ impl SettingsView {
                         Button::new("sample-rate-change")
                             .label(t!("settings-sample-rate-change"))
                             .small()
-                            .outline()
+                            .secondary()
                             .icon("icons/link.svg")
                             .on_click(move |_, _, cx| cx.open_url(&uri)),
                     )
@@ -159,17 +159,18 @@ impl SettingsView {
         .into_any_element()
     }
 
-    /// The switch that has a direct output run at the sample rate of each track. It means nothing
-    /// on a shared output, whose rate is every other app's too, and says so until a direct one is
-    /// chosen.
+    /// The switch that has the output run at the sample rate of each track. A shared output on
+    /// macOS and Windows cannot, since its rate is every other app's too, and the row says so until
+    /// a direct one is chosen. On a sound server the detail says the server may still convert.
     pub(super) fn match_rate_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let outputs = self.outputs.read(cx);
         let on = outputs.match_rate(cx);
-        let available = outputs.direct_chosen();
+        let available = outputs.match_rate_available();
         let locked = outputs.switching();
-        let detail = match available {
-            true => t!("settings-match-rate-detail"),
-            false => t!("settings-match-rate-direct-only"),
+        let detail = match (available, outputs.direct_chosen()) {
+            (true, true) => t!("settings-match-rate-detail"),
+            (true, false) => t!("settings-match-rate-server-detail"),
+            (false, _) => t!("settings-match-rate-direct-only"),
         };
 
         Row::switch(
@@ -255,7 +256,7 @@ impl SettingsView {
             .min_h(theme.metrics.list_row)
             .mx_neg_3()
             .px_3()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .cursor_pointer()
             .on_click(|_, _, cx| navigate(Destination::Equalizer, cx))
             .when_some(note.clone(), |row, note| row.aria_description(note))
@@ -263,8 +264,7 @@ impl SettingsView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .child(t!("settings-equalizer")),
+                    .child(ui::ClippedText::new("title", t!("settings-equalizer"))),
             )
             .children(note.map(|note| ui::Hint::new("settings-equalizer-soloist", note).warning()))
             .child(

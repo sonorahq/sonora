@@ -4,6 +4,7 @@ use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, TextAlign};
 use i18n::t;
+use logic::tables::within;
 use music::ItemId;
 use music::Playlist;
 use state::{
@@ -13,11 +14,10 @@ use state::{
 use ui::rank::{ESSENTIAL, HANDY, NICE, SPARE};
 use ui::{Cell, ColumnSpec, Menu, Pin, PinKind, Sort, TableSource, Width};
 
+use crate::shared::account::account_page;
 use crate::shared::blend::{self, Joined, Reach};
 use crate::shared::cards::{folder_pin, holding};
-use crate::shared::cells::{
-    self, ArtworkCell, DATE, IndexCell, LinkCell, NUMBER, TRAILING, TextCell,
-};
+use crate::shared::cells::{ArtworkCell, DATE, IndexCell, LinkCell, NUMBER, TRAILING, TextCell};
 use crate::shared::format;
 use crate::shared::menus::{Item, ItemMenu};
 use crate::shared::pins::Pinned as _;
@@ -86,6 +86,8 @@ pub(super) struct PlaylistSource {
     library: Entity<Library>,
     playback: Entity<Playback>,
     owned: bool,
+    /// Keep only the playlists the provider fills from rules.
+    smart: bool,
     /// The span of track counts the Tracks filter keeps, or every playlist while it is unset.
     tracks_span: Option<(f32, f32)>,
     /// Keep only playlists that were downloaded whole.
@@ -107,6 +109,7 @@ impl PlaylistSource {
             playback,
             menu,
             owned: false,
+            smart: false,
             tracks_span: None,
             downloaded: false,
             reach: Reach::default(),
@@ -156,10 +159,10 @@ impl PlaylistSource {
     /// Whether `playlist` stays on the page under the filters and the `query`.
     fn keeps(&self, playlist: &Playlist, query: &str, cx: &App) -> bool {
         (!self.owned || playlist.owned)
+            && (!self.smart || playlist.smart)
             && self.reach.keeps(&playlist.id)
-            && self.tracks_span.is_none_or(|(low, high)| {
-                let count = playlist.track_count as f32;
-                playlist.track_count > 0 && count >= low - 0.5 && count <= high + 0.5
+            && self.tracks_span.is_none_or(|span| {
+                playlist.track_count > 0 && within(playlist.track_count as f32, span)
             })
             && (!(self.downloaded || Network::downloads_only(Shelf::of(&playlist.id), cx))
                 || downloaded(&playlist.id, cx))
@@ -349,7 +352,16 @@ impl TableSource for PlaylistSource {
             key: "filter-owned",
             label: t!("filter-owned"),
             on: self.owned,
+            idle: false,
         }));
+        if self.smart || self.playlists(cx).iter().any(|playlist| playlist.smart) {
+            axes.push(Filter::Flag(FlagAxis {
+                key: "filter-smart",
+                label: t!("filter-smart"),
+                on: self.smart,
+                idle: false,
+            }));
+        }
         // Offline mode already keeps the shelf to its downloads, so the filter would do nothing.
         let offered = self.downloaded || !Sonora::global(cx).downloads.read(cx).is_empty();
         if offered && !self.downloads_only(cx) {
@@ -357,6 +369,7 @@ impl TableSource for PlaylistSource {
                 key: "filter-downloaded",
                 label: t!("filter-downloaded"),
                 on: self.downloaded,
+                idle: false,
             }));
         }
         axes.extend(self.reach.axes(self.playlists(cx).mixed()));
@@ -376,12 +389,17 @@ impl TableSource for PlaylistSource {
                 self.owned = value;
                 true
             }
+            FilterChange::Flag("filter-smart", value) => {
+                self.smart = value;
+                true
+            }
             FilterChange::Flag("filter-downloaded", value) => {
                 self.downloaded = value;
                 true
             }
             FilterChange::Reset => {
                 self.owned = false;
+                self.smart = false;
                 self.tracks_span = None;
                 self.downloaded = false;
                 self.reach = Reach::default();
@@ -392,7 +410,11 @@ impl TableSource for PlaylistSource {
     }
 
     fn filtered(&self, _cx: &App) -> bool {
-        self.owned || self.tracks_span.is_some() || self.downloaded || self.reach.active()
+        self.owned
+            || self.smart
+            || self.tracks_span.is_some()
+            || self.downloaded
+            || self.reach.active()
     }
 
     fn playing(&self, row: usize, cx: &App) -> bool {
@@ -459,19 +481,14 @@ impl TableSource for PlaylistSource {
                 .text_color(theme.foreground)
                 .local(self.marks_local(cx) && Shelf::of(&playlist.id).local())
                 .into_any_element(),
-            PlaylistField::Owner => match playlist.owner_id.is_empty() {
-                true => TextCell::new(&cell, playlist.owner.clone())
-                    .text_color(muted)
-                    .into_any_element(),
-                false => LinkCell::new(
-                    &cell,
-                    "playlist-owner",
-                    playlist.owner.clone(),
-                    cells::account(playlist.owner_id.clone(), Shelf::of(&playlist.id), cx),
-                )
-                .text_color(muted)
-                .into_any_element(),
-            },
+            PlaylistField::Owner => LinkCell::new(
+                &cell,
+                "playlist-owner",
+                playlist.owner.clone(),
+                account_page(&playlist.owner_id, Shelf::of(&playlist.id), cx),
+            )
+            .text_color(muted)
+            .into_any_element(),
             PlaylistField::TrackCount => match playlist.track_count == 0 && !playlist.owned {
                 true => cell.frame().into_any_element(),
                 false => TextCell::new(&cell, format!("{}", playlist.track_count))

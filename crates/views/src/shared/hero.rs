@@ -3,33 +3,44 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Global, MouseButton,
-    MouseDownEvent, Pixels, Rems, SharedString, TextShadow, Window, div, px, relative, rems,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Global, Hsla,
+    MouseButton, MouseDownEvent, Pixels, Rems, SharedString, TextShadow, Window, div, px, relative,
+    rems,
 };
 use i18n::t;
 use music::{Album, Track, TrackId};
 use state::{Origin, Playback};
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, Label, MenuItem, Perch, Pin,
-    Pinnable as _, Skeleton, TableState, Tails as _, Text, Theme, Tipped as _, smoothstep, snapped,
+    Pinnable as _, Skeleton, Smooth as _, TableState, Text, Theme, Tipped as _, mix, smoothstep,
+    snapped,
 };
 
-use crate::shared::tracks::{TrackSource, TrackTable as _};
+use crate::chrome::Chrome;
+use crate::shared::tracks::{TrackSource, TrackTable as _, track_playback};
 
+/// How wide a hero's cover stands, as a share of the content area, between the two sizes the
+/// metrics hold it to.
+const COVER_SHARE: f32 = 0.24;
 /// How wide the skeleton bars of a pending hero reach, for the title, the meta line and the
 /// row of actions.
 const TITLE_SKELETON: Pixels = px(240.);
 const META_SKELETON: Pixels = px(180.);
 const ACTION_SKELETON: Pixels = px(96.);
 /// The space between the cover and the text beside it.
-const COVER_GAP: Rems = rems(1.25);
+const COVER_GAP: Rems = rems(1.75);
 /// The room under the cover of a hero that stands at rest.
-const COVER_FOOT: Rems = rems(1.5);
+const COVER_FOOT: Rems = rems(1.75);
 /// The space between the lines of a hero's text at rest: the eyebrow, the title, the meta and
 /// the actions.
-const LINE_GAP: Rems = rems(0.5);
+const LINE_GAP: Rems = rems(0.375);
+/// The text size of the line of facts under the title.
+const META: Text = Text::Label;
 /// The room the actions keep above them at rest, on top of the space between the lines.
-const ACTIONS_LIFT: Rems = rems(0.25);
+const ACTIONS_LIFT: Rems = rems(1.);
+/// How far above the cover's foot the actions stand at rest. Capsules standing right on the edge of
+/// a square cover look as if they hung below it.
+const ACTIONS_RAISE: Rems = rems(0.5);
 /// How far the eyebrow drifts up as it fades out of a folding hero.
 const EYEBROW_DRIFT: Pixels = px(6.);
 /// The part of a hero's fold the eyebrow fades out over.
@@ -38,6 +49,9 @@ const EYEBROW_FADE: f32 = 0.35;
 /// `ACTIONS_DRIFT`. They are gone before those at the right edge come.
 const ACTIONS_OUT: f32 = 0.42;
 const ACTIONS_DRIFT: Pixels = px(6.);
+/// How much of the room over the actions closes as they leave, which keeps them inside the hero
+/// as it gets shorter.
+const ACTIONS_CLOSE: f32 = 0.5;
 /// Where in a hero's fold its actions start to come in at the right edge, the part of it they
 /// take to fade in, and how far right of the edge they slide in from. The text makes way for
 /// them between `ACTIONS_OUT` and `ACTIONS_IN`, while no actions stand at all.
@@ -124,19 +138,25 @@ pub(crate) fn release_date_label(value: music::ReleaseDate) -> SharedString {
     }
 }
 
-/// The line of facts under a hero title, joined by bullets. Its text items reach screen readers
+/// The line of facts under a hero title, joined by dots. Its text items reach screen readers
 /// as labels, while an element item has to name itself.
 #[derive(IntoElement, Default)]
 pub(crate) struct HeroMetaStrip {
     items: Vec<MetaItem>,
     /// The room kept around a strip held to one line, see [`HeroMetaStrip::one_line`].
     one_line: Option<Pixels>,
+    /// How far the lead has sunk into the colour of the facts after it, from 0 to 1.
+    sunk: f32,
 }
+
+/// Draws the fact a strip leads with in the colour the strip gives it.
+type Lead = Box<dyn FnOnce(Hsla) -> AnyElement>;
 
 /// One fact on a `HeroMetaStrip`.
 enum MetaItem {
     Text(SharedString),
     Element(AnyElement),
+    Lead(Lead),
 }
 
 impl HeroMetaStrip {
@@ -146,6 +166,21 @@ impl HeroMetaStrip {
 
     pub(crate) fn text(mut self, text: impl Into<SharedString>) -> Self {
         self.items.push(MetaItem::Text(text.into()));
+        self
+    }
+
+    /// Adds who made what the page shows, brighter than the other facts. `draw` is given its
+    /// colour.
+    pub(crate) fn lead<E: IntoElement>(mut self, draw: impl FnOnce(Hsla) -> E + 'static) -> Self {
+        let draw: Lead = Box::new(move |color| draw(color).into_any_element());
+        self.items.push(MetaItem::Lead(draw));
+        self
+    }
+
+    /// Sinks the lead into the colour of the other facts by `sunk`. A folded header stands the
+    /// strip right under the title, where two bright names would compete.
+    fn sunk(mut self, sunk: f32) -> Self {
+        self.sunk = sunk;
         self
     }
 
@@ -172,20 +207,22 @@ impl RenderOnce for HeroMetaStrip {
             .items_center()
             .min_w_0()
             .gap_1()
-            .text_size(theme.text(Text::Small))
+            .text_size(theme.text(META))
             .text_color(theme.muted_foreground)
             .when_some(self.one_line, |strip, room| {
                 // A second line starts below the room, so not even its shadow reaches the clip.
                 strip
-                    .h(line(theme.text(Text::Small), window) + room * 2.)
+                    .h(line(theme.text(META), window) + room * 2.)
                     .p(room)
                     .m(-room)
                     .gap_y(room * 2.)
                     .overflow_hidden()
             });
 
+        let lead = mix(theme.foreground, theme.muted_foreground, self.sunk);
         for (index, item) in self.items.into_iter().enumerate() {
             let item = match item {
+                MetaItem::Lead(draw) => draw(lead),
                 MetaItem::Text(text) => Label::new(text)
                     .spoken(("hero-meta", index))
                     .flex_none()
@@ -198,7 +235,7 @@ impl RenderOnce for HeroMetaStrip {
                     .flex_none()
                     .items_center()
                     .gap_1()
-                    .when(index > 0, |this| this.child("•"))
+                    .when(index > 0, |this| this.child("·"))
                     .child(item),
             );
         }
@@ -291,7 +328,7 @@ impl HeroPlayButton {
         self
     }
 
-    /// The Shuffle button beside Play: an icon-only outline button that turns shuffle on and
+    /// The Shuffle button beside Play: an icon-only grey button that turns shuffle on and
     /// starts the tracks from a random one, never mirroring the transport state.
     pub(crate) fn shuffle(
         id: impl Into<ElementId>,
@@ -336,11 +373,26 @@ impl HeroPlayButton {
     }
 
     /// How wide the button draws, the same whatever its label says.
-    pub(crate) fn width(&self, window: &Window) -> Pixels {
+    pub(crate) fn width(&self, window: &mut Window, cx: &App) -> Pixels {
         match self.shuffled {
-            true => Button::width(std::iter::empty::<SharedString>(), window),
-            false => Button::width(Self::labels(), window),
+            true => cx.theme().metrics.control,
+            false => Self::face(self.id.clone(), false).measure(window, cx),
         }
+    }
+
+    /// The Play button as it looks while its tracks play and while they do not.
+    fn face(id: ElementId, playing: bool) -> Button {
+        let [play, pause] = Self::labels();
+        let reserve = [play.clone(), pause.clone()];
+        let (label, icon) = match playing {
+            true => (pause, "icons/pause-filled.svg"),
+            false => (play, "icons/play-filled.svg"),
+        };
+        Button::new(id)
+            .label(label)
+            .reserve(reserve)
+            .icon(icon)
+            .primary()
     }
 
     /// The shuffle as a menu item, for a hero whose Shuffle button folded into its overflow
@@ -366,7 +418,7 @@ impl HeroPlayButton {
         Button::new(self.id)
             .icon("icons/shuffle.svg")
             .tooltip("player-shuffle")
-            .outline()
+            .secondary()
             .disabled(disabled)
             .on_click(move |_, _, cx| {
                 playback.update(cx, |playback, cx| listing.start(playback, true, cx));
@@ -383,29 +435,20 @@ impl RenderOnce for HeroPlayButton {
             let playback = self.playback.read(cx);
             match self.listing.whence(cx) {
                 Some(origin) => playback.playing_from(&origin, cx),
-                None => playback
-                    .track()
-                    .and_then(|track| track.id.as_ref())
-                    .filter(|current| self.listing.holds(current, cx))
-                    .and_then(|_| playback.control()),
+                None => {
+                    let (current, control) = track_playback(playback, cx);
+                    current
+                        .filter(|current| self.listing.holds(current, cx))
+                        .and(control)
+                }
             }
-        };
-        let [play, pause] = Self::labels();
-        let reserve = [play.clone(), pause.clone()];
-        let (label, icon) = match playing {
-            Some(true) => (pause, "icons/pause-filled.svg"),
-            Some(false) | None => (play, "icons/play-filled.svg"),
         };
         let disabled = !self.listing.can_start(cx);
         let listing = self.listing;
         let playback = self.playback;
 
         div().flex().child(
-            Button::new(self.id)
-                .label(label)
-                .reserve(reserve)
-                .icon(icon)
-                .primary()
+            Self::face(self.id, playing == Some(true))
                 .disabled(disabled)
                 .on_click(move |_, _, cx| {
                     playback.update(cx, |playback, cx| match playing {
@@ -420,6 +463,8 @@ impl RenderOnce for HeroPlayButton {
 type DragStart = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type CoverHandler = dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static;
 type CoverClick = Box<CoverHandler>;
+/// Draws what stands where a hero has no cover, as wide as the cover would be.
+type StandIn = Box<dyn Fn(Pixels) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub(crate) struct PageHero {
@@ -428,6 +473,7 @@ pub(crate) struct PageHero {
     cover: Option<String>,
     cover_preview: Option<String>,
     fallback: Option<SharedString>,
+    stand_in: Option<StandIn>,
     /// A glyph laid over the cover, see [`PageHero::glyph`].
     glyph: Option<SharedString>,
     accent: bool,
@@ -494,6 +540,7 @@ impl PageHero {
             cover: None,
             cover_preview: None,
             fallback: None,
+            stand_in: None,
             glyph: None,
             accent: false,
             eyebrow: None,
@@ -513,7 +560,15 @@ impl PageHero {
 
     /// The width a hero `width` wide leaves beside its cover for the title and the actions.
     pub(crate) fn room(width: Pixels, window: &Window, cx: &App) -> Pixels {
-        width - cx.theme().metrics.cover - COVER_GAP.to_pixels(window.rem_size())
+        width - Self::cover_side(window, cx) - COVER_GAP.to_pixels(window.rem_size())
+    }
+
+    /// How wide the cover of a hero at rest stands on the page as wide as it is now. It gives way
+    /// on a narrow page, so the title and the actions keep their room.
+    pub(crate) fn cover_side(window: &Window, cx: &App) -> Pixels {
+        let metrics = cx.theme().metrics;
+        let side = Chrome::content(window, cx) * COVER_SHARE;
+        snapped(side.clamp(metrics.hero_small, metrics.hero), window)
     }
 
     pub(crate) fn pin(mut self, pin: Option<Pin>) -> Self {
@@ -556,19 +611,15 @@ impl PageHero {
         self
     }
 
-    /// The corner radius of the hero cover at rest.
-    fn cover_radius(theme: &Theme) -> Pixels {
-        theme.radius * 1.5
-    }
-
-    /// The shape the clickable hero cover drew with last, or its shape at rest before one has
-    /// drawn.
+    /// The shape the clickable hero cover drew with last, or its largest one at rest before one
+    /// has drawn.
     pub(crate) fn drawn_cover(cx: &App) -> CoverShape {
+        let theme = cx.theme();
         cx.try_global::<DrawnCover>()
             .and_then(|drawn| drawn.0)
             .unwrap_or_else(|| CoverShape {
-                side: cx.theme().metrics.cover,
-                radius: Self::cover_radius(cx.theme()),
+                side: theme.metrics.hero,
+                radius: theme.cover_radius(theme.metrics.hero),
             })
     }
 
@@ -581,6 +632,12 @@ impl PageHero {
 
     pub(crate) fn fallback(mut self, icon: impl Into<SharedString>) -> Self {
         self.fallback = Some(icon.into());
+        self
+    }
+
+    /// Draws `stand_in` in the place of a cover the hero has none of, instead of a glyph.
+    pub(crate) fn stand_in(mut self, stand_in: impl Fn(Pixels) -> AnyElement + 'static) -> Self {
+        self.stand_in = Some(Box::new(stand_in));
         self
     }
 
@@ -641,7 +698,7 @@ impl PageHero {
 
     /// The heights the hero folds between when a page pins it over its top.
     pub(super) fn fold_heights(&self, window: &Window, cx: &App) -> FoldHeights {
-        self.folding(window, cx.theme()).heights()
+        self.folding(window, cx).heights()
     }
 
     /// Draws the hero pinned over a page as its header, `progress` of the way from standing at
@@ -653,20 +710,22 @@ impl PageHero {
         self
     }
 
-    fn folding(&self, window: &Window, theme: &Theme) -> Folding {
+    fn folding(&self, window: &Window, cx: &App) -> Folding {
         let lines = Lines {
             eyebrow: self.eyebrow.is_some(),
             meta: self.meta.is_some() || self.pending,
             actions: !self.actions.is_empty() || self.pending,
         };
-        Folding::of(lines, window, theme)
+        Folding::of(lines, Self::cover_side(window, cx), window, cx.theme())
     }
 }
 
 impl RenderOnce for PageHero {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
-        let folding = self.folding(window, &theme);
+        let folding = self.folding(window, cx);
+        let acts = folding.lines.actions;
+        let resting = Self::cover_side(window, cx);
         let pose = self
             .fold
             .map(|(progress, above)| folding.at(progress, above));
@@ -674,8 +733,8 @@ impl RenderOnce for PageHero {
         let (art, radius, title_size, shade) = match pose {
             Some(pose) => (pose.cover, pose.radius, pose.title_size, pose.shade),
             None => (
-                theme.metrics.cover,
-                Self::cover_radius(&theme),
+                resting,
+                theme.cover_radius(resting),
                 theme.text(Text::Display),
                 1.,
             ),
@@ -713,6 +772,7 @@ impl RenderOnce for PageHero {
             .min_w_0()
             .min_h(art)
             .justify_end()
+            .when(acts, |column| column.pb(ACTIONS_RAISE))
             .gap(LINE_GAP)
             .line_height(relative(LEADING));
         let eyebrow = self.eyebrow.map(|eyebrow| {
@@ -725,7 +785,7 @@ impl RenderOnce for PageHero {
             let cover = Skeleton::new()
                 .flex_none()
                 .size(art)
-                .rounded(radius)
+                .smooth(radius)
                 .when(self.circle, |skeleton| skeleton.rounded_full())
                 .when_some(pose, |skeleton, pose| skeleton.mt(pose.cover_top));
             let title = Skeleton::new().w(TITLE_SKELETON).max_w_full().h(title_size);
@@ -735,14 +795,14 @@ impl RenderOnce for PageHero {
                 Some(pose) => Column {
                     eyebrow,
                     title: skeleton_line(title_size).max_w_full().child(title),
-                    meta: Some(skeleton_line(theme.text(Text::Small)).child(meta)),
+                    meta: Some(skeleton_line(theme.text(META)).child(meta)),
                     actions: Some(Actions::known(actions, ACTION_SKELETON)),
                 }
                 .place(&pose, &folding, window),
                 None => column
                     .children(eyebrow)
                     .child(skeleton_line(title_size).child(title))
-                    .child(skeleton_line(theme.text(Text::Small)).child(meta))
+                    .child(skeleton_line(theme.text(META)).child(meta))
                     .child(div().pt(ACTIONS_LIFT).child(actions)),
             };
             return row.child(cover).child(placeholder);
@@ -755,13 +815,12 @@ impl RenderOnce for PageHero {
                     Artwork::new(url)
                         .size(art)
                         .corner_radius(radius)
+                        .animated(true)
                         .when(self.circle, Artwork::circle)
                         .when_some(self.fallback.clone(), Artwork::fallback)
                         .when(self.accent, Artwork::accent)
                         // A folding cover keeps the decode it stands at rest with.
-                        .when(pose.is_some(), |artwork| {
-                            artwork.sampled_at(theme.metrics.cover)
-                        })
+                        .when(pose.is_some(), |artwork| artwork.sampled_at(resting))
                 };
                 let artwork = match preview {
                     Some(preview) => div()
@@ -775,11 +834,12 @@ impl RenderOnce for PageHero {
                                 .child(artwork(self.cover).overlay()),
                         )
                         .into_any_element(),
-                    None => match (self.glyph, self.cover.is_some()) {
-                        (Some(glyph), true) => {
-                            ui::marked(artwork(self.cover), art, radius, glyph, cx)
+                    None => match (self.cover, self.glyph, self.stand_in) {
+                        (Some(cover), Some(glyph), _) => {
+                            ui::marked(artwork(Some(cover)), art, radius, glyph, cx)
                         }
-                        _ => artwork(self.cover).into_any_element(),
+                        (None, _, Some(stand_in)) => stand_in(art),
+                        (cover, ..) => artwork(cover).into_any_element(),
                     },
                 };
                 // A placeholder tile is see-through, so over a banner the page colour under it
@@ -787,7 +847,7 @@ impl RenderOnce for PageHero {
                 let artwork = div()
                     .map(|this| match self.circle {
                         true => this.rounded_full(),
-                        false => this.rounded(radius),
+                        false => this.smooth(radius),
                     })
                     .when(self.shadowed, |this| this.bg(theme.background))
                     .child(artwork);
@@ -829,7 +889,7 @@ impl RenderOnce for PageHero {
                     .gap_3()
                     .min_w_0()
                     .text_size(title_size)
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(
                         div()
                             .id((self.id.clone(), "title"))
@@ -837,17 +897,7 @@ impl RenderOnce for PageHero {
                             .aria_level(1)
                             .aria_label(self.title.clone())
                             .min_w_0()
-                            .truncate()
-                            .tails()
-                            .when_some(shadow, |this, shadow| {
-                                // The title clips its line, so it takes room for the
-                                // shadow inside the clip and hands it back as margin.
-                                this.text_shadow(shadow)
-                                    .pt(SHADOW_ROOM)
-                                    .mt(-SHADOW_ROOM)
-                                    .px(SHADOW_ROOM)
-                                    .mx(-SHADOW_ROOM)
-                            })
+                            .when_some(shadow, |this, shadow| this.text_shadow(shadow))
                             .when_some(drag_start, |this, drag_start: Rc<DragStart>| {
                                 this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                                     drag_start(event, window, cx)
@@ -883,7 +933,9 @@ impl RenderOnce for PageHero {
                         Column {
                             eyebrow,
                             title,
-                            meta: self.meta.map(|strip| meta(strip.one_line(SHADOW_ROOM))),
+                            meta: self
+                                .meta
+                                .map(|strip| meta(strip.one_line(SHADOW_ROOM).sunk(pose.sunk))),
                             actions,
                         }
                         .place(&pose, &folding, window)
@@ -938,7 +990,7 @@ struct Folding {
     /// How far the text at rest stands below where the lines stacked on the actions would put
     /// it, to land on the pixel a column of them lands on.
     settle: Pixels,
-    /// The height of the meta line and of the eyebrow.
+    /// The height of the meta line.
     small: Pixels,
     /// The height of the actions.
     control: Pixels,
@@ -946,9 +998,14 @@ struct Folding {
     spacing: Pixels,
     /// The extra room above the actions at rest.
     lift: Pixels,
+    /// How far above the cover's foot the text and its actions stand at rest, nothing without
+    /// actions.
+    raise: Pixels,
     /// The space the text leaves before the actions where they stand beside it.
     aside: Pixels,
     lines: Lines,
+    /// How many device pixels a logical one spans.
+    scale: f32,
 }
 
 /// A folding hero at one point of its fold. Placements are measured from the top of the
@@ -986,11 +1043,25 @@ struct Pose {
     beside: f32,
     /// How much wider the text column stands than at rest, as the cover and its gap shrink.
     grown: Pixels,
-    /// How opaque the eyebrow stands, and how far it has drifted up.
+    /// How opaque the eyebrow stands, and how far above the box's foot. It drifts up as it fades.
     eyebrow: f32,
-    drift: Pixels,
+    eyebrow_foot: Pixels,
     /// How strong the text shadows still are.
     shade: f32,
+    /// How far the lead of the meta line has sunk into the facts after it.
+    sunk: f32,
+}
+
+impl Pose {
+    /// The places that stand on whole device pixels at either end of a fold.
+    const PLACES: [fn(&mut Self) -> &mut Pixels; 6] = [
+        |pose| &mut pose.cover_top,
+        |pose| &mut pose.title_top,
+        |pose| &mut pose.meta_top,
+        |pose| &mut pose.below_top,
+        |pose| &mut pose.edge_top,
+        |pose| &mut pose.eyebrow_foot,
+    ];
 }
 
 /// The parts of a folding hero's text column, which it places for a pose.
@@ -1011,12 +1082,18 @@ struct Actions {
 }
 
 impl Folding {
-    fn of(lines: Lines, window: &Window, theme: &Theme) -> Self {
+    /// The fold of a hero that stands `lines` beside a cover `cover` across at rest.
+    fn of(lines: Lines, cover: Pixels, window: &Window, theme: &Theme) -> Self {
         let metrics = theme.metrics;
         let rem = window.rem_size();
         let spacing = LINE_GAP.to_pixels(rem);
         let lift = ACTIONS_LIFT.to_pixels(rem);
-        let small = line(theme.text(Text::Small), window);
+        let raise = match lines.actions {
+            true => ACTIONS_RAISE.to_pixels(rem),
+            false => Pixels::ZERO,
+        };
+        let small = line(theme.text(META), window);
+        let eyebrow = line(theme.text(Text::Small), window);
         let display = theme.text(Text::Display);
         let title = match lines.meta {
             // A title with a line under it takes a row title's size, so the two lines stand as
@@ -1032,7 +1109,7 @@ impl Folding {
             };
         // At rest the text stands as a column of its own, one line after another.
         let column = [
-            lines.eyebrow.then_some(small),
+            lines.eyebrow.then_some(eyebrow),
             Some(title_line.0),
             lines.meta.then_some(small),
             lines.actions.then_some(lift + metrics.control),
@@ -1041,15 +1118,18 @@ impl Folding {
         .flatten()
         .fold(-spacing, |column, line| column + spacing + line);
         let mut folding = Self {
-            cover: metrics.cover,
-            rest: snapped(metrics.cover.max(column), window),
+            cover,
+            rest: snapped(cover.max(column + raise), window),
             foot: snapped(COVER_FOOT.to_pixels(rem), window),
-            gap: COVER_GAP.to_pixels(rem),
-            thumb: metrics.table_thumb,
-            thumb_gap: metrics.pad * 1.5,
+            gap: window.pixel_snap(COVER_GAP.to_pixels(rem)),
+            thumb: window.pixel_snap(metrics.table_thumb),
+            thumb_gap: window.pixel_snap(metrics.pad * 1.5),
             pad: snapped(metrics.pad * 1.25, window),
             inner: snapped(metrics.table_thumb.max(metrics.control).max(stack), window),
-            radius: radii(theme),
+            radius: (
+                theme.cover_radius(cover),
+                theme.cover_radius(metrics.table_thumb),
+            ),
             title: (display, title),
             title_line,
             settle: Pixels::ZERO,
@@ -1057,8 +1137,10 @@ impl Folding {
             control: metrics.control,
             spacing,
             lift,
+            raise,
             aside: metrics.pad * 2.,
             lines,
+            scale: window.scale_factor(),
         };
         // A column rounds the edges it stacks up to the nearest pixel, while a length set by hand
         // rounds a half toward zero, so the text takes the column's pixel before it is placed.
@@ -1081,8 +1163,8 @@ impl Folding {
         (self.inner - self.title_line.1 - self.small).max(Pixels::ZERO)
     }
 
-    /// Where the title's line starts at rest and compact. At rest the actions stand on the
-    /// foot, the meta above them and the title above that; compact, the title and the meta stand
+    /// Where the title's line starts at rest and compact. At rest the actions stand just
+    /// off the foot, the meta above them and the title above that; compact, the title and the meta stand
     /// in the middle beside the cover.
     fn title_tops(&self) -> (Pixels, Pixels) {
         let actions = match self.lines.actions {
@@ -1094,7 +1176,7 @@ impl Folding {
             false => (Pixels::ZERO, Pixels::ZERO),
         };
         (
-            self.rest - actions - rest_meta - self.title_line.0 + self.settle,
+            self.rest - self.raise - actions - rest_meta - self.title_line.0 + self.settle,
             (self.inner - self.title_line.1 - compact_meta) / 2.,
         )
     }
@@ -1125,7 +1207,32 @@ impl Folding {
     /// scroll, so the hero's foot stays on the content below it; the type and the places it
     /// settles into ease in and out. The actions under the meta are gone before those at the
     /// right edge come, so only one row of them ever stands.
+    ///
+    /// Every part stands on whole device pixels at either end. gpui keeps a moving part as far off
+    /// the grid as it was when it started and eases it on only once it stops, so one that started
+    /// or ended between pixels would still creep after the page has landed.
     fn at(&self, progress: f32, above: Pixels) -> Pose {
+        let [rest, compact] = [0., 1.].map(|end| self.between(end, above));
+        let mut pose = self.between(progress, above);
+        for place in Pose::PLACES {
+            let [rest, compact] = [rest, compact].map(|mut end| {
+                let at = *place(&mut end);
+                self.whole(at) - at
+            });
+            *place(&mut pose) += lerp(rest, compact, progress.clamp(0., 1.));
+        }
+        pose
+    }
+
+    /// The whole device pixel gpui lays the length `at` out on, which takes a half toward zero.
+    fn whole(&self, at: Pixels) -> Pixels {
+        let device = at.as_f32() * self.scale;
+        px((device.abs() - 0.5).ceil().copysign(device) / self.scale)
+    }
+
+    /// The hero `progress` of the way through its fold, before [`Self::at`] stands its ends on
+    /// whole pixels.
+    fn between(&self, progress: f32, above: Pixels) -> Pose {
         let linear = progress.clamp(0., 1.);
         let eased = smoothstep(linear);
         let art = lerp(self.rest, self.inner, linear);
@@ -1164,8 +1271,10 @@ impl Folding {
             scaling: linear > 0. && linear < 1. && self.title.0 != self.title.1,
             meta_top,
             below: 1. - leaving,
-            // The actions stand on the foot at rest, where the text's settle does not reach.
-            below_top: text_bottom - self.settle * (1. - eased) + self.spacing + self.lift
+            // The actions stand off the foot at rest, where the text's settle does not reach.
+            below_top: text_bottom - self.settle * (1. - eased)
+                + self.spacing
+                + self.lift * (1. - ACTIONS_CLOSE * leaving)
                 - ACTIONS_DRIFT * leaving,
             edge: coming,
             edge_top: (art - self.control) / 2.,
@@ -1173,8 +1282,9 @@ impl Folding {
             beside: smoothstep((linear - ACTIONS_OUT) / (ACTIONS_IN - ACTIONS_OUT)),
             grown: (self.cover - cover) + (self.gap - gap),
             eyebrow: 1. - fade,
-            drift: EYEBROW_DRIFT * fade,
+            eyebrow_foot: art - title_top + self.spacing + EYEBROW_DRIFT * fade,
             shade: 1. - smoothstep(linear / SHADOW_FADE),
+            sunk: smoothstep(linear),
         }
     }
 }
@@ -1197,19 +1307,23 @@ impl Column {
             true => (pose.title_line - line(pose.title_size, window)) / 2.,
             false => Pixels::ZERO,
         };
+        let room = folding.whole(SHADOW_ROOM);
         div()
             .relative()
             .flex_1()
             .min_w_0()
             .h(pose.art)
             .line_height(relative(LEADING))
-            .children(self.eyebrow.filter(|_| pose.eyebrow > 0.).map(|eyebrow| {
+            // The eyebrow keeps its place while it is out of sight, since one that came back
+            // halfway through a fold would start between pixels.
+            .children(self.eyebrow.map(|eyebrow| {
                 eyebrow
                     .absolute()
                     .left_0()
                     .right_0()
-                    .bottom(pose.art - pose.title_top + folding.spacing + pose.drift)
+                    .bottom(pose.eyebrow_foot)
                     .opacity(pose.eyebrow)
+                    .when(pose.eyebrow <= 0., |this| this.invisible())
             }))
             // Opting out on an inset wrapper whose own origin stays on the grid keeps the title's
             // fractional top and unhinted outlines off the grid for the whole fold.
@@ -1231,19 +1345,14 @@ impl Column {
             .children(self.meta.map(|meta| {
                 div()
                     .absolute()
-                    .top(pose.meta_top - SHADOW_ROOM)
-                    .left(-SHADOW_ROOM)
+                    .top(pose.meta_top - room)
+                    .left(-room)
                     .right(meta_clip)
-                    .h(folding.small + SHADOW_ROOM * 2.)
+                    .h(folding.small + room * 2.)
                     .when(overhang > Pixels::ZERO, |this| this.overflow_hidden())
-                    .child(
-                        meta.absolute()
-                            .top(SHADOW_ROOM)
-                            .left(SHADOW_ROOM)
-                            .right(-overhang),
-                    )
+                    .child(meta.absolute().top(room).left(room).right(-overhang))
             }))
-            .children(self.actions.and_then(|actions| actions.place(pose)))
+            .children(self.actions.map(|actions| actions.place(pose)))
     }
 }
 
@@ -1275,11 +1384,12 @@ impl Actions {
 
     /// Stands the row where `pose` puts it: under the meta in its own order near rest, or
     /// centred against the right edge in the reverse order near compact. In between it stands
-    /// nowhere, so the buttons are never laid out twice in one frame. A row the text has not
-    /// made way for yet, since it was never measured, stands unseen for the frame it takes.
-    fn place(self, pose: &Pose) -> Option<Div> {
-        let (row, alpha) = match (pose.below > 0., pose.edge > 0.) {
-            (true, _) => (
+    /// unseen under the meta, since a row that came back halfway through a fold would start
+    /// between pixels. A row the text has not made way for yet, since it was never measured,
+    /// stands unseen for the frame it takes.
+    fn place(self, pose: &Pose) -> Div {
+        let (row, alpha) = match pose.edge > 0. {
+            false => (
                 div()
                     .absolute()
                     .left_0()
@@ -1287,7 +1397,7 @@ impl Actions {
                     .child(action_row(self.buttons)),
                 pose.below,
             ),
-            (false, true) => (
+            true => (
                 div()
                     .absolute()
                     .right(-pose.slide)
@@ -1298,10 +1408,11 @@ impl Actions {
                     None => 0.,
                 },
             ),
-            (false, false) => return None,
         };
-        let row = row.when(alpha < 1., |row| row.opacity(alpha));
-        Some(match self.measured {
+        let row = row
+            .when(alpha < 1., |row| row.opacity(alpha))
+            .when(alpha <= 0., |row| row.invisible());
+        match self.measured {
             Some(measured) => row.on_children_prepainted(move |bounds, _, cx| {
                 let Some(bounds) = bounds.first() else {
                     return;
@@ -1315,15 +1426,8 @@ impl Actions {
                 }
             }),
             None => row,
-        })
+        }
     }
-}
-
-/// The cover's corner radius at rest and compact under `theme`. Compact it rounds as a table
-/// row's cover does, so a square cover stays square under round corners rather than turning
-/// into a circle that reads as an artist's.
-fn radii(theme: &Theme) -> (Pixels, Pixels) {
-    (PageHero::cover_radius(theme), Artwork::rounding_for(theme))
 }
 
 /// A hero's buttons side by side, in the order given.
@@ -1361,15 +1465,15 @@ mod tests {
     /// meta line.
     fn folding(meta: bool) -> Folding {
         Folding {
-            cover: px(140.),
-            rest: px(140.),
+            cover: px(192.),
+            rest: px(192.),
             foot: px(24.),
-            gap: px(20.),
+            gap: px(28.),
             thumb: px(36.),
             thumb_gap: px(12.),
             pad: px(10.),
             inner: px(36.),
-            radius: (px(9.), px(4.)),
+            radius: (px(18.), px(8.)),
             title: (
                 px(30.),
                 match meta {
@@ -1386,16 +1490,18 @@ mod tests {
                 },
             ),
             settle: px(0.),
-            small: px(15.),
+            small: px(16.),
             control: px(32.),
-            spacing: px(8.),
-            lift: px(4.),
+            spacing: px(6.),
+            lift: px(16.),
+            raise: px(8.),
             aside: px(16.),
             lines: Lines {
                 eyebrow: true,
                 meta,
                 actions: true,
             },
+            scale: 1.,
         }
     }
 
@@ -1412,9 +1518,9 @@ mod tests {
         for meta in [true, false] {
             let folding = folding(meta);
             let heights = folding.heights();
-            assert_eq!((heights.rest, heights.compact), (px(164.), px(56.)));
+            assert_eq!((heights.rest, heights.compact), (px(216.), px(56.)));
             let resting = heights.resting(px(24.));
-            assert_eq!((resting.start, resting.height), (px(14.), px(174.)));
+            assert_eq!((resting.start, resting.height), (px(14.), px(226.)));
             let shrink = resting.height - heights.compact;
             for progress in steps() {
                 let pose = folding.at(progress, resting.above);
@@ -1426,17 +1532,17 @@ mod tests {
 
     #[test]
     fn at_rest_the_hero_stands_as_a_column_of_its_own() {
-        // the eyebrow, the title, the meta and the actions, one under another on the foot
+        // the eyebrow, the title, the meta and the actions, one under another just off the foot
         let meta = folding(true);
         let rest = meta.at(0., meta.pad);
         assert_eq!(
             (rest.art, rest.cover, rest.cover_top, rest.pad_top),
-            (px(140.), px(140.), px(0.), px(10.))
+            (px(192.), px(192.), px(0.), px(10.))
         );
-        assert_eq!(rest.below_top + meta.control, rest.art);
-        assert!(near(rest.meta_top + meta.small + px(12.), rest.below_top));
+        assert_eq!(rest.below_top + meta.control + meta.raise, rest.art);
+        assert!(near(rest.meta_top + meta.small + px(22.), rest.below_top));
         assert!(near(
-            rest.title_top + rest.title_line + px(8.),
+            rest.title_top + rest.title_line + px(6.),
             rest.meta_top
         ));
         assert_eq!((rest.below, rest.edge, rest.beside), (1., 0., 0.));
@@ -1445,18 +1551,18 @@ mod tests {
         // without a meta the title stands right above the actions, as it always did
         let bare = folding(false).at(0., px(10.));
         assert!(near(
-            bare.title_top + bare.title_line + px(12.),
+            bare.title_top + bare.title_line + px(22.),
             bare.below_top
         ));
 
         // a text column taller than the cover stands it on the same foot
         let tall = Folding {
-            rest: px(150.),
+            rest: px(202.),
             ..folding(true)
         };
         let rest = tall.at(0., px(10.));
         assert_eq!(rest.cover_top + rest.cover, rest.art);
-        assert_eq!(rest.below_top + tall.control, rest.art);
+        assert_eq!(rest.below_top + tall.control + tall.raise, rest.art);
     }
 
     #[test]
@@ -1475,7 +1581,7 @@ mod tests {
         assert_eq!((folded.edge_top, folded.slide), (px(2.), px(0.)));
         assert_eq!((folded.below, folded.edge, folded.beside), (0., 1., 1.));
         assert_eq!((folded.eyebrow, folded.shade), (0., 0.));
-        assert_eq!(folded.grown, px(112.));
+        assert_eq!(folded.grown, px(172.));
 
         let bare = folding(false).at(1., px(10.));
         assert!(near(bare.title_top * 2. + bare.title_line, bare.art));
@@ -1563,10 +1669,9 @@ mod tests {
             let mut theme = Theme::dark();
             theme.radius = rounding.radius();
             let folding = Folding {
-                radius: radii(&theme),
+                radius: (theme.cover_radius(px(192.)), theme.cover_radius(px(36.))),
                 ..folding(true)
             };
-            assert_eq!(folding.radius.1, Artwork::rounding_for(&theme));
             // well short of the half side that rounds a square into a circle
             for progress in steps() {
                 let pose = folding.at(progress, folding.pad);
@@ -1590,7 +1695,7 @@ mod tests {
                     (pose.slide, last.slide),
                     (pose.title_size, last.title_size),
                     (pose.radius, last.radius),
-                    (pose.drift, last.drift),
+                    (pose.eyebrow_foot, last.eyebrow_foot),
                 ] {
                     assert!((now - then).abs() < px(0.5), "{progress}");
                 }
@@ -1604,6 +1709,24 @@ mod tests {
                     assert!((now - then).abs() < 0.05, "{progress}");
                 }
                 last = pose;
+            }
+        }
+    }
+
+    #[test]
+    fn every_part_stands_on_whole_pixels_at_either_end() {
+        let folding = Folding {
+            scale: 1.25,
+            ..folding(true)
+        };
+        for progress in [0., 1.] {
+            let raw = folding.between(progress, folding.pad);
+            let pose = folding.at(progress, folding.pad);
+            for (index, place) in Pose::PLACES.into_iter().enumerate() {
+                let (raw, at) = (*place(&mut raw.clone()), *place(&mut pose.clone()));
+                let device = at.as_f32() * 1.25;
+                assert!((device - device.round()).abs() < 0.001, "{index} {at:?}");
+                assert!((at - raw).abs() <= px(0.401), "{index} {at:?} {raw:?}");
             }
         }
     }

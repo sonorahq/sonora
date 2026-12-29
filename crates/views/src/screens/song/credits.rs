@@ -7,7 +7,7 @@ use i18n::t;
 use music::{Credit, CreditSection, ItemId};
 use router::Destination;
 use state::{Peek, SongDetail};
-use ui::{ActiveTheme as _, Avatar, Initials, SMALL_INSET, Tails as _, Text};
+use ui::{ActiveTheme as _, Avatar, Initials, SMALL_INSET, Text};
 
 use super::rail::Rail;
 use crate::shared::person_row::{opening, person_row};
@@ -157,7 +157,6 @@ impl RenderOnce for Credits {
                 .min_w_0()
                 .px(pad)
                 .pb_1()
-                .truncate()
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)
                 .child(ui::ClippedText::new("roles", roles.clone()));
@@ -230,8 +229,6 @@ fn credit_row(index: usize, person: Person, roles: &SharedString, cx: &App) -> A
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .tails()
                 .font_weight(FontWeight::MEDIUM)
                 .child(ui::ClippedText::new("name", name)),
         );

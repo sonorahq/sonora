@@ -262,7 +262,7 @@ impl Render for SessionsButton {
         }
 
         let theme = *cx.theme();
-        let elsewhere = state.elsewhere().cloned().filter(|_| connect);
+        let elsewhere = state.away().cloned().filter(|_| connect);
         let together = listening.room().is_some();
         let mut items = match connect {
             true => self.connect_items(elsewhere.as_ref(), cx),
@@ -298,6 +298,7 @@ impl Render for SessionsButton {
                 }),
         };
         Picker::icon(KEY, &self.popovers, glyph)
+            .barred()
             .tooltip_above("player-sessions")
             .tint(match busy {
                 true => theme.foreground,

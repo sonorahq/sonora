@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{
     App, Div, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window, div, px, svg,
 };
-use ui::{ActiveTheme as _, Separator, Text, Theme};
+use ui::{ActiveTheme as _, Separator, Smooth as _, Text, Theme};
 
 const BADGE: Pixels = px(28.);
 /// The check in the badge of a step that is done.
@@ -45,7 +45,7 @@ impl RenderOnce for Steps {
                     .gap_3()
                     .w_full()
                     .min_w_0()
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .p_1()
                     .border_color(theme.border)
                     .child(

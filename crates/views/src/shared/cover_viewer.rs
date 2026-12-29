@@ -10,9 +10,9 @@ use std::time::Instant;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Hsla, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent,
-    SharedString, Size, WeakEntity, Window, anchored, canvas, deferred, div, point, px, rems, size,
+    App, Context, DispatchPhase, Entity, FocusHandle, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Rems, Render, ScrollEvent, SharedString, Size,
+    WeakEntity, Window, anchored, canvas, deferred, div, point, px, rems, size,
 };
 use input::{COVER_VIEWER_CONTEXT, ToggleFullscreen, ZoomIn, ZoomOut, ZoomReset};
 use ui::FocusAfterFrame as _;
@@ -21,7 +21,7 @@ use ui::{
     css_ease_out, snapped,
 };
 
-use state::{Outcome, SessionEvent, Shelf, Sonora, Toasts};
+use state::{SessionEvent, Shelf, Sonora};
 
 use crate::chrome::{Footing, Timeline};
 use crate::shared::hero::{COVER_FLIGHT, PageHero};
@@ -72,6 +72,9 @@ struct Open {
     /// eases its corners from round.
     round: bool,
     full: Option<SharedString>,
+    /// Whether the cover's address can be handed to someone else. The address of a server of the
+    /// listener's own signs whoever has it in to their account.
+    public: bool,
     /// When the large cover and the original were first decoded at the viewer's size, which
     /// starts each one fading in over the copy below it.
     large_at: Option<Instant>,
@@ -236,8 +239,10 @@ impl CoverViewer {
         cx: &mut Context<Self>,
     ) {
         let shelf = owner.as_ref().map_or(Shelf::Streaming, |owner| owner.shelf);
-        let client = Sonora::global(cx).session.read(cx).client_of(shelf);
-        let full = client
+        let session = Sonora::global(cx).session.read(cx);
+        let public = session.public_art();
+        let full = session
+            .client_of(shelf)
             .and_then(|client| client.cover_original(&large))
             .filter(|full| full != &large)
             .map(SharedString::from);
@@ -251,6 +256,7 @@ impl CoverViewer {
             large,
             round,
             full,
+            public,
             large_at: None,
             full_at: None,
             zoom: 1.,
@@ -370,7 +376,10 @@ impl CoverViewer {
         let Some(open) = self.open.as_mut().filter(|open| !open.closing) else {
             return;
         };
-        open.wheel += event.delta.pixel_delta(WHEEL_STEP).y;
+        open.wheel += event
+            .delta
+            .pixel_delta(WHEEL_STEP, window.viewport_size())
+            .y;
         let mut zoom = open.zoom;
         while open.wheel >= WHEEL_STEP {
             open.wheel -= WHEEL_STEP;
@@ -548,18 +557,20 @@ impl Render for CoverViewer {
         let large = open.large.clone();
         let full = open.full.clone();
         // The best copy's web address, for the copy button. A local cover has none to share.
-        let address = Some(full.as_ref().unwrap_or(&large).to_string())
+        let address = open
+            .public
+            .then(|| full.as_ref().unwrap_or(&large).to_string())
             .filter(|url| url.starts_with("http://") || url.starts_with("https://"));
         let large_in = fade_in(
             &mut open.large_at,
-            Artwork::decoded(&large, sample, window, cx),
+            Artwork::decoded_animated(&large, sample, window, cx),
             window,
             cx,
         );
         let full_in = full.as_ref().map_or(0., |full| {
             fade_in(
                 &mut open.full_at,
-                Artwork::decoded(full, sample, window, cx),
+                Artwork::decoded_animated(full, sample, window, cx),
                 window,
                 cx,
             )
@@ -571,6 +582,7 @@ impl Render for CoverViewer {
                     .sampled_at(sample)
                     .contain()
                     .corner_radius(radius)
+                    .animated(true)
                     .overlay(),
             )
         };
@@ -599,9 +611,10 @@ impl Render for CoverViewer {
             .child(
                 Artwork::new(Some(large.clone()))
                     .size(side)
-                    .sampled_at(theme.metrics.cover)
+                    .sampled_at(PageHero::cover_side(window, cx))
                     .contain()
-                    .corner_radius(radius),
+                    .corner_radius(radius)
+                    .animated(true),
             )
             .child(layer(large, large_in))
             .children(full.map(|full| layer(full, full_in)));
@@ -669,10 +682,11 @@ impl Render for CoverViewer {
                         this.child(
                             button("cover-copy-address", "icons/copy.svg", "cover-copy-address")
                                 .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                    crate::shared::copy_text(
                                         address.clone(),
-                                    ));
-                                    Toasts::show(Outcome::Done, "toast-link-copied", cx);
+                                        "toast-link-copied",
+                                        cx,
+                                    );
                                 }),
                         )
                     })

@@ -55,6 +55,10 @@ login-quick-connect = ورود با Quick Connect
 login-username-hint = نام کاربری
 login-password-hint = رمز عبور
 login-server-submit = ورود
+login-server-edit-title = ویرایش سرور
+login-password-keep = برای نگه داشتن رمز فعلی، خالی بگذارید.
+login-connection-name = نام
+login-connection-name-hint = سرور خانه
 login-account-title = انتخاب حساب
 login-account-detail = این جلسه به بیش از یک حساب Google وارد شده است. حسابی را که Sonora باید استفاده کند انتخاب کنید.
 login-profile-title = انتخاب پروفایل
@@ -151,8 +155,6 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } دنبال‌شونده
 }
-user-playlists = لیست‌های پخش عمومی
-user-playlists-empty = هنوز لیست پخش عمومی وجود ندارد
 
 # home page
 home-quick-picks = انتخاب‌های سریع
@@ -184,8 +186,6 @@ search-best-match = بهترین نتیجه
 search-no-matches = نتیجه‌ای نیست
 search-results = نتایج
 search-artists = هنرمندان
-search-albums-playlists = آلبوم‌ها و لیست‌های پخش
-search-songs-stations = آهنگ‌ها و ایستگاه‌های رادیویی
 search-tag = { $kind } ·
 search-saved =
     { $count ->

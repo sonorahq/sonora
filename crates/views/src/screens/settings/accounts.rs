@@ -9,15 +9,16 @@ use gpui::{
 };
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
-use router::{Destination, SettingsPage, navigate};
+use router::{Destination, Link as _, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
-    MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
+    MenuItem, Modal, Picker, Radio, Room, Skeleton, Smooth as _, Text, Theme, mix,
 };
 
 use super::rows::DashedOutline;
 use super::{Group, SettingsView, Slot};
+use crate::shared::account::own_page;
 use crate::shared::device_code::device_code;
 use crate::shared::local;
 use crate::shared::marks::ProviderMark;
@@ -212,11 +213,22 @@ impl SettingsView {
                     .flex_col()
                     .gap_1()
                     .child(match self.session.read(cx).state() {
-                        SessionState::SignedIn(profile) => Label::new(profile.display_name.clone())
-                            .spoken("settings-profile-name")
-                            .text_size(theme.text(Text::Large))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .into_any_element(),
+                        SessionState::SignedIn(profile) => {
+                            let name = SharedString::from(profile.display_name.clone());
+                            let shown = div()
+                                .id("settings-profile-name")
+                                .text_size(theme.text(Text::Large))
+                                .font_weight(FontWeight::SEMIBOLD);
+                            match own_page(cx) {
+                                Some(page) => shown
+                                    .aria_label(name.clone())
+                                    .hover(|style| style.underline())
+                                    .link(page),
+                                None => shown.role(Role::Label).aria_value(name.clone()),
+                            }
+                            .child(name)
+                            .into_any_element()
+                        }
                         _ => Skeleton::new().w(px(140.)).h(px(14.)).into_any_element(),
                     })
                     .min_w_0()
@@ -240,7 +252,6 @@ impl SettingsView {
                                 .aria_value(account.clone())
                                 .child(ClippedText::new("account", account))
                                 .min_w_0()
-                                .truncate()
                                 .text_color(muted)
                                 .text_size(theme.text(Text::Small))
                                 .into_any_element()
@@ -426,7 +437,7 @@ impl SettingsView {
             .w_full()
             .min_h(theme.metrics.control)
             .px_2()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .cursor_pointer()
             .when(cursor, |this| this.bg(theme.secondary_hover))
             .hover(|this| this.bg(theme.secondary_hover))
@@ -439,14 +450,14 @@ impl SettingsView {
                     .min_w_0()
                     .child(
                         div()
-                            .truncate()
+                            .min_w_0()
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Body))
                             .child(ClippedText::new("name", name)),
                     )
                     .children(detail.map(|detail| {
                         div()
-                            .truncate()
+                            .min_w_0()
                             .line_height(relative(LEADING))
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
@@ -524,7 +535,7 @@ impl SettingsView {
                             Skeleton::new()
                                 .w_full()
                                 .h(theme.metrics.control)
-                                .rounded(theme.radius),
+                                .smooth(theme.radius),
                         )
                         .into_any_element()
                 }))
@@ -547,7 +558,7 @@ impl SettingsView {
                     Button::new("library-retry")
                         .label(t!("trouble-retry"))
                         .small()
-                        .outline()
+                        .secondary()
                         .on_click(cx.listener(|this, _, _, cx| this.open_library_picker(cx))),
                 )
                 .into_any_element(),
@@ -636,7 +647,7 @@ impl SettingsView {
                     .icon("icons/file-music.svg")
                     .tooltip("settings-update-metadata-tooltip")
                     .small()
-                    .outline()
+                    .secondary()
                     .disabled(scanning.is_some())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.rescan_local_folder(ScanDepth::Changed, cx)
@@ -646,7 +657,7 @@ impl SettingsView {
                     .icon("icons/refresh-cw.svg")
                     .tooltip("settings-rescan-tooltip")
                     .small()
-                    .outline()
+                    .secondary()
                     .disabled(scanning.is_some())
                     .on_click(
                         cx.listener(|this, _, _, cx| this.rescan_local_folder(ScanDepth::Full, cx)),
@@ -734,7 +745,6 @@ impl SettingsView {
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
                             .child(ClippedText::new("path", path.clone())),
                     )
                     .child(
@@ -945,6 +955,7 @@ impl SettingsView {
             error,
         } = account;
         let kind = music::credentials::kind(slug);
+        let open = self.popovers.shows(kind);
         let several = kept.len() > 1;
         // the account in use whose plan streams nothing says so in red
         let unplayable = active && self.playback.read(cx).plan_refused();
@@ -997,12 +1008,13 @@ impl SettingsView {
                 });
                 let edit =
                     connection.map(|connection| self.edit_button(slug, connection, pending, cx));
-                Offer::Choice {
-                    tools: edit.into_iter().chain(accounts).collect(),
-                    leave: Some(self.sign_out_button(slug, slug, pending, cx)),
-                }
+                let leave = self.sign_out_button(slug, slug, pending, cx);
+                Offer::Choice(edit.into_iter().chain(accounts).chain([leave]).collect())
             }
-            (false, false) => Offer::SignIn(SignIn::offer(&options)),
+            (false, false) => Offer::SignIn {
+                tools: Vec::new(),
+                hint: SignIn::offer(&options),
+            },
         };
         // a guest already in use signs in to an account from its own card
         let press: Option<Press> = match (cancel, stored, active) {
@@ -1029,6 +1041,7 @@ impl SettingsView {
             status,
             alert: unplayable,
             offer,
+            open,
             press: press.filter(|_| !pending),
             error,
             place,
@@ -1038,7 +1051,7 @@ impl SettingsView {
 
     /// The offline card, which plays only the music folders and keeps every account stored.
     /// Picking it with no folder chosen asks for one first, and its sign out button leaves it
-    /// for the sign-in screen.
+    /// for a stored account, or for the sign-in screen when there is none.
     pub(super) fn offline_card(
         &self,
         active: bool,
@@ -1075,10 +1088,8 @@ impl SettingsView {
             name: t!("login-offline-title"),
             status,
             alert: false,
-            offer: Offer::Choice {
-                tools: Vec::new(),
-                leave,
-            },
+            offer: Offer::Choice(leave.into_iter().collect()),
+            open: false,
             press: press.filter(|_| !pending),
             error: None,
             place,
@@ -1180,7 +1191,7 @@ impl SettingsView {
         Button::new(SharedString::from(format!("cancel-{id}")))
             .label(t!("common-cancel"))
             .small()
-            .outline()
+            .secondary()
             .on_click(cx.listener(|this, _, _, cx| this.abandon(cx)))
             .into_any_element()
     }
@@ -1530,7 +1541,7 @@ impl SettingsView {
         Button::new(SharedString::from(id))
             .label(label)
             .map(|button| match guest {
-                true => button.icon("icons/hat-glasses.svg").outline(),
+                true => button.icon("icons/hat-glasses.svg").secondary(),
                 false => button.primary(),
             })
             .disabled(pending)
@@ -1619,15 +1630,15 @@ fn line(theme: &Theme, step: Text) -> Pixels {
 
 /// What a service card ends with.
 pub(super) enum Offer {
-    /// The card is a choice between accounts. The `tools` always show, and the sign out button
-    /// after them, at the card's very end, shows on hover when there is an account to leave.
-    Choice {
+    /// The card is a choice between accounts. Its buttons show while the pointer is on the card
+    /// or the menu of one of them is open.
+    Choice(Vec<AnyElement>),
+    /// A quiet word (`hint`), as "Sign in", for a service with no account yet. The card's own
+    /// click answers it, and the `tools` before it are buttons for another way in.
+    SignIn {
         tools: Vec<AnyElement>,
-        leave: Option<AnyElement>,
+        hint: SharedString,
     },
-    /// A quiet word, as "Sign in", for a service with no account yet. The card's own click
-    /// answers it.
-    SignIn(SharedString),
     /// The button that stops a sign-in in flight.
     Cancel(AnyElement),
     /// Controls of the caller's own, as a linked scrobbler's switch and disconnect button.
@@ -1638,10 +1649,10 @@ pub(super) enum Offer {
 /// `offer` at the end. A streaming provider and a scrobbler both draw as one. The service in use
 /// (`active`) has its mark in its `brand` colour, and its status and border in the theme's
 /// primary colour. One with an account (`stored`) shares its secondary fill with a muted mark,
-/// and one without has only a dashed outline and a faint mark. Under the pointer the mark warms to its colour and the fill
-/// lightens. The sign out button keeps a slot of its own at the very end, shown on hover and
-/// always on the active card, so nothing moves as it comes and goes. A sign-in error wraps under the name on a
-/// line of its own, and a status that reports trouble (`alert`) is red. Screen readers hear the
+/// and one without has only a dashed outline and a faint mark. Under the pointer the mark warms to
+/// its colour, the fill lightens and the buttons of an account fade in. They keep their room and
+/// stay reachable for screen readers while unseen. A sign-in error wraps under the name on a line
+/// of its own, and a status that reports trouble (`alert`) is red. Screen readers hear the
 /// card as one node named after the service, a radio button for an account to switch to, a
 /// button for one to sign in to and a group around controls of its own, with the status, hint
 /// and error as its description.
@@ -1656,6 +1667,9 @@ pub(super) struct ProviderCard {
     pub(super) status: Option<SharedString>,
     pub(super) alert: bool,
     pub(super) offer: Offer,
+    /// Whether the menu of one of the card's buttons is open, which keeps the card lit while the
+    /// pointer is on the menu.
+    pub(super) open: bool,
     pub(super) press: Option<Press>,
     pub(super) error: Option<Failure>,
     /// The card's index in the list and the list's length.
@@ -1674,18 +1688,19 @@ impl RenderOnce for ProviderCard {
             status,
             alert,
             offer,
+            open,
             press,
             error,
             place: (position, count),
         } = self;
         let theme = *cx.theme();
         let role = match offer {
-            Offer::Choice { .. } => Role::RadioButton,
-            Offer::SignIn(_) => Role::Button,
+            Offer::Choice(_) => Role::RadioButton,
+            Offer::SignIn { .. } => Role::Button,
             Offer::Cancel(_) | Offer::Control(_) => Role::Group,
         };
         let hint = match &offer {
-            Offer::SignIn(hint) => Some(hint.clone()),
+            Offer::SignIn { hint, .. } => Some(hint.clone()),
             _ => None,
         };
         let description = status
@@ -1699,9 +1714,12 @@ impl RenderOnce for ProviderCard {
         let fade = window.use_keyed_state((ElementId::from(id.clone()), "mark"), cx, |_, _| {
             HoverFade::new(MARK_FADE)
         });
-        let hover = fade.update(cx, |fade, cx| fade.level(window, cx));
+        let lit = fade.update(cx, |fade, cx| {
+            fade.hold(open);
+            fade.level(window, cx)
+        });
         let hover = match press.is_some() {
-            true => hover,
+            true => lit,
             false => 0.,
         };
         let rest = match stored {
@@ -1718,26 +1736,23 @@ impl RenderOnce for ProviderCard {
             (false, false) => (theme.secondary.opacity(hover), theme.border),
         };
         let trailing = match offer {
-            Offer::Choice { tools, leave } => div()
+            Offer::Choice(buttons) => div()
                 .flex()
                 .items_center()
+                .opacity(lit)
+                .children(buttons)
+                .into_any_element(),
+            Offer::SignIn { tools, hint } => div()
+                .flex()
+                .items_center()
+                .gap_2()
                 .children(tools)
                 .child(
                     div()
-                        .flex()
-                        .justify_center()
-                        .w(theme.metrics.control_small)
-                        .opacity(match active {
-                            true => 1.,
-                            false => hover,
-                        })
-                        .children(leave.filter(|_| active || hover > 0.)),
+                        .text_size(theme.text(Text::Label))
+                        .text_color(mix(theme.muted_foreground, theme.foreground, hover))
+                        .child(hint),
                 )
-                .into_any_element(),
-            Offer::SignIn(hint) => div()
-                .text_size(theme.text(Text::Label))
-                .text_color(mix(theme.muted_foreground, theme.foreground, hover))
-                .child(hint)
                 .into_any_element(),
             Offer::Cancel(control) | Offer::Control(control) => control,
         };
@@ -1760,7 +1775,7 @@ impl RenderOnce for ProviderCard {
             .min_h(theme.metrics.list_row * CARD_HEIGHT)
             .px_5()
             .relative()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             // a card with no account keeps its border's room, drawn as an outline of long
             // dashes instead
             .border_1()
@@ -1800,7 +1815,7 @@ impl RenderOnce for ProviderCard {
                             .min_w_0()
                             .child(
                                 div()
-                                    .truncate()
+                                    .min_w_0()
                                     .line_height(relative(LEADING))
                                     .text_size(theme.text(Text::Body))
                                     .font_weight(FontWeight::MEDIUM)
@@ -1815,7 +1830,7 @@ impl RenderOnce for ProviderCard {
                             )
                             .children(status.map(|status| {
                                 div()
-                                    .truncate()
+                                    .min_w_0()
                                     .line_height(relative(LEADING))
                                     .text_size(theme.text(Text::Small))
                                     .text_color(match (alert, active) {
@@ -1867,9 +1882,6 @@ pub(super) fn account_error(error: &Failure, cx: &App) -> impl IntoElement {
         .child(
             div()
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
                 .line_height(relative(LEADING))
                 .text_size(theme.text(Text::Small))
                 .text_color(theme.muted_foreground)

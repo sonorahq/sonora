@@ -6,6 +6,7 @@ use gpui::{
 };
 
 use crate::metrics::Text;
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
 const ICON: Pixels = px(18.);
@@ -116,7 +117,7 @@ impl RenderOnce for Notice {
             .min_w_0()
             .max_w(REACH)
             .p(theme.metrics.pad * 1.5)
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .border_1()
             .border_color(theme.border)
             .bg(theme.secondary.opacity(0.45))

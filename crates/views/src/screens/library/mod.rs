@@ -9,15 +9,16 @@ use std::time::Duration;
 use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::artist_links::ArtistLinks as _;
-use crate::shared::menus::{ItemMenu, liked_menu, new_playlist_menu};
+use crate::shared::menus::{ItemMenu, liked_menu, more_playlist_items, new_playlist_menu};
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, MouseButton, Pixels, Point, Render,
-    ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, Pixels,
+    Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
 };
 use i18n::t;
+use logic::tables::ranked;
 use music::features::SongArrival;
 use music::{Arrival, ItemId, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, navigate};
@@ -26,9 +27,9 @@ use state::{
     Playback, Scan, Shelf, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Label, Mode, Pin, Pinnable,
-    Popovers, Popup, Scrollbar, Sort, SortAxis, TableDelegate, TableEvent, TableSource, TableState,
-    Text, Vacancy, runtime, scrolled, snapped,
+    ActiveTheme as _, Button, Card, Deck, Filter, FilterChange, LEADING, Label, Menu, Mode, Pin,
+    Pinnable, Popovers, Popup, Room, Scrollbar, Sort, SortAxis, SplitButton, TableDelegate,
+    TableEvent, TableSource, TableState, Text, Vacancy, runtime, scrolled, snapped, total,
 };
 
 use crate::shared::album_grid::{AlbumTiles, CardGrid, TileLook};
@@ -71,6 +72,8 @@ pub enum Section {
 
 const PINNED: [&str; 3] = ["cover", "title", "name"];
 const RECENT: Sort = Sort::Descending;
+
+type Create = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 #[derive(Clone)]
 enum LibraryMenu {
@@ -302,7 +305,7 @@ impl LibraryView {
             .shelved()
             .table(cx.weak_entity());
             let mut delegate = TableDelegate::new(source, width, cx)
-                .with_column_menu(&PINNED)
+                .with_column_menu(&["title"])
                 .with_sort(TrackField::AddedAt, RECENT, cx);
             TableMemory::of(Section::Songs.key()).recall(&settings, &mut delegate, cx);
             TableState::new(delegate, cx).follow(&scrollbar, cx)
@@ -713,11 +716,11 @@ impl LibraryView {
         let duration = match self.duration.get() {
             Some((cached, duration)) if cached == revision => duration,
             _ => {
-                let duration = kept
-                    .iter()
-                    .filter_map(|&row| delegate.source().peek(row, cx))
-                    .map(|track| track.duration)
-                    .sum();
+                let duration = total(
+                    kept.iter()
+                        .filter_map(|&row| delegate.source().peek(row, cx))
+                        .map(|track| track.duration),
+                );
                 self.duration.set(Some((revision, duration)));
                 duration
             }
@@ -929,7 +932,7 @@ impl LibraryView {
     /// window. Artists get round ones, like their cards.
     fn pending_cards(&self, window: &Window, cx: &App) -> AnyElement {
         let inset = cx.theme().metrics.inset;
-        let room = Page::framed_width(window, cx);
+        let room = Page::inset_width(window, cx);
         let layout = CardGrid::layout(room, window, cx);
         let gap = deck_gap(window);
         let tile = Card::tile_height(layout.card, window, cx);
@@ -961,7 +964,7 @@ impl LibraryView {
     fn cards(&mut self, window: &Window, cx: &App) -> AnyElement {
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
-        let room = Page::framed_width(window, cx);
+        let room = Page::inset_width(window, cx);
         let layout = CardGrid::layout(room, window, cx);
         let columns = layout.columns;
         let card = layout.card;
@@ -1135,7 +1138,7 @@ impl LibraryView {
                 .tile(card)
                 .cover(track.cover.as_deref().map(str::to_owned))
                 .when_some(pin, Pinnable::pin)
-                .weight(FontWeight::SEMIBOLD)
+                .weight(FontWeight::MEDIUM)
                 .flat()
                 .when(track.explicit, Card::explicit)
                 .map(|card| cards::marked_local(card, local))
@@ -1298,11 +1301,10 @@ impl Render for LibraryView {
                 local::unconfigured("configure-local-folder", cx).into_any_element()
             }
             (section, Mode::List) => {
-                // Only the songs have a header, and a table that opens an unframed page meets
-                // its top edge
+                // Only the songs have a header, and a table that opens a page meets its top edge
                 let header = section.listing();
                 let page = Page::new("library-page", &self.scrollbar)
-                    .when(header || Page::framed(window, cx), |page| page.pt(inset))
+                    .when(header, |page| page.pt(inset))
                     .pb(inset)
                     .when(header, |page| {
                         page.sticky_header(
@@ -1399,6 +1401,56 @@ impl LibraryView {
     }
 }
 
+/// The button in the title bar that creates a playlist on `shelf`, split where the shelf takes
+/// more than a plain one. A window without the room for its label keeps the plus.
+#[derive(IntoElement)]
+struct NewPlaylistButton {
+    shelf: Shelf,
+    popovers: Popovers,
+    on_create: Create,
+}
+
+impl NewPlaylistButton {
+    fn new(
+        shelf: Shelf,
+        popovers: &Popovers,
+        on_create: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            shelf,
+            popovers: popovers.clone(),
+            on_create: Box::new(on_create),
+        }
+    }
+}
+
+impl RenderOnce for NewPlaylistButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let labelled = Chrome::window_room(window).fits(Room::Wide);
+        let more = more_playlist_items(self.shelf, cx);
+        let create = Button::new("new-playlist")
+            .secondary()
+            .small()
+            .icon("icons/plus.svg")
+            .map(|button| match labelled {
+                true => button.label(t!("menu-new-playlist")),
+                false => button.tooltip("menu-new-playlist"),
+            })
+            .on_click(self.on_create);
+        SplitButton::new("new-playlist-more", &self.popovers, create).when(
+            !more.is_empty(),
+            |split| {
+                split.menu(
+                    "menu-new-playlist-more",
+                    Menu::new("new-playlist-menu")
+                        .name(t!("menu-new-playlist-more"))
+                        .items(more),
+                )
+            },
+        )
+    }
+}
+
 impl Tooled for LibraryView {
     fn toolbar(&self) -> Entity<Toolbar> {
         self.toolbar.clone()
@@ -1412,16 +1464,11 @@ impl Tooled for LibraryView {
         let created = self.me.clone();
         let create = Tool::new(
             "new-playlist",
-            Button::new("new-playlist")
-                .icon("icons/plus.svg")
-                .tooltip("menu-new-playlist")
-                .small()
-                .ghost()
-                .on_click(move |_, window, cx| {
-                    created
-                        .update(cx, |view, cx| view.create_playlist(window, cx))
-                        .ok();
-                }),
+            NewPlaylistButton::new(self.lead(cx), &self.popovers, move |_, window, cx| {
+                created
+                    .update(cx, |view, cx| view.create_playlist(window, cx))
+                    .ok();
+            }),
         )
         .shown(self.section == Section::Playlists);
 
@@ -1438,7 +1485,7 @@ impl Tooled for LibraryView {
         // with the rows, or an empty result would lock the filter that emptied it in place.
         let table = self.table(self.section);
         let filters = table.filters(cx);
-        let narrowable = !filters.is_empty() || table.narrowed(cx);
+        let narrowable = !filters.iter().all(Filter::idle) || table.narrowed(cx);
         let filters = tools::filters(
             &self.popovers,
             &self.sliders[self.section.slot()],
@@ -1570,11 +1617,10 @@ fn sort_folded_by<'a>(
     direction: Sort,
     name: impl Fn(&usize) -> Option<&'a str>,
 ) {
-    let key = |row: &usize| text::fold(name(row).unwrap_or_default());
-    match direction {
-        Sort::Ascending => rows.sort_by_cached_key(key),
-        Sort::Descending => rows.sort_by_cached_key(|row| std::cmp::Reverse(key(row))),
-    }
+    let descending = matches!(direction, Sort::Descending);
+    ranked(rows, descending, |row| {
+        text::fold(name(&row).unwrap_or_default())
+    });
 }
 
 fn deck_heights(rows: &[DeckRow], tile: Pixels, heading: Pixels) -> Vec<Pixels> {
