@@ -772,7 +772,7 @@ struct Discord {
 struct Scrobbling {
     /// Linked scrobbling services, by slug, that the user switched off. Their link stays.
     off: BTreeSet<String>,
-    /// Services chosen by hand to receive confirmed track likes and unlikes.
+    /// Scrobbling services, by slug, that receive confirmed track likes and unlikes.
     forward_favorites: BTreeSet<String>,
     /// Providers, by slug, whose plays stay out of the linked scrobbling services. Some of them
     /// scrobble to Last.fm on their own, and with both on every listen is counted twice.
@@ -2915,6 +2915,18 @@ impl AppSettings {
         let changed = match enabled {
             true => self.values.scrobbling.off.remove(service),
             false => self.values.scrobbling.off.insert(service.to_owned()),
+        };
+        if changed {
+            self.schedule_save(cx);
+        }
+    }
+
+    /// Turns sharing favorite changes with one scrobbling service on or off.
+    pub fn set_forwards_favorites(&mut self, service: &str, on: bool, cx: &mut Context<Self>) {
+        let services = &mut self.values.scrobbling.forward_favorites;
+        let changed = match on {
+            true => services.insert(service.to_owned()),
+            false => services.remove(service),
         };
         if changed {
             self.schedule_save(cx);

@@ -170,6 +170,8 @@ enum Slot {
     DiscordCoverServer,
     /// Every scrobbling service, as cards.
     Scrobbles,
+    /// Sharing favorites with the scrobbling service at this place in the list of services.
+    ScrobbleFavorites(usize),
     ScrobbleProvider,
     /// The shortcut at this place in `input::shortcuts`.
     Keybind(usize),
@@ -1386,6 +1388,7 @@ impl SettingsView {
             ),
             Slot::DiscordCoverServer => (t!("common-server-address"), SharedString::default()),
             Slot::Scrobbles => self.scrobbles_meta(cx),
+            Slot::ScrobbleFavorites(index) => self.scrobble_favorites_meta(index, cx)?,
             Slot::ScrobbleProvider => self.scrobble_provider_meta(cx)?,
             Slot::Keybind(index) => self.keybind_meta(index, cx)?,
             Slot::KeybindsReset => (t!("keybinds-reset-all"), SharedString::default()),
@@ -1506,6 +1509,7 @@ impl SettingsView {
             Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
             Slot::DiscordCoverServer => self.discord_cover_server_row(cx),
             Slot::Scrobbles => div().into_any_element(),
+            Slot::ScrobbleFavorites(index) => self.scrobble_favorites_row(index, cx),
             Slot::ScrobbleProvider => self.scrobble_provider_row(cx),
             Slot::Keybind(index) => self.keybind_row(index, cx),
             Slot::KeybindsReset => self.keybinds_reset_row(cx),

@@ -2269,18 +2269,27 @@ impl Library {
             .and_then(|id| self.held(Shelf::of_track(id)).arrival)
             .unwrap_or(Arrival::NewestFirst);
         track.stamp_added();
-        self.set_in_library(MediaKind::Track, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.tracks.retain(|known| known.id != track.id);
-                if present {
-                    arrival.admit(&mut ready.tracks, track);
-                    return;
+        self.set_in_library(
+            MediaKind::Track,
+            present,
+            gone,
+            cx,
+            move |this, shelf, cx| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.tracks.retain(|known| known.id != track.id);
+                    if present {
+                        arrival.admit(&mut ready.tracks, track);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_saved(track, false);
-            }
-        });
+                if !present {
+                    if track.id.as_ref().is_some_and(|id| this.saved(id)) {
+                        track.confirmed(false, cx);
+                    }
+                    this.set_saved(track, false);
+                }
+            },
+        );
     }
 
     pub fn set_album_in_library(
@@ -2291,18 +2300,24 @@ impl Library {
     ) {
         let gone = Gone::LibraryAlbum(album.clone());
         album.stamp_added();
-        self.set_in_library(MediaKind::Album, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.albums.retain(|known| known.id != album.id);
-                if present {
-                    ready.albums.insert(0, album);
-                    return;
+        self.set_in_library(
+            MediaKind::Album,
+            present,
+            gone,
+            cx,
+            move |this, shelf, _| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.albums.retain(|known| known.id != album.id);
+                    if present {
+                        ready.albums.insert(0, album);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_album_saved(album, false);
-            }
-        });
+                if !present {
+                    this.set_album_saved(album, false);
+                }
+            },
+        );
     }
 
     /// Asks the provider to put one item into its library or take it out, and applies
@@ -2317,7 +2332,7 @@ impl Library {
         present: bool,
         gone: Gone,
         cx: &mut Context<Self>,
-        place: impl FnOnce(&mut Self, Shelf) + 'static,
+        place: impl FnOnce(&mut Self, Shelf, &mut Context<Self>) + 'static,
     ) {
         let Some(id) = gone.id() else {
             return;
@@ -2345,7 +2360,7 @@ impl Library {
                 this.pending_library.remove(&answered);
                 match result {
                     Ok(()) => {
-                        place(this, shelf);
+                        place(this, shelf, cx);
                         match sweep {
                             Some(sweep) => this.answer(sweep, Some(gone), cx),
                             None => Toasts::show(Outcome::Done, "toast-library-added", cx),
@@ -3131,6 +3146,7 @@ impl Library {
                     }
                     (None, Some(track)) => {
                         this.set_saved(track.clone(), false);
+                        track.confirmed(false, cx);
                         cx.notify();
                         Some(Left::Liked(Box::new(track)))
                     }
@@ -3257,6 +3273,7 @@ impl Library {
                     this.note_added(&origin, vec![track_id.clone()], cx);
                 }
                 if let Some(track) = liked {
+                    track.confirmed(true, cx);
                     this.set_saved(track, true);
                     cx.notify();
                 }
