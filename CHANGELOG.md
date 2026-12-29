@@ -69,6 +69,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local songs without an album tag share one album per folder.
 - Playback moves back to the Spotify device that handed it to Sonora.
 - Highlights no longer stay on after the pointer leaves.
+- Songs you play on YouTube Music show in your YouTube Music history again.
 - Music no longer goes silent after quick output changes on Linux.
 
 ## [0.55.2] - 2026-12-27
