@@ -57,6 +57,11 @@ pub enum SessionEvent {
     LocalChanged,
 }
 
+/// Sent with the slug of an account that was signed out, in use or not, so what was kept for it
+/// on disk goes with it. [`SessionEvent::SignedOut`] is heard once the session may already be on
+/// another account, so it cannot name the one that ended.
+pub struct AccountRemoved(pub &'static str);
+
 #[derive(Clone, Copy)]
 enum SecretInput {
     Browser,
@@ -169,6 +174,7 @@ pub struct Session {
 }
 
 impl EventEmitter<SessionEvent> for Session {}
+impl EventEmitter<AccountRemoved> for Session {}
 
 impl Session {
     pub fn new(
@@ -581,8 +587,15 @@ impl Session {
         if self.awaiting == Some(index) {
             self.cancel_sign_in(cx);
         }
-        self.providers[index].sign_out();
+        self.remove_account(index, cx);
         cx.notify();
+    }
+
+    /// Signs the account at `index` out and has everything kept for it dropped.
+    fn remove_account(&mut self, index: usize, cx: &mut Context<Self>) {
+        let provider = &self.providers[index];
+        provider.sign_out();
+        cx.emit(AccountRemoved(provider.slug()));
     }
 
     pub fn switch(&mut self, slug: &str, cx: &mut Context<Self>) {
@@ -1331,7 +1344,7 @@ impl Session {
             self.providers[awaiting].abandon();
         }
         if let Some(index) = target {
-            self.providers[index].sign_out();
+            self.remove_account(index, cx);
         }
         self.release(cx);
         let remaining = self.providers.iter().enumerate().find(|(index, provider)| {
