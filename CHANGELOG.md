@@ -78,6 +78,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Covers of YouTube videos are sharp in the fullscreen player.
 - Music plays over AirPlay on macOS without stopping every few seconds.
 - A song's radio no longer plays that song again.
+- Shuffled playlists keep all their songs after a restart.
 
 ## [0.55.2] - 2026-12-27
 
