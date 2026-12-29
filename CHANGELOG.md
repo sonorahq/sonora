@@ -87,6 +87,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A song's radio no longer plays that song again.
 - Shuffled playlists keep all their songs after a restart.
 - Quick picks on Home fill up even if you have no liked songs.
+- YouTube Music sign-ins on Windows no longer expire within hours.
 
 ## [0.55.2] - 2026-12-27
 
