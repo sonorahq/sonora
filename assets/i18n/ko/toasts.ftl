@@ -6,6 +6,7 @@ toast-playlist-cover-removed = 플레이리스트 커버가 제거되었습니�
 toast-playlist-reorder-unsupported = 이 서비스에서는 Sonora가 플레이리스트 순서를 변경할 수 없습니다.
 toast-playlist-reorder-ruled = 이 플레이리스트는 규칙에 따라 정렬됩니다. 스마트 규칙에서 정렬 방식을 변경하세요.
 toast-playlist-ruled = 이 플레이리스트는 규칙에 따라 곡을 자동으로 선택합니다.
+toast-playlist-not-yours = 다른 사람의 플레이리스트는 변경할 수 없습니다.
 toast-playlist-deleted = 플레이리스트가 삭제되었습니다.
 toast-local-delete-failed = 일부 트랙 파일을 삭제하지 못했습니다.
 toast-playlist-added = 플레이리스트가 라이브러리에 추가되었습니다.
