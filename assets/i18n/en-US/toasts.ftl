@@ -6,6 +6,7 @@ toast-playlist-cover-removed = Playlist cover removed
 toast-playlist-reorder-unsupported = This service doesn't let Sonora change a playlist's order
 toast-playlist-reorder-ruled = This playlist is sorted by its rules. Change the sort in Smart rules
 toast-playlist-ruled = This playlist picks its own songs from its rules
+toast-playlist-not-yours = You can't change someone else's playlist
 toast-playlist-deleted = Playlist deleted
 toast-local-delete-failed = Some track files could not be deleted
 toast-playlist-added = Playlist added to your library
