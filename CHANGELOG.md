@@ -17,7 +17,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Create smart playlists, folders and imports from the New playlist button.
 - Long titles fade out and scroll instead of ending in dots.
 - Home has a row of stations and smart playlists.
-- Recents lists what you played in other apps on Deezer and Subsonic servers.
 - Songs you play on Deezer show in your Deezer history.
 - Album pages list the other versions of the album.
 - Account profiles with music, links and a follow button where the service has them.
@@ -44,6 +43,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Singles from an album no longer crowd an artist's releases.
 - An artist's favorites open as a page you can sort and filter.
 - The German translation is complete again.
+- Recents lists only songs you played in Sonora.
 
 ### Fixed
 
