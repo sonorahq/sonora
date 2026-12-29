@@ -120,6 +120,11 @@ fn main() -> ExitCode {
         .install_default()
         .ok();
 
+    // A provider that is signed in to through a window has to name that window's engine itself.
+    if let Some(browser) = webview::agent() {
+        agent::browse(browser);
+    }
+
     let io = match state::Io::new() {
         Ok(io) => io,
         Err(error) => {
