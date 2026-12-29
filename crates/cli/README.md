@@ -27,6 +27,7 @@ sonora search crescent shaped depression | fzf | awk '{print $NF}' | xargs sonor
 | `sonora queue clear` | Drop everything queued after the current track |
 | `sonora lyrics` | Print the lyrics of the current track, without looking any up |
 | `sonora like [on\|off\|toggle]` | Print or change whether the current track is a favorite |
+| `sonora likes [--local]` | List liked songs from the current music source or local library |
 | `sonora playlist list` | List your playlists |
 | `sonora playlist tracks <id>` | List every track of a playlist |
 | `sonora playlist play <id>` | Play a playlist now; the rest of the queue carries on after |
@@ -61,6 +62,11 @@ sonora search crescent shaped depression | fzf | awk '{print $NF}' | xargs sonor
 `like` prints `on` or `off`; `--json` prints the state as a boolean. `on` and `off` are
 idempotent, and `toggle` flips the current track's favorite state. The same state appears in
 `sonora current` as `liked`.
+
+`sonora likes --json > liked-songs.json` exports the current music source's liked songs
+as an array of track metadata. Add `--local` to read the local library while signed in to
+a streaming service. It reads the saved list from the source and omits artwork and links.
+Local track IDs include the full file path.
 
 `mute` prints `on` or `off`; `--json` prints a boolean. Muting remembers the current volume for
 unmute, and a volume change while muted clears that remembered level.

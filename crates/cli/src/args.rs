@@ -123,6 +123,12 @@ enum Sub {
     Shuffle { switch: Option<SwitchArg> },
     /// Print the current track's favorite state, or change it.
     Like { switch: Option<SwitchArg> },
+    /// List liked songs, or export their metadata with --json.
+    Likes {
+        /// Read the local library instead of the current music source.
+        #[arg(long)]
+        local: bool,
+    },
     /// List or change the listener's playlists.
     Playlist {
         #[command(subcommand)]
@@ -397,6 +403,7 @@ fn into_command(args: Args, line: &mut Command) -> Result<CommandType, clap::Err
         Sub::Mute { switch } => play(PlaybackCommand::Mute(switch.map(Switch::from))),
         Sub::Shuffle { switch } => play(PlaybackCommand::Shuffle(switch.map(Switch::from))),
         Sub::Like { switch } => Request::Like(switch.map(Switch::from)),
+        Sub::Likes { local } => Request::Likes { local },
         Sub::Playlist { action } => Request::Playlists(match action {
             PlaylistArg::List => PlaylistCommand::List,
             PlaylistArg::Tracks { id } => PlaylistCommand::Tracks { id },
@@ -697,6 +704,23 @@ mod tests {
             };
             assert_eq!(actual, Request::Playback(PlaybackCommand::Mute(switch)));
             assert_eq!(actual_format, format);
+        }
+    }
+
+    #[test]
+    fn likes_requests_metadata_from_the_requested_library() {
+        for (args, local, expected_format) in [
+            (&["likes"][..], false, Format::Text),
+            (&["likes", "--local", "--json"][..], true, Format::Json),
+        ] {
+            let CommandType::Remote(request, format) = parsed(args) else {
+                panic!("likes should ask the running Sonora for track metadata");
+            };
+            assert_eq!(
+                serde_json::to_value(&request).unwrap(),
+                serde_json::json!({ "likes": { "local": local } })
+            );
+            assert_eq!(format, expected_format);
         }
     }
 

@@ -27,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - List and play playlists from the command line.
 - Choose the audio output device from the command line.
 - The Windows installer shows the privacy policy.
+- List and export liked song metadata from the command line.
 
 ### Changed
 
