@@ -75,6 +75,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Music no longer goes silent after quick output changes on Linux.
 - YouTube Music search ranks results the way YouTube Music does.
 - Covers of YouTube videos are sharp in the fullscreen player.
+- Music plays over AirPlay on macOS without stopping every few seconds.
 
 ## [0.55.2] - 2026-12-27
 
