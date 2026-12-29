@@ -824,7 +824,7 @@ impl ArtistView {
             CardRail::new(
                 "artist-similar",
                 2,
-                t!("artist-similar-artists"),
+                t!("album-similar-artists"),
                 self.width.get(),
             )
             .subject(&self.artist_id)

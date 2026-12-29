@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use archive::catalog::album_release_ended;
+use archive::catalog::{CatalogSource, album_release_ended};
 use gpui::{Context, Entity, EventEmitter, Task};
 use logic::discography::{Advances, Reach};
 use music::{
@@ -34,8 +34,9 @@ pub struct ArtistDetail {
     release: Option<Task<()>>,
     /// The playlists the artist put together, filled in behind the overview.
     playlists: Vec<Playlist>,
-    /// The artists the provider lists as similar, filled in behind the overview.
-    similar: Vec<SavedArtist>,
+    /// The artists the provider lists as similar, and the read that brings them.
+    similar: Arc<Vec<SavedArtist>>,
+    similar_task: Option<Task<()>>,
     /// The rest of the releases, where the provider hands them out a page at a time, while it
     /// may have more of them, and whether a page is on its way. It is taken while one is read.
     releases: Option<Pages<Album>>,
@@ -116,7 +117,8 @@ impl ArtistDetail {
             filling_request: None,
             release: None,
             playlists: Vec::new(),
-            similar: Vec::new(),
+            similar: Arc::default(),
+            similar_task: None,
             releases: None,
             more: false,
             reading: false,
@@ -133,7 +135,7 @@ impl ArtistDetail {
         &self.playlists
     }
 
-    /// The artists the provider lists as similar.
+    /// The artists the provider lists as similar, empty until they arrive.
     pub fn similar(&self) -> &[SavedArtist] {
         &self.similar
     }
@@ -519,6 +521,7 @@ impl ArtistDetail {
         let Some(catalog) = self.session.read(cx).catalog(Shelf::of(id)) else {
             return;
         };
+        self.find_similar(id, &catalog, cx);
         if let Some(catalogue) = catalog.peek_artist_catalogue(id.as_str()) {
             self.absorb(&catalogue);
             self.open_releases(id, cx);
@@ -570,6 +573,34 @@ impl ArtistDetail {
         }));
     }
 
+    /// Asks for the similar artists beside the catalogue, so neither waits for the other. The page
+    /// goes without them where they cannot be read.
+    fn find_similar(&mut self, id: &ItemId, catalog: &Arc<CatalogSource>, cx: &mut Context<Self>) {
+        if let Some(similar) = catalog.peek_similar_artists(id.as_str()) {
+            self.similar = similar;
+            return;
+        }
+        let id = id.to_owned();
+        let read = self.io.spawn({
+            let (id, catalog) = (id.clone(), catalog.clone());
+            async move { catalog.similar_artists(id.as_str()).await }
+        });
+        self.similar_task = Some(cx.spawn(async move |this, cx| {
+            let read = join(read).await;
+            this.update(cx, |this, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                match read {
+                    Ok(similar) => this.similar = similar,
+                    Err(error) => log::warn!("artist: cannot read similar artists: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// Puts the catalogue over the overview. Every list replaces what the overview carried,
     /// and an empty one leaves that part of the page alone.
     fn absorb(&mut self, catalogue: &ArtistCatalogue) {
@@ -592,9 +623,6 @@ impl ArtistDetail {
         if !catalogue.playlists.is_empty() {
             self.playlists = catalogue.playlists.clone();
         }
-        if !catalogue.similar.is_empty() {
-            self.similar = catalogue.similar.clone();
-        }
         self.repeats = editions::repeats(self.albums());
     }
 
@@ -612,7 +640,8 @@ impl ArtistDetail {
         self.artist = None;
         self.appears_on.clear();
         self.playlists.clear();
-        self.similar.clear();
+        self.similar = Arc::default();
+        self.similar_task = None;
         self.releases = None;
         self.more = false;
         self.reading = false;
