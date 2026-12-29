@@ -36,8 +36,15 @@ use crate::{
 const FAILED: &str = "settings-scrobble-failed";
 /// What the settings row says when the service refused the API key while linking.
 const KEY_REFUSED: &str = "settings-scrobble-key-refused";
-/// How long a temporary failure holds the next favorite change back for one retry.
-const FAVORITE_RETRY: Duration = Duration::from_secs(1);
+/// How long each retry of a favorite change waits after a temporary failure. The changes behind it
+/// wait too, and it is dropped after the last one.
+const FAVORITE_RETRIES: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(10),
+    Duration::from_secs(60),
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(15 * 60),
+];
 
 /// One service's link as the settings screen sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,28 +119,32 @@ impl Favorites {
                 if change.generation != *current.borrow_and_update() {
                     continue;
                 }
-                let mut answer = service
-                    .favorite(&change.account, &change.play, change.saved)
-                    .await;
-                if answer.as_ref().is_err_and(scrobble::Temporary::in_error)
-                    && wait_for_retry(&mut current, change.generation).await
-                {
-                    answer = service
-                        .favorite(&change.account, &change.play, change.saved)
-                        .await;
-                }
-                if let Err(error) = answer {
-                    log::warn!(
-                        "scrobble: cannot share favorite with {}: {error:#}",
-                        service.id()
-                    );
+                let mut waits = FAVORITE_RETRIES.into_iter();
+                while let Some(Err(error)) = share(&*service, &mut current, &change).await {
+                    let wait = waits
+                        .next()
+                        .filter(|_| scrobble::Temporary::in_error(&error));
+                    let Some(wait) = wait else {
+                        log::warn!(
+                            "scrobble: cannot share favorite with {}: {error:#}",
+                            service.id()
+                        );
+                        break;
+                    };
+                    if unless_superseded(&mut current, change.generation, tokio::time::sleep(wait))
+                        .await
+                        .is_none()
+                    {
+                        break;
+                    }
                 }
             }
         });
         Self { sender, generation }
     }
 
-    /// Discards queued changes and cancels any pending retry without aborting an in-flight call.
+    /// Discards queued changes and cancels any lookup or pending retry without aborting an in-flight
+    /// `Service::favorite`.
     fn clear(&self) {
         self.generation
             .send_modify(|generation| *generation = generation.wrapping_add(1));
@@ -215,6 +226,17 @@ impl ScrobbleRow {
     /// Whether listens are being submitted. A linked service the user switched off stays linked.
     pub fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// Whether the service keeps likes, so whether sharing them can be offered.
+    pub fn keeps_favorites(&self) -> bool {
+        self.service.favorites()
+    }
+
+    /// Whether the listener opted in to sharing favorite changes with the service. Nothing is
+    /// sent while the service is unlinked or switched off.
+    pub fn forward_favorites(&self) -> bool {
+        self.forward_favorites
     }
 
     /// The stored account, which the link dialog fills its fields from.
@@ -485,6 +507,15 @@ impl Scrobbling {
         self.rebuild(cx);
     }
 
+    /// Turns sharing favorite changes with one service on or off. Changes still waiting to be
+    /// sent are dropped when it is turned off.
+    pub fn set_forward_favorites(&mut self, service: &str, on: bool, cx: &mut Context<Self>) {
+        self.settings.update(cx, |settings, cx| {
+            settings.set_forwards_favorites(service, on, cx)
+        });
+        self.rebuild(cx);
+    }
+
     /// Runs one service's link. A `Link::Browser` or `Link::Keys` service opens the browser from
     /// inside the task, so the row sits in `Linking` until the user comes back or the wait ends.
     pub fn connect(&mut self, service: &str, secret: Secret, cx: &mut Context<Self>) {
@@ -552,7 +583,9 @@ impl Scrobbling {
             row.refused = false;
         }
         self.settings.update(cx, |settings, cx| {
-            settings.set_scrobbling(service, true, cx)
+            settings.set_scrobbling(service, true, cx);
+            // the next account may be somebody else's
+            settings.set_forwards_favorites(service, false, cx);
         });
         self.rebuild(cx);
     }
@@ -923,25 +956,44 @@ fn streamed_from(track: &Track, session: &Session) -> Option<Source> {
     source(track, &*client, features, session.provider_name())
 }
 
-/// Waits out [`FAVORITE_RETRY`] unless `generation` was superseded or dropped, in which case the
-/// retry is skipped right away.
-async fn wait_for_retry(current: &mut watch::Receiver<u64>, generation: u64) -> bool {
-    if *current.borrow_and_update() != generation {
-        return false;
+/// Shares one favorite change, or returns `None` when it was superseded before its request went
+/// out. The lookup before the request is given up at once, while the request itself always
+/// finishes, so a later change cannot overtake it.
+async fn share(
+    service: &dyn Service,
+    current: &mut watch::Receiver<u64>,
+    change: &FavoriteChange,
+) -> Option<anyhow::Result<()>> {
+    let found = unless_superseded(
+        current,
+        change.generation,
+        service.find_favorite(&change.play),
+    )
+    .await?;
+    if let Err(error) = found {
+        return Some(Err(error));
     }
-    let sleep = tokio::time::sleep(FAVORITE_RETRY);
-    tokio::pin!(sleep);
+    let sent = service
+        .favorite(&change.account, &change.play, change.saved)
+        .await;
+    Some(sent)
+}
+
+/// Waits for `work`, or returns `None` once `generation` is superseded or its queue is dropped.
+async fn unless_superseded<T>(
+    current: &mut watch::Receiver<u64>,
+    generation: u64,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::pin!(work);
     loop {
+        if *current.borrow_and_update() != generation {
+            return None;
+        }
         tokio::select! {
             biased;
-            changed = current.changed() => {
-                if changed.is_err() || *current.borrow_and_update() != generation {
-                    return false;
-                }
-            }
-            () = &mut sleep => {
-                return *current.borrow_and_update() == generation;
-            }
+            changed = current.changed() => changed.ok()?,
+            done = &mut work => return Some(done),
         }
     }
 }
@@ -1133,7 +1185,7 @@ mod tests {
         );
         row.replace_account(Account::default());
         assert_eq!(
-            attempts.recv_timeout(FAVORITE_RETRY * 2),
+            attempts.recv_timeout(FAVORITE_RETRIES[0] * 2),
             Err(RecvTimeoutError::Timeout)
         );
     }
@@ -1192,12 +1244,61 @@ mod tests {
     #[tokio::test]
     async fn disconnect_interrupts_an_active_retry_wait() {
         let (generation, mut current) = watch::channel(1);
-        let retry = wait_for_retry(&mut current, 1);
+        let retry = unless_superseded(&mut current, 1, std::future::pending::<()>());
         tokio::pin!(retry);
         assert!(futures::poll!(&mut retry).is_pending());
 
         generation.send(2).unwrap();
-        assert_eq!(futures::poll!(&mut retry), std::task::Poll::Ready(false));
+        assert_eq!(futures::poll!(&mut retry), std::task::Poll::Ready(None));
+    }
+
+    /// Never finishes a lookup, as when MusicBrainz is slow.
+    struct Searching(Sender<()>);
+
+    #[async_trait::async_trait]
+    impl Service for Searching {
+        fn id(&self) -> &'static str {
+            "searching"
+        }
+
+        fn link(&self) -> Link {
+            Link::Token
+        }
+
+        async fn connect(&self, _: Secret) -> anyhow::Result<Account> {
+            unreachable!()
+        }
+
+        async fn scrobble(&self, _: &Account, _: &[Play]) -> anyhow::Result<()> {
+            unreachable!()
+        }
+
+        async fn find_favorite(&self, _: &Play) -> anyhow::Result<()> {
+            self.0.send(()).unwrap();
+            std::future::pending().await
+        }
+
+        async fn favorite(&self, _: &Account, _: &Play, _: bool) -> anyhow::Result<()> {
+            panic!("nothing is shared before the lookup ends")
+        }
+    }
+
+    #[test]
+    fn switching_off_gives_up_the_lookup_under_way() {
+        let io = Io::new().unwrap();
+        let (searching, searches) = channel();
+        let mut row = ScrobbleRow::new(Arc::new(Searching(searching)));
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+        row.favorite(&track("first"), true);
+        searches.recv_timeout(WAIT).unwrap();
+
+        row.configure(&io, true, false);
+        row.configure(&io, true, true);
+        row.favorite(&track("second"), true);
+        searches
+            .recv_timeout(WAIT)
+            .expect("the next change waits for a lookup nobody needs");
     }
 
     #[test]

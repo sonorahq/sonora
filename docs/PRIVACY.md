@@ -140,14 +140,7 @@ When the upload is off or fails, Sonora looks for a cover in public catalogs. If
 
 Scrobbling is off until an account is linked in the settings. Sonora can scrobble to Last.fm, Libre.fm, ListenBrainz, a self-hosted Maloja server and teal.fm. A linked service receives the artist, title, album and length of each track played long enough to count, and when it was played. Last.fm, Libre.fm, ListenBrainz and teal.fm are also told which track is playing right now. ListenBrainz and teal.fm also receive the ISRC, and ListenBrainz the name of a public streaming service and the track's link there. To link listens on these two to a recording, Sonora looks the track up on MusicBrainz by its ISRC, or by its title and artist.
 
-Sharing likes and unlikes is off by default. To turn it on, edit `settings.toml` and keep only the services you want in this list.
-
-```toml
-[scrobbling]
-forward_favorites = ["listenbrainz", "lastfm", "librefm"]
-```
-
-Once the music provider confirms a change, Sonora sends it to the listed services that are linked and switched on, even for tracks you have never played. Undoing a removal before the toast expires sends nothing. A like or unlike never counts as a listen.
+Sonora can also send likes and unlikes to Last.fm, Libre.fm and ListenBrainz. This is off by default and is turned on for each service in Settings > Scrobbling. Once the music provider confirms a change, Sonora sends it to those services while they are linked and switched on, even for tracks the user has never played and for a provider whose plays are not scrobbled. Undoing a removal before the toast expires sends nothing. A like or unlike never counts as a listen.
 
 Last.fm and Libre.fm receive the artist and track title. For ListenBrainz, Sonora looks up the recording on MusicBrainz by ISRC or by title and artist. It sends ListenBrainz the recording ID and a score of 1 for a like or 0 for an unlike. It skips tracks it cannot identify. A custom ListenBrainz server must support `/1/feedback/recording-feedback` to forward these changes.
 
