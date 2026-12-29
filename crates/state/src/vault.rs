@@ -66,12 +66,16 @@ pub(crate) fn unlock(vault: Arc<Vault>, cx: &mut App) -> Task<()> {
 /// moved into the keychain. Any other keychain error is taken as passing, so with no key file
 /// the vault stays locked rather than sealing tracks under a key the next launch will not find.
 async fn master(vault: &Arc<Vault>, cx: &mut AsyncApp) -> Result<Vec<u8>> {
-    match from_keychain(cx).await {
+    let read = cx.update(|cx| cx.read_credentials(KEYCHAIN_URL)).await;
+    match read {
         Ok(Some((_, master))) if master.len() == MASTER => Ok(master),
         Ok(Some(_)) => bail!("the keychain holds a key of the wrong length"),
         Ok(None) => {
             if let Some(master) = cx.background_spawn(async { from_file() }).await? {
                 into_keychain(&master, cx).await;
+                return Ok(master);
+            }
+            if let Some(master) = from_old_name(cx).await? {
                 return Ok(master);
             }
             fresh(vault, true, cx).await
@@ -96,14 +100,17 @@ async fn master(vault: &Arc<Vault>, cx: &mut AsyncApp) -> Result<Vec<u8>> {
     }
 }
 
-/// The entry the keychain holds, under its old name when there is none under the current one.
-/// Downloads made on Windows up to 0.55.1 are sealed under a key only the old name finds.
-async fn from_keychain(cx: &mut AsyncApp) -> Result<Option<(String, Vec<u8>)>> {
-    let entry = cx.update(|cx| cx.read_credentials(KEYCHAIN_URL)).await?;
-    if entry.is_some() {
-        return Ok(entry);
+/// The key that downloads made on Windows up to 0.55.1 are sealed under. The key file goes first,
+/// since one is only made once no download is left that needs this key.
+async fn from_old_name(cx: &mut AsyncApp) -> Result<Option<Vec<u8>>> {
+    let read = cx
+        .update(|cx| cx.read_credentials(OLD_KEYCHAIN_URL))
+        .await?;
+    match read {
+        Some((_, master)) if master.len() == MASTER => Ok(Some(master)),
+        Some(_) => bail!("the keychain holds a key of the wrong length under its old name"),
+        None => Ok(None),
     }
-    cx.update(|cx| cx.read_credentials(OLD_KEYCHAIN_URL)).await
 }
 
 /// Makes a new master key and stores it in the keychain when `keychain` allows, or in the key
@@ -197,8 +204,15 @@ fn write_file(master: &[u8]) -> Result<()> {
 
 /// The key file sits in the data folder rather than in the cache folder, so clearing or copying
 /// the cache alone never carries the key with it. The downloads share the data folder.
+#[cfg(not(test))]
 fn key_file() -> Option<PathBuf> {
     Some(dirs::data_local_dir()?.join("sonora").join("vault.key"))
+}
+
+/// A key file of the test's own, so the real one is never read or moved.
+#[cfg(test)]
+fn key_file() -> Option<PathBuf> {
+    Some(std::env::temp_dir().join(format!("sonora-vault-{}.key", std::process::id())))
 }
 
 #[cfg(test)]
@@ -206,16 +220,22 @@ mod tests {
     use super::*;
 
     #[gpui::test]
-    async fn a_key_under_the_old_name_is_found_until_there_is_a_current_one(
+    async fn the_key_under_the_old_name_is_used_only_without_a_newer_one(
         cx: &mut gpui::TestAppContext,
     ) {
-        for (name, byte) in [(OLD_KEYCHAIN_URL, 1), (KEYCHAIN_URL, 2)] {
-            let key = [byte; MASTER];
-            cx.update(|cx| cx.write_credentials(name, KEYCHAIN_USER, &key))
-                .await
-                .unwrap();
-            let entry = from_keychain(&mut cx.to_async()).await.unwrap();
-            assert_eq!(entry.unwrap().1, key);
-        }
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault::new(root.path().join("cache"), root.path().join("downloads"), 0);
+        let (vault, mut cx) = (Arc::new(vault), cx.to_async());
+        let (old, newer) = ([1; MASTER], [2; MASTER]);
+
+        cx.update(|cx| cx.write_credentials(OLD_KEYCHAIN_URL, KEYCHAIN_USER, &old))
+            .await
+            .unwrap();
+        assert_eq!(master(&vault, &mut cx).await.unwrap(), old);
+
+        write_file(&newer).unwrap();
+        assert_eq!(master(&vault, &mut cx).await.unwrap(), newer);
+        assert!(!key_file().unwrap().exists());
+        assert_eq!(master(&vault, &mut cx).await.unwrap(), newer);
     }
 }
