@@ -8,8 +8,8 @@ use std::rc::{Rc, Weak};
 
 use anyhow::{Context as _, Result};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_2,
-    ICoreWebView2Controller, ICoreWebView2Environment10,
+    CreateCoreWebView2EnvironmentWithOptions, GetAvailableCoreWebView2BrowserVersionString,
+    ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller, ICoreWebView2Environment10,
 };
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR,
@@ -31,6 +31,21 @@ use crate::{Cookie, Target};
 
 pub(crate) fn supported() -> bool {
     true
+}
+
+/// The user agent the installed WebView2 runtime sends by itself, read without opening a window.
+/// Chromium keeps everything in it but the major version fixed. `None` without a runtime.
+pub(crate) fn agent() -> Option<String> {
+    let mut version = PWSTR::null();
+    unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) }
+        .inspect_err(|error| log::warn!("webview: cannot read the WebView2 version: {error}"))
+        .ok()?;
+    let version = CoTaskMemPWSTR::from(version).to_string();
+    let major: u32 = version.split('.').next()?.parse().ok()?;
+    Some(format!(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+         Chrome/{major}.0.0.0 Safari/537.36 Edg/{major}.0.0.0"
+    ))
 }
 
 thread_local! {

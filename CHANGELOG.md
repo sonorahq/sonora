@@ -59,6 +59,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The next song no longer sounds after you turn autoplay off.
 - Songs no longer restart or skip as a Spotify Jam ends.
 - Opening the mini player on Windows no longer closes Sonora.
+- Signing in to SoundCloud on Windows is no longer blocked as a bot.
 - Internet radio stations play even when your music server is unreachable.
 - Chinese and Japanese suggestions open beside the caret from the first letter.
 - Plex artists list their singles, EPs, live albums and compilations.
