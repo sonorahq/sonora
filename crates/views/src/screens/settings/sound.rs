@@ -159,17 +159,18 @@ impl SettingsView {
         .into_any_element()
     }
 
-    /// The switch that has a direct output run at the sample rate of each track. It means nothing
-    /// on a shared output, whose rate is every other app's too, and says so until a direct one is
-    /// chosen.
+    /// The switch that has the output run at the sample rate of each track. A shared output on
+    /// macOS and Windows cannot, since its rate is every other app's too, and the row says so until
+    /// a direct one is chosen. On a sound server the detail says the server may still convert.
     pub(super) fn match_rate_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let outputs = self.outputs.read(cx);
         let on = outputs.match_rate(cx);
-        let available = outputs.direct_chosen();
+        let available = outputs.match_rate_available();
         let locked = outputs.switching();
-        let detail = match available {
-            true => t!("settings-match-rate-detail"),
-            false => t!("settings-match-rate-direct-only"),
+        let detail = match (available, outputs.direct_chosen()) {
+            (true, true) => t!("settings-match-rate-detail"),
+            (true, false) => t!("settings-match-rate-server-detail"),
+            (false, _) => t!("settings-match-rate-direct-only"),
         };
 
         Row::switch(

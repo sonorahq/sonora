@@ -28,6 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Themes can follow your system's accent color.
 - List and play playlists from the command line.
 - Choose the audio output device from the command line.
+- Match sample rate works on PipeWire and PulseAudio outputs.
 - The Windows installer shows the privacy policy.
 
 ### Changed

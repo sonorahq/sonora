@@ -637,7 +637,7 @@ struct Output {
     /// The buffer to ask the output device for, in frames, or `None` for Sonora's own. A device
     /// that does not allow it gets the nearest it does.
     buffer: Option<u32>,
-    /// Whether a direct output device is switched to the sample rate of each track that plays.
+    /// Whether an output device that can is switched to the sample rate of each track that plays.
     match_rate: bool,
 }
 
