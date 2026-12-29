@@ -7674,6 +7674,7 @@ dependencies = [
  "image",
  "jiff",
  "libc",
+ "local",
  "log",
  "logic",
  "lyrics",
