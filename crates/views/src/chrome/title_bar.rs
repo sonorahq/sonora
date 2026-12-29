@@ -21,6 +21,7 @@ use ui::{
     SubmenuState,
 };
 
+use crate::BuildBranch;
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::jam;
@@ -46,12 +47,6 @@ const ACCOUNT_LOGO: Pixels = px(14.);
 const ACCOUNT_PICTURE: Pixels = px(20.);
 /// The room between the back, forward and refresh buttons.
 const HISTORY_GAP: Rems = Rems(0.25);
-/// The branch a debug build was compiled from, as `build.rs` found it, or `None` when it found none.
-/// An empty `SONORA_BRANCH` set for the build reaches rustc as it is, so it counts as none.
-const BRANCH: Option<&str> = match option_env!("SONORA_BRANCH") {
-    Some(branch) if !branch.is_empty() => Some(branch),
-    _ => None,
-};
 
 /// Tells whether the page a refresh reloaded is still waiting for its data.
 pub(crate) type Busy = Box<dyn Fn(&App) -> bool>;
@@ -701,7 +696,7 @@ impl Render for TitleBar {
                     .items_center()
                     .when(navigation, |this| this.child(start))
                     .when(dev_badge_shown(), |this| {
-                        this.child(div().min_w_0().child(dev_badge()))
+                        this.child(div().min_w_0().child(dev_badge(cx)))
                     })
                     .when_else(
                         navigation,
@@ -814,8 +809,8 @@ fn dev_badge_shown() -> bool {
 /// The tag a debug build carries in its title bar, so it is never mistaken for a release. It names
 /// the branch the build came from, or says "dev" when the build saw no branch. A long branch is cut
 /// off at the badge's edge, which gives way before the bar's other controls do.
-fn dev_badge() -> impl IntoElement {
-    let (label, text) = match BRANCH {
+fn dev_badge(cx: &App) -> impl IntoElement {
+    let (label, text) = match cx.try_global::<BuildBranch>().map(|branch| branch.0) {
         Some(branch) => (
             t!("app-dev-build-branch", branch = branch),
             SharedString::new_static(branch),
