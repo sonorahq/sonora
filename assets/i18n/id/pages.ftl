@@ -339,3 +339,65 @@ song-fan-plays = { $count ->
     [one] { $shown } pemutaran
    *[other] { $shown } pemutaran
 }
+
+login-server-edit-title = Edit server
+
+login-password-keep = Biarkan kosong untuk mempertahankan kata sandi saat ini.
+
+login-connection-name = Nama
+
+login-connection-name-hint = Server rumah
+
+album-versions = Versi lainnya
+
+user-handle = @{ $handle }
+
+user-follow = Ikuti
+
+user-followed = Mengikuti
+
+user-artist = Buka artis
+
+user-about = Tentang akun ini
+
+user-uploads = Unggahan
+
+user-top-tracks = Lagu teratas
+
+user-recent-tracks = Lagu yang baru diputar
+
+user-liked-tracks = Lagu yang disukai
+
+user-reposts = Repost
+
+user-saved-playlists = Daftar putar tersimpan
+
+user-top-playlists = Daftar putar teratas
+
+user-top-albums = Album teratas
+
+user-recent-albums = Album yang baru diputar
+
+user-top-artists = Artis teratas
+
+user-recent-artists = Artis yang baru diputar
+
+user-empty = Belum ada yang publik
+
+user-empty-detail = Akun ini belum membagikan lagu atau daftar putar.
+
+user-empty-own = Apa yang ditampilkan layanan di profil Anda akan muncul di sini.
+
+people-sides = Orang di sekitar akun ini
+
+people-followers = Pengikut
+
+people-following = Mengikuti
+
+people-followers-empty = Belum ada pengikut
+
+people-following-empty = Belum mengikuti siapa pun
+
+home-stations = Stasiun
+
+search-stations = Stasiun radio

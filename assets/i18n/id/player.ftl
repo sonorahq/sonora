@@ -229,3 +229,17 @@ likers-more = Disukai oleh { $first }, { $second }, dan { $others ->
     [one] satu lainnya yang Anda ikuti
    *[other] { $others } lainnya yang Anda ikuti
 }
+
+player-shuffle-on = Acak aktif
+
+player-shuffle-smart = Acak pintar
+
+mini-player-title = Pemutar mini Sonora
+
+mini-player-new = Buka pemutar mini
+
+mini-player-main = Tampilkan jendela utama
+
+output-stream-track = Sonora · { $title } - { $artists }
+
+output-stream-title = Sonora · { $title }

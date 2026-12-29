@@ -291,3 +291,19 @@ count-folders =
 autostart-reason = Buka Sonora saat Anda masuk
 
 account-view = Lihat akun
+
+common-required = Wajib diisi
+
+page-dots-page = Halaman { $page } dari { $pages }
+
+page-dots-of = Halaman dari { $name }
+
+panels-slot-title-center = Bilah judul, tengah
+
+panels-slot-player-end = Bilah pemutar, akhir
+
+column-cover = Sampul
+
+filter-artist-songs = Filter lagu artis ini
+
+kind-provider-station = Stasiun
