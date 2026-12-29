@@ -465,6 +465,10 @@ impl Playback {
         .detach();
         cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::SignedIn => {
+                if this.queue.read(cx).is_foreign(cx) {
+                    this.leave_queue(cx);
+                    this.teardown(cx);
+                }
                 let Some(playback) = session.read(cx).playback() else {
                     if session.read(cx).local_only() {
                         this.adopt(cx);
@@ -484,7 +488,12 @@ impl Playback {
                 };
                 this.rebind(playback, cx);
             }
-            SessionEvent::SignedOut => this.teardown(cx),
+            SessionEvent::SignedOut => {
+                this.leave_queue(cx);
+                this.teardown(cx);
+                // the session may already be on another account that is out of reach
+                this.play_kept(cx);
+            }
             // The online engine gives way to the one that plays downloads, picking the current
             // track up where it was. A provider with none stops streaming altogether.
             SessionEvent::WentOffline => match session.read(cx).playback() {
@@ -504,14 +513,8 @@ impl Playback {
         .detach();
         // An account out of reach still plays its downloads, through an engine the session builds
         // from the stored sign-in alone.
-        cx.observe(&session, |this, session, cx| {
-            let session = session.read(cx);
-            if this.engine.is_none()
-                && matches!(session.state(), SessionState::Offline(_))
-                && let Some(playback) = session.playback()
-            {
-                this.start_engine(playback, cx);
-            }
+        cx.observe(&session, |this, _, cx| {
+            this.play_kept(cx);
             this.keep_going(cx);
         })
         .detach();
@@ -2556,36 +2559,53 @@ impl Playback {
         cx.notify();
     }
 
-    /// Restores the last session's track and queue from settings, paused where it stopped.
-    /// Only when nothing is playing or queued, and only for the provider that saved it.
-    fn adopt(&mut self, cx: &mut Context<Self>) {
-        if self.track.is_some() || !self.queue.read(cx).is_empty() {
+    /// Brings back the queue of an account out of reach, on the engine that plays its downloads
+    /// if its provider has one. It does nothing while an engine already runs.
+    fn play_kept(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        if self.engine.is_some() || !matches!(session.state(), SessionState::Offline(_)) {
             return;
         }
-        let session = self.session.read(cx);
-        let Some(slug) = session.playback_slug() else {
-            return;
-        };
-        let Some(resume) = self
-            .settings
-            .read(cx)
-            .resume()
-            .filter(|resume| resume.provider == slug)
-            .cloned()
-        else {
-            return;
-        };
+        if let Some(playback) = session.playback() {
+            self.start_engine(playback, cx);
+        }
+        self.adopt(cx);
+    }
 
-        let at = Duration::from_secs_f32(resume.position.max(0.));
-        let Some(track) = self.queue.update(cx, |queue, cx| queue.revive(resume, cx)) else {
+    /// Saves where the current song stands and sets the queue aside for its account.
+    fn leave_queue(&mut self, cx: &mut Context<Self>) {
+        let id = |track: &Track| track.id.clone();
+        let queued = self.queue.read(cx).current().and_then(id);
+        if queued.is_some() && queued == self.track.as_ref().and_then(id) {
+            self.remember(true, cx);
+        }
+        self.queue.update(cx, |queue, cx| queue.leave(cx));
+    }
+
+    /// Brings back the queue the account now in use was left with, paused where it stopped. A
+    /// song of this computer that plays meanwhile is not interrupted.
+    fn adopt(&mut self, cx: &mut Context<Self>) {
+        let playing = self.wants_playing();
+        let replaced = self.queue.update(cx, |queue, cx| queue.enter(playing, cx));
+        if playing && self.local_active() {
+            return self.remember(true, cx);
+        }
+        if playing || !replaced {
             return;
-        };
-        self.track = Some(track);
-        self.state = PlaybackState::Paused;
-        self.position = at;
-        self.clock.reset(at, false);
+        }
+        if self.track.is_some() {
+            if let Some(engine) = self.active_engine() {
+                engine.stop();
+            }
+            self.unload();
+        }
+        self.track = self.queue.read(cx).current().cloned();
+        if self.track.is_none() {
+            return cx.notify();
+        }
+        let at = Duration::from_secs_f32(self.settings.read(cx).resume_position().max(0.));
+        self.hold(at, cx);
         self.stored = at;
-        self.resume_at = Some(at);
         self.prepare_resume(cx);
     }
 
@@ -4091,34 +4111,39 @@ impl Playback {
         self.on_air.forget_covers();
 
         if !self.local_active() {
-            self.load = None;
-            self.fetch = None;
-            self.sought = None;
-            self.warm = None;
-            self.enqueue = None;
-            self.refill = None;
-            self.preloaded = None;
-            self.skipped = None;
-            self.blocked_until = None;
-            self.failures = 0;
-            self.throttles = 0;
-            self.paused_at = None;
-            self.refused = None;
-            self.track = None;
-            self.state = PlaybackState::Idle;
-            self.position = Duration::ZERO;
-            self.clock.reset(Duration::ZERO, false);
-            self.resume_at = None;
-            self.seek_in_flight = None;
-            self.seek_next = None;
-            self.seek_target = None;
-            self.resume_ready = false;
-            self.awaiting_reconnect = false;
-            self.stored = Duration::ZERO;
-            self.sleep = None;
-            self.sleep_task = None;
+            self.unload();
         }
         cx.notify();
+    }
+
+    /// Lets go of the current track and everything asked of an engine for it.
+    fn unload(&mut self) {
+        self.load = None;
+        self.fetch = None;
+        self.sought = None;
+        self.warm = None;
+        self.enqueue = None;
+        self.refill = None;
+        self.preloaded = None;
+        self.skipped = None;
+        self.blocked_until = None;
+        self.failures = 0;
+        self.throttles = 0;
+        self.paused_at = None;
+        self.refused = None;
+        self.track = None;
+        self.state = PlaybackState::Idle;
+        self.position = Duration::ZERO;
+        self.clock.reset(Duration::ZERO, false);
+        self.resume_at = None;
+        self.seek_in_flight = None;
+        self.seek_next = None;
+        self.seek_target = None;
+        self.resume_ready = false;
+        self.awaiting_reconnect = false;
+        self.stored = Duration::ZERO;
+        self.sleep = None;
+        self.sleep_task = None;
     }
 
     /// Stops with a reason the UI can show.

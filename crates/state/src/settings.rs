@@ -50,7 +50,7 @@ use ui::{
 
 use crate::panels::{Item, Panels, StoredPanels};
 use crate::pins::PinSort;
-use crate::queue::Resume;
+use crate::queue::{KeptQueues, Owner, Resume};
 use crate::updates::{Channel, updates_itself};
 use crate::{Hit, Outcome, Repeat, Shuffle, Sonora, Toasts};
 
@@ -390,6 +390,8 @@ const SAVE_DELAY: Duration = Duration::from_millis(300);
 const RUNTIME: &str = "runtime";
 /// The `app_state` row of the resumed track's position, newer than the runtime state's own.
 const RESUME_POSITION: &str = "resume_position";
+/// The `app_state` row of the queues kept for accounts other than the one in use.
+const PARKED_QUEUES: &str = "parked_queues";
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(1);
 const SAVE_RETRIES: usize = 3;
 /// How long the watcher waits for files to go quiet before reading them.
@@ -1290,7 +1292,9 @@ struct StateValues {
     sidebar_full_library: bool,
     sidebar_pin_sort: String,
     sidebar_pin_reversed: bool,
-    resume: Option<Resume>,
+    /// The saved queues, of which this value holds the live one.
+    #[serde(rename = "resume")]
+    queues: KeptQueues,
     window: Option<Frame>,
     mini_player: Option<Frame>,
     system_theme: String,
@@ -1335,7 +1339,7 @@ impl Default for StateValues {
             sidebar_full_library: false,
             sidebar_pin_sort: String::new(),
             sidebar_pin_reversed: false,
-            resume: None,
+            queues: KeptQueues::default(),
             window: None,
             mini_player: None,
             system_theme: ThemeKind::Dark.id().to_owned(),
@@ -1359,22 +1363,26 @@ struct StateStore {
     staged: Mutex<Staged>,
 }
 
-/// The state waiting to be written: the encoded runtime state, and the position the resumed
-/// track has moved to since it was encoded.
+/// The state waiting to be written: the encoded runtime state, the parked queues when they changed
+/// along with it, and the position the resumed track has moved to since it was encoded.
 #[derive(Default)]
 struct Staged {
     runtime: Option<String>,
+    parked: Option<String>,
     position: Option<f32>,
 }
 
 impl Staged {
     fn is_empty(&self) -> bool {
-        self.runtime.is_none() && self.position.is_none()
+        self.runtime.is_none() && self.parked.is_none() && self.position.is_none()
     }
 
     /// Puts back what a failed write took, under anything newer staged meanwhile. A newer
     /// runtime state carries a newer position too.
     fn restore(&mut self, failed: Staged) {
+        if self.parked.is_none() {
+            self.parked = failed.parked;
+        }
         if self.runtime.is_some() {
             return;
         }
@@ -1412,7 +1420,8 @@ impl StateStore {
     /// The runtime state, with the resumed track at the position saved after it. A database
     /// from before the position had a row of its own has the position in the blob alone.
     fn load(&self) -> Result<Option<StateValues>> {
-        let (encoded, position): (Option<String>, Option<String>) = self.with(|connection| {
+        type Row = Option<String>;
+        let (encoded, position, parked): (Row, Row, Row) = self.with(|connection| {
             let value = |key: &str| {
                 connection
                     .query_row(
@@ -1423,30 +1432,40 @@ impl StateStore {
                     .optional()
                     .context("cannot read app state")
             };
-            Ok((value(RUNTIME)?, value(RESUME_POSITION)?))
+            Ok((
+                value(RUNTIME)?,
+                value(RESUME_POSITION)?,
+                value(PARKED_QUEUES)?,
+            ))
         })?;
         let Some(encoded) = encoded else {
             return Ok(None);
         };
         let mut state: StateValues =
             serde_json::from_str(&encoded).context("cannot decode app state")?;
-        if let (Some(resume), Some(position)) = (
-            state.resume.as_mut(),
-            position.and_then(|position| position.parse().ok()),
-        ) {
-            resume.position = position;
+        state.queues = state.queues.joined_by(parked.as_deref());
+        if let Some(position) = position.and_then(|position| position.parse().ok()) {
+            state.queues.set_position(position);
         }
         Ok(Some(state))
     }
 
     /// Encodes `state` as the next value to write, replacing one no writer has taken yet. It
-    /// carries the position, so a position staged before it is dropped.
-    fn stage(&self, state: &StateValues) -> Result<()> {
+    /// carries the position, so a position staged before it is dropped. Parked queues that changed
+    /// are staged with it, so a queue is never written as gone from one place before the other.
+    fn stage(&self, state: &mut StateValues) -> Result<()> {
         let encoded = serde_json::to_string(state).context("cannot encode app state")?;
-        *lock(&self.staged) = Staged {
-            runtime: Some(encoded),
-            position: None,
-        };
+        let parked = state
+            .queues
+            .unsaved()
+            .transpose()
+            .context("cannot encode the parked queues")?;
+        let mut staged = lock(&self.staged);
+        staged.runtime = Some(encoded);
+        staged.position = None;
+        if parked.is_some() {
+            staged.parked = parked;
+        }
         Ok(())
     }
 
@@ -1472,7 +1491,7 @@ impl StateStore {
     }
 
     #[cfg(test)]
-    fn save(&self, state: &StateValues) -> Result<()> {
+    fn save(&self, state: &mut StateValues) -> Result<()> {
         self.stage(state)?;
         self.write_staged()
     }
@@ -2943,34 +2962,59 @@ impl AppSettings {
         gather(&self.state.pinned, slugs)
     }
 
-    pub fn resume(&self) -> Option<&Resume> {
-        self.state.resume.as_ref()
+    /// The queue saved for `owner`, whether it is the live one or parked.
+    pub(crate) fn queue_of(&self, owner: &Owner) -> Option<&Resume> {
+        self.state.queues.of(owner)
     }
 
-    /// Records where playback picks up on the next launch. See `carry` for what survives. Saves
-    /// quietly, since only startup reads it and every queue edit and track change calls this.
-    pub fn set_resume(&mut self, resume: Option<Resume>, cx: &mut Context<Self>) {
-        let mut resume = resume;
-        if let Some(next) = resume.as_mut() {
-            carry(self.state.resume.as_ref(), next);
+    /// Whether the live queue can be that of `owner`.
+    pub(crate) fn live_queue_fits(&self, owner: &Owner) -> bool {
+        self.state.queues.live_fits(owner)
+    }
+
+    /// How far into its current song the live queue stopped, in seconds.
+    pub(crate) fn resume_position(&self) -> f32 {
+        self.state.queues.position().unwrap_or_default()
+    }
+
+    /// Records the queue `owner` comes back to, at the position already saved for the same song.
+    /// Saves quietly, since only a switch or a launch reads it and every queue edit and track
+    /// change calls this.
+    pub(crate) fn set_resume(
+        &mut self,
+        owner: Owner,
+        resume: Option<Resume>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.queues.record(owner, resume) {
+            self.save_state_quietly(cx);
         }
-        if self.state.resume == resume {
-            return;
-        }
-        self.state.resume = resume;
+    }
+
+    /// Sets the live queue aside for its owner to come back to.
+    pub(crate) fn park_queue(&mut self, cx: &mut Context<Self>) {
+        self.state.queues.park();
+        self.save_state_quietly(cx);
+    }
+
+    /// Makes the queue saved for `owner` the live one, parking the one of anybody else.
+    pub(crate) fn take_queue(&mut self, owner: &Owner, cx: &mut Context<Self>) {
+        self.state.queues.take(owner);
+        self.save_state_quietly(cx);
+    }
+
+    /// Drops every queue saved for the account slot `slug`.
+    pub(crate) fn forget_queues(&mut self, slug: &str, cx: &mut Context<Self>) {
+        self.state.queues.forget(slug);
         self.save_state_quietly(cx);
     }
 
     /// Saves quietly, since playback calls this every few seconds while it plays. Only the
     /// position is written, not the whole state with the queue it carries.
     pub fn set_resume_position(&mut self, position: f32, cx: &mut Context<Self>) {
-        let Some(resume) = self.state.resume.as_mut() else {
-            return;
-        };
-        if resume.position == position {
+        if !self.state.queues.set_position(position) {
             return;
         }
-        resume.position = position;
         // a whole save on its way carries the position with the rest
         if self.state_changed {
             return;
@@ -3608,7 +3652,7 @@ impl AppSettings {
     /// Stages the current runtime state for the next write and hands back the store to write it.
     fn stage_state(&mut self) -> Arc<StateStore> {
         self.state_changed = false;
-        if let Err(error) = self.store.stage(&self.state) {
+        if let Err(error) = self.store.stage(&mut self.state) {
             log::error!("settings: cannot save app state: {error:#}");
         }
         self.store.clone()
@@ -4151,7 +4195,7 @@ fn save_settings(path: &Path, bytes: &[u8], previous: Option<&[u8]>) -> Result<(
     replace(path, bytes)
 }
 
-/// Writes the staged runtime state and position in one transaction. The runtime state carries
+/// Writes the staged runtime state, parked queues and position in one transaction. The runtime state carries
 /// the position it was encoded with, so it drops the position's own row, and a position staged
 /// after it goes over it.
 fn write_state(connection: &rusqlite::Connection, staged: &Staged) -> rusqlite::Result<()> {
@@ -4169,6 +4213,9 @@ fn write_state(connection: &rusqlite::Connection, staged: &Staged) -> rusqlite::
             "DELETE FROM app_state WHERE key = ?",
             params![RESUME_POSITION],
         )?;
+    }
+    if let Some(parked) = &staged.parked {
+        put(PARKED_QUEUES, parked)?;
     }
     if let Some(position) = staged.position {
         put(RESUME_POSITION, &position.to_string())?;
@@ -4244,16 +4291,6 @@ fn take(pinned: &mut Vec<Held>, slug: &str, pin: &Pin) -> bool {
     };
     pinned.remove(index);
     true
-}
-
-/// Carries the position over from the previous record while the same track is current on the
-/// same provider.
-fn carry(previous: Option<&Resume>, next: &mut Resume) {
-    let playing = |resume: &Resume| resume.current.as_ref().map(|stub| stub.id.clone());
-    let same = previous.filter(|old| old.provider == next.provider);
-    next.position = same
-        .filter(|old| playing(old) == playing(next))
-        .map_or(0., |old| old.position);
 }
 
 /// Inserts or moves `pin` into the `gap`th slot among the pins of `slugs`. `None` or a gap past
@@ -4344,7 +4381,6 @@ mod tests {
     use lyrics::LOCAL;
 
     use super::*;
-    use crate::queue::Stub;
     use gpui::{AppContext as _, TestAppContext};
     use music::equalizer::{Curve, Preamp};
     use ui::PinKind;
@@ -4526,18 +4562,6 @@ mod tests {
         assert_eq!(loaded.lyrics.sources, values.lyrics.sources);
     }
 
-    fn resume(provider: &str, playing: &str, position: f32) -> Resume {
-        Resume {
-            provider: provider.to_owned(),
-            position,
-            current: Some(Stub {
-                id: playing.into(),
-                ..Stub::default()
-            }),
-            ..Resume::default()
-        }
-    }
-
     #[test]
     fn the_pinned_section_starts_closed_in_the_dragged_order() {
         let state = StateValues::default();
@@ -4577,45 +4601,6 @@ mod tests {
         assert!(!values.lyrics.romanization.contains(WritingSystem::Other));
     }
 
-    #[test]
-    fn the_saved_position_follows_the_same_track() {
-        let previous = resume("spotify", "abc", 42.);
-        let mut next = resume("spotify", "abc", 0.);
-
-        carry(Some(&previous), &mut next);
-
-        assert_eq!(next.position, 42.);
-    }
-
-    #[test]
-    fn a_new_track_starts_from_the_beginning() {
-        let previous = resume("spotify", "abc", 42.);
-        let mut next = resume("spotify", "def", 0.);
-
-        carry(Some(&previous), &mut next);
-
-        assert_eq!(next.position, 0.);
-    }
-
-    #[test]
-    fn another_provider_never_inherits_a_position() {
-        let previous = resume("spotify", "abc", 42.);
-        let mut next = resume("youtube", "abc", 0.);
-
-        carry(Some(&previous), &mut next);
-
-        assert_eq!(next.position, 0.);
-    }
-
-    #[test]
-    fn a_first_record_starts_from_the_beginning() {
-        let mut next = resume("spotify", "abc", 42.);
-
-        carry(None, &mut next);
-
-        assert_eq!(next.position, 0.);
-    }
-
     const SLUGS: [&str; 2] = ["spotify", "local"];
 
     fn pin(id: &str) -> Pin {
@@ -4634,7 +4619,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("state.sqlite");
         let store = StateStore::new(Database::at(path));
-        let state = StateValues {
+        let mut state = StateValues {
             volume: 0.2,
             provider: Some("youtube".to_owned()),
             sidebar_right_open: true,
@@ -4642,7 +4627,7 @@ mod tests {
             ..StateValues::default()
         };
 
-        store.save(&state).expect("state saves");
+        store.save(&mut state).expect("state saves");
         let loaded = store.load().expect("state loads").expect("state exists");
 
         assert_eq!(loaded.volume, 0.2);

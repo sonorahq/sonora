@@ -19,6 +19,7 @@ use music::{
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
 
+use crate::queue::Owner;
 use crate::settings::AppSettings;
 use crate::{Io, Network, Outcome, Scan, Shelf, Target, Toast, Toasts, join};
 /// How often the sign-in window is asked whether the user is through.
@@ -672,12 +673,41 @@ impl Session {
         Some(provider.slug())
     }
 
-    /// The scope that owns the saved play queue, including a local-only run.
-    pub(crate) fn playback_slug(&self) -> Option<&'static str> {
-        match self.local_only {
-            true => Some(self.local_slug()),
-            false => self.provider_slug(),
+    /// Whose queue plays now: the account in use with its server, channel and chosen libraries,
+    /// or the music folders in an offline run. `None` while there is no account.
+    pub(crate) fn queue_owner(&self) -> Option<Owner> {
+        if self.local_only {
+            return Some(Owner {
+                provider: self.local_slug().to_owned(),
+                ..Owner::default()
+            });
         }
+        let provider = &self.providers[self.active?];
+        let account = match &self.state {
+            SessionState::SignedIn(profile) => Some(profile.id.clone()),
+            _ => None,
+        };
+        let identity = provider
+            .identities()
+            .into_iter()
+            .find(|identity| identity.active)
+            .map(|identity| identity.account.id);
+        let libraries = provider.has_libraries().then(|| {
+            let mut libraries: Vec<i64> = provider
+                .chosen_libraries()
+                .iter()
+                .map(|library| library.id)
+                .collect();
+            libraries.sort_unstable();
+            libraries
+        });
+        Some(Owner {
+            provider: provider.slug().to_owned(),
+            account,
+            identity,
+            server: provider.location(),
+            libraries,
+        })
     }
 
     /// Builds the active provider's reachability check for execution on tokio.

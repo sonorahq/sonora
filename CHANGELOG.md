@@ -23,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Show your provider's logo or your profile picture on the account button.
 - Show all on an artist lists every song of theirs, newest release first.
 - Hide cover art in song lists from the column menu.
+- Each account and library keeps its own queue and position.
 - Themes can follow your system's accent color.
 - List and play playlists from the command line.
 - Choose the audio output device from the command line.
