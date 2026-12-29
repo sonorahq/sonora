@@ -44,6 +44,7 @@ fn file_uri_body(item: &str) -> Option<&str> {
 fn file_uri_path(rest: &str) -> String {
     let path = match rest.split_once('/') {
         Some((host, _)) if host.eq_ignore_ascii_case("localhost") => &rest[host.len()..],
+        None if rest.eq_ignore_ascii_case("localhost") => "",
         _ => rest,
     };
     let decoded = percent_decode(path);
@@ -103,6 +104,15 @@ mod tests {
         assert_eq!(
             local_path("file://localhost-music/a.flac"),
             PathBuf::from("localhost-music/a.flac")
+        );
+        for uri in ["file://localhost", "FiLe://LocalHost", "FILE://LOCALHOST"] {
+            assert_eq!(local_path(uri), PathBuf::new());
+            assert!(path::absolute(local_path(uri)).is_err());
+        }
+        assert_eq!(local_path("file://music"), PathBuf::from("music"));
+        assert_eq!(
+            local_path("file://%6cocalhost/music/a%2520b.flac"),
+            PathBuf::from("localhost/music/a%20b.flac")
         );
     }
 

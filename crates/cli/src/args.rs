@@ -629,7 +629,11 @@ mod tests {
     fn mixed_case_file_uris_open_and_queue_local_paths() {
         let path = std::env::current_exe().unwrap();
         let text = path.to_str().unwrap();
-        for uri in [format!("FiLe://{text}"), format!("file://LocalHost{text}")] {
+        let encoded = text.replace('%', "%25").replace(' ', "%20");
+        for uri in [
+            format!("FiLe://{encoded}"),
+            format!("file://LocalHost{encoded}"),
+        ] {
             let CommandType::Launch(items) = parsed(&[&uri]) else {
                 panic!("expected a launch");
             };
@@ -642,6 +646,14 @@ mod tests {
                 request,
                 Request::Queue(QueueCommand::Play(vec![Item::Path(path.clone())]))
             );
+        }
+    }
+
+    #[test]
+    fn bare_localhost_file_uris_are_not_queued_as_relative_paths() {
+        for uri in ["file://localhost", "FiLe://LocalHost", "FILE://LOCALHOST"] {
+            let args = ["sonora", "play", uri].map(OsString::from);
+            assert!(parse(args.to_vec(), "0.0.0").is_err());
         }
     }
 
