@@ -164,6 +164,13 @@ const ALBUM_TITLE: ColumnSpec<TrackField> = ColumnSpec {
     ..TITLE
 };
 
+/// The artists of an album's track. They stay off in compact rows too and never fold, since the
+/// title names the ones the album does not credit while the column is out.
+const ALBUM_ARTISTS: ColumnSpec<TrackField> = ColumnSpec {
+    folds: false,
+    ..ARTISTS
+};
+
 const ALBUM_PLAYCOUNT: ColumnSpec<TrackField> = ColumnSpec {
     width: Width::Fixed(ALBUM_PLAYS),
     ..PLAYS
@@ -271,7 +278,7 @@ pub(crate) const ARTIST_COLUMNS_LEAN: &[ColumnSpec<TrackField>] = &[
 pub(crate) const ALBUM_COLUMNS: &[ColumnSpec<TrackField>] = &[
     INDEX,
     ALBUM_TITLE,
-    ARTISTS,
+    ALBUM_ARTISTS,
     GENRE,
     RELEASE_YEAR,
     OPTIONAL_ADDED_AT,
@@ -284,7 +291,7 @@ pub(crate) const ALBUM_COLUMNS: &[ColumnSpec<TrackField>] = &[
 pub(crate) const ALBUM_COLUMNS_LEAN: &[ColumnSpec<TrackField>] = &[
     INDEX,
     ALBUM_TITLE,
-    ARTISTS,
+    ALBUM_ARTISTS,
     GENRE,
     RELEASE_YEAR,
     OPTIONAL_ADDED_AT,
@@ -312,5 +319,22 @@ pub(crate) fn album_columns(playcounts: bool) -> &'static [ColumnSpec<TrackField
     match playcounts {
         true => ALBUM_COLUMNS,
         false => ALBUM_COLUMNS_LEAN,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_album_opens_without_its_artist_column_in_compact_rows_too() {
+        for columns in [ALBUM_COLUMNS, ALBUM_COLUMNS_LEAN] {
+            let artists = columns
+                .iter()
+                .find(|spec| spec.field == TrackField::Artists)
+                .expect("an album offers its artists");
+            assert!(artists.off_by_default(true));
+            assert!(artists.off_by_default(false));
+        }
     }
 }

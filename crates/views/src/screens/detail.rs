@@ -132,6 +132,9 @@ pub(crate) struct DetailView {
     /// across rebuilds.
     moved: Option<(usize, Vec<music::TrackId>)>,
     shown: Option<ItemId>,
+    /// The favorites among the rows as the table last read them, see
+    /// `TrackSource::favorites_stamp`.
+    favorites: u64,
     context_menu: Option<Point<Pixels>>,
     cover_viewer: Entity<CoverViewer>,
     countdown_tick: Option<Task<()>>,
@@ -221,9 +224,16 @@ impl DetailView {
 
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, move |this, _, cx| {
-            // Changes to favorites can update the filter, Date liked column and sort order.
+            // The library also reports changes that leave these rows alone, and sorting a long
+            // playlist again for each of those would be wasted.
             if show_liked {
-                this.table.update(cx, TableState::rebuild);
+                let favorites = this.table.read(cx).delegate().source().favorites_stamp(cx);
+                let changed = this.favorites != favorites;
+                this.favorites = favorites;
+                this.table.update(cx, |table, cx| match changed {
+                    true => table.rebuild(cx),
+                    false => table.refresh(cx),
+                });
             }
             cx.notify();
         })
@@ -331,6 +341,7 @@ impl DetailView {
             sorted: None,
             moved: None,
             shown: None,
+            favorites: 0,
             context_menu: None,
             cover_viewer,
             countdown_tick: None,
@@ -361,6 +372,15 @@ impl DetailView {
                 table.rebuild(cx);
             }
         });
+    }
+
+    /// Deals the Random sort a new order, so a refresh of the page reshuffles it.
+    pub(crate) fn reshuffle(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, _| {
+            table.delegate_mut().source_mut().reshuffle();
+        });
+        self.rebuild(cx);
+        cx.notify();
     }
 
     /// Rebuilds the rows with nothing picked, except the rows the listener just moved, which

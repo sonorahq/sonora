@@ -976,6 +976,9 @@ impl Root {
                 if let Some(detail) = self.screens.album_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
+                if let Some(view) = self.screens.album.clone() {
+                    view.update(cx, |view, cx| view.reshuffle(cx));
+                }
                 library.update(cx, |library, cx| {
                     library.refresh(Shelf::of(&routed(&id)), cx)
                 });
@@ -983,6 +986,9 @@ impl Root {
             Destination::Playlist(id) => {
                 if let Some(detail) = self.screens.playlist_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
+                }
+                if let Some(view) = self.screens.playlist.clone() {
+                    view.update(cx, |view, cx| view.reshuffle(cx));
                 }
                 library.update(cx, |library, cx| {
                     library.refresh(Shelf::of(&routed(&id)), cx)

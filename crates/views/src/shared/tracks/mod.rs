@@ -315,9 +315,10 @@ pub(crate) struct TrackSource {
     spread: RefCell<Option<Spread>>,
     /// The first row the playing track sits on, kept for the rows and the track it was found for.
     playing: RefCell<Option<(Stamp, TrackId, Option<usize>)>>,
-    /// Keys the Random sort, so the shuffle holds still until the page is opened again or
-    /// refreshed.
+    /// Keys the Random sort, so the shuffle holds still until the page is refreshed.
     seed: RandomState,
+    /// Whether the artists have a column of their own, or fold under the title of one.
+    artists_shown: bool,
 }
 
 struct Spread {
@@ -408,6 +409,7 @@ impl TrackSource {
             spread: RefCell::new(None),
             playing: RefCell::new(None),
             seed: RandomState::new(),
+            artists_shown: false,
         }
     }
 
@@ -580,6 +582,16 @@ impl TrackSource {
             Numbering::Disc if sectioned => Some(track.track_number.to_string().into()),
             Numbering::Disc => Some(format!("{}.{}", disc(track), track.track_number).into()),
         }
+    }
+
+    /// What the library says about the listener's favorites among the rows, as one number that
+    /// changes with any of them. The filter, the Date liked column and its sort all follow it.
+    pub(crate) fn favorites_stamp(&self, cx: &App) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for track in self.provider.tracks(cx).iter() {
+            (self.starred(track, cx), self.liked_at(track, cx)).hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     /// Whether the Favorites only filter is on, so a change to the favorites changes the rows.
@@ -788,12 +800,14 @@ impl TrackSource {
             .into_any_element()
     }
 
-    /// Names a track's artists under the title when their column folds, unless the page
-    /// already credits exactly those artists.
+    /// Names a track's artists under the title when their column folds, or on an album page
+    /// whenever that column is out, unless the page already credits exactly those artists.
     fn names_artists(&self, cell: &Cell<TrackField>, track: &Track, cx: &App) -> bool {
-        cell.carries == Some(TrackField::Artists)
-            && !track.artists.is_empty()
-            && !self.credits_page_artists(track, cx)
+        let under = match self.album.is_some() {
+            true => !self.artists_shown,
+            false => cell.carries == Some(TrackField::Artists),
+        };
+        under && !track.artists.is_empty() && !self.credits_page_artists(track, cx)
     }
 
     /// Whether a track credits exactly the artists its page is about, an album's own artists or the
@@ -931,6 +945,10 @@ impl TableSource for TrackSource {
 
     fn rows(&self, cx: &App) -> usize {
         self.provider.tracks(cx).len()
+    }
+
+    fn laid_out(&mut self, visible: &[TrackField]) {
+        self.artists_shown = visible.contains(&TrackField::Artists);
     }
 
     /// A list that comes in the order it was added shows no Date added column, even once a
@@ -1207,9 +1225,10 @@ impl TableSource for TrackSource {
 
     /// A track list keeps one row height whether or not its artists sit under the titles, so
     /// turning the artist column on or narrowing the window never resizes the rows. Compact rows
-    /// keep the artists in their column and stand one line tall.
+    /// keep the artists in their column and stand one line tall, except on an album page, which
+    /// names a guest artist under the title while that column is out.
     fn tall(&self, metrics: &Metrics) -> bool {
-        metrics.stacks
+        metrics.stacks || self.album.is_some()
     }
 
     fn context_menu(&self, rows: &[usize], visible: &[TrackField], cx: &App) -> Option<Menu> {
