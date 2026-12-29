@@ -33,6 +33,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Choose the audio output device from the command line.
 - Match sample rate works on PipeWire and PulseAudio outputs.
 - The Windows installer shows the privacy policy.
+- Sort a playlist by play count, and playlists or favorites by your own plays.
 
 ### Changed
 
