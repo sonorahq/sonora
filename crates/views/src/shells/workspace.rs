@@ -584,6 +584,10 @@ impl Render for Workspace {
                                                 true => this.entering(hidden),
                                                 false => this.veiled(hidden),
                                             })
+                                            // A see-through player bar blurs what lies past the
+                                            // window's foot too, so the zooming page draws on
+                                            // there and the bar never darkens at its edge.
+                                            .layer_scale_past_edges()
                                             .child(content),
                                     )
                                     .when(scrim > 0., |this| {
