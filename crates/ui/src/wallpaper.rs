@@ -7,7 +7,7 @@ use image::{
     imageops,
 };
 
-use crate::artwork::{affordable, bgra};
+use crate::artwork::{affordable, bgra, picture_format};
 
 /// The transparency a window takes when an image is first laid behind it. Any more and the
 /// muted text is lost over a bright picture.
@@ -52,7 +52,8 @@ impl Backed {
 pub fn wallpaper(bytes: &[u8], room: (u32, u32)) -> Result<RenderImage, ImageCacheError> {
     let started = std::time::Instant::now();
     let room = (room.0.clamp(1, MAX_EDGE), room.1.clamp(1, MAX_EDGE));
-    let format = image::guess_format(bytes)?;
+    let format = picture_format(bytes)
+        .ok_or_else(|| ImageCacheError::Asset("the format is not one a background shows".into()))?;
     let frames = match format {
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(bytes))?;

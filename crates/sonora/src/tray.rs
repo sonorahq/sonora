@@ -297,7 +297,9 @@ fn thumbnail(cover: &str, fetched: Option<Vec<u8>>) -> Result<Art> {
             ui::read_picture(path.as_ref()).context("cannot read the cover")?
         }
     };
-    let image = image::load_from_memory(&bytes)
+    let format =
+        ui::picture_format(&bytes).context("the menu cannot show the format of the cover")?;
+    let image = image::load_from_memory_with_format(&bytes, format)
         .context("cannot decode the cover")?
         .thumbnail(COVER, COVER)
         .into_rgba8();
