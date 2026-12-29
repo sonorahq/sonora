@@ -37,6 +37,14 @@ enum Refusal {
     Plan(&'static str),
 }
 
+/// An operation on the vault that ends by measuring its current usage.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StorageWork {
+    Measure,
+    ClearCache,
+    RemoveDownloads,
+}
+
 /// How a load came about, which decides its debounce and whether the engine may keep its queue.
 #[derive(Clone, Copy, PartialEq)]
 enum Start {
@@ -346,8 +354,10 @@ pub struct Playback {
     resize: Option<Task<()>>,
     /// What the cache and the downloads take on disk, in bytes, as last measured.
     usage: Option<(u64, u64)>,
-    /// Measures the vault, or clears its cache and then measures it.
+    /// The active vault operation, which always ends with a measurement.
     measuring: Option<Task<()>>,
+    /// Deletions requested while the active operation is in progress.
+    pending_storage: VecDeque<StorageWork>,
     /// The `state::Equalizer`'s reader, shared with every engine started here, so a change
     /// reaches the output without a restart.
     equalizer: music::Equalizer,
@@ -455,6 +465,21 @@ impl Playback {
         equalizer: &Entity<Equalizer>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let cache_gb = settings.read(cx).cache_gb();
+        let vault = Arc::new(Vault::standard(crate::vault::bytes(cache_gb)));
+        let unlock = crate::vault::unlock(vault.clone(), cx);
+        Self::with_vault(session, queue, settings, equalizer, vault, unlock, cx)
+    }
+
+    fn with_vault(
+        session: Entity<Session>,
+        queue: Entity<Queue>,
+        settings: Entity<AppSettings>,
+        equalizer: &Entity<Equalizer>,
+        vault: Arc<Vault>,
+        unlock: Task<()>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // An engine can run a program of its own, as Soloist does. Letting go of the engine
         // stops it, and the app waits for that before it is gone.
         cx.on_app_quit(|this, _| {
@@ -531,9 +556,7 @@ impl Playback {
         let quality = settings.read(cx).quality();
         let keep_tracks = settings.read(cx).keep_tracks();
         let cache_gb = settings.read(cx).cache_gb();
-        let vault = Arc::new(Vault::standard(crate::vault::bytes(cache_gb)));
         vault.set_caching(keep_tracks);
-        let unlock = crate::vault::unlock(vault.clone(), cx);
         let (equalizer, meter) = (equalizer.read(cx).reader(), equalizer.read(cx).meter());
 
         let mut playback = Self {
@@ -563,6 +586,7 @@ impl Playback {
             resize: None,
             usage: None,
             measuring: None,
+            pending_storage: VecDeque::new(),
             equalizer,
             meter,
             analyzer: Analyzer::default(),
@@ -3255,38 +3279,50 @@ impl Playback {
 
     /// Measures what the cache and the downloads take on disk, off the main thread.
     pub fn measure_storage(&mut self, cx: &mut Context<Self>) {
-        let vault = self.vault.clone();
-        self.measured(cx, move || vault.usage());
+        self.storage_work(StorageWork::Measure, cx);
     }
 
     /// Removes every download of every provider and measures the vault again after. The lists
     /// of what was downloaded are [`Downloads`](crate::Downloads)' to clear.
     pub(crate) fn remove_downloads(&mut self, cx: &mut Context<Self>) {
-        let vault = self.vault.clone();
-        self.measured(cx, move || {
-            vault.forget_downloads();
-            vault.usage()
-        });
+        self.storage_work(StorageWork::RemoveDownloads, cx);
     }
 
     /// Removes every cached track, downloads aside, and measures the vault again after.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
-        let vault = self.vault.clone();
-        self.measured(cx, move || {
-            vault.forget();
-            vault.usage()
-        });
+        self.storage_work(StorageWork::ClearCache, cx);
     }
 
-    /// Runs `work` off the main thread and keeps the usage it answers.
-    fn measured(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce() -> (u64, u64) + Send + 'static,
-    ) {
+    /// Keeps deletions in order. A poll can use the measurement already in progress.
+    fn storage_work(&mut self, work: StorageWork, cx: &mut Context<Self>) {
+        if self.measuring.is_some() {
+            if work != StorageWork::Measure && !self.pending_storage.contains(&work) {
+                self.pending_storage.push_back(work);
+            }
+            return;
+        }
+        self.start_storage_work(work, cx);
+    }
+
+    fn start_storage_work(&mut self, work: StorageWork, cx: &mut Context<Self>) {
+        let vault = self.vault.clone();
         self.measuring = Some(cx.spawn(async move |this, cx| {
-            let usage = cx.background_executor().spawn(async move { work() }).await;
+            let usage = cx
+                .background_executor()
+                .spawn(async move {
+                    match work {
+                        StorageWork::Measure => {}
+                        StorageWork::ClearCache => vault.forget(),
+                        StorageWork::RemoveDownloads => vault.forget_downloads(),
+                    }
+                    vault.usage()
+                })
+                .await;
             this.update(cx, |this, cx| {
+                this.measuring = None;
+                if let Some(work) = this.pending_storage.pop_front() {
+                    this.start_storage_work(work, cx);
+                }
                 if this.usage != Some(usage) {
                     this.usage = Some(usage);
                     cx.notify();
@@ -4436,3 +4472,6 @@ fn retire(engine: Option<Box<dyn Player>>) {
         log::warn!("playback: cannot retire the old engine off the main thread: {error}");
     }
 }
+
+#[cfg(test)]
+mod tests;
