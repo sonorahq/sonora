@@ -16,6 +16,7 @@ use crate::shared::format::percent;
 use crate::shared::row_button::RowButton as _;
 
 use super::Row;
+use super::appearance::Typeface;
 use super::rows::Stepper;
 use super::{Group, SettingsView, Slot};
 
@@ -44,7 +45,11 @@ impl SettingsView {
         if self.settings.read(cx).romanized_lyrics() {
             display.push(Slot::RomanizedFirst);
         }
-        display.extend([Slot::PanelLyricsSize, Slot::FullscreenLyricsSize]);
+        display.extend([
+            Slot::LyricsFont,
+            Slot::PanelLyricsSize,
+            Slot::FullscreenLyricsSize,
+        ]);
         groups.push(Group::new("settings-group-display").rows(display));
         groups.push(
             Group::new("settings-group-sources").rows([Slot::LyricsSources, Slot::LyricsForLocal]),
@@ -86,6 +91,12 @@ impl SettingsView {
             )),
         )
         .into_any_element()
+    }
+
+    pub(super) fn lyrics_font_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let picker = self.typeface_picker(Typeface::Lyrics, cx);
+
+        Row::new(Typeface::Lyrics.title(), picker).into_any_element()
     }
 
     pub(super) fn panel_lyrics_size_row(&self, cx: &mut Context<Self>) -> AnyElement {

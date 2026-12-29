@@ -716,6 +716,8 @@ struct Lyrics {
     romanized: bool,
     /// Whether the romanization is the main line, over the original text.
     romanized_first: bool,
+    /// The font the lyrics are set in, or `auto` for the one the interface uses.
+    font: String,
     panel_scale: f32,
     fullscreen_scale: f32,
     romanization: RomanizationScripts,
@@ -1184,6 +1186,7 @@ impl Default for Lyrics {
             scroll_plain: true,
             romanized: true,
             romanized_first: false,
+            font: system_font(),
             panel_scale: DEFAULT_LYRICS_SCALE,
             fullscreen_scale: DEFAULT_LYRICS_SCALE,
             romanization: RomanizationScripts::default(),
@@ -1970,6 +1973,11 @@ impl AppSettings {
             },
             romanized_first: self.romanized_first(),
         }
+    }
+
+    /// The font picked for the lyrics, or [`SYSTEM_FONT`] while they follow the interface's.
+    pub fn lyrics_font(&self) -> &str {
+        &self.values.lyrics.font
     }
 
     pub fn panel_lyrics_scale(&self) -> f32 {
@@ -2781,6 +2789,17 @@ impl AppSettings {
 
     pub fn set_romanized_first(&mut self, first: bool, cx: &mut Context<Self>) {
         self.values.lyrics.romanized_first = first;
+        self.schedule_save(cx);
+    }
+
+    /// Sets the lyrics in `font`, or in the interface's when it is [`SYSTEM_FONT`].
+    pub fn set_lyrics_font(&mut self, font: impl Into<String>, cx: &mut Context<Self>) {
+        let font = font.into();
+        if self.values.lyrics.font == font {
+            return;
+        }
+        self.values.lyrics.font = font;
+        cx.refresh_windows();
         self.schedule_save(cx);
     }
 
