@@ -20,6 +20,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Recents lists what you played in other apps on Deezer and Subsonic servers.
 - Songs you play on Deezer show in your Deezer history.
 - Album pages list the other versions of the album.
+- Artist pages list similar artists.
 - Account profiles with music, links and a follow button where the service has them.
 - See who follows an account and whom it follows.
 - Show your provider's logo or your profile picture on the account button.
@@ -58,7 +59,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The next song no longer sounds after you turn autoplay off.
 - Songs no longer restart or skip as a Spotify Jam ends.
 - Opening the mini player on Windows no longer closes Sonora.
-- Songs downloaded before 0.55.2 play again on Windows.
+- Signing in to SoundCloud on Windows is no longer blocked as a bot.
 - Internet radio stations play even when your music server is unreachable.
 - Chinese and Japanese suggestions open beside the caret from the first letter.
 - Plex artists list their singles, EPs, live albums and compilations.
@@ -66,10 +67,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Playlist songs no longer turn into queued songs when Soloist plays.
 - Apple Music songs keep playing after the connection drops.
 - Radio stations show Cyrillic song titles correctly.
+- Songs downloaded before 0.55.2 play again on Windows.
 - Local songs without an album tag share one album per folder.
 - Playback moves back to the Spotify device that handed it to Sonora.
 - Highlights no longer stay on after the pointer leaves.
+- Songs you play on YouTube Music show in your YouTube Music history again.
 - Music no longer goes silent after quick output changes on Linux.
+- YouTube Music search ranks results the way YouTube Music does.
 
 ## [0.55.2] - 2026-12-27
 
