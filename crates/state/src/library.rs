@@ -2663,6 +2663,7 @@ impl Library {
                             public: created.public,
                             track_count: created.track_count,
                             read_only: true,
+                            smart: true,
                             ..Default::default()
                         },
                         cx,
@@ -2722,14 +2723,15 @@ impl Library {
                     let name = saved.name.clone();
                     let public = saved.public;
                     let track_count = saved.track_count;
-                    let read_only = saved.rules.is_some();
+                    let smart = saved.rules.is_some();
                     this.amend_playlist(
                         &changed,
                         |playlist| {
                             playlist.name = name;
                             playlist.public = public;
                             playlist.track_count = track_count;
-                            playlist.read_only = read_only;
+                            playlist.read_only = smart;
+                            playlist.smart = smart;
                         },
                         cx,
                     );
