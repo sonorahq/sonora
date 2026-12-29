@@ -149,6 +149,12 @@ impl InlineLinks {
         self.handlers.pin = Some(Rc::new(pin));
         self
     }
+
+    /// Leaves a drag from a link to whatever holds the line, for a row that is itself dragged.
+    pub fn without_pin(mut self) -> Self {
+        self.handlers.pin = None;
+        self
+    }
 }
 
 impl Styled for InlineLinks {
@@ -541,6 +547,7 @@ fn joined(index: usize, link: Stateful<Div>) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pin::{DraggedPin, PinKind};
     use gpui::{Context, Modifiers, Render, TestAppContext, point, px};
     use std::cell::RefCell;
     use std::time::Duration;
@@ -587,5 +594,54 @@ mod tests {
             ["first", "second", "third", "first"],
             "the copy behind the line answers too"
         );
+    }
+
+    /// A song row around its artist's link, with a place beside it that takes pins.
+    struct Row {
+        dropped: Rc<RefCell<Vec<Pin>>>,
+    }
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let dropped = self.dropped.clone();
+            let links = InlineLinks::new(
+                "artists",
+                [InlineLink::new("artist", Some("artist".into()))],
+                "",
+                gpui::black(),
+            )
+            .pin_with(|_, _| Some(Pin::new(PinKind::Artist, "artist", "artist")))
+            .without_pin();
+            div()
+                .flex()
+                .child(
+                    div()
+                        .id("row")
+                        .w(px(100.))
+                        .pin(Pin::new(PinKind::Song, "song", "song"))
+                        .child(links),
+                )
+                .child(div().id("drop").size(px(100.)).on_drop(
+                    move |dragged: &DraggedPin, _, _| {
+                        dropped.borrow_mut().push(dragged.pin.clone());
+                    },
+                ))
+        }
+    }
+
+    #[gpui::test]
+    fn a_link_without_a_pin_drags_the_row_around_it(cx: &mut TestAppContext) {
+        let dropped = Rc::new(RefCell::new(Vec::new()));
+        let log = dropped.clone();
+        let (_, ref mut cx) = cx.add_window_view(move |_, _| Row { dropped: log });
+        cx.update(|_, cx| cx.set_global(crate::Theme::dark()));
+        cx.run_until_parked();
+        let none = Modifiers::default();
+        cx.simulate_mouse_down(point(px(10.), px(10.)), MouseButton::Left, none);
+        cx.simulate_mouse_move(point(px(20.), px(10.)), MouseButton::Left, none);
+        cx.simulate_mouse_move(point(px(150.), px(10.)), MouseButton::Left, none);
+        cx.simulate_mouse_up(point(px(150.), px(10.)), MouseButton::Left, none);
+        let kinds: Vec<_> = dropped.borrow().iter().map(|pin| pin.kind).collect();
+        assert_eq!(kinds, [PinKind::Song]);
     }
 }
