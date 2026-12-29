@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Choose a separate font for lyrics.
 - Pick Fluid or Classic for the seek and volume bars.
 - Create smart playlists, folders and imports from the New playlist button.
+- Filter your playlists down to smart ones on Navidrome and Plex.
 - Long titles fade out and scroll instead of ending in dots.
 - Home has a row of stations and smart playlists.
 - Recents lists what you played in other apps on Deezer and Subsonic servers.
@@ -59,6 +60,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The next song no longer sounds after you turn autoplay off.
 - Songs no longer restart or skip as a Spotify Jam ends.
 - Opening the mini player on Windows no longer closes Sonora.
+- Signing in to SoundCloud on Windows is no longer blocked as a bot.
 - Internet radio stations play even when your music server is unreachable.
 - Chinese and Japanese suggestions open beside the caret from the first letter.
 - Plex artists list their singles, EPs, live albums and compilations.
@@ -71,6 +73,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Highlights no longer stay on after the pointer leaves.
 - Songs you play on YouTube Music show in your YouTube Music history again.
 - Music no longer goes silent after quick output changes on Linux.
+- YouTube Music search ranks results the way YouTube Music does.
+- YouTube Music search still finds songs while Google blocks your network.
+- Covers of YouTube videos are sharp in the fullscreen player.
+- Music plays over AirPlay on macOS without stopping every few seconds.
+- A song's radio no longer plays that song again.
 
 ## [0.55.2] - 2026-12-27
 

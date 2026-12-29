@@ -121,6 +121,16 @@ pub fn supported() -> bool {
     platform::supported()
 }
 
+/// What the engine behind the windows calls itself, where a provider's own requests have to name
+/// that same engine. Only Windows answers. The other backends run WebKit and present the agents
+/// they or the providers pick.
+pub fn agent() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    return platform::agent();
+    #[cfg(not(target_os = "windows"))]
+    None
+}
+
 /// The exit code for a [`PROBE`] launch, zero when webkit2gtk loads, or none when this process was
 /// started for anything else. Check it first thing in `main`.
 pub fn probed() -> Option<i32> {
