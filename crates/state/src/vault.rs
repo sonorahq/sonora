@@ -19,6 +19,8 @@ use music::vault::{MASTER, Vault};
 
 /// The keychain entry the master key is stored under.
 const KEYCHAIN_URL: &str = "sonora://kept-tracks";
+/// The name GPUI gave the same entry on Windows up to Sonora 0.55.1.
+const OLD_KEYCHAIN_URL: &str = "zed:url=sonora://kept-tracks";
 const KEYCHAIN_USER: &str = "sonora";
 /// How many gigabytes the cache of played tracks may take until the listener says otherwise.
 pub(crate) const CACHE_GB: u32 = 2;
@@ -64,8 +66,7 @@ pub(crate) fn unlock(vault: Arc<Vault>, cx: &mut App) -> Task<()> {
 /// moved into the keychain. Any other keychain error is taken as passing, so with no key file
 /// the vault stays locked rather than sealing tracks under a key the next launch will not find.
 async fn master(vault: &Arc<Vault>, cx: &mut AsyncApp) -> Result<Vec<u8>> {
-    let read = cx.update(|cx| cx.read_credentials(KEYCHAIN_URL)).await;
-    match read {
+    match from_keychain(cx).await {
         Ok(Some((_, master))) if master.len() == MASTER => Ok(master),
         Ok(Some(_)) => bail!("the keychain holds a key of the wrong length"),
         Ok(None) => {
@@ -93,6 +94,16 @@ async fn master(vault: &Arc<Vault>, cx: &mut AsyncApp) -> Result<Vec<u8>> {
             )),
         },
     }
+}
+
+/// The entry the keychain holds, under its old name when there is none under the current one.
+/// Downloads made on Windows up to 0.55.1 are sealed under a key only the old name finds.
+async fn from_keychain(cx: &mut AsyncApp) -> Result<Option<(String, Vec<u8>)>> {
+    let entry = cx.update(|cx| cx.read_credentials(KEYCHAIN_URL)).await?;
+    if entry.is_some() {
+        return Ok(entry);
+    }
+    cx.update(|cx| cx.read_credentials(OLD_KEYCHAIN_URL)).await
 }
 
 /// Makes a new master key and stores it in the keychain when `keychain` allows, or in the key
@@ -188,4 +199,23 @@ fn write_file(master: &[u8]) -> Result<()> {
 /// the cache alone never carries the key with it. The downloads share the data folder.
 fn key_file() -> Option<PathBuf> {
     Some(dirs::data_local_dir()?.join("sonora").join("vault.key"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    async fn a_key_under_the_old_name_is_found_until_there_is_a_current_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for (name, byte) in [(OLD_KEYCHAIN_URL, 1), (KEYCHAIN_URL, 2)] {
+            let key = [byte; MASTER];
+            cx.update(|cx| cx.write_credentials(name, KEYCHAIN_USER, &key))
+                .await
+                .unwrap();
+            let entry = from_keychain(&mut cx.to_async()).await.unwrap();
+            assert_eq!(entry.unwrap().1, key);
+        }
+    }
 }
