@@ -294,7 +294,7 @@ fn thumbnail(cover: &str, fetched: Option<Vec<u8>>) -> Result<Art> {
         Some(bytes) => bytes,
         None => {
             let path = cover.strip_prefix("file://").unwrap_or(cover);
-            std::fs::read(path).context("cannot read the cover")?
+            ui::read_picture(path.as_ref()).context("cannot read the cover")?
         }
     };
     let image = image::load_from_memory(&bytes)
