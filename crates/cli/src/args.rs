@@ -624,6 +624,27 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn mixed_case_file_uris_open_and_queue_local_paths() {
+        let path = std::env::current_exe().unwrap();
+        let text = path.to_str().unwrap();
+        for uri in [format!("FiLe://{text}"), format!("file://LocalHost{text}")] {
+            let CommandType::Launch(items) = parsed(&[&uri]) else {
+                panic!("expected a launch");
+            };
+            assert_eq!(items, [text]);
+
+            let CommandType::Remote(request, _) = parsed(&["play", &uri]) else {
+                panic!("expected a remote request");
+            };
+            assert_eq!(
+                request,
+                Request::Queue(QueueCommand::Play(vec![Item::Path(path.clone())]))
+            );
+        }
+    }
+
     #[test]
     fn queue_reads_as_a_snapshot_request() {
         let CommandType::Remote(request, format) = parsed(&["queue"]) else {
