@@ -161,6 +161,11 @@ pub(crate) struct Toolbar {
     covering: Sprung,
     /// Whether the other tools folded away for the field and are not all back yet.
     folded: bool,
+    /// How many times the toolbar came to rest. It is part of the toolbar's element id, so its
+    /// buttons forget the icons they showed on the page before.
+    visit: usize,
+    /// Whether an open field has yet to learn the room of the page it came to.
+    arriving: bool,
 }
 
 impl Toolbar {
@@ -195,6 +200,8 @@ impl Toolbar {
             width: Sprung::at(0.),
             covering: Sprung::at(0.),
             folded: false,
+            visit: 0,
+            arriving: false,
         }
     }
 
@@ -249,10 +256,15 @@ impl Toolbar {
         cx.notify();
     }
 
-    /// Shows the tools straight where they belong on the next frame, for a page that comes
-    /// back into view, so tools it gained or lost while away do not slide.
+    /// Shows the tools straight where they belong on the next frame, with no slide and no icon
+    /// swap. Call it on every move between pages and once a page learns which tools it has.
     pub fn rest(&mut self, cx: &mut Context<Self>) {
         self.slots.rest();
+        self.visit += 1;
+        self.arriving = self.open;
+        if self.arriving {
+            self.room.set(None);
+        }
         cx.notify();
     }
 
@@ -317,7 +329,7 @@ impl Toolbar {
                     ..Fit::default()
                 },
             };
-            if self.clearance() >= 1. {
+            if self.arriving || self.clearance() >= 1. {
                 self.width.jump(self.fit.width.as_f32());
                 self.covering.jump(f32::from(self.fit.covers));
             }
@@ -390,7 +402,11 @@ impl Render for Toolbar {
             None => Vec::new(),
         };
         let shown = (self.clearance(), self.beside());
+        if self.arriving {
+            self.slots.rest();
+        }
         let width = self.follow_fit(window, cx);
+        self.arriving &= self.open && self.room.get().is_none();
         let alone = self.open && self.fit.alone;
         let (mut leading, mut tools_after) = (Vec::new(), Vec::new());
         for tool in tools {
@@ -430,7 +446,7 @@ impl Render for Toolbar {
         let gap = rems(GAP).to_pixels(window.rem_size());
 
         div()
-            .on_children_prepainted(move |bounds, _, _| {
+            .on_children_prepainted(move |bounds, window, _| {
                 if !standing {
                     return;
                 }
@@ -439,9 +455,13 @@ impl Render for Toolbar {
                     .enumerate()
                     .filter(|(index, _)| Some(*index) != place)
                     .map(|(_, bounds)| bounds.size.width + gap);
-                taken.set(Some(others.fold(Pixels::ZERO, |sum, width| sum + width)));
+                let now = Some(others.fold(Pixels::ZERO, |sum, width| sum + width));
+                // The page made room for the toolbar of the frame before.
+                if taken.replace(now) != now {
+                    window.request_animation_frame();
+                }
             })
-            .id("toolbar")
+            .id(("toolbar", self.visit))
             .role(Role::Toolbar)
             .when(self.apply.is_some(), |this| {
                 this.aria_label(i18n::lookup("common-search", None))
