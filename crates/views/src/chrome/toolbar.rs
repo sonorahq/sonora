@@ -1,19 +1,27 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Pixels, Render, SharedString,
-    Window, div, px, rems,
+    Window, canvas, div, px, rems,
 };
 use input::FILTER_CONTEXT;
 use ui::{Activate, Dismiss, Input, Listing, PageDown, PageUp, SelectNext, SelectPrevious};
-use ui::{Button, Slots};
+use ui::{ActiveTheme as _, Button, Slots};
 
 const WIDEST: Pixels = px(280.);
+/// The share of the row's free room an open field takes at most. The rest is for its spring, which
+/// opens it a little too far before it settles.
+const SETTLED: f32 = 0.97;
 /// The room between two tools, in rems.
 const GAP: f32 = 0.25;
 /// The key of the search field's slot, which opens and closes like a tool.
 const FIELD: &str = "search-field";
 
+/// A width one part of the page measures and another reads on the next frame.
+type Measured = Rc<Cell<Option<Pixels>>>;
 type Apply = Box<dyn Fn(&str, &mut App)>;
 type Tools = Box<dyn Fn(&App) -> Vec<Tool>>;
 
@@ -80,6 +88,10 @@ pub(crate) struct Toolbar {
     restore: Option<FocusHandle>,
     /// The places of the tools and the search field, which grow and fold as they come and go.
     slots: Slots,
+    /// How much room the page has for the toolbar, see [`Toolbar::room`].
+    room: Measured,
+    /// How much of it everything but the search field takes, gaps included.
+    taken: Measured,
 }
 
 impl Toolbar {
@@ -106,6 +118,8 @@ impl Toolbar {
             open: false,
             restore: None,
             slots: Slots::new(rems(GAP)),
+            room: Rc::default(),
+            taken: Rc::default(),
         }
     }
 
@@ -165,6 +179,27 @@ impl Toolbar {
     pub fn rest(&mut self, cx: &mut Context<Self>) {
         self.slots.rest();
         cx.notify();
+    }
+
+    /// Reports the room the toolbar has to whoever lays it out, as an element to put in the box
+    /// that bounds it. An open search field fits itself into that room instead of being cut
+    /// short by it, which would stop its spring dead.
+    pub(crate) fn room(&self) -> impl IntoElement + use<> {
+        let room = self.room.clone();
+        canvas(
+            move |bounds, _, _| room.set(Some(bounds.size.width)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// How wide the open search field stands.
+    fn field_width(&self) -> Pixels {
+        match (self.room.get(), self.taken.get()) {
+            (Some(room), Some(taken)) => ((room - taken) * SETTLED).clamp(Pixels::ZERO, WIDEST),
+            _ => WIDEST,
+        }
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -231,12 +266,25 @@ impl Render for Toolbar {
                 .when(!self.open, |this| {
                     this.child(div().absolute().inset_0().occlude())
                 });
-            self.slots
-                .sized(FIELD, self.open, WIDEST, field, window, cx)
+            let width = self.field_width();
+            self.slots.sized(FIELD, self.open, width, field, window, cx)
         });
         self.slots.settle();
 
+        let field = field.flatten();
+        let place = field.is_some().then_some(leading.len());
+        let taken = self.taken.clone();
+        let gap = rems(GAP).to_pixels(window.rem_size());
+
         div()
+            .on_children_prepainted(move |bounds, _, _| {
+                let others = bounds
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| Some(*index) != place)
+                    .map(|(_, bounds)| bounds.size.width + gap);
+                taken.set(Some(others.fold(Pixels::ZERO, |sum, width| sum + width)));
+            })
             .id("toolbar")
             .role(Role::Toolbar)
             .when(self.apply.is_some(), |this| {
@@ -273,7 +321,7 @@ impl Render for Toolbar {
             .children(leading)
             // The field opens to the left of its button, so nothing after it moves.
             .when(self.apply.is_some(), |this| {
-                this.children(field.flatten()).child(
+                this.children(field).child(
                     Button::new("search-toggle")
                         .icon(match self.open {
                             true => "icons/x.svg",
@@ -284,6 +332,7 @@ impl Render for Toolbar {
                             false => "common-search",
                         })
                         .ghost()
+                        .tint(cx.theme().muted_foreground)
                         .aria_expanded(self.open)
                         .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
                 )

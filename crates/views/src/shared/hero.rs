@@ -12,11 +12,11 @@ use music::{Album, Track, TrackId};
 use state::{Origin, Playback};
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, Label, MenuItem, Perch, Pin,
-    Pinnable as _, Skeleton, Smooth as _, TableState, Text, Theme, Tipped as _, mix, smoothstep,
-    snapped,
+    Pinnable as _, Skeleton, Smooth as _, Springs, Sprung, TableState, Text, Theme, Tipped as _,
+    mix, smoothstep, snapped,
 };
 
-use crate::chrome::Chrome;
+use crate::chrome::{Chrome, Toolbar};
 use crate::shared::tracks::{TrackSource, TrackTable as _, track_playback};
 
 /// How wide a hero's cover stands, as a share of the content area, between the two sizes the
@@ -54,10 +54,17 @@ const ACTIONS_DRIFT: Pixels = px(6.);
 const ACTIONS_CLOSE: f32 = 0.5;
 /// Where in a hero's fold its actions start to come in at the right edge, the part of it they
 /// take to fade in, and how far right of the edge they slide in from. The text makes way for
-/// them between `ACTIONS_OUT` and `ACTIONS_IN`, while no actions stand at all.
+/// them before `ACTIONS_IN`.
 const ACTIONS_IN: f32 = 0.48;
 const ACTIONS_IN_SPAN: f32 = 0.46;
 const ACTIONS_SLIDE: Pixels = px(8.);
+/// How far into its fold a hero starts to trade its places at rest for those compact, see
+/// [`Pose::traded`].
+const TRADE: f32 = 0.45;
+/// How much of a trade is over before the row of actions that comes starts to show.
+const TRADE_LEAD: f32 = 0.2;
+/// How close a trade has to come to its end to count as over.
+const TRADE_REST: f32 = 0.002;
 /// The part of a hero's fold the text shadows fade out over, as the hero leaves its banner.
 const SHADOW_FADE: f32 = 0.6;
 /// The blur of each shadow stacked under the hero's text over a banner. A tight one gives the
@@ -486,7 +493,7 @@ pub(crate) struct PageHero {
     /// The hero's buttons, in the order they stand under the meta at rest.
     actions: Vec<Action>,
     /// The controls of the list under the hero, see [`PageHero::tools`].
-    tools: Option<AnyElement>,
+    tools: Option<Entity<Toolbar>>,
     circle: bool,
     explicit: bool,
     drag_start: Option<DragStart>,
@@ -684,8 +691,8 @@ impl PageHero {
 
     /// Stands the controls of the list under the hero at the right end of its actions. As the
     /// hero folds they glide up to the left of the actions at the right edge, in sight all the way.
-    pub(crate) fn tools(mut self, tools: impl IntoElement) -> Self {
-        self.tools = Some(tools.into_any_element());
+    pub(crate) fn tools(mut self, tools: Entity<Toolbar>) -> Self {
+        self.tools = Some(tools);
         self
     }
 
@@ -751,9 +758,16 @@ impl RenderOnce for PageHero {
         let folding = self.folding(window, cx);
         let acts = folding.lines.actions;
         let resting = Self::cover_side(window, cx);
-        let pose = self
-            .fold
-            .map(|(progress, above)| folding.at(progress, above));
+        let pose = self.fold.map(|(progress, above)| {
+            let pose = folding.at(progress, above);
+            let trade = window.use_keyed_state((self.id.clone(), "hero-trade"), cx, |_, _| {
+                Sprung::at(pose.tools_clear)
+            });
+            let level = trade.update(cx, |trade, cx| {
+                trade.follow(pose.tools_clear, Springs::TRADE, TRADE_REST, window, cx)
+            });
+            pose.traded(level)
+        });
 
         let (art, radius, title_size, shade) = match pose {
             Some(pose) => (pose.cover, pose.radius, pose.title_size, pose.shade),
@@ -824,7 +838,7 @@ impl RenderOnce for PageHero {
                     actions: Some(Actions::known(actions, ACTION_SKELETON)),
                     tools: None,
                 }
-                .place(&pose, &folding, window),
+                .place(&pose, &folding, window, cx),
                 None => column
                     .children(eyebrow)
                     .child(skeleton_line(title_size).child(title))
@@ -972,7 +986,7 @@ impl RenderOnce for PageHero {
                                 )
                             }),
                         }
-                        .place(&pose, &folding, window)
+                        .place(&pose, &folding, window, cx)
                     }
                     None => column
                         .children(eyebrow)
@@ -1082,8 +1096,9 @@ struct Pose {
     edge_top: Pixels,
     slide: Pixels,
     /// Where the list's tools stand on their way from the actions under the meta to those at the
-    /// right edge.
+    /// right edge, and how far they have cleared that edge.
     tools_top: Pixels,
+    tools_clear: f32,
     /// How much of the room the actions at the right edge take the text gives up, from 0 while
     /// they stand nowhere to 1 before they start to show.
     beside: f32,
@@ -1109,6 +1124,22 @@ impl Pose {
         |pose| &mut pose.tools_top,
         |pose| &mut pose.eyebrow_foot,
     ];
+
+    /// The pose with the trade between its two rows of actions `level` of the way to compact. The
+    /// scroll takes a row away, but a wheel folds the hero within a few frames, too few for
+    /// anything to come in smoothly. The row that comes and the tools that clear its place
+    /// therefore take their own time.
+    fn traded(self, level: f32) -> Self {
+        let shown = |level: f32| smoothstep((level - TRADE_LEAD) / (1. - TRADE_LEAD));
+        let edge = self.edge.min(shown(level));
+        Self {
+            below: self.below.min(shown(1. - level)),
+            edge,
+            slide: ACTIONS_SLIDE * (1. - edge),
+            tools_clear: level.clamp(0., 1.),
+            ..self
+        }
+    }
 }
 
 /// The parts of a folding hero's text column, which it places for a pose.
@@ -1165,7 +1196,7 @@ struct Actions {
 
 /// The controls of the list under a folding hero, and how wide they stand.
 struct Tools {
-    element: AnyElement,
+    toolbar: Entity<Toolbar>,
     width: Option<Pixels>,
     measured: Entity<Option<Pixels>>,
 }
@@ -1347,7 +1378,16 @@ impl Folding {
             + self.lift * (1. - ACTIONS_CLOSE * leaving)
             - ACTIONS_DRIFT * leaving;
         let edge_top = (art - self.control) / 2.;
-        let rising = smoothstep((linear - ACTIONS_OUT) / (1. - ACTIONS_OUT));
+        // The tools ease from the place of the actions at rest straight to the one compact, since
+        // a path that followed the actions on their way out would bend halfway up.
+        let tools_low = resting + self.title_line.0 - self.settle
+            + match self.lines.meta {
+                true => self.spacing + self.small,
+                false => Pixels::ZERO,
+            }
+            + self.spacing
+            + self.lift;
+        let tools_high = (self.inner - self.control) / 2.;
         Pose {
             height: pad_top + art + pad_bottom,
             pad_top,
@@ -1370,9 +1410,10 @@ impl Folding {
             below_top,
             edge: coming,
             edge_top,
-            tools_top: lerp(below_top, edge_top, rising),
+            tools_top: lerp(tools_low, tools_high, eased),
+            tools_clear: f32::from(linear > TRADE),
             slide: ACTIONS_SLIDE * (1. - coming),
-            beside: smoothstep((linear - ACTIONS_OUT) / (ACTIONS_IN - ACTIONS_OUT)),
+            beside: smoothstep(linear / ACTIONS_IN),
             grown: (self.cover - cover) + (self.gap - gap),
             eyebrow: 1. - fade,
             eyebrow_foot: art - title_top + self.spacing + EYEBROW_DRIFT * fade,
@@ -1385,7 +1426,7 @@ impl Folding {
 impl Column {
     /// Stands the parts where `pose` puts them, the text at the left, which keeps clear of the
     /// actions wherever they stand at the right edge.
-    fn place(self, pose: &Pose, folding: &Folding, window: &Window) -> Div {
+    fn place(self, pose: &Pose, folding: &Folding, window: &Window, cx: &App) -> Div {
         let edge = self
             .actions
             .as_ref()
@@ -1415,6 +1456,9 @@ impl Column {
             false => Pixels::ZERO,
         };
         let room = folding.whole(SHADOW_ROOM);
+        // At rest the last tool's icon, rather than the room around it, ends on the list's edge.
+        let clear = folding.whole(edge.map_or(Pixels::ZERO, |width| width + folding.aside / 2.));
+        let tools_right = lerp(-tools_overhang(folding.control), clear, pose.tools_clear);
         div()
             .relative()
             .flex_1()
@@ -1459,18 +1503,23 @@ impl Column {
                     .when(overhang > Pixels::ZERO, |this| this.overflow_hidden())
                     .child(meta.absolute().top(room).left(room).right(-overhang))
             }))
-            .children(self.actions.map(|actions| actions.place(pose)))
+            .children(self.actions.map(|actions| {
+                // Beside tools the row comes in right behind them, as if it pushed them on, so
+                // the two never cross.
+                let slide = match self.tools {
+                    Some(_) => clear - tools_right,
+                    None => pose.slide,
+                };
+                actions.place(pose, slide)
+            }))
             .children(self.tools.map(|tools| {
-                let beside = edge.map_or(Pixels::ZERO, |width| width + folding.aside / 2.);
-                // At rest the last icon, rather than the room around it, ends on the list's edge.
-                let overhang = tools_overhang(folding.control);
                 tools
-                    .place(folding.control)
+                    .place(folding.control, cx)
                     .top(pose.tools_top)
                     // An open search field gives way to the actions under the meta, then to the
                     // start of the title.
-                    .left(lerp(below + folding.aside, TITLE_ROOM, pose.beside))
-                    .right(folding.whole(lerp(-overhang, beside, pose.beside)))
+                    .left(lerp(below + folding.aside, TITLE_ROOM, pose.tools_clear))
+                    .right(tools_right)
             }))
     }
 }
@@ -1478,29 +1527,31 @@ impl Column {
 impl Tools {
     /// Tools whose width is kept under `key`, so the text makes way for them.
     fn measured(
-        element: AnyElement,
+        toolbar: Entity<Toolbar>,
         key: impl Into<ElementId>,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
         let measured = window.use_keyed_state(key, cx, |_, _| None);
         Self {
-            element,
+            toolbar,
             width: *measured.read(cx),
             measured,
         }
     }
 
     /// The tools against the right end of the room they are given, `height` tall.
-    fn place(self, height: Pixels) -> Div {
+    fn place(self, height: Pixels, cx: &App) -> Div {
         let measured = self.measured;
+        let room = self.toolbar.read(cx).room();
         div()
             .absolute()
             .h(height)
             .flex()
             .items_center()
             .justify_end()
-            .child(self.element)
+            .child(self.toolbar)
+            .child(room)
             .on_children_prepainted(move |bounds, _, cx| {
                 let laid = bounds.first().map(|bounds| bounds.size.width);
                 if laid.is_some() && *measured.read(cx) != laid {
@@ -1555,8 +1606,9 @@ impl Actions {
     /// centred against the right edge in the reverse order near compact. In between it stands
     /// unseen under the meta, since a row that came back halfway through a fold would start
     /// between pixels. A row the text has not made way for yet, since it was never measured,
-    /// stands unseen for the frame it takes.
-    fn place(self, pose: &Pose) -> Div {
+    /// stands unseen for the frame it takes. `slide` is how far past the edge the row still is on
+    /// its way in.
+    fn place(self, pose: &Pose, slide: Pixels) -> Div {
         let edge = pose.edge > 0.;
         let dropped = self.dropped;
         let (row, alpha) = match edge {
@@ -1573,7 +1625,7 @@ impl Actions {
             true => (
                 div()
                     .absolute()
-                    .right(-pose.slide)
+                    .right(-slide)
                     .top(pose.edge_top)
                     .child(action_row(
                         self.buttons
@@ -1743,6 +1795,8 @@ mod tests {
         ));
         assert_eq!((rest.below, rest.edge, rest.beside), (1., 0., 0.));
         assert_eq!((rest.eyebrow, rest.shade, rest.grown), (1., 1., px(0.)));
+        // the list's tools stand on the line of the actions
+        assert_eq!((rest.tools_top, rest.tools_clear), (rest.below_top, 0.));
 
         // without a meta the title stands right above the actions, as it always did
         let bare = folding(false).at(0., px(10.));
@@ -1776,6 +1830,10 @@ mod tests {
         // the actions stand in the middle against the right edge, the text clear of them
         assert_eq!((folded.edge_top, folded.slide), (px(2.), px(0.)));
         assert_eq!((folded.below, folded.edge, folded.beside), (0., 1., 1.));
+        assert_eq!(
+            (folded.tools_top, folded.tools_clear),
+            (folded.edge_top, 1.)
+        );
         assert_eq!((folded.eyebrow, folded.shade), (0., 0.));
         assert_eq!(folded.grown, px(172.));
 
@@ -1800,6 +1858,23 @@ mod tests {
             // reduced motion only ever stands the hero at either end, each with its row whole
             assert_eq!(folding.at(0., folding.pad).below, 1.);
             assert_eq!(folding.at(1., folding.pad).edge, 1.);
+        }
+    }
+
+    #[test]
+    fn a_trade_never_shows_a_row_the_scroll_took_away() {
+        let folding = folding(true);
+        for progress in steps() {
+            let pose = folding.at(progress, folding.pad);
+            for level in steps().step_by(50) {
+                let traded = pose.traded(level);
+                assert!(traded.below <= pose.below && traded.edge <= pose.edge);
+            }
+        }
+        // a trade that is over leaves either end as it stands
+        for end in [0., 1.] {
+            let pose = folding.at(end, folding.pad);
+            assert_eq!(pose.traded(end), pose);
         }
     }
 
@@ -1888,6 +1963,7 @@ mod tests {
                     (pose.meta_top, last.meta_top),
                     (pose.below_top, last.below_top),
                     (pose.edge_top, last.edge_top),
+                    (pose.tools_top, last.tools_top),
                     (pose.slide, last.slide),
                     (pose.title_size, last.title_size),
                     (pose.radius, last.radius),

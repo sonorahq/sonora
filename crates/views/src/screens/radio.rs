@@ -467,6 +467,7 @@ impl Tooled for RadioView {
             move |mode, cx| {
                 viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
             },
+            cx,
         )]
     }
 }

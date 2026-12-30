@@ -27,7 +27,6 @@ use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::Item;
 use crate::shared::trouble;
 
-use crate::chrome::tools::FilterChips;
 use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::blend::Joined;
@@ -664,28 +663,6 @@ impl DetailView {
             })
     }
 
-    /// The filters that narrow the tracks, over the table, while there are any.
-    fn chips(&self, cx: &App) -> Option<AnyElement> {
-        let view = self.me.clone();
-        let chips = FilterChips::new(self.table.filters(cx), move |change, cx| {
-            view.update(cx, |view, cx| view.sift(change, cx)).ok();
-        })
-        .summary(t!(
-            "filter-summary",
-            shown = self.table.row_count(cx),
-            total = self.detail.read(cx).tracks().len()
-        ));
-        let metrics = cx.theme().metrics;
-        chips.any().then(|| {
-            div()
-                .flex()
-                .px(metrics.inset)
-                .pb(metrics.pad)
-                .child(chips)
-                .into_any_element()
-        })
-    }
-
     /// Opens the album's or the playlist's `large` cover in the viewer.
     fn open_cover_viewer(&mut self, title: SharedString, large: String, cx: &mut Context<Self>) {
         let owner = self.detail.read(cx).id().map(Shelved::item);
@@ -979,7 +956,6 @@ impl Render for DetailView {
 
         let rails = self.recommended(cx);
         let stage = self.stage(cx);
-        let chips = self.chips(cx);
         let release_at = self
             .detail
             .read(cx)
@@ -1003,13 +979,9 @@ impl Render for DetailView {
                     .sticky_header(stage, self.header(window, cx), window, cx)
                     // The countdown keeps its place while it is away, so the table stays the
                     // page's third child and its rows are measured from the same child each frame.
-                    .child(
-                        div()
-                            .when_some(countdown, |this, pill| {
-                                this.child(div().flex().px(inset).pb_6().child(pill))
-                            })
-                            .children(chips),
-                    )
+                    .child(div().when_some(countdown, |this, pill| {
+                        this.child(div().flex().px(inset).pb_6().child(pill))
+                    }))
                     .table(&self.table)
                     .children(self.notices(cx))
                     .child(

@@ -1,18 +1,18 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ElementId, FontWeight, Pixels, SharedString, Window, div};
+use gpui::{App, ElementId, Entity, FontWeight, Pixels, SharedString, Window, div};
 use ui::{ActiveTheme as _, Label, Text};
 
+use crate::chrome::Toolbar;
 use crate::shared::hero::tools_overhang;
 
-/// The head of a page without a hero: its name, a fact about it, whatever the caller puts after
-/// that and the page's tools at the right end. `Page::pinned_head` keeps it over the page.
+/// The head of a page without a hero: its name, a fact about it and the page's
+/// tools at the right end. `Page::pinned_head` keeps it over the page.
 #[derive(IntoElement)]
 pub(crate) struct PageHead {
     id: ElementId,
     title: SharedString,
     fact: Option<SharedString>,
-    children: Vec<AnyElement>,
-    tools: Option<AnyElement>,
+    tools: Option<Entity<Toolbar>>,
 }
 
 impl PageHead {
@@ -21,7 +21,6 @@ impl PageHead {
             id: id.into(),
             title: title.into(),
             fact: None,
-            children: Vec::new(),
             tools: None,
         }
     }
@@ -39,15 +38,9 @@ impl PageHead {
         self
     }
 
-    pub(crate) fn tools(mut self, tools: impl IntoElement) -> Self {
-        self.tools = Some(tools.into_any_element());
+    pub(crate) fn tools(mut self, tools: Entity<Toolbar>) -> Self {
+        self.tools = Some(tools);
         self
-    }
-}
-
-impl ParentElement for PageHead {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
     }
 }
 
@@ -78,19 +71,17 @@ impl RenderOnce for PageHead {
                             .child(Label::new(fact).spoken((self.id, "fact")))
                     })),
             )
-            .child(
+            .children(self.tools.map(|tools| {
+                let room = tools.read(cx).room();
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
-                    .children(self.children),
-            )
-            .children(self.tools.map(|tools| {
-                div()
-                    .min_w_0()
+                    .justify_end()
                     .mr(-tools_overhang(theme.metrics.control))
                     .child(tools)
+                    .child(room)
             }))
     }
 }

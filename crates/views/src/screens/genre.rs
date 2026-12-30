@@ -90,9 +90,14 @@ impl Tooled for GenreView {
 
         let directory = category_directory(&self.detail.read(cx).sections()).is_some();
         vec![
-            tools::views(&self.popovers, self.mode, move |mode, cx| {
-                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-            })
+            tools::views(
+                &self.popovers,
+                self.mode,
+                move |mode, cx| {
+                    viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+                },
+                cx,
+            )
             .shown(!directory),
         ]
     }

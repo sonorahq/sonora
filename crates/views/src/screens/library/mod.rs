@@ -6,7 +6,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::chrome::tools::FilterChips;
 use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::artist_links::ArtistLinks as _;
@@ -691,16 +690,7 @@ impl LibraryView {
         cx.notify();
     }
 
-    /// The filters that narrow the shown section, as chips.
-    fn chips(&self, cx: &App) -> Option<FilterChips> {
-        let view = self.me.clone();
-        let chips = FilterChips::new(self.table(self.section).filters(cx), move |change, cx| {
-            view.update(cx, |view, cx| view.filter(change, cx)).ok();
-        });
-        chips.any().then_some(chips)
-    }
-
-    /// The name of a section without a hero, how much it holds, its filters and its tools, and how
+    /// The name of a section without a hero, how much it holds and its tools, and how
     /// tall they stand.
     fn head(&self, cx: &App) -> (Pixels, PageHead) {
         let count = self.table(self.section).row_count(cx);
@@ -712,7 +702,6 @@ impl LibraryView {
         };
         let head = PageHead::new("library-head", title)
             .when(!self.waiting(cx), |head| head.fact(count))
-            .children(self.chips(cx))
             .tools(self.toolbar.clone());
         (PageHead::height(cx), head)
     }
@@ -1298,10 +1287,6 @@ impl Render for LibraryView {
         let mode = self.mode();
 
         let (tall, head) = self.head(cx);
-        let chips = match self.section.listing() {
-            true => self.chips(cx),
-            false => None,
-        };
         let context_menu = self.context_menu.clone().map(|(target, position)| {
             let menu = match target {
                 LibraryMenu::Track(track) => self
@@ -1345,9 +1330,6 @@ impl Render for LibraryView {
                             window,
                             cx,
                         )
-                        .child(div().children(chips.map(|chips| {
-                            div().flex().px(inset).pb(theme.metrics.pad).child(chips)
-                        })))
                     })
                     .when(!header, |page| page.pinned_head(tall, head));
                 match section {
@@ -1521,9 +1503,14 @@ impl Tooled for LibraryView {
         if switchable {
             self.toggled.set(self.mode());
         }
-        let views = tools::views(&self.popovers, self.toggled.get(), move |mode, cx| {
-            viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-        })
+        let views = tools::views(
+            &self.popovers,
+            self.toggled.get(),
+            move |mode, cx| {
+                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+            },
+            cx,
+        )
         .shown(switchable);
 
         // A section keeps its funnel while anything is narrowed, even once the axes have gone
