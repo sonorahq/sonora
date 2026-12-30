@@ -280,7 +280,7 @@ impl RenderOnce for HeroMetaStrip {
 
 /// The tracks ready to play, or a collection to load when its button is pressed.
 enum Listing {
-    Owned(Vec<Track>),
+    Owned(Rc<Vec<Track>>),
     Listed(Entity<TableState<TrackSource>>),
     Origin(Option<Origin>),
 }
@@ -322,7 +322,7 @@ impl Listing {
                 }
                 return;
             }
-            Self::Owned(tracks) => tracks.clone(),
+            Self::Owned(tracks) => tracks.to_vec(),
             Self::Listed(table) => table.ordered(cx),
         };
         let from = self.whence(cx);
@@ -347,7 +347,7 @@ pub(crate) struct HeroPlayButton {
 impl HeroPlayButton {
     pub(crate) fn new(
         id: impl Into<ElementId>,
-        tracks: Vec<Track>,
+        tracks: Rc<Vec<Track>>,
         playback: Entity<Playback>,
     ) -> Self {
         Self {
@@ -369,7 +369,7 @@ impl HeroPlayButton {
     /// starts the tracks from a random one, never mirroring the transport state.
     pub(crate) fn shuffle(
         id: impl Into<ElementId>,
-        tracks: Vec<Track>,
+        tracks: Rc<Vec<Track>>,
         playback: Entity<Playback>,
     ) -> Self {
         Self {
