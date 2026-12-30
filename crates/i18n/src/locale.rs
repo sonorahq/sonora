@@ -29,7 +29,10 @@ pub(crate) struct Locale {
 
 impl Locale {
     pub(crate) fn new(language: Language) -> Self {
-        let sources = language.sources();
+        Self::read(language, language.sources())
+    }
+
+    fn read(language: Language, sources: &'static [(&'static str, &'static str)]) -> Self {
         let mut entries = Vec::new();
         for (file, (_, source)) in sources.iter().enumerate() {
             index(source, file as u8, &mut entries);
@@ -100,16 +103,20 @@ impl Locale {
     }
 
     /// Parses `entry` and whatever it refers to into `parsed`. An entry already there is refused
-    /// by the bundle, which also ends a circle of references.
+    /// by the bundle, which also ends a circle of references. One that is malformed never gets
+    /// there, so nothing it refers to is followed.
     fn parse(&self, entry: &Entry, parsed: &mut FluentBundle<FluentResource>) {
         let text = entry.text(self.sources);
-        let resource = FluentResource::try_new(text.to_owned()).unwrap_or_else(|(part, errors)| {
-            for error in errors {
-                let (language, name) = (self.language.id(), entry.name(self.sources));
-                log::error!("i18n: cannot parse {name} of {language}: {error}");
+        let resource = match FluentResource::try_new(text.to_owned()) {
+            Ok(resource) => resource,
+            Err((_, errors)) => {
+                for error in errors {
+                    let (language, name) = (self.language.id(), entry.name(self.sources));
+                    log::error!("i18n: cannot parse {name} of {language}: {error}");
+                }
+                return;
             }
-            part
-        });
+        };
         if parsed.add_resource(resource).is_err() {
             return;
         }
@@ -205,6 +212,12 @@ fn plain(value: &'static str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_malformed_message_that_names_itself_is_missing_rather_than_endless() {
+        let locale = Locale::read(Language::ALL[0], &[("broken.ftl", "looped = { looped\n")]);
+        assert_eq!(locale.format("looped", None), None);
+    }
 
     /// Every locale answers each key as a bundle of its whole files does.
     #[test]
