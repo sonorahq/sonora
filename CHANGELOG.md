@@ -93,6 +93,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - YouTube Music sign-ins on Windows no longer expire within hours.
 - Songs you play on Spotify show in your Spotify history again.
 - Shuffle leaves played songs alone, and turning it off restores the order.
+- Songs downloaded before 0.55.2 play again on Windows and Linux.
 
 ## [0.55.2] - 2026-12-27
 
