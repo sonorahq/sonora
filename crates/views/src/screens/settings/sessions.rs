@@ -8,8 +8,8 @@ use super::Row;
 use super::{Group, SettingsView, Slot};
 
 impl SettingsView {
-    /// The Sessions group: whether the player bar shows the Sessions button, and which server
-    /// Sonora Sessions go through. The address row stands only while the official server is off.
+    /// The Sessions group: whether a bar holds the Sessions button, and which server Sonora
+    /// Sessions go through. The address row stands only while the official server is off.
     pub(super) fn sessions_groups(&self, cx: &App) -> Vec<Group> {
         let mut slots = vec![Slot::SessionsButton, Slot::SessionsOfficial];
         if !self.settings.read(cx).sessions_official() {
