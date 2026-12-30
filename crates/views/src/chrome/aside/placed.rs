@@ -215,14 +215,14 @@ mod tests {
             state ^= state << 17;
             (state >> 11) as f32 / (1u64 << 53) as f32
         };
-        let window = cx.open_window(size(px(200.), px(400.)), |_, _| Sheet {
+        let window = cx.open_window(size(px(200.), px(200.)), |_, _| Sheet {
             scroll: ScrollHandle::new(),
             slots: Vec::new(),
             room: 0.,
         });
         VisualTestContext::from_window(window.into(), cx).simulate_scale_factor_change(2.);
         let sheet = window.root(cx).expect("the window has a root");
-        let (mut room, mut offset) = (0f32, 0f32);
+        let (mut room, mut offset, mut scrolled) = (0f32, 0f32, false);
         let ease = 0.02 + random() * 0.2;
         for frame in 0..600 {
             let open = if frame % 150 < 75 { ROOM } else { 0. };
@@ -238,10 +238,12 @@ mod tests {
             cx.executor()
                 .advance_clock(Duration::from_micros(wait as u64));
             cx.run_frame();
+            scrolled |= sheet.read_with(cx, |sheet, _| sheet.scroll.offset().y < px(-30.));
             for row in [0, 1, 3, 4, 5] {
                 let height = sheet.read_with(cx, |sheet, _| sheet.height(row));
                 assert_eq!(height, Some(TALL), "row {row} in frame {frame}");
             }
         }
+        assert!(scrolled, "the sheet is too short to scroll");
     }
 }
