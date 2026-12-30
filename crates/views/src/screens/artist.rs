@@ -346,7 +346,7 @@ impl ArtistView {
                 hero.meta(artist_meta(listeners, followers))
             })
             .when(!silent, |hero| {
-                hero.action(
+                hero.play(
                     HeroPlayButton::new(
                         "play-artist",
                         self.popular.as_ref().clone(),

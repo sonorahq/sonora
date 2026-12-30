@@ -645,7 +645,7 @@ impl DetailView {
             .when_some(view_cover, |hero, on_cover| hero.on_cover_click(on_cover))
             .eyebrow(eyebrow)
             .meta(strip)
-            .action(play)
+            .play(play)
             .actions(shuffle)
             .map(|hero| match spared {
                 true => hero.resting_actions(library).resting_actions(download),

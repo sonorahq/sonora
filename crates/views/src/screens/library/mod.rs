@@ -761,7 +761,7 @@ impl LibraryView {
             .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(eyebrow)
             .meta(strip)
-            .action(HeroPlayButton::listed(
+            .play(HeroPlayButton::listed(
                 "play-library",
                 self.tracks(),
                 self.playback.clone(),

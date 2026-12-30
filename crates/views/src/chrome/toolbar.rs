@@ -9,9 +9,15 @@ use gpui::{
 };
 use input::FILTER_CONTEXT;
 use ui::{Activate, Dismiss, Input, Listing, PageDown, PageUp, SelectNext, SelectPrevious};
-use ui::{ActiveTheme as _, Button, Slots};
+use ui::{ActiveTheme as _, Button, Slots, Springs, Sprung};
 
 const WIDEST: Pixels = px(280.);
+/// The room an open search field gets before anything around it steps aside, enough for the hint
+/// of every page.
+const NARROWEST: Pixels = px(200.);
+/// How close the width of an open field and what steps aside for it have to come to their place.
+const LANDING: f32 = 0.5;
+const ASIDE_REST: f32 = 0.01;
 /// The share of the row's free room an open field takes at most. The rest is for its spring, which
 /// opens it a little too far before it settles.
 const SETTLED: f32 = 0.97;
@@ -20,8 +26,8 @@ const GAP: f32 = 0.25;
 /// The key of the search field's slot, which opens and closes like a tool.
 const FIELD: &str = "search-field";
 
-/// A width one part of the page measures and another reads on the next frame.
-type Measured = Rc<Cell<Option<Pixels>>>;
+/// A value one part of the page measures and another reads on the next frame.
+type Measured<T> = Rc<Cell<Option<T>>>;
 type Apply = Box<dyn Fn(&str, &mut App)>;
 type Tools = Box<dyn Fn(&App) -> Vec<Tool>>;
 
@@ -79,6 +85,57 @@ impl Tool {
     }
 }
 
+/// The room a page has for its toolbar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Room {
+    /// How wide the toolbar may stand beside what shares its row.
+    pub(crate) beside: Pixels,
+    /// How wide it may stand over it.
+    pub(crate) whole: Pixels,
+    /// How much of `whole` an open search field leaves alone, as long as it has enough itself once
+    /// the other tools have folded away.
+    pub(crate) spare: Pixels,
+}
+
+/// How an open search field fits into the room of a page.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Fit {
+    width: Pixels,
+    /// Whether the field takes the place of what shares the toolbar's row.
+    covers: bool,
+    /// Whether the other tools fold away, so only the field and its button stand.
+    alone: bool,
+}
+
+impl Fit {
+    /// The field in `room`, where the toolbar without it takes `taken` and its button alone
+    /// `toggle`, each with the gap before the field.
+    fn of(room: Room, taken: Pixels, toggle: Pixels) -> Self {
+        let settled = |width: Pixels| (width * SETTLED).clamp(Pixels::ZERO, WIDEST);
+        let over = |free: Pixels| settled((free - room.spare).max(free.min(NARROWEST)));
+        let (beside, whole) = (room.beside - taken, room.whole - taken);
+        if beside >= NARROWEST {
+            return Self {
+                width: settled(beside),
+                covers: false,
+                alone: false,
+            };
+        }
+        match whole - room.spare >= NARROWEST {
+            true => Self {
+                width: over(whole),
+                covers: true,
+                alone: false,
+            },
+            false => Self {
+                width: over(room.whole - toggle),
+                covers: true,
+                alone: true,
+            },
+        }
+    }
+}
+
 pub(crate) struct Toolbar {
     input: Entity<Input>,
     apply: Option<Apply>,
@@ -88,10 +145,15 @@ pub(crate) struct Toolbar {
     restore: Option<FocusHandle>,
     /// The places of the tools and the search field, which grow and fold as they come and go.
     slots: Slots,
-    /// How much room the page has for the toolbar, see [`Toolbar::room`].
-    room: Measured,
+    /// How much room the page has for the toolbar.
+    room: Measured<Room>,
     /// How much of it everything but the search field takes, gaps included.
-    taken: Measured,
+    taken: Measured<Pixels>,
+    /// How the field fits, which a closing one keeps from when it was open.
+    fit: Fit,
+    /// How wide the open field stands, and how far what shares its row has stepped aside.
+    width: Sprung,
+    covering: Sprung,
 }
 
 impl Toolbar {
@@ -120,6 +182,9 @@ impl Toolbar {
             slots: Slots::new(rems(GAP)),
             room: Rc::default(),
             taken: Rc::default(),
+            fit: Fit::default(),
+            width: Sprung::at(0.),
+            covering: Sprung::at(0.),
         }
     }
 
@@ -187,19 +252,68 @@ impl Toolbar {
     pub(crate) fn room(&self) -> impl IntoElement + use<> {
         let room = self.room.clone();
         canvas(
-            move |bounds, _, _| room.set(Some(bounds.size.width)),
+            move |bounds, _, _| {
+                let width = bounds.size.width;
+                room.set(Some(Room {
+                    beside: width,
+                    whole: width,
+                    spare: Pixels::ZERO,
+                }));
+            },
             |_, _, _, _| {},
         )
         .absolute()
         .inset_0()
     }
 
-    /// How wide the open search field stands.
-    fn field_width(&self) -> Pixels {
-        match (self.room.get(), self.taken.get()) {
-            (Some(room), Some(taken)) => ((room - taken) * SETTLED).clamp(Pixels::ZERO, WIDEST),
-            _ => WIDEST,
+    /// Tells the toolbar its room, for a page that knows it before it lays the toolbar out.
+    pub(crate) fn fit_in(&self, room: Room) {
+        self.room.set(Some(room));
+    }
+
+    /// How wide the toolbar stands with its search closed, once it has been laid out.
+    pub(crate) fn closed(&self, window: &Window) -> Option<Pixels> {
+        let gap = rems(GAP).to_pixels(window.rem_size());
+        self.taken
+            .get()
+            .map(|taken| (taken - gap).max(Pixels::ZERO))
+    }
+
+    /// How opaque something may be that stands right where the search field opens.
+    pub(crate) fn clearance(&self) -> f32 {
+        self.slots.clearance(FIELD)
+    }
+
+    /// How opaque something may be that shares the toolbar's row. It steps aside only for a field
+    /// that has no room beside it.
+    pub(crate) fn beside(&self) -> f32 {
+        1. - self.covering.position() * (1. - self.clearance())
+    }
+
+    /// Fits an open field into the room there is now and answers how wide it stands. One that has
+    /// just opened starts out with its fit, and one that is open eases into another.
+    fn follow_fit(&mut self, window: &Window, cx: &App) -> Pixels {
+        if self.open {
+            let gap = rems(GAP).to_pixels(window.rem_size());
+            let toggle = cx.theme().metrics.control + gap;
+            self.fit = match self.room.get() {
+                Some(room) => Fit::of(room, self.taken.get().unwrap_or(toggle), toggle),
+                None => Fit {
+                    width: WIDEST,
+                    ..Fit::default()
+                },
+            };
+            if self.clearance() >= 1. {
+                self.width.jump(self.fit.width.as_f32());
+                self.covering.jump(f32::from(self.fit.covers));
+            }
         }
+        let (width, covers) = (self.fit.width.as_f32(), f32::from(self.fit.covers));
+        self.covering
+            .follow(covers, Springs::RESIZE, ASIDE_REST, window, cx);
+        px(self
+            .width
+            .follow(width, Springs::RESIZE, LANDING, window, cx))
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -245,11 +359,13 @@ impl Render for Toolbar {
             Some(tools) => tools(cx),
             None => Vec::new(),
         };
+        let width = self.follow_fit(window, cx);
+        let alone = self.open && self.fit.alone;
         let (mut leading, mut tools_after) = (Vec::new(), Vec::new());
         for tool in tools {
             let drawn = self
                 .slots
-                .slot(tool.key, tool.shown, tool.element, window, cx);
+                .slot(tool.key, tool.shown && !alone, tool.element, window, cx);
             match tool.leading {
                 true => leading.extend(drawn),
                 false => tools_after.extend(drawn),
@@ -266,18 +382,22 @@ impl Render for Toolbar {
                 .when(!self.open, |this| {
                     this.child(div().absolute().inset_0().occlude())
                 });
-            let width = self.field_width();
             self.slots.sized(FIELD, self.open, width, field, window, cx)
         });
         self.slots.settle();
 
         let field = field.flatten();
         let place = field.is_some().then_some(leading.len());
+        // Tools that folded away for the field still count, or they would come right back.
+        let standing = field.is_none() || self.open && !alone;
         let taken = self.taken.clone();
         let gap = rems(GAP).to_pixels(window.rem_size());
 
         div()
             .on_children_prepainted(move |bounds, _, _| {
+                if !standing {
+                    return;
+                }
                 let others = bounds
                     .iter()
                     .enumerate()
@@ -350,4 +470,59 @@ fn walk(window: &mut Window, cx: &mut App, step: impl FnOnce(&dyn Listing, &mut 
 
     step(list.as_ref(), window, cx);
     cx.stop_propagation();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOGGLE: Pixels = px(36.);
+    const TAKEN: Pixels = px(108.);
+
+    fn fit(beside: f32, whole: f32, spare: f32) -> Fit {
+        let room = Room {
+            beside: px(beside),
+            whole: px(whole),
+            spare: px(spare),
+        };
+        Fit::of(room, TAKEN, TOGGLE)
+    }
+
+    #[test]
+    fn a_search_field_asks_for_room_before_it_gets_cramped() {
+        let roomy = fit(600., 900., 0.);
+        assert_eq!(
+            (roomy.width, roomy.covers, roomy.alone),
+            (WIDEST, false, false)
+        );
+
+        // what shares the row steps aside first, then the other tools
+        let covering = fit(250., 400., 0.);
+        assert!(covering.covers && !covering.alone);
+        assert!(covering.width >= NARROWEST);
+        let alone = fit(60., 240., 0.);
+        assert!(alone.covers && alone.alone);
+        assert!(alone.width > px(190.) && alone.width + TOGGLE <= px(240.));
+    }
+
+    #[test]
+    fn a_title_keeps_its_room_only_while_the_field_has_enough() {
+        assert_eq!(fit(0., 500., 120.).width, px(272.) * SETTLED);
+        // the other tools go before the title does
+        let tight = fit(0., 350., 120.);
+        assert_eq!((tight.width, tight.alone), (NARROWEST * SETTLED, true));
+    }
+
+    #[test]
+    fn a_field_never_leaves_its_room() {
+        for whole in 0..1000 {
+            let fit = fit(0., whole as f32, 120.);
+            let taken = match fit.alone {
+                true => TOGGLE,
+                false => TAKEN,
+            };
+            assert!(fit.width >= Pixels::ZERO);
+            assert!(fit.width == Pixels::ZERO || fit.width + taken <= px(whole as f32));
+        }
+    }
 }

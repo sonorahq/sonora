@@ -264,7 +264,7 @@ impl ArtistSongsView {
         })
         .fallback("icons/music.svg")
         .meta(strip)
-        .action(play)
+        .play(play)
         .action(shuffle)
         .tools(self.toolbar.clone())
     }
