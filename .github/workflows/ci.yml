@@ -180,7 +180,7 @@ jobs:
     name: clippy on aarch64-apple-darwin
     needs: touches-macos
     if: needs.touches-macos.outputs.macos == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
 
@@ -217,10 +217,10 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
           - target: aarch64-apple-darwin
-            os: macos-15
+            os: macos-26
           # Apple silicon cross-compiles for Intel faster than GitHub's Intel runners build natively.
           - target: x86_64-apple-darwin
-            os: macos-15
+            os: macos-26
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             arch: x64compatible
