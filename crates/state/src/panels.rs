@@ -127,9 +127,9 @@ impl Slot {
     }
 
     /// Whether the slot mutes every item that has nothing on show, those that open nothing to be
-    /// on show included, so the bright slot beside it stands out.
+    /// on show included, so all its icons match until one is lit.
     pub fn muted(self) -> bool {
-        self == Self::Player
+        matches!(self, Self::TitleEnd | Self::Player)
     }
 
     /// Whether the slot stacks its items in a column rather than a row.
@@ -165,12 +165,12 @@ impl Item {
         Self::Forward,
         Self::Refresh,
         Self::Fullscreen,
-        Self::MiniPlayer,
+        Self::Comments,
         Self::Lyrics,
         Self::Queue,
-        Self::Members,
-        Self::Comments,
         Self::Sessions,
+        Self::Members,
+        Self::MiniPlayer,
         Self::QuickSearch,
         Self::Separator,
     ];
@@ -235,10 +235,10 @@ impl Default for Panels {
             slots: [
                 vec![Back, Forward, Refresh],
                 Vec::new(),
-                Vec::new(),
+                vec![Sessions, MiniPlayer],
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Sessions, Comments, Lyrics, Queue],
+                vec![Comments, Lyrics, Queue],
                 vec![Fullscreen],
             ],
         }

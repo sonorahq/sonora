@@ -192,6 +192,7 @@ filter-hide-explicit = 露骨な表現を含む曲を隠す
 filter-favorites = お気に入りのみ
 filter-downloaded = ダウンロード済み
 filter-owned = 自分のもの
+filter-smart = スマートプレイリスト
 filter-local-only = ローカルのみ
 filter-streaming-only = ストリーミングのみ
 
@@ -248,6 +249,14 @@ count-releases =
 count-tracks =
     { $count ->
        *[other] { $count }曲
+    }
+count-albums =
+    { $count ->
+       *[other] { $count }枚のアルバム
+    }
+count-artists =
+    { $count ->
+       *[other] { $count }組のアーティスト
     }
 
 count-stations =
