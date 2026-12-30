@@ -314,6 +314,10 @@ tags-publisher = Publisher
 tags-isrc = ISRC
 tags-comment = Comment
 tags-keep-dates = Keep file date
+tags-cover = Cover
+tags-cover-choose = Choose cover picture
+tags-cover-remove = Remove cover
+tags-cover-too-large = This picture is larger than 10 MB
 
 # New releases
 releases-eyebrow = From artists you follow
