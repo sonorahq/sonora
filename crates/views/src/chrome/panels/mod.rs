@@ -1220,9 +1220,12 @@ pub(crate) fn face(item: Item, slot: Slot, variant: Variant, id: SharedString, c
         (false, Variant::Full) => Button::new(id)
             .ghost()
             .small()
-            .icon(glyph)
             .label(i18n::lookup(key, None)),
-        (false, Variant::Compact) => Button::new(id).ghost().small().barred().icon(glyph),
+        (false, Variant::Compact) => Button::new(id).ghost().small().barred(),
+    };
+    let button = match tool(item).picture(ICON, cx) {
+        Some(picture) => button.leading(picture),
+        None => button.icon(glyph),
     };
     let button = match (slot.in_player_bar(), variant) {
         (_, Variant::Full) => button,
@@ -1887,7 +1890,7 @@ fn tile(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .when(resting, |this| this.opacity(RESTING))
         .child(body)
-        .when(arranged, |this| this.child(corner));
+        .when(arranged && item.removable(), |this| this.child(corner));
     // A tile keeps its flight by item, so it slides wherever the hole pushes it. A separator
     // can stand in a slot more than once, so it goes by its place.
     let id = match item.repeats() {
@@ -2393,16 +2396,26 @@ fn contents(item: Item, pose: Pose, content: f32, window: &Window, cx: &App) -> 
                 .left(icon_at.x)
                 .top(icon_at.y)
                 .size(base)
-                .when(icon_scaled, |this| this.layer_scale(icon_scale))
+                .flex()
+                .items_center()
+                .justify_center()
+                // A scaled layer is cut at its own bounds, so it goes on what holds a picture whole
+                // rather than on the icon's box, which a picture can be larger than.
                 .child(
-                    svg()
-                        .path(icons::path(icon(item)))
-                        .size(base)
-                        .text_color(ink)
+                    div()
+                        .flex_none()
+                        .when(icon_scaled, |this| this.layer_scale(icon_scale))
                         .opacity(match item {
                             Item::Separator => (fill * 2. - 1.).clamp(0., 1.) * content,
                             _ => content,
-                        }),
+                        })
+                        .child(tool(item).picture(base, cx).unwrap_or_else(|| {
+                            svg()
+                                .path(icons::path(icon(item)))
+                                .size(base)
+                                .text_color(ink)
+                                .into_any_element()
+                        })),
                 ),
         )
         // A separator off its card is the rule it draws in a slot: level across a wide one,
@@ -2898,8 +2911,9 @@ pub(crate) fn catcher() -> impl IntoElement {
 }
 
 /// Lets go of the held item where the pointer last aimed it, or takes it out of its slot when
-/// the pointer was aimed at no slot, so an item lands where it shows wherever it is let go. The
-/// aim counts the slot's items without the held one, and `Panels::place` counts them with it.
+/// the pointer was aimed at no slot, so an item lands where it shows wherever it is let go. An item
+/// that has to stay in the bars flies back to the place it came from instead. The aim counts the
+/// slot's items without the held one, and `Panels::place` counts them with it.
 fn release(window: &Window, cx: &mut App) {
     if !cx.has_active_drag() {
         return;
@@ -2907,6 +2921,7 @@ fn release(window: &Window, cx: &mut App) {
     let Some((item, from, aim)) = Arranging::let_go(cx) else {
         return;
     };
+    let aim = aim.or_else(|| from.filter(|_| !item.removable()));
     let aimed_gap = aim.and_then(|(slot, _)| {
         let gaps = Arranging::gaps(cx)?;
         gaps.borrow()[slot as usize]

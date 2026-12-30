@@ -2,16 +2,26 @@
 //! implementation here and one line in [`tool`], and the bars, the customize page and the drag
 //! that arranges them ask the tool rather than knowing the item.
 
-use gpui::{App, Window};
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Pixels, Window, svg};
 use input::{
     OpenMiniPlayer, OpenSearch, ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics,
     TogglePowerbar, ToggleQueue,
 };
+use music::Contributor;
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
-use state::{Item, SideTab, Slot, Sonora};
+use state::{AccountIcon, Item, SessionState, SideTab, Slot, Sonora};
+use ui::ActiveTheme as _;
 
-use crate::chrome::SidebarRight;
+use crate::chrome::{SidebarRight, jam};
+use crate::shared::marks::ProviderMark;
 use crate::shared::nav::{any_stations, entry_offered};
+
+/// How large a provider's logo draws on the account button, as a share of an icon. A logo fills
+/// its whole box where an icon keeps a margin, so it takes less room than one.
+const ACCOUNT_LOGO: f32 = 0.875;
+/// How wide the profile picture on the account button is, as a share of an icon.
+const ACCOUNT_PICTURE: f32 = 1.25;
 
 /// How an item draws in a slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +41,12 @@ pub(crate) trait Tool {
 
     /// The icon standing for the item.
     fn icon(&self) -> &'static str;
+
+    /// What the item draws in place of its icon now, sized to stand among icons `side` wide, or
+    /// `None` while it draws the icon.
+    fn picture(&self, _side: Pixels, _cx: &App) -> Option<AnyElement> {
+        None
+    }
 
     /// The page the item opens, if it opens one.
     fn route(&self) -> Option<Destination> {
@@ -113,6 +129,7 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Comments => &Side(SideTab::Comments),
         Item::Sessions => &Sessions,
         Item::QuickSearch => &QuickSearch,
+        Item::Account => &Account,
         Item::Separator => &Separator,
     }
 }
@@ -504,6 +521,68 @@ impl Tool for QuickSearch {
 
     fn press(&self, window: &mut Window, cx: &mut App) {
         window.dispatch_action(Box::new(TogglePowerbar), cx);
+    }
+}
+
+/// The account button, which the title bar draws itself since its menu has state. It stands for
+/// the account in use, so it always takes full ink.
+struct Account;
+
+impl Tool for Account {
+    fn label(&self) -> &'static str {
+        "tool-account"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/circle-user-round.svg"
+    }
+
+    /// What the settings chose for the button. The icon shows instead when that has nothing to
+    /// show: the logo while Offline is the source, and the picture for a guest or before the
+    /// account is signed in.
+    fn picture(&self, side: Pixels, cx: &App) -> Option<AnyElement> {
+        let sonora = Sonora::global(cx);
+        let session = sonora.session.read(cx);
+        if session.local_only() {
+            return None;
+        }
+        match sonora.settings.read(cx).account_icon() {
+            AccountIcon::Person => None,
+            AccountIcon::Provider => {
+                let mark = ProviderMark::of(session.provider_slug()?);
+                Some(
+                    svg()
+                        .path(icons::path(mark.logo()))
+                        .size(side * ACCOUNT_LOGO * mark.evened())
+                        .flex_none()
+                        .text_color(cx.theme().foreground)
+                        .into_any_element(),
+                )
+            }
+            AccountIcon::Profile => match session.state() {
+                SessionState::SignedIn(profile) if !session.guest() => {
+                    let who = Contributor {
+                        id: profile.page.clone().unwrap_or_else(|| profile.id.clone()),
+                        name: profile.display_name.clone(),
+                        avatar: profile.avatar.clone(),
+                    };
+                    Some(jam::adder_face(&who, side * ACCOUNT_PICTURE))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    fn on(&self, _cx: &App) -> Option<bool> {
+        Some(true)
+    }
+
+    fn selects(&self) -> bool {
+        false
+    }
+
+    fn pressable(&self) -> bool {
+        false
     }
 }
 
