@@ -178,13 +178,15 @@ impl PlaylistEditor {
             let checked = cx
                 .background_spawn({
                     let path = path.clone();
-                    async move { music::cover::check_file(&path) }
+                    async move { music::cover::check_file(&path, false) }
                 })
                 .await;
             this.update(cx, |this, cx| {
                 match checked {
                     Ok(()) => this.cover = CoverEdit::Replace(path),
-                    Err(unusable) => Toasts::show(Outcome::Failed, cover_problem(unusable), cx),
+                    Err(unusable) => {
+                        Toasts::show(Outcome::Failed, cover_problem(unusable, false), cx)
+                    }
                 }
                 this.picking = None;
                 cx.notify();

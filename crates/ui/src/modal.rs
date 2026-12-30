@@ -195,6 +195,7 @@ pub struct Modal {
     dismiss: Option<Dismiss>,
     submit: Option<Dismiss>,
     close_button: bool,
+    fill: bool,
 }
 
 impl Modal {
@@ -212,6 +213,7 @@ impl Modal {
             dismiss: None,
             submit: None,
             close_button: false,
+            fill: false,
         }
     }
 
@@ -244,6 +246,12 @@ impl Modal {
     /// reading the buttons.
     pub fn close_button(mut self) -> Self {
         self.close_button = true;
+        self
+    }
+
+    /// Lets the dialog's content fill the height left in it, instead of its own.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
         self
     }
 
@@ -302,6 +310,7 @@ impl RenderOnce for Modal {
             dismiss,
             submit,
             close_button,
+            fill,
         } = self;
         let outside = dismiss.clone();
         let mark = LATEST.with(|latest| {
@@ -477,10 +486,12 @@ impl RenderOnce for Modal {
                                                 gliding.update(cx, |bar, _| bar.nudge(window));
                                             }
                                         })
-                                        .children(
-                                            body.into_iter()
-                                                .map(|child| div().flex_none().child(child)),
-                                        ),
+                                        .children(body.into_iter().map(|child| match fill {
+                                            true => child,
+                                            false => {
+                                                div().flex_none().child(child).into_any_element()
+                                            }
+                                        })),
                                 )
                                 .child(scroller.clone()),
                         )

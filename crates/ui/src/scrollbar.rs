@@ -55,9 +55,14 @@ const MIDDLE_SCROLL_MARKER: &str = "icons/scroll.svg";
 type HoverGuard = Rc<dyn Fn(bool, AnyWindowHandle, &mut App)>;
 type ScrollGuard = Rc<dyn Fn(Pixels, &mut App) -> Option<Pixels>>;
 
-/// The scrollbar middle-button auto-scrolling drives now, one for the whole app.
+/// The scrollbar middle-button auto-scrolling drives now, one for the whole app. A window
+/// closing cancels it, so neither a closed window nor an orphaned grip can keep scrolling or
+/// swallow wheel events in windows that stay open.
 #[derive(Default)]
-pub struct MiddleScroll(Option<WeakEntity<Scrollbar>>);
+pub struct MiddleScroll {
+    active: Option<WeakEntity<Scrollbar>>,
+    watching_close: bool,
+}
 
 impl gpui::Global for MiddleScroll {}
 
@@ -895,18 +900,30 @@ fn within(offset: Pixels, band: &Range<Pixels>) -> bool {
 impl MiddleScroll {
     /// Makes `scrollbar` the only active middle-button auto-scroll target.
     pub fn activate(scrollbar: &gpui::Entity<Scrollbar>, cx: &mut App) {
-        let previous = cx.default_global::<MiddleScroll>().0.take();
+        let previous = cx.default_global::<MiddleScroll>().active.take();
         if let Some(previous) = previous.filter(|previous| previous != scrollbar) {
             previous
                 .update(cx, |scrollbar, cx| scrollbar.middle_scroll_cancel(cx))
                 .ok();
         }
-        cx.default_global::<MiddleScroll>().0 = Some(scrollbar.downgrade());
+        cx.default_global::<MiddleScroll>().active = Some(scrollbar.downgrade());
+        if !cx.default_global::<MiddleScroll>().watching_close {
+            cx.default_global::<MiddleScroll>().watching_close = true;
+            cx.on_window_closed(|cx, _| {
+                MiddleScroll::cancel(cx);
+            })
+            .detach();
+        }
+    }
+
+    /// Whether a middle-button auto-scroll is in action anywhere now.
+    pub fn is_active(cx: &mut App) -> bool {
+        cx.default_global::<MiddleScroll>().active.is_some()
     }
 
     /// Stops the active middle-button auto-scroll, if any.
     pub fn cancel(cx: &mut App) -> bool {
-        let Some(active) = cx.default_global::<MiddleScroll>().0.take() else {
+        let Some(active) = cx.default_global::<MiddleScroll>().active.take() else {
             return false;
         };
         active
@@ -918,7 +935,7 @@ impl MiddleScroll {
     /// Hands a middle-button release at `position` to the active auto-scroll, if any.
     /// Returns whether the release ended it, which only a held-and-dragged press does.
     pub fn release(position: Point<Pixels>, cx: &mut App) -> bool {
-        let Some(active) = cx.default_global::<MiddleScroll>().0.clone() else {
+        let Some(active) = cx.default_global::<MiddleScroll>().active.clone() else {
             return false;
         };
         let ended = active
@@ -927,14 +944,14 @@ impl MiddleScroll {
             })
             .unwrap_or(true);
         if ended {
-            cx.default_global::<MiddleScroll>().0 = None;
+            cx.default_global::<MiddleScroll>().active = None;
         }
         ended
     }
 
     /// Updates the active middle-button auto-scroll target from a window-level mouse move.
     pub fn follow(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-        let Some(active) = cx.default_global::<MiddleScroll>().0.clone() else {
+        let Some(active) = cx.default_global::<MiddleScroll>().active.clone() else {
             return;
         };
         active
@@ -1086,6 +1103,7 @@ impl Render for Scrollbar {
                     }
                     jump.set_offset(offset);
                     this.moved(offset, cx);
+                    cx.stop_propagation();
                 }),
             )
             .child(

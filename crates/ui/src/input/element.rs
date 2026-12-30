@@ -1,8 +1,10 @@
+use std::ops::Range;
+
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, BoxShadow, ContentMask, Context, CursorStyle, DispatchPhase, Div, Element,
     ElementInputHandler, Entity, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton,
-    MouseMoveEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
+    MouseMoveEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, Style, TextRun,
     UnderlineStyle, Window, div, fill, point, px, relative, size, svg,
 };
 
@@ -10,13 +12,16 @@ use i18n::t;
 
 use crate::button::Button;
 use crate::glass::{Glass as _, blurring};
+use crate::glide::ScrollPosition as _;
 use crate::input::{
-    CARET, CARET_LINES, Copy, Cut, INPUT_CONTEXT, Input, Paste, SelectAll, clamp_offset,
-    clamp_range, masked_text, primary_paste, span,
+    CARET, CARET_LINES, Copy, Cut, INPUT_CONTEXT, Input, MULTILINE_INPUT_CONTEXT, Paste, SelectAll,
+    TextLayout, clamp_offset, clamp_range, masked_text, primary_paste,
 };
 use crate::menu::{Menu, MenuItem};
 use crate::motion::mix;
 use crate::popup::Popup;
+use crate::scrollbar::Scrollbar;
+use crate::scroller::Scroller;
 use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
@@ -50,17 +55,75 @@ pub struct FieldMarks {
     /// The room between its icon and its text.
     pub gap: Pixels,
 }
+/// How many lines a multiline field shows before it scrolls.
+const MULTILINE_ROWS: f32 = 3.;
 
 struct Text {
     input: Entity<Input>,
+    bar: Option<Entity<Scrollbar>>,
 }
 
 struct Painted {
-    line: Option<ShapedLine>,
     /// Where the line starts, which is the bounds' start unless the text keeps to the end.
     origin: Point<Pixels>,
+    layout: Option<TextLayout>,
     caret: Option<PaintQuad>,
-    selection: Option<PaintQuad>,
+    selection: Vec<PaintQuad>,
+    /// The room and overflow of a single-line field's last paint.
+    view: Option<(Pixels, Pixels)>,
+}
+
+/// The boxes covering the selected stretch, between consecutive caret stops in visual
+/// order — one per grapheme, merged where they touch — so a stretch crossing runs of
+/// opposite directions is covered segment by segment where its glyphs are painted. A
+/// selected line break has no glyphs of its own, so it gets a caret-wide box at its
+/// line's end.
+fn selection_boxes(layout: &TextLayout, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+    let mut boxes: Vec<Bounds<Pixels>> = Vec::new();
+    for pair in layout.stops().windows(2) {
+        let [(from_offset, _, from), (to_offset, _, to)] = pair else {
+            continue;
+        };
+        if from.y != to.y {
+            continue;
+        }
+        let (lo, hi) = (
+            (*from_offset).min(*to_offset),
+            (*from_offset).max(*to_offset),
+        );
+        if hi <= range.start || lo >= range.end {
+            continue;
+        }
+        let (x0, x1) = (from.x.min(to.x), from.x.max(to.x));
+        match boxes.last_mut() {
+            Some(last) if last.origin.y == from.y && last.origin.x + last.size.width == x0 => {
+                last.size.width = x1 - last.origin.x;
+            }
+            _ => boxes.push(Bounds::new(
+                point(x0, from.y),
+                size(x1 - x0, layout.line_height),
+            )),
+        }
+    }
+    for line in &layout.lines {
+        let ground = line.start + line.shaped.len();
+        if range.start <= ground && ground < range.end {
+            let placed = line.shaped.placed(
+                layout.line_height,
+                gpui::TextAlign::Left,
+                line.shaped.width(),
+            );
+            let x = placed
+                .position_for_index(line.shaped.len(), gpui::WrapAffinity::Upstream)
+                .map_or(Pixels::ZERO, |at| at.x);
+            let last = line.shaped.row_count().saturating_sub(1);
+            boxes.push(Bounds::new(
+                point(x, line.top + layout.line_height * last as f32),
+                size(CARET, layout.line_height),
+            ));
+        }
+    }
+    boxes
 }
 
 impl Element for Text {
@@ -82,9 +145,14 @@ impl Element for Text {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        let input = self.input.read(cx);
+        let height = match input.multiline {
+            true => input.content_height.max(window.line_height()),
+            false => window.line_height(),
+        };
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
+        style.size.height = height.into();
         (window.request_layout(style, [], cx), ())
     }
 
@@ -98,9 +166,11 @@ impl Element for Text {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let theme = *cx.theme();
+        let style = window.text_style();
+        let line_height = window.line_height();
         let input = self.input.read(cx);
         let empty = input.content.is_empty();
-        let style = window.text_style();
+        let moved = input.caret != Some(input.cursor());
 
         let secret = input.masked && !empty;
         let mask = match secret {
@@ -178,63 +248,121 @@ impl Element for Text {
         };
 
         let font_size = style.font_size.to_pixels(window.rem_size());
-        let line = window
+        let wrap = input
+            .multiline
+            .then(|| (bounds.size.width - CARET).max(px(1.)));
+        let lines = window
             .text_system()
-            .shape_line(text, font_size, &runs, None);
-        // Text wider than the field scrolls under it, by just enough to keep the caret in sight,
-        // so what is cut off is on the side the caret is not. Deleting never leaves a blank tail
-        // while there is text to fill it.
-        let room = (bounds.size.width - CARET).max(Pixels::ZERO);
-        let overflow = (line.width - room).max(Pixels::ZERO);
-        let caret_x = line.x_for_index(cursor);
-        let mut scroll = input.scroll.min(overflow);
-        if caret_x - scroll > room {
-            scroll = caret_x - room;
+            .shape_text(text, font_size, &runs, wrap, None)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let layout = TextLayout::new(lines, line_height);
+        let caret_at = layout
+            .point(cursor, input.caret_downstream)
+            .unwrap_or_default();
+        if input.multiline && layout.height.max(line_height) != input.content_height {
+            window.request_animation_frame();
         }
-        if caret_x < scroll {
-            scroll = caret_x;
-        }
-        let left = match (overflow > Pixels::ZERO, input.end) {
-            (true, _) => bounds.left() - scroll,
-            (false, true) => {
-                bounds.left() + (bounds.size.width - line.width - CARET).max(Pixels::ZERO)
-            }
-            (false, false) => bounds.left(),
-        };
-        let scroll = match overflow > Pixels::ZERO {
-            true => scroll,
-            false => Pixels::ZERO,
-        };
-        self.input.update(cx, |input, _| input.scroll = scroll);
 
-        let (selection, caret) = match selected.is_empty() {
-            true => (
-                None,
-                Some(fill(
-                    Bounds::new(
-                        point(
-                            left + line.x_for_index(cursor),
-                            bounds.top() + (bounds.size.height - font_size * CARET_LINES) / 2.,
-                        ),
-                        size(CARET, font_size * CARET_LINES),
+        let mut view = None;
+        let origin = match input.multiline {
+            true => {
+                if moved && let Some(bar) = &self.bar {
+                    let scroll = bar.read(cx).scroll().clone();
+                    let offset = (-scroll.offset().y).max(Pixels::ZERO);
+                    let viewport = scroll.bounds().size.height;
+                    let pad = theme.metrics.pad;
+                    let max = (layout.height + pad * 2. - viewport).max(Pixels::ZERO);
+                    if viewport > Pixels::ZERO {
+                        let wanted = if caret_at.y < offset - pad {
+                            caret_at.y
+                        } else if caret_at.y + line_height > offset + viewport - pad {
+                            caret_at.y + line_height + pad * 2. - viewport
+                        } else {
+                            offset
+                        }
+                        .clamp(Pixels::ZERO, max);
+                        if wanted != offset {
+                            scroll.set_offset(point(scroll.offset().x, -wanted));
+                            window.request_animation_frame();
+                        }
+                    }
+                }
+                bounds.origin
+            }
+            false => {
+                let room = (bounds.size.width - CARET).max(Pixels::ZERO);
+                let line_width = layout
+                    .lines
+                    .first()
+                    .map_or(Pixels::ZERO, |line| line.shaped.width());
+                let overflow = (line_width - room).max(Pixels::ZERO);
+                view = Some((room, overflow));
+                let view_changed = input.last_view != view;
+                input.hscroll.max.set(overflow);
+                input.glide.sync(&input.hscroll);
+                let mut scroll = (-input.hscroll.offset().x).clamp(Pixels::ZERO, overflow);
+                if moved || view_changed {
+                    let mut wanted = scroll;
+                    if caret_at.x - wanted > room {
+                        wanted = caret_at.x - room;
+                    }
+                    if caret_at.x < wanted {
+                        wanted = caret_at.x;
+                    }
+                    let wanted = wanted.clamp(Pixels::ZERO, overflow);
+                    if wanted != scroll {
+                        input
+                            .glide
+                            .jump(&input.hscroll, point(-wanted, Pixels::ZERO));
+                        scroll = wanted;
+                    }
+                }
+                input.glide.revive(&input.hscroll, window);
+                let left = match (overflow > Pixels::ZERO, input.end) {
+                    (true, _) => bounds.left() - scroll,
+                    (false, true) => {
+                        bounds.left() + (bounds.size.width - line_width - CARET).max(Pixels::ZERO)
+                    }
+                    (false, false) => bounds.left(),
+                };
+                point(left, bounds.top())
+            }
+        };
+
+        let caret = match selected.is_empty() {
+            true => Some(fill(
+                Bounds::new(
+                    point(
+                        origin.x + caret_at.x,
+                        origin.y + caret_at.y + (line_height - font_size * CARET_LINES) / 2.,
                     ),
-                    theme.foreground,
-                )),
-            ),
-            false => (
-                Some(fill(
-                    span(&line, selected, left, bounds),
-                    theme.selection.opacity(0.4),
-                )),
-                None,
-            ),
+                    size(CARET, font_size * CARET_LINES),
+                ),
+                theme.foreground,
+            )),
+            false => None,
+        };
+        let selection = match selected.is_empty() {
+            true => Vec::new(),
+            false => selection_boxes(&layout, selected)
+                .into_iter()
+                .map(|bounds| {
+                    fill(
+                        Bounds::new(origin + bounds.origin, bounds.size),
+                        theme.selection.opacity(0.4),
+                    )
+                })
+                .collect(),
         };
 
         Painted {
-            line: Some(line),
-            origin: point(left, bounds.top()),
+            origin,
+            layout: Some(layout),
             caret,
             selection,
+            view,
         }
     }
 
@@ -256,25 +384,31 @@ impl Element for Text {
         );
 
         let focused = focus.is_focused(window);
-        let Some(line) = painted.line.take() else {
+        let origin = painted.origin;
+        let line_height = window.line_height();
+        let Some(layout) = painted.layout.take() else {
             return;
         };
-        let origin = painted.origin;
         // text scrolled under the field stays inside the text's own box, clear of the icon and
         // the buttons beside it
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            if focused && let Some(selection) = painted.selection.take() {
-                window.paint_quad(selection);
+            if focused {
+                for quad in std::mem::take(&mut painted.selection) {
+                    window.paint_quad(quad);
+                }
             }
-            line.paint(
-                origin,
-                window.line_height(),
-                gpui::TextAlign::Left,
-                None,
-                window,
-                cx,
-            )
-            .ok();
+            for line in &layout.lines {
+                line.shaped
+                    .paint(
+                        origin + point(Pixels::ZERO, line.top),
+                        line_height,
+                        gpui::TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    )
+                    .ok();
+            }
             if focused && let Some(caret) = painted.caret.take() {
                 window.paint_quad(caret);
             }
@@ -289,9 +423,15 @@ impl Element for Text {
                 input.update(cx, |input, cx| input.drag_to(event.position, cx));
             }
         });
-
-        let slid = self.input.update(cx, |input, _| {
-            input.last_layout = (!input.content.is_empty()).then_some(line);
+        let slid = self.input.update(cx, |input, cx| {
+            let height = layout.height.max(line_height);
+            if input.content_height != height {
+                input.content_height = height;
+                cx.notify();
+            }
+            input.caret = Some(input.cursor());
+            input.last_view = painted.view;
+            input.last_layout = (!input.content.is_empty()).then_some(layout);
             let painted = Bounds::from_corners(origin, bounds.bottom_right());
             let before = input.last_bounds.replace(painted);
             input.marked_range.is_some() && before != Some(painted)
@@ -306,18 +446,34 @@ impl Element for Text {
 impl Render for Input {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let height = match (self.bare, self.compact) {
+        let single = match (self.bare, self.compact) {
             (true, _) => theme.metrics.list_row,
             (false, true) if self.beside_buttons => theme.metrics.control,
             (false, true) => theme.metrics.control_small,
             (false, false) => theme.metrics.field,
         };
+        let height = match self.multiline {
+            true => window.line_height() * MULTILINE_ROWS + theme.metrics.pad * 2.,
+            false => single,
+        };
+        // A multiline field wears the single-line capsule radius, not half its own height.
         let radius = match self.tucked {
             true => crate::tucked(theme.panel_radius(), window),
-            false => theme.capsule(height),
+            false => theme.capsule(single),
         };
+        let bar = self.multiline.then(|| {
+            let owner = cx.entity_id();
+            let pad = theme.metrics.pad;
+            let right = pad - window.rem_size() * 0.75;
+            window.use_keyed_state(("input-scroll", owner), cx, move |_, _| {
+                Scrollbar::new(ScrollHandle::new())
+                    .watching(owner)
+                    .track_inset(pad)
+                    .edge_inset(right)
+            })
+        });
 
-        let focused = self.focus_handle.is_focused(window);
+        let focused = !self.disabled && self.focus_handle.is_focused(window);
         // a bordered field wears a soft ring outside its edge while it has the focus, and a
         // danger tinted one while it holds something turned down
         // The focus ring grows out of the edge as the field takes the focus and sinks back into
@@ -361,64 +517,68 @@ impl Render for Input {
         });
         // a masked field never gives its text away
         let kept = self.masked || self.selected_range.is_empty();
-        let context_menu = self.context_menu.map(|position| {
-            let paste = cx
-                .read_clipboard(gpui::ClipboardKind::Standard)
-                .and_then(|item| item.text())
-                .is_some();
-            Popup::new(
-                position,
-                Menu::new("input-context-menu")
-                    .item(
-                        MenuItem::new("cut", t!("common-cut"))
-                            .icon("icons/scissors.svg")
-                            .when(kept, MenuItem::disabled)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.cut(&Cut, window, cx);
-                                this.context_menu = None;
-                                cx.notify();
-                            })),
-                    )
-                    .item(
-                        MenuItem::new("copy", t!("common-copy"))
-                            .icon("icons/copy.svg")
-                            .when(kept, MenuItem::disabled)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.copy(&Copy, window, cx);
-                                this.context_menu = None;
-                                cx.notify();
-                            })),
-                    )
-                    .item(
-                        MenuItem::new("paste", t!("common-paste"))
-                            .icon("icons/clipboard-paste.svg")
-                            .when(!paste, MenuItem::disabled)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.paste(&Paste, window, cx);
-                                this.context_menu = None;
-                                cx.notify();
-                            })),
-                    )
-                    .item(
-                        MenuItem::new("select-all", t!("menu-select-all"))
-                            .icon("icons/text-select.svg")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.select_all(&SelectAll, window, cx);
-                                this.context_menu = None;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .on_close(cx.listener(|this, _, window, cx| this.context_menu_closed(window, cx)))
-        });
+        let context_menu = self
+            .context_menu
+            .filter(|_| !self.disabled)
+            .map(|position| {
+                let paste = cx
+                    .read_clipboard(gpui::ClipboardKind::Standard)
+                    .and_then(|item| item.text())
+                    .is_some();
+                Popup::new(
+                    position,
+                    Menu::new("input-context-menu")
+                        .item(
+                            MenuItem::new("cut", t!("common-cut"))
+                                .icon("icons/scissors.svg")
+                                .when(kept, MenuItem::disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cut(&Cut, window, cx);
+                                    this.context_menu = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .item(
+                            MenuItem::new("copy", t!("common-copy"))
+                                .icon("icons/copy.svg")
+                                .when(kept, MenuItem::disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.copy(&Copy, window, cx);
+                                    this.context_menu = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .item(
+                            MenuItem::new("paste", t!("common-paste"))
+                                .icon("icons/clipboard-paste.svg")
+                                .when(!paste, MenuItem::disabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.paste(&Paste, window, cx);
+                                    this.context_menu = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .item(
+                            MenuItem::new("select-all", t!("menu-select-all"))
+                                .icon("icons/text-select.svg")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.select_all(&SelectAll, window, cx);
+                                    this.context_menu = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .on_close(cx.listener(|this, _, window, cx| this.context_menu_closed(window, cx)))
+            });
 
         div()
             // The focus handle doubles as the element id, since every field
             // owns one and it stays stable for the life of the field.
             .id(&self.focus_handle)
-            .role(match self.masked {
-                true => gpui::accesskit::Role::PasswordInput,
-                false => gpui::accesskit::Role::TextInput,
+            .role(match (self.masked, self.multiline) {
+                (true, _) => gpui::accesskit::Role::PasswordInput,
+                (false, true) => gpui::accesskit::Role::MultilineTextInput,
+                (false, false) => gpui::accesskit::Role::TextInput,
             })
             .map(|this| match self.name.as_ref() {
                 Some(key) => this
@@ -438,6 +598,8 @@ impl Render for Input {
             .when(self.icon.is_none() && !self.tucked, |this| {
                 this.pl(gpui::rems(TEXT_INSET))
             })
+            .when(self.fills, |this| this.h_full())
+            .when(self.disabled, |this| this.opacity(0.4))
             // a field tucked into a frosted menu takes the menu's own translucent row fill, since
             // a flat one would sit on the frost as a solid slab
             .map(
@@ -471,41 +633,53 @@ impl Render for Input {
                 },
             )
             .overflow_hidden()
-            .key_context(INPUT_CONTEXT)
-            .track_focus(&self.focus_handle)
-            .cursor(CursorStyle::IBeam)
-            .on_action(cx.listener(Self::backspace))
-            .on_action(cx.listener(Self::backspace_word))
-            .on_action(cx.listener(Self::delete))
-            .on_action(cx.listener(Self::delete_word))
-            .on_action(cx.listener(Self::backspace_to_start))
-            .on_action(cx.listener(Self::delete_to_end))
-            .on_action(cx.listener(Self::left))
-            .on_action(cx.listener(Self::right))
-            .on_action(cx.listener(Self::word_left))
-            .on_action(cx.listener(Self::word_right))
-            .on_action(cx.listener(Self::select_left))
-            .on_action(cx.listener(Self::select_right))
-            .on_action(cx.listener(Self::select_word_left))
-            .on_action(cx.listener(Self::select_word_right))
-            .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::home))
-            .on_action(cx.listener(Self::end))
-            .on_action(cx.listener(Self::select_home))
-            .on_action(cx.listener(Self::select_end))
-            .on_action(cx.listener(Self::space))
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::cut))
-            .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::show_character_palette))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
-            .when(primary_paste(), |this| {
-                this.on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
+            .key_context(match self.multiline {
+                true => MULTILINE_INPUT_CONTEXT,
+                false => INPUT_CONTEXT,
             })
-            .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .when(!self.disabled, |this| {
+                this.track_focus(&self.focus_handle)
+                    .cursor(CursorStyle::IBeam)
+                    .on_action(cx.listener(Self::backspace))
+                    .on_action(cx.listener(Self::backspace_word))
+                    .on_action(cx.listener(Self::delete))
+                    .on_action(cx.listener(Self::delete_word))
+                    .on_action(cx.listener(Self::backspace_to_start))
+                    .on_action(cx.listener(Self::delete_to_end))
+                    .on_action(cx.listener(Self::left))
+                    .on_action(cx.listener(Self::right))
+                    .on_action(cx.listener(Self::word_left))
+                    .on_action(cx.listener(Self::word_right))
+                    .on_action(cx.listener(Self::select_left))
+                    .on_action(cx.listener(Self::select_right))
+                    .on_action(cx.listener(Self::select_word_left))
+                    .on_action(cx.listener(Self::select_word_right))
+                    .on_action(cx.listener(Self::select_all))
+                    .on_action(cx.listener(Self::home))
+                    .on_action(cx.listener(Self::end))
+                    .on_action(cx.listener(Self::select_home))
+                    .on_action(cx.listener(Self::select_end))
+                    .on_action(cx.listener(Self::space))
+                    .on_action(cx.listener(Self::newline))
+                    .on_action(cx.listener(Self::up))
+                    .on_action(cx.listener(Self::down))
+                    .on_action(cx.listener(Self::select_up))
+                    .on_action(cx.listener(Self::select_down))
+                    .on_action(cx.listener(Self::copy))
+                    .on_action(cx.listener(Self::cut))
+                    .on_action(cx.listener(Self::paste))
+                    .on_action(cx.listener(Self::show_character_palette))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
+                    .when(primary_paste(), |this| {
+                        this.on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
+                    })
+                    .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+                    .on_scroll(cx.listener(Self::on_scroll))
+            })
+            .when(self.disabled, |this| this.cursor(CursorStyle::Arrow))
             .when_some(self.icon.clone(), |this, path| {
                 this.child(
                     svg()
@@ -518,7 +692,24 @@ impl Render for Input {
                         .text_color(theme.muted_foreground),
                 )
             })
-            .child(Text { input: cx.entity() })
+            .child({
+                let text = Text {
+                    input: cx.entity(),
+                    bar: bar.clone(),
+                };
+                match bar {
+                    Some(bar) => div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(
+                            Scroller::new(("input-text", cx.entity_id()), &bar)
+                                .child(div().py(theme.metrics.pad).child(text)),
+                        )
+                        .into_any_element(),
+                    None => text.into_any_element(),
+                }
+            })
             .when_some(self.suffix.clone(), |this, key| {
                 this.child(
                     div()
@@ -538,17 +729,20 @@ impl Render for Input {
                         .child(text),
                 )
             })
-            .when(self.clearable && !self.content.is_empty(), |this| {
-                this.child(
-                    Button::new("input-clear")
-                        .icon("icons/x.svg")
-                        .tooltip("common-clear")
-                        .aria_label(t!("common-clear"))
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
-                )
-            })
+            .when(
+                self.clearable && !self.content.is_empty() && !self.disabled,
+                |this| {
+                    this.child(
+                        Button::new("input-clear")
+                            .icon("icons/x.svg")
+                            .tooltip("common-clear")
+                            .aria_label(t!("common-clear"))
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
+                    )
+                },
+            )
             .when_some(
                 self.shortcut.clone().filter(|_| self.content.is_empty()),
                 |this, keystroke| this.child(crate::Kbd::new(keystroke)),

@@ -337,22 +337,24 @@ struct PendingOrder {
     wanted: Vec<TrackId>,
 }
 
-/// What the edit dialog does to a playlist's cover.
+/// What an edit dialog does to a track's or a playlist's cover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoverEdit {
+    /// Leaves the cover as it is.
     Keep,
     /// Makes the picture at this path the cover.
     Replace(PathBuf),
-    /// Puts the provider's own cover back.
+    /// Removes the cover from the track's tags. For playlists, puts the provider's own cover back.
     Remove,
 }
 
 /// The message that says what is wrong with a picked cover file.
-pub fn cover_problem(unusable: music::cover::Unusable) -> &'static str {
-    match unusable {
-        music::cover::Unusable::Unopenable => "playlist-cover-unopenable",
-        music::cover::Unusable::TooLarge => "playlist-cover-too-large",
-        music::cover::Unusable::NotAPicture => "playlist-cover-not-a-picture",
+pub fn cover_problem(unusable: music::cover::Unusable, embedded: bool) -> &'static str {
+    match (unusable, embedded) {
+        (music::cover::Unusable::Unopenable, _) => "playlist-cover-unopenable",
+        (music::cover::Unusable::TooLarge, true) => "tags-cover-too-large",
+        (music::cover::Unusable::TooLarge, false) => "playlist-cover-too-large",
+        (music::cover::Unusable::NotAPicture, _) => "playlist-cover-not-a-picture",
     }
 }
 
@@ -4419,7 +4421,7 @@ impl Library {
                     Err(error) => {
                         log::warn!("library: cannot {action}: {error:#}");
                         let key = match music::cover::unusable(&error) {
-                            Some(unusable) => cover_problem(unusable),
+                            Some(unusable) => cover_problem(unusable, false),
                             None => "toast-playlist-failed",
                         };
                         Toasts::show(Outcome::Failed, key, cx);
