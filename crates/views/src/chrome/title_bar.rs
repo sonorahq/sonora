@@ -333,13 +333,13 @@ impl TitleBar {
         }
     }
 
-    /// The account button with the icon chosen in the settings. The default icon also shows when
+    /// The account button with the icon chosen in the settings. The person icon also shows when
     /// the chosen one has nothing to show: the logo while Offline is the source, and the picture
     /// for a guest or before the account is signed in.
     fn account_picker(&self, cx: &App) -> Picker {
         let session = Sonora::global(cx).session.read(cx);
         let picture = match self.settings.read(cx).account_icon() {
-            AccountIcon::Default => None,
+            AccountIcon::Person => None,
             AccountIcon::Provider => session
                 .provider_slug()
                 .filter(|_| !session.local_only())

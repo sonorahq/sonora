@@ -918,8 +918,8 @@ impl PlayerBarIsland {
 /// What the account button in the title bar shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AccountIcon {
-    /// The same person icon for every account.
-    Default,
+    /// The same person icon for every account. Its saved id is from when it was the default.
+    Person,
     /// The logo of the provider in use, in the color of the icons beside it.
     #[default]
     Provider,
@@ -928,11 +928,11 @@ pub enum AccountIcon {
 }
 
 impl AccountIcon {
-    pub const ALL: [Self; 3] = [Self::Default, Self::Provider, Self::Profile];
+    pub const ALL: [Self; 3] = [Self::Person, Self::Provider, Self::Profile];
 
     pub fn id(self) -> &'static str {
         match self {
-            Self::Default => "default",
+            Self::Person => "default",
             Self::Provider => "provider",
             Self::Profile => "profile",
         }
@@ -941,7 +941,7 @@ impl AccountIcon {
     /// The segment's Fluent key, resolved by the view when it renders the choice.
     pub fn key(self) -> &'static str {
         match self {
-            Self::Default => "settings-account-icon-default",
+            Self::Person => "settings-account-icon-person",
             Self::Provider => "settings-account-icon-provider",
             Self::Profile => "settings-account-icon-profile",
         }
@@ -950,7 +950,7 @@ impl AccountIcon {
     /// Reads a saved choice, taking the default for missing or unknown ones.
     pub fn from_id(id: &str) -> Self {
         match id {
-            "default" => Self::Default,
+            "default" => Self::Person,
             "profile" => Self::Profile,
             _ => Self::Provider,
         }
