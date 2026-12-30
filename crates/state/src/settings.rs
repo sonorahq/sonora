@@ -919,9 +919,9 @@ impl PlayerBarIsland {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AccountIcon {
     /// The same person icon for every account.
-    #[default]
     Default,
     /// The logo of the provider in use, in the color of the icons beside it.
+    #[default]
     Provider,
     /// The picture of the signed-in account.
     Profile,
@@ -950,9 +950,9 @@ impl AccountIcon {
     /// Reads a saved choice, taking the default for missing or unknown ones.
     pub fn from_id(id: &str) -> Self {
         match id {
-            "provider" => Self::Provider,
+            "default" => Self::Default,
             "profile" => Self::Profile,
-            _ => Self::Default,
+            _ => Self::Provider,
         }
     }
 }

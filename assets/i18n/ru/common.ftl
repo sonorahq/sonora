@@ -71,7 +71,6 @@ nav-back = Назад
 nav-forward = Вперёд
 nav-trail = История переходов
 nav-sidebar = Показать или скрыть боковую панель
-nav-sidebar-right = Показать или скрыть текст и очередь
 nav-pinned = Закреплённое
 nav-unpin = Открепить
 nav-pin-hint = Перетащите сюда, чтобы закрепить

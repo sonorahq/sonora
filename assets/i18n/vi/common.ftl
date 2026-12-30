@@ -70,7 +70,6 @@ nav-back = Quay lại
 nav-forward = Tiến tới
 nav-trail = Lịch sử điều hướng
 nav-sidebar = Bật/tắt thanh bên
-nav-sidebar-right = Hiện hoặc ẩn lời bài hát và hàng đợi
 nav-pinned = Đã ghim
 nav-unpin = Bỏ ghim
 nav-pin-hint = Thả vào đây để ghim

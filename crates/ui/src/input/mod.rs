@@ -321,6 +321,8 @@ pub struct Input {
     name: Option<SharedString>,
     icon: Option<SharedString>,
     compact: bool,
+    /// Whether a compact field stands as tall as a regular button, see [`Self::beside_buttons`].
+    beside_buttons: bool,
     tucked: bool,
     blurred: bool,
     /// Whether the field draws no fill or border of its own, for one that is the whole surface
@@ -369,6 +371,7 @@ impl Input {
             name: None,
             icon: None,
             compact: false,
+            beside_buttons: false,
             tucked: false,
             blurred: false,
             raised: 0.,
@@ -403,6 +406,13 @@ impl Input {
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
+    }
+
+    /// Makes the field compact but as tall as a regular button, for one that stands in a row of
+    /// them.
+    pub fn beside_buttons(mut self) -> Self {
+        self.beside_buttons = true;
+        self.compact()
     }
 
     /// Switches between the normal field height and the height of a compact control.

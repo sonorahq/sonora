@@ -4,15 +4,15 @@ use std::rc::Rc;
 use crate::chrome::Tool;
 use gpui::prelude::*;
 use gpui::{App, div};
+use i18n::t;
 use ui::{
     ActiveTheme as _, Button, Filter, FilterChange, Label, MenuItem, Mode, Picker, Popovers,
-    RangeScrubber, RangeState, Sort, SortAxis, Text,
+    RangeScrubber, RangeState, Sort, SortAxis, Switch, Text,
 };
 
 const FILTERS: &str = "filters";
 const SORTS: &str = "sorts";
 const VIEWS: &str = "view-toggle";
-
 #[derive(Default)]
 pub(crate) struct Sliders(RefCell<Vec<(&'static str, RangeState)>>);
 
@@ -40,7 +40,7 @@ pub(crate) fn sorts(
     let rank = Rc::new(rank);
 
     let picker = Picker::icon(SORTS, group, "icons/arrow-up-down.svg")
-        .barred()
+        .large()
         .tooltip("tool-sort")
         .sticky()
         .tint(match sorted {
@@ -74,7 +74,7 @@ pub(crate) fn filters(
     cx: &App,
 ) -> Tool {
     let theme = *cx.theme();
-    let narrowed = axes.iter().any(|axis| axis.narrowed());
+    let narrowed = axes.iter().any(Filter::narrowed);
     let filter_fn = Rc::new(filter_fn);
 
     let offered = axes.iter().filter(|axis| !axis.idle());
@@ -107,7 +107,10 @@ pub(crate) fn filters(
                                 ))
                                 .spoken(gpui::SharedString::from(format!("{key}-range")))
                                 .text_size(theme.text(Text::Small))
-                                .text_color(theme.muted_foreground),
+                                .text_color(match axis.whole() {
+                                    true => theme.muted_foreground,
+                                    false => theme.primary,
+                                }),
                             ),
                     )
                     .child(
@@ -127,8 +130,9 @@ pub(crate) fn filters(
             let on = axis.on;
             let filter_fn = filter_fn.clone();
 
+            // A switch says the row turns something on, where a bare name reads as a command.
             MenuItem::new(key, axis.label.clone())
-                .selected(on)
+                .trailing(Switch::new(key, on).name(axis.label.clone()))
                 .on_click(move |_, _, cx| filter_fn(FilterChange::Flag(key, !on), cx))
         }
     });
@@ -136,20 +140,22 @@ pub(crate) fn filters(
     let reset = filter_fn.clone();
 
     let picker = Picker::icon(FILTERS, group, "icons/funnel.svg")
-        .barred()
+        .large()
         .tooltip("tool-filters")
-        .sticky()
-        .width(Picker::WIDE)
         .tint(match narrowed {
             true => theme.primary,
             false => theme.muted_foreground,
         })
+        .sticky()
+        .width(Picker::WIDE)
         .items(items)
-        .item(MenuItem::separator("filters-end"))
-        .item(
-            MenuItem::new("filters-reset", i18n::t!("filter-reset"))
-                .on_click(move |_, _, cx| reset(FilterChange::Reset, cx)),
-        );
+        .when(narrowed, |picker| {
+            picker.item(MenuItem::separator("filters-end")).item(
+                MenuItem::new("filters-reset", t!("filter-reset"))
+                    .icon("icons/x.svg")
+                    .on_click(move |_, _, cx| reset(FilterChange::Reset, cx)),
+            )
+        });
     Tool::new(FILTERS, picker)
 }
 
@@ -157,6 +163,7 @@ pub(crate) fn views(
     group: &Popovers,
     mode: Mode,
     shift: impl Fn(Mode, &mut App) + 'static,
+    cx: &App,
 ) -> Tool {
     let next = match mode {
         Mode::List => Mode::Grid,
@@ -169,9 +176,8 @@ pub(crate) fn views(
         Button::new(VIEWS)
             .icon(next.icon())
             .tooltip(next.key())
-            .small()
-            .barred()
             .ghost()
+            .tint(cx.theme().muted_foreground)
             .on_click(move |_, _, cx| {
                 group.close();
                 shift(next, cx);

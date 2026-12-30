@@ -118,6 +118,9 @@ impl Tracks for DetailTracks {
     }
 }
 
+/// How many tools the list of an album or a playlist has: search, filters and sorting.
+const DETAIL_TOOLS: f32 = 3.;
+
 pub(crate) struct DetailView {
     detail: Entity<Detail>,
     playback: Entity<Playback>,
@@ -574,7 +577,10 @@ impl DetailView {
             true => {
                 let gap = ACTION_GAP.to_pixels(window.rem_size());
                 let step = theme.metrics.control + gap;
-                let room = PageHero::room(self.width - theme.metrics.inset * 2., window, cx);
+                // The list's tools share the row with the buttons.
+                let tools = step * DETAIL_TOOLS + theme.metrics.pad * 2.;
+                let room =
+                    PageHero::room(self.width - theme.metrics.inset * 2., window, cx) - tools;
                 ((room - play.width(window, cx) - step) / step)
                     .floor()
                     .max(0.) as usize
@@ -594,6 +600,7 @@ impl DetailView {
         };
         let library = self.library_button(cx).filter(|_| fits());
         let download = self.download_button(cx).filter(|_| fits());
+        let spared = menu.is_some();
         let overflow = menu.map(|menu| {
             Picker::icon("detail-overflow", &self.popovers, "icons/ellipsis.svg")
                 .tooltip("common-more")
@@ -638,11 +645,14 @@ impl DetailView {
             .when_some(view_cover, |hero, on_cover| hero.on_cover_click(on_cover))
             .eyebrow(eyebrow)
             .meta(strip)
-            .action(play)
+            .play(play)
             .actions(shuffle)
-            .actions(library)
-            .actions(download)
+            .map(|hero| match spared {
+                true => hero.resting_actions(library).resting_actions(download),
+                false => hero.actions(library).actions(download),
+            })
             .actions(overflow)
+            .tools(self.toolbar.clone())
             .drag_start(move |event, window, cx| {
                 window.prevent_default();
                 view.update(cx, |this, cx| {
@@ -970,7 +980,7 @@ impl Render for DetailView {
                     // The countdown keeps its place while it is away, so the table stays the
                     // page's third child and its rows are measured from the same child each frame.
                     .child(div().when_some(countdown, |this, pill| {
-                        this.flex().px(inset).pb_6().child(pill)
+                        this.child(div().flex().px(inset).pb_6().child(pill))
                     }))
                     .table(&self.table)
                     .children(self.notices(cx))

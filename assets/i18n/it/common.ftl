@@ -70,7 +70,6 @@ nav-back = Indietro
 nav-forward = Avanti
 nav-trail = Cronologia di navigazione
 nav-sidebar = Mostra o nascondi la barra laterale
-nav-sidebar-right = Mostra o nascondi testi e coda
 nav-pinned = Fissati
 nav-unpin = Rimuovi
 nav-pin-hint = Trascina qui per fissare
