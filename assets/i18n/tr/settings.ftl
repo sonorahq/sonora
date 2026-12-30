@@ -450,8 +450,6 @@ settings-romanized-lyrics-detail = Seçilen yazı sistemleri için yerel olarak 
 settings-romanization-writing-systems = Yazı sistemleri
 settings-lyrics-priority = Servis önceliği
 settings-lyrics-priority-detail = Sonora, eşzamanlı şarkı sözlerini bunları sunan en yüksek öncelikli servisten gösterir
-settings-lyrics-word-synced-first = Sözcük düzeyinde eşzamanlı şarkı sözlerine öncelik ver
-settings-lyrics-word-synced-first-detail = Listede daha alt sıradaki bir servisten gelse bile sözcük sözcük zamanlanmış şarkı sözlerini önce göster
 settings-lyrics-providers-detail = Şarkı sözü aranacak servisleri seç
 settings-lyrics-providers-selected = { $count ->
    *[other] { $count } seçili
@@ -501,6 +499,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Sonora'yı Maloja sunucuna yönlendir ve API anahtarlarından birini yapıştır.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Bluesky kullanıcı adınla ya da başka bir ATProto sunucusundaki kullanıcı adınla, hesap parolan yerine bir uygulama parolasıyla oturum aç. Her dinleme hesabına herkese açık olarak kaydedilir ve teal.fm onu oradan alır.
+settings-scrobble-favorites = Favorileri { $service } hesabına gönder
+settings-scrobble-favorites-detail = Favorilere eklediğin veya favorilerden çıkardığın her şarkıyı gönderir. Bu ayarı açmak, zaten favorilerde olan şarkıları göndermez.
 settings-scrobble-provider = { $provider } dinlemeleri için scrobble yap
 settings-scrobble-provider-detail = { $provider } zaten Last.fm'e scrobble yapıyorsa dinlemelerin iki kez sayılmaması için bu ayarı kapat
 settings-scrobble-on = Bağlı

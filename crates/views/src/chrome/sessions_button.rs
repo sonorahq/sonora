@@ -1,13 +1,14 @@
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, SharedString, Window, div};
+use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div};
 use i18n::t;
 use input::ShowMembers;
 use music::connect::{DeviceKind, Elsewhere};
-use state::{Devices, Listening, Sonora};
+use state::{Devices, Item, Listening, Slot, Sonora, Variant};
 use ui::{ActiveTheme as _, Menu, MenuItem, Picker, Popovers, Spin, Spinner, SubmenuState, Text};
 
 use crate::chrome::jam;
 use crate::chrome::members::gathered;
+use crate::chrome::panels;
 
 /// The key of the button's popover among the popovers it belongs to.
 const KEY: &str = "sessions";
@@ -15,7 +16,7 @@ const KEY: &str = "sessions";
 const MEMBER_FACES: usize = 3;
 const MEMBER_FACE: f32 = 0.7;
 
-/// The player bar's Sessions button, for listening elsewhere and together: the account's other
+/// The Sessions button a bar draws, for listening elsewhere and together: the account's other
 /// devices and the Jam when the provider has a device network the listener keeps on, and Sonora
 /// Sessions on every streaming provider. It draws nothing while no streaming provider is signed
 /// in.
@@ -23,6 +24,8 @@ pub(crate) struct SessionsButton {
     devices: Entity<Devices>,
     listening: Entity<Listening>,
     popovers: Popovers,
+    /// The slot the button stands in and how it draws there.
+    place: (Slot, Variant),
     /// The Spotify Jams submenu, kept between frames so it stays open under the pointer.
     jams: SubmenuState,
     /// Turns the button's icon while playback is being handed to another device.
@@ -40,9 +43,31 @@ impl SessionsButton {
             devices,
             listening,
             popovers: Popovers::default(),
+            place: (Slot::Player, Variant::Compact),
             jams: SubmenuState::default(),
             spin: Spin::default(),
         }
+    }
+
+    /// The button drawn like the others `slot` holds, or `None` while there is nothing to
+    /// connect to.
+    pub fn in_slot(
+        this: &Entity<Self>,
+        slot: Slot,
+        variant: Variant,
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if !panels::present(Item::Sessions, window, cx) {
+            return None;
+        }
+        this.update(cx, |this, cx| {
+            if this.place != (slot, variant) {
+                this.place = (slot, variant);
+                cx.notify();
+            }
+        });
+        Some(this.clone().into_any_element())
     }
 
     /// Whether the button's menu is open.
@@ -279,6 +304,7 @@ impl Render for SessionsButton {
         // an accent dot over the icon says a session or a Jam is under way, or that playback is on
         // another device
         let busy = together || state.jam().is_some_and(|_| connect) || elsewhere.is_some();
+        let (slot, variant) = self.place;
 
         // while playback is handed to another device the button turns a loader, and otherwise
         // wears the icon of the device that plays
@@ -297,13 +323,18 @@ impl Render for SessionsButton {
                     icon(elsewhere.device.kind)
                 }),
         };
-        Picker::icon(KEY, &self.popovers, glyph)
-            .barred()
-            .tooltip_above("player-sessions")
-            .tint(match busy {
-                true => theme.foreground,
-                false => theme.muted_foreground,
+        let id = SharedString::from(format!("{}-{KEY}", slot.id()));
+        let face = panels::face(Item::Sessions, slot, variant, id, cx).icon(glyph);
+        let button = panels::lit(Item::Sessions, slot, face, cx);
+        Picker::button(KEY, &self.popovers, button)
+            // the rail centres its icons, and the menu lines up with the side the slot is on
+            .when(slot.stacks() && variant == Variant::Compact, |picker| {
+                picker.self_center()
             })
+            .when(
+                slot.stacks() || matches!(slot, Slot::TitleStart | Slot::TitleCenter),
+                Picker::left,
+            )
             .when(busy, |picker| picker.status(theme.primary))
             .turned(turn)
             .width(Picker::WIDE)

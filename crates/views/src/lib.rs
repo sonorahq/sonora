@@ -26,3 +26,8 @@ use screens::song::SongView;
 use screens::user::{PeopleView, UserView};
 use shared::adaptive::Adaptive;
 use shells::fullscreen::FullscreenView;
+
+/// The binary supplies the debug badge's branch so a new checkout can reuse the compiled views.
+pub struct BuildBranch(pub &'static str);
+
+impl gpui::Global for BuildBranch {}

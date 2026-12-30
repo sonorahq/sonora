@@ -454,7 +454,8 @@ pub enum Failure {
     SteeredReadOnly,
     /// The account changed while the command was waiting, so it was not applied.
     AccountChanged,
-    /// The provider picks this playlist's tracks, so none can be added or removed by hand.
+    /// The playlist belongs to someone else or its provider picks the tracks, so none can be
+    /// added or removed by hand.
     ReadOnlyPlaylist,
     /// No upcoming row in the queue carries this id.
     UnknownQueueEntry(String),

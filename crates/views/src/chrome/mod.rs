@@ -41,7 +41,7 @@ pub use title_bar::traffic_lights;
 pub(crate) use title_bar::{Busy, TitleBar, TitleBarEvent, TitleBarOptions};
 pub(crate) use toasts::Footing;
 pub use toasts::ToastStack;
-pub(crate) use toolbar::{Searchable, Tool, Toolbar, Tooled};
+pub(crate) use toolbar::{Room as ToolbarRoom, Searchable, Tool, Toolbar, Tooled};
 pub(crate) use wallpaper::Wallpaper;
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

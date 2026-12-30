@@ -71,9 +71,15 @@ impl Springs {
     pub const BELT: SpringConfig = spring(0.4, 0.);
     /// The icon it replaced shrinking away, a little quicker.
     pub const SWAP_OUT: SpringConfig = spring(0.24, 0.);
+    /// The volume icon's waves and cross coming and going, however many of them a change moves
+    /// through.
+    pub const SPEAKER: SpringConfig = spring(0.4, 0.);
     /// Something large travelling to a new place, such as the playing cover flying into the
     /// fullscreen player or sliding aside for a panel.
     pub const FLIGHT: SpringConfig = spring(0.42, 0.);
+    /// The buttons and tools of a page's header trading their places at rest for those in its
+    /// compact header.
+    pub const TRADE: SpringConfig = spring(0.34, 0.);
     /// A field opening out of the button beside it or folding back into it, springing a little
     /// past its place both ways.
     pub const UNFOLD: SpringConfig = spring(0.33, 0.2);
@@ -460,6 +466,8 @@ pub fn animates(cx: &App) -> bool {
 /// drawing.
 pub struct HoverFade {
     hovered: bool,
+    /// Whether the owner keeps the element lit without the pointer.
+    held: bool,
     /// Where the fade stood, unbent by easing, when the pointer last came or went.
     from: f32,
     since: Option<Instant>,
@@ -470,6 +478,7 @@ impl HoverFade {
     pub fn new(span: Duration) -> Self {
         Self {
             hovered: false,
+            held: false,
             from: 0.,
             since: None,
             span,
@@ -478,18 +487,33 @@ impl HoverFade {
 
     /// Turns the fade towards `hovered`, starting from wherever it stands now.
     pub fn set(&mut self, hovered: bool) {
-        if hovered == self.hovered {
-            return;
-        }
-        self.from = self.linear();
+        self.turn(hovered, self.held);
+    }
+
+    /// Keeps the element lit while `held`, wherever the pointer is, as for one whose menu is open.
+    pub fn hold(&mut self, held: bool) {
+        self.turn(self.hovered, held);
+    }
+
+    fn turn(&mut self, hovered: bool, held: bool) {
+        let from = self.linear();
+        let turned = (hovered || held) != self.lit();
         self.hovered = hovered;
-        self.since = Some(Instant::now());
+        self.held = held;
+        if turned {
+            self.from = from;
+            self.since = Some(Instant::now());
+        }
+    }
+
+    fn lit(&self) -> bool {
+        self.hovered || self.held
     }
 
     /// How lit the element is, from 0 at rest to 1 hovered, eased. It asks for the next frame
     /// while the fade runs and lands at once under reduced motion.
     pub fn level(&mut self, window: &mut gpui::Window, cx: &App) -> f32 {
-        let target = f32::from(u8::from(self.hovered));
+        let target = f32::from(u8::from(self.lit()));
         if cx.reduce_motion() {
             self.since = None;
             self.from = target;
@@ -507,12 +531,12 @@ impl HoverFade {
     /// Where the fade stands before easing, moving from `from` towards the target at one span
     /// for the whole way.
     fn linear(&self) -> f32 {
-        let target = f32::from(u8::from(self.hovered));
+        let target = f32::from(u8::from(self.lit()));
         let Some(since) = self.since else {
             return self.from;
         };
         let travelled = since.elapsed().as_secs_f32() / self.span.as_secs_f32().max(f32::EPSILON);
-        match self.hovered {
+        match self.lit() {
             true => (self.from + travelled).min(target),
             false => (self.from - travelled).max(target),
         }

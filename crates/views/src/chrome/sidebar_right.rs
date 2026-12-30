@@ -301,6 +301,8 @@ impl Render for SidebarRight {
                                 true => this.entering(hidden),
                                 false => this.veiled(hidden),
                             })
+                            // As the workspace's page does, for the player bar's blur.
+                            .layer_scale_past_edges()
                             .child(tab),
                     )
                     .when(hidden > 0. && !theme.transparent, |this| {

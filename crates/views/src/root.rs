@@ -11,10 +11,10 @@ use music::features::Playcounts;
 use music::{Circle, TrackId};
 use router::{Destination, LibraryTab, NavigationEvent, back, forward, navigate};
 use state::{
-    ArtistDetail, ArtistSongs, BrowsePage, Detail, FolderShuffle, GenreDetails, Genres,
-    HistoryState, Home, Io, Library, LibraryState, Network, People, Playback, Profile, Queue,
-    Reconnected, SYSTEM_FONT, Scan, Search, Session, SessionState, Shelf, SideTab, SongDetail,
-    Sonora,
+    AppSettings, ArtistDetail, ArtistSongs, BrowsePage, Detail, FolderShuffle, GenreDetails,
+    Genres, HistoryState, Home, Io, Library, LibraryState, Network, People, Playback, Profile,
+    Queue, Reconnected, SYSTEM_FONT, Scan, Search, Session, SessionState, Shelf, SideTab,
+    SongDetail, Sonora,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
@@ -43,7 +43,7 @@ use crate::shared::smart_playlist::SmartPlaylistEditor;
 use crate::shared::soloist::SoloistSetup;
 use crate::shared::station_editor::StationEditor;
 use crate::shared::tag_editor::TagEditor;
-use crate::shared::tracks::{LIBRARY_COLUMNS, album_columns};
+use crate::shared::tracks::{PLAYLIST_COLUMNS, album_columns};
 use crate::shared::widevine::WidevinePrompt;
 use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
@@ -680,7 +680,7 @@ impl Root {
             DetailView::new(
                 detail.clone(),
                 self.playback.clone(),
-                LIBRARY_COLUMNS,
+                PLAYLIST_COLUMNS,
                 true,
                 "playlist",
                 cx,
@@ -846,11 +846,9 @@ impl Root {
     }
 
     fn options(&self, cx: &Context<Self>) -> TitleBarOptions {
-        let content = self.toolbar.clone().map(Into::into);
-
         match self.view {
-            RootView::Workspace => self.shells.workspace.read(cx).title_bar(content, cx),
-            RootView::Fullscreen => self.shells.fullscreen.read(cx).title_bar(content, cx),
+            RootView::Workspace => self.shells.workspace.read(cx).title_bar(cx),
+            RootView::Fullscreen => self.shells.fullscreen.read(cx).title_bar(cx),
         }
     }
 
@@ -980,6 +978,9 @@ impl Root {
                 if let Some(detail) = self.screens.album_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
+                if let Some(view) = self.screens.album.clone() {
+                    view.update(cx, |view, cx| view.reshuffle(cx));
+                }
                 library.update(cx, |library, cx| {
                     library.refresh(Shelf::of(&routed(&id)), cx)
                 });
@@ -987,6 +988,9 @@ impl Root {
             Destination::Playlist(id) => {
                 if let Some(detail) = self.screens.playlist_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
+                }
+                if let Some(view) = self.screens.playlist.clone() {
+                    view.update(cx, |view, cx| view.reshuffle(cx));
                 }
                 library.update(cx, |library, cx| {
                     library.refresh(Shelf::of(&routed(&id)), cx)
@@ -1423,6 +1427,15 @@ pub(crate) fn ui_font(chosen: &str, persian: bool) -> Font {
             ..font(SharedString::from(chosen.to_owned()))
         },
     }
+}
+
+/// The font lyrics are set in, which is the interface's until one is picked for them.
+pub(crate) fn lyrics_font(settings: &AppSettings) -> Font {
+    let chosen = match settings.lyrics_font() {
+        SYSTEM_FONT => settings.font(),
+        chosen => chosen,
+    };
+    ui_font(chosen, i18n::language() == i18n::Language::Persian)
 }
 
 fn scripts(custom: bool) -> &'static FontFallbacks {

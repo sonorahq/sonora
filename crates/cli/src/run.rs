@@ -34,7 +34,7 @@ pub fn run<S: Read + Write>(stream: &mut S, request: &Request, format: Format) -
         Ok(Reply::Done) => ExitCode::SUCCESS,
         Ok(Reply::Value(value)) => {
             let printed = match format {
-                Format::Text => show(&value),
+                Format::Text => plain(&show(&value)),
                 Format::Json => json(&value),
             };
             if !printed.is_empty() {
@@ -44,7 +44,7 @@ pub fn run<S: Read + Write>(stream: &mut S, request: &Request, format: Format) -
             ExitCode::SUCCESS
         }
         Ok(Reply::Failed(failure)) => {
-            eprintln!("sonora: {}", describe(&failure));
+            eprintln!("sonora: {}", plain(&describe(&failure)));
             ExitCode::from(FAILED)
         }
         Err(wire::Error::Closed) => {
@@ -79,7 +79,7 @@ fn follow<S: Read + Write>(stream: &mut S, request: &Request) -> ExitCode {
             }
             Ok(Reply::Done) => {}
             Ok(Reply::Failed(failure)) => {
-                eprintln!("sonora: {}", describe(&failure));
+                eprintln!("sonora: {}", plain(&describe(&failure)));
                 return ExitCode::from(FAILED);
             }
             Err(wire::Error::Closed) => return ExitCode::SUCCESS,
@@ -323,7 +323,32 @@ fn json(value: &Value) -> String {
         Value::Outputs(outputs) => serde_json::to_string(outputs),
         Value::Output(output) => serde_json::to_string(output),
     };
-    printed.unwrap_or_default()
+    escaped(&printed.unwrap_or_default())
+}
+
+/// `text` with every control character but a line break replaced. Session members, servers and
+/// file tags name things freely, and a terminal obeys the control characters it is sent.
+fn plain(text: &str) -> String {
+    text.chars()
+        .map(|character| match character {
+            '\n' => '\n',
+            character if character.is_control() => char::REPLACEMENT_CHARACTER,
+            character => character,
+        })
+        .collect()
+}
+
+/// `json` with the control characters serde leaves as they are written as escapes, which reads
+/// back as the same value.
+fn escaped(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for character in json.chars() {
+        match character.is_control() {
+            true => out.push_str(&format!("\\u{:04x}", u32::from(character))),
+            false => out.push(character),
+        }
+    }
+    out
 }
 
 /// Rows under a header, every column but the last padded to its widest cell so the next one
@@ -399,7 +424,8 @@ fn describe(failure: &Failure) -> String {
         }
         Failure::AccountChanged => "the account changed while the command was waiting".to_owned(),
         Failure::ReadOnlyPlaylist => {
-            "the provider picks this playlist's tracks, so they cannot be changed".to_owned()
+            "this playlist belongs to someone else or fills itself, so its tracks cannot be changed"
+                .to_owned()
         }
         Failure::UnknownQueueEntry(uid) => format!("no upcoming queue row with id '{uid}'"),
     }
@@ -540,5 +566,26 @@ mod tests {
         assert_eq!(show(&Value::Liked(false)), "off");
         assert_eq!(json(&Value::Liked(true)), "true");
         assert_eq!(json(&Value::Liked(false)), "false");
+    }
+
+    /// A session member picks their own name, and a terminal obeys the commands in one.
+    #[test]
+    fn a_name_never_reaches_the_terminal_as_a_command() {
+        let title = "\u{1b}]52;c;cm0gLXJm\u{7}song\u{9b}2J";
+        let queue = Value::Queue(QueueSnapshot::bounded(
+            Vec::new(),
+            Some(entry(title, QueueEntryKind::Context)),
+            Vec::new(),
+        ));
+        let text = plain(&show(&queue));
+        assert_eq!(text.lines().count(), 2, "{text:?}");
+        let failure = plain(&describe(&Failure::OutputFailed(title.to_owned())));
+        let json = json(&queue);
+        for printed in [&text, &failure, &json] {
+            let commands = printed.chars().any(|c| c.is_control() && c != '\n');
+            assert!(!commands && printed.contains("song"), "{printed:?}");
+        }
+        let read: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(read["current"]["track"]["title"], title);
     }
 }

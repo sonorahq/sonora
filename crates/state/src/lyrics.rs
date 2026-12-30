@@ -10,8 +10,8 @@ use logic::lyrics::found::{
     station_query, unchanged,
 };
 use logic::lyrics::{awaits_better, gather, ordered_with_romanizer, unsynced};
-use lyrics::LOCAL;
 use lyrics::romanize::{Romanizer, Scripts};
+use lyrics::{LOCAL, Preference};
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey};
 
 use crate::{AppSettings, Io, Playback, Queue, QueuePosition, Session, SessionEvent, join};
@@ -49,8 +49,8 @@ pub struct Lyrics {
     /// The order of the sources the answer on show was ranked by. A new order looks the track
     /// up again, from what is held, so the source now ranked first is the one shown.
     priority: Vec<String>,
-    /// Whether the answer on show was ranked with word-by-word lyrics ahead of the source order.
-    worded_first: bool,
+    /// The kind of lyrics the answer on show was ranked with ahead of the source order.
+    preference: Preference,
     /// The writing systems the listener reads romanized. Sheets are romanized in these when they
     /// are ranked for the screen, and turning one on romanizes the sheets on screen again.
     scripts: Scripts,
@@ -114,7 +114,7 @@ impl Lyrics {
             let on = settings.lyrics_enabled();
             let enabled = settings.lyrics_providers();
             let priority = settings.lyrics_provider_priority();
-            let worded_first = settings.lyrics_word_synced_first();
+            let preference = settings.lyrics_preference();
             let local_online = settings.lyrics_for_local_files();
             let offline = settings.offline_mode();
             let scripts = settings.lyrics_reading().scripts;
@@ -123,7 +123,7 @@ impl Lyrics {
             if on == this.enabled
                 && enabled == this.enabled_providers
                 && priority == this.priority
-                && worded_first == this.worded_first
+                && preference == this.preference
                 && local_online == this.local_online
                 && offline == this.offline
             {
@@ -135,7 +135,7 @@ impl Lyrics {
             this.enabled = on;
             this.enabled_providers = enabled.to_vec();
             this.priority = priority;
-            this.worded_first = worded_first;
+            this.preference = preference;
             this.local_online = local_online;
             this.offline = offline;
             this.task = None;
@@ -149,7 +149,7 @@ impl Lyrics {
         let enabled = settings.read(cx).lyrics_enabled();
         let enabled_providers = settings.read(cx).lyrics_providers().to_vec();
         let priority = settings.read(cx).lyrics_provider_priority();
-        let worded_first = settings.read(cx).lyrics_word_synced_first();
+        let preference = settings.read(cx).lyrics_preference();
         let scripts = settings.read(cx).lyrics_reading().scripts;
         let store = Sheets::new(storage::Cache::standard());
         let moving = store.clone();
@@ -175,7 +175,7 @@ impl Lyrics {
             local_online: settings.read(cx).lyrics_for_local_files(),
             offline: settings.read(cx).offline_mode(),
             priority,
-            worded_first,
+            preference,
             scripts,
             playback,
             queue,
@@ -235,7 +235,7 @@ impl Lyrics {
 
         let settings = self.settings.read(cx);
         let priority = settings.lyrics_provider_priority();
-        let worded_first = settings.lyrics_word_synced_first();
+        let preference = settings.lyrics_preference();
         let scripts = settings.lyrics_reading().scripts;
         let (enabled, asked) = self.sources(id, cx);
         let cached = match self.recent.iter().find(|(held, _)| held == id) {
@@ -270,7 +270,7 @@ impl Lyrics {
             let instrumental = lyrics::instrumental(&query, &hits);
             let mut romanizer = Romanizer::new(scripts);
             let ranked =
-                ordered_with_romanizer(&query, hits, &priority, worded_first, &mut romanizer);
+                ordered_with_romanizer(&query, hits, &priority, preference, &mut romanizer);
             let state = state_for(&ranked, instrumental);
             if all_failed && state == LyricsState::Missing {
                 return Err(LyricsState::Failed(
@@ -573,7 +573,7 @@ impl Lyrics {
             query,
             enabled: self.enabled_providers.clone(),
             priority: self.priority.clone(),
-            worded_first: self.worded_first,
+            preference: self.preference,
             scripts: self.scripts,
         }
     }
@@ -583,7 +583,7 @@ impl Lyrics {
     fn ranks_now(&self, ranking: &Ranking, track: &Track, id: &TrackId, cx: &App) -> bool {
         ranking.enabled == self.enabled_providers
             && ranking.priority == self.priority
-            && ranking.worded_first == self.worded_first
+            && ranking.preference == self.preference
             && ranking.scripts == self.scripts
             && asks(
                 &ranking.query,
@@ -947,7 +947,7 @@ impl Lyrics {
                         displayed,
                         &pending,
                         &ranking.priority,
-                        ranking.worded_first,
+                        ranking.preference,
                     )
                 });
                 let (painted, anchor) = (ranked.clone(), displayed.clone());

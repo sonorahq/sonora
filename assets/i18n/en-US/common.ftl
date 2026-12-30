@@ -79,7 +79,6 @@ nav-back = Back
 nav-forward = Forward
 nav-trail = Navigation history
 nav-sidebar = Toggle sidebar
-nav-sidebar-right = Show or hide lyrics and queue
 nav-pinned = Pinned
 nav-unpin = Unpin
 nav-pin-hint = Drop here to pin
@@ -196,6 +195,7 @@ filter-hide-explicit = Hide explicit
 filter-favorites = Favorites only
 filter-downloaded = Downloaded
 filter-owned = By you
+filter-smart = Smart playlists
 filter-local-only = Local only
 filter-streaming-only = Streaming only
 
@@ -255,6 +255,16 @@ count-tracks =
     { $count ->
         [one] { $count } track
        *[other] { $count } tracks
+    }
+count-albums =
+    { $count ->
+        [one] { $count } album
+       *[other] { $count } albums
+    }
+count-artists =
+    { $count ->
+        [one] { $count } artist
+       *[other] { $count } artists
     }
 count-stations =
     { $count ->

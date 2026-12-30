@@ -71,7 +71,6 @@ nav-back = Enrere
 nav-forward = Endavant
 nav-trail = Historial de navegació
 nav-sidebar = Mostra o amaga la barra lateral
-nav-sidebar-right = Mostra o amaga la lletra i la cua
 nav-pinned = Fixats
 nav-unpin = Desfixa
 nav-pin-hint = Deixa-ho anar aquí per fixar-ho

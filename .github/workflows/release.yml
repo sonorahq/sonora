@@ -825,8 +825,10 @@ jobs:
           # Actions cache.
           cache: false
 
+  # Pushes to the branch Flatpak users update from, so it waits for every build the release needs.
+  # It cannot run after the release, which publishes the signed bundles this job exports.
   flatpak-repo:
-    needs: flatpak
+    needs: [build, windows, bundle, appimage, flatpak]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -1028,6 +1030,7 @@ jobs:
               printf 'Report what breaks in the issues and mention that it is the nightly.\n'
             fi
             printf '\nFor a portable executable, keep sonora-build.json beside it to preserve its nightly version and update channel.\n'
+            printf '\n[Code signing policy](https://github.com/%s#code-signing-policy)\n' "$GITHUB_REPOSITORY"
           } > notes.md
           if gh release view nightly-build > /dev/null 2>&1; then
             gh release upload nightly-build dist/* --clobber

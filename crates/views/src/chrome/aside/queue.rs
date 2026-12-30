@@ -600,6 +600,7 @@ impl QueuePanel {
                             track.artists.clone(),
                             theme.muted_foreground,
                         )
+                        .without_pin()
                         .text_size(theme.text(Text::Small))
                         .map(|links| match current {
                             true => links.marquee(),

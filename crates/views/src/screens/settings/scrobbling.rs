@@ -20,13 +20,23 @@ struct Field {
 }
 
 impl SettingsView {
-    /// One card per scrobbling service, in the order the `scrobble` crate lists them, then the
-    /// switch for the active provider's plays when a provider is signed in.
+    /// One card per scrobbling service, in the order the `scrobble` crate lists them, then a
+    /// favorites switch for each service that keeps likes and receives listens, then the switch
+    /// for the active provider's plays when a provider is signed in.
     pub(super) fn scrobbling_groups(&self, cx: &App) -> Vec<Group> {
         let provider = self.session.read(cx).provider_slug().is_some();
+        let favorites = self
+            .scrobbling
+            .read(cx)
+            .rows()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.keeps_favorites() && row.linked() && row.enabled())
+            .map(|(index, _)| Slot::ScrobbleFavorites(index));
         vec![
             Group::untitled()
                 .cards(Slot::Scrobbles)
+                .rows(favorites)
                 .rows(provider.then_some(Slot::ScrobbleProvider)),
         ]
     }
@@ -40,6 +50,51 @@ impl SettingsView {
             .collect::<Vec<_>>()
             .join(" ");
         (t!("settings-page-scrobbling"), words.into())
+    }
+
+    /// The favorites switch's label and explanation, named after the service at `index`.
+    pub(super) fn scrobble_favorites_meta(
+        &self,
+        index: usize,
+        cx: &App,
+    ) -> Option<(SharedString, SharedString)> {
+        let service = self.scrobbling.read(cx).rows().get(index)?.id();
+        let name = i18n::lookup(&format!("settings-{service}"), None);
+        Some((
+            t!("settings-scrobble-favorites", service = name.as_ref()),
+            t!("settings-scrobble-favorites-detail"),
+        ))
+    }
+
+    /// The switch that shares favorite changes with the service at `index`.
+    pub(super) fn scrobble_favorites_row(
+        &self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = self.scrobbling.read(cx).rows();
+        let (Some(row), Some((label, detail))) =
+            (rows.get(index), self.scrobble_favorites_meta(index, cx))
+        else {
+            return div().into_any_element();
+        };
+        let service = row.id();
+        let on = row.forward_favorites();
+
+        Row::switch(
+            label,
+            Switch::new(
+                SharedString::from(format!("scrobble-favorites-{service}")),
+                on,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.scrobbling.update(cx, |scrobbling, cx| {
+                    scrobbling.set_forward_favorites(service, !on, cx)
+                });
+            })),
+        )
+        .detail(detail)
+        .into_any_element()
     }
 
     /// The switch's label and explanation, named after the active provider.
@@ -209,6 +264,7 @@ impl SettingsView {
             status,
             alert,
             offer,
+            open: false,
             press,
             error: None,
             place,

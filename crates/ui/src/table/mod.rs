@@ -211,6 +211,10 @@ pub trait TableSource: 'static {
     fn columns(&self) -> &'static [ColumnSpec<Self::Field>];
     fn rows(&self, cx: &App) -> usize;
 
+    /// Hears which fields the table shows each time it lays its columns out, a folded one
+    /// included, so a cell can draw a value whose own column is out.
+    fn laid_out(&mut self, _visible: &[Self::Field]) {}
+
     /// Whether any of `rows`, the source rows the table shows, has something to draw for `field`.
     /// The table leaves out a column none of them fills. `rows` is empty while the table has no
     /// rows to show, and the source then names the columns its skeleton keeps.
@@ -820,6 +824,8 @@ impl<S: TableSource> TableDelegate<S> {
             numbers.width += digits;
         }
         self.columns = columns;
+        let visible = self.visible();
+        self.source.laid_out(&visible);
     }
 
     /// How many digits the column of numbers leaves room for. A search does not count, so the

@@ -16,6 +16,7 @@ use music::features::NewReleases;
 use music::{Album, ArtistCatalogue, ItemId, SavedArtist};
 use tokio::task::AbortHandle;
 
+use crate::session::AccountRemoved;
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent, SessionState, Shelf, join};
 
 /// How many batches of artists are asked for at once. The provider decides how it reads one batch,
@@ -127,6 +128,15 @@ impl Releases {
                 this.fetch(false, None, cx);
             }
             SessionEvent::Reconnected | SessionEvent::WentOffline | SessionEvent::LocalChanged => {}
+        })
+        .detach();
+        cx.subscribe(&session, |this, _, AccountRemoved(slug), _| {
+            let (cache, kept) = (this.cache.clone(), newest_key(slug, ""));
+            drop(this.io.spawn_blocking(move || {
+                if let Err(error) = cache.forget(&kept) {
+                    log::warn!("releases: cannot drop the newest releases: {error:#}");
+                }
+            }));
         })
         .detach();
         cx.subscribe(library, |this, _, event, cx| {

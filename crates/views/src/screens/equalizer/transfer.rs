@@ -3,7 +3,7 @@ use std::io::{self, Read as _};
 use std::path::Path;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, ClipboardItem, Context, PathPromptOptions, SharedString, div};
+use gpui::{AnyElement, Context, PathPromptOptions, SharedString, div};
 use i18n::t;
 use music::equalizer::MAX_FILTERS;
 use music::equalizer::apo::{self, Reason, Refused, Skipped};
@@ -119,11 +119,7 @@ impl EqualizerView {
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         let text = self.equalizer.read(cx).export();
-        cx.write_clipboard(
-            gpui::ClipboardKind::Standard,
-            ClipboardItem::new_string(text),
-        );
-        Toasts::show(Outcome::Done, "equalizer-copied", cx);
+        crate::shared::copy_text(text, "equalizer-copied", cx);
     }
 
     fn export_file(&mut self, cx: &mut Context<Self>) {

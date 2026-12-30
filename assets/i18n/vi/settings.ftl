@@ -420,8 +420,6 @@ settings-romanized-lyrics-detail = Hiện cách phát âm được tạo cục b
 settings-romanization-writing-systems = Hệ chữ viết
 settings-lyrics-priority = Thứ tự ưu tiên dịch vụ
 settings-lyrics-priority-detail = Sonora hiển thị lời bài hát đồng bộ từ nguồn cao nhất có lời
-settings-lyrics-word-synced-first = Ưu tiên lời bài hát đồng bộ theo từng từ
-settings-lyrics-word-synced-first-detail = Hiện trước lời bài hát được căn thời gian theo từng từ, kể cả từ nguồn thấp hơn trong danh sách
 settings-lyrics-providers-detail =Chọn các dịch vụ dùng để tìm lời bài hát
 settings-lyrics-providers-selected = { $count ->
    *[other] Đã chọn { $count }
@@ -469,6 +467,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Trỏ Sonora tới máy chủ Maloja của bạn và dán một trong các khóa API của máy chủ đó.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Đăng nhập bằng handle Bluesky hoặc handle từ bất kỳ máy chủ ATProto nào khác, cùng mật khẩu ứng dụng thay vì mật khẩu tài khoản. Mỗi lượt nghe được lưu công khai vào tài khoản của bạn, nơi teal.fm sẽ lấy về.
+settings-scrobble-favorites = Gửi bài hát yêu thích đến { $service }
+settings-scrobble-favorites-detail = Gửi từng bài hát bạn thêm vào hoặc xóa khỏi Yêu thích. Khi bật, những bài đã có trong Yêu thích sẽ không được gửi.
 settings-scrobble-provider = Scrobble lượt phát trên { $provider }
 settings-scrobble-provider-detail = Tắt tùy chọn này nếu { $provider } đã scrobble lên Last.fm, để mỗi lượt nghe không bị tính hai lần
 settings-scrobble-on = Đã kết nối

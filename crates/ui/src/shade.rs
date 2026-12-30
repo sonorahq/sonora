@@ -9,27 +9,23 @@ use crate::glass::blurring;
 use crate::metrics::snapped;
 use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
-use crate::veil::{VeilEdge, VeilRamp, effects, veil};
+use crate::veil::{VeilEdge, VeilRamp, deepening_veil, effects};
 
 /// How far below what is pinned the shade runs out.
 pub const SHADE_TAIL: Pixels = px(44.);
 /// How hard the shade blurs what passes under it, enough that no letter under the pinned text can
 /// still be read.
 const BLUR: Pixels = px(20.);
-/// How far below the pinned text the blur ends, so the text keeps as much room under it as over
-/// it.
-const BLUR_TAIL: Pixels = px(18.);
-/// How far up from its foot the blur takes to come in whole, long enough that no line shows where
-/// it begins.
-const BLUR_RISE: Pixels = px(44.);
+/// How far below the pinned text the blur ends. Only its lightest part lies there, so what stands
+/// under the text still reads.
+const BLUR_TAIL: Pixels = px(28.);
+/// How far up from its foot the blur takes to grow to its widest.
+const BLUR_RISE: Pixels = px(72.);
 /// How much of the page's colour lies over the blur at most, so the text on it keeps its contrast
 /// over a bright cover while the blur still shows through.
-const TINT: f32 = 0.65;
+const TINT: f32 = 0.82;
 /// How far up from the foot of the blur the colour takes to reach [`TINT`].
 const TINT_RISE: Pixels = px(76.);
-/// How early in its rise the colour gains most of its strength, as the exponent in
-/// `1 - (1 - t)^TINT_EASE`.
-const TINT_EASE: f32 = 2.2;
 /// How many straight pieces the haze runs out in, since a gradient only runs straight between
 /// two stops.
 const PIECES: usize = 8;
@@ -80,9 +76,9 @@ impl Shade {
             .when(self.strength < 1., |this| this.opacity(self.strength))
             .when(blurs && foot > Pixels::ZERO, |this| {
                 let whole = (foot - BLUR_RISE).max(Pixels::ZERO);
-                this.child(veil(
+                this.child(deepening_veil(
                     VeilEdge::Top,
-                    VeilRamp::Shelf(whole / foot),
+                    whole / foot,
                     foot,
                     BLUR,
                     page,
@@ -120,7 +116,7 @@ impl Shade {
                 false => 1.,
             };
             color.opacity(match blurs {
-                true => TINT * (1. - (1. - across).powf(TINT_EASE)),
+                true => TINT * VeilRamp::Gentle.at(across),
                 false => VeilRamp::Gentle.at(across),
             })
         };
@@ -160,7 +156,7 @@ impl Shade {
 /// pixel, which would show the seams between the strips it is made of.
 ///
 /// With blurs on it blurs the content and tints it with the page's colour, which costs a blur
-/// pass for each of the two columns of [`veil`]. Without them the page's colour covers it.
+/// pass for each blur [`deepening_veil`] stacks. Without them the page's colour covers it.
 pub struct ShadeVeil {
     shade: Shade,
     /// How round the top corners of the viewport are.

@@ -1265,6 +1265,11 @@ fn on(item: Item, cx: &App) -> Option<bool> {
     tool(item).on(cx)
 }
 
+/// Whether `item` wears the selected fill now. A tool that only takes full ink never does.
+fn chosen(item: Item, cx: &App) -> bool {
+    tool(item).selects() && on(item, cx) == Some(true)
+}
+
 /// How far `item` draws in full ink in `slot` rather than muted, just as its button there does:
 /// in full when it is on show, in a bright slot or along a bar that does not mute what has
 /// nothing to show, and muted otherwise. A field keeps the muted ink of its hint.
@@ -1282,26 +1287,26 @@ fn ink(item: Item, slot: Slot, cx: &App) -> f32 {
 }
 
 /// Lights `button`, the face of `item` in `slot`, when its page or panel is on show: a row down
-/// the sidebar takes the accent and a button along a bar the selected look. A bright slot keeps
-/// its icon in full ink either way. Its tiles light the same, so the bars do not change as they
-/// ease out of arranging.
-fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
+/// the sidebar takes the accent and a button along a bar the selected look, unless its tool only
+/// takes full ink. A bright slot keeps its icon in full ink either way. Its tiles light the same,
+/// so the bars do not change as they ease out of arranging.
+pub(crate) fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
     let theme = *cx.theme();
     let tool = tool(item);
     let Some(on) = tool.on(cx) else {
         return button.when(slot.muted(), |button| button.tint(theme.muted_foreground));
     };
     let button = match (slot.stacks(), tool.selects()) {
-        (true, _) => button.lit(on, theme.sidebar_accent),
+        (_, false) => button,
+        (true, true) => button.lit(on, theme.sidebar_accent),
         (false, true) => button.selected(on),
-        (false, false) => button,
     };
     button
         .tint(match on || slot.bright() {
             true => theme.foreground,
             false => theme.muted_foreground,
         })
-        .when(on, |button| button.aria_selected(true))
+        .when(on && tool.selects(), |button| button.aria_selected(true))
 }
 
 /// The rule a separator draws: upright along a bar, level down the sidebar.
@@ -2206,7 +2211,10 @@ impl Overlay {
                 this.opacity(self.opacity.clamp(0., 1.))
             })
             .children(shadow)
-            .child(figure_at(self.item, pose, self.fill, self.content, cx).clip_corners())
+            .child(
+                blank(pose, self.fill, cx)
+                    .child(contents(self.item, pose, self.content, window, cx).clip_corners()),
+            )
             .children(self.button);
         deferred(WindowPin {
             child: div()
@@ -2282,17 +2290,48 @@ impl Element for WindowPin {
 /// `item` drawn at `pose`: a card with its icon, and its name beside the icon or below it as
 /// far as the pose shows them, all at `content` of their strength. Static tiles on the customize
 /// page call this directly.
-pub(crate) fn figure(item: Item, pose: Pose, content: f32, cx: &App) -> Div {
+pub(crate) fn figure(item: Item, pose: Pose, content: f32, window: &Window, cx: &App) -> Div {
     let tint = ui::mix(
         composite(cx.theme().sidebar, cx.theme().table_hover),
         card(cx),
         pose.solid,
     );
-    figure_at(item, pose, tint, content, cx)
+    blank(pose, tint, cx).child(contents(item, pose, content, window, cx))
 }
 
-/// Builds the card, icon and labels for `item` at `pose`, its card filled with `tint`.
-fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div {
+/// The empty card of a figure at `pose`, filled with `tint`. It draws its own round corners, so
+/// a clip along the same curve goes on what it holds and never on the card, whose edge it would
+/// antialias twice.
+fn blank(pose: Pose, tint: Hsla, cx: &App) -> Div {
+    let Pose {
+        size,
+        radius,
+        fill,
+        solid,
+        ..
+    } = pose;
+    div()
+        .relative()
+        .flex_none()
+        .w(size.width)
+        .h(size.height)
+        .overflow_hidden()
+        .smooth(radius)
+        .bg(tint.opacity(fill))
+        // Its edge lies over it rather than around it, so the card's edge never moves what it
+        // holds off the place its tile draws it.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .smooth(radius)
+                .border_1()
+                .border_color(cx.theme().border.opacity(fill * solid)),
+        )
+}
+
+/// The icon and labels of `item` at `pose`, over the whole of its card.
+fn contents(item: Item, pose: Pose, content: f32, window: &Window, cx: &App) -> Div {
     let theme = *cx.theme();
     let name = i18n::lookup(label(item), None);
     let Pose {
@@ -2303,7 +2342,6 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
         beside,
         below,
         fill,
-        solid,
         bright,
         hint,
         ..
@@ -2344,24 +2382,11 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
     let icon_at = centre - point(base / 2., base / 2.);
 
     div()
-        .relative()
-        .flex_none()
-        .w(size.width)
-        .h(size.height)
+        .absolute()
+        .inset_0()
         .overflow_hidden()
         .smooth(radius)
-        .bg(tint.opacity(fill))
         .text_color(ink)
-        // Its edge lies over it rather than around it, so the card's edge never moves what it
-        // holds off the place its tile draws it.
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .smooth(radius)
-                .border_1()
-                .border_color(theme.border.opacity(fill * solid)),
-        )
         .child(
             div()
                 .absolute()
@@ -2448,7 +2473,8 @@ fn figure_at(item: Item, pose: Pose, tint: Hsla, content: f32, cx: &App) -> Div 
         })
         .when(below > 0., |this| {
             let tile = tile_size(cx);
-            let caption_top = (tile.height * TILE_CAPTION).round();
+            // On the device pixel its tile rounds it to, or it would step there on landing.
+            let caption_top = window.pixel_snap((tile.height * TILE_CAPTION).round());
             this.child(
                 div()
                     .absolute()
@@ -2566,7 +2592,7 @@ fn slot_tint(item: Item, slot: Slot, pressed: bool, window: &Window, cx: &App) -
     if let Look::Field { .. } = look(item, slot) {
         return composite(well_ground(slot, window, cx), ui::Input::fill(cx));
     }
-    let active = on(item, cx) == Some(true);
+    let active = chosen(item, cx);
     let tint = match (slot, active || pressed) {
         (slot, true) if slot.in_player_bar() => theme.secondary_active,
         (slot, false) if slot.in_player_bar() => theme.secondary_hover,
@@ -2698,7 +2724,7 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
                 ),
                 (Shape::Chip, _) => (shape.pose(bounds.size, cx), card(cx)),
                 (_, Some((target_slot, _))) => {
-                    let active = on(item, cx) == Some(true);
+                    let active = chosen(item, cx);
                     // A field keeps its fill and edge at rest, where a button sheds them.
                     let keep_fill =
                         item != Item::Separator && (active || hovered || shape == Shape::Field);
