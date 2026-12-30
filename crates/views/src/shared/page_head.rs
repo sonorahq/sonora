@@ -26,10 +26,11 @@ impl PageHead {
         }
     }
 
-    /// How tall every page's head stands, close to a folded hero.
+    /// How tall every page's head stands. It leaves the name as much room above and below as the
+    /// page's inset leaves beside it, so the content starts right under the head.
     pub(crate) fn height(cx: &App) -> Pixels {
         let metrics = cx.theme().metrics;
-        metrics.control + metrics.pad * 3.
+        metrics.control + metrics.pad * 4.
     }
 
     /// A short muted fact after the name, such as how much the page holds.

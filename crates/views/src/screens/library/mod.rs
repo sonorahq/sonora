@@ -974,7 +974,6 @@ impl LibraryView {
             .pinned_head(tall, head)
             .child(
                 div()
-                    .pt(cx.theme().metrics.pad)
                     .flex()
                     .flex_col()
                     .px(inset)
@@ -1003,8 +1002,7 @@ impl LibraryView {
         let gap = deck_gap(window);
         let tile = Card::tile_height(card, window, cx);
         let heading = head_height(window, cx);
-        let depth = (scrolled(&scroll) - deck_lead(&self.card_rows, theme.metrics.pad, window))
-            .max(Pixels::ZERO);
+        let depth = scrolled(&scroll).max(Pixels::ZERO);
 
         // Any change in a row's height counts, since a slow resize grows every row above the
         // top by less than a pixel per frame and the deck would drift by their sum.
@@ -1040,7 +1038,6 @@ impl LibraryView {
         }
         self.card_tile = tile;
         self.card_heading = heading;
-        let lead = deck_lead(&self.card_rows, theme.metrics.pad, window);
 
         let heights = deck_heights(&self.card_rows, tile, heading);
         if let Some((index, share)) =
@@ -1051,7 +1048,7 @@ impl LibraryView {
                 .copied()
                 .unwrap_or(Pixels::ZERO);
             let into = heights.get(index).copied().unwrap_or(Pixels::ZERO) * share;
-            scroll.set_offset(point(Pixels::ZERO, -(top + into + lead)));
+            scroll.set_offset(point(Pixels::ZERO, -(top + into)));
         }
 
         let rows = self.card_rows.clone();
@@ -1063,7 +1060,6 @@ impl LibraryView {
         Page::new("library-cards", &self.card_scrollbar)
             .pb(inset)
             .pinned_head(tall, pinned)
-            .child(div().h(lead))
             .child(
                 Deck::new("library-deck")
                     .rows(heights)
@@ -1636,17 +1632,6 @@ fn head_height(window: &Window, cx: &App) -> Pixels {
 /// The room a letter heading keeps above its title, which `head` pads with `pt_2`.
 fn head_lead(window: &Window) -> Pixels {
     snapped(window.rem_size() * 0.5, window)
-}
-
-/// The room above the first row of a deck. A letter heading brings room of its own above its
-/// title, so a deck that opens on one starts that much higher and the title lines up with the
-/// cards' side inset. Pass the rows the deck draws this frame, or it stays shifted until the
-/// next redraw.
-fn deck_lead(rows: &[DeckRow], inset: Pixels, window: &Window) -> Pixels {
-    match rows.first() {
-        Some(DeckRow::Heading(_)) => (inset - head_lead(window)).max(Pixels::ZERO),
-        _ => inset,
-    }
 }
 
 fn deck_gap(window: &Window) -> Pixels {
