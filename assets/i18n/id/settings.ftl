@@ -225,14 +225,14 @@ settings-discord-anonymous-detail = Hanya tampilkan bahwa musik sedang diputar, 
 settings-discord-hide-on-connect = Sembunyikan saat Spotify Connect
 settings-discord-hide-on-connect-detail = Serahkan status ke Spotify saat Sonora diputar sebagai perangkat Spotify atau saat perangkat lain sedang memutar
 settings-discord-buttons = Tombol
-settings-discord-buttons-detail = Tautan di bawah status yang bisa dibuka teman Anda, satu ke lagu di layanan asalnya dan satu lagi ke Sonora
+settings-discord-buttons-detail = Tautan di bawah status yang bisa dibuka teman Anda, satu ke lagu di sono.rs dan satu lagi ke Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Pratinjau status Discord
 settings-discord-preview-listening = Mendengarkan { $name }
 settings-discord-preview-music = Musik
 settings-discord-preview-elapsed = { $time } berlalu
-settings-discord-preview-listen-on = Dengarkan di { $provider }
+settings-discord-preview-open-on = Buka di sono.rs
 settings-discord-preview-hint = Klik nama, lencana, atau tombol untuk mengubahnya
 
 # the Discord status when the track is left out of it

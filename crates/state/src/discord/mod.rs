@@ -41,6 +41,10 @@ const SONORA_KEY: &str = "sonora";
 const SONORA: &str = "Sonora";
 /// Where the Sonora button sends a friend who presses it.
 const SONORA_URL: &str = "https://sonorahq.org";
+/// The sono.rs route that finds a song by its link on any public service.
+const SONG_FINDER: &str = "https://sono.rs/t";
+/// The longest link Discord takes behind a button.
+const MAX_BUTTON_UTF16_UNITS: usize = 512;
 /// How long an uploaded cover is shown before it is uploaded again. The cover server keeps it for
 /// three hours, so a status that runs longer never points at a picture that has gone.
 const UPLOAD_FRESH: Duration = Duration::from_secs(150 * 60);
@@ -476,7 +480,7 @@ impl Discord {
             ends_at: started_at
                 .filter(|_| duration > 0)
                 .map(|started_at| started_at.saturating_add(duration)),
-            buttons: buttons(settings, session, provider.zip(track.provider_id())),
+            buttons: buttons(settings, session, track.provider_id()),
             links: links(session, track),
         }))
     }
@@ -852,21 +856,18 @@ fn assets(presence: &Presence) -> Option<activity::Assets<'_>> {
     Some(assets)
 }
 
-/// The buttons the settings ask for, or nothing when there are none. The provider button links
-/// the track itself, so `track` is `None` when the details are hidden and the link would give
+/// The buttons the settings ask for, or nothing when there are none. The song button opens the
+/// track on sono.rs, so `track` is `None` when the details are hidden and the link would give
 /// them away, and a provider without a public page for the track gets no button either.
-fn buttons(
-    settings: &AppSettings,
-    session: &Session,
-    track: Option<(&dyn MusicProvider, &str)>,
-) -> Option<Vec<Button>> {
+fn buttons(settings: &AppSettings, session: &Session, track: Option<&str>) -> Option<Vec<Button>> {
     let mut buttons = Vec::new();
     if settings.discord_provider_button()
-        && let Some((provider, id)) = track
-        && let Some(url) = public_page(session, MediaKind::Track, id)
+        && let Some(id) = track
+        && let Some(page) = public_page(session, MediaKind::Track, id)
+        && let Some(url) = universal_page(&page)
     {
         buttons.push(Button {
-            label: format!("Listen on {}", provider.name()),
+            label: "Open on sono.rs".to_string(),
             url,
         });
     }
@@ -879,10 +880,17 @@ fn buttons(
     (!buttons.is_empty()).then_some(buttons)
 }
 
-/// The page of a song that the provider button of the status opens, or nothing for a song whose
-/// status goes out without that button.
+/// The public page of a song that sono.rs finds it by, or nothing for a song whose status goes
+/// out without the song button.
 pub fn song_page(session: &Session, id: &TrackId) -> Option<String> {
     public_page(session, MediaKind::Track, id.provider()?)
+}
+
+/// The sono.rs address of the song at `page`. sono.rs looks the song up only once a friend opens
+/// it, so nothing is sent there while music plays.
+fn universal_page(page: &str) -> Option<String> {
+    let url = reqwest::Url::parse_with_params(SONG_FINDER, [("url", page)]).ok()?;
+    (url.as_str().encode_utf16().count() <= MAX_BUTTON_UTF16_UNITS).then(|| url.into())
 }
 
 /// A page of the public streaming service in use. The listener's own server gives none, since its
@@ -1009,6 +1017,16 @@ mod tests {
             album_artist: album_artist.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_song_button_carries_the_whole_provider_link() {
+        assert_eq!(
+            universal_page("https://music.apple.com/us/album/1?i=2&l=en").as_deref(),
+            Some(
+                "https://sono.rs/t?url=https%3A%2F%2Fmusic.apple.com%2Fus%2Falbum%2F1%3Fi%3D2%26l%3Den"
+            )
+        );
     }
 
     #[test]

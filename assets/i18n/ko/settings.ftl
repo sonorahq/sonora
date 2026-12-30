@@ -267,7 +267,7 @@ settings-discord-show-album-detail = 아티스트 아래 줄에 앨범 이름을
 settings-discord-hide-on-connect = Spotify Connect 사용 중 숨기기
 settings-discord-hide-on-connect-detail = Sonora가 Spotify 기기로 재생되거나 다른 기기에서 재생 중일 때는 Discord 상태를 Spotify 자체 표시에 맡깁니다.
 settings-discord-buttons = 버튼
-settings-discord-buttons-detail = 친구들이 열 수 있도록 상태 아래에 표시할 링크입니다(하나는 해당 서비스의 트랙 링크, 하나는 Sonora 링크).
+settings-discord-buttons-detail = 친구들이 열 수 있도록 상태 아래에 표시할 링크입니다(하나는 sono.rs의 트랙 링크, 하나는 Sonora 링크).
 settings-discord-provider-button-warning = 공개 페이지가 있는 곡에만 표시되며, 로컬 파일이나 개인 서버의 곡에는 표시되지 않습니다.
 
 # what screen readers call the preview of the Discord status
@@ -276,7 +276,7 @@ settings-discord-preview-listening = { $name } 듣는 중
 settings-discord-preview-member-list = Discord 멤버 목록 미리보기
 settings-discord-preview-music = 음악
 settings-discord-preview-elapsed = { $time } 경과
-settings-discord-preview-listen-on = { $provider }에서 듣기
+settings-discord-preview-open-on = sono.rs에서 열기
 settings-discord-preview-hint = 이름, 배지 또는 버튼을 클릭하여 변경하세요.
 
 # the Discord status when the track is left out of it
