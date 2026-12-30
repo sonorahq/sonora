@@ -4,6 +4,7 @@ use gpui::{
     AnyElement, App, Context, DragMoveEvent, Pixels, Point, Render, SharedString, Window, div,
 };
 use i18n::t;
+use lyrics::Preference;
 use music::WritingSystem;
 use router::{Destination, SettingsPage, navigate};
 use state::{AppSettings, LYRICS_SOURCES};
@@ -19,6 +20,28 @@ use super::Row;
 use super::appearance::Typeface;
 use super::rows::Stepper;
 use super::{Group, SettingsView, Slot};
+
+/// The popover of the lyrics preference picker.
+const PREFERENCE: &str = "lyrics-preference";
+
+/// What the lyrics preference picker lists: the choice, its element id and the key of its name.
+const PREFERENCES: [(Preference, &str, &str); 3] = [
+    (
+        Preference::SourceOrder,
+        "lyrics-preference-source-order",
+        "settings-lyrics-preference-source-order",
+    ),
+    (
+        Preference::WordSynced,
+        "lyrics-preference-word-synced",
+        "settings-lyrics-preference-word-synced",
+    ),
+    (
+        Preference::Duets,
+        "lyrics-preference-duets",
+        "settings-lyrics-preference-duets",
+    ),
+];
 
 /// A lyrics source being dragged within the priority list. It draws as a chip under the cursor
 /// and changes the saved order only when dropped.
@@ -72,25 +95,34 @@ impl SettingsView {
 
     pub(super) fn lyrics_sources_groups(&self) -> Vec<Group> {
         vec![
-            Group::untitled().rows([Slot::WordSyncedFirst]),
+            Group::untitled().rows([Slot::LyricsPreference]),
             Group::new("settings-group-lyrics-order").rows([Slot::LyricsPriority]),
         ]
     }
 
-    pub(super) fn word_synced_first_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.settings.read(cx).lyrics_word_synced_first();
+    /// The kind of lyrics that comes before the order of the sources below it.
+    pub(super) fn lyrics_preference_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).lyrics_preference();
+        let current = PREFERENCES
+            .iter()
+            .find(|(preference, ..)| *preference == chosen)
+            .map_or_else(SharedString::default, |(.., name)| i18n::lookup(name, None));
 
-        Row::switch(
-            t!("settings-lyrics-word-synced-first"),
-            Switch::new("lyrics-word-synced-first", on).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.settings.update(cx, |settings, cx| {
-                        settings.set_lyrics_word_synced_first(!on, cx)
-                    });
-                },
-            )),
-        )
-        .into_any_element()
+        let picker = Picker::new(PREFERENCE, &self.popovers, current).items(PREFERENCES.map(
+            |(preference, id, name)| {
+                MenuItem::new(id, i18n::lookup(name, None))
+                    .selected(preference == chosen)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.update(cx, |settings, cx| {
+                            settings.set_lyrics_preference(preference, cx)
+                        });
+                        this.popovers.close();
+                        cx.notify();
+                    }))
+            },
+        ));
+
+        Row::picker(t!("settings-lyrics-preference"), picker).into_any_element()
     }
 
     pub(super) fn lyrics_font_row(&self, cx: &mut Context<Self>) -> AnyElement {

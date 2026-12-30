@@ -475,8 +475,6 @@ settings-romanized-first = ローマ字を原文の上に表示
 settings-romanized-first-detail = ローマ字をメインの行にして、原文をその下に表示する
 settings-lyrics-priority = 提供元の優先順位
 settings-lyrics-priority-detail = Sonora は同期歌詞がある提供元のうち、最も上位のものの同期歌詞を表示する
-settings-lyrics-word-synced-first = 単語単位の同期歌詞を優先
-settings-lyrics-word-synced-first-detail = リストの下位の提供元であっても、単語ごとにタイミングが付いた歌詞を先に表示する
 settings-lyrics-providers-detail = 歌詞を検索するサービスを選ぶ
 settings-lyrics-providers-selected = { $count ->
    *[other] { $count }件を選択

@@ -432,8 +432,6 @@ settings-romanized-lyrics-detail = 為選定的書寫系統顯示本機生成的
 settings-romanization-writing-systems = 書寫系統
 settings-lyrics-priority = 來源優先順序
 settings-lyrics-priority-detail = Sonora 會從排序最高且有同步歌詞的來源顯示同步歌詞
-settings-lyrics-word-synced-first = 優先顯示逐字歌詞
-settings-lyrics-word-synced-first-detail = 優先顯示逐字計時的歌詞，即使其來源在清單中排序更低
 settings-lyrics-providers-detail = 選擇要搜尋歌詞的服務
 settings-lyrics-providers-selected = { $count ->
     [one] 已選擇 { $count } 個

@@ -428,8 +428,6 @@ settings-romanized-first = Romanisierung über dem Original
 settings-romanized-first-detail = Den romanisierten Text als Hauptzeile und das Original darunter anzeigen
 settings-lyrics-priority = Priorität der Anbieter
 settings-lyrics-priority-detail = Sonora zeigt synchronisierten Songtext aus der höchsten Quelle, die ihn hat
-settings-lyrics-word-synced-first = Wortgenauen Songtext bevorzugen
-settings-lyrics-word-synced-first-detail = Wort für Wort synchronisierten Songtext zuerst zeigen, auch aus einer Quelle weiter unten in der Liste
 settings-lyrics-providers-detail = Wähle, welche Dienste nach Songtexten durchsucht werden
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } ausgewählt

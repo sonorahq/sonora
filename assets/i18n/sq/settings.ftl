@@ -422,8 +422,6 @@ settings-romanized-lyrics-detail = Shfaq shqiptimin e gjeneruar lokalisht për s
 settings-romanization-writing-systems = Sistemet e shkrimit
 settings-lyrics-priority = Përparësia e ofruesve
 settings-lyrics-priority-detail = Sonora shfaq tekste të sinkronizuara nga burimi më i lartë që i ka
-settings-lyrics-word-synced-first = Jepu përparësi teksteve fjalë për fjalë
-settings-lyrics-word-synced-first-detail = Shfaq së pari tekstet me kohë fjalë për fjalë, edhe nga një burim më poshtë në listë
 settings-lyrics-providers-detail = Zgjidh cilët shërbime të kërkohen për tekste
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } i përzgjedhur
