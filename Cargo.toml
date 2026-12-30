@@ -11,27 +11,27 @@ repository = "https://github.com/sonorahq/sonora"
 
 [workspace.dependencies]
 # The crates every Sonora app shares, all at one revision of sonorahq/sonora-core. Move them together.
-agent = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-apple = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-archive = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-artwork = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-deezer = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-jellyfin = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-local = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-logic = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-lyric-sources = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-music = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-plex = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-rooms = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-scrobble = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-soloist = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-soundcloud = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-spotify = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-storage = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-subsonic = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-tidal = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
-youtube = { git = "https://github.com/sonorahq/sonora-core", rev = "ae5e8771493156cb7274b6ca93ca0bc63c0d054d" }
+agent = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+apple = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+archive = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+artwork = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+deezer = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+jellyfin = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+local = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+logic = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+lyric-sources = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+music = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+plex = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+rooms = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+scrobble = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+soloist = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+soundcloud = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+spotify = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+storage = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+subsonic = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+tidal = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
+youtube = { git = "https://github.com/sonorahq/sonora-core", rev = "c2dc720793c38786b9df71d50821013fcba79e8d" }
 
 cli = { path = "crates/cli" }
 embed = { path = "crates/embed" }

@@ -88,6 +88,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shuffled playlists keep all their songs after a restart.
 - Quick picks on Home fill up even if you have no liked songs.
 - YouTube Music sign-ins on Windows no longer expire within hours.
+- Songs you play on Spotify show in your Spotify history again.
 
 ## [0.55.2] - 2026-12-27
 
