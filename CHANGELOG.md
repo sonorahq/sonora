@@ -56,6 +56,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The volume icon animates and shows more waves at higher volume.
 - The Sessions and mini player buttons sit in the title bar by default.
 - Move the account button within the title bar from Customize panels.
+- The song button on your Discord status opens the song on sono.rs.
 
 ### Fixed
 

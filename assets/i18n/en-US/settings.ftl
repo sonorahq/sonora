@@ -267,7 +267,7 @@ settings-discord-show-album-detail = Name the album on the line under the artist
 settings-discord-hide-on-connect = Hide during Spotify Connect
 settings-discord-hide-on-connect-detail = Leave the status to Spotify's own while Sonora plays as a Spotify device or another device plays
 settings-discord-buttons = Buttons
-settings-discord-buttons-detail = Links under the status for your friends to open, one to the track on its service and one to Sonora
+settings-discord-buttons-detail = Links under the status for your friends to open, one to the track on sono.rs and one to Sonora
 settings-discord-provider-button-warning = Only appears for songs with a public page, not local files or songs from your own server
 
 # what screen readers call the preview of the Discord status
@@ -276,7 +276,7 @@ settings-discord-preview-listening = Listening to { $name }
 settings-discord-preview-member-list = Discord member list preview
 settings-discord-preview-music = Music
 settings-discord-preview-elapsed = { $time } elapsed
-settings-discord-preview-listen-on = Listen on { $provider }
+settings-discord-preview-open-on = Open on sono.rs
 settings-discord-preview-hint = Click a name, the badge or a button to change it
 
 # the Discord status when the track is left out of it

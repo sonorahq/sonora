@@ -226,14 +226,14 @@ settings-discord-anonymous-detail = Indiquer seulement que de la musique est en 
 settings-discord-hide-on-connect = Masquer pendant Spotify Connect
 settings-discord-hide-on-connect-detail = Laisser la place au statut de Spotify quand Sonora joue comme appareil Spotify ou qu'un autre appareil joue
 settings-discord-buttons = Boutons
-settings-discord-buttons-detail = Des liens sous le statut que vos amis peuvent ouvrir, l'un vers le titre sur son service et l'autre vers Sonora
+settings-discord-buttons-detail = Des liens sous le statut que vos amis peuvent ouvrir, l'un vers le titre sur sono.rs et l'autre vers Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Aperçu du statut Discord
 settings-discord-preview-listening = Écoute { $name }
 settings-discord-preview-music = Musique
 settings-discord-preview-elapsed = { $time } écoulé
-settings-discord-preview-listen-on = Écouter sur { $provider }
+settings-discord-preview-open-on = Ouvrir sur sono.rs
 settings-discord-preview-hint = Cliquez sur le nom, le badge ou un bouton pour le modifier
 
 # the Discord status when the track is left out of it

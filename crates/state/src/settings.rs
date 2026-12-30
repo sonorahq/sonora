@@ -1838,7 +1838,7 @@ impl AppSettings {
         self.values.discord.sonora_button
     }
 
-    /// Whether the Discord status carries a button that opens the track on its provider.
+    /// Whether the Discord status carries a button that opens the track on sono.rs.
     pub fn discord_provider_button(&self) -> bool {
         self.values.discord.provider_button
     }

@@ -266,7 +266,7 @@ settings-discord-show-album-detail = アーティストの下の行にアルバ�
 settings-discord-hide-on-connect = Spotify Connect 中は隠す
 settings-discord-hide-on-connect-detail = Sonora が Spotify デバイスとして再生しているときや他のデバイスで再生しているときは、ステータスを Spotify 自身に任せる
 settings-discord-buttons = ボタン
-settings-discord-buttons-detail = ステータスの下にフレンドが開けるリンクを置く。ひとつは提供元サービスの曲へ、もうひとつは Sonora へ
+settings-discord-buttons-detail = ステータスの下にフレンドが開けるリンクを置く。ひとつは sono.rs の曲のページへ、もうひとつは Sonora へ
 
 settings-discord-provider-button-warning = 公開ページのある曲にだけ表示される。ローカルファイルや自分のサーバーの曲には表示されない
 # what screen readers call the preview of the Discord status
@@ -275,7 +275,7 @@ settings-discord-preview-listening = { $name } を再生中
 settings-discord-preview-member-list = Discord メンバーリストのプレビュー
 settings-discord-preview-music = 音楽
 settings-discord-preview-elapsed = { $time } 経過
-settings-discord-preview-listen-on = { $provider } で聴く
+settings-discord-preview-open-on = sono.rs で開く
 settings-discord-preview-hint = 名前、バッジ、ボタンをクリックして変更
 
 # the Discord status when the track is left out of it

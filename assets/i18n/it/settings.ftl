@@ -226,14 +226,14 @@ settings-discord-anonymous-detail = Indica solo che è in corso della musica, se
 settings-discord-hide-on-connect = Nascondi durante Spotify Connect
 settings-discord-hide-on-connect-detail = Lascia lo stato a Spotify mentre Sonora suona come dispositivo Spotify o mentre suona un altro dispositivo
 settings-discord-buttons = Pulsanti
-settings-discord-buttons-detail = Link sotto lo stato che i tuoi amici possono aprire, uno al brano sul suo servizio e uno a Sonora
+settings-discord-buttons-detail = Link sotto lo stato che i tuoi amici possono aprire, uno al brano su sono.rs e uno a Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Anteprima stato Discord
 settings-discord-preview-listening = Sta ascoltando { $name }
 settings-discord-preview-music = Musica
 settings-discord-preview-elapsed = { $time } trascorsi
-settings-discord-preview-listen-on = Ascolta su { $provider }
+settings-discord-preview-open-on = Apri su sono.rs
 settings-discord-preview-hint = Fai clic sul nome, sul badge o su un pulsante per modificarlo
 
 # the Discord status when the track is left out of it
