@@ -11,8 +11,8 @@ use gpui::{
     WhiteSpace, Window, point, px,
 };
 
-/// How far a line without room for its end fades out at the least.
-pub(crate) const SOFT: Pixels = px(20.);
+/// How long the fade of a line is where at least as much of it is hidden.
+const SOFT: Pixels = px(20.);
 /// How far above and below its line a letter may reach before it is cut.
 const OVERHANG: Pixels = px(8.);
 /// How far a letter's ink may reach past the room it takes along the line, in font sizes.
@@ -23,13 +23,14 @@ const LONGEST: f32 = 2.;
 /// it touches.
 const NUDGE: f32 = 0.01;
 
-/// Where the letters painted now are cut, and how much of the full fade each side has, from 0 for
-/// a side cut sharp to 1.
+/// Where the letters painted now are cut, and how much of the line is hidden past each side. A side
+/// fades over as much as it hides, up to [`Lane::reach`], so a fade slides out past the end of the
+/// line as the line gets room for it. A side that hides nothing is not cut.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Lane {
     pub bounds: Bounds<Pixels>,
-    pub left: f32,
-    pub right: f32,
+    pub left: Pixels,
+    pub right: Pixels,
 }
 
 thread_local! {
@@ -48,11 +49,13 @@ pub(crate) struct Letters {
     styled: StyledText,
 }
 
+/// Answers how much of a line is hidden past the left and the right side of a room this wide.
+type Hidden = Box<dyn Fn(Pixels) -> (Pixels, Pixels)>;
+
 /// Paints its child inside a lane as wide as itself.
 pub(crate) struct Laned {
     child: AnyElement,
-    left: f32,
-    right: f32,
+    hidden: Hidden,
     layered: bool,
     painted: Option<Rc<Cell<bool>>>,
 }
@@ -61,7 +64,11 @@ impl Lane {
     /// What shows of the lane. Letters are cut at the sides that fade only, since some of them
     /// reach out of their line.
     pub fn mask(&self) -> ContentMask<Pixels> {
-        let (left, right) = (OVERHANG * (1. - self.left), OVERHANG * (1. - self.right));
+        let past = |hidden: Pixels| match hidden > Pixels::ZERO {
+            true => Pixels::ZERO,
+            false => OVERHANG,
+        };
+        let (left, right) = (past(self.left), past(self.right));
         ContentMask {
             bounds: Bounds::from_corners(
                 point(self.bounds.left() - left, self.bounds.top() - OVERHANG),
@@ -84,10 +91,13 @@ impl Lane {
         let around = LANE.replace((!layered).then_some(self));
         let result = window.with_content_mask(Some(mask), |window| match layered {
             true => {
-                let reach = self.reach();
+                let fade = |hidden: Pixels| {
+                    let fade = self.fade(hidden);
+                    (fade > Pixels::ZERO).then_some(fade)
+                };
                 let filter = LayerFilter {
-                    fade_left: (self.left > 0.).then_some(reach * self.left),
-                    fade_right: (self.right > 0.).then_some(reach * self.right),
+                    fade_left: fade(self.left),
+                    fade_right: fade(self.right),
                     ..LayerFilter::default()
                 };
                 window.with_filter(mask.bounds, filter, Pixels::ZERO, f)
@@ -98,19 +108,23 @@ impl Lane {
         result
     }
 
-    /// How long each fade is, which on a short lane is half of it. A large title fades over as
-    /// much as it is tall, since `SOFT` is no wider than one of its letters.
+    /// How long a fade gets at the most, which on a short lane is half of it. A large title fades
+    /// over as much as it is tall, since `SOFT` is no wider than one of its letters.
     fn reach(&self) -> Pixels {
         SOFT.max(self.bounds.size.height)
             .min(self.bounds.size.width / 2.)
     }
 
-    /// How much of a letter shows at `x`, both in device pixels.
+    /// How long the fade of a side that hides this much is.
+    fn fade(&self, hidden: Pixels) -> Pixels {
+        hidden.min(self.reach()).max(Pixels::ZERO)
+    }
+
+    /// How much of a letter shows at the device pixel `x`.
     fn shown(&self, x: f32, scale: f32) -> f32 {
-        let reach = f32::from(self.reach()) * scale;
-        let from = |edge: Pixels, strength: f32| {
-            let way = (x - f32::from(edge) * scale).abs() / reach;
-            1. - strength * (1. - way.min(1.))
+        let from = |edge: Pixels, hidden: Pixels| match f32::from(self.fade(hidden)) * scale {
+            fade if fade > 0. => ((x - f32::from(edge) * scale).abs() / fade).min(1.),
+            _ => 1.,
         };
         from(self.bounds.left(), self.left) * from(self.bounds.right(), self.right)
     }
@@ -196,19 +210,19 @@ impl Letters {
             device(start + self.width() + bearing),
         );
         let (near, far) = (device(lane.bounds.left()), device(lane.bounds.right()));
-        if (lane.left > 0. && to <= near) || (lane.right > 0. && from >= far) {
+        let (cut_left, cut_right) = (lane.left > Pixels::ZERO, lane.right > Pixels::ZERO);
+        if (cut_left && to <= near) || (cut_right && from >= far) {
             return;
         }
-        let reach = device(lane.reach());
-        let left = match lane.left > 0. {
-            true => (near + reach).round(),
+        let left = match cut_left {
+            true => (near + device(lane.fade(lane.left))).round(),
             false => device(lane.mask().bounds.left()),
         };
-        let right = match lane.right > 0. {
-            true => (far - reach).round(),
+        let right = match cut_right {
+            true => (far - device(lane.fade(lane.right))).round(),
             false => device(lane.mask().bounds.right()),
         };
-        let whole = (lane.left <= 0. || from >= left) && (lane.right <= 0. || to <= right);
+        let whole = (!cut_left || from >= left) && (!cut_right || to <= right);
         if whole {
             self.paint_whole(window, cx);
             return;
@@ -302,13 +316,16 @@ impl Letters {
 }
 
 impl Laned {
-    /// `left` and `right` are how much of the full fade each side has, and `layered` is as
+    /// `hidden` answers what each side of a room hides, see [`Lane`], and `layered` is as
     /// [`Lane::paint`] takes it.
-    pub fn new(child: impl IntoElement, left: f32, right: f32, layered: bool) -> Self {
+    pub fn new(
+        child: impl IntoElement,
+        layered: bool,
+        hidden: impl Fn(Pixels) -> (Pixels, Pixels) + 'static,
+    ) -> Self {
         Self {
             child: child.into_any_element(),
-            left,
-            right,
+            hidden: Box::new(hidden),
             layered,
             painted: None,
         }
@@ -321,10 +338,11 @@ impl Laned {
     }
 
     fn lane(&self, bounds: Bounds<Pixels>) -> Lane {
+        let (left, right) = (self.hidden)(bounds.size.width);
         Lane {
             bounds,
-            left: self.left,
-            right: self.right,
+            left,
+            right,
         }
     }
 }
@@ -582,8 +600,8 @@ mod tests {
     fn a_line_shows_whole_between_its_fades_and_not_at_all_at_its_end() {
         let lane = Lane {
             bounds: Bounds::new(point(px(10.), px(0.)), gpui::size(px(200.), px(20.))),
-            left: 0.,
-            right: 1.,
+            left: px(0.),
+            right: px(50.),
         };
         for scale in [1., 1.25] {
             assert_eq!(lane.shown(10. * scale, scale), 1.);
@@ -591,5 +609,19 @@ mod tests {
             assert!((lane.shown(200. * scale, scale) - 0.5).abs() < 0.001);
             assert_eq!(lane.shown(210. * scale, scale), 0.);
         }
+    }
+
+    /// The fade once kept its whole length until the line fit, and vanished in one frame.
+    #[test]
+    fn a_fade_is_no_longer_than_what_its_side_hides() {
+        let lane = |hidden: f32| Lane {
+            bounds: Bounds::new(point(px(0.), px(0.)), gpui::size(px(200.), px(20.))),
+            left: px(0.),
+            right: px(hidden),
+        };
+        assert_eq!(lane(4.).shown(196., 1.), 1.);
+        assert_eq!(lane(4.).shown(198., 1.), 0.5);
+        assert_eq!(lane(4.).shown(200., 1.), 0.);
+        assert_eq!(lane(0.).shown(200., 1.), 1.);
     }
 }
