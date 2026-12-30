@@ -21,10 +21,11 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::shared::{effects, quiet};
 
+use super::lettering::{LetterLook, Lettering};
 use super::sheet::{
     AHEAD, BLUR, INSTRUMENTAL_BREAK, PAST, PIN, Sung, VERSE_PADDING, VERSE_SIDE_PADDING, VerseLook,
 };
-use super::words::{LetterLook, Lettering, Words};
+use super::words::Words;
 
 const HAZE: f32 = 0.45;
 const VEIL: f32 = 0.3;
@@ -705,10 +706,8 @@ fn risen_row(
             text: text.clone(),
             // the letter moves away from its anchor by its exact growth rather than by the
             // stepped size it is drawn at, since one size step moves a letter far from its anchor
-            // by a whole pixel or more, and the box reaches `bleed` past the letter on every
-            // side, so nothing it paints is cut
-            near: mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown) - bleed * drawn,
-            span: (width + bleed * 2.) * drawn,
+            // by a whole pixel or more
+            near: mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown),
             drawn,
             size: (drawn != 1.).then(|| sung.size * drawn),
             lift: sung.rise * mark.share + sung.size * BASELINE * (drawn - 1.),
@@ -720,7 +719,7 @@ fn risen_row(
             // a glowing letter lets some of its glow through
             lit: tint.opacity(1. - GLOW_SEE * (glow / GLOW_MOST).min(1.)),
             full,
-            sweep: partly.then(|| ((reached + bleed) * drawn, reveal.soft * drawn)),
+            sweep: partly.then(|| (reached * drawn, reveal.soft * drawn)),
         };
         (mark.word, look)
     });
