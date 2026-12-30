@@ -19,8 +19,8 @@ use music::connect::{self, Command, Repeat, Shuffle};
 use music::vault::Vault;
 use music::{
     Analyzer, Ask, Contributor, Features, Meter, MusicApi, PlaybackConfig,
-    PlaybackEvent as BackendEvent, PlaybackEvents, PlaybackFactory, Player, Quality, Spectrum,
-    Track, TrackId, TrackSignal, Transcode, Tuning, Unplayable,
+    PlaybackEvent as BackendEvent, PlaybackEvents, PlaybackFactory, Player, Quality, SoundEnhancer,
+    Spectrum, Track, TrackId, TrackSignal, Transcode, Tuning, Unplayable,
 };
 use ui::{Pin, PinKind};
 
@@ -74,7 +74,7 @@ use crate::queue::{Queue, QueuePlacement};
 use crate::seeking::{Grasp, Place, Scrub, Sought};
 use crate::{
     AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, QueueKind, QueuePosition,
-    Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
+    Reloaded, Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
 };
 const POSITION_INTERVAL: Duration = Duration::from_millis(500);
 /// Position reports that can still arrive from before a seek: one already in the channel and
@@ -351,6 +351,7 @@ pub struct Playback {
     /// The `state::Equalizer`'s reader, shared with every engine started here, so a change
     /// reaches the output without a restart.
     equalizer: music::Equalizer,
+    enhancer: SoundEnhancer,
     /// Shared with every engine like the equalizer's reader, and read only while watched.
     meter: Meter,
     /// Shared with every engine like the meter, so the equalizer screen can hear the music ahead
@@ -527,8 +528,20 @@ impl Playback {
         })
         .detach();
 
+        cx.subscribe(&settings, |this, settings, _: &Reloaded, cx| {
+            let (on, amount) = settings.read(cx).sound_enhancer();
+            if (on, amount) != (this.sound_enhancer(), this.sound_enhancer_amount()) {
+                this.enhancer.set(on, amount);
+                cx.notify();
+            }
+        })
+        .detach();
+
         let level = settings.read(cx).volume();
         let normalisation = settings.read(cx).normalisation();
+        let enhancer = SoundEnhancer::default();
+        let (on, amount) = settings.read(cx).sound_enhancer();
+        enhancer.set(on, amount);
         let gapless = settings.read(cx).gapless();
         let transcode = settings.read(cx).transcode();
         let quality = settings.read(cx).quality();
@@ -567,6 +580,7 @@ impl Playback {
             usage: None,
             measuring: None,
             equalizer,
+            enhancer,
             meter,
             analyzer: Analyzer::default(),
             signals: VecDeque::new(),
@@ -3248,6 +3262,14 @@ impl Playback {
         self.normalisation
     }
 
+    pub fn sound_enhancer(&self) -> bool {
+        self.enhancer.enabled()
+    }
+
+    pub fn sound_enhancer_amount(&self) -> u8 {
+        self.enhancer.amount()
+    }
+
     pub fn gapless(&self) -> bool {
         self.gapless
     }
@@ -3437,6 +3459,26 @@ impl Playback {
         self.settings
             .update(cx, |settings, cx| settings.set_normalisation(on, cx));
         self.retune(false, cx);
+    }
+
+    pub fn set_sound_enhancer(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.update_enhancer(on, self.sound_enhancer_amount(), cx);
+    }
+
+    pub fn set_sound_enhancer_amount(&mut self, amount: u8, cx: &mut Context<Self>) {
+        self.update_enhancer(self.sound_enhancer(), amount, cx);
+    }
+
+    /// Applies both controls to every output without restarting either engine.
+    fn update_enhancer(&mut self, on: bool, amount: u8, cx: &mut Context<Self>) {
+        if (on, amount) == (self.sound_enhancer(), self.sound_enhancer_amount()) {
+            return;
+        }
+        self.enhancer.set(on, amount);
+        self.settings.update(cx, |settings, cx| {
+            settings.set_sound_enhancer(on, amount, cx)
+        });
+        cx.notify();
     }
 
     /// Whether the current track plays through the local engine.
@@ -3660,6 +3702,7 @@ impl Playback {
             position_interval: POSITION_INTERVAL,
             gain: gain(self.level),
             equalizer: self.equalizer.clone(),
+            enhancer: self.enhancer.clone(),
             meter: self.meter.clone(),
             analyzer: self.analyzer.clone(),
             vault: Some(self.vault.clone()),

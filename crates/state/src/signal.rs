@@ -9,7 +9,7 @@ use futures::channel::oneshot;
 use gpui::prelude::*;
 use gpui::{Context, Entity, Subscription, Task};
 use logic::signal::{Equalizing, SignalPath};
-use music::Level;
+use music::{Level, SoundEnhancer};
 
 use crate::{Equalizer, Outputs, Playback, PlaybackState};
 
@@ -184,6 +184,13 @@ impl Signal {
             SignalPath {
                 track: track.cloned(),
                 equalizer,
+                enhancer: track
+                    .filter(|_| !direct && playback.sound_enhancer())
+                    .filter(|track| {
+                        let rate = stream.as_ref().map_or(track.rate, |s| s.format.rate);
+                        SoundEnhancer::supports(rate, track.channels)
+                    })
+                    .map(|_| playback.sound_enhancer_amount()),
                 level: playback.volume(),
                 volume: playback.volume_gain(),
                 stream,

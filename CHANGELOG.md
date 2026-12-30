@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Widen stereo sound with Sound Enhancer in Playback settings.
 - Sort songs by release year in libraries, playlists and albums.
 - Sort playlists randomly or by Date liked, and blends by Date added.
 - Sort album tracks by artist, genre, added, liked or randomly.

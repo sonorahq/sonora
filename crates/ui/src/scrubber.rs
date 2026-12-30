@@ -229,6 +229,7 @@ pub struct Scrubber {
     subject: Option<u64>,
     glides: bool,
     fraction: f32,
+    ticks: usize,
     filled: Hsla,
     empty: Hsla,
     thumb: Hsla,
@@ -269,6 +270,7 @@ impl Scrubber {
             subject: None,
             glides: false,
             fraction: fraction.clamp(0., 1.),
+            ticks: 0,
             filled: gpui::white(),
             empty: gpui::black(),
             thumb: gpui::white(),
@@ -310,6 +312,16 @@ impl Scrubber {
     /// or a key turns the volume.
     pub fn glides(mut self) -> Self {
         self.glides = true;
+        self
+    }
+
+    /// Marks and snaps to evenly spaced positions including both ends. With fewer than two
+    /// ticks the slider stays continuous. A screen reader moves one tick at a time.
+    pub fn ticks(mut self, count: usize) -> Self {
+        self.ticks = match count {
+            0 | 1 => 0,
+            _ => count,
+        };
         self
     }
 
@@ -462,6 +474,7 @@ impl RenderOnce for Scrubber {
             subject,
             glides,
             fraction,
+            ticks,
             filled,
             empty,
             thumb,
@@ -521,6 +534,16 @@ impl RenderOnce for Scrubber {
                 Some(_sub)
             },
         );
+        let intervals = ticks.saturating_sub(1) as f32;
+        let step = match ticks {
+            0 => STEP,
+            _ => 1. / intervals,
+        };
+        let snap = move |position: f32| match ticks {
+            0 => position,
+            _ => (position * intervals).round() / intervals,
+        };
+        let fraction = snap(fraction);
         let overrides = std::mem::take(base.style());
 
         let state = Rc::new(ScrubberState {
@@ -535,6 +558,16 @@ impl RenderOnce for Scrubber {
         };
         let dot = pin * thumb_scale;
         let knob = move |node: Div| node.size(dot).rounded_full().bg(thumb);
+        let tick_color = cx.theme().muted_foreground;
+        let marks = (0..ticks).map(|index| {
+            let at = relative(index as f32 / intervals);
+            let mark = div().absolute().border_color(tick_color);
+            let offset = rest_line + pin / 2.;
+            match vertical {
+                true => mark.bottom(at).left(offset).w(rest_line).border_b_1(),
+                false => mark.left(at).top(offset).h(rest_line).border_l_1(),
+            }
+        });
         let side = swell.map(|swell| Stops::new(pad * swell.growth() / 2., window));
         // The bubble keeps clear of a held bar from the start, so it stands still as one swells.
         let growth = side.map_or(Pixels::ZERO, |side| side.held * 2.);
@@ -573,9 +606,11 @@ impl RenderOnce for Scrubber {
         let on_move = on_move.map(Rc::new);
         let on_release = on_release.map(Rc::new);
 
-        let at = move |state: &ScrubberState, position: Point<Pixels>| match vertical {
-            true => state.climb_at(position.y, pad),
-            false => state.fraction_at(position.x, pad),
+        let at = move |state: &ScrubberState, position: Point<Pixels>| {
+            snap(match vertical {
+                true => state.climb_at(position.y, pad),
+                false => state.fraction_at(position.x, pad),
+            })
         };
 
         let down = {
@@ -622,7 +657,7 @@ impl RenderOnce for Scrubber {
                 if let Some(grab) = on_grab.as_ref() {
                     grab(window, cx);
                 }
-                handler(&(fraction + by).clamp(0., 1.), window, cx);
+                handler(&snap((fraction + by).clamp(0., 1.)), window, cx);
                 if let Some(release) = on_release.as_ref() {
                     release(&MouseUpEvent::default(), window, cx);
                 }
@@ -643,7 +678,7 @@ impl RenderOnce for Scrubber {
             }
         };
 
-        let inset = match enabled {
+        let inset = match enabled || ticks > 0 {
             true => pin / 2.,
             false => Pixels::ZERO,
         };
@@ -685,6 +720,7 @@ impl RenderOnce for Scrubber {
                         .right_0()
                         .top(inset)
                         .bottom(inset)
+                        .children(marks)
                         .when(classic, |this| {
                             this.child(
                                 div()
@@ -762,6 +798,7 @@ impl RenderOnce for Scrubber {
                         .bottom_0()
                         .left(inset)
                         .right(inset)
+                        .children(marks)
                         .when(classic, |this| {
                             this.child(
                                 div()
@@ -839,12 +876,12 @@ impl RenderOnce for Scrubber {
             .when_some(value, |this, value| this.aria_value(value))
             .when(enabled && steps, |this| {
                 let up = stepped.clone();
-                this.aria_numeric_value_step(f64::from(STEP))
+                this.aria_numeric_value_step(f64::from(step))
                     .on_a11y_action(gpui::accesskit::Action::Increment, move |_, window, cx| {
-                        up(STEP, window, cx)
+                        up(step, window, cx)
                     })
                     .on_a11y_action(gpui::accesskit::Action::Decrement, move |_, window, cx| {
-                        stepped(-STEP, window, cx)
+                        stepped(-step, window, cx)
                     })
             })
             .relative()
