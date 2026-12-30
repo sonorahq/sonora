@@ -207,8 +207,15 @@ mod tests {
 
     #[gpui::test]
     fn rows_keep_their_height_while_a_room_above_them_opens_and_shuts(cx: &mut TestAppContext) {
-        // Frames that come at uneven times, in an order that lets a measured height run away.
-        let mut state = 14u64.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        for seed in 1..=20 {
+            slide_rows(seed, cx);
+        }
+    }
+
+    /// Scrolls a sheet while its room opens and shuts, in frames that come at uneven times picked
+    /// by `seed`, and checks every row in each of them. In even frames a measured height is right.
+    fn slide_rows(seed: u64, cx: &mut TestAppContext) {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut random = move || {
             state ^= state << 13;
             state ^= state >> 7;
@@ -224,7 +231,7 @@ mod tests {
         let sheet = window.root(cx).expect("the window has a root");
         let (mut room, mut offset, mut scrolled) = (0f32, 0f32, false);
         let ease = 0.02 + random() * 0.2;
-        for frame in 0..600 {
+        for frame in 0..300 {
             let open = if frame % 150 < 75 { ROOM } else { 0. };
             room += (open - room) * ease;
             let aim = if frame % 120 < 60 { -40. } else { 0. };
@@ -241,7 +248,7 @@ mod tests {
             scrolled |= sheet.read_with(cx, |sheet, _| sheet.scroll.offset().y < px(-30.));
             for row in [0, 1, 3, 4, 5] {
                 let height = sheet.read_with(cx, |sheet, _| sheet.height(row));
-                assert_eq!(height, Some(TALL), "row {row} in frame {frame}");
+                assert_eq!(height, Some(TALL), "row {row}, frame {frame}, seed {seed}");
             }
         }
         assert!(scrolled, "the sheet is too short to scroll");
