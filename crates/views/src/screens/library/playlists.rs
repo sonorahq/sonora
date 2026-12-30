@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
+use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, Offer, RangeAxis, Unit};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, TextAlign};
@@ -352,14 +352,14 @@ impl TableSource for PlaylistSource {
             key: "filter-owned",
             label: t!("filter-owned"),
             on: self.owned,
-            idle: false,
+            offer: Offer::Active,
         }));
         if self.smart || self.playlists(cx).iter().any(|playlist| playlist.smart) {
             axes.push(Filter::Flag(FlagAxis {
                 key: "filter-smart",
                 label: t!("filter-smart"),
                 on: self.smart,
-                idle: false,
+                offer: Offer::Active,
             }));
         }
         // Offline mode already keeps the shelf to its downloads, so the filter would do nothing.
@@ -369,7 +369,7 @@ impl TableSource for PlaylistSource {
                 key: "filter-downloaded",
                 label: t!("filter-downloaded"),
                 on: self.downloaded,
-                idle: false,
+                offer: Offer::Active,
             }));
         }
         axes.extend(self.reach.axes(self.playlists(cx).mixed()));

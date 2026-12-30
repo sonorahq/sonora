@@ -1335,10 +1335,13 @@ fn playlist_menu(
         .library
         .read(cx)
         .playlist(&playlist.id)
-        .and_then(|kept| {
-            let entry = Filed::Playlist(kept.id.clone());
-            move_to_folder_item(entry, menus, cx)
-        });
+        .map(|kept| Filed::Playlist(kept.id.clone()));
+    let filing = match filing {
+        Some(entry) => move_to_folder_item(entry, menus, cx),
+        // the heart above takes the playlist in and out of the library with the menu left open
+        None => takes_folders(&Filed::Playlist(playlist.id.clone()), cx)
+            .then(|| folder_item().disabled()),
+    };
     let visibility_offered = Sonora::global(cx)
         .session
         .read(cx)
@@ -1596,10 +1599,10 @@ fn folder_menu(pin: &Pin, menus: &ItemMenu, cx: &App) -> Menu {
 /// it makes, then every folder on its shelf behind a search. A folder leaves out itself and the
 /// folders inside it, and the entry is left out where the provider cannot move things.
 fn move_to_folder_item(entry: Filed, menus: &ItemMenu, cx: &App) -> Option<MenuItem> {
-    let shelf = Shelf::of(entry.id());
-    if !folder_edits(shelf, cx)?.files(&entry) {
+    if !takes_folders(&entry, cx) {
         return None;
     }
+    let shelf = Shelf::of(entry.id());
     let library = Sonora::global(cx).library.clone();
     let outline = library.read(cx).outline(shelf);
     let here = outline.parent(&entry).cloned();
@@ -1667,11 +1670,17 @@ fn move_to_folder_item(entry: Filed, menus: &ItemMenu, cx: &App) -> Option<MenuI
                 .checked(here.as_ref() == Some(&id))
                 .on_click(place(Some(id)))
         }));
-    Some(
-        MenuItem::new("move-to-folder", t!("menu-move-to-folder"))
-            .icon("icons/folder.svg")
-            .submenu(rows, menus.folder_submenu.clone()),
-    )
+    Some(folder_item().submenu(rows, menus.folder_submenu.clone()))
+}
+
+/// The bare Move to folder row, before it gets its submenu or is greyed out.
+fn folder_item() -> MenuItem {
+    MenuItem::new("move-to-folder", t!("menu-move-to-folder")).icon("icons/folder.svg")
+}
+
+/// Whether the provider holding `entry` files it into folders.
+fn takes_folders(entry: &Filed, cx: &App) -> bool {
+    folder_edits(Shelf::of(entry.id()), cx).is_some_and(|folders| folders.files(entry))
 }
 
 /// The menu of a pinned station: the station's own while the Radio page lists it, else only the

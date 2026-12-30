@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{App, div};
 use i18n::t;
 use ui::{
-    ActiveTheme as _, Button, Filter, FilterChange, Label, MenuItem, Mode, Picker, Popovers,
+    ActiveTheme as _, Button, Filter, FilterChange, Label, MenuItem, Mode, Offer, Picker, Popovers,
     RangeScrubber, RangeState, Sort, SortAxis, Switch, Text,
 };
 
@@ -77,7 +77,7 @@ pub(crate) fn filters(
     let narrowed = axes.iter().any(Filter::narrowed);
     let filter_fn = Rc::new(filter_fn);
 
-    let offered = axes.iter().filter(|axis| !axis.idle());
+    let offered = axes.iter().filter(|axis| axis.offer() != Offer::Hidden);
     let items = offered.map(|axis| match axis {
         Filter::Range(axis) => {
             let key = axis.key;
@@ -128,11 +128,13 @@ pub(crate) fn filters(
         Filter::Flag(axis) => {
             let key = axis.key;
             let on = axis.on;
+            let idle = axis.offer == Offer::Idle;
             let filter_fn = filter_fn.clone();
 
             // A switch says the row turns something on, where a bare name reads as a command.
             MenuItem::new(key, axis.label.clone())
-                .trailing(Switch::new(key, on).name(axis.label.clone()))
+                .trailing(Switch::new(key, on).name(axis.label.clone()).disabled(idle))
+                .when(idle, MenuItem::disabled)
                 .on_click(move |_, _, cx| filter_fn(FilterChange::Flag(key, !on), cx))
         }
     });
@@ -149,13 +151,13 @@ pub(crate) fn filters(
         .sticky()
         .width(Picker::WIDE)
         .items(items)
-        .when(narrowed, |picker| {
-            picker.item(MenuItem::separator("filters-end")).item(
-                MenuItem::new("filters-reset", t!("filter-reset"))
-                    .icon("icons/x.svg")
-                    .on_click(move |_, _, cx| reset(FilterChange::Reset, cx)),
-            )
-        });
+        .item(MenuItem::separator("filters-end"))
+        .item(
+            MenuItem::new("filters-reset", t!("filter-reset"))
+                .icon("icons/x.svg")
+                .when(!narrowed, MenuItem::disabled)
+                .on_click(move |_, _, cx| reset(FilterChange::Reset, cx)),
+        );
     Tool::new(FILTERS, picker)
 }
 
