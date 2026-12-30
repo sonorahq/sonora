@@ -6,6 +6,7 @@ toast-playlist-cover-removed = Playlist cover removed
 toast-playlist-reorder-unsupported = This service doesn't let Sonora change a playlist's order
 toast-playlist-reorder-ruled = This playlist is sorted by its rules. Change the sort in Smart rules
 toast-playlist-ruled = This playlist picks its own songs from its rules
+toast-playlist-not-yours = You can't change someone else's playlist
 toast-playlist-deleted = Playlist deleted
 toast-local-delete-failed = Some track files could not be deleted
 toast-playlist-added = Playlist added to your library
@@ -103,6 +104,9 @@ toast-playback-timed-out = Playback stopped after several tracks in a row could 
 # Only SoundCloud turns Sonora down this way, and only on Windows and macOS
 toast-track-unverified = SoundCloud doesn't let Sonora play { $name } on Windows or macOS
 toast-playback-unverified = Playback stopped. SoundCloud doesn't let Sonora play these songs on Windows or macOS
+toast-explicit-blocked = { $name } blocks explicit songs for this account
+toast-playback-explicit-blocked = Playback stopped. { $name } blocks explicit songs for this account
+toast-explicit-settings = Open account settings
 toast-widevine-failed = Playback failed
 toast-widevine-borrowed = Try updating Widevine
 toast-throttled = { $name } is limiting playback for now. Trying again in a moment

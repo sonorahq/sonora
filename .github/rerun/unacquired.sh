@@ -7,15 +7,20 @@
 # run that superseded it. DRY_RUN=1 only reports.
 set -euo pipefail
 
-# A run is tried three times in all, so a pool that stays empty does not keep it going all day.
-max_attempts=3
-
 # One field per line, so a missing branch stays an empty line instead of shifting the others.
 run=$(
   gh api "repos/$GH_REPO/actions/runs/$RUN_ID" \
-    -q '.workflow_id, .head_branch, .event, .head_sha, .run_attempt'
+    -q '.workflow_id, .path, .head_branch, .event, .head_sha, .run_attempt'
 )
-{ read -r workflow; read -r branch; read -r event; read -r sha; read -r attempt; } <<<"$run"
+{ read -r workflow; read -r path; read -r branch; read -r event; read -r sha; read -r attempt; } <<<"$run"
+
+# An attempt no runner takes lasts fifteen minutes. A nightly or a release keeps trying for about
+# four hours, since nobody gets a build until it finishes and the macOS pool can stay empty for
+# hours. Anything else stops after three attempts, because the next push checks the code again.
+case $path in
+  .github/workflows/nightly.yml* | .github/workflows/release.yml*) max_attempts=16 ;;
+  *) max_attempts=3 ;;
+esac
 if (( attempt >= max_attempts )); then
   echo "rerun: run $RUN_ID is on attempt $attempt already, leaving it"
   exit 0

@@ -180,14 +180,11 @@ fn fetch(
             Resource::Path(path) => Ok(read_picture(path.as_ref())?),
             Resource::Uri(uri) => {
                 let mut response = match variant {
-                    Some(variant) => {
-                        let response = client.get(&variant, ().into(), true).await?;
-                        if response.status().is_success() {
-                            response
-                        } else {
-                            client.get(uri.as_ref(), ().into(), true).await?
-                        }
-                    }
+                    // offline, the listed cover may still be on disk when its variant is not
+                    Some(variant) => match client.get(&variant, ().into(), true).await {
+                        Ok(response) if response.status().is_success() => response,
+                        _ => client.get(uri.as_ref(), ().into(), true).await?,
+                    },
                     None => client.get(uri.as_ref(), ().into(), true).await?,
                 };
                 let mut body = Vec::new();
@@ -261,7 +258,7 @@ fn load_cover(
     async move {
         let bytes = bytes.await?;
 
-        let Ok(format) = image::guess_format(&bytes) else {
+        let Some(format) = picture_format(&bytes) else {
             // a drawing of a few hundred bytes can overflow the stack or ask for gigabytes, which ends
             // the app wherever it is drawn
             let Some(svg_renderer) = svg_renderer else {
@@ -401,6 +398,24 @@ fn raster_frames(
             static_frame(decoder, edge)
         }
     }
+}
+
+/// The format of an encoded picture, or `None` when it is none the app shows. OpenEXR and the other
+/// formats linked with gpui stay out, since an OpenEXR picture allocates by the size of its blocks,
+/// which `affordable` does not see.
+pub fn picture_format(bytes: &[u8]) -> Option<ImageFormat> {
+    image::guess_format(bytes).ok().filter(|format| {
+        matches!(
+            format,
+            ImageFormat::Jpeg
+                | ImageFormat::Png
+                | ImageFormat::WebP
+                | ImageFormat::Gif
+                | ImageFormat::Bmp
+                | ImageFormat::Tiff
+                | ImageFormat::Ico
+        )
+    })
 }
 
 /// Refuses an image that decodes to more than the `image` crate allows by default. A decoder built by
@@ -1997,6 +2012,51 @@ mod tests {
         assert!(raster_frames(&bytes, ImageFormat::Png, 64, true).is_err());
     }
 
+    /// An OpenEXR picture that is drawn `shown` wide and tall and stores its one block `stored` wide.
+    fn open_exr(shown: i32, stored: i32) -> Vec<u8> {
+        let attribute = |name: &str, kind: &str, value: &[u8]| {
+            let size = (value.len() as i32).to_le_bytes();
+            [name.as_bytes(), b"\0", kind.as_bytes(), b"\0", &size, value].concat()
+        };
+        let window =
+            |across: i32, down: i32| [0, 0, across - 1, down - 1].map(i32::to_le_bytes).concat();
+        let channels: Vec<u8> = ["B", "G", "R"]
+            .into_iter()
+            .flat_map(|name| {
+                let numbers = [1, 0, 1, 1].map(i32::to_le_bytes).concat();
+                [name.as_bytes(), b"\0", &numbers].concat()
+            })
+            .chain([0])
+            .collect();
+        let one = 1_f32.to_le_bytes();
+        let block = [120, 156, 3, 0, 0, 0, 0, 1];
+        let head = [
+            vec![0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0],
+            attribute("channels", "chlist", &channels),
+            attribute("compression", "compression", &[3]),
+            attribute("dataWindow", "box2i", &window(stored, 16)),
+            attribute("displayWindow", "box2i", &window(shown, shown)),
+            attribute("lineOrder", "lineOrder", &[0]),
+            attribute("pixelAspectRatio", "float", &one),
+            attribute("screenWindowCenter", "v2f", &[0; 8]),
+            attribute("screenWindowWidth", "float", &one),
+            vec![0],
+        ]
+        .concat();
+        let at = (head.len() as u64 + 8).to_le_bytes();
+        let size = (block.len() as i32).to_le_bytes();
+        [&head[..], &at, &[0; 4], &size, &block].concat()
+    }
+
+    /// The size of an OpenEXR picture says nothing about the block it is stored in, which is
+    /// allocated whole.
+    #[test]
+    fn a_small_picture_stored_in_a_giant_block_is_refused() {
+        let bytes = open_exr(1, 1_000_000_000);
+        assert_eq!(image::guess_format(&bytes).unwrap(), ImageFormat::OpenExr);
+        assert_eq!(picture_format(&bytes), None);
+    }
+
     #[test]
     fn artwork_loader_targets_the_requested_edge() {
         let image = RgbaImage::from_pixel(240, 120, Rgba([20, 40, 60, 255]));
@@ -2092,5 +2152,25 @@ mod tests {
             .dimensions(),
             (8, 8)
         );
+    }
+
+    /// Offline a sized variant fails with an error rather than a status, and the listed cover may
+    /// still answer from the disk cache.
+    #[gpui::test]
+    async fn a_cover_whose_variant_cannot_be_reached_loads_as_listed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let client = gpui::http_client::FakeHttpClient::create(|request| async move {
+            match request.uri().path() {
+                "/listed.jpg" => Ok(gpui::http_client::Response::new("listed".into())),
+                _ => Err(std::io::Error::from(std::io::ErrorKind::NetworkUnreachable).into()),
+            }
+        });
+        let bytes = cx.update(|cx| {
+            cx.set_http_client(client);
+            let listed = Resource::Uri(SharedUri::from("https://covers.test/listed.jpg"));
+            fetch(listed, Some("https://covers.test/hd.jpg".into()), cx).boxed()
+        });
+        assert_eq!(bytes.await.ok().as_deref(), Some(b"listed".as_slice()));
     }
 }

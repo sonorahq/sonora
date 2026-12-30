@@ -50,7 +50,7 @@ pub(crate) trait Tool {
         Some(destination.same_section(&router::trail(cx).read(cx).current()))
     }
 
-    /// Whether a lit item takes the selected look along a bar, rather than only full ink.
+    /// Whether a lit item takes the selected look, rather than only full ink.
     fn selects(&self) -> bool {
         true
     }
@@ -450,8 +450,8 @@ impl Tool for Side {
     }
 }
 
-/// The Sessions picker, which the player bar draws itself. It shows once there is something to
-/// connect to, and is lit while a session, a Jam or playback elsewhere is on.
+/// The Sessions picker, which each bar draws itself since its menu has state. It shows once there
+/// is something to connect to, and is lit while a session, a Jam or playback elsewhere is on.
 struct Sessions;
 
 impl Tool for Sessions {

@@ -141,6 +141,7 @@ impl HistoryView {
                         cx.notify();
                     })),
             )
+            .tools(self.toolbar.clone())
     }
 
     fn confirmation(&self, cx: &mut Context<Self>) -> impl IntoElement {

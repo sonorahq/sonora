@@ -422,8 +422,6 @@ settings-romanized-lyrics-detail = Mostrar pronúncia gerada localmente para sis
 settings-romanization-writing-systems = Sistemas de escrita
 settings-lyrics-priority = Prioridade dos serviços
 settings-lyrics-priority-detail = O Sonora mostra as letras sincronizadas do primeiro serviço da lista que as tiver
-settings-lyrics-word-synced-first = Priorizar letras sincronizadas por palavra
-settings-lyrics-word-synced-first-detail = Dar preferência a letras sincronizadas palavra por palavra, mesmo que venham de um serviço mais abaixo na lista
 settings-lyrics-providers-detail = Escolha em quais serviços buscar letras
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } selecionado
@@ -472,6 +470,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Aponte o Sonora para o seu servidor Maloja e cole uma das chaves de API dele.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Entre com seu identificador do Bluesky, ou de qualquer outro servidor ATProto, e uma senha de app em vez da senha da sua conta. Cada reprodução é salva publicamente na sua conta, de onde o teal.fm a coleta.
+settings-scrobble-favorites = Enviar favoritas para { $service }
+settings-scrobble-favorites-detail = Envia cada música que você adiciona às Favoritas ou remove delas. Ao ativar, as que já estão nas Favoritas não são enviadas.
 settings-scrobble-provider = Fazer scrobbling das reproduções do { $provider }
 settings-scrobble-provider-detail = Desative se o { $provider } já envia suas reproduções ao Last.fm, para que cada reprodução não seja contada duas vezes
 settings-scrobble-on = Conectado

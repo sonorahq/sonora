@@ -63,6 +63,7 @@ mod slots;
 mod smooth;
 mod soft;
 mod sparkle;
+mod speaker;
 mod spinner;
 mod split_button;
 mod swipe;
@@ -86,7 +87,7 @@ mod waves;
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
     Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, clear_artwork_cache, cover_palette,
-    marked, prefetch, prefetching, read_picture, set_artwork_variants,
+    marked, picture_format, prefetch, prefetching, read_picture, set_artwork_variants,
 };
 pub use badge::Badge;
 pub use button::{Button, SMALL_INSET};
@@ -102,7 +103,7 @@ pub use deck::Deck;
 pub use drag::{Edge, Ghost, drop_gap, drop_into, drop_marker, grip, picked_gap_sits};
 pub use dropdown::Dropdown;
 pub use filters::{
-    Filter, FilterChange, FlagAxis, RangeAxis, RangeScrubber, RangeState, SortAxis, Unit,
+    Filter, FilterChange, FlagAxis, Offer, RangeAxis, RangeScrubber, RangeState, SortAxis, Unit,
 };
 pub use flight::{Flight, Zoom};
 pub use form::{FORM_CONTEXT, Field, Form, NextField, PreviousField, Submit, step_focus};
@@ -166,6 +167,7 @@ pub use skeleton::{Initials, Skeleton};
 pub use slots::Slots;
 pub use smooth::{Smooth, smooth_curve};
 pub use sparkle::Sparkle;
+pub use speaker::{Loudness, Speaker};
 pub use spinner::{Spin, Spinner};
 pub use split_button::SplitButton;
 pub use swipe::Swipe;

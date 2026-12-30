@@ -106,6 +106,18 @@ impl Slots {
         self.drawn = false;
     }
 
+    /// How opaque something else that stands where the control under `key` opens may be. It is gone
+    /// by the time that control starts to show, and comes back once it has faded out.
+    pub fn clearance(&self, key: &str) -> f32 {
+        let level = self.slots.get(key).map_or(0., |slot| slot.level.position());
+        (1. - level / CLEAR).clamp(0., 1.)
+    }
+
+    /// Whether every control stands where it belongs, with none on its way in or out.
+    pub fn resting(&self) -> bool {
+        self.slots.values().all(|slot| slot.level.resting())
+    }
+
     /// Steps the slot under `key` towards shown or gone on `spring`, landing within `rest`. It
     /// answers how far open the slot stands, which a spring that overshoots takes past 0 or 1,
     /// whether it has come to rest, and the control's last width.

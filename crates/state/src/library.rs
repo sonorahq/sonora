@@ -1015,6 +1015,13 @@ impl Savable for Track {
         arrival.admit(&mut ready.tracks, track);
     }
 
+    fn confirmed(&self, saved: bool, cx: &mut Context<Library>) {
+        cx.emit(LibraryEvent::TrackFavoriteChanged(
+            Box::new(self.clone()),
+            saved,
+        ));
+    }
+
     async fn ask(client: Arc<dyn MusicApi>, id: TrackId, saved: bool) -> anyhow::Result<()> {
         client.set_track_saved(&id.to_string(), saved).await
     }
@@ -1162,6 +1169,8 @@ pub enum LibraryEvent {
     TracksHidden(Vec<TrackId>),
     /// The provider agreed to favorite a track the listener liked in Sonora.
     TrackSaved,
+    /// The provider confirmed that a track joined or left the listener's favorites.
+    TrackFavoriteChanged(Box<Track>, bool),
     /// The provider confirmed a change to the listener's followed artists.
     ArtistFollowed(SavedArtist, bool),
     /// A playlist a failed change may have altered in part, or whose cover changed, so a page
@@ -1974,16 +1983,6 @@ impl Library {
         held.starred.dates().of(part)?.get(id).copied()
     }
 
-    /// The day the favorite track `id` was made, as [`Library::liked_at`] gives it for an album
-    /// or an artist.
-    pub fn track_liked_at(&self, id: &TrackId) -> Option<i64> {
-        let held = self.held(Shelf::of_track(id));
-        if !held.shape.is_catalog() {
-            return None;
-        }
-        held.starred.dates().tracks.get(id).copied()
-    }
-
     /// When the listener favorited the track `id`, on whichever kind of shelf it is kept.
     /// `None` for a track that is no favorite and for one whose day the provider does not tell.
     pub fn track_saved_at(&self, id: &TrackId) -> Option<i64> {
@@ -2260,18 +2259,27 @@ impl Library {
             .and_then(|id| self.held(Shelf::of_track(id)).arrival)
             .unwrap_or(Arrival::NewestFirst);
         track.stamp_added();
-        self.set_in_library(MediaKind::Track, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.tracks.retain(|known| known.id != track.id);
-                if present {
-                    arrival.admit(&mut ready.tracks, track);
-                    return;
+        self.set_in_library(
+            MediaKind::Track,
+            present,
+            gone,
+            cx,
+            move |this, shelf, cx| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.tracks.retain(|known| known.id != track.id);
+                    if present {
+                        arrival.admit(&mut ready.tracks, track);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_saved(track, false);
-            }
-        });
+                if !present {
+                    if track.id.as_ref().is_some_and(|id| this.saved(id)) {
+                        track.confirmed(false, cx);
+                    }
+                    this.set_saved(track, false);
+                }
+            },
+        );
     }
 
     pub fn set_album_in_library(
@@ -2282,18 +2290,24 @@ impl Library {
     ) {
         let gone = Gone::LibraryAlbum(album.clone());
         album.stamp_added();
-        self.set_in_library(MediaKind::Album, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.albums.retain(|known| known.id != album.id);
-                if present {
-                    ready.albums.insert(0, album);
-                    return;
+        self.set_in_library(
+            MediaKind::Album,
+            present,
+            gone,
+            cx,
+            move |this, shelf, _| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.albums.retain(|known| known.id != album.id);
+                    if present {
+                        ready.albums.insert(0, album);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_album_saved(album, false);
-            }
-        });
+                if !present {
+                    this.set_album_saved(album, false);
+                }
+            },
+        );
     }
 
     /// Asks the provider to put one item into its library or take it out, and applies
@@ -2308,7 +2322,7 @@ impl Library {
         present: bool,
         gone: Gone,
         cx: &mut Context<Self>,
-        place: impl FnOnce(&mut Self, Shelf) + 'static,
+        place: impl FnOnce(&mut Self, Shelf, &mut Context<Self>) + 'static,
     ) {
         let Some(id) = gone.id() else {
             return;
@@ -2336,7 +2350,7 @@ impl Library {
                 this.pending_library.remove(&answered);
                 match result {
                     Ok(()) => {
-                        place(this, shelf);
+                        place(this, shelf, cx);
                         match sweep {
                             Some(sweep) => this.answer(sweep, Some(gone), cx),
                             None => Toasts::show(Outcome::Done, "toast-library-added", cx),
@@ -2639,6 +2653,7 @@ impl Library {
                             public: created.public,
                             track_count: created.track_count,
                             read_only: true,
+                            smart: true,
                             ..Default::default()
                         },
                         cx,
@@ -2698,14 +2713,15 @@ impl Library {
                     let name = saved.name.clone();
                     let public = saved.public;
                     let track_count = saved.track_count;
-                    let read_only = saved.rules.is_some();
+                    let smart = saved.rules.is_some();
                     this.amend_playlist(
                         &changed,
                         |playlist| {
                             playlist.name = name;
                             playlist.public = public;
                             playlist.track_count = track_count;
-                            playlist.read_only = read_only;
+                            playlist.read_only = smart;
+                            playlist.smart = smart;
                         },
                         cx,
                     );
@@ -3122,6 +3138,7 @@ impl Library {
                     }
                     (None, Some(track)) => {
                         this.set_saved(track.clone(), false);
+                        track.confirmed(false, cx);
                         cx.notify();
                         Some(Left::Liked(Box::new(track)))
                     }
@@ -3248,6 +3265,7 @@ impl Library {
                     this.note_added(&origin, vec![track_id.clone()], cx);
                 }
                 if let Some(track) = liked {
+                    track.confirmed(true, cx);
                     this.set_saved(track, true);
                     cx.notify();
                 }

@@ -40,7 +40,8 @@ pub const SMALL_INSET: Pixels = px(8.);
 /// How much further from its edge the content of a filled button sits than a ghost's, and twice
 /// that on a regular one, which keeps the label clear of the round ends.
 const FILLED_INSET: Pixels = px(1.);
-const ICON: Pixels = px(16.);
+/// The side of the icon in a button.
+pub(crate) const ICON: Pixels = px(16.);
 /// How small a swapped icon starts as it pops in.
 const POP_FROM: f32 = 0.6;
 /// How far an icon on a belt travels between its place and where it has faded out.
@@ -217,8 +218,6 @@ pub struct Button {
     turn: f32,
     /// Whether a swapped icon fades into the one it replaces in place, with no pop.
     blend: bool,
-    /// Whether a new icon takes the old one's place at once, with no swap at all.
-    snap: bool,
     /// The side the icon leaves towards on a click, for a button whose icon rides a belt.
     belt: Option<Side>,
     hovered: Option<StyleRefinement>,
@@ -272,7 +271,6 @@ impl Button {
             frosted: false,
             turn: 0.,
             blend: false,
-            snap: false,
             belt: None,
             hovered: None,
             fill: None,
@@ -669,13 +667,6 @@ impl Button {
         self
     }
 
-    /// Swaps icons at once, for an icon that follows a value as it slides, where a swap on
-    /// every step would keep the icon pulsing.
-    pub fn snapping(mut self) -> Self {
-        self.snap = true;
-        self
-    }
-
     /// Puts the icon on a belt. Each click slides it out towards `side`, shrinking and fading,
     /// while a copy comes in from the other side, and clicks in a row keep the belt running.
     pub fn belt(mut self, side: Side) -> Self {
@@ -792,7 +783,6 @@ impl RenderOnce for Button {
             frosted,
             turn,
             blend,
-            snap,
             belt,
             hovered,
             fill: _,
@@ -959,10 +949,9 @@ impl RenderOnce for Button {
                 let at = width.follow(target, Springs::RESIZE, RESIZE_REST, window, cx);
                 ((at - target).abs() > RESIZE_REST).then(|| px(at))
             });
-            // A new icon grows in from small while the one it replaces shrinks away over it,
-            // unless the button snaps to it.
+            // A new icon grows in from small while the one it replaces shrinks away over it.
             if shape.icon != icon {
-                if !snap && let (Some(old), Some(_)) = (shape.icon.clone(), icon.as_ref()) {
+                if let (Some(old), Some(_)) = (shape.icon.clone(), icon.as_ref()) {
                     shape.pop.jump(0.);
                     shape.leaving = Some((old, Sprung::at(1.)));
                 }

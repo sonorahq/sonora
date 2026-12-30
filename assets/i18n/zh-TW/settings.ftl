@@ -432,8 +432,6 @@ settings-romanized-lyrics-detail = 為選定的書寫系統顯示本機生成的
 settings-romanization-writing-systems = 書寫系統
 settings-lyrics-priority = 來源優先順序
 settings-lyrics-priority-detail = Sonora 會從排序最高且有同步歌詞的來源顯示同步歌詞
-settings-lyrics-word-synced-first = 優先顯示逐字歌詞
-settings-lyrics-word-synced-first-detail = 優先顯示逐字計時的歌詞，即使其來源在清單中排序更低
 settings-lyrics-providers-detail = 選擇要搜尋歌詞的服務
 settings-lyrics-providers-selected = { $count ->
     [one] 已選擇 { $count } 個
@@ -483,6 +481,8 @@ settings-maloja = Maloja
 settings-maloja-detail = 將 Sonora 指向你的 Maloja 伺服器，並貼上它的一個 API 金鑰。
 settings-tealfm = teal.fm
 settings-tealfm-detail = 使用你的 Bluesky 使用者名稱或其他任意 ATProto 伺服器上的使用者名稱登入，並使用應用密碼而非帳號密碼。每次收聽都會公開儲存到你的帳號，由 teal.fm 讀取。
+settings-scrobble-favorites = 將收藏傳送至 { $service }
+settings-scrobble-favorites-detail = 傳送你新增到收藏或從收藏中移除的每首歌曲。開啟時不會傳送已在收藏中的歌曲。
 settings-scrobble-provider = 記錄 { $provider } 的播放
 settings-scrobble-provider-detail = 如果 { $provider } 已將聆聽紀錄傳送至 Last.fm，請關閉此項，以免每次收聽被計算兩次
 settings-scrobble-on = 已連線

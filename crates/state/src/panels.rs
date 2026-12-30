@@ -127,9 +127,9 @@ impl Slot {
     }
 
     /// Whether the slot mutes every item that has nothing on show, those that open nothing to be
-    /// on show included, so the bright slot beside it stands out.
+    /// on show included, so all its icons match until one is lit.
     pub fn muted(self) -> bool {
-        self == Self::Player
+        matches!(self, Self::TitleEnd | Self::Player)
     }
 
     /// Whether the slot stacks its items in a column rather than a row.
@@ -165,12 +165,12 @@ impl Item {
         Self::Forward,
         Self::Refresh,
         Self::Fullscreen,
-        Self::MiniPlayer,
+        Self::Comments,
         Self::Lyrics,
         Self::Queue,
-        Self::Members,
-        Self::Comments,
         Self::Sessions,
+        Self::Members,
+        Self::MiniPlayer,
         Self::QuickSearch,
         Self::Separator,
     ];
@@ -212,13 +212,11 @@ impl Item {
         Self::ALL.into_iter().find(|item| item.id() == id)
     }
 
-    /// Whether `slot` can hold the item. Refresh turns with the title bar's own state and the
-    /// Sessions picker opens above the player bar, so each keeps to its bar, and the player bar's
-    /// rows of equal buttons have no room for a rule.
+    /// Whether `slot` can hold the item. Refresh turns with the title bar's own state, so it
+    /// keeps to that bar, and the player bar's rows of equal buttons have no room for a rule.
     pub fn fits(self, slot: Slot) -> bool {
         match self {
             Self::Refresh => matches!(slot, Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd),
-            Self::Sessions => slot.in_player_bar(),
             Self::Separator => !slot.in_player_bar(),
             _ => true,
         }
@@ -237,10 +235,10 @@ impl Default for Panels {
             slots: [
                 vec![Back, Forward, Refresh],
                 Vec::new(),
-                Vec::new(),
+                vec![Sessions, MiniPlayer],
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Sessions, Comments, Lyrics, Queue],
+                vec![Comments, Lyrics, Queue],
                 vec![Fullscreen],
             ],
         }

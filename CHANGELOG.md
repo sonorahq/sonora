@@ -9,25 +9,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Sort songs by release year in libraries, playlists and albums.
+- Sort playlists randomly or by Date liked, and blends by Date added.
+- Sort album tracks by artist, genre, added, liked or randomly.
+- Send your favorites to Last.fm, Libre.fm and ListenBrainz.
 - Animated covers from Subsonic servers play on the player and headers.
 - Lyrics follow the seek bar while you drag it.
+- Choose a separate font for lyrics.
+- Prioritize duet lyrics over the order of your lyrics sources.
 - Pick Fluid or Classic for the seek and volume bars.
 - Create smart playlists, folders and imports from the New playlist button.
+- Filter your playlists down to smart ones on Navidrome and Plex.
 - Long titles fade out and scroll instead of ending in dots.
 - Home has a row of stations and smart playlists.
 - Recents lists what you played in other apps on Deezer and Subsonic servers.
 - Songs you play on Deezer show in your Deezer history.
 - Album pages list the other versions of the album.
+- Artist pages list similar artists.
 - Account profiles with music, links and a follow button where the service has them.
 - See who follows an account and whom it follows.
 - Show your provider's logo or your profile picture on the account button.
 - Show all on an artist lists every song of theirs, newest release first.
 - Hide cover art in song lists from the column menu.
+- Each account and library keeps its own queue and position.
 - Themes can follow your system's accent color.
 - List and play playlists from the command line.
 - Choose the audio output device from the command line.
+- Match sample rate works on PipeWire and PulseAudio outputs.
 - The Windows installer shows the privacy policy.
 - List and export liked song metadata from the command line.
+- Put the Sessions button in the title bar or the sidebar.
 
 ### Changed
 
@@ -36,14 +47,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Genres have colored cards of their own.
 - Shelves have page dots, and quick picks scroll sideways.
 - Page headers blend into the page as you scroll.
+- Search, filters and sorting moved from the title bar into page headers.
 - Covers have a thin outline, so black and white ones stand out.
 - An artist's releases show each album once, in its plain version.
 - Singles from an album no longer crowd an artist's releases.
 - An artist's favorites open as a page you can sort and filter.
 - The German translation is complete again.
+- The volume icon animates and shows more waves at higher volume.
+- The Sessions and mini player buttons sit in the title bar by default.
 
 ### Fixed
 
+- Date liked shows when you favorited a song.
+- The fullscreen visualizer stays blurred in Lyrics and Queue.
 - Animations no longer jump by whole pixels on fast displays.
 - Player controls respond in Spotify Jams that Soloist plays.
 - Spotify recovers in seconds after your network drops, Jam links included.
@@ -55,6 +71,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The next song no longer sounds after you turn autoplay off.
 - Songs no longer restart or skip as a Spotify Jam ends.
 - Opening the mini player on Windows no longer closes Sonora.
+- Signing in to SoundCloud on Windows is no longer blocked as a bot.
 - Internet radio stations play even when your music server is unreachable.
 - Chinese and Japanese suggestions open beside the caret from the first letter.
 - Plex artists list their singles, EPs, live albums and compilations.
@@ -65,6 +82,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local songs without an album tag share one album per folder.
 - Playback moves back to the Spotify device that handed it to Sonora.
 - Highlights no longer stay on after the pointer leaves.
+- Songs you play on YouTube Music show in your YouTube Music history again.
+- Music no longer goes silent after quick output changes on Linux.
+- YouTube Music search ranks results the way YouTube Music does.
+- YouTube Music search still finds songs while Google blocks your network.
+- Covers of YouTube videos are sharp in the fullscreen player.
+- Music plays over AirPlay on macOS without stopping every few seconds.
+- A song's radio no longer plays that song again.
+- Shuffled playlists keep all their songs after a restart.
+- Quick picks on Home fill up even if you have no liked songs.
+- YouTube Music sign-ins on Windows no longer expire within hours.
+- Songs you play on Spotify show in your Spotify history again.
+- Shuffle leaves played songs alone, and turning it off restores the order.
+- Songs downloaded before 0.55.2 play again on Windows and Linux.
 
 ## [0.55.2] - 2026-12-27
 

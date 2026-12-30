@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, ElementId, Entity, Interactivity, Pixels, StyleRefinement, Window, div, px,
 };
 
-use ui::ActiveTheme as _;
+use ui::{ActiveTheme as _, MiddleScrolling as _};
 use ui::{
     CELL_PADDING, Listing, Overhead, Scrollbar, Scroller, Shade, Shaded, TableSource, TableState,
     Viewport, scrolled,
@@ -53,6 +53,8 @@ pub(crate) struct Page {
     table: Option<(usize, Box<dyn Listing>)>,
     /// The hero pinned over the top of the page.
     sticky: Option<Sticky>,
+    /// The head pinned over the top of a page without a hero, and how tall it stands.
+    head: Option<(Pixels, AnyElement)>,
 }
 
 /// One child of a page, in order.
@@ -101,6 +103,7 @@ impl Page {
             parts: Vec::new(),
             table: None,
             sticky: None,
+            head: None,
         }
     }
 
@@ -144,6 +147,15 @@ impl Page {
             rise,
             heights,
         });
+        self
+    }
+
+    /// Pins `head` over the top of the page, `height` tall at every scroll, for a page with a
+    /// name and tools but no hero. The page keeps no padding of its own above it.
+    pub(crate) fn pinned_head(mut self, height: Pixels, head: impl IntoElement) -> Self {
+        self.parts
+            .push(Part::Element(div().h(height).into_any_element()));
+        self.head = Some((height, head.into_any_element()));
         self
     }
 
@@ -312,7 +324,8 @@ impl RenderOnce for Page {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let lead = self.lead(window);
         let sticky = self.sticky.take();
-        if sticky.is_some() || self.table.is_some() {
+        let pinned = self.head.take();
+        if sticky.is_some() || pinned.is_some() || self.table.is_some() {
             self.coarsen_while_scrolling(window, cx);
         }
         // The table's rows land on whole pixels, and the hero has to follow the scroll they
@@ -320,7 +333,16 @@ impl RenderOnce for Page {
         if self.table.is_some() {
             self.bar.read(cx).quantize(window);
         }
-        let fold = sticky.as_ref().map(|sticky| self.fold(sticky, lead, cx));
+        let fold = match (&sticky, &pinned) {
+            (Some(sticky), _) => Some(self.fold(sticky, lead, cx)),
+            (None, Some((height, _))) => {
+                let bar = self.bar.read(cx);
+                let scroll = bar.offset() - bar.presentation().y;
+                let fold = Fold::at(scroll, Pixels::ZERO, *height, *height, false);
+                Some((fold, Pixels::ZERO))
+            }
+            (None, None) => None,
+        };
         let folding = sticky.as_ref().and_then(|sticky| sticky.folding(lead, cx));
         let room = folding
             .as_ref()
@@ -351,9 +373,10 @@ impl RenderOnce for Page {
         let head = stand.map_or(Pixels::ZERO, |stand| stand.head);
         // Under a pinned hero the scrollbar starts below the compact header, and below the
         // table's head that sticks under it, the same at every step of the fold.
-        let top = match &sticky {
-            Some(sticky) => sticky.heights.compact + head,
-            None => head.max(Chrome::sheet_corners(cx).top_right),
+        let top = match (&sticky, &pinned) {
+            (Some(sticky), _) => sticky.heights.compact + head,
+            (None, Some((height, _))) => *height + head,
+            (None, None) => head.max(Chrome::sheet_corners(cx).top_right),
         };
         let sides = match self.snapped {
             true => Chrome::snapped_sides(self.side, window, cx),
@@ -425,15 +448,34 @@ impl RenderOnce for Page {
         let veil = fold
             .filter(|_| !passing.tabled)
             .and_then(|_| passing.shade.veil(corners, cx));
-        let hero = sticky.zip(fold).map(|(sticky, (fold, above))| {
-            div().size_full().children(veil).child(StickyHero::new(
-                sticky.hero,
-                fold,
-                above,
-                &self.bar,
-                sides,
-            ))
-        });
+        let inset = cx.theme().metrics.inset;
+        let hero = match (sticky, pinned, fold) {
+            (Some(sticky), _, Some((fold, above))) => {
+                Some(div().size_full().children(veil).child(StickyHero::new(
+                    sticky.hero,
+                    fold,
+                    above,
+                    &self.bar,
+                    sides,
+                )))
+            }
+            (None, Some((height, head)), _) => Some(
+                div().size_full().children(veil).child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(height)
+                        .block_mouse_except_scroll()
+                        .middle_scroll(&self.bar)
+                        .pl(sides.left + inset)
+                        .pr(sides.right + inset)
+                        .child(head),
+                ),
+            ),
+            _ => None,
+        };
         let scroller = self
             .scroller
             .bottom_inset(Chrome::track_bottom(cx))

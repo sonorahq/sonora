@@ -1,9 +1,9 @@
 //! A native browser window with a throwaway session, for the two jobs that need a real engine.
 //!
 //! The window loads a page in a data store that lives only as long as the window. Once the proof
-//! cookies appear, their header is handed back and the window closes. No browser profile ever
-//! holds that session, so nothing rotates the cookies behind the app's back the way a shared
-//! browser session does.
+//! cookies appear, and a sign-in has reached its landing page, their header is handed back and the
+//! window closes. No browser profile ever holds that session, so nothing rotates the cookies
+//! behind the app's back the way a shared browser session does.
 //!
 //! The first job is signing in: the user works through the provider's pages and the proof cookies
 //! are the session. The second is running a script on a page the app cannot reach any other way,
@@ -19,6 +19,8 @@
 //! macOS, Windows and Linux have native backends. Every other platform reports
 //! `supported() == false` and `Page::open` fails, so a caller falls back to pasting a header or
 //! goes without a token.
+
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
@@ -47,7 +49,7 @@ use unsupported as platform;
 
 /// What a window is asked to do. `url` opens first. `landing` scopes cookie reads on platforms
 /// whose cookie store asks for a URL. The window is done as soon as the cookies for `domain`
-/// carry at least one of the `proof` names.
+/// carry at least one of the `proof` names, and a sign-in also waits for its landing page.
 ///
 /// Three kinds of window fit this. A sign-in window is shown and carries no script: the user works
 /// through the provider's pages and the proof cookies are the session. A background window is
@@ -110,7 +112,31 @@ pub struct Page {
     /// Whether the sign-in url has already been loaded a second time. Once is the limit: a page
     /// that comes up signed out again is left to the user.
     retried: bool,
+    handoff: Handoff,
 }
+
+/// How far a sign-in is on its way back to the landing page. The proof cookies arrive before the
+/// last redirects, and the provider sets more of the session's cookies on those.
+#[derive(Default)]
+struct Handoff {
+    /// When the proof cookies were first seen.
+    proven: Option<Instant>,
+    landed: bool,
+}
+
+impl Handoff {
+    /// Whether the cookies just read are the complete set. They are once an earlier read already
+    /// found the page landed, or [`HANDOFF`] after the proof for a page that never lands.
+    fn complete(&mut self, landed: bool, now: Instant) -> bool {
+        let proven = *self.proven.get_or_insert(now);
+        let complete = self.landed || now.duration_since(proven) >= HANDOFF;
+        self.landed = landed;
+        complete
+    }
+}
+
+/// How long a sign-in with its proof cookies may take to reach the landing page.
+const HANDOFF: Duration = Duration::from_secs(10);
 
 /// The argument that starts this executable as a throwaway check for webkit2gtk on Linux.
 pub const PROBE: &str = "--webview-probe";
@@ -119,6 +145,16 @@ pub const PROBE: &str = "--webview-probe";
 /// a child process has looked for webkit2gtk, so ask it where a pause would not be felt.
 pub fn supported() -> bool {
     platform::supported()
+}
+
+/// What the engine behind the windows calls itself, where a provider's own requests have to name
+/// that same engine. Only Windows answers. The other backends run WebKit and present the agents
+/// they or the providers pick.
+pub fn agent() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    return platform::agent();
+    #[cfg(not(target_os = "windows"))]
+    None
 }
 
 /// The exit code for a [`PROBE`] launch, zero when webkit2gtk loads, or none when this process was
@@ -138,6 +174,7 @@ impl Page {
             target,
             window,
             retried: false,
+            handoff: Handoff::default(),
         })
     }
 
@@ -173,16 +210,18 @@ impl Page {
             return Poll::Pending;
         };
         let header = header(&cookies, &self.target.domain);
-        match proven(&header, &self.target.proof) {
-            true => {
-                self.window.close();
-                Poll::Cookies(header)
-            }
-            false => {
-                self.retry();
-                Poll::Pending
+        if !proven(&header, &self.target.proof) {
+            self.retry();
+            return Poll::Pending;
+        }
+        if self.target.sign_in {
+            let landed = self.window.host().as_ref() == Some(&self.target.landing);
+            if !self.handoff.complete(landed, Instant::now()) {
+                return Poll::Pending;
             }
         }
+        self.window.close();
+        Poll::Cookies(header)
     }
 
     /// Loads the sign-in url again when the page is on the provider's domain without a session,
@@ -253,7 +292,9 @@ fn proven(header: &str, proof: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cookie, header, matches, proven};
+    use std::time::{Duration, Instant};
+
+    use super::{Cookie, HANDOFF, Handoff, header, matches, proven};
 
     fn cookie(name: &str, domain: &str) -> Cookie {
         Cookie {
@@ -291,6 +332,26 @@ mod tests {
         assert!(proven("VISITOR=1; __Secure-3PAPISID=x", &proof));
         assert!(!proven("VISITOR=1; PREF=x", &proof));
         assert!(!proven("", &proof));
+    }
+
+    /// YouTube sets its proof cookies two redirects before the landing page and `LOGIN_INFO` on
+    /// the one in between. A read that raced the landing may still lack it.
+    #[test]
+    fn a_sign_in_takes_the_cookies_read_after_it_landed() {
+        let start = Instant::now();
+        let mut handoff = Handoff::default();
+        assert!(!handoff.complete(false, start));
+        assert!(!handoff.complete(true, start));
+        assert!(handoff.complete(true, start));
+    }
+
+    #[test]
+    fn a_sign_in_that_never_lands_still_ends() {
+        let start = Instant::now();
+        let mut handoff = Handoff::default();
+        assert!(!handoff.complete(false, start));
+        assert!(!handoff.complete(false, start + HANDOFF - Duration::from_millis(1)));
+        assert!(handoff.complete(false, start + HANDOFF));
     }
 
     /// Apple Music sets the cookie it delivers the account in before anyone has signed in, with

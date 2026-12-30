@@ -110,6 +110,9 @@ pub struct Home {
     quick_picks: Rc<Vec<GenreItem>>,
     /// Mixes picks from the library and the radio of its songs.
     mixing: Option<Task<()>>,
+    /// Whether a mix has already read the songs of `recent` for want of any in the library, so a
+    /// library that changes does not read them again.
+    sampled: bool,
     /// The provider's shelves, as its feed listed them.
     sections: Rc<Vec<GenreSection>>,
     loads: ShelfLoads,
@@ -231,6 +234,7 @@ impl Home {
             picks: Rc::new(Vec::new()),
             quick_picks: Rc::new(Vec::new()),
             mixing: None,
+            sampled: false,
             sections: Rc::new(Vec::new()),
             loads: ShelfLoads::default(),
             plays_stations: false,
@@ -297,6 +301,7 @@ impl Home {
         self.task = None;
         self.naming = None;
         self.mixing = None;
+        self.sampled = false;
         self.picking = None;
         self.unpicked = false;
         self.recent = Rc::new(Vec::new());
@@ -753,7 +758,8 @@ impl Home {
     /// Mixes picks from the library, but only in place of a provider's that never came: not
     /// while the account is still being restored or the feed is in flight, and never over picks
     /// already there. The songs and albums of the library have to be in, since the mix is made
-    /// once. A signed-out run has no feed, so it mixes as soon as the library is ready.
+    /// once. A signed-out run has no feed, so it mixes as soon as the library is ready. A library
+    /// without songs is mixed from those of the recent items instead.
     fn mix(&mut self, cx: &mut Context<Self>) {
         if self.loads.feed_pending
             || self.mixing.is_some()
@@ -771,12 +777,18 @@ impl Home {
         let waiting = [LibraryPart::Tracks, LibraryPart::Albums]
             .into_iter()
             .any(|part| library.waiting(shelf, part, cx));
-        if waiting || (songs.is_empty() && albums.is_empty()) {
+        let lost = Network::lost(cx);
+        let client = self
+            .client(cx)
+            .filter(|_| songs.is_empty() && !self.recent.is_empty() && !self.sampled && !lost);
+        let sampling = client.is_some();
+        if waiting || (songs.is_empty() && albums.is_empty() && !sampling) {
             return;
         }
 
+        let recent = self.recent.to_vec();
         let features = self.session.read(cx).features_of(shelf);
-        let radio = match Network::lost(cx) {
+        let radio = match lost {
             true => None,
             false => features.get::<dyn Radio>(),
         };
@@ -784,11 +796,15 @@ impl Home {
             true => features.get::<dyn AiMarks>(),
             false => None,
         };
-        let mix = async move { Ok(library_mix(&songs, &albums, radio.as_deref(), marks).await) };
+        let mix = async move {
+            let client = client.as_deref();
+            Ok(library_mix(client, &songs, &albums, &recent, radio.as_deref(), marks).await)
+        };
         self.mixing = Some(self.io.load(
             mix,
-            |this: &mut Self, mixed, cx| {
+            move |this: &mut Self, mixed, cx| {
                 this.mixing = None;
+                this.sampled |= sampling;
                 match mixed {
                     Ok(mixed) if this.picks.is_empty() => {
                         this.picks = Rc::new(mixed);

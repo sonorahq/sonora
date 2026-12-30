@@ -420,8 +420,6 @@ settings-romanized-lyrics-detail = Tampilkan panduan pelafalan latin untuk siste
 settings-romanization-writing-systems = Sistem aksara
 settings-lyrics-priority = Prioritas sumber
 settings-lyrics-priority-detail = Sonora menampilkan lirik yang disinkronkan dari sumber dengan prioritas tertinggi yang memilikinya
-settings-lyrics-word-synced-first = Prioritaskan lirik yang disinkronkan per kata
-settings-lyrics-word-synced-first-detail = Tampilkan lirik yang disinkronkan per kata terlebih dahulu, bahkan dari sumber yang berada di urutan bawah dalam daftar
 settings-lyrics-providers-detail = Pilih layanan yang dicari untuk lirik
 settings-lyrics-providers-selected = { $count ->
    *[other] { $count } dipilih
@@ -469,6 +467,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Arahkan Sonora ke server Maloja Anda dan tempel salah satu API key-nya.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Masuk dengan handle Bluesky Anda, atau handle dari server ATProto lain, dan sandi aplikasi, bukan kata sandi akun Anda. Setiap pemutaran disimpan secara publik di akun Anda, lalu diambil oleh teal.fm.
+settings-scrobble-favorites = Kirim favorit ke { $service }
+settings-scrobble-favorites-detail = Mengirim setiap lagu yang Anda tambahkan ke Favorit atau hapus dari Favorit. Mengaktifkan ini tidak mengirim lagu yang sudah ada di Favorit.
 settings-scrobble-provider = Scrobble pemutaran { $provider }
 settings-scrobble-provider-detail = Nonaktifkan ini jika { $provider } sudah mengirim data pemutaran ke Last.fm, agar setiap pemutaran tidak dihitung dua kali
 settings-scrobble-on = Terhubung

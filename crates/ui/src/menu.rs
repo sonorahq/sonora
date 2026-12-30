@@ -517,6 +517,8 @@ impl MenuItem {
         self
     }
 
+    /// Greys the row out and keeps it from being picked. An action that stops applying while its
+    /// menu is open turns disabled rather than leaving, so the rows never move under the pointer.
     pub fn disabled(mut self) -> Self {
         self.disabled = true;
         self
@@ -1020,7 +1022,7 @@ impl RenderOnce for Menu {
             }
             let action = action.clone();
             let press_action = action.clone().filter(|_| !stays);
-            let press = press.map(|press| match stays {
+            let press = press.filter(|_| !disabled).map(|press| match stays {
                 true => press,
                 false => releasing(press, &row_searches),
             });
@@ -1029,7 +1031,7 @@ impl RenderOnce for Menu {
             let has_artwork = artwork.is_some();
             let leading = leading.filter(|_| !has_artwork && icon.is_none());
             let detailed = detail.is_some();
-            let pressable = press.is_some() && !disabled;
+            let pressable = press.is_some();
             let pressed = row_press.clone().filter(|_| !disabled);
             let row_id = id.clone();
             // The row keeps its hover fill for a short fade after the pointer leaves. It feeds the
