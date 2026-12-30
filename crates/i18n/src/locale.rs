@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::{PoisonError, RwLock};
 
 use fluent_bundle::concurrent::FluentBundle;
@@ -99,26 +100,28 @@ impl Locale {
         })
     }
 
-    /// Parses `entry` and whatever it refers to into `parsed`. An entry already there is refused
-    /// by the bundle, which also ends a circle of references. One that is malformed never gets
-    /// there, so nothing it refers to is followed.
+    /// Parses `entry` and whatever it refers to into `parsed`, each of them once, so entries that
+    /// refer to each other or to themselves end. Of a malformed one goes in what could be read.
     fn parse(&self, entry: &Entry, parsed: &mut FluentBundle<FluentResource>) {
-        let resource = match FluentResource::try_new(entry.text.to_owned()) {
-            Ok(resource) => resource,
-            Err((_, errors)) => {
-                for error in errors {
-                    let (language, name) = (self.language.id(), entry.name);
-                    log::error!("i18n: cannot parse {name} of {language}: {error}");
-                }
-                return;
+        let mut seen = HashSet::new();
+        let mut waiting = vec![entry];
+        while let Some(entry) = waiting.pop() {
+            if !seen.insert(entry.name) {
+                continue;
             }
-        };
-        if parsed.add_resource(resource).is_err() {
-            return;
-        }
-        for name in words(entry.value()) {
-            if let Some(entry) = self.find(name) {
-                self.parse(entry, parsed);
+            let resource = match FluentResource::try_new(entry.text.to_owned()) {
+                Ok(resource) => resource,
+                Err((resource, errors)) => {
+                    for error in errors {
+                        let (language, name) = (self.language.id(), entry.name);
+                        log::error!("i18n: cannot parse {name} of {language}: {error}");
+                    }
+                    resource
+                }
+            };
+            // refused when it is in already, and then so is all it refers to
+            if parsed.add_resource(resource).is_ok() {
+                waiting.extend(words(entry.value()).filter_map(|name| self.find(name)));
             }
         }
     }
@@ -187,11 +190,14 @@ fn words(value: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
-/// The text of a message that stands on one line and has nothing to fill in.
+/// The text of a message that stands on one line and has nothing to fill in. Fluent trims plain
+/// spaces alone, so a no-break space at either end stays.
 fn plain(value: &'static str) -> Option<&'static str> {
     let (line, rest) = value.split_once('\n').unwrap_or((value, ""));
-    let text = line.trim_start_matches(' ').trim_end();
-    let whole = rest.trim().is_empty() && !text.is_empty() && !text.contains(['{', '}']);
+    let blank = [' ', '\r', '\n'];
+    let text = line.trim_matches(blank);
+    let whole =
+        rest.trim_matches(blank).is_empty() && !text.is_empty() && !text.contains(['{', '}']);
     whole.then_some(text)
 }
 
@@ -203,6 +209,24 @@ mod tests {
     fn a_malformed_message_that_names_itself_is_missing_rather_than_endless() {
         let locale = Locale::read(Language::ALL[0], &[("broken.ftl", "looped = { looped\n")]);
         assert_eq!(locale.format("looped", None), None);
+    }
+
+    #[test]
+    fn a_message_before_a_malformed_line_is_still_read() {
+        const SOURCES: &[(&str, &str)] =
+            &[("broken.ftl", "greeting = Hello { $name }\nstray words\n")];
+        let locale = Locale::read(Language::ALL[0], SOURCES);
+        let mut args = FluentArgs::new();
+        args.set("name", "Ada");
+        let text = locale.format("greeting", Some(&args));
+        assert_eq!(text.as_deref(), Some("Hello Ada"));
+    }
+
+    #[test]
+    fn a_no_break_space_at_the_end_of_a_message_stays() {
+        const SOURCES: &[(&str, &str)] = &[("spaces.ftl", "unit = kbps\u{a0} \nother = x\n")];
+        let locale = Locale::read(Language::ALL[0], SOURCES);
+        assert_eq!(locale.format("unit", None).as_deref(), Some("kbps\u{a0}"));
     }
 
     /// Every locale answers each key as a bundle of its whole files does.
