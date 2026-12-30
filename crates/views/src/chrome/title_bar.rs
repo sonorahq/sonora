@@ -209,7 +209,8 @@ impl TitleBar {
     ) -> Option<AnyElement> {
         let refreshes = self.navigation.read(cx).current().refreshes();
         let id = SharedString::from(format!("{}-refresh", slot.id()));
-        let button = panels::face(Item::Refresh, slot, slot.variant(), id.clone(), cx)
+        let face = panels::face(Item::Refresh, slot, slot.variant(), id.clone(), cx);
+        let button = panels::lit(Item::Refresh, slot, face, cx)
             .turned(turn)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx));
         self.slots.slot(id, refreshes, button, window, cx)

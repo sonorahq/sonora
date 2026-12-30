@@ -62,8 +62,8 @@ env_logger = "0.11"
 fastrand = "2.5"
 futures = "0.3"
 fluent-bundle = "0.16"
-gpui = { git = "https://github.com/sonorahq/gpui", rev = "322960473c2e42ccb6f4171a7c8c2d74b1e1a11b" }
-gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "322960473c2e42ccb6f4171a7c8c2d74b1e1a11b", features = [
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "2fb8c01ae0ab4b361ccb38728fe56141eb2a66ea" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "2fb8c01ae0ab4b361ccb38728fe56141eb2a66ea", features = [
     "font-kit",
     "wayland",
     "x11",

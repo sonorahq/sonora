@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Pixels, Render, SharedString,
-    Window, canvas, div, px, rems,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable as _, MouseButton,
+    MouseDownEvent, Pixels, Render, SharedString, Subscription, Window, canvas, div, px, rems,
 };
 use input::FILTER_CONTEXT;
 use ui::{Activate, Dismiss, Input, Listing, PageDown, PageUp, SelectNext, SelectPrevious};
@@ -143,6 +143,11 @@ pub(crate) struct Toolbar {
     open: bool,
     /// Where focus was before the field took it, handed back when the field closes.
     restore: Option<FocusHandle>,
+    /// Closes an open field that loses focus while empty.
+    unfocused: Option<Subscription>,
+    /// Whether the field was open when the press on its button landed. The press takes the focus
+    /// and may close the field before the click arrives, which would open it again.
+    pressed_open: bool,
     /// The places of the tools and the search field, which grow and fold as they come and go.
     slots: Slots,
     /// How much room the page has for the toolbar.
@@ -181,6 +186,8 @@ impl Toolbar {
             tools: None,
             open: false,
             restore: None,
+            unfocused: None,
+            pressed_open: false,
             slots: Slots::new(rems(GAP)),
             room: Rc::default(),
             taken: Rc::default(),
@@ -333,12 +340,27 @@ impl Toolbar {
         if !own.is_focused(window) {
             self.restore = window.focused(cx);
         }
+        if self.unfocused.is_none() {
+            self.unfocused = Some(cx.on_blur(&own, window, Self::leave));
+        }
         window.focus(&own, cx);
         cx.notify();
     }
 
-    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.open {
+    /// Closes the field once the focus has moved on, unless it holds a query, which still filters
+    /// the page. Another window coming to the front takes the focus only for a while.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open && window.is_window_active() && self.input.read(cx).text().is_empty() {
+            self.close(window, cx);
+        }
+    }
+
+    fn toggle(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let open = match event {
+            ClickEvent::Mouse(_) => self.pressed_open,
+            _ => self.open,
+        };
+        match open {
             true => self.close(window, cx),
             false => self.focus(window, cx),
         }
@@ -348,6 +370,7 @@ impl Toolbar {
     /// it. Focus left on a field that is no longer drawn reaches no handler, shortcuts included.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
+        self.unfocused = None;
         self.input.update(cx, |input, cx| input.set_text("", cx));
         let restore = self.restore.take();
         if self.input.read(cx).focus_handle(cx).is_focused(window) {
@@ -467,7 +490,16 @@ impl Render for Toolbar {
                         .ghost()
                         .tint(cx.theme().muted_foreground)
                         .aria_expanded(self.open)
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
+                        .capture_any_mouse_down(cx.listener(
+                            |this, event: &MouseDownEvent, _, _| {
+                                if event.button == MouseButton::Left {
+                                    this.pressed_open = this.open;
+                                }
+                            },
+                        ))
+                        .on_click(
+                            cx.listener(|this, event, window, cx| this.toggle(event, window, cx)),
+                        ),
                 )
             })
             .children(tools_after)
