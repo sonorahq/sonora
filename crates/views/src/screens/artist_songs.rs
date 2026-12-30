@@ -264,8 +264,9 @@ impl ArtistSongsView {
         })
         .fallback("icons/music.svg")
         .meta(strip)
-        .action(play)
+        .play(play)
         .action(shuffle)
+        .tools(self.toolbar.clone())
     }
 
     /// What closes the list: that the songs could not be read or that there is nothing to show.

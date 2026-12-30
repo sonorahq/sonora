@@ -30,6 +30,12 @@ pub(super) fn by_field(
                 .map(|genre| fold(genre))
                 .collect::<Vec<_>>()
         }),
+        TrackField::Year => ranked(rows, descending, |row| {
+            tracks
+                .get(row)
+                .and_then(|track| track.release_date)
+                .map(music::ReleaseDate::parts)
+        }),
         TrackField::AddedAt | TrackField::PlayedAt => ranked(rows, descending, |row| {
             tracks.get(row).and_then(|track| track.added_at)
         }),
@@ -61,6 +67,9 @@ pub(super) fn group(
             Some(genre) => SharedString::from(genre.clone()),
             None => initial("").into(),
         }),
+        TrackField::Year => track
+            .release_date
+            .map(|date| date.year().to_string().into()),
         TrackField::AddedBy => Some(initial(contributor(track)).into()),
         _ => None,
     }
@@ -71,4 +80,27 @@ fn genres_of<'a>(tracks: Joined<'a, Track>, index: usize) -> &'a [String] {
         .get(index)
         .map(|track| track.genres.as_slice())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use music::ReleaseDate;
+
+    use super::*;
+
+    #[test]
+    fn year_sort_uses_month_and_day() {
+        let tracks = ["2020-12-01", "2020-01-20", "2020", "2020-01-02"].map(|date| Track {
+            release_date: ReleaseDate::parse(date),
+            ..Track::default()
+        });
+        let mut rows = [0, 1, 2, 3];
+        let tracks = Joined::from(tracks.as_slice());
+
+        by_field(tracks, TrackField::Year, Sort::Ascending, &mut rows);
+        assert_eq!(rows, [2, 3, 1, 0]);
+
+        by_field(tracks, TrackField::Year, Sort::Descending, &mut rows);
+        assert_eq!(rows, [0, 1, 3, 2]);
+    }
 }

@@ -143,6 +143,10 @@ fn main() -> ExitCode {
     app.on_reopen(show_window);
 
     app.run(move |cx: &mut App| {
+        #[cfg(debug_assertions)]
+        if let Some(branch) = option_env!("SONORA_BRANCH").filter(|name| !name.is_empty()) {
+            cx.set_global(views::BuildBranch(branch));
+        }
         #[cfg(target_os = "macos")]
         dock::install_icon();
         if let Err(error) = assets::Assets.load_fonts(cx) {

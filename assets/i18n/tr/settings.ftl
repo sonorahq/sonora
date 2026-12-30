@@ -450,8 +450,6 @@ settings-romanized-lyrics-detail = Seçilen yazı sistemleri için yerel olarak 
 settings-romanization-writing-systems = Yazı sistemleri
 settings-lyrics-priority = Servis önceliği
 settings-lyrics-priority-detail = Sonora, eşzamanlı şarkı sözlerini bunları sunan en yüksek öncelikli servisten gösterir
-settings-lyrics-word-synced-first = Sözcük düzeyinde eşzamanlı şarkı sözlerine öncelik ver
-settings-lyrics-word-synced-first-detail = Listede daha alt sıradaki bir servisten gelse bile sözcük sözcük zamanlanmış şarkı sözlerini önce göster
 settings-lyrics-providers-detail = Şarkı sözü aranacak servisleri seç
 settings-lyrics-providers-selected = { $count ->
    *[other] { $count } seçili

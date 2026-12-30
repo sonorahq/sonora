@@ -90,9 +90,14 @@ impl Tooled for GenreView {
 
         let directory = category_directory(&self.detail.read(cx).sections()).is_some();
         vec![
-            tools::views(&self.popovers, self.mode, move |mode, cx| {
-                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-            })
+            tools::views(
+                &self.popovers,
+                self.mode,
+                move |mode, cx| {
+                    viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+                },
+                cx,
+            )
             .shown(!directory),
         ]
     }
@@ -240,10 +245,18 @@ impl Render for GenreView {
                             })
                             .when_some(title, |this, title| {
                                 this.child(
-                                    Label::new(title)
-                                        .heading("genre-title", 1)
-                                        .text_size(theme.text(Text::Display))
-                                        .font_weight(FontWeight::SEMIBOLD),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_4()
+                                        .child(
+                                            Label::new(title)
+                                                .heading("genre-title", 1)
+                                                .text_size(theme.text(Text::Display))
+                                                .font_weight(FontWeight::SEMIBOLD),
+                                        )
+                                        .child(self.toolbar.clone()),
                                 )
                             })
                             .when(empty, |this| {

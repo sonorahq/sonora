@@ -235,6 +235,7 @@ pub fn board(mut saved: Resume, mut playing: Stub, origin: Option<Origin>) -> Op
     }
     playing.kind = QueueKind::Queued;
     playing.replay = false;
+    playing.spot = None;
     playing.from = origin.map(|origin| {
         saved.origins.push(origin);
         saved.origins.len() - 1

@@ -74,6 +74,9 @@ impl Springs {
     /// Something large travelling to a new place, such as the playing cover flying into the
     /// fullscreen player or sliding aside for a panel.
     pub const FLIGHT: SpringConfig = spring(0.42, 0.);
+    /// The buttons and tools of a page's header trading their places at rest for those in its
+    /// compact header.
+    pub const TRADE: SpringConfig = spring(0.34, 0.);
     /// A field opening out of the button beside it or folding back into it, springing a little
     /// past its place both ways.
     pub const UNFOLD: SpringConfig = spring(0.33, 0.2);

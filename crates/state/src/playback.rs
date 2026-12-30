@@ -4031,38 +4031,45 @@ impl Playback {
                 self.position = Duration::ZERO;
                 self.clock.reset(Duration::ZERO, false);
                 let exhausted = self.failures >= FAILURE_LIMIT;
-                match exhausted {
-                    true => {
-                        log::warn!("playback: {FAILURE_LIMIT} tracks failed in a row, stopping");
-                        let stopped = match cause {
-                            Unplayable::TimedOut => Some("toast-playback-timed-out"),
-                            Unplayable::Unverified => Some("toast-playback-unverified"),
-                            Unplayable::Failed if self.module_suspect(cx) => None,
-                            Unplayable::Failed => Some("toast-playback-stopped"),
-                        };
-                        match stopped {
-                            Some(key) => Toasts::show(Outcome::Failed, key, cx),
-                            None => {
-                                let toast = Toast::new(Outcome::Failed, "toast-widevine-failed")
-                                    .note("toast-widevine-borrowed")
-                                    .open("nav-settings", Target::PlaybackSettings)
-                                    .lasting();
-                                Toasts::post(toast, cx);
-                            }
-                        }
-                    }
-                    false => Toasts::linked(
-                        Outcome::Failed,
-                        match cause {
-                            Unplayable::TimedOut => "toast-track-timed-out",
-                            Unplayable::Unverified => "toast-track-unverified",
-                            Unplayable::Failed => "toast-track-unplayable",
-                        },
-                        name,
-                        target,
-                        cx,
-                    ),
+                if exhausted {
+                    log::warn!("playback: {FAILURE_LIMIT} tracks failed in a row, stopping");
                 }
+                let failure = |key: &'static str| Toast::new(Outcome::Failed, key);
+                let toast = match (cause, exhausted) {
+                    (Unplayable::ExplicitBlocked { settings }, _) => {
+                        let provider = self
+                            .session
+                            .read(cx)
+                            .provider_name()
+                            .unwrap_or("this provider")
+                            .to_owned();
+                        failure(match exhausted {
+                            true => "toast-playback-explicit-blocked",
+                            false => "toast-explicit-blocked",
+                        })
+                        .name(provider)
+                        .visit("toast-explicit-settings", settings)
+                    }
+                    (Unplayable::TimedOut, true) => failure("toast-playback-timed-out"),
+                    (Unplayable::Unverified, true) => failure("toast-playback-unverified"),
+                    (Unplayable::Failed, true) if self.module_suspect(cx) => {
+                        failure("toast-widevine-failed")
+                            .note("toast-widevine-borrowed")
+                            .open("nav-settings", Target::PlaybackSettings)
+                            .lasting()
+                    }
+                    (Unplayable::Failed, true) => failure("toast-playback-stopped"),
+                    (Unplayable::TimedOut, false) => {
+                        failure("toast-track-timed-out").name(name).target(target)
+                    }
+                    (Unplayable::Unverified, false) => {
+                        failure("toast-track-unverified").name(name).target(target)
+                    }
+                    (Unplayable::Failed, false) => {
+                        failure("toast-track-unplayable").name(name).target(target)
+                    }
+                };
+                Toasts::post(toast, cx);
                 cx.emit(PlaybackEvent::EndedPlayback);
                 match (exhausted || self.intent == Intent::Pause, self.repeat(cx)) {
                     (true, _) => self.hold_next(cx),

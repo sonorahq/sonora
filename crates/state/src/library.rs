@@ -1983,16 +1983,6 @@ impl Library {
         held.starred.dates().of(part)?.get(id).copied()
     }
 
-    /// The day the favorite track `id` was made, as [`Library::liked_at`] gives it for an album
-    /// or an artist.
-    pub fn track_liked_at(&self, id: &TrackId) -> Option<i64> {
-        let held = self.held(Shelf::of_track(id));
-        if !held.shape.is_catalog() {
-            return None;
-        }
-        held.starred.dates().tracks.get(id).copied()
-    }
-
     /// When the listener favorited the track `id`, on whichever kind of shelf it is kept.
     /// `None` for a track that is no favorite and for one whose day the provider does not tell.
     pub fn track_saved_at(&self, id: &TrackId) -> Option<i64> {

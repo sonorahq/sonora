@@ -1265,6 +1265,11 @@ fn on(item: Item, cx: &App) -> Option<bool> {
     tool(item).on(cx)
 }
 
+/// Whether `item` wears the selected fill now. A tool that only takes full ink never does.
+fn chosen(item: Item, cx: &App) -> bool {
+    tool(item).selects() && on(item, cx) == Some(true)
+}
+
 /// How far `item` draws in full ink in `slot` rather than muted, just as its button there does:
 /// in full when it is on show, in a bright slot or along a bar that does not mute what has
 /// nothing to show, and muted otherwise. A field keeps the muted ink of its hint.
@@ -1282,26 +1287,26 @@ fn ink(item: Item, slot: Slot, cx: &App) -> f32 {
 }
 
 /// Lights `button`, the face of `item` in `slot`, when its page or panel is on show: a row down
-/// the sidebar takes the accent and a button along a bar the selected look. A bright slot keeps
-/// its icon in full ink either way. Its tiles light the same, so the bars do not change as they
-/// ease out of arranging.
-fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
+/// the sidebar takes the accent and a button along a bar the selected look, unless its tool only
+/// takes full ink. A bright slot keeps its icon in full ink either way. Its tiles light the same,
+/// so the bars do not change as they ease out of arranging.
+pub(crate) fn lit(item: Item, slot: Slot, button: Button, cx: &App) -> Button {
     let theme = *cx.theme();
     let tool = tool(item);
     let Some(on) = tool.on(cx) else {
         return button.when(slot.muted(), |button| button.tint(theme.muted_foreground));
     };
     let button = match (slot.stacks(), tool.selects()) {
-        (true, _) => button.lit(on, theme.sidebar_accent),
+        (_, false) => button,
+        (true, true) => button.lit(on, theme.sidebar_accent),
         (false, true) => button.selected(on),
-        (false, false) => button,
     };
     button
         .tint(match on || slot.bright() {
             true => theme.foreground,
             false => theme.muted_foreground,
         })
-        .when(on, |button| button.aria_selected(true))
+        .when(on && tool.selects(), |button| button.aria_selected(true))
 }
 
 /// The rule a separator draws: upright along a bar, level down the sidebar.
@@ -2587,7 +2592,7 @@ fn slot_tint(item: Item, slot: Slot, pressed: bool, window: &Window, cx: &App) -
     if let Look::Field { .. } = look(item, slot) {
         return composite(well_ground(slot, window, cx), ui::Input::fill(cx));
     }
-    let active = on(item, cx) == Some(true);
+    let active = chosen(item, cx);
     let tint = match (slot, active || pressed) {
         (slot, true) if slot.in_player_bar() => theme.secondary_active,
         (slot, false) if slot.in_player_bar() => theme.secondary_hover,
@@ -2719,7 +2724,7 @@ pub(crate) fn flying(window: &Window, cx: &App) -> Option<AnyElement> {
                 ),
                 (Shape::Chip, _) => (shape.pose(bounds.size, cx), card(cx)),
                 (_, Some((target_slot, _))) => {
-                    let active = on(item, cx) == Some(true);
+                    let active = chosen(item, cx);
                     // A field keeps its fill and edge at rest, where a button sheds them.
                     let keep_fill =
                         item != Item::Separator && (active || hovered || shape == Shape::Field);

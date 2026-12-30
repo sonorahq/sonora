@@ -78,11 +78,15 @@ impl Tracks for DetailTracks {
     }
 
     /// The songs of a playlist the listener fills by hand come in the order its provider says.
-    /// Anyone else's playlist is in its curator's order, a smart playlist in its rules' order,
-    /// and an album's never by when they were added.
+    /// Blends and other lists whose order comes from recommendations, a curator or rules use
+    /// the dates on the rows when the provider supplies them.
     fn arrival(&self, cx: &App) -> Option<Arrival> {
         let detail = self.0.read(cx);
-        if detail.kind() != Some(Collection::Playlist) || !detail.playlist()?.takes_tracks() {
+        if detail.kind() != Some(Collection::Playlist) {
+            return None;
+        }
+        let playlist = detail.playlist()?;
+        if playlist.blend || !playlist.takes_tracks() {
             return None;
         }
         let shelf = Shelf::of(detail.id()?);
@@ -98,7 +102,9 @@ impl Tracks for DetailTracks {
     /// so the loading page keeps no room for a Date added column it would drop on arrival.
     fn dates_rows(&self, cx: &App) -> bool {
         let detail = self.0.read(cx);
-        if detail.kind() != Some(Collection::Playlist) {
+        if detail.kind() != Some(Collection::Playlist)
+            || detail.playlist().is_some_and(|playlist| playlist.blend)
+        {
             return true;
         }
         let Some(id) = detail.id() else {
@@ -111,6 +117,9 @@ impl Tracks for DetailTracks {
             .has::<PlaylistArrival>()
     }
 }
+
+/// How many tools the list of an album or a playlist has: search, filters and sorting.
+const DETAIL_TOOLS: f32 = 3.;
 
 pub(crate) struct DetailView {
     detail: Entity<Detail>,
@@ -126,6 +135,9 @@ pub(crate) struct DetailView {
     /// across rebuilds.
     moved: Option<(usize, Vec<music::TrackId>)>,
     shown: Option<ItemId>,
+    /// The favorites among the rows as the table last read them, see
+    /// `TrackSource::favorites_stamp`.
+    favorites: u64,
     context_menu: Option<Point<Pixels>>,
     cover_viewer: Entity<CoverViewer>,
     countdown_tick: Option<Task<()>>,
@@ -215,13 +227,15 @@ impl DetailView {
 
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, move |this, _, cx| {
-            // A favorites filter has to read the rows again to drop a song just unfavorited.
+            // The library also reports changes that leave these rows alone, and sorting a long
+            // playlist again for each of those would be wasted.
             if show_liked {
-                this.table.update(cx, |table, cx| {
-                    match table.delegate().source().favorites_only() {
-                        true => table.rebuild(cx),
-                        false => table.refresh(cx),
-                    }
+                let favorites = this.table.read(cx).delegate().source().favorites_stamp(cx);
+                let changed = this.favorites != favorites;
+                this.favorites = favorites;
+                this.table.update(cx, |table, cx| match changed {
+                    true => table.rebuild(cx),
+                    false => table.refresh(cx),
                 });
             }
             cx.notify();
@@ -330,6 +344,7 @@ impl DetailView {
             sorted: None,
             moved: None,
             shown: None,
+            favorites: 0,
             context_menu: None,
             cover_viewer,
             countdown_tick: None,
@@ -360,6 +375,15 @@ impl DetailView {
                 table.rebuild(cx);
             }
         });
+    }
+
+    /// Deals the Random sort a new order, so a refresh of the page reshuffles it.
+    pub(crate) fn reshuffle(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, _| {
+            table.delegate_mut().source_mut().reshuffle();
+        });
+        self.rebuild(cx);
+        cx.notify();
     }
 
     /// Rebuilds the rows with nothing picked, except the rows the listener just moved, which
@@ -553,7 +577,10 @@ impl DetailView {
             true => {
                 let gap = ACTION_GAP.to_pixels(window.rem_size());
                 let step = theme.metrics.control + gap;
-                let room = PageHero::room(self.width - theme.metrics.inset * 2., window, cx);
+                // The list's tools share the row with the buttons.
+                let tools = step * DETAIL_TOOLS + theme.metrics.pad * 2.;
+                let room =
+                    PageHero::room(self.width - theme.metrics.inset * 2., window, cx) - tools;
                 ((room - play.width(window, cx) - step) / step)
                     .floor()
                     .max(0.) as usize
@@ -573,6 +600,7 @@ impl DetailView {
         };
         let library = self.library_button(cx).filter(|_| fits());
         let download = self.download_button(cx).filter(|_| fits());
+        let spared = menu.is_some();
         let overflow = menu.map(|menu| {
             Picker::icon("detail-overflow", &self.popovers, "icons/ellipsis.svg")
                 .tooltip("common-more")
@@ -617,11 +645,14 @@ impl DetailView {
             .when_some(view_cover, |hero, on_cover| hero.on_cover_click(on_cover))
             .eyebrow(eyebrow)
             .meta(strip)
-            .action(play)
+            .play(play)
             .actions(shuffle)
-            .actions(library)
-            .actions(download)
+            .map(|hero| match spared {
+                true => hero.resting_actions(library).resting_actions(download),
+                false => hero.actions(library).actions(download),
+            })
             .actions(overflow)
+            .tools(self.toolbar.clone())
             .drag_start(move |event, window, cx| {
                 window.prevent_default();
                 view.update(cx, |this, cx| {
@@ -949,7 +980,7 @@ impl Render for DetailView {
                     // The countdown keeps its place while it is away, so the table stays the
                     // page's third child and its rows are measured from the same child each frame.
                     .child(div().when_some(countdown, |this, pill| {
-                        this.flex().px(inset).pb_6().child(pill)
+                        this.child(div().flex().px(inset).pb_6().child(pill))
                     }))
                     .table(&self.table)
                     .children(self.notices(cx))

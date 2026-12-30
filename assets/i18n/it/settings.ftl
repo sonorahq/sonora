@@ -422,8 +422,6 @@ settings-romanized-lyrics-detail = Mostra la pronuncia generata localmente per i
 settings-romanization-writing-systems = Sistemi di scrittura
 settings-lyrics-priority = Priorità dei servizi
 settings-lyrics-priority-detail = Sonora mostra i testi sincronizzati dalla fonte con priorità più alta che li possiede
-settings-lyrics-word-synced-first = Dai priorità ai testi sincronizzati per parola
-settings-lyrics-word-synced-first-detail = Mostra prima i testi sincronizzati parola per parola, anche se provengono da una fonte più in basso nell'elenco
 settings-lyrics-providers-detail = Scegli in quali servizi cercare i testi
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } selezionato

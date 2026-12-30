@@ -246,7 +246,7 @@ impl Workspace {
 }
 
 impl Shell for Workspace {
-    fn title_bar(&self, content: Option<AnyView>, cx: &App) -> TitleBarOptions {
+    fn title_bar(&self, cx: &App) -> TitleBarOptions {
         TitleBarOptions {
             navigation: true,
             sidebar_open: self.sidebar.read(cx).is_open(),
@@ -254,7 +254,6 @@ impl Shell for Workspace {
             // The page lies on the chrome as a sheet with its own edge.
             border: false,
             sheet: true,
-            content,
             transparent: false,
         }
     }
@@ -584,6 +583,10 @@ impl Render for Workspace {
                                                 true => this.entering(hidden),
                                                 false => this.veiled(hidden),
                                             })
+                                            // A see-through player bar blurs what lies past the
+                                            // window's foot too, so the zooming page draws on
+                                            // there and the bar never darkens at its edge.
+                                            .layer_scale_past_edges()
                                             .child(content),
                                     )
                                     .when(scrim > 0., |this| {

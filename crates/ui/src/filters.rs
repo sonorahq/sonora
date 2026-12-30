@@ -51,11 +51,11 @@ impl Filter {
         }
     }
 
-    /// Whether the menu leaves the filter out, see `FlagAxis::idle`.
-    pub fn idle(&self) -> bool {
+    /// How the menu lists the filter. A range is always offered.
+    pub fn offer(&self) -> Offer {
         match self {
-            Self::Range(_) => false,
-            Self::Flag(axis) => axis.idle,
+            Self::Range(_) => Offer::Active,
+            Self::Flag(axis) => axis.offer,
         }
     }
 }
@@ -147,9 +147,36 @@ pub struct FlagAxis {
     pub key: &'static str,
     pub label: SharedString,
     pub on: bool,
-    /// Whether turning the filter on would drop nothing, so the menu leaves it out. The axis is
-    /// listed all the same, which keeps its stored setting in step.
-    pub idle: bool,
+    /// How the menu lists the flag. A hidden one is an axis all the same, which keeps its stored
+    /// setting in step.
+    pub offer: Offer,
+}
+
+/// How the filter menu lists a flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// The flag can be flipped.
+    Active,
+    /// The other filters leave nothing for the flag to drop. Its row stays greyed out, so the menu
+    /// does not move under the pointer as they change.
+    Idle,
+    /// Nothing in the whole list is for the flag to drop, so it gets no row.
+    Hidden,
+}
+
+impl Offer {
+    /// How to list a flag that would drop `rows`, where `kept` says whether the other filters keep
+    /// one of them.
+    pub fn over<T>(rows: impl IntoIterator<Item = T>, kept: impl Fn(&T) -> bool) -> Self {
+        let mut offer = Self::Hidden;
+        for row in rows {
+            if kept(&row) {
+                return Self::Active;
+            }
+            offer = Self::Idle;
+        }
+        offer
+    }
 }
 
 #[derive(Clone)]
@@ -484,7 +511,7 @@ fn clamped_against_other(value: (f32, f32), handle: Handle, share: f32) -> (f32,
 
 #[cfg(test)]
 mod tests {
-    use super::{RangeAxis, Unit, snap};
+    use super::{Offer, RangeAxis, Unit, snap};
 
     fn axis(bounds: (f32, f32), value: (f32, f32)) -> RangeAxis {
         RangeAxis {
@@ -502,6 +529,13 @@ mod tests {
             values: Some(vec![1967., 1977., 1989., 2020.]),
             ..axis((1967., 2020.), (1967., 2020.))
         }
+    }
+
+    #[test]
+    fn a_flag_other_filters_make_useless_stays_listed() {
+        assert_eq!(Offer::over([1, 2], |row| *row == 2), Offer::Active);
+        assert_eq!(Offer::over([1, 2], |_| false), Offer::Idle);
+        assert_eq!(Offer::over([0; 0], |_| true), Offer::Hidden);
     }
 
     #[test]

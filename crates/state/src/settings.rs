@@ -38,6 +38,7 @@ use logic::lyrics::sources::{
     LYRICS_SOURCES, RomanizationScripts, lyrics_priority, place_lyrics_provider,
 };
 use logic::queue::gap_target;
+use lyrics::Preference;
 use lyrics::romanize::{Reading, Scripts};
 use music::{Codec, Quality, Transcode, WritingSystem};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
@@ -708,6 +709,8 @@ struct Lyrics {
     /// come from. The source order then only settles lyrics of the same kind. It took a new key
     /// when it came on by default, so settings saved while it was off pick up the new default.
     prefer_word_synced: bool,
+    /// Whether lyrics that tell the singers apart are shown ahead of the word-synced ones too.
+    prefer_duets: bool,
     local_files: bool,
     karaoke: bool,
     blur: bool,
@@ -916,9 +919,9 @@ impl PlayerBarIsland {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AccountIcon {
     /// The same person icon for every account.
-    #[default]
     Default,
     /// The logo of the provider in use, in the color of the icons beside it.
+    #[default]
     Provider,
     /// The picture of the signed-in account.
     Profile,
@@ -947,9 +950,9 @@ impl AccountIcon {
     /// Reads a saved choice, taking the default for missing or unknown ones.
     pub fn from_id(id: &str) -> Self {
         match id {
-            "provider" => Self::Provider,
+            "default" => Self::Default,
             "profile" => Self::Profile,
-            _ => Self::Default,
+            _ => Self::Provider,
         }
     }
 }
@@ -1182,6 +1185,7 @@ impl Default for Lyrics {
             },
             priority: lyrics_priority(&[]),
             prefer_word_synced: true,
+            prefer_duets: false,
             local_files: true,
             karaoke: true,
             blur: true,
@@ -1754,7 +1758,7 @@ impl AppSettings {
         &self.values.spotify.connect_custom_name
     }
 
-    /// Whether the player bar holds the Sessions button.
+    /// Whether any bar holds the Sessions button.
     pub fn sessions_button(&self) -> bool {
         self.panels().holds(Item::Sessions)
     }
@@ -1933,9 +1937,14 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    /// Whether lyrics timed word by word are shown ahead of any others, whatever their source.
-    pub fn lyrics_word_synced_first(&self) -> bool {
-        self.values.lyrics.prefer_word_synced
+    /// The kind of lyrics shown ahead of any others, whatever their source.
+    pub fn lyrics_preference(&self) -> Preference {
+        let lyrics = &self.values.lyrics;
+        match (lyrics.prefer_duets, lyrics.prefer_word_synced) {
+            (true, _) => Preference::Duets,
+            (false, true) => Preference::WordSynced,
+            (false, false) => Preference::SourceOrder,
+        }
     }
 
     pub fn lyrics_provider_enabled(&self, provider: &str) -> bool {
@@ -2770,8 +2779,9 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_lyrics_word_synced_first(&mut self, first: bool, cx: &mut Context<Self>) {
-        self.values.lyrics.prefer_word_synced = first;
+    pub fn set_lyrics_preference(&mut self, preference: Preference, cx: &mut Context<Self>) {
+        self.values.lyrics.prefer_word_synced = preference != Preference::SourceOrder;
+        self.values.lyrics.prefer_duets = preference == Preference::Duets;
         self.schedule_save(cx);
     }
 

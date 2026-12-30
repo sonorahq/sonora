@@ -420,8 +420,6 @@ settings-romanized-lyrics-detail = Tampilkan panduan pelafalan latin untuk siste
 settings-romanization-writing-systems = Sistem aksara
 settings-lyrics-priority = Prioritas sumber
 settings-lyrics-priority-detail = Sonora menampilkan lirik yang disinkronkan dari sumber dengan prioritas tertinggi yang memilikinya
-settings-lyrics-word-synced-first = Prioritaskan lirik yang disinkronkan per kata
-settings-lyrics-word-synced-first-detail = Tampilkan lirik yang disinkronkan per kata terlebih dahulu, bahkan dari sumber yang berada di urutan bawah dalam daftar
 settings-lyrics-providers-detail = Pilih layanan yang dicari untuk lirik
 settings-lyrics-providers-selected = { $count ->
    *[other] { $count } dipilih

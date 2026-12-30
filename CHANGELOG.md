@@ -9,10 +9,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Sort songs by release year in libraries, playlists and albums.
+- Sort playlists randomly or by Date liked, and blends by Date added.
+- Sort album tracks by artist, genre, added, liked or randomly.
 - Send your favorites to Last.fm, Libre.fm and ListenBrainz.
 - Animated covers from Subsonic servers play on the player and headers.
 - Lyrics follow the seek bar while you drag it.
 - Choose a separate font for lyrics.
+- Prioritize duet lyrics over the order of your lyrics sources.
 - Pick Fluid or Classic for the seek and volume bars.
 - Create smart playlists, folders and imports from the New playlist button.
 - Filter your playlists down to smart ones on Navidrome and Plex.
@@ -33,6 +37,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Choose the audio output device from the command line.
 - Match sample rate works on PipeWire and PulseAudio outputs.
 - The Windows installer shows the privacy policy.
+- Put the Sessions button in the title bar or the sidebar.
 
 ### Changed
 
@@ -41,6 +46,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Genres have colored cards of their own.
 - Shelves have page dots, and quick picks scroll sideways.
 - Page headers blend into the page as you scroll.
+- Search, filters and sorting moved from the title bar into page headers.
 - Covers have a thin outline, so black and white ones stand out.
 - An artist's releases show each album once, in its plain version.
 - Singles from an album no longer crowd an artist's releases.
@@ -49,6 +55,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Date liked shows when you favorited a song.
+- The fullscreen visualizer stays blurred in Lyrics and Queue.
 - Animations no longer jump by whole pixels on fast displays.
 - Player controls respond in Spotify Jams that Soloist plays.
 - Spotify recovers in seconds after your network drops, Jam links included.
@@ -78,6 +86,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Covers of YouTube videos are sharp in the fullscreen player.
 - Music plays over AirPlay on macOS without stopping every few seconds.
 - A song's radio no longer plays that song again.
+- Shuffled playlists keep all their songs after a restart.
+- Quick picks on Home fill up even if you have no liked songs.
+- YouTube Music sign-ins on Windows no longer expire within hours.
+- Songs you play on Spotify show in your Spotify history again.
+- Shuffle leaves played songs alone, and turning it off restores the order.
 
 ## [0.55.2] - 2026-12-27
 
