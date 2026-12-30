@@ -47,6 +47,8 @@ impl GenreView {
 
         cx.observe(&detail, |this, _, cx| {
             this.shelves.update(cx, |shelves, _| shelves.reset());
+            // Whether the page has a view toggle is known only once it has loaded.
+            this.toolbar.update(cx, |toolbar, cx| toolbar.rest(cx));
             cx.notify();
         })
         .detach();

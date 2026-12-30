@@ -1362,10 +1362,8 @@ impl Root {
             Destination::Customize => self.screens.customize.clone().into(),
         };
 
-        if let Some(toolbar) = toolbar
-            .as_ref()
-            .filter(|toolbar| self.toolbar.as_ref() != Some(toolbar))
-        {
+        // Library sections share a toolbar, so it rests on every move rather than on a new one.
+        if let Some(toolbar) = &toolbar {
             toolbar.update(cx, |toolbar, cx| toolbar.rest(cx));
         }
         self.toolbar = toolbar;
