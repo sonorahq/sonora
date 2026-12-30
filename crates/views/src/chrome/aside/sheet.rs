@@ -1406,7 +1406,7 @@ impl LyricsSheet {
                     let height = still
                         .then(|| laid_rows.row(row))
                         .flatten()
-                        .map(|bounds| bounds.size.height);
+                        .map(|bounds| snapped(bounds.size.height, window));
                     // A sung row standing still, laid out last frame at the size it has now, with
                     // the same lanes and with nothing of it animating then, redraws alone as the
                     // song moves while the body around it replays.
@@ -1431,7 +1431,7 @@ impl LyricsSheet {
                         && verse_touch == Touch::default())
                     .then(|| laid_rows.row(row))
                     .flatten()
-                    .map(|bounds| bounds.size.height);
+                    .map(|bounds| snapped(bounds.size.height, window));
                     items.push(Item::Verse(Box::new(VerseItem {
                         look,
                         translation,
@@ -1631,16 +1631,15 @@ impl LyricsSheet {
                         }
                         _ => None,
                     };
-                    let element = match replayed {
-                        Some(element) => element,
-                        None => {
+                    match (replayed, row.height) {
+                        (Some(element), Some(height)) => placed.push_tall(element, height),
+                        _ => {
                             let verse_line = self
                                 .verse_line(&row.look, window, cx)
                                 .when(row.traded, |this| this.mt(snapped(look.gap * 0.5, window)));
-                            adrift(verse_line, row.translation, row.traded)
+                            placed.push(adrift(verse_line, row.translation, row.traded));
                         }
-                    };
-                    placed.push(element);
+                    }
                 }
                 Item::Credit(credit) => placed.push(Self::credit_note(credit, verse_pad, &theme)),
             }

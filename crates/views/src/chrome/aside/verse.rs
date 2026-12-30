@@ -1850,7 +1850,7 @@ pub(super) struct LaidRows<'a> {
 }
 
 /// Where a row of the sheet stood among the scroller's children: the child it was drawn in, how
-/// far down that child it began, and its own height when the child stood for more rows than it.
+/// far down that child it began, and its height when it was given one rather than measured.
 #[derive(Clone, Copy)]
 pub(super) struct RowSlot {
     pub(super) child: usize,
