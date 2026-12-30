@@ -7,20 +7,18 @@ use gpui::SharedString;
 
 use crate::Language;
 
-/// Where one message or term stands in the FTL files of its locale.
+/// One message or term of an FTL file.
 struct Entry {
-    file: u8,
-    /// The name, with the leading `-` of a term.
-    name: u8,
-    start: u32,
-    end: u32,
+    /// With the leading `-` of a term.
+    name: &'static str,
+    /// The whole entry as the file spells it, its name included.
+    text: &'static str,
 }
 
 /// The messages of one language. Text with nothing to fill in is shared straight from the embedded
 /// file, and any other message is parsed when it is first drawn, so what never shows costs nothing.
 pub(crate) struct Locale {
     language: Language,
-    sources: &'static [(&'static str, &'static str)],
     /// Sorted by name.
     entries: Box<[Entry]>,
     /// The messages parsed so far, with every message and term they refer to.
@@ -33,12 +31,12 @@ impl Locale {
     }
 
     fn read(language: Language, sources: &'static [(&'static str, &'static str)]) -> Self {
-        let mut entries = Vec::new();
-        for (file, (_, source)) in sources.iter().enumerate() {
-            index(source, file as u8, &mut entries);
-        }
-        entries.sort_by_key(|entry| entry.name(sources));
-        entries.dedup_by_key(|entry| entry.name(sources));
+        let mut entries: Vec<Entry> = sources
+            .iter()
+            .flat_map(|(_, source)| entries(source))
+            .collect();
+        entries.sort_by_key(|entry| entry.name);
+        entries.dedup_by_key(|entry| entry.name);
 
         let mut parsed = FluentBundle::new_concurrent(vec![language.tag()]);
         parsed.set_use_isolating(false);
@@ -49,7 +47,6 @@ impl Locale {
         }
         Self {
             language,
-            sources,
             entries: entries.into(),
             parsed: RwLock::new(parsed),
         }
@@ -59,7 +56,7 @@ impl Locale {
     pub(crate) fn keys(&self) -> impl Iterator<Item = &'static str> {
         self.entries
             .iter()
-            .map(|entry| entry.name(self.sources))
+            .map(|entry| entry.name)
             .filter(|name| !name.starts_with('-'))
     }
 
@@ -70,7 +67,7 @@ impl Locale {
     /// The text of `key` with `args` filled in, or nothing when the locale lacks it.
     pub(crate) fn format(&self, key: &str, args: Option<&FluentArgs>) -> Option<SharedString> {
         let entry = self.find(key)?;
-        if let Some(text) = plain(entry.value(self.sources)) {
+        if let Some(text) = plain(entry.value()) {
             return Some(SharedString::new_static(text));
         }
 
@@ -106,12 +103,11 @@ impl Locale {
     /// by the bundle, which also ends a circle of references. One that is malformed never gets
     /// there, so nothing it refers to is followed.
     fn parse(&self, entry: &Entry, parsed: &mut FluentBundle<FluentResource>) {
-        let text = entry.text(self.sources);
-        let resource = match FluentResource::try_new(text.to_owned()) {
+        let resource = match FluentResource::try_new(entry.text.to_owned()) {
             Ok(resource) => resource,
             Err((_, errors)) => {
                 for error in errors {
-                    let (language, name) = (self.language.id(), entry.name(self.sources));
+                    let (language, name) = (self.language.id(), entry.name);
                     log::error!("i18n: cannot parse {name} of {language}: {error}");
                 }
                 return;
@@ -120,7 +116,7 @@ impl Locale {
         if parsed.add_resource(resource).is_err() {
             return;
         }
-        for name in words(entry.value(self.sources)) {
+        for name in words(entry.value()) {
             if let Some(entry) = self.find(name) {
                 self.parse(entry, parsed);
             }
@@ -128,73 +124,63 @@ impl Locale {
     }
 
     fn find(&self, name: &str) -> Option<&Entry> {
-        let at = self
-            .entries
-            .binary_search_by(|entry| entry.name(self.sources).cmp(name));
+        let at = self.entries.binary_search_by(|entry| entry.name.cmp(name));
         at.ok().map(|at| &self.entries[at])
     }
 }
 
 impl Entry {
-    fn text(&self, sources: &[(&str, &'static str)]) -> &'static str {
-        &sources[self.file as usize].1[self.start as usize..self.end as usize]
-    }
-
-    fn name(&self, sources: &[(&str, &'static str)]) -> &'static str {
-        &self.text(sources)[..self.name as usize]
-    }
-
     /// Everything behind the `=`.
-    fn value(&self, sources: &[(&str, &'static str)]) -> &'static str {
-        let rest = &self.text(sources)[self.name as usize..];
-        rest.split_once('=').map_or("", |(_, value)| value)
+    fn value(&self) -> &'static str {
+        self.text.split_once('=').map_or("", |(_, value)| value)
     }
 }
 
-/// Adds every message and term of an FTL file to `entries`. Each starts at the beginning of a line
-/// with its name followed by `=`, and lasts until the next line that starts one or a comment.
-fn index(source: &str, file: u8, entries: &mut Vec<Entry>) {
-    let mut open = false;
-    let mut start = 0;
+/// Every message and term of an FTL file. Each starts at the beginning of a line with its name
+/// followed by `=`, and lasts until the next line that starts one or a comment.
+fn entries(source: &'static str) -> Vec<Entry> {
+    let mut found = Vec::new();
+    let mut open: Option<(&'static str, usize)> = None;
+    let mut at = 0;
     for line in source.split_inclusive('\n') {
         let named = name(line);
         if (named.is_some() || line.starts_with('#'))
-            && open
-            && let Some(last) = entries.last_mut()
+            && let Some((name, start)) = open.take()
         {
-            last.end = start;
-            open = false;
+            let text = &source[start..at];
+            found.push(Entry { name, text });
         }
         if let Some(name) = named {
-            open = true;
-            entries.push(Entry {
-                file,
-                name,
-                start,
-                end: source.len() as u32,
-            });
+            open = Some((name, at));
         }
-        start += line.len() as u32;
+        at += line.len();
     }
+    if let Some((name, start)) = open {
+        let text = &source[start..];
+        found.push(Entry { name, text });
+    }
+    found
 }
 
-/// How long the name is that `line` starts with, if it starts a message or a term.
-fn name(line: &str) -> Option<u8> {
+/// The name `line` starts with, if it starts a message or a term.
+fn name(line: &str) -> Option<&str> {
     let bare = line.strip_prefix('-').unwrap_or(line);
     if !bare.starts_with(|letter: char| letter.is_ascii_alphabetic()) {
         return None;
     }
-    let end = bare.find(|letter| !in_name(letter))?;
-    let assigned = bare[end..].trim_start_matches(' ').starts_with('=');
-    let length = line.len() - bare.len() + end;
-    assigned.then(|| u8::try_from(length).ok()).flatten()
+    let end = line.len() - bare.len() + bare.find(|letter| !in_name(letter))?;
+    let (name, rest) = line.split_at(end);
+    rest.trim_start_matches(' ')
+        .starts_with('=')
+        .then_some(name)
 }
 
 fn in_name(letter: char) -> bool {
     letter.is_ascii_alphanumeric() || letter == '-' || letter == '_'
 }
 
-/// Every run of letters in `value` that could name a message or a term.
+/// Every run of letters in `value` that could name a message or a term. It takes ordinary words
+/// too, which at worst parses a message early.
 fn words(value: &str) -> impl Iterator<Item = &str> {
     value
         .split(|letter| !in_name(letter))

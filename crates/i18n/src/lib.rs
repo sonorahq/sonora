@@ -142,17 +142,19 @@ fn warn_unknown(key: &str) {
 }
 
 fn format(language: Language, key: &str, args: Option<&FluentArgs>) -> Option<SharedString> {
-    LOCALES
-        .get(language as usize)?
-        .get_or_init(|| open(language))
-        .format(key, args)
+    locale(language).format(key, args)
+}
+
+/// The messages of `language`, indexed at the first call.
+fn locale(language: Language) -> &'static Locale {
+    LOCALES[language as usize].get_or_init(|| open(language))
 }
 
 /// Indexes the messages of `language` and logs how many of them are drawn in English.
 fn open(language: Language) -> Locale {
     let locale = Locale::new(language);
     if language != Language::English && log::log_enabled!(log::Level::Warn) {
-        let untranslated: Vec<&str> = Locale::new(Language::English)
+        let untranslated: Vec<&str> = self::locale(Language::English)
             .keys()
             .filter(|key| !locale.contains(key))
             .collect();
