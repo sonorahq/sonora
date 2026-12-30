@@ -207,6 +207,7 @@ search-saved =
 song-eyebrow = 曲
 song-view-album = アルバムを表示
 song-on-album = { $album } に収録
+song-show-full-album = アルバム全体を表示
 song-similar = 似た曲
 song-waveform = 波形
 song-yours = あなたの再生記録
