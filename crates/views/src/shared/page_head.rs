@@ -5,13 +5,13 @@ use ui::{ActiveTheme as _, Label, Text};
 use crate::chrome::Toolbar;
 use crate::shared::hero::tools_overhang;
 
-/// The head of a page without a hero: its name, a fact about it and the page's
+/// The head of a page without a hero: its name, how much it holds and the page's
 /// tools at the right end. `Page::pinned_head` keeps it over the page.
 #[derive(IntoElement)]
 pub(crate) struct PageHead {
     id: ElementId,
     title: SharedString,
-    fact: Option<SharedString>,
+    count: Option<(usize, SharedString)>,
     tools: Option<Entity<Toolbar>>,
 }
 
@@ -20,7 +20,7 @@ impl PageHead {
         Self {
             id: id.into(),
             title: title.into(),
-            fact: None,
+            count: None,
             tools: None,
         }
     }
@@ -32,9 +32,10 @@ impl PageHead {
         metrics.control + metrics.pad * 4.
     }
 
-    /// A short muted fact after the name, such as how much the page holds.
-    pub(crate) fn fact(mut self, fact: impl Into<SharedString>) -> Self {
-        self.fact = Some(fact.into());
+    /// How much the page holds, as a bare number after the name, which already says of what.
+    /// Screen readers hear `said` instead.
+    pub(crate) fn count(mut self, count: usize, said: impl Into<SharedString>) -> Self {
+        self.count = Some((count, said.into()));
         self
     }
 
@@ -64,11 +65,15 @@ impl RenderOnce for PageHead {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(Label::new(self.title).heading((self.id.clone(), "title"), 1)),
                     )
-                    .children(self.fact.map(|fact| {
+                    .children(self.count.map(|(count, said)| {
                         div()
                             .text_size(theme.text(Text::Label))
                             .text_color(theme.muted_foreground)
-                            .child(Label::new(fact).spoken((self.id, "fact")))
+                            .child(
+                                Label::new(count.to_string())
+                                    .spoken((self.id, "count"))
+                                    .said(said),
+                            )
                     })),
             )
             .children(self.tools.map(|tools| {

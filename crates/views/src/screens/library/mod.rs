@@ -694,14 +694,14 @@ impl LibraryView {
     /// tall they stand.
     fn head(&self, cx: &App) -> (Pixels, PageHead) {
         let count = self.table(self.section).row_count(cx);
-        let (title, count) = match self.section {
+        let (title, said) = match self.section {
             Section::Songs => (t!("nav-songs"), t!("count-songs", count = count)),
             Section::Albums => (t!("nav-albums"), t!("count-albums", count = count)),
             Section::Playlists => (t!("nav-playlists"), t!("count-playlists", count = count)),
             Section::Artists => (t!("nav-artists"), t!("count-artists", count = count)),
         };
         let head = PageHead::new("library-head", title)
-            .when(!self.waiting(cx), |head| head.fact(count))
+            .when(!self.waiting(cx), |head| head.count(count, said))
             .tools(self.toolbar.clone());
         (PageHead::height(cx), head)
     }
