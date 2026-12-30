@@ -71,6 +71,9 @@ impl Springs {
     pub const BELT: SpringConfig = spring(0.4, 0.);
     /// The icon it replaced shrinking away, a little quicker.
     pub const SWAP_OUT: SpringConfig = spring(0.24, 0.);
+    /// The volume icon's waves and cross coming and going, however many of them a change moves
+    /// through.
+    pub const SPEAKER: SpringConfig = spring(0.4, 0.);
     /// Something large travelling to a new place, such as the playing cover flying into the
     /// fullscreen player or sliding aside for a panel.
     pub const FLIGHT: SpringConfig = spring(0.42, 0.);

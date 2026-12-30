@@ -52,6 +52,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Singles from an album no longer crowd an artist's releases.
 - An artist's favorites open as a page you can sort and filter.
 - The German translation is complete again.
+- The volume icon animates and shows more waves at higher volume.
 
 ### Fixed
 
