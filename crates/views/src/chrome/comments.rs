@@ -18,7 +18,7 @@ use gpui::{
 use i18n::t;
 use music::{Comment, TrackId};
 use router::{Destination, Link as _};
-use state::{CommentsState, Playback, PlaybackState, Shelf, Sonora};
+use state::{CommentsState, Playback, Shelf, Sonora};
 use ui::{
     ActiveTheme as _, Button, ClippedText, Dismiss, FORM_CONTEXT, FocusAfterFrame as _, Glass as _,
     Glowing as _, Input, Label, Perch, Scrollbar, Scroller, Skeleton, Smooth as _, Sprung, Submit,
@@ -224,10 +224,7 @@ impl Comments {
         // one on a song that does not play lands at its start
         let (at, moving) = match self.replying.as_ref().and_then(|comment| comment.at) {
             Some(at) => (at, false),
-            None if thread.of_playing() => (
-                playback.live_position(),
-                thread.wanted() && *playback.state() == PlaybackState::Playing,
-            ),
+            None if thread.of_playing() => (playback.live_position(), thread.follows_playback(cx)),
             None => (Duration::ZERO, false),
         };
         let moment = written.then(|| clock(at));
@@ -1553,12 +1550,8 @@ impl Pops {
 
     /// Whether playback moves through a song whose comments the panel shows.
     fn passing(&self, cx: &App) -> bool {
-        let sonora = Sonora::global(cx);
-        let thread = sonora.comments.read(cx);
-        thread.wanted()
-            && thread.of_playing()
-            && *thread.state() == CommentsState::Ready
-            && *sonora.playback.read(cx).state() == PlaybackState::Playing
+        let thread = Sonora::global(cx).comments.read(cx);
+        *thread.state() == CommentsState::Ready && thread.follows_playback(cx)
     }
 
     /// Puts up the run of the moment the listener played the song from by pressing `comment`'s,

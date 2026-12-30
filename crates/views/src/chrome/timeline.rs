@@ -194,10 +194,9 @@ impl Timeline {
         }
     }
 
-    /// Draws the slim seek line opened as far as `spread` says, or the full seek bar for `None`.
-    /// `low` rests the bubble on the thumb, for a row with no room over the line. It redraws
-    /// only when either changes.
-    pub fn spread(&mut self, spread: Option<f32>, low: bool, cx: &mut Context<Self>) {
+    /// Sets how far the slim line has opened and whether the bubble rests on the thumb, redrawing
+    /// only on change.
+    fn set_spread(&mut self, spread: Option<f32>, low: bool, cx: &mut Context<Self>) {
         if self.spread != spread || self.low != low {
             self.spread = spread;
             self.low = low;
@@ -214,13 +213,21 @@ impl Timeline {
         }
     }
 
-    /// `timeline` as a view that draws alone when it moves, so its frames leave the bar around it
-    /// as it is, and that draws along whenever the bar does. It is laid out at the height its
-    /// contents have anyway, so `spread` has to be told first whether the line is the slim one.
-    pub fn alone(timeline: &Entity<Self>, window: &Window, cx: &App) -> ViewElement<Entity<Self>> {
+    /// The seek row of the player bar: the slim line opened as far as `spread` says, or the full
+    /// seek bar for `None`. `low` rests the bubble on the thumb, for a row with no room over the
+    /// line. It draws alone when the position moves, and along with the bar whenever that draws.
+    pub fn in_bar(
+        timeline: &Entity<Self>,
+        spread: Option<f32>,
+        low: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> ViewElement<Entity<Self>> {
+        timeline.update(cx, |timeline, cx| timeline.set_spread(spread, low, cx));
+        // a view that draws alone needs its size told, so this is the one its contents have
         let row = timeline.read(cx);
         let bar = Scrubber::breadth(row.above(cx), cx);
-        let height = match row.spread {
+        let height = match spread {
             Some(_) => bar,
             None => {
                 let clocks = TextStyle {
