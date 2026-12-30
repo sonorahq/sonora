@@ -5,8 +5,8 @@ use ui::ActiveTheme as _;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, EventEmitter, Global, Pixels, Point, Render, SharedString, Task, TextRun,
-    Window, canvas, div,
+    App, Context, Entity, EventEmitter, Global, Pixels, Point, Render, SharedString,
+    StyleRefinement, Task, TextRun, TextStyle, ViewElement, Window, canvas, div,
 };
 use i18n::t;
 use state::{AppSettings, Playback, PlaybackState, SeekBarStyle, Sonora};
@@ -212,6 +212,35 @@ impl Timeline {
         if self.over.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// `timeline` as a view that draws alone when it moves, so its frames leave the bar around it
+    /// as it is, and that draws along whenever the bar does. It is laid out at the height its
+    /// contents have anyway, so `spread` has to be told first whether the line is the slim one.
+    pub fn alone(timeline: &Entity<Self>, window: &Window, cx: &App) -> ViewElement<Entity<Self>> {
+        let row = timeline.read(cx);
+        let bar = Scrubber::breadth(row.above(cx), cx);
+        let height = match row.spread {
+            Some(_) => bar,
+            None => {
+                let clocks = TextStyle {
+                    font_size: cx.theme().text(ui::Text::Tiny).into(),
+                    ..window.text_style()
+                };
+                bar.max(clocks.line_height_in_pixels(window.rem_size()))
+            }
+        };
+        timeline
+            .clone()
+            .cached(StyleRefinement::default().w_full().h(height))
+            .stale(true)
+            .island()
+    }
+
+    /// How far over the middle of the line its hit area reaches. The slim line stands just under
+    /// the title and artist, so it goes no higher than the gap between them.
+    fn above(&self, cx: &App) -> Option<Pixels> {
+        self.spread.map(|_| cx.theme().metrics.pad * LINE_DROP)
     }
 
     /// Whether the pointer rests over the seek bar, as of the last move the player bar handed on.
@@ -463,9 +492,7 @@ impl Render for Timeline {
             }
             None => (1., theme.foreground, 1.),
         };
-        // The slim line stands just under the title and artist, so its hit area reaches no
-        // higher than the gap between them.
-        let above = self.spread.map(|_| theme.metrics.pad * LINE_DROP);
+        let above = self.above(cx);
 
         div()
             .id(group_id)

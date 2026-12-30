@@ -259,6 +259,13 @@ pub struct Scrubber {
 }
 
 impl Scrubber {
+    /// How thick a bar lays out across its length, hit area included, for a view that has to say
+    /// its size before it draws. `above` is what the bar is given in [`Self::reach_above`].
+    pub fn breadth(above: Option<Pixels>, cx: &App) -> Pixels {
+        let reach = hit(cx.theme().metrics.pad);
+        above.map_or(reach, |above| above + reach / 2.)
+    }
+
     pub fn new(state: &ScrubberState, fraction: f32) -> Self {
         Self {
             base: div().id(ElementId::Name(state.id.clone())),
@@ -447,6 +454,7 @@ impl RenderOnce for Scrubber {
         let pad = cx.theme().metrics.pad;
         let view = window.current_view();
         let reach = hit(pad);
+        let breadth = Self::breadth(self.above, cx);
         let bubble_width = px((pad / px(1.) * BUBBLE).round());
         let popover = cx.theme().popover;
         let popover_border = cx.theme().border;
@@ -859,7 +867,7 @@ impl RenderOnce for Scrubber {
                     )
                 },
                 |this| match above {
-                    Some(above) => this.items_start().w_full().h(above + reach / 2.),
+                    Some(_) => this.items_start().w_full().h(breadth),
                     None if classic => this.items_center().w_full().h(reach),
                     None => this.items_start().w_full().h(reach).pt(middle),
                 },

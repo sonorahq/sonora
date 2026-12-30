@@ -1107,7 +1107,7 @@ impl Render for PlayerBar {
         let low = layout == PlayerBarLayout::Compact && !stacked;
         self.timeline
             .update(cx, |timeline, cx| timeline.spread(opened, low, cx));
-        let seek = self.timeline.clone();
+        let seek = Timeline::alone(&self.timeline, window, cx);
 
         let base = Self::surface(
             div()
