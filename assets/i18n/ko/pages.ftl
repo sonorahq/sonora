@@ -212,6 +212,7 @@ search-saved =
 song-eyebrow = 곡
 song-view-album = 앨범 보기
 song-on-album = { $album } 수록곡
+song-show-full-album = 전체 앨범 보기
 song-similar = 비슷한 곡
 song-waveform = 파형
 song-yours = 내 활동
