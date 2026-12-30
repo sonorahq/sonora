@@ -154,6 +154,8 @@ pub(crate) struct Toolbar {
     /// How wide the open field stands, and how far what shares its row has stepped aside.
     width: Sprung,
     covering: Sprung,
+    /// Whether the other tools folded away for the field and are not all back yet.
+    folded: bool,
 }
 
 impl Toolbar {
@@ -185,6 +187,7 @@ impl Toolbar {
             fit: Fit::default(),
             width: Sprung::at(0.),
             covering: Sprung::at(0.),
+            folded: false,
         }
     }
 
@@ -252,13 +255,17 @@ impl Toolbar {
     pub(crate) fn room(&self) -> impl IntoElement + use<> {
         let room = self.room.clone();
         canvas(
-            move |bounds, _, _| {
+            move |bounds, window, _| {
                 let width = bounds.size.width;
-                room.set(Some(Room {
+                let now = Some(Room {
                     beside: width,
                     whole: width,
                     spare: Pixels::ZERO,
-                }));
+                });
+                // The toolbar was laid out with the room of the frame before.
+                if room.replace(now) != now {
+                    window.request_animation_frame();
+                }
             },
             |_, _, _, _| {},
         )
@@ -359,6 +366,7 @@ impl Render for Toolbar {
             Some(tools) => tools(cx),
             None => Vec::new(),
         };
+        let shown = (self.clearance(), self.beside());
         let width = self.follow_fit(window, cx);
         let alone = self.open && self.fit.alone;
         let (mut leading, mut tools_after) = (Vec::new(), Vec::new());
@@ -385,11 +393,16 @@ impl Render for Toolbar {
             self.slots.sized(FIELD, self.open, width, field, window, cx)
         });
         self.slots.settle();
+        // The page read how opaque its own buttons may be before this frame's step.
+        if shown != (self.clearance(), self.beside()) {
+            window.request_animation_frame();
+        }
+        self.folded = alone || self.folded && !self.slots.resting();
 
         let field = field.flatten();
         let place = field.is_some().then_some(leading.len());
         // Tools that folded away for the field still count, or they would come right back.
-        let standing = field.is_none() || self.open && !alone;
+        let standing = !self.folded && (field.is_none() || self.open);
         let taken = self.taken.clone();
         let gap = rems(GAP).to_pixels(window.rem_size());
 

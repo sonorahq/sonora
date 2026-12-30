@@ -1494,7 +1494,10 @@ impl Column {
             Some(tools) => {
                 let now = tools.width.unwrap_or_default();
                 let closed = tools.toolbar.read(cx).closed(window).unwrap_or(now);
-                (now - overhang, closed - overhang + folding.aside / 2.)
+                match closed > Pixels::ZERO {
+                    true => (now - overhang, closed - overhang + folding.aside / 2.),
+                    false => (Pixels::ZERO, Pixels::ZERO),
+                }
             }
             None => (Pixels::ZERO, Pixels::ZERO),
         };

@@ -561,7 +561,7 @@ impl Render for TitleBar {
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         let controls = settings.window_controls() && !window_fullscreen;
         // Fullscreen hides the traffic lights, so the toggle sits as far from the left edge as
-        // the right sidebar's toggle does from the right.
+        // the account button does from the right.
         let inset =
             traffic_lights_inset(settings, height, window.zoom()).filter(|_| !window_fullscreen);
         let decorated = cfg!(not(target_os = "macos")) && controls;

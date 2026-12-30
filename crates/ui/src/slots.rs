@@ -113,6 +113,11 @@ impl Slots {
         (1. - level / CLEAR).clamp(0., 1.)
     }
 
+    /// Whether every control stands where it belongs, with none on its way in or out.
+    pub fn resting(&self) -> bool {
+        self.slots.values().all(|slot| slot.level.resting())
+    }
+
     /// Steps the slot under `key` towards shown or gone on `spring`, landing within `rest`. It
     /// answers how far open the slot stands, which a spring that overshoots takes past 0 or 1,
     /// whether it has come to rest, and the control's last width.
