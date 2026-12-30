@@ -35,7 +35,7 @@ pub enum Reply {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Value {
-    Current(Option<Current>),
+    Current(Option<Box<Current>>),
     Volume(u8),
     Muted(bool),
     Shuffle(bool),
@@ -55,6 +55,29 @@ pub enum Value {
     Liked(bool),
     /// The listener's playlists, as `sonora playlist list` prints them.
     Playlists(Vec<PlaylistSummary>),
+    /// Every track of a playlist in its own order, as `sonora playlist tracks` prints them.
+    Tracks(Vec<Track>),
+    /// The output devices the system offers, as `sonora outputs` lists them.
+    Outputs(Vec<Output>),
+    /// The output device chosen, `None` while Sonora follows the system's default.
+    Output(Option<Output>),
+}
+
+/// An audio output device as `sonora outputs` lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Output {
+    /// What `sonora output` takes to play on it.
+    pub id: String,
+    pub name: String,
+    /// What the system says of the device beyond its name.
+    pub detail: Option<String>,
+    /// Whether it is the device chosen in Sonora. None is while Sonora follows the system.
+    pub current: bool,
+    /// Whether it is the system's default right now.
+    pub system: bool,
+    /// Whether Sonora takes the device for itself for bit-perfect output. Such an entry can
+    /// carry the name of the shared one beside it.
+    pub direct: bool,
 }
 
 /// One playlist in `sonora playlist list`.
@@ -64,6 +87,10 @@ pub struct PlaylistSummary {
     pub name: String,
     pub public: bool,
     pub owned: bool,
+    /// Whether tracks can be added and removed: a playlist the listener owns or collaborates
+    /// on, unless the provider picks its tracks.
+    #[serde(default)]
+    pub editable: bool,
 }
 
 /// At most this many lines of lyrics are reported, from the start, so a very long text never
@@ -284,6 +311,29 @@ pub struct Current {
     /// The collection the track was queued from, `None` when it was queued on its own.
     #[serde(default)]
     pub origin: Option<Origin>,
+    /// How the track sounds here, `None` while another device plays it and while no player
+    /// is up.
+    #[serde(default)]
+    pub audio: Option<Box<Audio>>,
+}
+
+/// The track's way from its source to the output device, as `sonora current` prints it. Whatever
+/// is not known is `None`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Audio {
+    /// `flac`, `alac`, `pcm`, `aac`, `vorbis`, `mp3` or `opus`.
+    pub codec: Option<String>,
+    /// The rate the track decodes to, in hertz.
+    pub sample_rate: Option<u32>,
+    /// Only a lossless codec has one.
+    pub bit_depth: Option<u8>,
+    /// The bit rate of a lossy codec, in kilobits a second.
+    pub bitrate: Option<u32>,
+    /// Whether the server converted its file before sending it. `None` for a service that
+    /// streams its own encodes.
+    pub transcoded: Option<bool>,
+    /// The device the sound plays on, by the name the app shows.
+    pub output_device: Option<String>,
 }
 
 /// A collection a track plays from, as `sonora current` prints it.
@@ -311,6 +361,8 @@ pub enum OriginKind {
     PlaylistRadio,
     /// The radio of the artist the id names.
     ArtistRadio,
+    /// A station of the provider's own, which plays on without end.
+    Station,
     /// The liked songs of the library.
     Liked,
     /// The local library.
@@ -337,6 +389,10 @@ pub struct Track {
     pub cover: Option<String>,
     /// In whole seconds, which is as fine as most providers report it.
     pub duration: u64,
+    /// The track's web page at the provider. `None` for a file, a radio station and a track
+    /// without one.
+    #[serde(default)]
+    pub link: Option<String>,
 }
 
 /// Why the running Sonora refused a request. Each is turned into a Fluent message on the
@@ -374,13 +430,23 @@ pub enum Failure {
     Busy,
     /// The provider refused a favorite update.
     FavoriteUpdateFailed,
+    /// The provider refused a playlist change, or could not be reached for it.
+    PlaylistUpdateFailed,
+    /// This track cannot go in the playlist: files only go in a local playlist, and the
+    /// provider's tracks only in one of its own.
+    ForeignTrack(String),
+    /// No output device goes by this id or name.
+    UnknownOutput(String),
+    /// The output device, by name, would not open.
+    OutputFailed(String),
     /// A search to queue the best hit of found nothing.
     NothingFound(String),
     /// Another device has playback, and its queue is read-only here.
     SteeredReadOnly,
     /// The account changed while the command was waiting, so it was not applied.
     AccountChanged,
-    /// The provider picks this playlist's tracks, so none can be added or removed by hand.
+    /// The playlist belongs to someone else or its provider picks the tracks, so none can be
+    /// added or removed by hand.
     ReadOnlyPlaylist,
     /// No upcoming row in the queue carries this id.
     UnknownQueueEntry(String),
@@ -461,6 +527,7 @@ mod tests {
                 album: "album".to_owned(),
                 cover: None,
                 duration: 60,
+                link: None,
             },
             kind,
             uid: None,

@@ -11,6 +11,8 @@ pub struct Navigation {
     at: usize,
     /// The settings destination last on show, which opening settings again returns to.
     last_settings: Option<Destination>,
+    /// Whether Back or Forward led to the current page.
+    returned: bool,
 }
 
 impl EventEmitter<NavigationEvent> for Navigation {}
@@ -21,6 +23,7 @@ impl Navigation {
             trail: vec![start],
             at: 0,
             last_settings: None,
+            returned: false,
         }
     }
 
@@ -34,6 +37,11 @@ impl Navigation {
 
     pub fn can_go_forward(&self) -> bool {
         self.at + 1 < self.trail.len()
+    }
+
+    /// Whether Back or Forward led here, so a page can stand where it was left.
+    pub fn returned(&self) -> bool {
+        self.returned
     }
 
     pub fn go(&mut self, destination: Destination, cx: &mut Context<Self>) {
@@ -50,7 +58,7 @@ impl Navigation {
                 self.at = self.trail.len() - 1;
             }
         }
-        self.arrive(cx);
+        self.arrive(false, cx);
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -58,7 +66,7 @@ impl Navigation {
             return;
         }
         self.at -= 1;
-        self.arrive(cx);
+        self.arrive(true, cx);
     }
 
     /// Replaces the current page without leaving its stale destination in navigation history.
@@ -67,7 +75,13 @@ impl Navigation {
             return;
         }
         self.trail[self.at] = destination;
-        self.arrive(cx);
+        self.arrive(false, cx);
+    }
+
+    /// Changes what the page on show is remembered as, without a move, so Back and Forward bring it
+    /// back the way the listener left it.
+    pub fn amend(&mut self, destination: Destination) {
+        self.trail[self.at] = destination;
     }
 
     /// Returns from a drill-in to `parent`. Stepping back keeps the trail free of a parent,
@@ -99,10 +113,11 @@ impl Navigation {
             return;
         }
         self.at += 1;
-        self.arrive(cx);
+        self.arrive(true, cx);
     }
 
-    fn arrive(&mut self, cx: &mut Context<Self>) {
+    fn arrive(&mut self, returned: bool, cx: &mut Context<Self>) {
+        self.returned = returned;
         if self.current().in_settings() {
             self.last_settings = Some(self.current());
         }

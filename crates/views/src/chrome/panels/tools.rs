@@ -2,16 +2,26 @@
 //! implementation here and one line in [`tool`], and the bars, the customize page and the drag
 //! that arranges them ask the tool rather than knowing the item.
 
-use gpui::{App, Window};
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Pixels, Window, svg};
 use input::{
-    OpenSearch, ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics, TogglePowerbar,
-    ToggleQueue,
+    OpenMiniPlayer, OpenSearch, ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics,
+    TogglePowerbar, ToggleQueue,
 };
+use music::Contributor;
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
-use state::{Item, SideTab, Slot, Sonora};
+use state::{AccountIcon, Item, SessionState, SideTab, Slot, Sonora};
+use ui::ActiveTheme as _;
 
-use crate::chrome::SidebarRight;
+use crate::chrome::{SidebarRight, jam};
+use crate::shared::marks::ProviderMark;
 use crate::shared::nav::{any_stations, entry_offered};
+
+/// How large a provider's logo draws on the account button, as a share of an icon. A logo fills
+/// its whole box where an icon keeps a margin, so it takes less room than one.
+const ACCOUNT_LOGO: f32 = 0.875;
+/// How wide the profile picture on the account button is, as a share of an icon.
+const ACCOUNT_PICTURE: f32 = 1.25;
 
 /// How an item draws in a slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +42,12 @@ pub(crate) trait Tool {
     /// The icon standing for the item.
     fn icon(&self) -> &'static str;
 
+    /// What the item draws in place of its icon now, sized to stand among icons `side` wide, or
+    /// `None` while it draws the icon.
+    fn picture(&self, _side: Pixels, _cx: &App) -> Option<AnyElement> {
+        None
+    }
+
     /// The page the item opens, if it opens one.
     fn route(&self) -> Option<Destination> {
         None
@@ -50,13 +66,20 @@ pub(crate) trait Tool {
         Some(destination.same_section(&router::trail(cx).read(cx).current()))
     }
 
-    /// Whether a lit item takes the selected look along a bar, rather than only full ink.
+    /// Whether a lit item takes the selected look, rather than only full ink.
     fn selects(&self) -> bool {
         true
     }
 
     /// Whether a press does anything now.
     fn enabled(&self, _cx: &App) -> bool {
+        true
+    }
+
+    /// Whether the item stays beside the leave button while the fullscreen player covers the
+    /// bar's end slot. The right panel's tabs and the Sessions picker have places of their own
+    /// there.
+    fn follows_fullscreen(&self) -> bool {
         true
     }
 
@@ -99,12 +122,14 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Forward => &Forward,
         Item::Refresh => &Refresh,
         Item::Fullscreen => &Fullscreen,
+        Item::MiniPlayer => &MiniPlayer,
         Item::Lyrics => &Side(SideTab::Lyrics),
         Item::Queue => &Side(SideTab::Queue),
         Item::Members => &Side(SideTab::Members),
         Item::Comments => &Side(SideTab::Comments),
         Item::Sessions => &Sessions,
         Item::QuickSearch => &QuickSearch,
+        Item::Account => &Account,
         Item::Separator => &Separator,
     }
 }
@@ -186,7 +211,7 @@ impl Tool for Releases {
     }
 
     fn icon(&self) -> &'static str {
-        "icons/bell.svg"
+        "icons/layout-grid.svg"
     }
 
     fn route(&self) -> Option<Destination> {
@@ -372,6 +397,23 @@ impl Tool for Fullscreen {
     }
 }
 
+/// Opens the always-on-top mini player window.
+struct MiniPlayer;
+
+impl Tool for MiniPlayer {
+    fn label(&self) -> &'static str {
+        "mini-player-new"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/picture-in-picture-2.svg"
+    }
+
+    fn press(&self, window: &mut Window, cx: &mut App) {
+        window.dispatch_action(Box::new(OpenMiniPlayer), cx);
+    }
+}
+
 /// A tab of the right panel, shown only while the window has room for the panel.
 struct Side(SideTab);
 
@@ -411,6 +453,10 @@ impl Tool for Side {
         Some(settings.sidebar_right_open() && settings.sidebar_right_tab() == self.0)
     }
 
+    fn follows_fullscreen(&self) -> bool {
+        false
+    }
+
     fn press(&self, window: &mut Window, cx: &mut App) {
         match self.0 {
             SideTab::Lyrics => window.dispatch_action(Box::new(ToggleLyrics), cx),
@@ -421,8 +467,8 @@ impl Tool for Side {
     }
 }
 
-/// The Sessions picker, which the player bar draws itself. It shows once there is something to
-/// connect to, and is lit while a session, a Jam or playback elsewhere is on.
+/// The Sessions picker, which each bar draws itself since its menu has state. It shows once there
+/// is something to connect to, and is lit while a session, a Jam or playback elsewhere is on.
 struct Sessions;
 
 impl Tool for Sessions {
@@ -439,13 +485,17 @@ impl Tool for Sessions {
         sonora.devices.read(cx).available() || sonora.listening.read(cx).available(cx)
     }
 
+    fn follows_fullscreen(&self) -> bool {
+        false
+    }
+
     fn on(&self, cx: &App) -> Option<bool> {
         let sonora = Sonora::global(cx);
         let devices = sonora.devices.read(cx);
         let connect = devices.available();
         Some(
             sonora.listening.read(cx).room().is_some()
-                || (connect && (devices.jam().is_some() || devices.elsewhere().is_some())),
+                || (connect && (devices.jam().is_some() || devices.away().is_some())),
         )
     }
 
@@ -471,6 +521,68 @@ impl Tool for QuickSearch {
 
     fn press(&self, window: &mut Window, cx: &mut App) {
         window.dispatch_action(Box::new(TogglePowerbar), cx);
+    }
+}
+
+/// The account button, which the title bar draws itself since its menu has state. It stands for
+/// the account in use, so it always takes full ink.
+struct Account;
+
+impl Tool for Account {
+    fn label(&self) -> &'static str {
+        "tool-account"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/circle-user-round.svg"
+    }
+
+    /// What the settings chose for the button. The icon shows instead when that has nothing to
+    /// show: the logo while Offline is the source, and the picture for a guest or before the
+    /// account is signed in.
+    fn picture(&self, side: Pixels, cx: &App) -> Option<AnyElement> {
+        let sonora = Sonora::global(cx);
+        let session = sonora.session.read(cx);
+        if session.local_only() {
+            return None;
+        }
+        match sonora.settings.read(cx).account_icon() {
+            AccountIcon::Person => None,
+            AccountIcon::Provider => {
+                let mark = ProviderMark::of(session.provider_slug()?);
+                Some(
+                    svg()
+                        .path(icons::path(mark.logo()))
+                        .size(side * ACCOUNT_LOGO * mark.evened())
+                        .flex_none()
+                        .text_color(cx.theme().foreground)
+                        .into_any_element(),
+                )
+            }
+            AccountIcon::Profile => match session.state() {
+                SessionState::SignedIn(profile) if !session.guest() => {
+                    let who = Contributor {
+                        id: profile.page.clone().unwrap_or_else(|| profile.id.clone()),
+                        name: profile.display_name.clone(),
+                        avatar: profile.avatar.clone(),
+                    };
+                    Some(jam::adder_face(&who, side * ACCOUNT_PICTURE))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    fn on(&self, _cx: &App) -> Option<bool> {
+        Some(true)
+    }
+
+    fn selects(&self) -> bool {
+        false
+    }
+
+    fn pressable(&self) -> bool {
+        false
     }
 }
 

@@ -280,4 +280,3 @@ toast-sample-save-failed-detail = Server odpověděl 503 Service Unavailable
 toast-sample-lasting = Toto oznámení zůstane, dokud ho nezavřeš
 toast-sample-burst = Oznámení číslo { $name }
 toast-scrobble-key-refused = { $name } odmítl tvůj API klíč
-toast-scrobble-key-refused-note = Od 1. prosince 2026 Last.fm přijímá jen účty Last.fm Pro.

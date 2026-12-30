@@ -20,8 +20,8 @@ use state::{
 use ui::FocusAfterFrame as _;
 use ui::{
     Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
-    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Spin, Submit, Unfold,
-    Vacancy, ease_out_quad, paced, snapped,
+    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Smooth as _, Spin,
+    Submit, Unfold, Vacancy, ease_out_quad, paced, snapped,
 };
 
 use crate::chrome::{Chrome, OutputPicker};
@@ -72,7 +72,6 @@ const MARK_HOLD: Duration = Duration::from_millis(1400);
 const MARK_FADE: Duration = Duration::from_millis(900);
 /// The picker keys the page's render watches, shared with the rows that open them.
 const LANGUAGES: &str = "languages";
-const TYPEFACES: &str = "typefaces";
 /// The shortcut that puts the caret in the search field, whose key the field shows.
 const OPEN_FILTER: &str = "open-filter";
 /// How often the storage section measures the cache and the downloads again while its tab shows.
@@ -93,9 +92,12 @@ enum Slot {
     Stations,
     Theme,
     Adaptive,
+    SystemAccent,
     CommunityThemes,
     Icons,
     Corners,
+    /// How large the whole interface draws, as a stepper of percents.
+    Scale,
     /// The typeface and the text size, chosen in one row.
     Font,
     /// The image laid behind the whole window: its file's name, and the buttons that pick
@@ -114,6 +116,7 @@ enum Slot {
     PlayerBarIslandPage,
     PlayerBarTransparent,
     PlayerBarTimeLeft,
+    SeekBarStyle,
     FullscreenControlsAutohide,
     OsFullscreen,
     Lyrics,
@@ -121,11 +124,13 @@ enum Slot {
     BlurLyrics,
     ScrollPlainLyrics,
     Romanized,
+    RomanizedFirst,
+    LyricsFont,
     PanelLyricsSize,
     FullscreenLyricsSize,
     LyricsSources,
     LyricsPriority,
-    WordSyncedFirst,
+    LyricsPreference,
     LyricsForLocal,
     Normalisation,
     Gapless,
@@ -166,6 +171,8 @@ enum Slot {
     DiscordCoverServer,
     /// Every scrobbling service, as cards.
     Scrobbles,
+    /// Sharing favorites with the scrobbling service at this place in the list of services.
+    ScrobbleFavorites(usize),
     ScrobbleProvider,
     /// The shortcut at this place in `input::shortcuts`.
     Keybind(usize),
@@ -174,6 +181,7 @@ enum Slot {
     LaunchAtLogin,
     Provider,
     Panels,
+    AccountIcon,
     RowSize,
     Language,
     Tray,
@@ -315,6 +323,9 @@ pub struct SettingsView {
     /// The fields of a sign-in to a server of the user's own.
     credentials: Credentials,
     credentials_for: Option<&'static str>,
+    /// Whether the credentials dialog edits the stored sign-in of `credentials_for` rather than
+    /// making a new one.
+    editing_credentials: bool,
     secret: Entity<Input>,
     manual_secret: Option<(&'static str, &'static str)>,
     scrobbling: Entity<Scrobbling>,
@@ -326,8 +337,8 @@ pub struct SettingsView {
     sessions_server: Entity<Input>,
     /// The address of the listener's own cover server for the Discord status.
     cover_server: Entity<Input>,
-    /// The service whose link dialog is open, by slug.
-    scrobble_prompt: Option<&'static str>,
+    /// The service whose link dialog is open, by slug, and what the dialog asks for.
+    scrobble_prompt: Option<(&'static str, scrobble::Link)>,
     /// The provider whose sign-in choice is up, by slug and name.
     sign_in_for: Option<(&'static str, &'static str)>,
     /// Holds the key focus while a dialog is up, so escape reaches the page and closes it,
@@ -560,6 +571,7 @@ impl SettingsView {
             deleting_theme: None,
             credentials: Credentials::new(cx),
             credentials_for: None,
+            editing_credentials: false,
             secret: cx.new(|cx| Input::new("login-cookie-hint", cx)),
             manual_secret: None,
             sign_in_for: None,
@@ -1044,6 +1056,10 @@ impl SettingsView {
             ),
             Slot::Provider => (t!("settings-provider"), t!("settings-provider-detail")),
             Slot::Panels => (t!("panels-customize"), t!("settings-panels-detail")),
+            Slot::AccountIcon => (
+                t!("settings-account-icon"),
+                t!("settings-account-icon-detail"),
+            ),
             Slot::RowSize => (t!("settings-row-size"), t!("settings-row-size-detail")),
             Slot::Language => (t!("settings-language"), t!("settings-language-detail")),
             Slot::Tray => (
@@ -1078,6 +1094,10 @@ impl SettingsView {
             Slot::SubsonicLibrary => (t!("settings-subsonic-library"), SharedString::default()),
             Slot::Theme => (t!("settings-theme"), t!("settings-theme-detail")),
             Slot::Adaptive => (t!("settings-adaptive"), t!("settings-adaptive-detail")),
+            Slot::SystemAccent => (
+                t!("settings-system-accent"),
+                t!("settings-system-accent-detail"),
+            ),
             Slot::CommunityThemes => (
                 t!("settings-theme-explore"),
                 t!("settings-theme-explore-detail"),
@@ -1113,6 +1133,10 @@ impl SettingsView {
             Slot::PlayerBarTimeLeft => (
                 t!("settings-player-bar-time-left"),
                 t!("settings-player-bar-time-left-detail"),
+            ),
+            Slot::SeekBarStyle => (
+                t!("settings-seek-bar-style"),
+                t!("settings-seek-bar-style-detail"),
             ),
             Slot::VisualizerScreens => (
                 t!("settings-visualizer-screens"),
@@ -1151,6 +1175,10 @@ impl SettingsView {
                 t!("settings-os-fullscreen"),
                 t!("settings-os-fullscreen-detail"),
             ),
+            Slot::LyricsFont => (
+                t!("settings-lyrics-font"),
+                t!("settings-lyrics-font-detail"),
+            ),
             Slot::PanelLyricsSize => (
                 t!("settings-panel-lyrics-size"),
                 t!("settings-panel-lyrics-size-detail"),
@@ -1177,6 +1205,7 @@ impl SettingsView {
                 )
                 .into(),
             ),
+            Slot::Scale => (t!("settings-scale"), t!("settings-scale-detail")),
             Slot::Motion => (t!("settings-motion"), t!("settings-motion-detail")),
             Slot::Pace => (t!("settings-pace"), t!("settings-pace-detail")),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -1277,9 +1306,9 @@ impl SettingsView {
                 t!("settings-lyrics-priority"),
                 t!("settings-lyrics-priority-detail"),
             ),
-            Slot::WordSyncedFirst => (
-                t!("settings-lyrics-word-synced-first"),
-                t!("settings-lyrics-word-synced-first-detail"),
+            Slot::LyricsPreference => (
+                t!("settings-lyrics-preference"),
+                t!("settings-lyrics-preference-detail"),
             ),
             Slot::Lyrics => (t!("settings-lyrics"), t!("settings-lyrics-detail")),
             Slot::Karaoke => (
@@ -1289,6 +1318,10 @@ impl SettingsView {
             Slot::Romanized => (
                 t!("settings-romanized-lyrics"),
                 t!("settings-romanized-lyrics-detail"),
+            ),
+            Slot::RomanizedFirst => (
+                t!("settings-romanized-first"),
+                t!("settings-romanized-first-detail"),
             ),
             Slot::LyricsForLocal => (
                 t!("settings-lyrics-for-local-files"),
@@ -1325,6 +1358,8 @@ impl SettingsView {
                     "settings-discord-detail",
                     "settings-discord-name",
                     "settings-discord-name-detail",
+                    "settings-discord-display",
+                    "settings-discord-display-detail",
                     "settings-discord-badge",
                     "settings-discord-badge-detail",
                     "settings-discord-buttons",
@@ -1360,6 +1395,7 @@ impl SettingsView {
             ),
             Slot::DiscordCoverServer => (t!("common-server-address"), SharedString::default()),
             Slot::Scrobbles => self.scrobbles_meta(cx),
+            Slot::ScrobbleFavorites(index) => self.scrobble_favorites_meta(index, cx)?,
             Slot::ScrobbleProvider => self.scrobble_provider_meta(cx)?,
             Slot::Keybind(index) => self.keybind_meta(index, cx)?,
             Slot::KeybindsReset => (t!("keybinds-reset-all"), SharedString::default()),
@@ -1390,6 +1426,7 @@ impl SettingsView {
             Slot::LaunchAtLogin => self.launch_at_login_row(cx),
             Slot::Provider => self.provider_row(cx),
             Slot::Panels => self.panels_row(cx),
+            Slot::AccountIcon => self.account_icon_row(cx),
             Slot::RowSize => self.row_size_row(cx),
             Slot::Language => self.language_row(cx),
             Slot::Tray => self.tray_row(cx),
@@ -1405,10 +1442,11 @@ impl SettingsView {
             Slot::Stations => self.stations(cx),
             Slot::Theme | Slot::Icons | Slot::Corners => div().into_any_element(),
             Slot::Adaptive => self.adaptive_row(cx),
+            Slot::SystemAccent => self.system_accent_row(cx),
             Slot::CommunityThemes => self.community_themes_row(cx),
             Slot::Ambient => self.ambient_row(cx),
             Slot::Visualizer => self.visualizer_row(cx),
-            Slot::PlayerBarLayout => div().into_any_element(),
+            Slot::PlayerBarLayout | Slot::SeekBarStyle => div().into_any_element(),
             Slot::PlayerBarIsland => self.player_bar_island_row(cx),
             Slot::PlayerBarIslandPage => self.player_bar_island_page_row(cx),
             Slot::PlayerBarTransparent => self.player_bar_transparent_row(cx),
@@ -1420,10 +1458,12 @@ impl SettingsView {
             Slot::Blur => self.blur_row(cx),
             Slot::FullscreenControlsAutohide => self.fullscreen_controls_autohide_row(cx),
             Slot::OsFullscreen => self.os_fullscreen_row(cx),
+            Slot::LyricsFont => self.lyrics_font_row(cx),
             Slot::PanelLyricsSize => self.panel_lyrics_size_row(cx),
             Slot::FullscreenLyricsSize => self.fullscreen_lyrics_size_row(cx),
             Slot::BlurLyrics => self.blur_lyrics_row(cx),
             Slot::ScrollPlainLyrics => self.scroll_plain_lyrics_row(cx),
+            Slot::Scale => self.scale_row(cx),
             Slot::Font => self.font_row(cx),
             Slot::Motion => self.motion_row(cx),
             Slot::Pace => self.pace_row(cx),
@@ -1460,10 +1500,11 @@ impl SettingsView {
             Slot::SoundEnhancer => self.sound_enhancer_row(cx),
             Slot::LyricsSources => self.lyrics_sources_row(cx),
             Slot::LyricsPriority => self.lyrics_priority(cx),
-            Slot::WordSyncedFirst => self.word_synced_first_row(cx),
+            Slot::LyricsPreference => self.lyrics_preference_row(cx),
             Slot::Lyrics => self.lyrics_row(cx),
             Slot::Karaoke => self.karaoke_lyrics_row(cx),
             Slot::Romanized => self.romanized_lyrics_row(cx),
+            Slot::RomanizedFirst => self.romanized_first_row(cx),
             Slot::LyricsForLocal => self.lyrics_for_local_files_row(cx),
             Slot::SpotifyConnect => self.spotify_connect_row(cx),
             Slot::SpotifyConnectName => self.spotify_connect_name_row(cx),
@@ -1476,6 +1517,7 @@ impl SettingsView {
             Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
             Slot::DiscordCoverServer => self.discord_cover_server_row(cx),
             Slot::Scrobbles => div().into_any_element(),
+            Slot::ScrobbleFavorites(index) => self.scrobble_favorites_row(index, cx),
             Slot::ScrobbleProvider => self.scrobble_provider_row(cx),
             Slot::Keybind(index) => self.keybind_row(index, cx),
             Slot::KeybindsReset => self.keybinds_reset_row(cx),
@@ -1499,6 +1541,7 @@ impl SettingsView {
             Slot::Icons => self.icon_cards(window, cx),
             Slot::Corners => self.corner_cards(window, cx),
             Slot::PlayerBarLayout => self.player_bar_cards(window, cx),
+            Slot::SeekBarStyle => self.seek_bar_cards(window, cx),
             Slot::StreamQuality => self.quality_cards(window, cx),
             slot => self.slot_element(slot, window, cx),
         }
@@ -1571,7 +1614,7 @@ impl SettingsView {
                     .absolute()
                     .inset_0()
                     .mx_neg_3()
-                    .rounded(theme.radius)
+                    .smooth(theme.radius)
                     .bg(theme.table_active.opacity(level)),
             )
             .child(element)
@@ -1872,7 +1915,7 @@ impl SettingsView {
             .aria_position_in_set(index + 1)
             .aria_size_of_set(count)
             .fallback(tab.icon())
-            .meta(place)
+            .meta(ui::ClippedText::new("meta", place))
             .press(cx.listener(move |this, _, window, cx| this.open_result(page, slot, window, cx)))
     }
 
@@ -1896,10 +1939,12 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Starts reading the installed fonts the first time the typeface picker could need them.
+    /// Starts reading the installed fonts the first time a font picker could need them.
     fn load_fonts(&mut self, cx: &mut Context<Self>) {
-        let picking = self.popovers.shows(TYPEFACES);
-        let wanted = self.page.tab() == SettingsTab::Appearance || picking;
+        let wanted = matches!(
+            self.page.tab(),
+            SettingsTab::Appearance | SettingsTab::Lyrics
+        ) || self.picking_typeface().is_some();
         if !wanted || self.installed.is_some() || self.loading_fonts {
             return;
         }
@@ -1917,12 +1962,8 @@ impl SettingsView {
                 this.font_task = None;
                 // the picker may already be open on an empty list: put the
                 // cursor on the chosen face now that it can be found
-                if this.popovers.shows(TYPEFACES) {
-                    let chosen = this.settings.read(cx).font();
-                    let place = this
-                        .typeface_entries()
-                        .iter()
-                        .position(|name| name.as_ref() == chosen);
+                if let Some(typeface) = this.picking_typeface() {
+                    let place = this.typeface_place(typeface, cx);
                     this.typefaces.place(place, cx);
                 }
                 cx.notify();
@@ -1960,15 +2001,12 @@ impl Render for SettingsView {
             self.languages.sync(false, None, window, cx);
         }
 
-        if self.popovers.shows(TYPEFACES) {
-            let chosen_typeface = self.settings.read(cx).font();
-            let typeface_selected = self
-                .typeface_entries()
-                .iter()
-                .position(|name| name.as_ref() == chosen_typeface);
-            self.typefaces.sync(true, typeface_selected, window, cx);
-        } else {
-            self.typefaces.sync(false, None, window, cx);
+        match self.picking_typeface() {
+            Some(typeface) => {
+                let selected = self.typeface_place(typeface, cx);
+                self.typefaces.sync(true, selected, window, cx);
+            }
+            None => self.typefaces.sync(false, None, window, cx),
         }
 
         let accounts = match self.session.read(cx).state() {
@@ -2072,8 +2110,8 @@ impl Render for SettingsView {
             .when(self.credentials_for.is_some(), |this| {
                 this.child(self.credentials_prompt(cx).into_any_element())
             })
-            .when_some(self.scrobble_prompt, |this, service| {
-                this.child(self.scrobble_modal(service, cx).into_any_element())
+            .when_some(self.scrobble_prompt, |this, (service, link)| {
+                this.child(self.scrobble_modal(service, link, cx).into_any_element())
             })
             .when_some(sign_in_for, |this, (slug, provider)| {
                 this.child(self.sign_in_prompt(slug, provider, cx).into_any_element())

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt as _, App, ElementId, Pixels, SpringState, StyleRefinement, Svg,
-    Transformation, Window, percentage, px, svg,
+    Transformation, Window, px, svg, turns,
 };
 
 use crate::motion::{self, Springs};
@@ -65,9 +65,7 @@ impl RenderOnce for Spinner {
                     Animation::new(TURN)
                         .repeat_synced()
                         .with_steps((TURN.as_secs_f32() * TURN_RATE).round() as usize),
-                    |icon, turned| {
-                        icon.with_transformation(Transformation::rotate(percentage(turned)))
-                    },
+                    |icon, turned| icon.with_transformation(Transformation::rotate(turns(turned))),
                 )
                 .into_any_element(),
             false => icon.into_any_element(),

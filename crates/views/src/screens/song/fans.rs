@@ -6,11 +6,11 @@ use gpui::{AnyElement, App, Div, ElementId, FontWeight, Pixels, SharedString, Wi
 use i18n::t;
 use music::{Fan, Fans};
 use state::{Shelf, SongDetail};
-use ui::{ActiveTheme as _, Button, Label, TabBar, Text, tabular};
+use ui::{ActiveTheme as _, Button, Label, Smooth as _, TabBar, Text, tabular};
 
 use super::rail::Rail;
 use crate::chrome::jam;
-use crate::shared::cells;
+use crate::shared::account::account_page;
 use crate::shared::person_row::{opening, person_row};
 use crate::shared::text::short;
 
@@ -151,7 +151,7 @@ impl RenderOnce for FansBoard {
 
 /// One of the three places on the podium: the fan's face with their place on it, their name
 /// and how many times they played the song. The winner's face is the largest and ringed. It
-/// opens their page.
+/// opens their page where they have one.
 fn stand(
     place: usize,
     fan: &Fan,
@@ -180,7 +180,7 @@ fn stand(
     let plays = plays(fan);
     let stand = div()
         .id(("song-fan", place))
-        // the link role comes from `Link`, with the plays read after the name
+        // `opening` gives the role, with the plays read after the name
         .aria_label(SharedString::from(fan.who.name.clone()))
         .aria_description(plays.clone())
         .aria_position_in_set(place + 1)
@@ -193,7 +193,7 @@ fn stand(
         .min_w_0()
         .px(pad / 2.)
         .py(pad)
-        .rounded(theme.radius)
+        .smooth(theme.radius)
         .child(
             div()
                 .relative()
@@ -239,27 +239,21 @@ fn stand(
         .child(
             div()
                 .max_w_full()
-                .truncate()
                 .text_size(small)
                 .text_color(theme.muted_foreground)
                 .font_features(tabular())
-                .child(plays),
+                .child(ui::ClippedText::new("plays", plays)),
         );
-    opening(
-        stand,
-        cells::account(fan.who.id.clone(), shelf, cx),
-        None,
-        cx,
-    )
+    opening(stand, account_page(&fan.who.id, shelf, cx), None, cx)
 }
 
 /// One row of the board: the fan's place, face and name, and how many times they played the
-/// song. It opens their page.
+/// song. It opens their page where they have one.
 fn fan_row(place: usize, fan: &Fan, count: usize, shelf: Shelf, cx: &App) -> AnyElement {
     let theme = *cx.theme();
     let plays = plays(fan);
     let row = person_row(("song-fan", place), cx)
-        // the link role comes from `Link`, with the plays read after the name
+        // `opening` gives the role, with the plays read after the name
         .aria_label(SharedString::from(fan.who.name.clone()))
         .aria_description(plays.clone())
         .aria_position_in_set(place + 1)
@@ -284,7 +278,7 @@ fn fan_row(place: usize, fan: &Fan, count: usize, shelf: Shelf, cx: &App) -> Any
                 .font_features(tabular())
                 .child(plays),
         );
-    opening(row, cells::account(fan.who.id.clone(), shelf, cx), None, cx)
+    opening(row, account_page(&fan.who.id, shelf, cx), None, cx)
 }
 
 /// The fan's name on one line, cut where it runs out of room, with the mark of an account the
@@ -299,9 +293,8 @@ fn named(fan: &Fan, cx: &App) -> Div {
         .child(
             div()
                 .min_w_0()
-                .truncate()
                 .font_weight(FontWeight::MEDIUM)
-                .child(SharedString::from(fan.who.name.clone())),
+                .child(ui::ClippedText::new("name", fan.who.name.clone())),
         )
         .when(fan.verified, |this| {
             this.child(

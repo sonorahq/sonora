@@ -1,67 +1,21 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
+use archive::catalog::CatalogSource;
+use archive::downloads::{Entry, Head, Restored, Set, Store, album_set, playlist_set, same};
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Task};
+use logic::downloads::{AT_ONCE, Pace, Progress, SYNC_EVERY, SYNC_SETTLE, Subject, downloadable};
 use music::features::{DownloadGap, PlainDownloads};
 use music::{Album, AlbumDetail, Fraction, ItemId, Playlist, PlaylistDetail, Track};
-use rusqlite::{Connection, params};
-use serde::{Deserialize, Serialize};
 use storage::Database;
 
-use crate::catalog::CatalogSource;
 use crate::{
     Collection, Io, Library, LibraryEvent, Network, Outcome, Playback, Reconnected, Session,
     SessionEvent, SessionState, Shelf, Target, Toast, Toasts, join,
 };
-
-/// How many tracks download at once. Two keep the line busy without starving a track that is
-/// playing.
-const AT_ONCE: usize = 2;
-/// How long the queue first rests after a provider refuses a download for asking too much. Each
-/// refusal in a row doubles it, up to `LONGEST_REST`.
-const FIRST_REST: Duration = Duration::from_secs(15);
-const LONGEST_REST: Duration = Duration::from_secs(60);
-/// Downloads in a row that work before a gap a refusal widened narrows again, never below the
-/// provider's own.
-const SPEED_UP_AFTER: u8 = 8;
-/// How many finished downloads the pace is read from.
-const PACE_WINDOW: usize = 12;
-/// How long after its last download the pace still counts, since a rest in between would
-/// otherwise promise a speed that is gone.
-const PACE_FRESH: Duration = Duration::from_secs(5 * 60);
 const TICK: Duration = Duration::from_millis(250);
-/// How often every downloaded playlist is listed again, so tracks added elsewhere download too.
-const SYNC_EVERY: Duration = Duration::from_secs(60 * 60);
-/// How long a change made in Sonora waits before its playlists are listed again, so a run of
-/// likes or adds costs one listing.
-const SYNC_SETTLE: Duration = Duration::from_secs(5);
-
-/// Where one track stands on its way to being downloaded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Progress {
-    /// Asked for and waiting its turn, or waiting for the network.
-    Waiting,
-    Running,
-    Done,
-    /// The last try did not work. The next sign-in tries again.
-    Failed,
-}
-
-/// What a download in the list of running ones is of, with the album or playlist it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Subject {
-    Album(ItemId),
-    Playlist(ItemId),
-    Song,
-}
-
-impl Subject {
-    pub fn is_song(&self) -> bool {
-        matches!(self, Self::Song)
-    }
-}
 
 /// An album, playlist or song that is downloading, as the list of running downloads shows it.
 #[derive(Clone, Debug)]
@@ -102,39 +56,6 @@ pub struct Remaining {
 /// or went, or an album or playlist was added or removed. Progress alone never raises it, so a
 /// filtered list rebuilds on this rather than on every redraw of a running download.
 pub struct DownloadsChanged;
-
-/// An album or playlist that was downloaded whole, kept with its tracks so its page opens with
-/// no network.
-#[derive(Clone, Serialize, Deserialize)]
-enum Head {
-    Album(Album),
-    Playlist(Playlist),
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct Set {
-    head: Head,
-    tracks: Vec<Track>,
-}
-
-impl Set {
-    /// The ids of the tracks in the set that can be downloaded, which are the only ones its
-    /// progress counts. The others are kept so the page still lists them.
-    fn ids(&self) -> impl Iterator<Item = &str> + Clone {
-        self.tracks
-            .iter()
-            .filter(|track| downloadable(track))
-            .filter_map(|track| track.provider_id())
-    }
-}
-
-/// A downloaded track, or one on its way.
-struct Entry {
-    /// Whether the listener asked for this track on its own rather than as part of a set, which
-    /// keeps it when the set goes.
-    single: bool,
-    done: bool,
-}
 
 /// What a download toast names.
 #[derive(Clone)]
@@ -224,17 +145,8 @@ pub struct Downloads {
     serial: u64,
     /// Redraws whoever shows downloads while any is under way, so their progress moves.
     ticker: Option<Task<()>>,
-    /// When the next download may start, after a provider refused the last ones or asks for
-    /// room between them.
-    resting: Option<Instant>,
-    /// How many downloads in a row the provider refused for asking too much, which sets how
-    /// long the queue rests.
-    refusals: u32,
-    /// The current interval and successes since the last pacing change.
-    pace: Option<Duration>,
-    successes: u8,
-    /// When the latest downloads finished, for the pace the list of running ones reports.
-    finished_at: VecDeque<Instant>,
+    /// How fast the queue may go and how fast it went lately.
+    pace: Pace,
     /// Starts the queue again once it has rested.
     wake: Option<Task<()>>,
     failed: HashSet<String>,
@@ -335,7 +247,7 @@ impl Downloads {
         Self {
             session,
             playback,
-            store: Store { database },
+            store: Store::new(database),
             io,
             provider: None,
             tracks: HashMap::new(),
@@ -346,11 +258,7 @@ impl Downloads {
             abandoned: HashMap::new(),
             serial: 0,
             ticker: None,
-            resting: None,
-            refusals: 0,
-            pace: None,
-            successes: 0,
-            finished_at: VecDeque::new(),
+            pace: Pace::default(),
             wake: None,
             failed: HashSet::new(),
             stalled: HashSet::new(),
@@ -417,17 +325,6 @@ impl Downloads {
         let ids = self.counted(set);
         let done = ids.clone().filter(|id| self.has(id)).count();
         Some((done, ids.count()))
-    }
-
-    /// Tracks finished per minute over the latest downloads, or `None` while there are too few
-    /// or the last one was long ago.
-    fn pace(&self) -> Option<f32> {
-        let (first, last) = (self.finished_at.front()?, self.finished_at.back()?);
-        let span = last.duration_since(*first).as_secs_f32();
-        if self.finished_at.len() < 3 || span <= 0. || last.elapsed() > PACE_FRESH {
-            return None;
-        }
-        Some((self.finished_at.len() - 1) as f32 / span * 60.)
     }
 
     /// The albums and playlists still downloading by name, then the songs picked one by one, each
@@ -509,21 +406,19 @@ impl Downloads {
             songs,
             share: self.portion(ids.iter().copied()),
             eta: self
-                .pace()
+                .pace
+                .rate()
                 .map(|rate| Duration::from_secs_f32(songs as f32 / rate * 60.)),
             paused: self.paused(),
         })
     }
 
-    /// How much is left of a rest the provider asked for by refusing a download. The short gap
-    /// a paced provider keeps between downloads does not count.
+    /// How much is left of a rest the provider asked for, while nothing downloads.
     fn paused(&self) -> Option<Duration> {
-        if self.refusals == 0 || !self.running.is_empty() {
-            return None;
+        match self.running.is_empty() {
+            true => self.pace.paused(),
+            false => None,
         }
-        self.resting
-            .map(|until| until.saturating_duration_since(Instant::now()))
-            .filter(|left| !left.is_zero())
     }
 
     /// The ids of the tracks of `set` its progress counts: the ones that can be downloaded,
@@ -1153,11 +1048,11 @@ impl Downloads {
         if Network::lost(cx) || self.provider.is_none() || !self.session.read(cx).downloads() {
             return;
         }
-        if let Some(until) = self.resting.filter(|until| *until > Instant::now()) {
+        if let Some(until) = self.pace.resting() {
             return self.wake_at(until, cx);
         }
         // A provider that refuses bursts gets its downloads one at a time.
-        let gap = self.pace.unwrap_or_else(|| self.download_gap(cx));
+        let gap = self.pace.gap(self.download_gap(cx));
         let at_once = match gap.is_zero() {
             true => AT_ONCE,
             false => 1,
@@ -1193,9 +1088,7 @@ impl Downloads {
                     task,
                 },
             );
-            if !gap.is_zero() {
-                self.resting = Some(Instant::now() + gap);
-            }
+            self.pace.started(gap);
             self.tick(cx);
             cx.notify();
         }
@@ -1244,19 +1137,7 @@ impl Downloads {
         let initial_gap = self.download_gap(cx);
         match fetched {
             Ok(()) => {
-                self.refusals = 0;
-                if !initial_gap.is_zero() {
-                    self.successes += 1;
-                    if self.successes == SPEED_UP_AFTER {
-                        let gap = self.pace.unwrap_or(initial_gap);
-                        self.pace = Some((gap * 3 / 4).max(initial_gap));
-                        self.successes = 0;
-                    }
-                }
-                self.finished_at.push_back(Instant::now());
-                if self.finished_at.len() > PACE_WINDOW {
-                    self.finished_at.pop_front();
-                }
+                self.pace.finished(initial_gap);
                 self.songs.remove(&id);
                 if let Some(entry) = self.tracks.get_mut(&id)
                     && let Some(provider) = self.provider
@@ -1268,18 +1149,11 @@ impl Downloads {
                 }
             }
             Err(error) if error.downcast_ref::<music::Throttled>().is_some() => {
-                self.refusals = self.refusals.saturating_add(1);
-                let wait = rest(self.refusals);
-                self.successes = 0;
-                if !initial_gap.is_zero() {
-                    let gap = self.pace.unwrap_or(initial_gap);
-                    self.pace = Some((gap * 2).clamp(initial_gap, initial_gap * 4));
-                }
+                let wait = self.pace.refused(initial_gap);
                 log::warn!(
                     "downloads: the provider is throttling {id}, retrying after a {}s rest",
                     wait.as_secs()
                 );
-                self.resting = Some(Instant::now() + wait);
                 self.tick(cx);
                 // The track goes to the back of the line, so one the provider keeps refusing
                 // cannot hold up every other download behind it.
@@ -1288,7 +1162,7 @@ impl Downloads {
                 }
             }
             Err(error) => {
-                self.successes = 0;
+                self.pace.failed();
                 let reason = format!("{error:#}");
                 log::warn!("downloads: cannot download {id}: {reason}");
                 crate::noted(&error, cx);
@@ -1505,10 +1379,7 @@ impl Downloads {
         self.running.clear();
         self.abandoned.clear();
         self.ticker = None;
-        self.resting = None;
-        self.refusals = 0;
-        self.pace = None;
-        self.successes = 0;
+        self.pace.reset();
         self.wake = None;
         self.failed.clear();
         self.stalled.clear();
@@ -1570,192 +1441,4 @@ impl Downloads {
 pub fn downloaded(id: &str, cx: &App) -> bool {
     cx.try_global::<crate::Sonora>()
         .is_some_and(|sonora| sonora.downloads.read(cx).has(id))
-}
-
-/// Whether a track can be downloaded at all. It has to play and be a song of the streaming
-/// provider rather than a file on disk or a station.
-fn downloadable(track: &Track) -> bool {
-    track.playable && track.provider_id().is_some()
-}
-
-/// What was downloaded from one provider, as read back from disk.
-struct Restored {
-    tracks: Vec<(String, bool, bool)>,
-    sets: Vec<(Collection, ItemId, Set)>,
-}
-
-#[derive(Clone)]
-struct Store {
-    database: Database,
-}
-
-impl Store {
-    fn open(&self) -> Result<Connection> {
-        self.database
-            .open()
-            .context("cannot open the downloads list")
-    }
-
-    fn restore(&self, provider: &str) -> Result<Restored> {
-        let connection = self.open()?;
-        let mut statement = connection.prepare(
-            "SELECT track_id, single, done FROM downloads WHERE provider = ? ORDER BY added_at",
-        )?;
-        let tracks = statement
-            .query_map(params![provider], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, bool>(1)?,
-                    row.get::<_, bool>(2)?,
-                ))
-            })?
-            .filter_map(Result::ok)
-            .collect();
-        let mut statement = connection.prepare(
-            "SELECT kind, set_id, value FROM downloaded_sets WHERE provider = ? ORDER BY added_at",
-        )?;
-        let sets = statement
-            .query_map(params![provider], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .filter_map(|row| {
-                let (kind, id, value) = row.ok()?;
-                let kind = match kind.as_str() {
-                    "album" => Collection::Album,
-                    "playlist" => Collection::Playlist,
-                    _ => return None,
-                };
-                let set = serde_json::from_str::<Set>(&value)
-                    .inspect_err(|error| {
-                        log::warn!(
-                            "downloads: cannot restore {provider} download set {id}: {error}"
-                        );
-                    })
-                    .ok()?;
-                Some((kind, ItemId::provider(id), set))
-            })
-            .collect();
-        Ok(Restored { tracks, sets })
-    }
-
-    fn enlist(&self, provider: &str, rows: &[(String, bool)]) -> Result<()> {
-        let mut connection = self.open()?;
-        let transaction = connection.transaction()?;
-        let now = now();
-        for (id, single) in rows {
-            transaction.execute(
-                "INSERT INTO downloads (provider, track_id, single, done, added_at)
-                 VALUES (?1, ?2, ?3, 0, ?4)
-                 ON CONFLICT (provider, track_id)
-                 DO UPDATE SET single = single OR excluded.single",
-                params![provider, id, single, now],
-            )?;
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
-    fn done(&self, provider: &str, id: &str) -> Result<()> {
-        self.open()?.execute(
-            "UPDATE downloads SET done = 1 WHERE provider = ? AND track_id = ?",
-            params![provider, id],
-        )?;
-        Ok(())
-    }
-
-    fn forget(&self, provider: &str, ids: &[String]) -> Result<()> {
-        let connection = self.open()?;
-        for id in ids {
-            connection.execute(
-                "DELETE FROM downloads WHERE provider = ? AND track_id = ?",
-                params![provider, id],
-            )?;
-        }
-        Ok(())
-    }
-
-    fn forget_everything(&self) -> Result<()> {
-        self.open()?
-            .execute_batch("DELETE FROM downloads; DELETE FROM downloaded_sets;")?;
-        Ok(())
-    }
-
-    fn keep_set(&self, provider: &str, kind: Collection, id: &str, set: &Set) -> Result<()> {
-        let value = serde_json::to_string(set)?;
-        self.open()?.execute(
-            "INSERT OR REPLACE INTO downloaded_sets (provider, kind, set_id, value, added_at)
-             VALUES (?, ?, ?, ?, ?)",
-            params![provider, kind_name(kind), id, value, now()],
-        )?;
-        Ok(())
-    }
-
-    fn forget_set(&self, provider: &str, kind: Collection, id: &str) -> Result<()> {
-        self.open()?.execute(
-            "DELETE FROM downloaded_sets WHERE provider = ? AND kind = ? AND set_id = ?",
-            params![provider, kind_name(kind), id],
-        )?;
-        Ok(())
-    }
-}
-
-fn kind_name(kind: Collection) -> &'static str {
-    match kind {
-        Collection::Album => "album",
-        Collection::Playlist => "playlist",
-    }
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
-}
-
-/// How long the queue rests after `refusals` refusals in a row.
-fn rest(refusals: u32) -> Duration {
-    FIRST_REST
-        .saturating_mul(1 << refusals.saturating_sub(1).min(8))
-        .min(LONGEST_REST)
-}
-
-/// Whether two copies of a set would be kept the same, which spares a sync that found
-/// nothing new the write.
-/// Whether a fresh listing holds what the kept set already stores. A playlist's revision is never
-/// stored, so it is left out of the comparison.
-fn same(kept: &Set, fresh: &Set) -> bool {
-    let head = match (&kept.head, &fresh.head) {
-        (Head::Album(kept), Head::Album(fresh)) => kept == fresh,
-        (Head::Playlist(kept), Head::Playlist(fresh)) => {
-            let kept = Playlist {
-                revision: fresh.revision.clone(),
-                ..kept.clone()
-            };
-            kept == *fresh
-        }
-        _ => false,
-    };
-    head && kept.tracks == fresh.tracks
-}
-
-fn album_set(detail: AlbumDetail) -> (ItemId, Set) {
-    let id = detail.album.id.clone();
-    let set = Set {
-        head: Head::Album(detail.album),
-        tracks: detail.tracks,
-    };
-    (id, set)
-}
-
-fn playlist_set(detail: PlaylistDetail) -> (ItemId, Set) {
-    let id = detail.playlist.id.clone();
-    let set = Set {
-        head: Head::Playlist(detail.playlist),
-        tracks: detail.tracks,
-    };
-    (id, set)
 }

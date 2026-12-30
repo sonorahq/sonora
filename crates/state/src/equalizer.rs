@@ -4,20 +4,19 @@
 
 use std::time::{Duration, Instant};
 
+use archive::equalizer::{DeviceRule, History, RuleDevice, Sound};
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, Subscription, Task};
+use logic::overload::{OutputLevel, Overload};
 use music::Meter;
 use music::equalizer::{Curve, Edit, EqualizerWriter, PREAMP_RANGE, Preamp, Preset, Tone, apo};
-use music::output::OutputId;
 
-use crate::overload::{OutputLevel, Overload};
+use crate::settings::PlayingProfileChanged;
 use crate::{AppSettings, Outputs, Playback, Reloaded};
 
 /// How long after the last glided edit the curve is stored, so a drag or a run of wheel steps
 /// reaches the settings once, when it pauses.
 const GLIDE_STORE: Duration = Duration::from_millis(300);
-/// How many equalizer edits can be undone.
-const UNDO_STEPS: usize = 50;
 
 /// The equalizer as it plays. Created once in `Sonora`, it hands every engine the same reader
 /// and meter, so a change reaches the output without a restart. It follows the output the sound
@@ -43,74 +42,6 @@ pub struct Equalizer {
     _subscriptions: Vec<Subscription>,
 }
 
-/// A sound a device rule plays: a built-in preset, loaded into the unnamed profile the way
-/// picking it does, or a stored profile by its name. The unnamed profile is never one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Sound {
-    Preset(Preset),
-    Profile(String),
-}
-
-/// Which output a device rule is for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RuleDevice {
-    /// One output, by the key `Outputs::binding_key` gives it. Its name is only shown.
-    Output(OutputId),
-    /// Every output no other rule names.
-    Other,
-}
-
-/// The sound to play once the sound moves to a device. A device has one rule at most.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeviceRule {
-    pub device: RuleDevice,
-    pub sound: Sound,
-}
-
-/// The playing profile's curves from before each edit and from before each undo, newest last.
-/// It is kept in memory only and emptied when another profile plays.
-#[derive(Default)]
-struct History {
-    undo: Vec<Curve>,
-    redo: Vec<Curve>,
-}
-
-impl RuleDevice {
-    /// The output's key, or `None` for every other output. Two rules are for the same device
-    /// when their keys are equal, whatever names they were seen with.
-    pub fn id(&self) -> Option<&str> {
-        match self {
-            Self::Output(output) => Some(&output.id),
-            Self::Other => None,
-        }
-    }
-}
-
-impl History {
-    /// Remembers `curve`, the one an edit is about to replace, and forgets what was undone.
-    fn record(&mut self, curve: &Curve) {
-        if self.undo.len() == UNDO_STEPS {
-            self.undo.remove(0);
-        }
-        self.undo.push(curve.clone());
-        self.redo.clear();
-    }
-
-    /// Steps back from `current` and returns the curve to play instead.
-    fn undo(&mut self, current: &Curve) -> Option<Curve> {
-        let curve = self.undo.pop()?;
-        self.redo.push(current.clone());
-        Some(curve)
-    }
-
-    /// Steps forward from `current` again and returns the curve to play instead.
-    fn redo(&mut self, current: &Curve) -> Option<Curve> {
-        let curve = self.redo.pop()?;
-        self.undo.push(current.clone());
-        Some(curve)
-    }
-}
-
 impl Equalizer {
     /// Plays what the settings hold. It follows no output until `follow` is called, since
     /// `Outputs` is built after the playback that reads this equalizer.
@@ -121,8 +52,14 @@ impl Equalizer {
             this.tone_store = None;
             this.follow_settings(cx)
         });
+        let edited = cx.subscribe(&settings, |this, _, _: &PlayingProfileChanged, cx| {
+            // A tone still to be stored is no part of the profile and stays.
+            this.glide_store = None;
+            this.follow_settings(cx);
+        });
         let mut writer = EqualizerWriter::new(
             settings.read(cx).equalizer(),
+            settings.read(cx).equalizer_limiter(),
             settings.read(cx).equalizer_curve(),
         );
         writer.set_tone(settings.read(cx).equalizer_tone(), Edit::Replace);
@@ -137,7 +74,7 @@ impl Equalizer {
             history: History::default(),
             output: None,
             volume: 0.,
-            _subscriptions: vec![reloaded],
+            _subscriptions: vec![reloaded, edited],
         }
     }
 
@@ -234,6 +171,20 @@ impl Equalizer {
         cx.notify();
     }
 
+    /// Whether the output is limited under full scale while the equalizer is on.
+    pub fn limiter(&self) -> bool {
+        self.writer.limiter()
+    }
+
+    /// Turns the limiter on or off. The engines crossfade to it on their next frame.
+    pub fn set_limiter(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.writer.set_limiter(on);
+        self.overload.settle(Instant::now());
+        self.settings
+            .update(cx, |settings, cx| settings.set_equalizer_limiter(on, cx));
+        cx.notify();
+    }
+
     /// Puts a whole curve in place of the playing profile's, the way a preset pick or a typed
     /// value does: the engines cross-fade to it.
     pub fn set_curve(&mut self, curve: Curve, cx: &mut Context<Self>) {
@@ -246,7 +197,7 @@ impl Equalizer {
 
     /// Whether there is an edit to undo, and whether there is an undo to redo.
     pub fn history(&self) -> (bool, bool) {
-        (!self.history.undo.is_empty(), !self.history.redo.is_empty())
+        self.history.steps()
     }
 
     /// Plays the curve from before the last edit, cross-fading to it.
@@ -311,7 +262,10 @@ impl Equalizer {
     pub(crate) fn reset_meter(&mut self, cx: &mut Context<Self>) {
         self.overload = Overload::default();
         self.meter.take();
-        self.output_level.update(cx, |level, cx| level.reset(cx));
+        self.output_level.update(cx, |level, cx| {
+            level.reset();
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -319,8 +273,11 @@ impl Equalizer {
     /// and the clip warning. It notifies only when the warning changed.
     pub(crate) fn read_meter(&mut self, cx: &mut Context<Self>) {
         let (peak, now) = (self.meter.take(), Instant::now());
-        self.output_level
-            .update(cx, |level, cx| level.observe(peak, now, cx));
+        self.output_level.update(cx, |level, cx| {
+            if level.observe(peak, now) {
+                cx.notify();
+            }
+        });
         if self.overload.observe(peak, now) {
             cx.notify();
         }
@@ -554,6 +511,7 @@ impl Equalizer {
     fn follow_settings(&mut self, cx: &mut Context<Self>) {
         let settings = self.settings.read(cx);
         let (on, curve) = (settings.equalizer(), settings.equalizer_curve());
+        self.writer.set_limiter(settings.equalizer_limiter());
         if self.tone_store.is_none() {
             self.writer
                 .set_tone(settings.equalizer_tone(), Edit::Replace);

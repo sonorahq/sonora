@@ -22,11 +22,11 @@ use state::{
 use ui::{
     ActiveTheme as _, Avatar, Button, Card, ClippedText, Deselect, Dismiss, DraggedPin, Edge,
     Glowing as _, Initials, Label, PREFETCH_REACH, Perch, Pin, PinKind, Pinnable as _, Popup,
-    Scrollbar, Scroller, Spot, Tails as _, Text, drop_gap, drop_marker, picked_gap_sits, prefetch,
-    snapped,
+    Scrollbar, Scroller, Spot, Text, drop_gap, drop_marker, picked_gap_sits, prefetch, snapped,
 };
 
 use crate::chrome::{Chrome, PlayerBar, section_label};
+use crate::shared::account::contributor_page;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::effects;
 use crate::shared::menus::ItemMenu;
@@ -273,7 +273,7 @@ impl QueuePanel {
     }
 
     /// The controls that change this app's own queue, at the end of the panel's title row.
-    fn controls(&self, sections: &Sections, cx: &mut Context<Self>) -> Div {
+    fn controls(&self, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
 
         div()
@@ -296,15 +296,15 @@ impl QueuePanel {
                             .small()
                             .icon("icons/radio.svg")
                             .tooltip("queue-radio")
-                            .aria_toggled(Toggled::from(self.playback.read(cx).suggesting()))
-                            .tint(match self.playback.read(cx).radio() {
+                            .aria_toggled(Toggled::from(self.queue.read(cx).suggesting()))
+                            .tint(match self.queue.read(cx).autoplay() {
                                 true => theme.primary,
                                 false => theme.muted_foreground,
                             })
-                            .disabled(!self.playback.read(cx).suggestions_allowed())
+                            .disabled(!self.queue.read(cx).suggestions_allowed())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.playback
-                                    .update(cx, |playback, cx| playback.toggle_radio(cx));
+                                    .update(cx, |playback, cx| playback.toggle_autoplay(cx));
                             })),
                     )
                 },
@@ -326,9 +326,10 @@ impl QueuePanel {
                     .small()
                     .label(t!("queue-clear"))
                     .tint(theme.muted_foreground)
-                    .disabled(sections.upcoming == 0)
+                    .disabled(!self.queue.read(cx).can_clear())
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.queue.update(cx, |queue, cx| queue.clear_upcoming(cx));
+                        this.playback
+                            .update(cx, |playback, cx| playback.clear_queued(cx));
                     })),
             )
     }
@@ -599,13 +600,20 @@ impl QueuePanel {
                             track.artists.clone(),
                             theme.muted_foreground,
                         )
+                        .without_pin()
                         .text_size(theme.text(Text::Small))
-                        .truncate(),
+                        .map(|links| match current {
+                            true => links.marquee(),
+                            false => links.truncate(),
+                        }),
                     )
-                    .when_some(added, |this, added| this.child(adder(added, &theme))),
+                    .when_some(added, |this, added| {
+                        this.child(adder(&key, added, &theme, cx))
+                    }),
             )
         })
         .tint(title)
+        .when(current, Card::marquee)
         .chosen(look.picked)
         .when(track.explicit, Card::explicit)
         .when(look.recommended, Card::recommended)
@@ -865,6 +873,8 @@ impl QueuePanel {
             Whence::CollectionRadio(RadioSeed::Playlist) => Destination::Playlist(id),
             Whence::CollectionRadio(RadioSeed::Artist) => Destination::Artist(id),
             Whence::Saved | Whence::Local => Destination::Library(LibraryTab::Songs),
+            // A station has no page, and Home is where its stations are listed.
+            Whence::Station => Destination::Home,
         };
         let name = match origin.whence {
             Whence::Saved => match Sonora::global(cx).library.read(cx).shape(Shelf::Streaming) {
@@ -875,7 +885,9 @@ impl QueuePanel {
             Whence::Radio | Whence::CollectionRadio(_) => {
                 t!("queue-from-radio", name = origin.name.as_deref()?)
             }
-            Whence::Album | Whence::Playlist | Whence::Artist => origin.name.clone()?,
+            Whence::Album | Whence::Playlist | Whence::Artist | Whence::Station => {
+                origin.name.clone()?.into()
+            }
         };
 
         Some((name, place))
@@ -1019,7 +1031,7 @@ impl Render for QueuePanel {
             self.pin(&sections, window, cx);
         }
 
-        let controls = (!remote).then(|| self.controls(&sections, cx));
+        let controls = (!remote).then(|| self.controls(cx));
         div()
             .flex()
             .flex_col()
@@ -1074,6 +1086,7 @@ impl Render for QueuePanel {
             .child(
                 PanelHeader::new("queue-title")
                     .titled(self.panel.titled)
+                    .corner(self.panel.corner)
                     .when_some(controls, PanelHeader::controls),
             )
             .child(
@@ -1146,10 +1159,11 @@ impl Render for QueuePanel {
     }
 }
 
-/// The part of a queue row that names who queued the song: a bullet, their round picture or
-/// initials, and "Added by NAME".
-fn adder(added: &Contributor, theme: &ui::Theme) -> Div {
+/// The part of the queue row `key` that names who queued the song: a bullet, their round picture
+/// or initials, and "Added by NAME", which opens their page where they have one.
+fn adder(key: &str, added: &Contributor, theme: &ui::Theme, cx: &App) -> Div {
     let face = theme.text(Text::Small) * ADDER_FACE;
+    let label = t!("queue-added-by", name = added.name.as_str());
     div()
         .flex()
         .flex_none()
@@ -1162,7 +1176,16 @@ fn adder(added: &Contributor, theme: &ui::Theme) -> Div {
                 .into_any_element(),
             None => Initials::new(added.name.clone(), face).into_any_element(),
         })
-        .child(t!("queue-added-by", name = added.name.as_str()))
+        .child(
+            div()
+                .id(SharedString::from(format!("queue-adder-{key}")))
+                .when_some(contributor_page(added, cx), |this, page| {
+                    this.aria_label(label.clone())
+                        .hover(|style| style.underline())
+                        .link(page)
+                })
+                .child(label),
+        )
 }
 
 /// Where the song at `position` stands among every song the queue lists, counted from one and
@@ -1198,8 +1221,6 @@ fn source_link(name: SharedString, to: Destination, cx: &App) -> impl IntoElemen
         .aria_label(name.clone())
         .min_w_0()
         .flex_shrink(1.)
-        .truncate()
-        .tails()
         .text_size(theme.text(Text::Small))
         .text_color(theme.muted_foreground)
         .font_weight(FontWeight::SEMIBOLD)

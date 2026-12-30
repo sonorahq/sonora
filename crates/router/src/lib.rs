@@ -395,7 +395,17 @@ pub enum Destination {
     /// A folder of playlists, by the id its provider's library gives it.
     Folder(SharedString),
     Artist(SharedString),
+    /// Every song of an artist, or with `favorites` the listener's favorites among them.
+    ArtistSongs {
+        id: SharedString,
+        favorites: bool,
+    },
+    /// The page of an account, by its provider's id of it.
     User(SharedString),
+    /// The accounts that follow an account, by the id of the one they follow.
+    Followers(SharedString),
+    /// The accounts an account follows, by its own id.
+    Following(SharedString),
     Genre(SharedString),
     /// The provider's page of what its editors picked as new.
     Picks,
@@ -423,7 +433,9 @@ impl From<&ui::Pin> for Destination {
             ui::PinKind::Folder => Destination::Folder(id),
             ui::PinKind::Song => Destination::Song(id),
             ui::PinKind::Liked => Destination::Library(LibraryTab::Songs),
-            ui::PinKind::Station => Destination::Radio,
+            ui::PinKind::Radio => Destination::Radio,
+            // A provider's station has no page, and Home is where its stations are listed.
+            ui::PinKind::Station => Destination::Home,
         }
     }
 }
@@ -493,6 +505,12 @@ pub fn navigate(destination: Destination, cx: &mut App) {
 /// Replaces the current destination so Back and Forward do not revisit a page that disappeared.
 pub fn replace(destination: Destination, cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.replace(destination, cx));
+}
+
+/// Changes what the page on show is remembered as without moving, as when a filter that its
+/// destination names is switched on the page itself.
+pub fn amend(destination: Destination, cx: &mut App) {
+    trail(cx).update(cx, |navigation, _| navigation.amend(destination));
 }
 
 pub fn back(cx: &mut App) {

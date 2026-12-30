@@ -2,11 +2,12 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::hash::{BuildHasher as _, RandomState};
-use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis};
+use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, Offer};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, SharedString};
 use i18n::t;
+use logic::tables::initial;
 use music::ItemId;
 use music::SavedArtist;
 use state::{Library, LibraryPart, LibraryState, Network, Origin, Playback, Shelf, Sonora};
@@ -19,7 +20,6 @@ use crate::shared::format;
 use crate::shared::menus::artist_menu;
 use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
-use crate::shared::tracks::initial;
 
 use super::sort_folded;
 
@@ -163,6 +163,26 @@ impl ArtistSource {
         })
     }
 
+    /// Whether every filter but Favorites only keeps the artist.
+    fn kept(&self, artist: &SavedArtist, cx: &App) -> bool {
+        self.reach.keeps(&artist.id)
+            && (!Network::downloads_only(Shelf::of(&artist.id), cx)
+                || self.downloaded(&artist.id, cx))
+    }
+
+    /// How the menu lists Favorites only, which drops the artists that are no favorites.
+    fn favorites_offer(&self, cx: &App) -> Offer {
+        if self.starred {
+            return Offer::Active;
+        }
+        let library = self.library.read(cx);
+        let artists = self.artists(cx);
+        let unstarred = artists
+            .iter()
+            .filter(|artist| !library.saved_artist(&artist.id));
+        Offer::over(unstarred, |artist| self.kept(artist, cx))
+    }
+
     /// The day the listener favorited an artist, when a catalog shelf knows it.
     fn liked_at(&self, artist: &SavedArtist, cx: &App) -> Option<i64> {
         self.library
@@ -184,18 +204,9 @@ impl TableSource for ArtistSource {
 
     fn matches(&self, row: usize, query: &str, cx: &App) -> bool {
         self.artists(cx).get(row).is_some_and(|artist| {
-            if self.starred && !self.library.read(cx).saved_artist(&artist.id) {
-                return false;
-            }
-            if !self.reach.keeps(&artist.id) {
-                return false;
-            }
-            if Network::downloads_only(Shelf::of(&artist.id), cx)
-                && !self.downloaded(&artist.id, cx)
-            {
-                return false;
-            }
-            holds(&artist.name, query)
+            self.kept(artist, cx)
+                && (!self.starred || self.library.read(cx).saved_artist(&artist.id))
+                && holds(&artist.name, query)
         })
     }
 
@@ -206,6 +217,7 @@ impl TableSource for ArtistSource {
                 key: "filter-favorites",
                 label: t!("filter-favorites"),
                 on: self.starred,
+                offer: self.favorites_offer(cx),
             }));
         }
         axes.extend(self.reach.axes(self.artists(cx).mixed()));
@@ -364,7 +376,7 @@ impl TableSource for ArtistSource {
         let artist = self.artists(cx).get(row)?;
 
         match field {
-            ArtistField::Name => Some(initial(&artist.name)),
+            ArtistField::Name => Some(initial(&artist.name).into()),
             _ => None,
         }
     }

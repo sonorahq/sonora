@@ -41,14 +41,21 @@ impl CustomizeView {
     /// One item waiting on the page, captioned with its name, which a drag takes into the slot
     /// and the place the listener picks. It hides while it is held, unless it is the separator,
     /// which the page always offers.
-    fn tile(&self, item: Item, index: usize, count: usize, cx: &App) -> AnyElement {
+    fn tile(
+        &self,
+        item: Item,
+        index: usize,
+        count: usize,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         let theme = *cx.theme();
         let name = i18n::lookup(panels::label(item), None);
         let size = tile_size(cx);
         let held = lifted(item, cx) && !item.repeats();
         let lands = landing(item, cx);
 
-        let tile = figure(item, Shape::Tile.pose(size, cx), 1., cx)
+        let tile = figure(item, Shape::Tile.pose(size, cx), 1., window, cx)
             .id(SharedString::from(format!("customize-{}", item.id())))
             .role(Role::ListItem)
             .aria_label(name)
@@ -93,7 +100,7 @@ impl Render for CustomizeView {
         let mut tiles = offers
             .into_iter()
             .enumerate()
-            .map(|(index, item)| self.tile(item, index, count, cx))
+            .map(|(index, item)| self.tile(item, index, count, window, cx))
             .peekable();
         let mut rows = Vec::new();
         while tiles.peek().is_some() {
@@ -119,7 +126,7 @@ impl Render for CustomizeView {
             .items_center()
             .p(theme.metrics.inset)
             .pt(theme.metrics.inset * TOP)
-            .pb(theme.metrics.inset + Chrome::bottom(cx))
+            .pb(Chrome::foot_room(theme.metrics.inset, cx))
             .child(
                 div()
                     .flex()

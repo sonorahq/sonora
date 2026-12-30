@@ -140,12 +140,13 @@ impl Wallpaper {
 }
 
 /// The size in device pixels of the screen the window is on, which is the most a background is
-/// ever drawn at. A window that cannot name its screen answers with its own size.
+/// ever drawn at. A window that cannot name its screen answers with its own size. The screen's
+/// size is in its own scale, which the interface scale does not enlarge.
 pub(crate) fn room(window: &Window, cx: &App) -> (u32, u32) {
-    let size = window
-        .display(cx)
-        .map_or_else(|| window.viewport_size(), |display| display.bounds().size);
-    let scale = window.scale_factor();
+    let (size, scale) = match window.display(cx) {
+        Some(display) => (display.bounds().size, window.scale_factor() / window.zoom()),
+        None => (window.viewport_size(), window.scale_factor()),
+    };
     let device = |side: Pixels| (side.as_f32() * scale).ceil().max(1.) as u32;
 
     (device(size.width), device(size.height))

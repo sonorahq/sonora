@@ -1,14 +1,15 @@
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Div, DragMoveEvent, ElementId, Empty, Hsla, MouseButton, MouseDownEvent,
-    MouseUpEvent, Path, PathBuilder, Pixels, Point, Render, ScrollDelta, ShapedLine, SharedString,
-    Stateful, StyleRefinement, TextRun, Window, canvas, div, linear_color_stop, linear_gradient,
-    point, px, size,
+    MouseUpEvent, Path, PathBuilder, Pixels, Point, Render, ShapedLine, SharedString, Stateful,
+    StyleRefinement, TextRun, Window, canvas, div, linear_color_stop, linear_gradient, point, px,
+    size,
 };
 use i18n::t;
 use std::{cell::Cell, ops::RangeInclusive, rc::Rc};
 
-use crate::{ActiveTheme as _, Text, Theme};
+use crate::smooth::Smooth as _;
+use crate::{ActiveTheme as _, Notches as _, Text, Theme};
 
 const HAIRLINE: Pixels = px(1.);
 const CURVE_STROKE: Pixels = px(2.);
@@ -34,11 +35,6 @@ const LABEL: f32 = 0.7;
 const REFERENCE: f32 = 0.3;
 /// The dash and gap of the reference line, so it reads apart from the grid.
 const DASH: [Pixels; 2] = [px(4.), px(3.)];
-/// How many lines one wheel notch scrolls, so a notch is one width step on every platform.
-#[cfg(target_os = "macos")]
-const LINES_PER_NOTCH: f32 = 1.;
-#[cfg(not(target_os = "macos"))]
-const LINES_PER_NOTCH: f32 = 3.;
 /// How far a held node must travel before it moves, so a click that selects it edits nothing.
 const DEADZONE: f32 = 3.;
 const FREQUENCIES: [f32; 10] = [
@@ -497,7 +493,7 @@ impl RenderOnce for ResponseGraph {
             .w_full()
             .h(theme.metrics.cover * 2.)
             .overflow_hidden()
-            .rounded(theme.radius)
+            .smooth(theme.radius)
             .text_size(theme.text(Text::Tiny))
             .child(
                 canvas(
@@ -568,10 +564,7 @@ impl RenderOnce for ResponseGraph {
                             .hit(event.position)
                             .filter(|node| hovered == Some(node.id))
                         {
-                            let steps = match event.delta {
-                                ScrollDelta::Lines(delta) => delta.y / LINES_PER_NOTCH,
-                                ScrollDelta::Pixels(delta) => delta.y / theme.metrics.control,
-                            };
+                            let steps = event.notches(theme.metrics.control);
                             plot.emit(GraphEdit::Width { id: node.id, steps }, window, cx);
                             cx.stop_propagation();
                         }

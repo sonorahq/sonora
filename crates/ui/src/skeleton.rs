@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::motion;
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 
 const PULSE: Duration = Duration::from_millis(1400);
@@ -64,7 +65,7 @@ impl RenderOnce for Skeleton {
         let mut skeleton = base.bg(theme.muted).when_else(
             circle,
             |this| this.rounded_full(),
-            |this| this.rounded(theme.radius),
+            |this| this.smooth(theme.radius),
         );
         skeleton.style().refine(&overrides);
 

@@ -495,6 +495,8 @@ fn value_json(value: &Value) -> Json {
 mod tests {
     use std::collections::BTreeSet;
 
+    use music::WritingSystem;
+
     use super::*;
 
     #[test]
@@ -572,7 +574,10 @@ theme = \"dark\"
 japanese = true
 ";
         let mut values = read(previous).unwrap();
-        values.lyrics.romanization.cyrillic = true;
+        values
+            .lyrics
+            .romanization
+            .set(WritingSystem::Cyrillic, true);
         let text = write(&values, previous).unwrap();
         assert!(
             text.contains("# pinned on purpose\ntheme = \"dark\""),
@@ -580,7 +585,10 @@ japanese = true
         );
         assert!(text.contains("japanese = true\ncyrillic = true"), "{text}");
 
-        values.lyrics.romanization.cyrillic = false;
+        values
+            .lyrics
+            .romanization
+            .set(WritingSystem::Cyrillic, false);
         let text = write(&values, &text).unwrap();
         assert!(
             text.contains("[lyrics.romanization]\njapanese = true\n"),

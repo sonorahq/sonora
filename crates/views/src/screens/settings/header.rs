@@ -1,15 +1,11 @@
 use gpui::prelude::*;
-use gpui::{Context, Entity, Pixels, Render, Window, div, px};
+use gpui::{Context, Entity, Render, Window, div};
 use router::{Destination, SettingsPage, SettingsTab, navigate};
-use ui::{ActiveTheme as _, Button, Room, TabBar, VeilEdge, VeilRamp, effects, veil};
+use ui::{ActiveTheme as _, Button, Room, TabBar};
 
 use super::{Layout, SettingsView};
-use crate::chrome::Chrome;
+use crate::chrome::head_fade;
 use crate::screens::equalizer::EqualizerView;
-
-/// How far the rows are blurred where they pass under the header. One blur pass serves every
-/// strip, so this is also the widest the haze gets.
-const BLUR: Pixels = px(1.);
 
 /// The search field, with its panel of suggested settings, and the pill bar of tabs that float
 /// over every settings page in the workspace. The workspace lays it over the content outside the
@@ -113,21 +109,7 @@ impl Render for SettingsHeader {
                     equalizer.update(cx, |_, cx| cx.notify());
                 }
             })
-            // A see-through page has content of its own passing under the header and reads
-            // worse without the haze, so only the flat fallback is dropped there, since a solid
-            // band over a see-through page is a slab. The haze stops at the sheet's top corners,
-            // where a see-through window would show it through the chrome's colour.
-            .when(effects() || !theme.transparent, |header| {
-                header.child(veil(
-                    VeilEdge::Top,
-                    VeilRamp::Steep,
-                    layout.top,
-                    BLUR,
-                    theme.background,
-                    Chrome::sheet_corners(cx),
-                    window,
-                ))
-            })
+            .children(head_fade(layout.top, 0., window, cx))
             .child(
                 div()
                     .relative()

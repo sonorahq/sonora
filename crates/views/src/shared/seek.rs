@@ -1,10 +1,14 @@
-//! The maths of a seek bar: how far through a track playback is and how its clocks read.
+//! What every seek bar shares: how it looks, how far through a track playback is and how its
+//! clocks read.
 
+use std::hash::{DefaultHasher, Hash, Hasher as _};
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::SharedString;
+use gpui::{App, Entity, MouseUpEvent, Pixels, Point, SharedString, Window};
 use i18n::t;
-use ui::clock;
+use state::{Playback, SeekBarStyle, Sonora};
+use ui::{Scrubber, Swell, clock};
 
 /// How far a fraction has to move before a redraw shows it.
 const STEP: f32 = 0.004;
@@ -13,6 +17,90 @@ const CLOCK_SHORT: f32 = 3.4;
 const CLOCK_LONG: f32 = 5.4;
 /// The extra room, in ems, the right clock takes while it leads with a minus sign.
 const CLOCK_SIGN: f32 = 0.6;
+
+/// The look the listener chose for the seek line and the volume slider.
+pub(crate) trait SeekLook {
+    /// Draws the scrubber as the setting asks, as a bar that swells as large as `swell` or as the
+    /// classic track with its thumb.
+    fn look(self, swell: Swell, cx: &App) -> Self;
+
+    /// Has the bar hold the place of the song `playback` shows, which every seek bar and the
+    /// lyrics then stand at. Letting go seeks there, and a hold that is lost gives the song's own
+    /// place back. `ended` hears of either, with where the pointer was.
+    fn scrubs(
+        self,
+        playback: &Entity<Playback>,
+        ended: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> Self;
+}
+
+impl SeekLook for Scrubber {
+    fn look(self, swell: Swell, cx: &App) -> Self {
+        match seek_style(cx) {
+            SeekBarStyle::Fluid => self.swells(swell),
+            SeekBarStyle::Classic => self,
+        }
+    }
+
+    fn scrubs(
+        self,
+        playback: &Entity<Playback>,
+        ended: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> Self {
+        let ended = Rc::new(ended);
+        self.holding(playback.read(cx).scrubbed(cx).is_some())
+            .on_grab({
+                let playback = playback.clone();
+                move |_, cx| playback.update(cx, |playback, cx| playback.grab_scrub(cx))
+            })
+            .on_move({
+                let playback = playback.clone();
+                move |fraction, _, cx| {
+                    playback.update(cx, |playback, cx| playback.scrub(*fraction, cx))
+                }
+            })
+            .on_release({
+                let (playback, ended) = (playback.clone(), ended.clone());
+                move |event: &MouseUpEvent, window, cx| {
+                    playback.update(cx, |playback, cx| playback.release_scrub(cx));
+                    ended(event.position, window, cx);
+                }
+            })
+            .on_lost({
+                let playback = playback.clone();
+                move |window, cx| {
+                    playback.update(cx, |playback, cx| playback.cancel_scrub(cx));
+                    ended(window.mouse_position(), window, cx);
+                }
+            })
+    }
+}
+
+/// How far through the shown song its seek bar is held, `None` while nobody holds it.
+pub(crate) fn scrubbed(playback: &Playback, cx: &App) -> Option<f32> {
+    let scrub = playback.scrubbed(cx)?;
+    Some(fraction(scrub.at, playback.shown_time(cx).1))
+}
+
+/// The style the settings hold for the seek line and the volume slider.
+pub(crate) fn seek_style(cx: &App) -> SeekBarStyle {
+    Sonora::global(cx).settings.read(cx).seek_bar_style()
+}
+
+/// Identifies the shown track and its length so a scrubber resets its fill animation when the
+/// song changes instead of gliding across from the previous track's position.
+pub(crate) fn track_subject(playback: &Playback, cx: &App) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    let (_, total) = playback.shown_time(cx);
+    total.hash(&mut hasher);
+    if let Some(track) = playback.shown_track(cx) {
+        track.id.hash(&mut hasher);
+        track.name.hash(&mut hasher);
+    }
+    hasher.finish()
+}
 
 /// How far through `total` `elapsed` is, from 0 to 1.
 pub(crate) fn fraction(elapsed: Duration, total: Duration) -> f32 {
@@ -51,21 +139,25 @@ pub(crate) struct SeekTime {
 }
 
 impl SeekTime {
-    /// Formats playback time for render, using a pending drag in place of playback progress.
+    /// Formats playback time for render, with the bar and the clocks at `held`, the share of the
+    /// song a held seek bar stands at, while there is one.
     pub(crate) fn of(
         elapsed: Duration,
         total: Duration,
-        pending: Option<f32>,
+        held: Option<f32>,
         live: bool,
         time_left: bool,
     ) -> Self {
         match live {
             true => Self::default(),
-            false => Self {
-                progress: pending.unwrap_or_else(|| fraction(elapsed, total)),
-                elapsed: clock(elapsed),
-                end: EndClock::of(elapsed, total, time_left),
-            },
+            false => {
+                let shown = held.map_or(elapsed, |at| total.mul_f32(at.clamp(0., 1.)));
+                Self {
+                    progress: held.unwrap_or_else(|| fraction(elapsed, total)),
+                    elapsed: clock(shown),
+                    end: EndClock::of(shown, total, time_left),
+                }
+            }
         }
     }
 }

@@ -224,4 +224,3 @@ toast-sample-save-failed-detail = 服务器返回了 503 Service Unavailable
 toast-sample-lasting = 此通知会一直保留，直到你关闭它
 toast-sample-burst = 第 { $name } 条通知
 toast-scrobble-key-refused = { $name } 拒绝了你的 API 密钥
-toast-scrobble-key-refused-note = 自 2026 年 12 月 1 日起，Last.fm 仅接受 Last.fm Pro 账户。

@@ -8,6 +8,7 @@ common-not-available = Nicht verfügbar
 common-unavailable = { $name } (nicht verfügbar)
 common-cancel = Abbrechen
 common-save = Speichern
+common-required = Erforderlich
 common-delete = Löschen
 common-play = Spielen
 common-more = Mehr
@@ -38,6 +39,8 @@ range-from = Von
 range-to = Bis
 rail-back = Zurückblättern
 rail-forward = Weiterblättern
+page-dots-page = Seite { $page } von { $pages }
+page-dots-of = Seiten von { $name }
 number-group = { "." }
 
 # units
@@ -63,21 +66,43 @@ nav-releases = Neuerscheinungen
 nav-library = Deine Bibliothek
 sidebar-library = Bibliothek
 nav-settings = Einstellungen
+account-view = Konto anzeigen
 account-manage = Konten verwalten
 account-label-numbered = { $label } ({ $number })
 nav-songs = Songs
 nav-albums = Alben
 nav-playlists = Playlists
 nav-artists = Künstler
+nav-radio = Radio
 nav-local = Lokale Musik
 nav-back = Zurück
 nav-forward = Vorwärts
 nav-trail = Navigationsverlauf
 nav-sidebar = Seitenleiste umschalten
-nav-sidebar-right = Songtext und Warteschlange ein- oder ausblenden
 nav-pinned = Angeheftet
 nav-unpin = Lösen
 nav-pin-hint = Zum Anheften hier ablegen
+
+# customizing the bars
+panels-customize = Bereiche anpassen
+panels-title = Bereiche anpassen
+panels-offers = Elemente zum Hinzufügen
+panels-remove = { $name } entfernen
+panels-restore = Zurücksetzen
+panels-done = Fertig
+panels-separator = Trennlinie
+toolbar-menu = Werkzeugleiste
+toolbar-sidebar = Seitenleiste
+toolbar-sidebar-right = Songtext und Warteschlange
+panels-slot-title-start = Titelleiste, Anfang
+panels-slot-title-center = Titelleiste, Mitte
+panels-slot-title-end = Titelleiste, Ende
+panels-slot-sidebar = Seitenleiste
+panels-slot-library = Bibliothek in der Seitenleiste
+panels-slot-player = Playerleiste
+panels-slot-player-end = Playerleiste, Ende
+
+# library
 library-liked-songs = Favoriten
 library-no-songs = Noch keine Favoriten
 library-no-albums = Noch keine gespeicherten Alben
@@ -97,6 +122,23 @@ library-scanning-progress = Deine Musik wird gelesen… { $read } von { $found }
 library-part-not-loaded = Dieser Teil deiner Bibliothek wurde nicht geladen
 library-local-unconfigured = Richte deine lokale Bibliothek ein
 
+# counts
+count-stations =
+    { $count ->
+        [one] { $count } Sender
+       *[other] { $count } Sender
+    }
+count-playlists =
+    { $count ->
+        [one] { $count } Playlist
+       *[other] { $count } Playlists
+    }
+count-folders =
+    { $count ->
+        [one] { $count } Ordner
+       *[other] { $count } Ordner
+    }
+
 # app menu
 app-refresh = Aktualisieren
 app-dev-badge = dev
@@ -111,6 +153,7 @@ downloads-eta = Noch etwa { $minutes } Min.
 downloads-paused = Vom Dienst pausiert, weiter in { $seconds } s
 downloads-cancel = Download abbrechen
 downloads-cancel-all = Alle Downloads abbrechen
+autostart-reason = Sonora beim Anmelden öffnen
 app-sign-out = Abmelden
 app-quit = Beenden
 app-settings = Einstellungen …
@@ -150,6 +193,9 @@ column-owner = Ersteller
 column-year = Jahr
 column-tracks = Titel
 
+# kinds
+kind-folder = Ordner
+
 # filters
 filter-history = Wiedergabeverlauf filtern
 history-empty = Abgespielte Titel erscheinen hier.
@@ -167,8 +213,12 @@ filter-hide-explicit = Explizite ausblenden
 filter-favorites = Nur Favoriten
 filter-downloaded = Heruntergeladen
 filter-owned = Von dir
+filter-stations = Radiosender filtern
 filter-local-only = Nur lokal
 filter-streaming-only = Nur Streaming
+
+stations-empty = Füge einen Sender über seine Stream-Adresse hinzu oder importiere eine Sender-Playlist.
+stations-not-loaded = Radiosender konnten nicht geladen werden.
 
 # view
 view-list = Liste
@@ -190,6 +240,8 @@ kind-song = Song
 kind-artist = Künstler
 kind-album = Album
 kind-playlist = Playlist
+kind-station = Radiosender
+kind-provider-station = Sender
 
 # song languages
 language-ar = Arabisch

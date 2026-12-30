@@ -6,9 +6,10 @@ use gpui::{AnyElement, App, Entity, SharedString, div};
 use i18n::t;
 use music::TrackId;
 use router::{Destination, navigate};
-use state::{Hit, Kind, Origin, Peek, Playback, Sonora, Spot};
+use state::{Hit, Kind, Origin, Peek, Picked as _, Playback, Shelf, Sonora, Spot};
 use ui::{ActiveTheme as _, Card, InlineLink, InlineLinks, Pinnable, Text, Theme, clock, tabular};
 
+use crate::shared::account::{PERSON, account_page};
 use crate::shared::ahead::{CardAhead as _, rest};
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
@@ -36,8 +37,8 @@ pub(crate) trait HitCard {
 
 /// What choosing a search hit does.
 pub(crate) trait HitActions {
-    /// What Enter or a click does: a song starts playing with its radio after it, a station
-    /// tunes in, and any other hit opens its page. Either way the hit moves to the top of the
+    /// What Enter or a click does: a song starts playing with its radio after it, a radio
+    /// station tunes in, a provider's station starts or pauses, and any other hit opens its page. Either way the hit moves to the top of the
     /// search history.
     fn enter(&self, playback: &Entity<Playback>, cx: &mut App);
 
@@ -45,8 +46,8 @@ pub(crate) trait HitActions {
     /// otherwise. The hit moves to the top of the search history.
     fn toggle(&self, playback: &Entity<Playback>, cx: &mut App);
 
-    /// Opens the hit's page, a song's included. A station opens the Radio page and an artist the
-    /// provider gave no id opens nothing.
+    /// Opens the hit's page, a song's included. A radio station opens the Radio page, and a
+    /// provider's station and an artist the provider gave no id open nothing.
     fn open_page(&self, cx: &mut App);
 
     /// The id of the track a song or station hit plays, which the player reports while it is
@@ -54,7 +55,7 @@ pub(crate) trait HitActions {
     fn plays(&self) -> Option<TrackId>;
 
     /// The origin that playing the hit starts, for every kind but a song, which starts a radio,
-    /// and a station, which tunes in.
+    /// a radio station, which tunes in, and an account, which plays nothing.
     fn origin(&self) -> Option<Origin>;
 }
 
@@ -100,11 +101,19 @@ impl HitCard for Hit {
                 .cover(list.cover.clone())
                 .fallback("icons/list.svg")
                 .underline(),
-            Hit::Station(station) => Card::new(("station", place), station.name.clone())
-                .cover(station.cover.clone())
+            Hit::Radio(station) => Card::new(("station", place), station.name.clone())
+                .cover(station.artwork().map(str::to_owned))
                 .fallback("icons/radio.svg")
                 .stops()
                 .when(current, |card| card.tint(theme.primary)),
+            Hit::Station(station) => Card::new(("provider-station", place), station.name.clone())
+                .cover(station.cover.clone())
+                .fallback(ui::PinKind::Station.icon()),
+            Hit::Account(account) => Card::new(("account", place), account.name.clone())
+                .cover(account.avatar.clone())
+                .fallback(PERSON)
+                .circle()
+                .underline(),
         };
 
         cards::marked_local(card, local)
@@ -131,11 +140,13 @@ impl HitCard for Hit {
                 true => Kind::Playlist.noun(),
                 false => SharedString::from(list.owner.clone()),
             },
-            Hit::Station(station) => match (station.caption(), compact) {
-                (None, _) => Kind::Station.noun(),
-                (Some(caption), true) => format!("{} {caption}", Kind::Station.tag()).into(),
+            Hit::Radio(station) => match (station.caption(), compact) {
+                (None, _) => Kind::Radio.noun(),
+                (Some(caption), true) => format!("{} {caption}", Kind::Radio.tag()).into(),
                 (Some(caption), false) => SharedString::from(caption.to_owned()),
             },
+            Hit::Station(_) => Kind::Station.noun(),
+            Hit::Account(_) => Kind::Account.noun(),
         }
     }
 
@@ -149,7 +160,8 @@ impl HitActions for Hit {
         self.remember(cx);
         match self {
             Hit::Song(track) => playback.update(cx, |playback, cx| playback.play_radio(track, cx)),
-            Hit::Station(station) => tune_all(&station.track(), cx),
+            Hit::Radio(station) => tune_all(&station.track(), cx),
+            Hit::Station(_) => self.toggle(playback, cx),
             _ => self.open_page(cx),
         }
     }
@@ -164,15 +176,16 @@ impl HitActions for Hit {
                 true => playback.toggle_play(cx),
                 false => playback.play_radio(track, cx),
             }),
-            Hit::Station(station) => match current {
+            Hit::Radio(station) => match current {
                 true => playback.update(cx, |playback, cx| playback.toggle_play(cx)),
                 false => tune_all(&station.track(), cx),
             },
-            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
+            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => {
                 if let Some(origin) = self.origin() {
                     playback.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
                 }
             }
+            Hit::Account(_) => {}
         }
     }
 
@@ -188,7 +201,9 @@ impl HitActions for Hit {
                 .map(|id| Destination::Artist(id.text().into())),
             Hit::Album(album) => Some(Destination::Album(album.id.text().into())),
             Hit::Playlist(list) => Some(Destination::Playlist(list.id.text().into())),
-            Hit::Station(_) => Some(Destination::Radio),
+            Hit::Radio(_) => Some(Destination::Radio),
+            Hit::Station(_) => None,
+            Hit::Account(account) => account_page(&account.id, Shelf::Streaming, cx),
         };
         if let Some(destination) = destination {
             navigate(destination, cx);
@@ -198,19 +213,26 @@ impl HitActions for Hit {
     fn plays(&self) -> Option<TrackId> {
         match self {
             Hit::Song(track) => track.id.clone(),
-            Hit::Station(station) => station.track().id,
-            Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => None,
+            Hit::Radio(station) => station.track().id,
+            Hit::Artist(_)
+            | Hit::Album(_)
+            | Hit::Playlist(_)
+            | Hit::Station(_)
+            | Hit::Account(_) => None,
         }
     }
 
     fn origin(&self) -> Option<Origin> {
         match self {
-            Hit::Song(_) | Hit::Station(_) => None,
+            Hit::Song(_) | Hit::Radio(_) | Hit::Account(_) => None,
             Hit::Artist(artist) => {
                 Some(Origin::artist(artist.id.clone()?).named(artist.name.clone()))
             }
             Hit::Album(album) => Some(Origin::album(album.id.clone()).named(album.name.clone())),
             Hit::Playlist(list) => Some(Origin::playlist(list.id.clone()).named(list.name.clone())),
+            Hit::Station(station) => {
+                Some(Origin::station(station.id.clone()).named(station.name.clone()))
+            }
         }
     }
 }
@@ -222,7 +244,9 @@ impl KindName for Kind {
             Kind::Artist => t!("kind-artist"),
             Kind::Album => t!("kind-album"),
             Kind::Playlist => t!("kind-playlist"),
-            Kind::Station => t!("kind-station"),
+            Kind::Radio => t!("kind-station"),
+            Kind::Station => t!("kind-provider-station"),
+            Kind::Account => t!("user-eyebrow"),
         }
     }
 
@@ -234,18 +258,6 @@ impl KindName for Kind {
 
 /// The line under a hit's name, where every artist, owner and album links to its page.
 fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement {
-    if let (Hit::Album(album), false) = (hit, compact) {
-        return cards::released(
-            format!("album-artist-{place}"),
-            album.year,
-            None,
-            &album.artist_refs,
-            album.artists.clone(),
-            theme,
-        )
-        .into_any_element();
-    }
-
     let muted = theme.muted_foreground;
     let (kind, id, artists, fallback) = match hit {
         Hit::Song(track) => (
@@ -266,7 +278,7 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
             &[][..],
             list.owner.clone().into(),
         ),
-        Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => {
+        Hit::Artist(_) | Hit::Playlist(_) | Hit::Radio(_) | Hit::Station(_) | Hit::Account(_) => {
             return ui::ClippedText::new("meta", hit.meta(compact)).into_any_element();
         }
     };

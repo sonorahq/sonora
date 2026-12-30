@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{App, Context, Entity, Subscription, Task};
+use i18n::t;
 use music::output::{self, DeviceInfo, DeviceOption, Failure, Opened, OutputId, Sink};
+use tokio::sync::oneshot;
 
 use crate::{AppSettings, Io, Outcome, Playback, Toasts, join};
 
@@ -45,6 +47,8 @@ pub struct Outputs {
     /// The picked device's stream, kept open until the engines have joined it.
     handover: Option<(Opened, Task<()>)>,
     listing: Option<Task<()>>,
+    /// Who waits for `listing`. A read that replaces it answers them too.
+    waiting: Vec<oneshot::Sender<()>>,
     _watch: Task<()>,
     /// Why the chosen device could not be taken for direct output, the last time it tried. It is
     /// toasted when it first appears.
@@ -54,6 +58,9 @@ pub struct Outputs {
     rate_failure: Option<String>,
     /// Lets the device go when the app quits, so it is not left at a track's rate.
     _quit: Subscription,
+    /// What the stream was last called, so a playback change that keeps the song renames nothing.
+    stream_name: Option<String>,
+    _playing: Subscription,
 }
 
 impl Outputs {
@@ -92,6 +99,8 @@ impl Outputs {
             std::future::ready(())
         });
 
+        let playing = cx.observe(&playback, |this, _, cx| this.name_stream(cx));
+
         let mut outputs = Self {
             settings,
             playback,
@@ -107,13 +116,39 @@ impl Outputs {
             holding: None,
             handover: None,
             listing: None,
+            waiting: Vec::new(),
             hold_failure: output::hold_failure(),
             rate_failure: output::rate_failure(),
             _quit: quit,
             _watch: watch,
+            stream_name: None,
+            _playing: playing,
         };
         outputs.refresh(cx);
+        outputs.name_stream(cx);
         outputs
+    }
+
+    /// Names the stream after the playing song, which volume mixers show under Sonora. Once
+    /// nothing plays it keeps the last song's name until the next one starts.
+    fn name_stream(&mut self, cx: &mut Context<Self>) {
+        let Some(track) = self.playback.read(cx).track() else {
+            return;
+        };
+        let name = match track.artists.is_empty() {
+            true => t!("output-stream-title", title = track.name.as_str()),
+            false => t!(
+                "output-stream-track",
+                title = track.name.as_str(),
+                artists = &*track.artists
+            ),
+        }
+        .to_string();
+        if self.stream_name.as_ref() == Some(&name) {
+            return;
+        }
+        output::name_stream(name.clone());
+        self.stream_name = Some(name);
     }
 
     pub fn devices(&self) -> &[DeviceOption] {
@@ -133,6 +168,26 @@ impl Outputs {
     /// The device playing, or while its stream reopens, the one that last played.
     pub fn current(&self) -> Option<&DeviceInfo> {
         self.active.as_ref().or(self.known.as_ref())
+    }
+
+    /// What the device picker calls the output the sound plays on, `None` when that is not known.
+    /// With `direct` set an engine plays to the system by itself, as Soloist does. That is on the
+    /// picked device when it can share it and the device is there, and on the system's default
+    /// otherwise, which has no name here.
+    pub fn label(&self, direct: bool) -> Option<String> {
+        let listed = |id: &str| {
+            self.devices
+                .iter()
+                .find(|option| option.id == id)
+                .map(|option| option.label.clone())
+        };
+        match direct {
+            true => self.shared().and_then(listed),
+            false => {
+                let device = self.current()?;
+                Some(listed(&device.id).unwrap_or_else(|| device.name.clone()))
+            }
+        }
     }
 
     /// The key device rules know the output the sound plays on by, from `output::output_key`,
@@ -229,8 +284,18 @@ impl Outputs {
         self.match_rate_supported() && self.settings.read(cx).output_match_rate()
     }
 
-    /// Whether the device chosen is played on directly, which is the only kind whose rate can be
-    /// switched.
+    /// Whether the device chosen, or the system's default when none is, can follow each track's
+    /// sample rate.
+    pub fn match_rate_available(&self) -> bool {
+        match self.chosen() {
+            Some(id) => output::can_match_rate(id),
+            None => self
+                .playing()
+                .is_some_and(|(id, _, _)| output::can_match_rate(id)),
+        }
+    }
+
+    /// Whether the device chosen is played on directly, with no sound server in between.
     pub fn direct_chosen(&self) -> bool {
         self.chosen().is_some_and(output::is_direct)
     }
@@ -250,9 +315,9 @@ impl Outputs {
     }
 
     /// Whether the rate follows each track right now: it is turned on, and the stream open is on
-    /// a direct device.
+    /// a device that can.
     pub fn following(&self, cx: &App) -> bool {
-        self.match_rate(cx) && self.current().is_some_and(|device| device.direct)
+        self.match_rate(cx) && self.current().is_some_and(DeviceInfo::can_match_rate)
     }
 
     /// Turns following each track's sample rate on or off, and saves it. The engines reopen,
@@ -336,21 +401,34 @@ impl Outputs {
 
     /// Opens `id`, or the system's default when `None`, and once it opens moves playback onto
     /// it, paused or not, and saves it. A device that will not open leaves playback and the saved
-    /// device as they were, with a toast saying so.
-    pub fn choose(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+    /// device as they were, with a toast saying so. The receiver hears whether Sonora is on the
+    /// device in the end.
+    pub fn choose(
+        &mut self,
+        id: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
+        let (completion, chosen) = oneshot::channel();
         if self.switching() {
-            return;
+            completion.send(false).ok();
+            return chosen;
         }
         // the same device again, with nothing wrong, would only cut the sound for a moment
         if id == self.selected && self.failure.is_none() {
-            return;
+            completion.send(true).ok();
+            return chosen;
         }
         self.trying = Some(id.clone());
         let io = Io::global(cx);
         let wanted = id.clone();
         self.opening = Some(cx.spawn(async move |this, cx| {
             let opened = join(io.spawn_blocking(move || output::open(wanted.as_deref()))).await;
-            this.update(cx, |this, cx| this.picked(id, opened, cx)).ok();
+            this.update(cx, |this, cx| {
+                let moved = opened.is_ok();
+                this.picked(id, opened, cx);
+                completion.send(moved).ok();
+            })
+            .ok();
         }));
         self.holding = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SWITCH_TIMEOUT).await;
@@ -361,6 +439,7 @@ impl Outputs {
             .ok();
         }));
         cx.notify();
+        chosen
     }
 
     /// Takes the answer to a pick: moves playback onto a device that opened and saves it, or
@@ -450,8 +529,11 @@ impl Outputs {
     /// Reads the system's devices again, with what the sound server says of its sinks, as when a
     /// settings page comes into view. A saved device that can never be found again, such as an
     /// ALSA device saved before a sound server played, is forgotten here, and the system's
-    /// default plays in its place.
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// default plays in its place. The receiver hears once the list is in, also when a later
+    /// read took over.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<()> {
+        let (completion, read) = oneshot::channel();
+        self.waiting.push(completion);
         let selected = self.selected.clone();
         let listed = cx.background_executor().spawn(async move {
             let retired = selected.filter(|id| output::retired(id));
@@ -476,8 +558,12 @@ impl Outputs {
                     this.devices = devices;
                     cx.notify();
                 }
+                for waiting in this.waiting.drain(..) {
+                    waiting.send(()).ok();
+                }
             })
             .ok();
         }));
+        read
     }
 }

@@ -1,25 +1,32 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, MouseUpEvent, Pixels, ScrollEvent, SharedString, Window, deferred, div, px,
-    relative,
+    App, Context, Entity, MouseUpEvent, Pixels, ScrollEvent, Window, deferred, div, px, relative,
 };
 use i18n::t;
 use state::Playback;
-use ui::{ActiveTheme as _, Button, GLASS_FILL, Glass as _, Rising as _, Scrubber, ScrubberState};
+use ui::{
+    ActiveTheme as _, Button, GLASS_FILL, Glass as _, Loudness, Notches as _, Rising as _,
+    Scrubber, ScrubberState, Smooth as _, Speaker, Swell,
+};
 
 use crate::shared::format::percent;
+use crate::shared::seek::SeekLook as _;
 
 /// How far one wheel notch or arrow press turns the volume.
 const NOTCH: f32 = state::VOLUME_STEP;
 /// How tall the slider stands once it has risen.
-pub(crate) const VOLUME_RISE: f32 = 132.;
-/// How far the level bubble floats from the slider.
-pub(crate) const VOLUME_BUBBLE_LIFT: Pixels = px(18.);
+const VOLUME_RISE: f32 = 132.;
 /// How far around the risen panel the pointer may stray before it closes.
 const ZONE: f32 = 14.;
 /// The space between the button and the panel over it.
 const GAP: f32 = 2.;
+
+/// How far over its button the risen slider reaches, for a view that draws the button in a layer
+/// of its own and has to leave the slider room in it.
+pub(crate) fn volume_reach(cx: &App) -> Pixels {
+    px(VOLUME_RISE + GAP * 2.) + cx.theme().metrics.pad * 2.
+}
 
 /// What a view keeps for a volume button whose slider rises over it while the pointer is on
 /// the button, the slider or the space between them.
@@ -65,37 +72,40 @@ impl RisingVolume {
 pub(crate) trait VolumeHost: Sized + 'static {
     fn volume(&mut self) -> &mut RisingVolume;
     fn playback(&self) -> &Entity<Playback>;
+    /// Called when a volume drag ends, for a host that paused something while it was held.
+    fn released(&mut self, _cx: &mut Context<Self>) {}
 }
 
-/// Turns the volume by one notch for each step of the wheel, and keeps the wheel from the page.
+/// Turns the volume by one notch for each notch of the wheel, and by a touchpad as far as it would
+/// scroll a page, up with the fingers moving up however the platform scrolls pages. One event
+/// turns it a notch at most, however many lines the platform makes of a notch. Keeps the wheel
+/// from the page.
 pub(crate) fn turn_volume<V: VolumeHost>(
     host: &mut V,
     event: &ScrollEvent,
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
-    let delta = event.delta.pixel_delta(window.line_height()).y;
-    if delta == Pixels::ZERO {
+    // Windows scales a notch by the lines its settings scroll, or by a whole page, and macOS
+    // speeds a spun wheel up, so one event never turns more than one notch.
+    let notches = event.notches(ui::notch_travel(window)).clamp(-1., 1.);
+    if notches == 0. {
         return;
     }
     cx.stop_propagation();
+    // Where gpui coasts a flick itself, the volume stops where the fingers lift.
+    window.stop_scroll_coast();
 
-    let notch = match delta > Pixels::ZERO {
-        true => NOTCH,
-        false => -NOTCH,
-    };
-    let level = (host.playback().read(cx).shown_volume(cx) + notch).clamp(0., 1.);
+    let level = (host.playback().read(cx).shown_volume(cx) + notches * NOTCH).clamp(0., 1.);
     host.playback()
         .update(cx, |playback, cx| playback.set_volume(level, cx));
 }
 
 /// The mute button with a horizontal slider `width` wide beside it, for a place with room for
-/// one. `slider` is the host's own, `over` is where the pointer hovers the slider if it does,
-/// and the drag shares `RisingVolume::held` with the slider that rises.
+/// one. `slider` is the host's own, and the drag shares `RisingVolume::held` with the slider that
+/// rises.
 pub(crate) fn volume_slider<V: VolumeHost>(
     slider: &ScrubberState,
-    over: Option<f32>,
-    held: bool,
     width: Pixels,
     playback: &Entity<Playback>,
     cx: &mut Context<V>,
@@ -103,9 +113,6 @@ pub(crate) fn volume_slider<V: VolumeHost>(
     let theme = *cx.theme();
     let level = playback.read(cx).shown_volume(cx);
     let muted = playback.read(cx).muted(cx);
-    // Hover and drag alike show the current level over the thumb, not the level under the
-    // pointer the way the seek bar shows a time.
-    let bubble = (over.is_some() || held).then(|| (level, percent(level)));
 
     div()
         .id("player-volume")
@@ -117,7 +124,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
         .gap_1()
         .on_scroll(cx.listener(turn_volume))
         .child(
-            mute_button(level, cx)
+            mute_button(loudness(level, muted), cx)
                 .tooltip_above(match muted {
                     true => "player-unmute",
                     false => "player-mute",
@@ -128,7 +135,7 @@ pub(crate) fn volume_slider<V: VolumeHost>(
             div()
                 .w(width)
                 .flex_none()
-                .child(volume_scrubber(slider, level, bubble, cx)),
+                .child(volume_scrubber(slider, level, cx)),
         )
 }
 
@@ -148,10 +155,6 @@ pub(crate) fn rising_volume<V: VolumeHost>(
     let muted = playback.read(cx).muted(cx);
     let open = volume.open();
     let span = theme.metrics.control_small + zone * 2.;
-    let reach = Scrubber::bubble_reach(VOLUME_BUBBLE_LIFT, cx);
-    // The level shows for as long as the pointer is anywhere over the control, not only on
-    // the track, and goes with it.
-    let bubble = open.then(|| (level, percent(level)));
 
     div()
         .relative()
@@ -166,7 +169,7 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                     cx.notify();
                 }))
                 .child(
-                    mute_button(level, cx)
+                    mute_button(loudness(level, muted), cx)
                         .when(frosted, Button::frosted)
                         // No tooltip: it would sit over the slider rising from the same spot,
                         // so the button carries its name for screen readers alone.
@@ -193,7 +196,7 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                 .justify_center()
                 .p_1()
                 .py_2()
-                .rounded(theme.radius)
+                .smooth(theme.radius)
                 .border_1()
                 .border_color(theme.border)
                 .map(|this| match hazy {
@@ -209,7 +212,7 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                     div()
                         .h(px(VOLUME_RISE))
                         .flex()
-                        .child(volume_scrubber(&volume.slider, level, bubble, cx).vertical()),
+                        .child(volume_scrubber(&volume.slider, level, cx).vertical()),
                 );
 
             this.child(deferred(
@@ -233,27 +236,18 @@ pub(crate) fn rising_volume<V: VolumeHost>(
                         div()
                             .relative()
                             .when(hazy, |this| this.frost_under(theme.radius, "volume-frost"))
-                            // The rise composites what it carries as one layer the size of
-                            // its bounds, so the wrapper reaches out as far as the level
-                            // bubble can, and gives the room back with its margins.
-                            .child(
-                                div()
-                                    .px(reach)
-                                    .mx(Pixels::ZERO - reach)
-                                    .child(panel)
-                                    .rising("volume-rise"),
-                            ),
+                            .child(panel.rising("volume-rise")),
                     ),
             ))
         })
 }
 
-fn mute_button<V: VolumeHost>(level: f32, cx: &mut Context<V>) -> Button {
+fn mute_button<V: VolumeHost>(loudness: Loudness, cx: &mut Context<V>) -> Button {
     Button::new("volume")
         .ghost()
         .small()
-        .icon(volume_icon(level))
-        .snapping()
+        .barred()
+        .leading(Speaker::new("speaker", loudness))
         .on_click(cx.listener(|this: &mut V, _, _, cx| {
             this.playback()
                 .update(cx, |playback, cx| playback.toggle_muted(cx));
@@ -263,17 +257,16 @@ fn mute_button<V: VolumeHost>(level: f32, cx: &mut Context<V>) -> Button {
 fn volume_scrubber<V: VolumeHost>(
     slider: &ScrubberState,
     level: f32,
-    bubble: Option<(f32, SharedString)>,
     cx: &mut Context<V>,
 ) -> Scrubber {
     let theme = *cx.theme();
     let empty = theme.muted_foreground.opacity(0.3);
     Scrubber::new(slider, level)
+        .glides()
         .name(t!("equalizer-status-volume"))
         .value(percent(level))
         .colors(theme.progress_bar, empty, theme.foreground)
-        .lift(VOLUME_BUBBLE_LIFT)
-        .when_some(bubble, |this, (at, text)| this.bubble(at, text))
+        .look(Swell::Slim, cx)
         .on_move(cx.listener(|this: &mut V, fraction: &f32, _, cx| {
             let level = *fraction;
             this.volume().held = true;
@@ -281,20 +274,56 @@ fn volume_scrubber<V: VolumeHost>(
                 .update(cx, |playback, cx| playback.slide_volume(level, cx));
             cx.notify();
         }))
-        .on_release(cx.listener(|this: &mut V, _: &MouseUpEvent, _, cx| {
-            this.volume().held = false;
-            this.playback()
-                .update(cx, |playback, cx| playback.end_volume_slide(cx));
-            cx.notify();
-        }))
+        .on_release(cx.listener(|this: &mut V, _: &MouseUpEvent, _, cx| end_slide(this, cx)))
+        .on_lost({
+            let host = cx.weak_entity();
+            move |_, cx| {
+                host.update(cx, |this, cx| end_slide(this, cx)).ok();
+            }
+        })
 }
 
-/// The speaker glyph for a volume `level` from 0 to 1, crossed out when silent.
-fn volume_icon(level: f32) -> &'static str {
-    match level {
-        level if level <= 0.0001 => "icons/volume-x.svg",
-        level if level < 0.25 => "icons/volume.svg",
-        level if level < 0.5 => "icons/volume-1.svg",
-        _ => "icons/volume-2.svg",
+/// Lets go of the slider and keeps the volume it was left at.
+fn end_slide<V: VolumeHost>(host: &mut V, cx: &mut Context<V>) {
+    host.volume().held = false;
+    host.playback()
+        .update(cx, |playback, cx| playback.end_volume_slide(cx));
+    host.released(cx);
+    cx.notify();
+}
+
+/// How the speaker shows a volume `level` from 0 to 1. It goes by the whole percent the slider
+/// reads out, so the icon changes exactly at 25% and 50%.
+fn loudness(level: f32, muted: bool) -> Loudness {
+    match (level * 100.).round() {
+        _ if muted => Loudness::Muted,
+        percent if percent < 25. => Loudness::Low,
+        percent if percent < 50. => Loudness::Medium,
+        _ => Loudness::High,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ui::Loudness;
+
+    use super::loudness;
+
+    #[test]
+    fn the_speaker_gains_waves_as_the_volume_rises() {
+        let shown = [0.01, 0.24, 0.25, 0.49, 0.499, 0.5, 1.].map(|level| loudness(level, false));
+        assert_eq!(
+            shown,
+            [
+                Loudness::Low,
+                Loudness::Low,
+                Loudness::Medium,
+                Loudness::Medium,
+                Loudness::High,
+                Loudness::High,
+                Loudness::High,
+            ]
+        );
+        assert_eq!(loudness(0., true), Loudness::Muted);
     }
 }

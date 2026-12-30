@@ -1,3 +1,2 @@
 [alias]
 prof = "run --release --package sonora --features profiler"
-prober = "run --package probe --example lyrics-prober --"

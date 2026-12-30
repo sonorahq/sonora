@@ -7,7 +7,7 @@ use i18n::t;
 use music::features::TrackOpensDetails;
 use router::Destination;
 use state::{Playback, QueuePosition, Shelf, Sonora};
-use ui::{ActiveTheme as _, Badge, ClippedText, Perch, Pinnable, Sparkle, Tails as _};
+use ui::{ActiveTheme as _, Badge, ClippedText, Perch, Pinnable, Sparkle};
 
 use crate::shared::ahead::LinkAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
@@ -60,19 +60,20 @@ pub(crate) fn track_details<V: 'static>(
                         open_menu(this, event.position, window, cx);
                     }),
                 )
-                .child(ClippedText::new("title", name).perch(Perch::Above))
+                .child(
+                    ClippedText::new("title", name)
+                        .marquee()
+                        .perch(Perch::Above),
+                )
                 .min_w_0()
-                .truncate()
-                .tails()
         }
         None => div()
             .id("now-playing-album")
             .role(Role::Status)
             .aria_label(t!("player-nothing-playing"))
-            .child(t!("player-nothing-playing"))
+            .child(ClippedText::new("title", t!("player-nothing-playing")))
             .min_w_0()
-            .text_color(muted)
-            .truncate(),
+            .text_color(muted),
     };
     let actions = div()
         .flex()
@@ -150,7 +151,7 @@ pub(crate) fn track_details<V: 'static>(
                     )
                     .text_size(artists)
                     .when(centered, |this| this.justify_center())
-                    .truncate(),
+                    .marquee(),
                 )
             },
         )

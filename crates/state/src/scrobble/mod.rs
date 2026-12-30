@@ -6,62 +6,45 @@
 //! play counts and now-playing list. A listen waits in a backlog until its service takes it, so
 //! one made offline is sent once the service can be reached.
 
-use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
+use archive::backlog::{self, Backlog, Submit};
 use futures::future::join_all;
 use gpui::{App, Context, Entity, SharedString, Task};
+use logic::connect::collection_of;
+use logic::heard::Heard;
 use music::connect::Collection;
-use music::features::{PublicService, ServiceIds};
-use music::{Cause, MediaKind, MusicApi, Report, Stream, Track, TrackId};
-use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service, Source, SourceIds};
+use music::{Cause, MusicApi, Report, Stream, Track, TrackId};
+use scrobble::relay::{
+    BEAT, NEAR_END, Now, Reported, Told, Verdict, played, send_reports, source, tell,
+};
+use scrobble::{self, Account, KeyRefused, Link, Play, Secret, Service, Source};
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 
 use storage::Database;
 
-use crate::devices::collection_of;
 use crate::playback::PlaybackEvent;
 use crate::{
-    AppSettings, Io, Network, Outcome, Playback, PlaybackState, Reconnected, Session, Shelf, Toast,
-    Toasts, join,
+    AppSettings, Io, Library, LibraryEvent, Network, Outcome, Playback, PlaybackState, Reconnected,
+    Reloaded, Session, SessionEvent, Shelf, Toast, Toasts, join,
 };
-use backlog::{Backlog, Submit};
-
-mod backlog;
 
 /// What the settings row says when a link did not go through. The failure itself is in the log.
 const FAILED: &str = "settings-scrobble-failed";
 /// What the settings row says when the service refused the API key while linking.
 const KEY_REFUSED: &str = "settings-scrobble-key-refused";
-/// How often a playing track's position is repeated to its provider, as Plex's own players do,
-/// so the server's playhead moves between a start, a pause, a seek and a stop.
-const BEAT: Duration = Duration::from_secs(10);
-/// How close to its end a track has to have been last heard for leaving it to count as having
-/// played through, since the position is only read on ticks.
-const NEAR_END: Duration = Duration::from_secs(3);
-
-/// One state report on its way to the provider that served the track.
-type Reported = (Arc<dyn MusicApi>, String, Report, Duration);
-/// One change of what a service shows as playing, on its way to that service's queue.
-type Told = (Account, Now);
-
-/// What a service should show as playing right now.
-enum Now {
-    /// This play, at this position.
-    Playing(Box<Play>, Duration),
-    /// Nothing, after a pause or the end of playback.
-    Stopped,
-}
-
-/// Whether one answer from a service refused the API key. It carries the session it was sent
-/// with, so an answer that arrives after the account was replaced is dropped.
-struct Verdict {
-    service: &'static str,
-    session: String,
-    refused: bool,
-}
+/// How long each retry of a favorite change waits after a temporary failure. The changes behind it
+/// wait too, and it is dropped after the last one.
+const FAVORITE_RETRIES: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(10),
+    Duration::from_secs(60),
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(15 * 60),
+];
 
 /// One service's link as the settings screen sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,7 +53,7 @@ pub enum ScrobbleState {
     Linking,
     On(SharedString),
     /// Linked, but the service refuses the stored API key, so no listen gets through until the
-    /// key's owner fixes it upstream. Last.fm does this to keys whose owner has no Pro.
+    /// key's owner fixes it upstream or the account is linked again with another key.
     Refused,
     Failed(&'static str),
 }
@@ -82,6 +65,8 @@ pub struct ScrobbleRow {
     account: Account,
     /// Whether settings leave this service switched on.
     enabled: bool,
+    /// Whether settings opt this service in to receiving favorite changes.
+    forward_favorites: bool,
     state: ScrobbleState,
     /// Whether the current play has already gone to this service. Per row, so one service being
     /// down never costs another its listen.
@@ -94,6 +79,9 @@ pub struct ScrobbleRow {
     shown: bool,
     /// The tasks that serve the service, started the first time it has an account.
     lines: Option<Lines>,
+    /// Sends the favorite changes, one worker for as long as the row lives. Its changes never enter
+    /// the backlog of listens.
+    favorites: Option<Favorites>,
     /// The account the sender was last handed, `None` while it holds the listens back.
     handed: Option<Account>,
 }
@@ -107,20 +95,116 @@ struct Lines {
     submit: backlog::Sender,
 }
 
+/// One queued favorite change tagged with the generation and account that created it.
+struct FavoriteChange {
+    generation: u64,
+    account: Account,
+    play: Play,
+    saved: bool,
+}
+
+/// One service's favorite changes, sent one at a time in order so an already started request
+/// completes before a newer change runs and a retried like cannot undo a later unlike.
+struct Favorites {
+    sender: mpsc::UnboundedSender<FavoriteChange>,
+    generation: watch::Sender<u64>,
+}
+
+impl Favorites {
+    fn new(io: &Io, service: Arc<dyn Service>) -> Self {
+        let (sender, mut queued) = mpsc::unbounded_channel::<FavoriteChange>();
+        let (generation, mut current) = watch::channel(0u64);
+        io.spawn(async move {
+            while let Some(change) = queued.recv().await {
+                if change.generation != *current.borrow_and_update() {
+                    continue;
+                }
+                let mut waits = FAVORITE_RETRIES.into_iter();
+                while let Some(Err(error)) = share(&*service, &mut current, &change).await {
+                    let wait = waits
+                        .next()
+                        .filter(|_| scrobble::Temporary::in_error(&error));
+                    let Some(wait) = wait else {
+                        log::warn!(
+                            "scrobble: cannot share favorite with {}: {error:#}",
+                            service.id()
+                        );
+                        break;
+                    };
+                    if unless_superseded(&mut current, change.generation, tokio::time::sleep(wait))
+                        .await
+                        .is_none()
+                    {
+                        break;
+                    }
+                }
+            }
+        });
+        Self { sender, generation }
+    }
+
+    /// Discards queued changes and cancels any lookup or pending retry without aborting an in-flight
+    /// `Service::favorite`.
+    fn clear(&self) {
+        self.generation
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    /// Queues a favorite change under the active generation.
+    fn send(&self, account: Account, play: Play, saved: bool) {
+        let generation = *self.generation.borrow();
+        self.sender
+            .send(FavoriteChange {
+                generation,
+                account,
+                play,
+                saved,
+            })
+            .ok();
+    }
+}
+
+impl Drop for Favorites {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 /// What a row needs to start its tasks once its service is linked.
 struct Wiring {
-    io: Io,
+    runtime: Handle,
     backlog: Backlog,
     verdicts: mpsc::UnboundedSender<Verdict>,
 }
 
 impl ScrobbleRow {
+    fn new(service: Arc<dyn Service>) -> Self {
+        Self {
+            service,
+            account: Account::default(),
+            enabled: true,
+            forward_favorites: false,
+            state: ScrobbleState::Off,
+            sent: false,
+            refused: false,
+            shown: false,
+            lines: None,
+            favorites: None,
+            handed: None,
+        }
+    }
+
     pub fn id(&self) -> &'static str {
         self.service.id()
     }
 
     pub fn link(&self) -> Link {
         self.service.link()
+    }
+
+    /// The second way to link, for a service that has one.
+    pub fn alternative(&self) -> Option<Link> {
+        self.service.alternative()
     }
 
     pub fn signup(&self) -> Option<&'static str> {
@@ -144,6 +228,17 @@ impl ScrobbleRow {
         self.enabled
     }
 
+    /// Whether the service keeps likes, so whether sharing them can be offered.
+    pub fn keeps_favorites(&self) -> bool {
+        self.service.favorites()
+    }
+
+    /// Whether the listener opted in to sharing favorite changes with the service. Nothing is
+    /// sent while the service is unlinked or switched off.
+    pub fn forward_favorites(&self) -> bool {
+        self.forward_favorites
+    }
+
     /// The stored account, which the link dialog fills its fields from.
     pub fn account(&self) -> &Account {
         &self.account
@@ -152,6 +247,42 @@ impl ScrobbleRow {
     /// Whether listens go to this service right now.
     fn live(&self) -> bool {
         self.account.linked() && self.enabled
+    }
+
+    /// Whether favorite changes go to this service right now.
+    fn forwards(&self) -> bool {
+        self.live() && self.forward_favorites
+    }
+
+    /// Discard pending changes even when the listener relinks the same account.
+    fn replace_account(&mut self, account: Account) {
+        if let Some(favorites) = &self.favorites {
+            favorites.clear();
+        }
+        self.account = account;
+    }
+
+    /// Keeps the worker running across toggles so a re-enabled change waits for any request
+    /// already in flight, while disabling or opting out discards queued changes and retries.
+    fn configure(&mut self, io: &Io, enabled: bool, forward_favorites: bool) {
+        self.enabled = enabled;
+        self.forward_favorites = forward_favorites;
+        if self.forwards() {
+            self.favorites
+                .get_or_insert_with(|| Favorites::new(io, self.service.clone()));
+        } else if let Some(favorites) = &self.favorites {
+            favorites.clear();
+        }
+    }
+
+    /// A library change has its own track, independent of the current play.
+    fn favorite(&self, track: &Track, saved: bool) {
+        if self.forwards()
+            && let Some(queue) = &self.favorites
+            && let Some(play) = played(track, SystemTime::now(), None)
+        {
+            queue.send(self.account.clone(), play, saved);
+        }
     }
 
     /// Starts the tasks that serve this service once it has an account, so a service that was
@@ -163,9 +294,9 @@ impl ScrobbleRow {
         }
         let service = &self.service;
         self.lines = Some(Lines {
-            now: tell(&wiring.io, service.clone(), wiring.verdicts.clone()),
+            now: tell(&wiring.runtime, service.clone(), wiring.verdicts.clone()),
             submit: backlog::Sender::new(
-                &wiring.io,
+                &wiring.runtime,
                 service.clone(),
                 wiring.backlog.clone(),
                 wiring.verdicts.clone(),
@@ -221,6 +352,8 @@ pub struct Scrobbling {
     listened: Duration,
     /// When the stretch playing right now began, `None` while paused or loading.
     since: Option<Instant>,
+    /// The parts of the track the current play was heard in.
+    heard: Heard,
     /// Whether the current play has already gone to the provider it came from.
     reported: bool,
     /// Where the current track was last heard, for the report that says it stopped.
@@ -256,11 +389,23 @@ impl Scrobbling {
         playback: Entity<Playback>,
         session: Entity<Session>,
         settings: Entity<AppSettings>,
+        library: &Entity<Library>,
         network: &Entity<Network>,
         database: Database,
-        io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
+        let io = Io::global(cx);
+        // a service taken off the list by hand drops the changes already queued for it
+        cx.subscribe(&settings, |this, _, _: &Reloaded, cx| this.rebuild(cx))
+            .detach();
+        cx.subscribe(library, |this, _, event, _| {
+            if let LibraryEvent::TrackFavoriteChanged(track, saved) = event {
+                for row in &this.rows {
+                    row.favorite(track, *saved);
+                }
+            }
+        })
+        .detach();
         // the network coming back is the likeliest moment for waiting listens to get through
         cx.subscribe(network, |this, _, _: &Reconnected, _| {
             this.rows.iter_mut().for_each(|row| row.hand(true))
@@ -270,6 +415,15 @@ impl Scrobbling {
             PlaybackEvent::StartedPlayback => this.begin(cx),
             PlaybackEvent::EndedPlayback => this.end(cx),
             PlaybackEvent::Paused | PlaybackEvent::Seeked => this.moved(cx),
+        })
+        .detach();
+        // the next account's client may already be in place, so the play cannot be handed over
+        cx.subscribe(&session, |this, _, event, _| {
+            let streaming = this.current.as_ref().is_some_and(|id| !id.is_local());
+            if matches!(event, SessionEvent::SignedOut) && streaming {
+                this.left = Cause::Listener;
+                this.forget();
+            }
         })
         .detach();
         cx.observe(&playback, |this, _, cx| this.tick(cx)).detach();
@@ -290,17 +444,7 @@ impl Scrobbling {
 
         let rows = scrobble::services()
             .into_iter()
-            .map(|service| ScrobbleRow {
-                lines: None,
-                handed: None,
-                service,
-                account: Account::default(),
-                enabled: true,
-                state: ScrobbleState::Off,
-                sent: false,
-                refused: false,
-                shown: false,
-            })
+            .map(ScrobbleRow::new)
             .collect();
 
         let mut scrobbling = Self {
@@ -314,6 +458,7 @@ impl Scrobbling {
             started: SystemTime::now(),
             listened: Duration::ZERO,
             since: None,
+            heard: Heard::default(),
             reported: false,
             position: Duration::ZERO,
             length: Duration::ZERO,
@@ -324,7 +469,7 @@ impl Scrobbling {
             told: Instant::now(),
             reports: None,
             wiring: Wiring {
-                io,
+                runtime: io.handle(),
                 backlog: Backlog::new(database),
                 verdicts,
             },
@@ -362,6 +507,15 @@ impl Scrobbling {
         self.rebuild(cx);
     }
 
+    /// Turns sharing favorite changes with one service on or off. Changes still waiting to be
+    /// sent are dropped when it is turned off.
+    pub fn set_forward_favorites(&mut self, service: &str, on: bool, cx: &mut Context<Self>) {
+        self.settings.update(cx, |settings, cx| {
+            settings.set_forwards_favorites(service, on, cx)
+        });
+        self.rebuild(cx);
+    }
+
     /// Runs one service's link. A `Link::Browser` or `Link::Keys` service opens the browser from
     /// inside the task, so the row sits in `Linking` until the user comes back or the wait ends.
     pub fn connect(&mut self, service: &str, secret: Secret, cx: &mut Context<Self>) {
@@ -391,7 +545,7 @@ impl Scrobbling {
                     Ok(account) => {
                         let id = this.rows[index].id();
                         this.rows[index].hide();
-                        this.rows[index].account = account;
+                        this.rows[index].replace_account(account);
                         this.rows[index].start(&this.wiring);
                         this.rows[index].state = ScrobbleState::Off;
                         this.rows[index].refused = false;
@@ -425,11 +579,13 @@ impl Scrobbling {
                 lines.submit.ask(Submit::Forget);
             }
             row.handed = None;
-            row.account = Account::default();
+            row.replace_account(Account::default());
             row.refused = false;
         }
         self.settings.update(cx, |settings, cx| {
-            settings.set_scrobbling(service, true, cx)
+            settings.set_scrobbling(service, true, cx);
+            // the next account may be somebody else's
+            settings.set_forwards_favorites(service, false, cx);
         });
         self.rebuild(cx);
     }
@@ -458,7 +614,7 @@ impl Scrobbling {
     /// Reads every service's account from the accounts folder.
     fn load(&mut self) {
         for row in &mut self.rows {
-            row.account = scrobble::load(row.id());
+            row.replace_account(scrobble::load(row.id()));
             row.start(&self.wiring);
         }
     }
@@ -470,7 +626,11 @@ impl Scrobbling {
         let settings = self.settings.read(cx);
 
         for row in &mut self.rows {
-            row.enabled = settings.scrobbling_on(row.id());
+            row.configure(
+                &self.io,
+                settings.scrobbling_on(row.id()),
+                settings.forwards_favorites(row.id()),
+            );
             row.hand(false);
             if row.linking() {
                 continue;
@@ -540,12 +700,17 @@ impl Scrobbling {
             self.started = SystemTime::now();
             self.listened = Duration::ZERO;
             self.since = None;
+            self.heard = Heard::default();
             self.reported = false;
             for row in &mut self.rows {
                 row.sent = false;
             }
         }
-        self.play = played(&track, self.started, source(&track, self.session.read(cx)));
+        self.play = played(
+            &track,
+            self.started,
+            streamed_from(&track, self.session.read(cx)),
+        );
         self.position = self.playback.read(cx).position();
         self.listening(true);
         self.report(Report::Playing, cx);
@@ -598,8 +763,15 @@ impl Scrobbling {
             self.stream(Cause::Listener, cx);
         }
         self.report(Report::Stopped, cx);
+        self.forget();
+    }
+
+    /// Drops the current play without telling its provider, and takes the status back from the
+    /// services.
+    fn forget(&mut self) {
         self.play = None;
         self.current = None;
+        self.heard = Heard::default();
         self.reported = false;
         self.listened = Duration::ZERO;
         self.since = None;
@@ -609,8 +781,10 @@ impl Scrobbling {
         }
     }
 
-    /// Opens or closes the stretch of listening as playback starts or stops moving.
+    /// Opens or closes the stretch of listening as playback starts, stops or jumps, from the last
+    /// position heard.
     fn listening(&mut self, playing: bool) {
+        self.heard.follow(playing, self.position, SystemTime::now());
         match (playing, self.since) {
             (true, None) => self.since = Some(Instant::now()),
             (false, Some(since)) => {
@@ -638,6 +812,7 @@ impl Scrobbling {
             started: self.started,
             ended: SystemTime::now(),
             played: self.time_listened(),
+            stretches: std::mem::take(&mut self.heard).finish(),
             began: self.began,
             stopped: self.left,
             shuffle: self.shuffle,
@@ -755,7 +930,7 @@ impl Scrobbling {
             return;
         };
         self.reports
-            .get_or_insert_with(|| send_reports(&self.io))
+            .get_or_insert_with(|| send_reports(&self.io.handle()))
             .send((client, id, report, self.position))
             .ok();
     }
@@ -774,183 +949,507 @@ impl Scrobbling {
     }
 }
 
-/// Tells the entity whether a service took the key, from the answer to one submission. Any other
-/// failure says nothing about the key, so it sends nothing.
-fn judge(
-    verdicts: &mpsc::UnboundedSender<Verdict>,
-    service: &'static str,
-    account: &Account,
-    answer: &anyhow::Result<()>,
-) {
-    let refused = match answer {
-        Ok(()) => false,
-        Err(error) if KeyRefused::in_error(error) => true,
-        Err(_) => return,
-    };
-    let session = account.session.clone();
-    verdicts
-        .send(Verdict {
-            service,
-            session,
-            refused,
-        })
-        .ok();
-}
-
-/// Turns a track into a listen. A track with no artist or no title is not submittable anywhere.
-fn played(track: &Track, at: SystemTime, source: Option<Source>) -> Option<Play> {
-    let artist = track
-        .artist_refs
-        .first()
-        .map(|artist| artist.name.clone())
-        .unwrap_or_else(|| track.artists.to_string());
-    if artist.is_empty() || track.name.is_empty() {
-        return None;
-    }
-
-    Some(Play {
-        artist,
-        title: track.name.clone(),
-        album: (!track.album.is_empty()).then(|| track.album.to_string()),
-        duration: track.duration,
-        at,
-        isrc: track.meta.isrc.clone().filter(|isrc| !isrc.is_empty()),
-        artists: track
-            .artist_refs
-            .iter()
-            .map(|artist| artist.name.clone())
-            .filter(|name| !name.is_empty())
-            .collect(),
-        track_number: (track.track_number > 0).then_some(track.track_number),
-        disc_number: (track.disc_number > 0).then_some(track.disc_number),
-        source,
-    })
-}
-
-/// Where `track` played, when it is a song of a public streaming service rather than a file or
-/// a song of the listener's own server. A song with no public page, such as an upload to an
-/// Apple Music library, counts as the listener's own.
-fn source(track: &Track, session: &Session) -> Option<Source> {
-    let id = track.id.as_ref()?.provider()?;
-    let service = session
-        .features_of(Shelf::Streaming)
-        .get::<PublicService>()?;
+/// Where `track` played, read from the streaming account in use.
+fn streamed_from(track: &Track, session: &Session) -> Option<Source> {
     let client = session.client_of(Shelf::Streaming)?;
-    let url = client.share_url(MediaKind::Track, id)?;
-    let ids = match service.ids {
-        ServiceIds::Page => SourceIds::None,
-        ServiceIds::Spotify => SourceIds::Spotify {
-            album: track
-                .album_id
-                .as_ref()
-                .filter(|album| !album.is_empty())
-                .and_then(|album| client.share_url(MediaKind::Album, album.as_str())),
-            artists: track
-                .artist_refs
-                .iter()
-                .filter_map(|artist| artist.id.as_ref())
-                .filter_map(|artist| client.share_url(MediaKind::Artist, artist.as_str()))
-                .collect(),
-        },
-        ServiceIds::YouTube => SourceIds::YouTube(id.to_owned()),
-    };
-    Some(Source {
-        domain: service.domain.to_owned(),
-        name: session.provider_name().unwrap_or_default().to_owned(),
-        url,
-        ids,
-    })
+    let features = session.features_of(Shelf::Streaming);
+    source(track, &*client, features, session.provider_name())
 }
 
-/// Starts the task that sends state reports in the order they were queued. Before each one goes
-/// out, a progress report that a newer one already overtook is dropped, so a slow server never
-/// holds a pause or a stop behind positions that are out of date. It ends when the entity drops
-/// its sender.
-fn send_reports(io: &Io) -> mpsc::UnboundedSender<Reported> {
-    let (sender, mut queued) = mpsc::unbounded_channel::<Reported>();
-    io.spawn(async move {
-        let mut pending = VecDeque::new();
-        while let Some(first) = queued.recv().await {
-            pending.push_back(first);
-            loop {
-                while let Ok(next) = queued.try_recv() {
-                    pending.push_back(next);
-                }
-                drop_overtaken(&mut pending, |(_, _, report, _)| *report);
-                let Some((client, id, report, position)) = pending.pop_front() else {
-                    break;
-                };
-                if let Err(error) = client.report(&id, report, position).await {
-                    log::warn!("scrobble: cannot report the track to its provider: {error:#}");
-                }
-            }
+/// Shares one favorite change, or returns `None` when it was superseded before its request went
+/// out. The lookup before the request is given up at once, while the request itself always
+/// finishes, so a later change cannot overtake it.
+async fn share(
+    service: &dyn Service,
+    current: &mut watch::Receiver<u64>,
+    change: &FavoriteChange,
+) -> Option<anyhow::Result<()>> {
+    let found = unless_superseded(
+        current,
+        change.generation,
+        service.find_favorite(&change.play),
+    )
+    .await?;
+    if let Err(error) = found {
+        return Some(Err(error));
+    }
+    let sent = service
+        .favorite(&change.account, &change.play, change.saved)
+        .await;
+    Some(sent)
+}
+
+/// Waits for `work`, or returns `None` once `generation` is superseded or its queue is dropped.
+async fn unless_superseded<T>(
+    current: &mut watch::Receiver<u64>,
+    generation: u64,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::pin!(work);
+    loop {
+        if *current.borrow_and_update() != generation {
+            return None;
         }
-    });
-    sender
-}
-
-/// Drops every progress report that is not the last in `batch`, since a later report carries a
-/// newer position. Starts, pauses and stops stay, in their order.
-fn drop_overtaken<T>(batch: &mut VecDeque<T>, report: impl Fn(&T) -> Report) {
-    let last = batch.len().saturating_sub(1);
-    let mut index = 0;
-    batch.retain(|item| {
-        let keep = index == last || report(item) != Report::Progress;
-        index += 1;
-        keep
-    });
-}
-
-/// Starts the task that tells one service what plays, one call at a time and in the order they
-/// were queued, so a late answer can never bring back a status already taken back. Changes that
-/// pile up behind a slow call collapse into the newest. It ends when the row drops its sender.
-fn tell(
-    io: &Io,
-    service: Arc<dyn Service>,
-    verdicts: mpsc::UnboundedSender<Verdict>,
-) -> mpsc::UnboundedSender<Told> {
-    let (sender, mut queued) = mpsc::unbounded_channel::<Told>();
-    io.spawn(async move {
-        while let Some(mut told) = queued.recv().await {
-            while let Ok(newer) = queued.try_recv() {
-                told = newer;
-            }
-            let (account, now) = told;
-            let answer = match &now {
-                Now::Playing(play, position) => {
-                    service.now_playing(&account, play, *position).await
-                }
-                Now::Stopped => service.stopped(&account).await,
-            };
-            if let Err(error) = &answer {
-                log::warn!(
-                    "scrobble: cannot tell {} what is playing: {error:#}",
-                    service.id()
-                );
-            }
-            judge(&verdicts, service.id(), &account, &answer);
+        tokio::select! {
+            biased;
+            changed = current.changed() => changed.ok()?,
+            done = &mut work => return Some(done),
         }
-    });
-    sender
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+    use tokio::sync::oneshot;
+
+    const WAIT: Duration = Duration::from_secs(5);
+    const SETTLE: Duration = Duration::from_millis(100);
+    const PROMPT: Duration = Duration::from_millis(400);
+
+    /// One `Service::favorite` call held open until the test lets it finish.
+    struct FavoriteCall {
+        session: String,
+        title: String,
+        saved: bool,
+        finish: oneshot::Sender<anyhow::Result<()>>,
+    }
+
+    /// Deterministic fake service that pauses each favorite call until the test releases it.
+    struct Controlled {
+        started: Sender<FavoriteCall>,
+        completed: Sender<(String, String, bool)>,
+    }
+
+    #[async_trait::async_trait]
+    impl Service for Controlled {
+        fn id(&self) -> &'static str {
+            "controlled"
+        }
+
+        fn link(&self) -> Link {
+            Link::Token
+        }
+
+        async fn connect(&self, _: Secret) -> anyhow::Result<Account> {
+            unreachable!()
+        }
+
+        async fn scrobble(&self, _: &Account, _: &[Play]) -> anyhow::Result<()> {
+            panic!("a favorite must never submit a listen")
+        }
+
+        async fn favorite(
+            &self,
+            account: &Account,
+            play: &Play,
+            saved: bool,
+        ) -> anyhow::Result<()> {
+            let (finish, wait) = oneshot::channel();
+            self.started
+                .send(FavoriteCall {
+                    session: account.session.clone(),
+                    title: play.title.clone(),
+                    saved,
+                    finish,
+                })
+                .ok();
+            let Ok(result) = wait.await else {
+                return Ok(());
+            };
+            self.completed
+                .send((account.session.clone(), play.title.clone(), saved))
+                .ok();
+            result
+        }
+    }
+
+    type Completed = Receiver<(String, String, bool)>;
+
+    fn controlled_row() -> (ScrobbleRow, Receiver<FavoriteCall>, Completed) {
+        let (started_tx, started_rx) = channel();
+        let (completed_tx, completed_rx) = channel();
+        let service = Controlled {
+            started: started_tx,
+            completed: completed_tx,
+        };
+        (
+            ScrobbleRow::new(Arc::new(service)),
+            started_rx,
+            completed_rx,
+        )
+    }
+
+    fn account(session: &str) -> Account {
+        Account {
+            session: session.into(),
+            ..Account::default()
+        }
+    }
+
+    /// Fails the first favorite and records every attempt, including its outcome.
+    struct Fake {
+        attempts: Sender<(String, u8, bool)>,
+        fail: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl Service for Fake {
+        fn id(&self) -> &'static str {
+            "fake"
+        }
+
+        fn link(&self) -> Link {
+            Link::Token
+        }
+
+        async fn connect(&self, _: Secret) -> anyhow::Result<Account> {
+            unreachable!()
+        }
+
+        async fn scrobble(&self, _: &Account, _: &[Play]) -> anyhow::Result<()> {
+            panic!("a favorite must never submit a listen")
+        }
+
+        async fn favorite(&self, _: &Account, play: &Play, saved: bool) -> anyhow::Result<()> {
+            let failed = self.fail.swap(false, Ordering::SeqCst);
+            self.attempts
+                .send((play.title.clone(), u8::from(saved), !failed))
+                .unwrap();
+            if failed {
+                return Err(scrobble::Temporary("offline".into()).into());
+            }
+            Ok(())
+        }
+    }
+
+    fn fake_row() -> (ScrobbleRow, Receiver<(String, u8, bool)>) {
+        let (attempts, received) = channel();
+        let service = Fake {
+            attempts,
+            fail: AtomicBool::new(true),
+        };
+        (ScrobbleRow::new(Arc::new(service)), received)
+    }
+
+    fn track(name: &str) -> Track {
+        Track {
+            name: name.into(),
+            artists: "Artist".into(),
+            ..Track::default()
+        }
+    }
 
     #[test]
-    fn overtaken_progress_is_dropped() {
-        use Report::*;
-        let mut batch = VecDeque::from([Playing, Progress, Progress, Paused, Playing, Progress]);
-        drop_overtaken(&mut batch, |report| *report);
-        assert_eq!(batch, [Playing, Paused, Playing, Progress]);
+    fn only_live_opted_in_rows_forward_changes_and_retry_in_order() {
+        let io = Io::new().unwrap();
+        let (mut row, attempts) = fake_row();
+        row.configure(&io, true, true);
+        row.favorite(&track("unlinked"), true);
+        row.replace_account(Account {
+            session: "linked".into(),
+            ..Account::default()
+        });
+        row.configure(&io, false, true);
+        row.favorite(&track("disabled"), true);
+        row.configure(&io, true, false);
+        row.favorite(&track("not chosen"), true);
 
-        let mut batch = VecDeque::from([Progress, Progress, Stopped]);
-        drop_overtaken(&mut batch, |report| *report);
-        assert_eq!(batch, [Stopped]);
+        row.configure(&io, true, true);
+        row.favorite(&track("unplayed"), true);
+        row.favorite(&track("unplayed"), false);
+        for (score, delivered) in [(1, false), (1, true), (0, true)] {
+            assert_eq!(
+                attempts.recv_timeout(Duration::from_secs(5)).unwrap(),
+                ("unplayed".into(), score, delivered)
+            );
+        }
+    }
 
-        let mut batch = VecDeque::from([Progress]);
-        drop_overtaken(&mut batch, |report| *report);
-        assert_eq!(batch, [Progress]);
+    #[test]
+    fn disconnect_cancels_the_retry_and_queued_changes() {
+        let io = Io::new().unwrap();
+        let (mut row, attempts) = fake_row();
+        row.replace_account(Account {
+            session: "linked".into(),
+            ..Account::default()
+        });
+        row.configure(&io, true, true);
+        row.favorite(&track("song"), true);
+        row.favorite(&track("song"), false);
+        assert_eq!(
+            attempts.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ("song".into(), 1, false)
+        );
+        row.replace_account(Account::default());
+        assert_eq!(
+            attempts.recv_timeout(FAVORITE_RETRIES[0] * 2),
+            Err(RecvTimeoutError::Timeout)
+        );
+    }
+
+    #[test]
+    fn disable_and_reenable_keeps_in_flight_favorite_ordered_and_discards_old_queued_changes() {
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+
+        row.favorite(&track("song"), true);
+        row.favorite(&track("queued"), true);
+        let like = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (like.session.as_str(), like.title.as_str(), like.saved),
+            ("alice", "song", true)
+        );
+
+        row.configure(&io, false, true);
+        row.favorite(&track("while-disabled"), true);
+        row.configure(&io, true, true);
+        row.favorite(&track("song"), false);
+
+        assert!(
+            !like.finish.is_closed(),
+            "already started request must not be aborted"
+        );
+        assert!(
+            matches!(started.recv_timeout(SETTLE), Err(RecvTimeoutError::Timeout)),
+            "new unlike must wait until already started like completes"
+        );
+
+        like.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "song".into(), true)
+        );
+
+        let unlike = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (unlike.session.as_str(), unlike.title.as_str(), unlike.saved),
+            ("alice", "song", false)
+        );
+        unlike.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "song".into(), false)
+        );
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
+    }
+
+    #[tokio::test]
+    async fn disconnect_interrupts_an_active_retry_wait() {
+        let (generation, mut current) = watch::channel(1);
+        let retry = unless_superseded(&mut current, 1, std::future::pending::<()>());
+        tokio::pin!(retry);
+        assert!(futures::poll!(&mut retry).is_pending());
+
+        generation.send(2).unwrap();
+        assert_eq!(futures::poll!(&mut retry), std::task::Poll::Ready(None));
+    }
+
+    /// Never finishes a lookup, as when MusicBrainz is slow.
+    struct Searching(Sender<()>);
+
+    #[async_trait::async_trait]
+    impl Service for Searching {
+        fn id(&self) -> &'static str {
+            "searching"
+        }
+
+        fn link(&self) -> Link {
+            Link::Token
+        }
+
+        async fn connect(&self, _: Secret) -> anyhow::Result<Account> {
+            unreachable!()
+        }
+
+        async fn scrobble(&self, _: &Account, _: &[Play]) -> anyhow::Result<()> {
+            unreachable!()
+        }
+
+        async fn find_favorite(&self, _: &Play) -> anyhow::Result<()> {
+            self.0.send(()).unwrap();
+            std::future::pending().await
+        }
+
+        async fn favorite(&self, _: &Account, _: &Play, _: bool) -> anyhow::Result<()> {
+            panic!("nothing is shared before the lookup ends")
+        }
+    }
+
+    #[test]
+    fn switching_off_gives_up_the_lookup_under_way() {
+        let io = Io::new().unwrap();
+        let (searching, searches) = channel();
+        let mut row = ScrobbleRow::new(Arc::new(Searching(searching)));
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+        row.favorite(&track("first"), true);
+        searches.recv_timeout(WAIT).unwrap();
+
+        row.configure(&io, true, false);
+        row.configure(&io, true, true);
+        row.favorite(&track("second"), true);
+        searches
+            .recv_timeout(WAIT)
+            .expect("the next change waits for a lookup nobody needs");
+    }
+
+    #[test]
+    fn disconnect_cancels_retry_promptly_and_prevents_cross_account_misdelivery() {
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+
+        row.favorite(&track("stale"), true);
+        row.favorite(&track("queued"), false);
+        let first = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (first.session.as_str(), first.title.as_str(), first.saved),
+            ("alice", "stale", true)
+        );
+        first
+            .finish
+            .send(Err(scrobble::Temporary("offline".into()).into()))
+            .unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "stale".into(), true)
+        );
+
+        row.replace_account(Account::default());
+        row.favorite(&track("while-disconnected"), true);
+        row.replace_account(account("bob"));
+        row.configure(&io, true, true);
+        row.favorite(&track("for-bob"), true);
+
+        let next = started.recv_timeout(PROMPT).unwrap();
+        assert_eq!(
+            (next.session.as_str(), next.title.as_str(), next.saved),
+            ("bob", "for-bob", true)
+        );
+        next.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("bob".into(), "for-bob".into(), true)
+        );
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
+    }
+
+    #[test]
+    fn account_switch_keeps_in_flight_for_old_account_and_never_misdelivers() {
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, true);
+
+        row.favorite(&track("alice-in-flight"), true);
+        row.favorite(&track("alice-queued"), true);
+        let first = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (first.session.as_str(), first.title.as_str(), first.saved),
+            ("alice", "alice-in-flight", true)
+        );
+
+        row.replace_account(account("bob"));
+        row.configure(&io, true, true);
+        row.favorite(&track("bob-song"), true);
+
+        assert!(
+            !first.finish.is_closed(),
+            "already started request must not be aborted"
+        );
+        assert!(
+            matches!(started.recv_timeout(SETTLE), Err(RecvTimeoutError::Timeout)),
+            "new account favorite must wait until previous in-flight request completes"
+        );
+
+        first
+            .finish
+            .send(Err(scrobble::Temporary("offline".into()).into()))
+            .unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "alice-in-flight".into(), true)
+        );
+
+        let bob = started.recv_timeout(PROMPT).unwrap();
+        assert_eq!(
+            (bob.session.as_str(), bob.title.as_str(), bob.saved),
+            ("bob", "bob-song", true)
+        );
+        bob.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("bob".into(), "bob-song".into(), true)
+        );
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
+    }
+
+    #[test]
+    fn opt_out_honors_setting_and_discards_queued_and_retried_changes() {
+        let io = Io::new().unwrap();
+        let (mut row, started, completed) = controlled_row();
+        row.replace_account(account("alice"));
+        row.configure(&io, true, false);
+        row.favorite(&track("never-opted-in"), true);
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
+
+        row.configure(&io, true, true);
+        row.favorite(&track("song"), true);
+        row.favorite(&track("queued"), true);
+        let like = started.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            (like.session.as_str(), like.title.as_str(), like.saved),
+            ("alice", "song", true)
+        );
+
+        row.configure(&io, true, false);
+        row.favorite(&track("while-opted-out"), true);
+        assert!(
+            !like.finish.is_closed(),
+            "already started request must not be aborted"
+        );
+
+        like.finish
+            .send(Err(scrobble::Temporary("offline".into()).into()))
+            .unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "song".into(), true)
+        );
+
+        row.configure(&io, true, true);
+        row.favorite(&track("song"), false);
+        let unlike = started.recv_timeout(PROMPT).unwrap();
+        assert_eq!(
+            (unlike.session.as_str(), unlike.title.as_str(), unlike.saved),
+            ("alice", "song", false)
+        );
+        unlike.finish.send(Ok(())).unwrap();
+        assert_eq!(
+            completed.recv_timeout(WAIT).unwrap(),
+            ("alice".into(), "song".into(), false)
+        );
+        assert!(matches!(
+            started.recv_timeout(SETTLE),
+            Err(RecvTimeoutError::Timeout)
+        ));
     }
 }

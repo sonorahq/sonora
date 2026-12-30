@@ -18,6 +18,8 @@ queue-return-playing = 지금 재생 중인 곡으로 돌아가기
 # player bar
 player-nothing-playing = 재생 중인 곡 없음
 player-shuffle = 셔플
+player-shuffle-on = 셔플 켜짐
+player-shuffle-smart = 스마트 셔플
 player-repeat = 반복
 player-repeat-all = 전체 반복
 player-repeat-one = 한 곡 반복
@@ -186,3 +188,11 @@ likers-more = { $first }님, { $second }님 외 팔로우하는 { $others ->
     [one] 1명
    *[other] { $others }명
 }이 좋아함
+
+mini-player-title = Sonora 미니 플레이어
+mini-player-new = 미니 플레이어 열기
+mini-player-main = 기본 창 표시
+
+# the audio stream, as volume mixers list it
+output-stream-track = Sonora · { $title } - { $artists }
+output-stream-title = Sonora · { $title }

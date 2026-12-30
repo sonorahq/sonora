@@ -2,11 +2,12 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::hash::{BuildHasher as _, RandomState};
 use std::io::Write as _;
-use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
+use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, Offer, RangeAxis, Unit};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, SharedString, TextAlign};
 use i18n::t;
+use logic::tables::{initial, within};
 use music::Album;
 use music::ItemId;
 use state::{
@@ -23,7 +24,6 @@ use crate::shared::format;
 use crate::shared::menus::{Item, ItemMenu};
 use crate::shared::pins::Pinned as _;
 use crate::shared::text::{folded, holds};
-use crate::shared::tracks::initial;
 
 use super::sort_folded;
 
@@ -233,6 +233,38 @@ impl AlbumSource {
         })
     }
 
+    /// Whether every filter but Favorites only keeps the album.
+    fn kept(&self, album: &Album, cx: &App) -> bool {
+        if !self.reach.keeps(&album.id) {
+            return false;
+        }
+        if (self.downloaded || Network::downloads_only(Shelf::of(&album.id), cx))
+            && !downloaded(&album.id, cx)
+        {
+            return false;
+        }
+        if let Some(span) = self.year_span
+            && (album.year == 0 || !within(album.year as f32, span))
+        {
+            return false;
+        }
+        self.tracks_span
+            .is_none_or(|span| album.track_count != 0 && within(album.track_count as f32, span))
+    }
+
+    /// How the menu lists Favorites only, which drops the albums that are no favorites.
+    fn favorites_offer(&self, cx: &App) -> Offer {
+        if self.starred {
+            return Offer::Active;
+        }
+        let library = self.library.read(cx);
+        let albums = self.albums(cx);
+        let unstarred = albums
+            .iter()
+            .filter(|album| !library.saved_album(&album.id));
+        Offer::over(unstarred, |album| self.kept(album, cx))
+    }
+
     /// The day the listener favorited an album, when a catalog shelf knows it.
     fn liked_at(&self, album: &Album, cx: &App) -> Option<i64> {
         self.library
@@ -266,30 +298,9 @@ impl TableSource for AlbumSource {
 
     fn matches(&self, row: usize, query: &str, cx: &App) -> bool {
         self.albums(cx).get(row).is_some_and(|album| {
-            if self.starred && !self.library.read(cx).saved_album(&album.id) {
-                return false;
-            }
-            if !self.reach.keeps(&album.id) {
-                return false;
-            }
-            if (self.downloaded || Network::downloads_only(Shelf::of(&album.id), cx))
-                && !downloaded(&album.id, cx)
-            {
-                return false;
-            }
-            if let Some((low, high)) = self.year_span {
-                let year = album.year as f32;
-                if album.year == 0 || year < low - 0.5 || year > high + 0.5 {
-                    return false;
-                }
-            }
-            if let Some((low, high)) = self.tracks_span {
-                let count = album.track_count as f32;
-                if album.track_count == 0 || count < low - 0.5 || count > high + 0.5 {
-                    return false;
-                }
-            }
-            hits(album, query)
+            self.kept(album, cx)
+                && (!self.starred || self.library.read(cx).saved_album(&album.id))
+                && hits(album, query)
         })
     }
 
@@ -332,6 +343,7 @@ impl TableSource for AlbumSource {
                 key: "filter-favorites",
                 label: t!("filter-favorites"),
                 on: self.starred,
+                offer: self.favorites_offer(cx),
             }));
         }
         // Offline mode already keeps the shelf to its downloads, so the filter would do nothing.
@@ -341,6 +353,7 @@ impl TableSource for AlbumSource {
                 key: "filter-downloaded",
                 label: t!("filter-downloaded"),
                 on: self.downloaded,
+                offer: Offer::Active,
             }));
         }
         axes.extend(self.reach.axes(self.albums(cx).mixed()));
@@ -534,8 +547,8 @@ impl TableSource for AlbumSource {
         let album = self.albums(cx).get(row)?;
 
         match field {
-            AlbumField::Name => Some(initial(&album.name)),
-            AlbumField::Artists => Some(initial(&album.artists)),
+            AlbumField::Name => Some(initial(&album.name).into()),
+            AlbumField::Artists => Some(initial(&album.artists).into()),
             AlbumField::Year => Some(match album.year {
                 0 => t!("common-unknown"),
                 year => SharedString::from(year.to_string()),

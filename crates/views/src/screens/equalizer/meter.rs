@@ -166,7 +166,11 @@ impl OutputMeter {
                         .flex_none()
                         .text_color(color),
                 )
-                .child(div().min_w_0().truncate().child(text))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(ui::ClippedText::new("text", text).quiet(true)),
+                )
                 .tip_label(tip, Perch::Below)
                 .into_any_element(),
         )
@@ -221,7 +225,7 @@ impl Render for OutputMeter {
                     this.child(
                         Button::new("equalizer-lower-preamp")
                             .small()
-                            .outline()
+                            .secondary()
                             .flex_none()
                             .label(t!("equalizer-lower-preamp"))
                             .on_click(cx.listener(|this, _, _, cx| {

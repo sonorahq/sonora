@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, Render, Window, div};
 use i18n::t;
 use state::{CdmState, Drm, Sonora};
-use ui::{ActiveTheme as _, Button, Label, Modal, ModalFocus, Text};
+use ui::{ActiveTheme as _, Button, Label, Modal, ModalFocus, Smooth as _, Text};
 
 use crate::shared::overlay::Overlay;
 
@@ -106,7 +106,7 @@ impl Render for WidevinePrompt {
                         .role(Role::Paragraph)
                         .aria_label(license.clone())
                         .p(theme.metrics.pad)
-                        .rounded(theme.radius)
+                        .smooth(theme.radius)
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.secondary)

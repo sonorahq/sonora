@@ -1,4 +1,5 @@
 use crate::Text;
+use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 use gpui::prelude::*;
 use gpui::{
@@ -64,7 +65,7 @@ impl Styled for Badge {
 }
 
 impl RenderOnce for Badge {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { mut base, mark } = self;
         let theme = *cx.theme();
         let overrides = std::mem::take(base.style());
@@ -82,14 +83,16 @@ impl RenderOnce for Badge {
             .items_center()
             .justify_center()
             .bg(theme.muted)
-            .rounded_xs();
+            .rounded_xs()
+            .squircle();
         let mut badge = match mark {
             Mark::Explicit => badge
                 .w(rems(SIDE))
                 .child(glyph(icons::path("icons/explicit.svg"), SIDE)),
             Mark::Icon(icon) => badge.w(rems(SIDE)).child(glyph(icons::path(&icon), GLYPH)),
             Mark::Text(text) => badge
-                .px(theme.metrics.pad / 2.)
+                .smooth(theme.capsule(window.rem_size() * SIDE))
+                .px(theme.metrics.pad * 0.75)
                 .text_size(theme.text(Text::Tiny))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.muted_foreground)

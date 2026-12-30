@@ -8,6 +8,7 @@ common-not-available = 사용할 수 없음
 common-unavailable = { $name } (사용 불가)
 common-cancel = 취소
 common-save = 저장
+common-required = 필수
 common-delete = 삭제
 common-play = 재생
 common-more = 더보기
@@ -38,6 +39,8 @@ range-from = 시작
 range-to = 끝
 rail-back = 뒤로 스크롤
 rail-forward = 앞으로 스크롤
+page-dots-page = { $pages }페이지 중 { $page }페이지
+page-dots-of = { $name }의 페이지
 number-group = { "," }
 
 # units
@@ -76,7 +79,6 @@ nav-back = 뒤로
 nav-forward = 앞으로
 nav-trail = 탐색 기록
 nav-sidebar = 사이드바 표시/숨기기
-nav-sidebar-right = 가사 및 재생 목록 표시/숨기기
 nav-pinned = 고정됨
 nav-unpin = 고정 해제
 nav-pin-hint = 고정하려면 여기에 놓으세요.
@@ -98,6 +100,7 @@ panels-slot-title-end = 제목 표시줄(끝)
 panels-slot-sidebar = 사이드바
 panels-slot-library = 사이드바 라이브러리
 panels-slot-player = 플레이어 바
+panels-slot-player-end = 플레이어 바(끝)
 library-liked-songs = 즐겨찾기
 library-no-songs = 즐겨찾기한 곡이 아직 없습니다.
 library-no-albums = 저장된 앨범이 아직 없습니다.
@@ -154,6 +157,7 @@ tray-pause = 일시정지
 # table columns
 column-played-at = 재생한 시간
 column-index = #
+column-cover = 커버
 column-title = 제목
 column-artist = 아티스트
 column-album = 앨범
@@ -182,6 +186,7 @@ history-clear-title = 재생 기록 지우기
 history-clear-confirm = 이 기기에서 모든 재생 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.
 filter-library = 라이브러리 필터링
 filter-album = 앨범 트랙 필터링
+filter-artist-songs = 이 아티스트의 곡 필터링
 filter-reset = 필터 초기화
 filter-duration = 재생 시간
 filter-year = 연도
@@ -190,6 +195,7 @@ filter-hide-explicit = 성인용 콘텐츠 숨기기
 filter-favorites = 즐겨찾기만
 filter-downloaded = 다운로드됨
 filter-owned = 내가 만든 항목
+filter-smart = 스마트 플레이리스트
 filter-local-only = 로컬 파일만
 filter-streaming-only = 스트리밍만
 
@@ -215,6 +221,7 @@ kind-album = 앨범
 kind-playlist = 플레이리스트
 kind-folder = 폴더
 kind-station = 라디오 방송국
+kind-provider-station = 방송국
 
 # song languages
 language-ar = 아랍어
@@ -248,6 +255,16 @@ count-tracks =
     { $count ->
         [one] { $count }트랙
        *[other] { $count }트랙
+    }
+count-albums =
+    { $count ->
+        [one] 앨범 { $count }개
+       *[other] 앨범 { $count }개
+    }
+count-artists =
+    { $count ->
+        [one] 아티스트 { $count }명
+       *[other] 아티스트 { $count }명
     }
 count-stations =
     { $count ->

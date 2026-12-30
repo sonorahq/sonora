@@ -5,21 +5,21 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
 use music::features::{
-    FolderEdits, PlaylistVisibility, PublicService, Radio, ServerShares, SmartPlaylists,
+    FolderEdits, PlaylistVisibility, PublicService, Radio, ServerShares, SmartPlaylists, Stations,
 };
 use music::universal::Lookup;
 use music::{
-    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, SongRef, Track,
-    TrackId,
+    Album, Filed, GenreItem, ItemId, MediaKind, Playlist, RadioSeed, SavedArtist, SongRef, Station,
+    Track, TrackId,
 };
 use router::{Destination, navigate};
 use state::{
-    Addition, Collection, Detail, History, Library, Origin, Playback, Progress, QueuePlacement,
-    Shelf, Sonora,
+    Addition, Collection, Detail, History, Library, Origin, PinOrigin as _, Playback, Progress,
+    QueuePlacement, Shelf, Sonora,
 };
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, Hint, Menu, MenuItem, MenuPress, MenuSearch, Perch, Pin,
-    PinKind, Scrollbar, SubmenuState,
+    ActiveTheme as _, ArrowRing, Button, Hint, Menu, MenuGrip, MenuItem, MenuSearch, Perch, Pin,
+    PinKind, Scrollbar, Smooth as _, SubmenuState,
 };
 
 use crate::shared::blend::LOCAL_MARK;
@@ -58,6 +58,7 @@ pub(crate) enum Item {
     Track(Track),
     /// A folder of playlists, carried as its pin since it has no model of its own.
     Folder(Pin),
+    Station(Station),
 }
 
 impl Item {
@@ -68,6 +69,7 @@ impl Item {
             GenreItem::Playlist(playlist) => Some(Self::Playlist(playlist.clone())),
             GenreItem::Artist(artist) => Some(Self::Artist(artist.clone())),
             GenreItem::Track(track) => Some(Self::Track(track.clone())),
+            GenreItem::Station(station) => Some(Self::Station(station.clone())),
             GenreItem::Genre(_) => None,
         }
     }
@@ -93,6 +95,7 @@ impl Item {
             ),
             Self::Track(track) => menus.for_track(track, cx),
             Self::Folder(pin) => folder_menu(pin, menus, cx),
+            Self::Station(station) => station_menu(station, playback, cx),
         }
     }
 
@@ -104,6 +107,7 @@ impl Item {
             Self::Artist(artist) => artist.pin(),
             Self::Track(track) => track.pin(),
             Self::Folder(pin) => Some(pin.clone()),
+            Self::Station(station) => station.pin(),
         }
     }
 }
@@ -189,12 +193,8 @@ impl ItemMenu {
     ) -> Menu {
         let ids: Vec<TrackId> = tracks.iter().filter_map(|track| track.id.clone()).collect();
         let count = tracks.len();
-        // A playlist that picks its own tracks offers no removal at all.
-        if detail
-            .read(cx)
-            .playlist()
-            .is_some_and(|playlist| playlist.read_only)
-        {
+        // A playlist the listener cannot change offers no removal at all.
+        if !detail.read(cx).takes_tracks() {
             return self.build(tracks, None, None, None, columns, cx);
         }
         let remove = MenuItem::new(
@@ -669,7 +669,7 @@ fn item_shell(id: &'static str, tiles: Vec<Tile>) -> Menu {
     let menu = Menu::new(id).min_w(ITEM_MENU_WIDTH);
     match tiles.is_empty() {
         true => menu,
-        false => menu.header_with_press(move |press| Tiles(tiles, press)),
+        false => menu.header_with(move |grip| Tiles(tiles, grip)),
     }
 }
 
@@ -711,6 +711,8 @@ struct Tile {
     active: bool,
     /// Draws a download ring instead of the icon.
     ring: Option<Ring>,
+    /// Closes the menu once the tile is picked.
+    closes: bool,
     on_click: Option<TileClick>,
 }
 
@@ -732,6 +734,7 @@ impl Tile {
             tip,
             active: false,
             ring: None,
+            closes: false,
             on_click: None,
         }
     }
@@ -746,6 +749,11 @@ impl Tile {
         self
     }
 
+    fn closes(mut self) -> Self {
+        self.closes = true;
+        self
+    }
+
     fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
@@ -756,16 +764,16 @@ impl FluentBuilder for Tile {}
 
 /// The row of toggles on top of an item menu: the favorite, the library where it is apart from
 /// the favorites, the download and the pin. The tiles share the row evenly, only a tile that is on
-/// has a fill, and they leave the menu open when picked. Letting go of the press that opened the
-/// menu over a tile picks it, as it does over a row.
+/// has a fill, and picking one leaves the menu open unless the tile closes it. Letting go of the
+/// press that opened the menu over a tile picks it, as it does over a row.
 #[derive(IntoElement)]
-struct Tiles(Vec<Tile>, Option<MenuPress>);
+struct Tiles(Vec<Tile>, MenuGrip);
 
 impl RenderOnce for Tiles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
-        let tucked = ui::tucked(theme.radius, window);
-        let press = self.1;
+        let tucked = ui::tucked(theme.panel_radius(), window);
+        let grip = self.1;
         div()
             .flex()
             .flex_row()
@@ -778,13 +786,16 @@ impl RenderOnce for Tiles {
                     tip,
                     active,
                     ring,
+                    closes,
                     on_click,
                 } = tile;
+                let grip = grip.clone();
                 Button::new(id)
                     .ghost()
+                    .row()
                     .flex_1()
                     .min_w_0()
-                    .rounded(tucked)
+                    .smooth(tucked)
                     .tooltip_above(tip)
                     .toggled(active)
                     .when(active, |button| {
@@ -805,10 +816,17 @@ impl RenderOnce for Tiles {
                         None => button.icon(icon),
                     })
                     .when_some(on_click, |button, click| {
-                        let released = click.clone();
+                        let press = grip.press().cloned();
+                        let pick: TileClick = Rc::new(move |window, cx| {
+                            click(window, cx);
+                            if closes {
+                                grip.close(window, cx);
+                            }
+                        });
+                        let released = pick.clone();
                         button
-                            .on_click(move |_, window, cx| click(window, cx))
-                            .when_some(press.clone(), |button, press| {
+                            .on_click(move |_, window, cx| pick(window, cx))
+                            .when_some(press, |button, press| {
                                 button.on_mouse_up(press.button(), move |event, window, cx| {
                                     if press.release(event, cx).is_some() {
                                         released(window, cx);
@@ -820,8 +838,8 @@ impl RenderOnce for Tiles {
     }
 }
 
-/// The pin tile, lit while the item is pinned. It is disabled for an item whose provider the
-/// app cannot name again after a restart.
+/// The pin tile, lit while the item is pinned. Picking it closes the menu. It is disabled for an
+/// item whose provider the app cannot name again after a restart.
 fn pin_tile(pin: Pin, cx: &App) -> Tile {
     let pins = Sonora::global(cx).pins.clone();
     let known = pins.read(cx).slug_of(&pin, cx).is_some();
@@ -835,6 +853,7 @@ fn pin_tile(pin: Pin, cx: &App) -> Tile {
         },
     )
     .active(pinned)
+    .closes()
     .when(known, |tile| {
         tile.on_click(move |_, cx| pins.update(cx, |pins, cx| pins.toggle(pin.clone(), cx)))
     })
@@ -1316,10 +1335,13 @@ fn playlist_menu(
         .library
         .read(cx)
         .playlist(&playlist.id)
-        .and_then(|kept| {
-            let entry = Filed::Playlist(kept.id.clone());
-            move_to_folder_item(entry, menus, cx)
-        });
+        .map(|kept| Filed::Playlist(kept.id.clone()));
+    let filing = match filing {
+        Some(entry) => move_to_folder_item(entry, menus, cx),
+        // the heart above takes the playlist in and out of the library with the menu left open
+        None => takes_folders(&Filed::Playlist(playlist.id.clone()), cx)
+            .then(|| folder_item().disabled()),
+    };
     let visibility_offered = Sonora::global(cx)
         .session
         .read(cx)
@@ -1430,6 +1452,36 @@ fn playlist_menu(
     )
 }
 
+/// A provider's station's menu: its pin, playing it and its link. A station lists nothing, so
+/// there is nothing of it to queue, and it is a radio already, so it starts no radio of its own.
+fn station_menu(station: &Station, playback: Entity<Playback>, cx: &App) -> Menu {
+    let from = Origin::station(station.id.clone()).named(station.name.clone());
+    let link = Sonora::global(cx)
+        .session
+        .read(cx)
+        .features_of(Shelf::of(&station.id))
+        .get::<dyn Stations>()
+        .and_then(|stations| stations.share_url(station.id.as_str()));
+    let copy = MenuItem::new("copy-station-link", t!("menu-copy-link")).icon("icons/link.svg");
+    let copy = match link {
+        Some(url) => copy.on_click(move |_, _, cx| copy_text(url.clone(), "toast-link-copied", cx)),
+        None => copy.disabled().tooltip("menu-copy-link-none"),
+    };
+
+    sections(
+        pin_shell("station-context-menu", station.pin(), cx),
+        vec![
+            vec![play_item(
+                "play-station",
+                "menu-play-station",
+                from,
+                playback,
+            )],
+            vec![copy],
+        ],
+    )
+}
+
 /// The menu of the liked songs: playing them, the queue and the pin.
 pub(crate) fn liked_menu(playback: Entity<Playback>, cx: &App) -> Menu {
     let pin = Pin::liked();
@@ -1478,12 +1530,13 @@ pub(crate) fn item_menu(
         )),
         PinKind::Song => saved_track(&state::pinned_track(pin), cx).map(Item::Track),
         PinKind::Folder => Some(Item::Folder(pin.clone())),
-        PinKind::Liked | PinKind::Station => None,
+        PinKind::Station => Some(Item::Station(pinned_station(pin))),
+        PinKind::Liked | PinKind::Radio => None,
     };
     let built = match (item, pin.kind) {
         (Some(item), _) => Some(item.menu(tracks, playback.clone(), false, cx)),
         (None, PinKind::Liked) => Some(liked_menu(playback.clone(), cx)),
-        (None, PinKind::Station) => Some(pinned_station_menu(pin, cx)),
+        (None, PinKind::Radio) => Some(pinned_station_menu(pin, cx)),
         (None, _) => None,
     };
 
@@ -1546,10 +1599,10 @@ fn folder_menu(pin: &Pin, menus: &ItemMenu, cx: &App) -> Menu {
 /// it makes, then every folder on its shelf behind a search. A folder leaves out itself and the
 /// folders inside it, and the entry is left out where the provider cannot move things.
 fn move_to_folder_item(entry: Filed, menus: &ItemMenu, cx: &App) -> Option<MenuItem> {
-    let shelf = Shelf::of(entry.id());
-    if !folder_edits(shelf, cx)?.files(&entry) {
+    if !takes_folders(&entry, cx) {
         return None;
     }
+    let shelf = Shelf::of(entry.id());
     let library = Sonora::global(cx).library.clone();
     let outline = library.read(cx).outline(shelf);
     let here = outline.parent(&entry).cloned();
@@ -1617,11 +1670,17 @@ fn move_to_folder_item(entry: Filed, menus: &ItemMenu, cx: &App) -> Option<MenuI
                 .checked(here.as_ref() == Some(&id))
                 .on_click(place(Some(id)))
         }));
-    Some(
-        MenuItem::new("move-to-folder", t!("menu-move-to-folder"))
-            .icon("icons/folder.svg")
-            .submenu(rows, menus.folder_submenu.clone()),
-    )
+    Some(folder_item().submenu(rows, menus.folder_submenu.clone()))
+}
+
+/// The bare Move to folder row, before it gets its submenu or is greyed out.
+fn folder_item() -> MenuItem {
+    MenuItem::new("move-to-folder", t!("menu-move-to-folder")).icon("icons/folder.svg")
+}
+
+/// Whether the provider holding `entry` files it into folders.
+fn takes_folders(entry: &Filed, cx: &App) -> bool {
+    folder_edits(Shelf::of(entry.id()), cx).is_some_and(|folders| folders.files(entry))
 }
 
 /// The menu of a pinned station: the station's own while the Radio page lists it, else only the
@@ -1645,6 +1704,15 @@ fn pinned_album(pin: &Pin) -> Album {
         name: pin.title.clone(),
         cover: pin.cover.clone(),
         ..Default::default()
+    }
+}
+
+/// A provider's station as its pin keeps it, which is all of it.
+fn pinned_station(pin: &Pin) -> Station {
+    Station {
+        id: state::pinned_item(pin),
+        name: pin.title.clone(),
+        cover: pin.cover.clone(),
     }
 }
 
@@ -1684,11 +1752,11 @@ fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
 /// words it. An album or playlist menu plays it instead, so it has none.
 fn open_key(kind: PinKind) -> Option<&'static str> {
     match kind {
-        PinKind::Album | PinKind::Playlist | PinKind::Liked => None,
+        PinKind::Album | PinKind::Playlist | PinKind::Liked | PinKind::Station => None,
         PinKind::Folder => Some("menu-go-to-folder"),
         PinKind::Artist => Some("menu-go-to-artist"),
         PinKind::Song => Some("menu-view-details"),
-        PinKind::Station => Some("nav-radio"),
+        PinKind::Radio => Some("nav-radio"),
     }
 }
 
@@ -1736,21 +1804,24 @@ fn collection_queue_items(origin: Origin, playback: Entity<Playback>, cx: &App) 
 }
 
 fn transport_items(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Vec<MenuItem> {
-    let Some(played) = Origin::of_pin(pin) else {
+    let Some(played) = pin.plays() else {
         return Vec::new();
     };
     let seed = match pin.kind {
         PinKind::Album => Some(RadioSeed::Album),
         PinKind::Playlist => Some(RadioSeed::Playlist),
         PinKind::Artist => Some(RadioSeed::Artist),
-        PinKind::Song | PinKind::Liked | PinKind::Station | PinKind::Folder => None,
+        PinKind::Song | PinKind::Liked | PinKind::Radio | PinKind::Station | PinKind::Folder => {
+            None
+        }
     };
     let play = match pin.kind {
         PinKind::Song => Some(("menu-start-radio", "icons/radio.svg")),
         PinKind::Artist => Some(("menu-play-artist", "icons/play.svg")),
         PinKind::Album => Some(("menu-play-album", "icons/play.svg")),
         PinKind::Playlist | PinKind::Liked => Some(("menu-play-playlist", "icons/play.svg")),
-        PinKind::Station | PinKind::Folder => None,
+        PinKind::Station => Some(("menu-play-station", "icons/play.svg")),
+        PinKind::Radio | PinKind::Folder => None,
     };
     let mut items: Vec<MenuItem> = play
         .map(|(label, icon)| {
@@ -1767,7 +1838,7 @@ fn transport_items(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Vec<MenuI
             cx,
         )
     }));
-    if !matches!(pin.kind, PinKind::Song | PinKind::Station) {
+    if !matches!(pin.kind, PinKind::Song | PinKind::Radio | PinKind::Station) {
         items.extend(collection_queue_items(played, playback, cx));
     }
     items
@@ -1778,7 +1849,7 @@ fn transport_items(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Vec<MenuI
 fn radio_item(
     seed: RadioSeed,
     id: &ItemId,
-    name: impl Into<SharedString>,
+    name: impl Into<Arc<str>>,
     playback: &Entity<Playback>,
     cx: &App,
 ) -> Option<MenuItem> {
@@ -1806,8 +1877,8 @@ fn media_kind(kind: PinKind) -> MediaKind {
         PinKind::Album => MediaKind::Album,
         PinKind::Artist => MediaKind::Artist,
         PinKind::Playlist => MediaKind::Playlist,
-        PinKind::Song | PinKind::Station => MediaKind::Track,
-        PinKind::Liked | PinKind::Folder => MediaKind::Playlist,
+        PinKind::Song | PinKind::Radio => MediaKind::Track,
+        PinKind::Liked | PinKind::Folder | PinKind::Station => MediaKind::Playlist,
     }
 }
 
@@ -1956,35 +2027,54 @@ fn share_link(kind: MediaKind, target: Option<&Shelved>, cx: &App) -> Result<Str
         })
 }
 
-/// The menu behind the playlists of the library page, which creates a playlist on `shelf`, a
-/// smart one where its provider takes them, and a folder where it files playlists into folders.
+/// The menu behind the playlists of the library page, which creates a playlist on `shelf` or
+/// whatever `more_playlist_items` offers there.
 pub(crate) fn new_playlist_menu(
     shelf: Shelf,
     on_create: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Menu {
-    // A provider with smart playlists offers a rules-first playlist next to the plain one.
-    let smart = !shelf.local()
-        && Sonora::global(cx)
-            .session
-            .read(cx)
-            .features_of(shelf)
-            .has::<dyn SmartPlaylists>();
-    let folders = folder_edits(shelf, cx).is_some();
     Menu::new("playlist-background-menu")
         .item(
             MenuItem::new("create-playlist", t!("menu-new-playlist"))
                 .icon("icons/plus.svg")
                 .on_click(on_create),
         )
-        .items(smart.then(|| {
-            MenuItem::new("create-smart-playlist", t!("smart-rules-create-title"))
-                .icon("icons/list-plus.svg")
-                .on_click(move |_, window, cx| {
-                    SmartPlaylistEditor::open(SmartEdit::Create { shelf }, window, cx);
-                })
-        }))
-        .items(folders.then(|| new_folder_item(shelf, None)))
+        .items(more_playlist_items(shelf, cx))
+}
+
+/// What the library page creates on `shelf` besides a plain playlist, as far as it can: a smart
+/// one, a folder to file them in, and with a music folder at hand the playlists read from a file
+/// or a folder.
+pub(crate) fn more_playlist_items(shelf: Shelf, cx: &App) -> Vec<MenuItem> {
+    let session = Sonora::global(cx).session.read(cx);
+    // A provider with smart playlists offers a rules-first playlist next to the plain one.
+    let smart = !shelf.local() && session.features_of(shelf).has::<dyn SmartPlaylists>();
+    let importable = !session.local_paths().is_empty();
+    let folders = folder_edits(shelf, cx).is_some();
+    let smart = smart.then(|| {
+        MenuItem::new("create-smart-playlist", t!("smart-rules-create-title"))
+            .icon("icons/list-plus.svg")
+            .on_click(move |_, window, cx| {
+                SmartPlaylistEditor::open(SmartEdit::Create { shelf }, window, cx);
+            })
+    });
+    let folder = folders.then(|| new_folder_item(shelf, None));
+    let imports = importable.then(|| {
+        [
+            MenuItem::new("import-playlist", t!("menu-import-playlist"))
+                .icon("icons/file-music.svg")
+                .on_click(|_, _, cx| crate::shared::local::import_playlist(cx)),
+            MenuItem::new("playlist-from-folder", t!("menu-playlist-from-folder"))
+                .icon("icons/folder-open.svg")
+                .on_click(|_, _, cx| crate::shared::local::playlist_from_folder(cx)),
+        ]
+    });
+    smart
+        .into_iter()
+        .chain(folder)
+        .chain(imports.into_iter().flatten())
+        .collect()
 }
 
 /// How the provider of `shelf` changes playlist folders, or `None` where it cannot.

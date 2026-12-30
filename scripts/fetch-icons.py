@@ -22,7 +22,6 @@ MAP = {
     "audio-lines": ("voice", "soundwave-linear", "voiceprint-line"),
     "arrow-right-left": (None, "transfer-horizontal-linear", "arrow-left-right-line"),
     "arrow-up-down": ("sort", "sort-linear", "arrow-up-down-line"),
-    "bell": ("bell", "bell-linear", "notification-3-line"),
     "blend": ("color-filter", None, "color-filter-line"),
     "check": ("check", None, "check-line"),
     "chevron-down": ("nav-arrow-down", "alt-arrow-down-linear", "arrow-down-s-line"),
@@ -55,6 +54,7 @@ MAP = {
     "heart-off": (None, None, None),
     "house": ("home-simple", "home-linear", "home-4-line"),
     "info": ("info-circle", "info-circle-linear", "information-line"),
+    "key": ("key", "key-linear", "key-2-line"),
     "layout-grid": ("view-grid", "widget-linear", "layout-grid-line"),
     "library-big": ("book-stack", "library-linear", "book-shelf-line"),
     "link": ("link", "link-linear", "link"),
@@ -84,6 +84,7 @@ MAP = {
     "pause": ("pause", "pause-linear", "pause-line"),
     "pause-filled": ("pause-solid", "pause-bold", "pause-fill"),
     "pencil": ("edit-pencil", "pen-linear", "pencil-line"),
+    "picture-in-picture-2": (None, "pip-linear", "picture-in-picture-line"),
     "pin": ("pin", "pin-linear", "pushpin-line"),
     "play": ("play", "play-linear", "play-line"),
     "play-filled": ("play-solid", "play-bold", "play-fill"),
@@ -116,9 +117,6 @@ MAP = {
     "user": ("user", "user-linear", "user-line"),
     "user-round": ("profile-circle", "user-rounded-linear", "user-3-line"),
     "users-round-collaboration": ("group", "users-group-rounded-linear", "group-line"),
-    "volume": ("sound-min", "volume-small-linear", "volume-down-line"),
-    "volume-1": ("sound-low", "volume-linear", "volume-down-line"),
-    "volume-2": ("sound-high", "volume-loud-linear", "volume-up-line"),
     "volume-off": ("sound-off", "volume-cross-linear", "volume-mute-line"),
     "volume-x": ("sound-off", "volume-cross-linear", "volume-mute-line"),
     "wifi-off": ("wifi-off", None, "wifi-off-line"),
@@ -131,8 +129,13 @@ MIRROR = {
     "redo-2": "undo-2",
 }
 
+# The parts of the volume icon, which the app moves on its own. They are cut by hand from each pack's
+# volume icons so the speaker keeps one place in all of them, and a fetch leaves them alone.
+# volume-struck is for a pack whose cross runs over the speaker.
+CUT = {"volume", "volume-near", "volume-far", "volume-cross", "volume-struck"}
+
 # Lucide icons the pack has no counterpart for, redrawn at the pack's own stroke width.
-RESTROKE = {"guitar"}
+RESTROKE = {"guitar", "picture-in-picture-2"}
 
 STROKE = {
     "iconoir": 1.5,
@@ -229,9 +232,10 @@ def main():
         folder = ICONS / pack
         folder.mkdir(parents=True, exist_ok=True)
         for path in folder.glob("*.svg"):
-            path.unlink()
+            if path.stem not in CUT:
+                path.unlink()
 
-        written = 0
+        written = sum((folder / f"{name}.svg").exists() for name in CUT & kept)
         for name, source in sorted(picked.items()):
             icon = icons.get(source)
             if icon is None:

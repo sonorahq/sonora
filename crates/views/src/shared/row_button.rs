@@ -2,11 +2,9 @@ use gpui::prelude::*;
 use gpui::{App, SharedString};
 use ui::{ActiveTheme as _, Button};
 
-/// How strongly a chip that is on fills with the accent, under the pointer and at rest, and
-/// how strongly its border takes it.
-const CHIP_FILL: f32 = 0.12;
-const CHIP_HOVER: f32 = 0.2;
-const CHIP_EDGE: f32 = 0.55;
+/// How strongly a chip that is on fills with the accent, at rest and under the pointer.
+const CHIP_FILL: f32 = 0.24;
+const CHIP_HOVER: f32 = 0.32;
 
 /// The looks a button takes as a row of settings or of a list drawn like them, or as a chip
 /// at the end of such a row.
@@ -20,8 +18,7 @@ pub(crate) trait RowButton: Sized {
     fn outward(self, cx: &App) -> Self;
 
     /// Makes the button a chip for one setting that turns on and off: its icon and short
-    /// `label` in a bordered button, washed and edged with the accent while `on` and muted while
-    /// off. A few stand side by side at the end of one row, so related switches share it.
+    /// `label` in a grey button, washed with the accent while `on` and muted while off. A few stand side by side at the end of one row, so related switches share it.
     /// Screen readers hear a toggle button called `name`, the setting's full name, since the
     /// short label leans on the row's. A chip whose label is its full name passes `None`.
     fn chip(self, label: SharedString, name: Option<SharedString>, on: bool, cx: &App) -> Self;
@@ -41,19 +38,17 @@ impl RowButton for Button {
         // a chip whose label already says it all is named by its label alone, so it is read once
         let name = name.filter(|name| *name != label);
 
-        self.outline()
+        self.secondary()
             .small()
             .label(label)
             .when_some(name, |chip, name| chip.name(name))
             .toggled(on)
             .map(|chip| match on {
-                true => chip
-                    .fill(
-                        theme.primary.opacity(CHIP_FILL),
-                        theme.primary.opacity(CHIP_HOVER),
-                    )
-                    .border_color(theme.primary.opacity(CHIP_EDGE)),
-                false => chip.tint(theme.muted_foreground),
+                true => chip.fill(
+                    theme.primary.opacity(CHIP_FILL),
+                    theme.primary.opacity(CHIP_HOVER),
+                ),
+                false => chip.quiet().tint(theme.muted_foreground),
             })
     }
 }
@@ -63,6 +58,7 @@ impl RowButton for Button {
 fn whole(button: Button, trailing: &'static str, cx: &App) -> Button {
     button
         .ghost()
+        .row()
         .trailing(trailing)
         .h(cx.theme().metrics.list_row)
         .mx_neg_3()

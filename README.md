@@ -195,27 +195,27 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1700/1700 | 100% |
-| Deutsch (`de`) | 1428/1700 | 84% |
-| Español (`es`) | 1674/1700 | 98% |
-| Català (`ca`) | 1435/1700 | 84% |
-| Français (`fr`) | 1402/1700 | 82% |
-| Italiano (`it`) | 1402/1700 | 82% |
-| Bahasa Indonesia (`id`) | 1688/1700 | 99% |
-| 日本語 (`ja`) | 1402/1700 | 82% |
-| 한국어 (`ko`) | 1694/1700 | 100% |
-| Русский (`ru`) | 1479/1700 | 87% |
-| Українська (`uk`) | 1421/1700 | 84% |
-| Polski (`pl`) | 1402/1700 | 82% |
-| Čeština (`cs`) | 1503/1700 | 88% |
-| Português (Brasil) (`pt-BR`) | 1402/1700 | 82% |
-| Português (Portugal) (`pt-PT`) | 1402/1700 | 82% |
-| 简体中文 (`zh-CN`) | 1402/1700 | 82% |
-| 繁體中文 (`zh-TW`) | 1673/1700 | 98% |
-| Türkçe (`tr`) | 1694/1700 | 100% |
-| Shqip (`sq`) | 1402/1700 | 82% |
-| Tiếng Việt (`vi`) | 1402/1700 | 82% |
-| فارسی (`fa`) | 1688/1700 | 99% |
+| English (`en-US`) | 1790/1790 | 100% |
+| Deutsch (`de`) | 1755/1790 | 98% |
+| Español (`es`) | 1668/1790 | 93% |
+| Català (`ca`) | 1428/1790 | 80% |
+| Français (`fr`) | 1395/1790 | 78% |
+| Italiano (`it`) | 1395/1790 | 78% |
+| Bahasa Indonesia (`id`) | 1680/1790 | 94% |
+| 日本語 (`ja`) | 1784/1790 | 100% |
+| 한국어 (`ko`) | 1784/1790 | 100% |
+| Русский (`ru`) | 1474/1790 | 82% |
+| Українська (`uk`) | 1414/1790 | 79% |
+| Polski (`pl`) | 1395/1790 | 78% |
+| Čeština (`cs`) | 1495/1790 | 84% |
+| Português (Brasil) (`pt-BR`) | 1395/1790 | 78% |
+| Português (Portugal) (`pt-PT`) | 1395/1790 | 78% |
+| 简体中文 (`zh-CN`) | 1395/1790 | 78% |
+| 繁體中文 (`zh-TW`) | 1665/1790 | 93% |
+| Türkçe (`tr`) | 1686/1790 | 94% |
+| Shqip (`sq`) | 1395/1790 | 78% |
+| Tiếng Việt (`vi`) | 1395/1790 | 78% |
+| فارسی (`fa`) | 1721/1790 | 96% |
 
 <!-- i18n:end -->
 
@@ -238,15 +238,15 @@ Sonora is built with the help of some incredible open-source projects, including
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-The Windows executable and installer are built by GitHub Actions from this repository and signed
-through SignPath. The macOS app and disk image are built the same way, signed with Sonora's
-Developer ID certificate and notarized by Apple.
+The Windows executable and installer are built by GitHub Actions from this repository and are not
+signed yet. The macOS app and disk image are built the same way, signed with Sonora's Developer ID
+certificate and notarized by Apple.
 
-- Reviewers: members of sonorahq
-- Approvers: [@nolight132](https://github.com/nolight132)
+- Authors: [members of sonorahq](https://github.com/orgs/sonorahq/people)
+- Reviewers: [members of sonorahq](https://github.com/orgs/sonorahq/people)
+- Approver: [@nolight132](https://github.com/nolight132)
 
 What Sonora sends over the network, and to whom, is described in the
 [privacy policy](docs/PRIVACY.md).

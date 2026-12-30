@@ -73,7 +73,7 @@ impl SettingsView {
                 .label(t!("stations-export"))
                 .icon("icons/upload.svg")
                 .small()
-                .outline()
+                .secondary()
                 .on_click(|_, _, cx| export(cx))
         });
 
@@ -104,7 +104,7 @@ impl SettingsView {
                             .label(t!("stations-import"))
                             .icon("icons/file-music.svg")
                             .small()
-                            .outline()
+                            .secondary()
                             .on_click(|_, _, cx| import(cx)),
                     )
                     .children(export),
@@ -136,9 +136,8 @@ impl SettingsView {
             .gap_3()
             .h(theme.metrics.list_row)
             .child(
-                Artwork::new(station.cover.clone())
+                Artwork::new(station.artwork().map(str::to_owned))
                     .size(theme.metrics.table_thumb)
-                    .corner_radius(theme.radius)
                     .fallback("icons/radio.svg")
                     .flex_none(),
             )
@@ -151,13 +150,11 @@ impl SettingsView {
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
                             .child(ui::ClippedText::new("name", station.name.clone())),
                     )
                     .children(host.map(|host| {
                         div()
                             .min_w_0()
-                            .truncate()
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
                             .child(ui::ClippedText::new("host", host))

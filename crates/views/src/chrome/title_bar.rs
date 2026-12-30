@@ -11,8 +11,8 @@ use gpui::{
     relative,
 };
 use gpui::{
-    AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Rems, Render,
+    Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Rems, Render,
 };
 use ui::TrafficLightControls;
 use ui::WindowControls;
@@ -21,34 +21,29 @@ use ui::{
     SubmenuState,
 };
 
+use crate::BuildBranch;
+use crate::chrome::SessionsButton;
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
 use crate::chrome::panels::{self, Look};
 use crate::screens::search::SearchView;
-use crate::shared::cells;
+use crate::shared::account::own_page;
 use crate::shared::marks::ProviderMark;
 use i18n::t;
 use input::{Refresh, ToggleSidebar};
 use music::Identity;
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{AppSettings, Item, ProviderInfo, Session, Shelf, Slot, Sonora, Source};
+use state::{AppSettings, Item, ProviderInfo, Session, Slot, Sonora, Source};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
-/// The rule between the current screen's controls and the account and sidebar segment.
-const SEGMENT_RULE: Pixels = px(1.);
 /// The room between the back, forward and refresh buttons.
 const HISTORY_GAP: Rems = Rems(0.25);
-/// The branch a debug build was compiled from, as `build.rs` found it, or `None` when it found none.
-/// An empty `SONORA_BRANCH` set for the build reaches rustc as it is, so it counts as none.
-const BRANCH: Option<&str> = match option_env!("SONORA_BRANCH") {
-    Some(branch) if !branch.is_empty() => Some(branch),
-    _ => None,
-};
 
 /// Tells whether the page a refresh reloaded is still waiting for its data.
 pub(crate) type Busy = Box<dyn Fn(&App) -> bool>;
 
-/// The height of AppKit's traffic-light buttons, which the bar centres them by.
+/// The height of AppKit's traffic-light buttons in screen points, which the interface scale does
+/// not enlarge.
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS_SIZE: f32 = 14.;
 /// The extra room round corners leave before the traffic lights, since their wider curve
@@ -61,7 +56,8 @@ const TITLE_BAR_BORDER: f32 = 1.;
 /// Where hidden traffic lights go: past the window's left edge, where nothing draws or hits them.
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS_HIDDEN: f32 = -200.;
-/// The width of the three traffic lights and the gap the title bar leaves after them.
+/// The width of the three traffic lights and the gap the title bar leaves after them, in screen
+/// points like their height.
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHTS_SPAN: f32 = 65.;
 
@@ -73,7 +69,6 @@ pub(crate) struct TitleBarOptions {
     pub border: bool,
     /// Gives the bar the chrome's colour, for a shell whose page lies on it as a sheet.
     pub sheet: bool,
-    pub content: Option<AnyView>,
     /// Lets the fullscreen ambient background show through behind the controls.
     pub transparent: bool,
 }
@@ -86,7 +81,6 @@ impl Default for TitleBarOptions {
             sidebar_right: None,
             border: true,
             sheet: false,
-            content: None,
             transparent: false,
         }
     }
@@ -110,6 +104,8 @@ pub(crate) struct TitleBar {
     /// The place of the refresh button, which grows and folds as pages that reload come and go.
     slots: Slots,
     downloads: Entity<DownloadsButton>,
+    /// The Sessions picker, drawn while one of the bar's slots holds it.
+    sessions: Entity<SessionsButton>,
     /// The account menu's group, so it closes when another of the bar's menus opens.
     popovers: Popovers,
     /// The account menu's submenu for each provider with several accounts, by the provider's
@@ -143,6 +139,13 @@ impl TitleBar {
         // and Comments while a song can carry them
         cx.observe(&Sonora::global(cx).comments.clone(), |_, _, cx| cx.notify())
             .detach();
+        // and Sessions once there is something to connect to.
+        cx.observe(&Sonora::global(cx).devices.clone(), |_, _, cx| cx.notify())
+            .detach();
+        cx.observe(&Sonora::global(cx).listening.clone(), |_, _, cx| {
+            cx.notify()
+        })
+        .detach();
         Self {
             navigation,
             settings,
@@ -153,6 +156,7 @@ impl TitleBar {
             spin: Spin::default(),
             slots: Slots::new(HISTORY_GAP),
             downloads: cx.new(DownloadsButton::new),
+            sessions: cx.new(SessionsButton::new),
             popovers: Popovers::default(),
             providers: HashMap::new(),
             context_menu: None,
@@ -197,7 +201,8 @@ impl TitleBar {
     ) -> Option<AnyElement> {
         let refreshes = self.navigation.read(cx).current().refreshes();
         let id = SharedString::from(format!("{}-refresh", slot.id()));
-        let button = panels::face(Item::Refresh, slot, slot.variant(), id.clone(), cx)
+        let face = panels::face(Item::Refresh, slot, slot.variant(), id.clone(), cx);
+        let button = panels::lit(Item::Refresh, slot, face, cx)
             .turned(turn)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx));
         self.slots.slot(id, refreshes, button, window, cx)
@@ -232,6 +237,10 @@ impl TitleBar {
             .map(|item| {
                 let element = match item {
                     Item::Refresh => self.refresh(slot, turn, window, cx),
+                    Item::Sessions => {
+                        SessionsButton::in_slot(&self.sessions, slot, slot.variant(), window, cx)
+                    }
+                    Item::Account => Some(self.account(slot, cx)),
                     Item::Search if panels::look(item, slot) != Look::Button => {
                         let width = panels::field_width(cx);
                         Some(
@@ -300,29 +309,6 @@ impl TitleBar {
         )
     }
 
-    fn lyrics_toggle(&self, open: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                Button::new("sidebar-right-toggle")
-                    .ghost()
-                    .small()
-                    .icon(match open {
-                        true => "icons/panel-right-close.svg",
-                        false => "icons/panel-right-open.svg",
-                    })
-                    .tooltip("nav-sidebar-right")
-                    .aria_expanded(open)
-                    .on_click(
-                        cx.listener(|_, _, _, cx| cx.emit(TitleBarEvent::ToggleSidebarRight)),
-                    ),
-            )
-    }
-
     /// Keeps one submenu state for every provider that keeps an account per server and has one,
     /// or whose sign-in reaches several accounts or channels, and drops the states of providers
     /// that no longer do.
@@ -343,7 +329,7 @@ impl TitleBar {
     /// The account button and the menu it opens: the connected services to switch between, a
     /// stored guest session, offline, a way to manage them, then Settings. Guest mode
     /// itself starts from its provider's sign-in.
-    fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn account(&self, slot: Slot, cx: &App) -> AnyElement {
         let session = Sonora::global(cx).session.clone();
         let mut infos: Vec<ProviderInfo> = Vec::new();
         let mut offline = None;
@@ -380,8 +366,6 @@ impl TitleBar {
         // accounts or channels lists those. One with a single account switches at once, like
         // any other provider.
         let mut services: Vec<MenuItem> = Vec::new();
-        // a row that opens a submenu carries a tick and a chevron beside the provider's name
-        let mut submenus = false;
         for group in groups {
             let (kind, name) = (group[0].kind, group[0].name);
             let spare = spares
@@ -426,7 +410,6 @@ impl TitleBar {
             let rule = add
                 .as_ref()
                 .map(|_| MenuItem::separator(SharedString::from(format!("account-{kind}-rule"))));
-            submenus = true;
             services.push(
                 MenuItem::new(SharedString::from(format!("account-{kind}-group")), name)
                     .icon(ProviderMark::of(kind).logo())
@@ -446,8 +429,7 @@ impl TitleBar {
         services.extend(guest());
         services.extend(offline.map(|active| offline_item(&session, active)));
         // the account's own page leads the menu, on a provider that keeps one
-        let own = session.read(cx).own_page().map(|id| {
-            let page = cells::account(id.to_owned(), Shelf::Streaming, cx);
+        let own = own_page(cx).map(|page| {
             MenuItem::new("account-view", t!("account-view"))
                 .icon("icons/user.svg")
                 .on_click(move |_, _, cx| navigate(page.clone(), cx))
@@ -456,51 +438,34 @@ impl TitleBar {
             .as_ref()
             .map(|_| MenuItem::separator("account-view-rule"));
 
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                Picker::icon("account", &self.popovers, "icons/circle-user-round.svg")
-                    .tooltip("tool-account")
-                    .name(t!("tool-account"))
-                    .width(match submenus {
-                        true => Picker::WIDE,
-                        false => Picker::REGULAR,
-                    })
-                    .items(own)
-                    .items(own_rule)
-                    .items(services)
-                    .item(MenuItem::separator("account-services"))
-                    .item(
-                        MenuItem::new("account-manage", t!("account-manage"))
-                            .icon("icons/user-round.svg")
-                            .on_click(|_, _, cx| {
-                                navigate(Destination::Settings(SettingsPage::Accounts), cx)
-                            }),
-                    )
-                    .item(MenuItem::separator("account-pages"))
-                    .item(
-                        MenuItem::new("account-settings", t!("nav-settings"))
-                            .icon("icons/settings.svg")
-                            .on_click(|_, _, cx| open_settings(cx)),
-                    ),
+        let id = SharedString::from(format!("{}-account", slot.id()));
+        let face = panels::face(Item::Account, slot, slot.variant(), id, cx);
+        let button = panels::lit(Item::Account, slot, face, cx);
+        Picker::button("account", &self.popovers, button)
+            // the menu lines up with the side of the bar its slot is on
+            .when(slot != Slot::TitleEnd, Picker::left)
+            .name(t!("tool-account"))
+            // a row that opens a submenu carries a tick and a chevron beside the
+            // provider's name, so the menu widens just enough for them
+            .fit()
+            .items(own)
+            .items(own_rule)
+            .items(services)
+            .item(MenuItem::separator("account-services"))
+            .item(
+                MenuItem::new("account-manage", t!("account-manage"))
+                    .icon("icons/user-round.svg")
+                    .on_click(|_, _, cx| {
+                        navigate(Destination::Settings(SettingsPage::Accounts), cx)
+                    }),
             )
-    }
-
-    /// The thin upright rule that sets the account and sidebar segment apart from the controls
-    /// of the current screen.
-    fn segment_rule(cx: &App) -> impl IntoElement {
-        let theme = cx.theme();
-
-        div()
-            .flex_none()
-            .w(SEGMENT_RULE)
-            .h(theme.metrics.control_small / 2.)
-            .mx_1()
-            .bg(theme.border)
+            .item(MenuItem::separator("account-pages"))
+            .item(
+                MenuItem::new("account-settings", t!("nav-settings"))
+                    .icon("icons/settings.svg")
+                    .on_click(|_, _, cx| open_settings(cx)),
+            )
+            .into_any_element()
     }
 
     fn toggle(&self) -> impl IntoElement {
@@ -518,8 +483,8 @@ impl TitleBar {
             .child(
                 Button::new("sidebar-toggle")
                     .ghost()
-                    .flex()
                     .small()
+                    .barred()
                     .icon(icon)
                     .tooltip("nav-sidebar")
                     .aria_expanded(self.options.sidebar_open)
@@ -541,11 +506,6 @@ impl Render for TitleBar {
         let theme = cx.theme();
         let height = ui::snapped(theme.metrics.title_bar, window);
         let navigation = self.options.navigation;
-        let sidebar_right = self
-            .options
-            .sidebar_right
-            .filter(|_| SidebarRight::available(window));
-        let content = self.options.content.clone();
         let window_fullscreen = window.is_fullscreen();
         let settings = self.settings.read(cx);
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -554,8 +514,9 @@ impl Render for TitleBar {
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         let controls = settings.window_controls() && !window_fullscreen;
         // Fullscreen hides the traffic lights, so the toggle sits as far from the left edge as
-        // the right sidebar's toggle does from the right.
-        let inset = traffic_lights_inset(settings, height).filter(|_| !window_fullscreen);
+        // the account button does from the right.
+        let inset =
+            traffic_lights_inset(settings, height, window.zoom()).filter(|_| !window_fullscreen);
         let decorated = cfg!(not(target_os = "macos")) && controls;
         let leading = decorated && settings.controls_on_left();
         #[cfg(not(target_os = "macos"))]
@@ -656,7 +617,7 @@ impl Render for TitleBar {
                     .items_center()
                     .when(navigation, |this| this.child(start))
                     .when(dev_badge_shown(), |this| {
-                        this.child(div().min_w_0().child(dev_badge()))
+                        this.child(div().min_w_0().child(dev_badge(cx)))
                     })
                     .when_else(
                         navigation,
@@ -672,30 +633,13 @@ impl Render for TitleBar {
                                 .child(self.downloads.clone()),
                         )
                     })
-                    .map(|this| match (navigation, content) {
-                        (true, Some(content)) => this.child(content).child(Self::segment_rule(cx)),
-                        (_, content) => this.children(content),
-                    })
-                    .map(|this| match navigation || sidebar_right.is_some() {
+                    .map(|this| match navigation {
                         true => this.pr_1(),
                         false => this.pr_3(),
                     }),
             )
-            .when(navigation || sidebar_right.is_some(), |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .pr_3()
-                        // The end slot stands right beside the account button, past the rule after
-                        // the current screen's controls, so it stays put as they come and go.
-                        .when(navigation, |this| this.child(end).child(self.account(cx)))
-                        .when_some(sidebar_right, |this, open| {
-                            this.child(self.lyrics_toggle(open, cx))
-                        }),
-                )
+            .when(navigation, |this| {
+                this.child(div().flex().flex_none().items_center().pr_3().child(end))
             })
             .when(decorated && !leading, |this| {
                 this.child(
@@ -719,40 +663,42 @@ impl Render for TitleBar {
 /// Where AppKit's traffic lights sit for the current settings and a title bar of `height`,
 /// measured from the window's top-left corner. They are centred in the bar and kept as far from
 /// the left edge as from the top, which centres them in the corner, with a little more room for
-/// round corners. Hidden controls are moved off the window, since AppKit rebuilds them.
+/// round corners. Hidden controls are moved off the window, since AppKit rebuilds them. `zoom`
+/// is the window's interface scale, which grows the bar but not AppKit's buttons.
 #[cfg(target_os = "macos")]
-pub fn traffic_lights(settings: &AppSettings, height: Pixels) -> gpui::Point<Pixels> {
+pub fn traffic_lights(settings: &AppSettings, height: Pixels, zoom: f32) -> gpui::Point<Pixels> {
     let left = match settings.window_controls() {
-        true => traffic_lights_left(settings, height),
+        true => traffic_lights_left(settings, height, zoom),
         false => gpui::px(TRAFFIC_LIGHTS_HIDDEN),
     };
-    gpui::point(left, traffic_lights_offset(height))
+    gpui::point(left, traffic_lights_offset(height, zoom))
 }
 
 #[cfg(target_os = "macos")]
-fn traffic_lights_left(settings: &AppSettings, height: Pixels) -> Pixels {
+fn traffic_lights_left(settings: &AppSettings, height: Pixels, zoom: f32) -> Pixels {
     let pad = match settings.window_rounding() {
-        ui::Rounding::Round => gpui::px(TRAFFIC_LIGHTS_ROUND_PAD),
+        ui::Rounding::Round => gpui::px(TRAFFIC_LIGHTS_ROUND_PAD / zoom),
         _ => Pixels::ZERO,
     };
-    traffic_lights_offset(height) + pad
+    traffic_lights_offset(height, zoom) + pad
 }
 
 #[cfg(target_os = "macos")]
-fn traffic_lights_offset(height: Pixels) -> Pixels {
-    let room = height - gpui::px(TITLE_BAR_BORDER + TRAFFIC_LIGHTS_SIZE);
+fn traffic_lights_offset(height: Pixels, zoom: f32) -> Pixels {
+    let room = height - gpui::px(TITLE_BAR_BORDER + TRAFFIC_LIGHTS_SIZE / zoom);
     room / 2.
 }
 
 /// How far past the traffic lights the title bar's content starts while macOS shows them, or
 /// `None` when it takes the same padding as the right edge.
-fn traffic_lights_inset(settings: &AppSettings, height: Pixels) -> Option<Pixels> {
+fn traffic_lights_inset(settings: &AppSettings, height: Pixels, zoom: f32) -> Option<Pixels> {
     #[cfg(target_os = "macos")]
     if settings.window_controls() {
-        return Some(traffic_lights_left(settings, height) + gpui::px(TRAFFIC_LIGHTS_SPAN));
+        let span = gpui::px(TRAFFIC_LIGHTS_SPAN / zoom);
+        return Some(traffic_lights_left(settings, height, zoom) + span);
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = (settings, height);
+    let _ = (settings, height, zoom);
     None
 }
 
@@ -767,8 +713,8 @@ fn dev_badge_shown() -> bool {
 /// The tag a debug build carries in its title bar, so it is never mistaken for a release. It names
 /// the branch the build came from, or says "dev" when the build saw no branch. A long branch is cut
 /// off at the badge's edge, which gives way before the bar's other controls do.
-fn dev_badge() -> impl IntoElement {
-    let (label, text) = match BRANCH {
+fn dev_badge(cx: &App) -> impl IntoElement {
+    let (label, text) = match cx.try_global::<BuildBranch>().map(|branch| branch.0) {
         Some(branch) => (
             t!("app-dev-build-branch", branch = branch),
             SharedString::new_static(branch),

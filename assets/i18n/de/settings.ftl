@@ -27,6 +27,10 @@ settings-player-bar-transparent-detail = Seiten und Seitenleisten unter einer ma
 settings-player-bar-transparent-needs-blur = Schalte „Oberfläche weichzeichnen“ ein, damit Seiten unter einer mattierten Playerleiste durchscrollen
 settings-player-bar-time-left = Restzeit anzeigen
 settings-player-bar-time-left-detail = Die verbleibende Zeit des Songs herunterzählen, statt seine Länge anzuzeigen
+settings-seek-bar-style = Stil der Fortschrittsleiste
+settings-seek-bar-style-detail = Das Aussehen von Songfortschritt und Lautstärkeregler wählen
+settings-seek-bar-style-fluid = Fließend
+settings-seek-bar-style-classic = Klassisch
 settings-page-now-playing = Läuft gerade
 settings-page-lyrics = Songtext
 settings-page-playback = Wiedergabe
@@ -420,10 +424,10 @@ settings-lyrics-sample-fifth = Die fünfte Zeile
 settings-romanized-lyrics = Romanisierter Songtext
 settings-romanized-lyrics-detail = Lokal erzeugte Aussprache für ausgewählte Schriftsysteme anzeigen
 settings-romanization-writing-systems = Schriftsysteme
+settings-romanized-first = Romanisierung über dem Original
+settings-romanized-first-detail = Den romanisierten Text als Hauptzeile und das Original darunter anzeigen
 settings-lyrics-priority = Priorität der Anbieter
 settings-lyrics-priority-detail = Sonora zeigt synchronisierten Songtext aus der höchsten Quelle, die ihn hat
-settings-lyrics-word-synced-first = Wortgenauen Songtext bevorzugen
-settings-lyrics-word-synced-first-detail = Wort für Wort synchronisierten Songtext zuerst zeigen, auch aus einer Quelle weiter unten in der Liste
 settings-lyrics-providers-detail = Wähle, welche Dienste nach Songtexten durchsucht werden
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } ausgewählt
@@ -465,7 +469,6 @@ settings-provider-status-account = { $status } · { $account }
 settings-profile-account = { $provider } · { $account }
 settings-sign-out = Abmelden
 settings-lastfm = Last.fm
-settings-lastfm-detail = Seit dem 1. Dezember 2026 akzeptiert Last.fm nur noch Last.fm-Pro-Konten.
 settings-librefm = Libre.fm
 settings-listenbrainz = ListenBrainz
 settings-listenbrainz-detail = Füge ein Benutzer-Token aus deinen ListenBrainz-Einstellungen ein. Lass die Serveradresse leer, außer du betreibst ein eigenes ListenBrainz oder ein Tool wie multi-scrobbler.
@@ -473,13 +476,14 @@ settings-maloja = Maloja
 settings-maloja-detail = Gib die Adresse deines Maloja-Servers an und füge einen seiner API-Schlüssel ein.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Melde dich mit deinem Bluesky-Handle oder einem von einem anderen ATProto-Server an, und mit einem App-Passwort statt deines Kontopassworts. Jedes Hören wird öffentlich in deinem Konto gespeichert, wo teal.fm es abholt.
+settings-scrobble-favorites = Favoriten an { $service } senden
+settings-scrobble-favorites-detail = Sendet jeden Song, den du zu den Favoriten hinzufügst oder daraus entfernst. Songs, die beim Einschalten schon in den Favoriten sind, werden nicht gesendet.
 settings-scrobble-provider = Wiedergaben von { $provider } scrobbeln
 settings-scrobble-provider-detail = Schalte das aus, wenn { $provider } schon zu Last.fm scrobbelt, damit nichts doppelt gezählt wird
 settings-scrobble-on = Verbunden
 settings-scrobble-waiting = Warten auf den Browser…
 settings-scrobble-as = Scrobbeln als { $name }
 settings-scrobble-failed = Verbindung fehlgeschlagen
-settings-scrobble-key-refused = Schlüssel abgelehnt, braucht Last.fm Pro
 settings-scrobble-connect = Verbinden
 settings-scrobble-disconnect = Trennen
 settings-scrobble-title = { $service } verbinden
@@ -595,3 +599,72 @@ settings-downloading = Wird heruntergeladen…
 settings-installing = Wird installiert…
 
 settings-space-used = Belegter Speicher
+
+# keybinds (navigation)
+keybind-open-home = Zur Startseite
+keybind-open-history = Zum Verlauf
+keybind-open-songs = Zu Songs
+keybind-open-albums = Zu Alben
+keybind-open-artists = Zu Künstlern
+keybind-open-playlists = Zu Playlists
+keybind-open-radio = Zu Radio
+keybind-toggle-sidebar = Seitenleiste ein- oder ausblenden
+
+# ai / appearance
+settings-ai = Erfahre, wie wir KI in der Entwicklung einsetzen
+settings-background-image = Hintergrundbild
+settings-background-image-detail = Zeige ein Bild oder ein GIF hinter der ganzen App. Die Deckkraft bestimmt, wie stark es sichtbar ist
+settings-background-image-choose = Bild auswählen
+settings-background-image-change = Ändern
+settings-background-image-remove = Hintergrundbild entfernen
+
+# discord
+settings-discord-badge = Abzeichen
+settings-discord-badge-detail = Das kleine Bild auf dem Cover: der Dienst, von dem der Titel stammt, der Künstler oder Sonora
+settings-discord-badge-provider = Dienst
+settings-discord-badge-artist = Künstlerbild
+settings-discord-badge-off = Keins
+settings-discord-cover-official = Offiziellen Cover-Server verwenden
+settings-discord-cover-server-hint = https://covers.example.com
+settings-discord-display = Mitgliederliste
+settings-discord-display-detail = Was Freunde in der Mitgliederliste unter deinem Namen sehen: den Statusnamen, den Künstler oder den Titel
+settings-discord-show-album = Album anzeigen
+settings-discord-show-album-detail = Zeigt den Albumnamen in der Zeile unter dem Künstler
+settings-discord-preview-member-list = Vorschau der Discord-Mitgliederliste
+settings-discord-provider-button-warning = Erscheint nur bei Songs mit öffentlicher Seite, nicht bei lokalen Dateien oder Songs von deinem eigenen Server
+
+# last.fm / login / lyrics
+settings-lastfm-detail = Die Verbindung funktioniert auch ohne eigenen Schlüssel. Wenn du trotzdem einen verwenden möchtest: Last.fm vergibt neue Schlüssel nur an Last.fm-Pro-Konten.
+settings-launch-at-login = Beim Anmelden öffnen
+settings-launch-at-login-detail = Sonora beim Anmelden am Computer starten
+settings-lyrics-provider-genius = Genius
+settings-lyrics-provider-unison = Unison
+
+# panels / provider / radio
+settings-panels-detail = Ordne Titelleiste, Seitenleiste und Playerleiste an
+settings-provider-edit = Server bearbeiten
+settings-provider-plan-refused = Aktiv · Kostenpflichtiges Abo nötig
+settings-radio-stations = Radiosender
+settings-radio-stations-detail = Internetradio, das du über seine Stream-Adresse empfängst. Sobald du einen Sender hinzufügst, erscheint Radio in der Seitenleiste
+settings-radio-stations-none = Noch keine Sender
+
+# library / scale / scrobble
+settings-rescan-tooltip = Kompletter Bibliotheks-Scan
+settings-scale = Oberfläche skalieren
+settings-scale-detail = Mach alles größer oder kleiner, inklusive Symbole und Abstände, so wie die eigene Skalierung des Displays
+settings-scale-smaller = Oberfläche verkleinern
+settings-scale-larger = Oberfläche vergrößern
+settings-scrobble-key-refused = API-Schlüssel abgelehnt
+settings-scrobble-own-key = Eigenen API-Schlüssel verwenden
+
+# playback / metadata / team / soloist
+settings-skip-ai-music = KI-Musik blockieren
+settings-skip-ai-music-detail = Entfernt Songs aus Warteschlange und Radio, die dein Streamingdienst oder eine Community-Liste als KI-generiert markiert. Ein Song, den du selbst startest, wird trotzdem abgespielt
+settings-team-others = { $count ->
+    [one] und { $count } weiterer Mitwirkender
+   *[other] und { $count } weitere Mitwirkende
+}
+settings-update-metadata = Metadaten aktualisieren
+settings-update-metadata-tooltip = Aktualisiert nur Songs, bei denen sich das Änderungsdatum geändert hat
+soloist-pair-manual = Soloist konnte sich nicht selbst anmelden. Wähle ihn stattdessen in einer Spotify-App aus.
+soloist-signing-in = Soloist wird bei deinem Spotify-Konto angemeldet…

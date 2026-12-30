@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Axis, Div, ElementId, Entity, Interactivity, MouseButton, MouseMoveEvent,
@@ -5,7 +7,7 @@ use gpui::{
 };
 
 use crate::button::Button;
-use crate::glass::{Glass as _, blurring};
+use crate::glass::Glass as _;
 use crate::glide::mark_scrolling;
 use crate::hold::{Hold, held};
 use crate::scrollbar::{MiddleScroll, Scrollbar};
@@ -26,6 +28,8 @@ pub struct Scroller {
     present_surface: bool,
     owns_scroll: bool,
     bottom_inset: Pixels,
+    /// The least room kept after the content, its own padding and `bottom_inset` counted in.
+    foot_room: Pixels,
     /// How far below the region's top its scrollbar starts, when the caller sets it.
     top_inset: Option<Pixels>,
     /// How far above the region's bottom its scrollbar ends, apart from any `bottom_inset`.
@@ -51,6 +55,8 @@ pub struct Scroller {
     keys: Option<Vec<usize>>,
     /// Chrome laid over the region where it stands rather than scrolled with the content.
     overlay: Option<AnyElement>,
+    /// The offsets the reader's scroll glides through rather than lands in.
+    snap_past: Option<Range<Pixels>>,
 }
 
 impl Scroller {
@@ -64,6 +70,7 @@ impl Scroller {
             present_surface: true,
             owns_scroll: true,
             bottom_inset: Pixels::ZERO,
+            foot_room: Pixels::ZERO,
             top_inset: None,
             bar_bottom: Pixels::ZERO,
             fade_top: Pixels::ZERO,
@@ -76,6 +83,7 @@ impl Scroller {
             keep: None,
             keys: None,
             overlay: None,
+            snap_past: None,
         }
     }
 
@@ -142,6 +150,14 @@ impl Scroller {
         self
     }
 
+    /// Keeps at least `room` after the content, so its end can rise clear of a haze that reaches
+    /// further up than the control `bottom_inset` makes room for. The caller's padding and
+    /// `bottom_inset` count towards it, and the scrollbar stays where they put it.
+    pub fn foot_room(mut self, room: Pixels) -> Self {
+        self.foot_room = room.max(Pixels::ZERO);
+        self
+    }
+
     /// Starts the scrollbar `inset` below the region's top, clear of a header pinned there.
     /// Only the bar moves and the content still scrolls up to the top.
     pub fn top_inset(mut self, inset: Pixels) -> Self {
@@ -202,6 +218,14 @@ impl Scroller {
         self.overlay = Some(overlay.into_any_element());
         self
     }
+
+    /// Keeps the region from standing inside the offsets of `band`, in the positive pixels
+    /// `Scrollbar::offset` reports. A scroll that would land inside it, by whatever input, glides
+    /// on through to the end it was heading for, in the same motion.
+    pub fn snap_past(mut self, band: Range<Pixels>) -> Self {
+        self.snap_past = Some(band);
+        self
+    }
 }
 
 impl Styled for Scroller {
@@ -232,6 +256,7 @@ impl RenderOnce for Scroller {
             present_surface,
             owns_scroll,
             bottom_inset,
+            foot_room,
             top_inset,
             bar_bottom,
             fade_top,
@@ -244,6 +269,7 @@ impl RenderOnce for Scroller {
             keep,
             keys,
             overlay,
+            snap_past,
         } = self;
         let hold = hold.filter(|_| owns_scroll);
         let key = |place: usize| match &keys {
@@ -265,6 +291,7 @@ impl RenderOnce for Scroller {
             if let Some(top) = top_inset {
                 bar.set_track_top(top, cx);
             }
+            bar.snap_past(snap_past);
         });
         let scroll = bar.read(cx).scroll().clone();
         // Read from the bar, which follows a self-scrolling `list` as well as a scrolled area.
@@ -306,22 +333,19 @@ impl RenderOnce for Scroller {
             })
             .on_scroll(move |event: &ScrollEvent, window, cx| {
                 mark_scrolling(cx);
-                match event.delta.precise() {
-                    true => gliding.update(cx, |bar, _| bar.stirred()),
-                    false => gliding.update(cx, |bar, _| bar.nudge(window)),
-                }
+                gliding.update(cx, |bar, _| bar.heard(event, window));
             })
             .children(children);
 
         surface.style().refine(&overrides);
-        if owns_scroll && bottom_inset > Pixels::ZERO {
+        if owns_scroll && bottom_inset.max(foot_room) > Pixels::ZERO {
             let padding = surface
                 .style()
                 .padding
                 .bottom
                 .unwrap_or_default()
                 .to_pixels(Pixels::ZERO.into(), window.rem_size());
-            surface = surface.pb(padding + bottom_inset);
+            surface = surface.pb((padding + bottom_inset).max(foot_room));
         }
         if fade_top > Pixels::ZERO {
             let padding = surface
@@ -349,8 +373,11 @@ impl RenderOnce for Scroller {
             .size_full()
             .min_h_0()
             .child(
+                // The surface is drawn the last fraction of a pixel along by a glide, its own clip
+                // included, so what holds it still cuts it at the edge.
                 div()
                     .size_full()
+                    .overflow_y_hidden()
                     .when(fade_top > Pixels::ZERO && effects(), |this| {
                         this.fade_edges(fade_top, Pixels::ZERO)
                     })
@@ -414,16 +441,10 @@ impl MiddleScrolling for Div {
     }
 }
 
-/// The shape every control that floats over a scrolling region takes: a round bordered pill,
+/// The shape every control that floats over a scrolling region takes: a round frosted button,
 /// centred along the bottom. It swallows clicks meant for it rather than the rows behind, and
 /// still lets the wheel through. The caller places it with `bottom_*`.
 pub fn perched(button: Button, cx: &App) -> Div {
-    let theme = *cx.theme();
-    let button = match blurring(cx) {
-        true => button.glass(cx),
-        false => button.bg(theme.popover),
-    };
-
     div()
         .absolute()
         .bottom(PERCH)
@@ -431,14 +452,11 @@ pub fn perched(button: Button, cx: &App) -> Div {
         .flex()
         .justify_center()
         .child(
-            div().flex().flex_none().block_mouse_except_scroll().child(
-                button
-                    .ghost()
-                    .small()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(theme.border),
-            ),
+            div()
+                .flex()
+                .flex_none()
+                .block_mouse_except_scroll()
+                .child(button.ghost().small().glass(cx)),
         )
 }
 
@@ -476,7 +494,6 @@ pub fn return_to(
 
     Some(perched(
         Button::new(id)
-            .secondary()
             .icon("icons/undo-2.svg")
             .tooltip(tooltip)
             .on_click(move |_, window, cx| {

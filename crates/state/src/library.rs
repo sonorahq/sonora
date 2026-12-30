@@ -1,15 +1,20 @@
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet, hash_map};
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
-use std::ops::{Deref, DerefMut};
+use std::hash::Hash;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
+use archive::snapshot::{Kind, Remembered, Snapshots};
 use gpui::{App, Context, Entity, SharedString, Task};
+use logic::library::{
+    Landed, LibraryPart, LibraryState, Ready, Rows, Shelf, Starred, distinct, empty, extend,
+    holds_pin, lay_over, place, settle, shed, texts,
+};
+use logic::outline::{Filed, Outline, OutlineChange};
 use music::features::{
     EditableLibrary, FolderEdits, Pins, PlaylistCovers, PlaylistFiles, PlaylistFolders,
     PlaylistOrder, PlaylistVisibility, SmartPlaylists, SongArrival,
@@ -21,19 +26,10 @@ use music::{
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::AbortHandle;
 
-use crate::outline::{Filed, Outline, OutlineChange};
-use crate::session::folder_name;
-use crate::snapshot::{Kind, Remembered, Snapshots};
+use crate::session::{AccountRemoved, folder_name};
 use crate::{
     Io, Network, Outcome, Session, SessionEvent, SessionState, Target, Toast, Toasts, join, mosaic,
 };
-
-const FATAL: [LibraryPart; 3] = [
-    LibraryPart::Tracks,
-    LibraryPart::Playlists,
-    LibraryPart::Albums,
-];
-const FATAL_LOCAL: [LibraryPart; 2] = [LibraryPart::Tracks, LibraryPart::Albums];
 /// The minimum number of rows a swap or snapshot write must handle to request a heap trim.
 const TRIM_ROWS: usize = 2_000;
 /// How long a confirmed folder change is played over the provider's listings. Apple's catch up
@@ -58,67 +54,6 @@ const LOAD_CHECK: Duration = Duration::from_millis(250);
 /// all of its playlists at once. Each read holds every track of its playlist until it is cut down,
 /// and unchecked reads would spend the provider's request budget before the liked songs load.
 static READS: Semaphore = Semaphore::const_new(4);
-
-/// Which provider a library page, an id or a playlist belongs to. The streaming shelf follows
-/// the signed-in provider; the local shelf follows the imported folder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shelf {
-    Streaming,
-    Local,
-}
-
-impl Shelf {
-    /// The shelf an album, artist, playlist or genre belongs to.
-    pub fn of(id: &ItemId) -> Self {
-        match id.is_local() {
-            true => Self::Local,
-            false => Self::Streaming,
-        }
-    }
-
-    /// The shelf a track belongs to. A station counts as streaming, though no shelf keeps one.
-    pub fn of_track(id: &TrackId) -> Self {
-        match id.is_local() {
-            true => Self::Local,
-            false => Self::Streaming,
-        }
-    }
-
-    pub fn local(self) -> bool {
-        self == Self::Local
-    }
-
-    /// Wraps an id the provider on this shelf just handed back, such as a new playlist's.
-    pub fn id(self, id: impl AsRef<str>) -> ItemId {
-        match self {
-            Self::Streaming => ItemId::provider(id),
-            Self::Local => ItemId::local(id),
-        }
-    }
-
-    /// What a log line calls the shelf.
-    fn name(self) -> &'static str {
-        match self {
-            Self::Streaming => "streaming",
-            Self::Local => "local",
-        }
-    }
-
-    fn slot(self) -> usize {
-        match self {
-            Self::Streaming => 0,
-            Self::Local => 1,
-        }
-    }
-
-    /// The parts whose joint failure marks the whole shelf failed, rather than one problem.
-    fn fatal(self) -> &'static [LibraryPart] {
-        match self {
-            Self::Streaming => &FATAL,
-            Self::Local => &FATAL_LOCAL,
-        }
-    }
-}
 
 /// Everything the library holds for one shelf. On a `Shape::Saved` shelf the lists in `state`
 /// are the favorites; on a `Shape::Catalog` shelf they are the whole catalog and `starred`
@@ -214,23 +149,14 @@ impl Held {
     /// favorited again moves to the newest end, even when the load still lists it where it was.
     fn reapply_edits(&mut self) {
         let undated = self.arrival;
-        let arrival = undated.unwrap_or(Arrival::OldestFirst);
         let edits = std::mem::take(&mut self.edits);
         let Some(favorites) = self.favorites_mut() else {
             return;
         };
-        for (id, edit) in edits {
-            let tracks = &mut *favorites.tracks;
-            let held = |track: &Track| track.id.as_ref() == Some(&id);
-            match (edit, tracks.iter().position(held), undated) {
-                (Some(track), None, _) => arrival.admit(tracks, track),
-                (Some(_), Some(at), Some(arrival)) => {
-                    let row = tracks.remove(at);
-                    arrival.admit(tracks, row);
-                }
-                (Some(_), Some(_), None) => {}
-                (None, _, _) => tracks.retain(|track| !held(track)),
-            }
+        // Taking the rows for writing drops their index, and copies them while a snapshot holds
+        // them, so nothing is taken when there is nothing to change.
+        if !edits.is_empty() {
+            lay_over(&mut *favorites.tracks, edits, undated);
         }
     }
 
@@ -293,64 +219,6 @@ impl Held {
     }
 }
 
-#[derive(Default)]
-struct Starred {
-    tracks: Rows<Track>,
-    albums: Rows<Album>,
-    artists: Rows<SavedArtist>,
-    /// When each favorite above was made, read from the rows on first use. Whatever changes the
-    /// rows empties it.
-    dates: OnceCell<Dates>,
-}
-
-impl Starred {
-    fn dates(&self) -> &Dates {
-        self.dates.get_or_init(|| Dates {
-            tracks: dated(
-                self.tracks
-                    .iter()
-                    .map(|track| (track.id.as_ref(), track.added_at)),
-            ),
-            albums: dated(
-                self.albums
-                    .iter()
-                    .map(|album| (Some(&album.id), album.added_at)),
-            ),
-            artists: dated(
-                self.artists
-                    .iter()
-                    .map(|artist| (Some(&artist.id), artist.added_at)),
-            ),
-        })
-    }
-}
-
-/// The day each favorite of a catalog shelf was made, by id and kind, since ids of two kinds
-/// may collide on a provider that numbers them.
-struct Dates {
-    tracks: HashMap<TrackId, i64>,
-    albums: HashMap<ItemId, i64>,
-    artists: HashMap<ItemId, i64>,
-}
-
-impl Dates {
-    /// The days of the albums or artists. Tracks are kept by their own id in `tracks`.
-    fn of(&self, part: LibraryPart) -> Option<&HashMap<ItemId, i64>> {
-        match part {
-            LibraryPart::Albums => Some(&self.albums),
-            LibraryPart::Artists => Some(&self.artists),
-            LibraryPart::Tracks | LibraryPart::Playlists => None,
-        }
-    }
-
-    fn any(&self, part: LibraryPart) -> bool {
-        match part {
-            LibraryPart::Tracks => !self.tracks.is_empty(),
-            part => self.of(part).is_some_and(|by_id| !by_id.is_empty()),
-        }
-    }
-}
-
 struct Favorites<'a> {
     tracks: &'a Rows<Track>,
     albums: &'a Rows<Album>,
@@ -391,46 +259,6 @@ impl Kept {
             LibraryPart::Artists => Self::Artists(starred.artists.share()),
             LibraryPart::Playlists => Self::Playlists(Arc::default()),
         }
-    }
-}
-
-enum Landed {
-    Tracks(anyhow::Result<Vec<Track>>),
-    Playlists(anyhow::Result<Vec<Playlist>>),
-    Albums(anyhow::Result<Vec<Album>>),
-    Artists(anyhow::Result<Vec<SavedArtist>>),
-}
-
-impl Landed {
-    /// Whether the provider answered at all. A part that failed keeps whatever the snapshot
-    /// put there, so a launch without a network still shows the library it saw last time.
-    fn arrived(&self) -> bool {
-        match self {
-            Self::Tracks(result) => result.is_ok(),
-            Self::Playlists(result) => result.is_ok(),
-            Self::Albums(result) => result.is_ok(),
-            Self::Artists(result) => result.is_ok(),
-        }
-    }
-
-    fn part(&self) -> LibraryPart {
-        match self {
-            Self::Tracks(_) => LibraryPart::Tracks,
-            Self::Playlists(_) => LibraryPart::Playlists,
-            Self::Albums(_) => LibraryPart::Albums,
-            Self::Artists(_) => LibraryPart::Artists,
-        }
-    }
-
-    /// Why the part failed, flattened, when it did.
-    fn reason(&self) -> Option<String> {
-        let error = match self {
-            Self::Tracks(result) => result.as_ref().err()?,
-            Self::Playlists(result) => result.as_ref().err()?,
-            Self::Albums(result) => result.as_ref().err()?,
-            Self::Artists(result) => result.as_ref().err()?,
-        };
-        Some(format!("{error:#}"))
     }
 }
 
@@ -714,98 +542,6 @@ enum Stage {
     Writing,
 }
 
-/// Puts one part onto the shelf whole: its rows, then the word that it is complete.
-fn place(
-    state: &mut LibraryState,
-    awaited: &mut Vec<LibraryPart>,
-    landed: Landed,
-    fatal: &[LibraryPart],
-) {
-    let part = landed.part();
-    extend(state, landed);
-    settle(state, awaited, part, fatal);
-}
-
-/// Puts one part's rows, or its failure, onto the shelf. A part arriving in pages passes here
-/// once per page, so the rows already there stay and the new ones go behind them. A track the
-/// provider cannot play is left out. Cached local files remain visible while their folder is
-/// unavailable, with playback disabled until it can be read again.
-fn extend(state: &mut LibraryState, landed: Landed) {
-    if !matches!(state, LibraryState::Ready(_)) {
-        *state = LibraryState::Ready(Ready::default());
-    }
-    let LibraryState::Ready(ready) = state else {
-        return;
-    };
-    let Ready {
-        tracks,
-        playlists,
-        albums,
-        artists,
-        problems,
-    } = ready;
-    let part = landed.part();
-    match landed {
-        Landed::Tracks(result) => tracks.extend(
-            take(part, result, problems)
-                .into_iter()
-                .filter(|track| track.playable || track.id.as_ref().is_some_and(TrackId::is_local)),
-        ),
-        Landed::Playlists(result) => playlists.extend(take(part, result, problems)),
-        Landed::Albums(result) => albums.extend(take(part, result, problems)),
-        Landed::Artists(result) => artists.extend(take(part, result, problems)),
-    }
-}
-
-/// Drops the rows a snapshot put on one part, the first time that part's own rows arrive. A
-/// part that was never primed passes through untouched.
-fn shed(state: &mut LibraryState, stale: &mut HashSet<LibraryPart>, part: LibraryPart) {
-    if stale.remove(&part) {
-        empty(state, part);
-    }
-}
-
-/// Takes one part's rows off the shelf, leaving the others where they are.
-fn empty(state: &mut LibraryState, part: LibraryPart) {
-    let LibraryState::Ready(ready) = state else {
-        return;
-    };
-    match part {
-        LibraryPart::Tracks => ready.tracks.clear(),
-        LibraryPart::Playlists => ready.playlists.clear(),
-        LibraryPart::Albums => ready.albums.clear(),
-        LibraryPart::Artists => ready.artists.clear(),
-    }
-}
-
-/// Marks one part as fully arrived. Once every part has, a shelf whose fatal parts all failed
-/// is failed as a whole.
-fn settle(
-    state: &mut LibraryState,
-    awaited: &mut Vec<LibraryPart>,
-    part: LibraryPart,
-    fatal: &[LibraryPart],
-) {
-    awaited.retain(|waiting| *waiting != part);
-    if !awaited.is_empty() {
-        return;
-    }
-    let failure = {
-        let LibraryState::Ready(ready) = state else {
-            return;
-        };
-        let reasons: Vec<&str> = fatal
-            .iter()
-            .filter_map(|part| ready.problems.iter().find(|problem| problem.part == *part))
-            .map(|problem| problem.reason.as_str())
-            .collect();
-        (reasons.len() == fatal.len()).then(|| reasons.join("\n"))
-    };
-    if let Some(reason) = failure {
-        *state = LibraryState::Failed(reason);
-    }
-}
-
 /// Puts one loaded favorites set onto a catalog shelf and says whether it arrived. A failure
 /// only logs and leaves the set alone, since the catalog is still there to show and a snapshot
 /// may have filled it.
@@ -837,28 +573,6 @@ fn hold<T>(what: &str, result: anyhow::Result<Vec<T>>, into: &mut Rows<T>) -> bo
     }
 }
 
-/// Maps each dated row with an id to its date.
-fn dated<'a, K: Clone + Eq + Hash + 'a>(
-    rows: impl Iterator<Item = (Option<&'a K>, Option<i64>)>,
-) -> HashMap<K, i64> {
-    rows.filter_map(|(id, at)| Some((id?.clone(), at?)))
-        .collect()
-}
-
-/// The tracks `rows` names, each once, in the order they first come.
-fn distinct(rows: &[TrackId]) -> Vec<TrackId> {
-    let mut seen = HashSet::new();
-    rows.iter()
-        .filter(|track| seen.insert(*track))
-        .cloned()
-        .collect()
-}
-
-/// The text forms of `ids`, which is how a provider takes a list of tracks.
-fn texts(ids: &[TrackId]) -> Vec<String> {
-    ids.iter().map(TrackId::to_string).collect()
-}
-
 fn stamp() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -866,27 +580,11 @@ fn stamp() -> i64 {
         .as_secs() as i64
 }
 
-fn take<T>(
-    part: LibraryPart,
-    result: anyhow::Result<Vec<T>>,
-    problems: &mut Vec<Problem>,
-) -> Vec<T> {
-    result.unwrap_or_else(|error| {
-        log::warn!("library: cannot load {}: {error:#}", part.label());
-        problems.push(Problem {
-            part,
-            reason: format!("{error:#}"),
-        });
-        Vec::new()
-    })
-}
-
-/// Whether the provider lists the item of `kind` and `id` as pinned. A provider may leave
-/// unpinned items out entirely, so a missing item reads as unpinned.
-fn holds_pin(items: &[music::PinTarget], kind: PinTargetKind, id: &ItemId) -> bool {
-    items
-        .iter()
-        .any(|item| item.kind == kind && item.id == *id && item.pinned)
+/// What a caller waiting for a change hears when there was nothing to ask the provider.
+fn settled(succeeded: bool) -> oneshot::Receiver<bool> {
+    let (completion, result) = oneshot::channel();
+    completion.send(succeeded).ok();
+    result
 }
 
 /// Reports whether a provider accepted a favorite update when a caller is waiting for it.
@@ -1317,6 +1015,13 @@ impl Savable for Track {
         arrival.admit(&mut ready.tracks, track);
     }
 
+    fn confirmed(&self, saved: bool, cx: &mut Context<Library>) {
+        cx.emit(LibraryEvent::TrackFavoriteChanged(
+            Box::new(self.clone()),
+            saved,
+        ));
+    }
+
     async fn ask(client: Arc<dyn MusicApi>, id: TrackId, saved: bool) -> anyhow::Result<()> {
         client.set_track_saved(&id.to_string(), saved).await
     }
@@ -1464,6 +1169,8 @@ pub enum LibraryEvent {
     TracksHidden(Vec<TrackId>),
     /// The provider agreed to favorite a track the listener liked in Sonora.
     TrackSaved,
+    /// The provider confirmed that a track joined or left the listener's favorites.
+    TrackFavoriteChanged(Box<Track>, bool),
     /// The provider confirmed a change to the listener's followed artists.
     ArtistFollowed(SavedArtist, bool),
     /// A playlist a failed change may have altered in part, or whose cover changed, so a page
@@ -1478,264 +1185,6 @@ pub enum LibraryEvent {
     /// Writing a playlist's new order failed, so a page showing it loads the order the provider
     /// kept.
     ReorderFailed(ItemId),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum LibraryPart {
-    Tracks,
-    Playlists,
-    Albums,
-    Artists,
-}
-
-impl LibraryPart {
-    const ALL: [Self; 4] = [Self::Tracks, Self::Playlists, Self::Albums, Self::Artists];
-
-    /// How the part names itself in a snapshot key, which is also how a log line calls it.
-    pub(crate) fn key(self) -> &'static str {
-        self.label()
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Tracks => "songs",
-            Self::Playlists => "playlists",
-            Self::Albums => "albums",
-            Self::Artists => "artists",
-        }
-    }
-}
-
-pub struct Problem {
-    pub part: LibraryPart,
-    pub reason: String,
-}
-
-/// What a shelf shows once loaded. A part that failed is empty and named in `problems`.
-#[derive(Default)]
-pub struct Ready {
-    pub tracks: Rows<Track>,
-    pub playlists: Rows<Playlist>,
-    pub albums: Rows<Album>,
-    pub artists: Rows<SavedArtist>,
-    pub problems: Vec<Problem>,
-}
-
-/// Library rows that share their allocation with snapshot writers until a mutation needs its own copy.
-/// The first lookup after a mutation rebuilds the ID index.
-pub struct Rows<T> {
-    rows: Arc<Vec<T>>,
-    /// Where each id sits, until anything takes the rows for writing. Boxed, so a shelf that
-    /// never looks a row up pays a pointer for it.
-    index: OnceCell<Box<Index>>,
-}
-
-impl<T> Rows<T> {
-    /// The rows as they stand, shared rather than copied.
-    fn share(&self) -> Arc<Vec<T>> {
-        Arc::clone(&self.rows)
-    }
-
-    /// Empties the list. Rows a snapshot write still holds are left to it rather than copied.
-    fn clear(&mut self) {
-        self.index.take();
-        match Arc::get_mut(&mut self.rows) {
-            Some(rows) => rows.clear(),
-            None => self.rows = Arc::default(),
-        }
-    }
-}
-
-impl<T> Rows<T> {
-    /// The first row whose id is `key`, found without walking the rows.
-    fn find(&self, key: &T::Key) -> Option<&T>
-    where
-        T: Keyed,
-    {
-        self.index
-            .get_or_init(|| Box::new(Index::of(&self.rows)))
-            .find(&self.rows, key)
-    }
-
-    /// Whether a row's id is `key`.
-    fn holds(&self, key: &T::Key) -> bool
-    where
-        T: Keyed,
-    {
-        self.find(key).is_some()
-    }
-}
-
-impl<T> Default for Rows<T> {
-    fn default() -> Self {
-        Vec::new().into()
-    }
-}
-
-impl<T> From<Vec<T>> for Rows<T> {
-    fn from(rows: Vec<T>) -> Self {
-        Self {
-            rows: Arc::new(rows),
-            index: OnceCell::new(),
-        }
-    }
-}
-
-impl<T> Deref for Rows<T> {
-    type Target = Vec<T>;
-
-    fn deref(&self) -> &Vec<T> {
-        &self.rows
-    }
-}
-
-impl<T: Clone> DerefMut for Rows<T> {
-    fn deref_mut(&mut self) -> &mut Vec<T> {
-        self.index.take();
-        Arc::make_mut(&mut self.rows)
-    }
-}
-
-/// A row that a shelf can find by its id.
-trait Keyed {
-    type Key: ?Sized + Eq + Hash;
-
-    fn key(&self) -> Option<&Self::Key>;
-}
-
-impl Keyed for Track {
-    type Key = TrackId;
-
-    fn key(&self) -> Option<&TrackId> {
-        self.id.as_ref()
-    }
-}
-
-impl Keyed for Album {
-    type Key = ItemId;
-
-    fn key(&self) -> Option<&ItemId> {
-        Some(&self.id)
-    }
-}
-
-impl Keyed for SavedArtist {
-    type Key = ItemId;
-
-    fn key(&self) -> Option<&ItemId> {
-        Some(&self.id)
-    }
-}
-
-impl Keyed for Playlist {
-    type Key = ItemId;
-
-    fn key(&self) -> Option<&ItemId> {
-        Some(&self.id)
-    }
-}
-
-/// Maps ID hashes to row positions using one `u64` and one `u32` per occupied entry.
-/// Different IDs with the same hash use `spill`.
-#[derive(Default)]
-struct Index {
-    slots: HashMap<u64, u32, BuildHasherDefault<Hashed>>,
-    spill: Vec<u32>,
-}
-
-/// Files a key that is a hash already as it is, rather than hashing it a second time.
-#[derive(Default)]
-struct Hashed(u64);
-
-impl Hasher for Hashed {
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 = self.0.rotate_left(8) ^ u64::from(byte);
-        }
-    }
-
-    fn write_u64(&mut self, hash: u64) {
-        self.0 = hash;
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-impl Index {
-    /// Builds the index, keeping the first row for each ID.
-    fn of<T: Keyed>(rows: &[T]) -> Self {
-        let mut index = Index {
-            slots: HashMap::with_capacity_and_hasher(rows.len(), BuildHasherDefault::default()),
-            spill: Vec::new(),
-        };
-        for (at, row) in rows.iter().enumerate() {
-            let Some(key) = row.key() else {
-                continue;
-            };
-            match index.slots.entry(hashed(key)) {
-                hash_map::Entry::Vacant(slot) => {
-                    slot.insert(at as u32);
-                }
-                // the first row with an id stays the one found, as a walk would find it
-                hash_map::Entry::Occupied(slot) => {
-                    if rows[*slot.get() as usize].key() != Some(key) {
-                        index.spill.push(at as u32);
-                    }
-                }
-            }
-        }
-        index
-    }
-
-    /// Checks the ID on the indexed row and looks through collisions if it differs.
-    fn find<'a, T: Keyed>(&self, rows: &'a [T], key: &T::Key) -> Option<&'a T> {
-        let held = |at: &u32| rows.get(*at as usize).filter(|row| row.key() == Some(key));
-        self.slots
-            .get(&hashed(key))
-            .and_then(held)
-            .or_else(|| self.spill.iter().find_map(held))
-    }
-}
-
-/// The hash an [`Index`] files an id under.
-fn hashed<K: ?Sized + Hash>(key: &K) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    hasher.finish()
-}
-
-pub enum LibraryState {
-    Empty,
-    Loading,
-    Ready(Ready),
-    Failed(String),
-}
-
-impl LibraryState {
-    pub fn ready(&self) -> Option<&Ready> {
-        match self {
-            Self::Ready(ready) => Some(ready),
-            _ => None,
-        }
-    }
-
-    pub fn tracks(&self) -> &[Track] {
-        self.ready().map_or(&[], |ready| ready.tracks.as_slice())
-    }
-
-    pub fn playlists(&self) -> &[Playlist] {
-        self.ready().map_or(&[], |ready| ready.playlists.as_slice())
-    }
-
-    pub fn albums(&self) -> &[Album] {
-        self.ready().map_or(&[], |ready| ready.albums.as_slice())
-    }
-
-    pub fn artists(&self) -> &[SavedArtist] {
-        self.ready().map_or(&[], |ready| ready.artists.as_slice())
-    }
 }
 
 /// The applied track membership and its provider revision.
@@ -1826,6 +1275,11 @@ impl Library {
         cache: storage::Cache,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.subscribe(&session, |this, _, AccountRemoved(slug), _| {
+            let (snapshots, slug) = (this.snapshots.clone(), *slug);
+            drop(this.io.spawn_blocking(move || snapshots.forget(slug)));
+        })
+        .detach();
         cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::SignedIn => {
                 this.epochs[Shelf::Streaming.slot()] += 1;
@@ -1888,6 +1342,10 @@ impl Library {
                 this.pending_artists.clear();
                 this.pending_library.clear();
                 this.held_mut(Shelf::Streaming).clear(Shape::Saved);
+                // the next account may have settled offline before this was heard
+                if matches!(session.read(cx).state(), SessionState::Offline(_)) {
+                    this.prime(Shelf::Streaming, cx);
+                }
                 // once every entity has let go of the account's rows, the heap is handed back
                 let io = this.io.clone();
                 cx.defer(move |_| io.trim_heap_after_burst());
@@ -2097,13 +1555,18 @@ impl Library {
         }));
     }
 
-    /// Drops what a shelf remembered, so signing out of a provider takes its library with it.
+    /// Drops what a shelf remembered once its account is gone. The session may already be on
+    /// another account that is still stored, and that one keeps its library.
     fn forget(&mut self, shelf: Shelf, cx: &App) {
         let Some(provider) = self.provider_of(shelf, cx) else {
             return;
         };
         self.priming[shelf.slot()] = None;
         self.primed[shelf.slot()] = true;
+        let account = self.session.read(cx).account(provider);
+        if account.is_some_and(|(_, stored)| stored) {
+            return;
+        }
         let snapshots = self.snapshots.clone();
         drop(self.io.spawn_blocking(move || snapshots.forget(provider)));
     }
@@ -2520,16 +1983,6 @@ impl Library {
         held.starred.dates().of(part)?.get(id).copied()
     }
 
-    /// The day the favorite track `id` was made, as [`Library::liked_at`] gives it for an album
-    /// or an artist.
-    pub fn track_liked_at(&self, id: &TrackId) -> Option<i64> {
-        let held = self.held(Shelf::of_track(id));
-        if !held.shape.is_catalog() {
-            return None;
-        }
-        held.starred.dates().tracks.get(id).copied()
-    }
-
     /// When the listener favorited the track `id`, on whichever kind of shelf it is kept.
     /// `None` for a track that is no favorite and for one whose day the provider does not tell.
     pub fn track_saved_at(&self, id: &TrackId) -> Option<i64> {
@@ -2806,18 +2259,27 @@ impl Library {
             .and_then(|id| self.held(Shelf::of_track(id)).arrival)
             .unwrap_or(Arrival::NewestFirst);
         track.stamp_added();
-        self.set_in_library(MediaKind::Track, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.tracks.retain(|known| known.id != track.id);
-                if present {
-                    arrival.admit(&mut ready.tracks, track);
-                    return;
+        self.set_in_library(
+            MediaKind::Track,
+            present,
+            gone,
+            cx,
+            move |this, shelf, cx| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.tracks.retain(|known| known.id != track.id);
+                    if present {
+                        arrival.admit(&mut ready.tracks, track);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_saved(track, false);
-            }
-        });
+                if !present {
+                    if track.id.as_ref().is_some_and(|id| this.saved(id)) {
+                        track.confirmed(false, cx);
+                    }
+                    this.set_saved(track, false);
+                }
+            },
+        );
     }
 
     pub fn set_album_in_library(
@@ -2828,18 +2290,24 @@ impl Library {
     ) {
         let gone = Gone::LibraryAlbum(album.clone());
         album.stamp_added();
-        self.set_in_library(MediaKind::Album, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.albums.retain(|known| known.id != album.id);
-                if present {
-                    ready.albums.insert(0, album);
-                    return;
+        self.set_in_library(
+            MediaKind::Album,
+            present,
+            gone,
+            cx,
+            move |this, shelf, _| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.albums.retain(|known| known.id != album.id);
+                    if present {
+                        ready.albums.insert(0, album);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_album_saved(album, false);
-            }
-        });
+                if !present {
+                    this.set_album_saved(album, false);
+                }
+            },
+        );
     }
 
     /// Asks the provider to put one item into its library or take it out, and applies
@@ -2854,7 +2322,7 @@ impl Library {
         present: bool,
         gone: Gone,
         cx: &mut Context<Self>,
-        place: impl FnOnce(&mut Self, Shelf) + 'static,
+        place: impl FnOnce(&mut Self, Shelf, &mut Context<Self>) + 'static,
     ) {
         let Some(id) = gone.id() else {
             return;
@@ -2882,7 +2350,7 @@ impl Library {
                 this.pending_library.remove(&answered);
                 match result {
                     Ok(()) => {
-                        place(this, shelf);
+                        place(this, shelf, cx);
                         match sweep {
                             Some(sweep) => this.answer(sweep, Some(gone), cx),
                             None => Toasts::show(Outcome::Done, "toast-library-added", cx),
@@ -2973,6 +2441,26 @@ impl Library {
         self.toggle_saved(artist, false, None, cx);
     }
 
+    /// Takes in a follow made on the page of an account that stands for `artist`, once the provider
+    /// has confirmed it there.
+    pub(crate) fn artist_followed(
+        &mut self,
+        mut artist: SavedArtist,
+        followed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // an older change to the artist, held back by its Undo or on its way, no longer counts
+        self.pending_artists.remove(&artist.id);
+        let held = (Family::SavedArtists, Subject::from(artist.id.clone()));
+        if self.held_back.remove(&held).is_some() {
+            self.withdraw(held.0, &HashSet::from([held.1]), cx);
+        }
+        artist.stamp_added();
+        self.set_artist_saved(artist.clone(), followed);
+        artist.confirmed(followed, cx);
+        cx.notify();
+    }
+
     fn set_artist_saved(&mut self, artist: SavedArtist, saved: bool) {
         let Some(favorites) = self.held_mut(Shelf::of(&artist.id)).favorites_mut() else {
             return;
@@ -2985,15 +2473,16 @@ impl Library {
         }
     }
 
-    /// Creates a playlist called `name` and fills it with `addition`, which may be empty.
+    /// Creates a playlist called `name` and fills it with `addition`, which may be empty. The
+    /// receiver hears whether the provider made it.
     pub fn create_playlist(
         &mut self,
         name: String,
         addition: Addition,
         shelf: Shelf,
         cx: &mut Context<Self>,
-    ) {
-        self.mutate_playlist(
+    ) -> oneshot::Receiver<bool> {
+        self.change_playlist(
             PlaylistMutation {
                 action: "create playlist",
                 done: Some("toast-playlist-created"),
@@ -3061,7 +2550,7 @@ impl Library {
                 }
             },
             cx,
-        );
+        )
     }
 
     /// Opens a playlist in the rules editor: the provider's smart view lands in
@@ -3164,6 +2653,7 @@ impl Library {
                             public: created.public,
                             track_count: created.track_count,
                             read_only: true,
+                            smart: true,
                             ..Default::default()
                         },
                         cx,
@@ -3223,14 +2713,15 @@ impl Library {
                     let name = saved.name.clone();
                     let public = saved.public;
                     let track_count = saved.track_count;
-                    let read_only = saved.rules.is_some();
+                    let smart = saved.rules.is_some();
                     this.amend_playlist(
                         &changed,
                         |playlist| {
                             playlist.name = name;
                             playlist.public = public;
                             playlist.track_count = track_count;
-                            playlist.read_only = read_only;
+                            playlist.read_only = smart;
+                            playlist.smart = smart;
                         },
                         cx,
                     );
@@ -3338,9 +2829,15 @@ impl Library {
         );
     }
 
-    pub fn rename_playlist(&mut self, id: ItemId, name: String, cx: &mut Context<Self>) {
+    /// Renames a playlist. The receiver hears whether the provider did.
+    pub fn rename_playlist(
+        &mut self,
+        id: ItemId,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
         let renamed = (id.clone(), name.clone());
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "rename playlist",
                 done: Some("toast-playlist-renamed"),
@@ -3355,13 +2852,20 @@ impl Library {
                 this.amend_playlist(&id, |playlist| playlist.name = name, cx);
             },
             cx,
-        );
+        )
     }
 
-    pub fn set_playlist_public(&mut self, id: ItemId, public: bool, cx: &mut Context<Self>) {
+    /// Shows a playlist to everyone or to the listener alone. The receiver hears whether the
+    /// provider changed it.
+    pub fn set_playlist_public(
+        &mut self,
+        id: ItemId,
+        public: bool,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
         let changed = id.clone();
         let visibility = self.feature::<dyn PlaylistVisibility>(Shelf::of(&id), cx);
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "change playlist visibility",
                 done: Some("toast-playlist-visibility"),
@@ -3380,7 +2884,7 @@ impl Library {
                 this.amend_playlist(&changed, |playlist| playlist.public = public, cx);
             },
             cx,
-        );
+        )
     }
 
     /// Saves what the edit dialog changed about a playlist: a new name, a new cover or both, in
@@ -3502,21 +3006,21 @@ impl Library {
         playlist_id: ItemId,
         mut addition: Addition,
         cx: &mut Context<Self>,
-    ) {
+    ) -> oneshot::Receiver<bool> {
         // a track whose removal from the playlist still waits on its toast is only taken back
         if let Addition::Tracks(ids) = &mut addition {
             let back = self.take_back_tracks(&playlist_id, ids, cx);
             ids.retain(|id| !back.contains(id));
         }
         if addition.is_empty() {
-            return;
+            return settled(true);
         }
         if self
             .playlist(&playlist_id)
             .is_some_and(|playlist| playlist.read_only)
         {
             Toasts::show(Outcome::Info, "toast-playlist-ruled", cx);
-            return;
+            return settled(false);
         }
         let added = playlist_id.clone();
         let shelf = Shelf::of(&playlist_id);
@@ -3533,7 +3037,7 @@ impl Library {
             .playlist(&playlist_id)
             .map(|playlist| playlist.name.clone());
         let target = Some(Target::Playlist(SharedString::from(playlist_id.text())));
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "add track to playlist",
                 done: Some("toast-track-added"),
@@ -3573,7 +3077,7 @@ impl Library {
                 }
             },
             cx,
-        );
+        )
     }
 
     /// Adds a track to a playlist and takes it out of `leaving`, reported in one toast whose
@@ -3634,6 +3138,7 @@ impl Library {
                     }
                     (None, Some(track)) => {
                         this.set_saved(track.clone(), false);
+                        track.confirmed(false, cx);
                         cx.notify();
                         Some(Left::Liked(Box::new(track)))
                     }
@@ -3760,6 +3265,7 @@ impl Library {
                     this.note_added(&origin, vec![track_id.clone()], cx);
                 }
                 if let Some(track) = liked {
+                    track.confirmed(true, cx);
                     this.set_saved(track, true);
                     cx.notify();
                 }
@@ -4374,9 +3880,14 @@ impl Library {
         }
     }
 
-    pub fn delete_playlist(&mut self, id: ItemId, cx: &mut Context<Self>) {
+    /// Deletes a playlist. The receiver hears whether the provider did.
+    pub fn delete_playlist(
+        &mut self,
+        id: ItemId,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
         let deleted = id.clone();
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "delete playlist",
                 done: Some("toast-playlist-deleted"),
@@ -4388,7 +3899,7 @@ impl Library {
             move |client| async move { client.delete_playlist(id.as_str()).await },
             move |this, _, cx| this.forget_playlist(&deleted, cx),
             cx,
-        );
+        )
     }
 
     pub fn add_playlist_to_library(&mut self, playlist: Playlist, cx: &mut Context<Self>) {
@@ -4513,6 +4024,11 @@ impl Library {
         held.ready()
             .and_then(|ready| ready.albums.find(id))
             .or_else(|| held.starred.albums.find(id))
+    }
+
+    /// The ids of a playlist's tracks once they have been read, with every edit made here since.
+    pub(crate) fn contents(&self, playlist_id: &ItemId) -> Option<&HashSet<TrackId>> {
+        Some(&self.contents.get(playlist_id)?.tracks)
     }
 
     pub fn holds(&self, playlist_id: &ItemId, track_id: &TrackId) -> Option<bool> {
@@ -4761,6 +4277,38 @@ impl Library {
         self.held_mut(Shelf::of(id))
             .ready_mut()
             .map(|ready| &mut ready.playlists)
+    }
+
+    /// Runs one playlist change as [`Self::mutate_playlist`] does, for a caller that waits for its
+    /// end. The receiver hears whether the provider made the change, and `false` at once for one
+    /// that was turned away.
+    fn change_playlist<F, R, T, A>(
+        &mut self,
+        mutation_info: PlaylistMutation,
+        mutation: F,
+        on_done: A,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool>
+    where
+        F: FnOnce(Arc<dyn MusicApi>) -> R + Send + 'static,
+        R: Future<Output = anyhow::Result<T>> + Send + 'static,
+        T: Send + 'static,
+        A: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        let (completion, changed) = oneshot::channel();
+        self.mutate_playlist_result(
+            mutation_info,
+            mutation,
+            |this, result, cx| {
+                let done = result.is_ok();
+                if let Ok(outcome) = result {
+                    on_done(this, outcome, cx);
+                }
+                completion.send(done).ok();
+            },
+            cx,
+        );
+        changed
     }
 
     /// Runs one playlist change on the provider, and answers whether it started. Another change
@@ -5671,6 +5219,10 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use gpui::{AppContext as _, TestBackgroundExecutorExt as _};
+    use music::{InputSource, MusicProvider, PromptSink, ProviderSession, SignIn};
 
     use super::*;
 
@@ -5721,5 +5273,134 @@ mod tests {
         let failed_read =
             read_after_local_add(async { Ok(()) }, || async { anyhow::bail!("read failed") }).await;
         assert!(matches!(failed_read, Ok(Err(_))));
+    }
+
+    /// An account that is stored until it is signed out and never opens.
+    struct Account {
+        slug: &'static str,
+        stored: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl MusicProvider for Account {
+        fn name(&self) -> &'static str {
+            self.slug
+        }
+
+        fn slug(&self) -> &'static str {
+            self.slug
+        }
+
+        fn sign_in_options(&self) -> Vec<SignIn> {
+            Vec::new()
+        }
+
+        fn stored(&self) -> bool {
+            self.stored.load(Ordering::Relaxed)
+        }
+
+        async fn restore(&self) -> anyhow::Result<Option<ProviderSession>> {
+            std::future::pending().await
+        }
+
+        async fn sign_in(
+            &self,
+            _: SignIn,
+            _: PromptSink,
+            _: InputSource,
+        ) -> anyhow::Result<ProviderSession> {
+            anyhow::bail!("this account never signs in")
+        }
+
+        fn sign_out(&self) {
+            self.stored.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn account(slug: &'static str) -> Arc<dyn MusicProvider> {
+        Arc::new(Account {
+            slug,
+            stored: AtomicBool::new(true),
+        })
+    }
+
+    fn keep_a_song(snapshots: &Snapshots, slug: &'static str) {
+        let songs = [Track::default()];
+        snapshots.keep(
+            slug,
+            Kind::Listed,
+            LibraryPart::Tracks,
+            Shape::Saved,
+            &songs,
+        );
+        assert!(snapshots.restore(slug).is_some());
+    }
+
+    /// Whether the library of `slug` goes from the disk within three seconds.
+    fn leaves(snapshots: &Snapshots, slug: &'static str) -> bool {
+        (0..300).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            snapshots.restore(slug).is_none()
+        })
+    }
+
+    #[gpui::test]
+    fn a_signed_out_account_leaves_no_library_behind(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let snapshots = Snapshots::new(cache.clone());
+        let accounts = ["used", "next", "spare"].map(account).to_vec();
+        keep_a_song(&snapshots, "used");
+        keep_a_song(&snapshots, "spare");
+
+        let io = Io::new().unwrap();
+        let settings = cx.new(|cx| {
+            let mut settings = crate::AppSettings::kept_in(root.path());
+            settings.set_provider(Some("used"), cx);
+            settings
+        });
+        let session =
+            cx.new(|cx| Session::new(accounts, account("local"), settings, io.clone(), cx));
+        let _library = cx.new(|cx| Library::new(session.clone(), io, cache, cx));
+
+        session.update(cx, |session, cx| session.sign_out(cx));
+        session.update(cx, |session, cx| {
+            assert_eq!(session.provider_slug(), Some("next"));
+            session.forget("spare", cx);
+        });
+        for slug in ["used", "spare"] {
+            assert!(
+                leaves(&snapshots, slug),
+                "the library of {slug} is still on disk"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn leaving_offline_keeps_the_library_of_the_account_it_opens(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let snapshots = Snapshots::new(cache.clone());
+        keep_a_song(&snapshots, "next");
+
+        let io = Io::new().unwrap();
+        let settings = cx.new(|cx| {
+            let mut settings = crate::AppSettings::kept_in(root.path());
+            settings.set_provider(Some("local"), cx);
+            settings
+        });
+        let accounts = vec![account("next")];
+        let session =
+            cx.new(|cx| Session::new(accounts, account("local"), settings, io.clone(), cx));
+        let _library = cx.new(|cx| Library::new(session.clone(), io, cache, cx));
+
+        session.update(cx, |session, cx| {
+            assert!(session.local_only());
+            session.sign_out(cx);
+            assert_eq!(session.provider_slug(), Some("next"));
+        });
+        assert!(!leaves(&snapshots, "next"));
     }
 }

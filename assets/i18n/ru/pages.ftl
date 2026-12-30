@@ -118,8 +118,6 @@ user-following = { $count ->
     [few] { $value } подписки
    *[other] { $value } подписок
 }
-user-playlists = Публичные плейлисты
-user-playlists-empty = Пока нет публичных плейлистов
 
 # home page
 home-quick-picks = Быстрый выбор
@@ -149,7 +147,6 @@ search-best-match = Лучшее совпадение
 search-no-matches = Ничего не найдено
 search-results = Результаты
 search-artists = Исполнители
-search-albums-playlists = Альбомы и плейлисты
 search-tag = { $kind } ·
 search-saved =
     { $count ->

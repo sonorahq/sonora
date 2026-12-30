@@ -2,12 +2,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use archive::catalog::SongPage;
 use gpui::{App, Context, Entity, EventEmitter, Task};
+use logic::ai::drop_marked;
 use music::features::{AiMarks, Comments, Radio, Waveforms};
 use music::{AlbumDetail, ArtistProfile, Comment, Contributor, Fans, Track, TrackId};
 use tokio::task::AbortHandle;
 
-use crate::catalog::SongPage;
 use crate::{Io, LyricsState, Session, SessionEvent, Shelf, Sonora, Tally, join};
 
 /// How many songs the page offers to play after the open one.
@@ -228,7 +229,8 @@ impl SongDetail {
         self.lyrics_task.is_some()
     }
 
-    /// Finds the open song's lyrics on demand. Leaving or clearing the page cancels the request.
+    /// Finds the open song's lyrics for a clipboard copy on demand. Leaving or clearing the
+    /// page cancels the request; a newer copy supersedes its result.
     pub fn load_lyrics(
         &mut self,
         done: impl FnOnce(Result<music::Lyrics, LyricsState>, &mut App) + 'static,
@@ -242,11 +244,14 @@ impl SongDetail {
             return;
         };
         let lookup = sonora.lyrics.read(cx).for_song(id, track, cx);
+        let links = sonora.links.clone();
+        let request = links.update(cx, |links, _| links.begin_lyrics_copy());
         self.lyrics_task = Some(cx.spawn(async move |this, cx| {
             let result = lookup.await;
             this.update(cx, |this, cx| {
                 this.lyrics_task = None;
-                if Sonora::global(cx).settings.read(cx).lyrics_enabled() {
+                let wanted = links.update(cx, |links, _| links.take_lyrics_copy(&request));
+                if wanted && Sonora::global(cx).settings.read(cx).lyrics_enabled() {
                     done(result, cx);
                 }
                 cx.notify();
@@ -415,7 +420,7 @@ impl SongDetail {
             async move {
                 let (mut tracks, _) = radio.track_radio(&seed.to_string(), None).await?;
                 tracks.retain(|track| track.playable && track.id.as_ref() != Some(&seed));
-                crate::ai_filter::drop_marked(marks, &mut tracks).await;
+                drop_marked(marks, &mut tracks).await;
                 tracks.truncate(SIMILAR_LIMIT);
                 anyhow::Ok(tracks)
             },

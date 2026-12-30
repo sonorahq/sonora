@@ -43,7 +43,7 @@ login-cookie-named-step-4 = 해당 값을 두 번 클릭하여 복사하세요.
 login-cookie-named-note = { $cookie } 값만 있어도 충분합니다. 네트워크 탭에서 복사한 전체 Cookie 헤더를 사용해도 됩니다.
 login-guest-title = 게스트 모드
 login-guest-use = 게스트 모드 사용
-login-usage-consent = Sonora 사용자 수를 추정하는 데 도움을 주세요.
+login-usage-consent = Sonora 사용자 수 집계에 도움 주기
 login-device-code = { $url }에서 이 코드를 입력하세요.
 login-server-title = Subsonic 서버에 연결
 login-server-detail = Subsonic 또는 OpenSubsonic 서버(Navidrome, Airsonic, Gonic 등)의 주소를 입력한 다음 서버 사용자 이름과 비밀번호로 로그인하세요. 세션은 이 기기에 유지됩니다.
@@ -55,6 +55,10 @@ login-quick-connect = Quick Connect로 로그인
 login-username-hint = 사용자 이름
 login-password-hint = 비밀번호
 login-server-submit = 연결
+login-server-edit-title = 서버 편집
+login-password-keep = 현재 비밀번호를 유지하려면 비워 두세요.
+login-connection-name = 이름
+login-connection-name-hint = 홈 서버
 login-account-title = 계정 선택
 login-account-detail = 이 세션에 두 개 이상의 Google 계정이 로그인되어 있습니다. Sonora에서 사용할 계정을 선택하세요.
 login-profile-title = 프로필 선택
@@ -119,6 +123,7 @@ artist-filter-singles = 싱글
 artist-filter-eps = EP
 artist-playlists = 플레이리스트
 artist-appears-on = 참여 앨범
+album-versions = 다른 버전
 album-also-like = 추천 앨범
 album-more-by = { $artist }의 다른 발매작
 album-similar-artists = 비슷한 아티스트
@@ -127,8 +132,10 @@ album-disc = 디스크 { $number }
 album-disc-work = 디스크 { $number } · { $work }
 album-other-tracks = 기타 트랙
 
-# user profile page
+# account pages
 user-eyebrow = 프로필
+# The unique name others find an account by.
+user-handle = @{ $handle }
 user-followers = { $count ->
     [one] 팔로워 { $value }명
    *[other] 팔로워 { $value }명
@@ -136,12 +143,36 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] 팔로잉 { $value }명
 }
-user-playlists = 공개 플레이리스트
-user-playlists-empty = 공개 플레이리스트가 아직 없습니다.
+# The button that follows an account, and what it says once the listener does.
+user-follow = 팔로우
+user-followed = 팔로잉
+user-artist = 아티스트로 이동
+user-about = 이 계정에 대하여
+user-uploads = 업로드
+user-top-tracks = 인기 곡
+user-recent-tracks = 최근 재생한 곡
+user-liked-tracks = 좋아요한 곡
+user-reposts = 재게시
+user-saved-playlists = 저장된 플레이리스트
+user-top-playlists = 인기 플레이리스트
+user-top-albums = 인기 앨범
+user-recent-albums = 최근 재생한 앨범
+user-top-artists = 인기 아티스트
+user-recent-artists = 최근 재생한 아티스트
+user-empty = 아직 공개된 항목이 없습니다.
+user-empty-detail = 이 계정은 곡이나 플레이리스트를 공유하지 않습니다.
+user-empty-own = 서비스에서 프로필에 표시하는 내용이 여기에 나타납니다.
+# The two lists around an account, and the switch between them.
+people-sides = 이 계정의 주변 사람
+people-followers = 팔로워
+people-following = 팔로잉
+people-followers-empty = 팔로워가 아직 없습니다.
+people-following-empty = 아직 팔로우하는 사람이 없습니다.
 
 # home page
 home-quick-picks = 빠른 선곡
 home-quick-picks-empty = 몇 곡에 좋아요를 누르면 여기에 표시됩니다.
+home-stations = 방송국
 home-recently-added = 최근 추가됨
 home-newest-releases = 최신 발매작
 home-recently-played = 최근 재생한 항목
@@ -169,8 +200,7 @@ search-best-match = 상위 결과
 search-no-matches = 일치하는 항목 없음
 search-results = 결과
 search-artists = 아티스트
-search-albums-playlists = 앨범 및 플레이리스트
-search-songs-stations = 곡 및 라디오 방송국
+search-stations = 라디오 방송국
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -182,6 +212,7 @@ search-saved =
 song-eyebrow = 곡
 song-view-album = 앨범 보기
 song-on-album = { $album } 수록곡
+song-show-full-album = 전체 앨범 보기
 song-similar = 비슷한 곡
 song-waveform = 파형
 song-yours = 내 활동

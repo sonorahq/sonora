@@ -106,8 +106,6 @@ user-following = { $count ->
     [one] { $value } seguito
    *[other] { $value } seguiti
 }
-user-playlists = Playlist pubbliche
-user-playlists-empty = Ancora nessuna playlist pubblica
 
 # home page
 home-quick-picks = Scelte rapide
@@ -137,7 +135,6 @@ search-best-match = Miglior risultato
 search-no-matches = Nessun risultato
 search-results = Risultati
 search-artists = Artisti
-search-albums-playlists = Album e playlist
 search-tag = { $kind } ·
 search-saved = { $count ->
     [one] { $count } brano in libreria

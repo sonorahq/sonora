@@ -262,4 +262,3 @@ toast-sample-save-failed-detail = Sunucu 503 Service Unavailable yanıtını ver
 toast-sample-lasting = Bu, sen kapatana kadar kalır
 toast-sample-burst = Bildirim { $name }
 toast-scrobble-key-refused = { $name } API anahtarını reddetti
-toast-scrobble-key-refused-note = 1 Aralık 2026'dan beri Last.fm yalnızca Last.fm Pro hesaplarını kabul ediyor.

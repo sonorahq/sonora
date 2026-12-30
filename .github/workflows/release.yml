@@ -25,6 +25,11 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
+# A job that publishes something asks for more itself. The rest run every crate's build script, so
+# they hold a token that can change nothing.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_RELEASE_STRIP: symbols
@@ -43,16 +48,18 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
           - target: aarch64-apple-darwin
-            os: macos-15
+            os: macos-26
           # Apple silicon cross-compiles for Intel faster than GitHub's Intel runners build natively.
           - target: x86_64-apple-darwin
-            os: macos-15
+            os: macos-26
           - target: x86_64-pc-windows-msvc
             os: windows-latest
           - target: aarch64-pc-windows-msvc
             os: windows-11-arm
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: name the artifact
         id: meta
@@ -189,6 +196,8 @@ jobs:
             setup: Sonora-Setup-arm64
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: name the artifact
         id: meta
@@ -245,6 +254,10 @@ jobs:
         shell: pwsh
         run: choco install innosetup --yes --no-progress
 
+      - name: stage the licences
+        shell: bash
+        run: scripts/install-licenses.sh target/licenses
+
       - name: build the Windows installer
         shell: pwsh
         env:
@@ -264,6 +277,7 @@ jobs:
           $env:SONORA_BUILD_METADATA = (Resolve-Path build.json).Path
           $env:SONORA_EXE = (Resolve-Path "dist/sonora-$env:VERSION-$env:TARGET.exe").Path
           $env:SONORA_DIST = (Resolve-Path "dist").Path
+          $env:SONORA_LICENSES = (Resolve-Path "target/licenses").Path
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "packaging/windows/sonora.iss"
 
       - name: sign the installer
@@ -284,9 +298,11 @@ jobs:
   bundle:
     name: macos app bundle
     needs: build
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: name the artifact
         id: meta
@@ -354,24 +370,7 @@ jobs:
             assets/macos/Assets.car \
             Sonora.app/Contents/Resources/
 
-          cp \
-            COPYING \
-            Sonora.app/Contents/Resources/LICENSE
-
-          cp \
-            docs/THIRD-PARTY.md \
-            Sonora.app/Contents/Resources/
-
-          cp \
-            assets/fonts/LICENSE.txt \
-            Sonora.app/Contents/Resources/LICENSE.Inter
-
-          mkdir -p Sonora.app/Contents/Resources/icons
-          cp assets/icons/LICENSE Sonora.app/Contents/Resources/icons/LICENSE
-          for licence in assets/icons/*/LICENSE; do
-            pack="$(basename "$(dirname "$licence")")"
-            cp "$licence" "Sonora.app/Contents/Resources/icons/LICENSE.$pack"
-          done
+          scripts/install-licenses.sh Sonora.app/Contents/Resources
 
           sed \
             "s/@VERSION@/$NUMBER/g" \
@@ -576,6 +575,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: name the artifact
         id: meta
@@ -635,13 +636,29 @@ jobs:
             libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 \
             libvulkan1 libdbus-1-3
 
+      # Pinned by checksum, since the updater installs what they produce. The runtime is what starts
+      # the image, and appimagetool would fetch its newest one by itself.
       - name: fetch the AppImage tools
         run: |
           set -euo pipefail
-          base=https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous
-          curl -fsSL -o linuxdeploy "$base/linuxdeploy-$ARCH.AppImage"
-          base=https://github.com/AppImage/appimagetool/releases/download/continuous
-          curl -fsSL -o appimagetool "$base/appimagetool-$ARCH.AppImage"
+          base=https://github.com
+          curl -fsSL -o linuxdeploy "$base/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-$ARCH.AppImage"
+          curl -fsSL -o appimagetool "$base/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$ARCH.AppImage"
+          curl -fsSL -o runtime "$base/AppImage/type2-runtime/releases/download/20251108/runtime-$ARCH"
+          case "$ARCH" in
+            x86_64)
+              sums="c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d  linuxdeploy
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime"
+              ;;
+
+            aarch64)
+              sums="620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff  linuxdeploy
+          f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158  appimagetool
+          00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444  runtime"
+              ;;
+          esac
+          sha256sum --check --strict <<<"$sums"
           chmod +x linuxdeploy appimagetool
 
       - name: assemble the AppDir
@@ -694,15 +711,7 @@ jobs:
           # this old paired with a current driver is how an AppImage stops starting.
           rm -f AppDir/usr/lib/libvulkan.so.1*
 
-          mkdir -p AppDir/usr/share/doc/sonora/icons
-          cp COPYING AppDir/usr/share/doc/sonora/LICENSE
-          cp docs/THIRD-PARTY.md AppDir/usr/share/doc/sonora/
-          cp assets/fonts/LICENSE.txt AppDir/usr/share/doc/sonora/LICENSE.Inter
-          cp assets/icons/LICENSE AppDir/usr/share/doc/sonora/icons/LICENSE
-          for licence in assets/icons/*/LICENSE; do
-            pack="$(basename "$(dirname "$licence")")"
-            cp "$licence" "AppDir/usr/share/doc/sonora/icons/LICENSE.$pack"
-          done
+          scripts/install-licenses.sh AppDir/usr/share/doc/sonora
 
       - name: build the AppImage
         env:
@@ -719,7 +728,7 @@ jobs:
           # which would put the tag's v prefix over the bare number the desktop file carries.
           flags=()
           if [ -n "$UPDATE" ]; then flags=(--updateinformation "$UPDATE"); fi
-          env -u VERSION ./appimagetool "${flags[@]}" AppDir "dist/$image"
+          env -u VERSION ./appimagetool --runtime-file runtime "${flags[@]}" AppDir "dist/$image"
           if [ -f "$image.zsync" ]; then mv "$image.zsync" dist/; fi
 
       - name: inspect the AppImage
@@ -781,6 +790,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: name the artifact
         id: meta
@@ -794,7 +805,8 @@ jobs:
 
       - name: Install flatpak-cargo-generator
         run: |
-          python3 -m pip install --break-system-packages flatpak-cargo-generator
+          python3 -m pip install --break-system-packages \
+            flatpak-cargo-generator==0.1.5 aiohttp==3.14.5 tomlkit==0.15.3
 
       - name: Generate Cargo Sources
         run: |
@@ -813,8 +825,10 @@ jobs:
           # Actions cache.
           cache: false
 
+  # Pushes to the branch Flatpak users update from, so it waits for every build the release needs.
+  # It cannot run after the release, which publishes the signed bundles this job exports.
   flatpak-repo:
-    needs: flatpak
+    needs: [build, windows, bundle, appimage, flatpak]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -938,7 +952,7 @@ jobs:
             -f tag_name="$TAG" --jq .body > notes.md
           printf '\n[Code signing policy](https://github.com/%s#code-signing-policy)\n' "$GITHUB_REPOSITORY" >> notes.md
 
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: dist/*
           body_path: notes.md
@@ -1016,6 +1030,7 @@ jobs:
               printf 'Report what breaks in the issues and mention that it is the nightly.\n'
             fi
             printf '\nFor a portable executable, keep sonora-build.json beside it to preserve its nightly version and update channel.\n'
+            printf '\n[Code signing policy](https://github.com/%s#code-signing-policy)\n' "$GITHUB_REPOSITORY"
           } > notes.md
           if gh release view nightly-build > /dev/null 2>&1; then
             gh release upload nightly-build dist/* --clobber

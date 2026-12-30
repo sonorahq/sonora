@@ -26,7 +26,7 @@ login-connect-cookies = Paste cookies manually
 login-cookie-open = Open { $provider }
 login-cookie-submit = Continue
 login-cookie-hint = Paste the Cookie request header here
-login-cookie-step-1 = Open music.youtube.com and make sure you are signed in. An incognito window works best.
+login-cookie-step-1 = Open music.youtube.com in a private Firefox window and sign in. On Windows and macOS, cookies from Chrome or Edge stop working within hours.
 login-cookie-step-2 = Press F12, open the Network tab and reload the page.
 login-cookie-step-3 = Select any request named "browse" or "next".
 login-cookie-step-4 = In Headers, find Cookie under Request Headers, right-click it and copy its value.
@@ -55,6 +55,10 @@ login-quick-connect = Sign in with Quick Connect
 login-username-hint = Username
 login-password-hint = Password
 login-server-submit = Sign in
+login-server-edit-title = Edit server
+login-password-keep = Leave empty to keep the current password.
+login-connection-name = Name
+login-connection-name-hint = Home server
 login-account-title = Choose an account
 login-account-detail = This session is signed in to more than one Google account. Pick the one Sonora should use.
 login-profile-title = Choose a profile
@@ -132,6 +136,7 @@ artist-filter-singles = Singles
 artist-filter-eps = EPs
 artist-playlists = Playlists
 artist-appears-on = Appears on
+album-versions = Other versions
 album-also-like = You might also like
 album-more-by = More by { $artist }
 album-similar-artists = Similar artists
@@ -140,8 +145,10 @@ album-disc = Disc { $number }
 album-disc-work = Disc { $number } · { $work }
 album-other-tracks = Other tracks
 
-# user profile page
+# account pages
 user-eyebrow = Profile
+# The unique name others find an account by.
+user-handle = @{ $handle }
 user-followers = { $count ->
     [one] { $value } follower
    *[other] { $value } followers
@@ -149,12 +156,36 @@ user-followers = { $count ->
 user-following = { $count ->
    *[other] { $value } following
 }
-user-playlists = Public playlists
-user-playlists-empty = No public playlists yet
+# The button that follows an account, and what it says once the listener does.
+user-follow = Follow
+user-followed = Following
+user-artist = Go to artist
+user-about = About this account
+user-uploads = Uploads
+user-top-tracks = Top songs
+user-recent-tracks = Recently played songs
+user-liked-tracks = Liked songs
+user-reposts = Reposts
+user-saved-playlists = Saved playlists
+user-top-playlists = Top playlists
+user-top-albums = Top albums
+user-recent-albums = Recently played albums
+user-top-artists = Top artists
+user-recent-artists = Recently played artists
+user-empty = Nothing public yet
+user-empty-detail = This account shares no songs or playlists.
+user-empty-own = What your service puts on your profile shows here.
+# The two lists around an account, and the switch between them.
+people-sides = People around this account
+people-followers = Followers
+people-following = Following
+people-followers-empty = No followers yet
+people-following-empty = Not following anyone yet
 
 # home page
 home-quick-picks = Quick picks
 home-quick-picks-empty = Like a few songs and they will show up here
+home-stations = Stations
 home-recently-added = Recently added
 home-newest-releases = Newest releases
 home-recently-played = Recently played
@@ -182,8 +213,7 @@ search-best-match = Best match
 search-no-matches = No matches
 search-results = Results
 search-artists = Artists
-search-albums-playlists = Albums & playlists
-search-songs-stations = Songs & radio stations
+search-stations = Radio stations
 search-tag = { $kind } ·
 search-saved =
     { $count ->
@@ -195,6 +225,7 @@ search-saved =
 song-eyebrow = Song
 song-view-album = View album
 song-on-album = On { $album }
+song-show-full-album = Show full album
 song-similar = More like this
 song-waveform = Waveform
 song-yours = Yours
@@ -253,7 +284,7 @@ song-tempo = Tempo
 song-language = Language
 song-explicit = Explicit
 song-local = Local file
-artist-about = About the artist
+artist-about = About
 artist-about-fallback = Explore the artist's popular songs and releases.
 artist-about-open = Go to artist
 song-copyright = © { $notice }

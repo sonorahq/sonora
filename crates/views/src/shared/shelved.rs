@@ -33,7 +33,7 @@ impl Shelved {
             PinKind::Album | PinKind::Artist | PinKind::Playlist => {
                 Some(Self::item(&state::pinned_item(pin)))
             }
-            PinKind::Liked | PinKind::Station | PinKind::Folder => None,
+            PinKind::Liked | PinKind::Radio | PinKind::Station | PinKind::Folder => None,
         }
     }
 }

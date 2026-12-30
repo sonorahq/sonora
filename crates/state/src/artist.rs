@@ -1,10 +1,15 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use archive::catalog::{CatalogSource, album_release_ended};
 use gpui::{Context, Entity, EventEmitter, Task};
-use music::{Album, Artist, ArtistCatalogue, ItemId, Pages, Playlist, Track};
+use logic::discography::{Advances, Reach};
+use music::{
+    Album, Artist, ArtistCatalogue, ItemId, MediaKind, Pages, Playlist, SavedArtist, Track,
+    editions,
+};
 use tokio::task::AbortHandle;
 
-use crate::catalog::album_release_ended;
 use crate::{Io, Library, LibraryEvent, Session, SessionEvent, Shelf, join};
 
 /// Signals that a local artist no longer has a page after the library changes.
@@ -29,12 +34,23 @@ pub struct ArtistDetail {
     release: Option<Task<()>>,
     /// The playlists the artist put together, filled in behind the overview.
     playlists: Vec<Playlist>,
+    /// The artists the provider lists as similar, and the read that brings them.
+    similar: Arc<Vec<SavedArtist>>,
+    similar_task: Option<Task<()>>,
     /// The rest of the releases, where the provider hands them out a page at a time, while it
     /// may have more of them, and whether a page is on its way. It is taken while one is read.
     releases: Option<Pages<Album>>,
     more: bool,
     reading: bool,
     releases_task: Option<Task<()>>,
+    /// How far down the releases the pages read so far have come.
+    reach: Reach,
+    /// The releases that are another version of one the page shows, which their pages lead to.
+    repeats: HashSet<ItemId>,
+    /// The releases that only gave out songs of a later one, and the read of the track list that
+    /// tells more of them.
+    advances: Advances,
+    advances_task: Option<Task<()>>,
 }
 
 impl EventEmitter<ArtistDetailEvent> for ArtistDetail {}
@@ -101,16 +117,27 @@ impl ArtistDetail {
             filling_request: None,
             release: None,
             playlists: Vec::new(),
+            similar: Arc::default(),
+            similar_task: None,
             releases: None,
             more: false,
             reading: false,
             releases_task: None,
+            reach: Reach::default(),
+            repeats: HashSet::new(),
+            advances: Advances::default(),
+            advances_task: None,
         }
     }
 
     /// The playlists the artist put together.
     pub fn playlists(&self) -> &[Playlist] {
         &self.playlists
+    }
+
+    /// The artists the provider lists as similar, empty until they arrive.
+    pub fn similar(&self) -> &[SavedArtist] {
+        &self.similar
     }
 
     /// Whether the provider may have releases the page has not read yet.
@@ -143,6 +170,7 @@ impl ArtistDetail {
                     Ok((pages, Some(Ok(page)))) => {
                         this.add_releases(page.items);
                         this.releases = Some(pages);
+                        this.find_advances(cx);
                     }
                     Ok((_, Some(Err(error)))) => {
                         log::warn!("artist: cannot read more releases: {error:#}");
@@ -196,23 +224,21 @@ impl ArtistDetail {
                         this.more = false;
                     }
                 }
+                this.find_advances(cx);
                 cx.notify();
             })
             .ok();
         }));
     }
 
-    /// Puts a page of releases after the ones the page shows, leaving out any it shows already.
+    /// Puts a page of releases among the ones the page has, newest first.
     fn add_releases(&mut self, releases: Vec<Album>) {
         let Some(artist) = self.artist.as_mut() else {
             return;
         };
-        let artist = Arc::make_mut(artist);
-        for release in releases {
-            if artist.albums.iter().all(|held| held.id != release.id) {
-                artist.albums.push(release);
-            }
-        }
+        self.reach
+            .admit(&mut Arc::make_mut(artist).albums, releases);
+        self.repeats = editions::repeats(self.albums());
     }
 
     pub fn artist(&self) -> Option<&Artist> {
@@ -235,6 +261,77 @@ impl ArtistDetail {
             .as_ref()
             .map(|artist| artist.albums.as_slice())
             .unwrap_or_default()
+    }
+
+    /// The releases a list that mixes singles with the rest can show: every one of them, or while
+    /// more pages of singles may come, only those no later page would push down.
+    pub fn settled_albums(&self) -> &[Album] {
+        let albums = self.albums();
+        match self.more {
+            true => &albums[..self.reach.settled(albums)],
+            false => albums,
+        }
+    }
+
+    /// Whether the release `id` is another version of one the page shows, such as a deluxe edition.
+    pub fn is_repeat(&self, id: &ItemId) -> bool {
+        self.repeats.contains(id)
+    }
+
+    /// Whether the release `id` only gave out songs of a later one ahead of it, as far as the
+    /// track lists read so far tell.
+    pub fn is_advance(&self, id: &ItemId) -> bool {
+        self.advances.holds(id)
+    }
+
+    /// Reads the track lists that tell which releases are advance singles, one at a time and
+    /// newest first, unless one is on its way already. The page stays as it is where a list
+    /// cannot be read. Local music has no separate listing of singles they could be found in.
+    fn find_advances(&mut self, cx: &mut Context<Self>) {
+        if self.advances_task.is_some() {
+            return;
+        }
+        let Some(held) = self.id.clone().filter(|id| !id.is_local()) else {
+            return;
+        };
+        let Some(catalog) = self
+            .session
+            .read(cx)
+            .catalog(Shelf::of(&held))
+            .filter(|catalog| catalog.reads_ahead(MediaKind::Album))
+        else {
+            return;
+        };
+        let Some(id) = self.advances.next(self.albums()) else {
+            return;
+        };
+        let read = self.io.spawn({
+            let id = id.clone();
+            async move { catalog.album(id.as_str()).await }
+        });
+        self.advances_task = Some(cx.spawn(async move |this, cx| {
+            let read = join(read).await;
+            this.update(cx, |this, cx| {
+                if this.id.as_ref() != Some(&held) {
+                    return;
+                }
+                this.advances_task = None;
+                let Some(artist) = this.artist.clone() else {
+                    return;
+                };
+                let tracks = match &read {
+                    Ok(detail) => detail.tracks.as_slice(),
+                    Err(error) => {
+                        log::warn!("artist: cannot read the songs of a release: {error:#}");
+                        &[]
+                    }
+                };
+                this.advances.read(&artist.albums, &id, tracks);
+                this.find_advances(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// What the artist guests on, filled in behind the overview.
@@ -274,6 +371,7 @@ impl ArtistDetail {
             return;
         };
         if let Some(artist) = catalog.peek_artist(id.as_str()) {
+            self.repeats = editions::repeats(&artist.albums);
             self.artist = Some(artist);
             let id = id.to_owned();
             self.fill(&id, cx);
@@ -336,6 +434,7 @@ impl ArtistDetail {
                 }
                 match loaded {
                     Ok((artist, catalogue)) => {
+                        this.repeats = editions::repeats(&artist.albums);
                         this.artist = Some(artist);
                         match catalogue {
                             Ok(catalogue) => this.absorb(&catalogue),
@@ -396,6 +495,7 @@ impl ArtistDetail {
                 this.request = None;
                 match crate::settled(loaded, cx) {
                     Ok(Some(artist)) => {
+                        this.repeats = editions::repeats(&artist.albums);
                         this.artist = Some(artist);
                         this.fill(&id, cx);
                     }
@@ -421,6 +521,7 @@ impl ArtistDetail {
         let Some(catalog) = self.session.read(cx).catalog(Shelf::of(id)) else {
             return;
         };
+        self.find_similar(id, &catalog, cx);
         if let Some(catalogue) = catalog.peek_artist_catalogue(id.as_str()) {
             self.absorb(&catalogue);
             self.open_releases(id, cx);
@@ -472,6 +573,34 @@ impl ArtistDetail {
         }));
     }
 
+    /// Asks for the similar artists beside the catalogue, so neither waits for the other. The page
+    /// goes without them where they cannot be read.
+    fn find_similar(&mut self, id: &ItemId, catalog: &Arc<CatalogSource>, cx: &mut Context<Self>) {
+        if let Some(similar) = catalog.peek_similar_artists(id.as_str()) {
+            self.similar = similar;
+            return;
+        }
+        let id = id.to_owned();
+        let read = self.io.spawn({
+            let (id, catalog) = (id.clone(), catalog.clone());
+            async move { catalog.similar_artists(id.as_str()).await }
+        });
+        self.similar_task = Some(cx.spawn(async move |this, cx| {
+            let read = join(read).await;
+            this.update(cx, |this, cx| {
+                if this.id.as_ref() != Some(&id) {
+                    return;
+                }
+                match read {
+                    Ok(similar) => this.similar = similar,
+                    Err(error) => log::warn!("artist: cannot read similar artists: {error:#}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// Puts the catalogue over the overview. Every list replaces what the overview carried,
     /// and an empty one leaves that part of the page alone.
     fn absorb(&mut self, catalogue: &ArtistCatalogue) {
@@ -489,11 +618,12 @@ impl ArtistDetail {
             artist.top_tracks = catalogue.top_tracks.clone();
         }
         if !catalogue.appears_on.is_empty() {
-            self.appears_on = catalogue.appears_on.clone();
+            self.appears_on = editions::distinct(catalogue.appears_on.clone());
         }
         if !catalogue.playlists.is_empty() {
             self.playlists = catalogue.playlists.clone();
         }
+        self.repeats = editions::repeats(self.albums());
     }
 
     fn clear(&mut self) {
@@ -510,10 +640,16 @@ impl ArtistDetail {
         self.artist = None;
         self.appears_on.clear();
         self.playlists.clear();
+        self.similar = Arc::default();
+        self.similar_task = None;
         self.releases = None;
         self.more = false;
         self.reading = false;
         self.releases_task = None;
+        self.reach = Reach::default();
+        self.repeats.clear();
+        self.advances = Advances::default();
+        self.advances_task = None;
         self.loading = false;
         self.filling = false;
         self.error = None;

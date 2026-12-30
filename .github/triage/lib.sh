@@ -30,6 +30,11 @@ ask() {
     "$base/chat/completions" <<<"$1"
 }
 
+# What the model wrote, made safe to post under the bot's name. Whoever wrote the issue can talk the
+# model into anything, so links, mentions and markup go, and a sentence is all that is left. For jq.
+plain='def plain($most): gsub("[@#&<>\\[\\]`*_|\\\\]"; "")
+  | gsub("(?i)\\b[a-z][a-z0-9+.-]*://\\S*|\\bwww\\.\\S*"; "") | gsub("\\s+"; " ") | .[0:$most];'
+
 # One system prompt file and one user message, turned into a chat request.
 compose() {
   jq -n --arg model "$model" --rawfile system "$1" --rawfile user <(printf '%s' "$2") \

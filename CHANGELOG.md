@@ -9,15 +9,190 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Widen stereo sound with Sound Enhancer in Settings → Sound.
+- Widen stereo sound with Sound Enhancer in Playback settings.
+- Sort songs by release year in libraries, playlists and albums.
+- Sort playlists randomly or by Date liked, and blends by Date added.
+- Sort album tracks by artist, genre, added, liked or randomly.
+- Send your favorites to Last.fm, Libre.fm and ListenBrainz.
+- Animated covers from Subsonic servers play on the player and headers.
+- Lyrics follow the seek bar while you drag it.
+- Choose a separate font for lyrics.
+- Prioritize duet lyrics over the order of your lyrics sources.
+- Pick Fluid or Classic for the seek and volume bars.
+- Create smart playlists, folders and imports from the New playlist button.
+- Filter your playlists down to smart ones on Navidrome and Plex.
+- Long titles fade out and scroll instead of ending in dots.
+- Home has a row of stations and smart playlists.
+- Recents lists what you played in other apps on Deezer and Subsonic servers.
+- Songs you play on Deezer show in your Deezer history.
+- Album pages list the other versions of the album.
+- Artist pages list similar artists.
+- Account profiles with music, links and a follow button where the service has them.
+- See who follows an account and whom it follows.
+- Show your provider's logo or your profile picture on the account button.
+- Show all on an artist lists every song of theirs, newest release first.
+- Hide cover art in song lists from the column menu.
+- Each account and library keeps its own queue and position.
+- Themes can follow your system's accent color.
+- List and play playlists from the command line.
+- Choose the audio output device from the command line.
+- Match sample rate works on PipeWire and PulseAudio outputs.
+- The Windows installer shows the privacy policy.
+- Put the Sessions button in the title bar or the sidebar.
+
+### Changed
+
+- Adopt native Liquid Glass window controls on macOS 26 and above.
+- A new look with round buttons, smooth corners and larger covers.
+- Search shows the best match, then songs, artists, albums and playlists.
+- Genres have colored cards of their own.
+- Shelves have page dots, and quick picks scroll sideways.
+- Page headers blend into the page as you scroll.
+- Search, filters and sorting moved from the title bar into page headers.
+- Covers have a thin outline, so black and white ones stand out.
+- An artist's releases show each album once, in its plain version.
+- Singles from an album no longer crowd an artist's releases.
+- An artist's favorites open as a page you can sort and filter.
+- The German translation is complete again.
+- The volume icon animates and shows more waves at higher volume.
+- The Sessions and mini player buttons sit in the title bar by default.
+- Move the account button within the title bar from Customize panels.
+
+### Fixed
+
+- Date liked shows when you favorited a song.
+- The fullscreen visualizer stays blurred in Lyrics and Queue.
+- Animations no longer jump by whole pixels on fast displays.
+- Player controls respond in Spotify Jams that Soloist plays.
+- Spotify recovers in seconds after your network drops, Jam links included.
+- Songs and covers no longer go missing as you scroll a page you just opened.
+- A broken or oversized cover, avatar or lyrics sheet no longer closes Sonora.
+- The page no longer jumps for a moment as Now playing opens.
+- Lyrics match the exact recording, so fewer songs show none or the wrong ones.
+- Local MP3 files no longer end early or restart when you seek.
+- The next song no longer sounds after you turn autoplay off.
+- Songs no longer restart or skip as a Spotify Jam ends.
+- Opening the mini player on Windows no longer closes Sonora.
+- Signing in to SoundCloud on Windows is no longer blocked as a bot.
+- Internet radio stations play even when your music server is unreachable.
+- Chinese and Japanese suggestions open beside the caret from the first letter.
+- Plex artists list their singles, EPs, live albums and compilations.
+- Lyrics are found for songs with a featured artist in the title.
+- Playlist songs no longer turn into queued songs when Soloist plays.
+- Apple Music songs keep playing after the connection drops.
+- Radio stations show Cyrillic song titles correctly.
+- Local songs without an album tag share one album per folder.
+- Playback moves back to the Spotify device that handed it to Sonora.
+- Highlights no longer stay on after the pointer leaves.
+- Songs you play on YouTube Music show in your YouTube Music history again.
+- Music no longer goes silent after quick output changes on Linux.
+- YouTube Music search ranks results the way YouTube Music does.
+- YouTube Music search still finds songs while Google blocks your network.
+- Covers of YouTube videos are sharp in the fullscreen player.
+- Music plays over AirPlay on macOS without stopping every few seconds.
+- A song's radio no longer plays that song again.
+- Shuffled playlists keep all their songs after a restart.
+- Quick picks on Home fill up even if you have no liked songs.
+- YouTube Music sign-ins on Windows no longer expire within hours.
+- Songs you play on Spotify show in your Spotify history again.
+- Shuffle leaves played songs alone, and turning it off restores the order.
+- Songs downloaded before 0.55.2 play again on Windows and Linux. Found by @fr-hydrocarbon.
+
+## [0.55.2] - 2026-12-27
+
+### Added
+
+- Smart shuffle mixes recommended songs into playlists and your liked songs.
+- Edit a Jellyfin server's address or sign-in, and give it a name.
+- Windows media widgets can toggle shuffle and repeat.
+- Radio stations show unsynced lyrics for the song on air.
+- Last.fm connects in the browser, with no API key or Pro account.
+- Start and join Spotify Jams while Soloist plays Spotify.
+- `sonora current` shows the codec, sample rate, transcoding and output device.
+- Discord shows the exact release cover for local files with MusicBrainz tags.
+- New releases from artists you follow on Tidal, Deezer and SoundCloud.
+- Choose whether Discord's member list shows the status name, artist or title.
+- Equalizer profiles update live when edited outside Sonora.
+- Songs you play on Tidal show in Tidal's Recently played.
+- Romanized lyrics follow the song word by word.
+- Show romanized lyrics as the main line, above the original text.
+- Open your listening history from the Recently played heading on Home.
+
+### Changed
+
+- Plain lyrics you scroll yourself stay put until you press follow.
+- The mini player's heart sits beside its close button.
+- Quick picks made from your library include albums and new songs.
+- Home opens with Recently played and New releases on every service.
+- The Korean translation is complete again.
+
+### Fixed
+
+- What others share can no longer reach your local network or files.
+- What others share stays off your network behind a proxy and after restarts.
+- Importing a playlist on Windows no longer contacts network shares it names, unless your music is there.
+- Apple Music songs that stopped playing after an earlier play work again.
+- Clearing the queue stops its radio or station from refilling.
+- Output devices stay listed while Direct to hardware holds a DAC on Linux.
+- Plain lyrics scroll smoothly instead of a pixel at a time.
+- Stay awake while playing keeps Linux Mint and MATE from suspending.
+- Soloist no longer stutters in a loop after sleep or a network change.
+- Touchpad volume swipes turn gently and follow natural scrolling.
+- Touchpad scrolling on Linux is faster, glides further and stops under resting fingers.
+- Screen readers and accessibility tools on Wayland see window bounds.
+- Opening the mini player no longer crashes Sonora on some Macs.
+- Blurred visualizer bars no longer flicker dark along the bottom of the player.
+- Spotify keeps working after the computer wakes from a long sleep.
+- Tidal albums on High and Low quality play without a gap between songs.
+- Symlinked themes load, so Home Manager can manage them.
+- Artist pages list albums and singles together, newest first.
+- Shutting down the computer no longer signs you out of Spotify.
+- Spotify covers in Recently played are sharp.
+
+## [0.55.1] - 2026-12-20
+
+### Added
+
+- Turn on a limiter in the advanced equalizer to boost without clipping.
+- Find lyrics from Genius, the crowd-annotated lyrics catalogue.
+- Radio stations show the logo uploaded for them on Navidrome.
+- Volume mixers on Linux show the song Sonora is playing.
+- Edit a Subsonic server's address or sign-in, and give it a name.
+
+### Fixed
+
+- On macOS the mini player stays on top when you switch apps.
+- In Now playing the view picker glides smoothly.
+- The mini player button is gone from the player bar unless you add it back.
+- A see-through mini player shows the desktop instead of a white or black fill.
+- On wide windows the folded page header stays within the song list.
+
+## [0.55.0] - 2026-12-18
+
+### Added
+
+- Control music in an always-on-top mini player with artwork, lyrics, queue and a remembered window position.
+- Play Apple Music stations, which keep going for as long as you listen.
+- Scale the whole interface, icons included, in Settings → Appearance.
+- See new releases from artists you follow on YouTube Music.
+- Turn on Spatialize Stereo for Sonora in Control Center on macOS.
 
 ### Changed
 
 - Instrumental breaks in synced lyrics show springy, breathing dots instead of notes.
+- The account menu is only as wide as its rows, with no gap before a submenu's arrow.
 
 ### Fixed
 
 - Better lyrics arriving mid-song fade in only the lines they change.
+- Emoji show up on Fedora 43 and newer instead of blank space.
+- Picking a Spotify Connect speaker after a long pause no longer spins forever.
+- Opus files play at their intended volume instead of too loud and clipping.
+- Navidrome playlists sort by when songs joined the playlist, not the library.
+- Scrolling past an album or playlist header never leaves it stuck half folded.
+- The desktop no longer shows through the top corners of Settings on a see-through window.
+- Finishing a sign-in on Windows no longer drops a click or key press.
+- The Korean and Turkish translations are complete again.
 
 ## [0.54.0] - 2026-12-15
 
@@ -122,6 +297,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Place buttons beside the fullscreen button, which you can now move too.
 - Put a `banner.jpg`, `banner.jpeg`, `banner.png` or `banner.webp` file in a local artist's folder to set the banner on their artist page.
 - With Apple Music and Spotify, an Editors' Picks shelf on Home opens a page of what the service's editors picked as new: fresh albums, new songs and updated playlists, with Apple's featured picks in a larger row at the top. Add the page to the sidebar from Customize panels.
 - A New Releases shelf on Home shows the latest from the artists you follow and opens the full list from its title.
@@ -3280,7 +3456,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.54.0...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.2...HEAD
+[0.55.2]: https://github.com/sonorahq/sonora/compare/v0.55.1...v0.55.2
+[0.55.1]: https://github.com/sonorahq/sonora/compare/v0.55.0...v0.55.1
+[0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/sonorahq/sonora/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/sonorahq/sonora/compare/v0.51.1...v0.52.0

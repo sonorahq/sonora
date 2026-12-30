@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
@@ -11,13 +13,10 @@ use ui::{ActiveTheme as _, Label, Mode, Popovers, Scrollbar, Skeleton, Steady, T
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
 use crate::shared::cards;
 use crate::shared::page::Page;
-use crate::shared::shelves::{self, CardRail, Shelves};
+use crate::shared::shelves::{self, CardRail, SPARSE, Shelves};
 use crate::shared::trouble;
 use music::{Featured, Genre, GenreItem, GenreSection};
 
-/// The most shelves an Editors' Picks page can have and still show each of them whole. Past that the page
-/// is long enough already, and its shelves scroll sideways like any other's.
-const SPARSE: usize = 2;
 /// How wide the title skeleton reaches while the genre name is on its way.
 const TITLE_SKELETON: Pixels = px(240.);
 const SECTION: &str = "genre";
@@ -48,6 +47,8 @@ impl GenreView {
 
         cx.observe(&detail, |this, _, cx| {
             this.shelves.update(cx, |shelves, _| shelves.reset());
+            // Whether the page has a view toggle is known only once it has loaded.
+            this.toolbar.update(cx, |toolbar, cx| toolbar.rest(cx));
             cx.notify();
         })
         .detach();
@@ -91,9 +92,14 @@ impl Tooled for GenreView {
 
         let directory = category_directory(&self.detail.read(cx).sections()).is_some();
         vec![
-            tools::views(&self.popovers, self.mode, move |mode, cx| {
-                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-            })
+            tools::views(
+                &self.popovers,
+                self.mode,
+                move |mode, cx| {
+                    viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+                },
+                cx,
+            )
             .shown(!directory),
         ]
     }
@@ -200,10 +206,11 @@ impl Render for GenreView {
             _ => false,
         };
         let shelves = match category_directory(&sections) {
-            Some(categories) => vec![shelves::categories(
+            Some(categories) => vec![shelves::plates(
                 "genre-directory",
-                &categories,
+                Rc::new(categories),
                 width,
+                window,
                 cx,
             )],
             None => self
@@ -240,10 +247,18 @@ impl Render for GenreView {
                             })
                             .when_some(title, |this, title| {
                                 this.child(
-                                    Label::new(title)
-                                        .heading("genre-title", 1)
-                                        .text_size(theme.text(Text::Display))
-                                        .font_weight(FontWeight::BOLD),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_4()
+                                        .child(
+                                            Label::new(title)
+                                                .heading("genre-title", 1)
+                                                .text_size(theme.text(Text::Display))
+                                                .font_weight(FontWeight::SEMIBOLD),
+                                        )
+                                        .child(self.toolbar.clone()),
                                 )
                             })
                             .when(empty, |this| {

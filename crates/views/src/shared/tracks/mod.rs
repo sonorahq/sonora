@@ -7,8 +7,9 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::hash::{BuildHasher as _, DefaultHasher, Hash as _, Hasher as _, RandomState};
 use std::rc::Rc;
-use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, RangeAxis, Unit};
+use ui::{ActiveTheme as _, Filter, FilterChange, FlagAxis, Offer, RangeAxis, Unit};
 
+use crate::shared::account::contributor_page;
 use crate::shared::cells::{
     ArtistsCell, ArtistsUnder, ArtworkCell, IndexCell, LinkCell, LocalBadge, TextCell, TitleCell,
 };
@@ -24,23 +25,21 @@ use gpui::{
 use music::{Album, Arrival, ArtistRef, Track, TrackId};
 use router::Destination;
 use state::{
-    ArtistDetail, Detail, History, Library, LibraryPart, Network, Origin, Playback, Progress,
-    Reorder, Shelf, Sonora,
+    Detail, History, Library, Network, Origin, Playback, Progress, Reorder, Shelf, Sonora,
 };
 use ui::{
     ArrowRing, Button, Cell, ColumnSpec, DragOrigin, Menu, Metrics, Pending, Pin, Playing,
-    ROW_GROUP, RowMoves, Scrollbar, Sort, TableSource, TableState, Text,
+    ROW_GROUP, RowMoves, Scrollbar, Sort, TableSource, TableState,
 };
 
 use crate::shared::blend::{Joined, Reach};
 use crate::shared::pins::{Pinned as _, origin_tag};
 
 pub(crate) use columns::{
-    HISTORY_COLUMNS, LIBRARY_COLUMNS, SONGS_COLUMNS, STATION_COLUMNS, TrackField, album_columns,
+    HISTORY_COLUMNS, PLAYLIST_COLUMNS, SONGS_COLUMNS, STATION_COLUMNS, TrackField, album_columns,
     artist_columns, playlist_columns,
 };
 pub(crate) use sieve::TrackSieve;
-pub(crate) use sort::initial;
 
 use sort::hits;
 
@@ -70,7 +69,9 @@ pub(crate) fn playback_status(playback: &Entity<Playback>, cx: &App) -> Playback
     PlaybackStatus(track, playing, playback.shown_origin(cx))
 }
 
-fn track_playback(playback: &Playback, cx: &App) -> (Option<TrackId>, Option<bool>) {
+/// The song the player shows, on this app or on the device it steers, and what a play button for
+/// it shows, read like [`Playback::control`].
+pub(crate) fn track_playback(playback: &Playback, cx: &App) -> (Option<TrackId>, Option<bool>) {
     if let Some(remote) = playback.steered(cx) {
         return (
             // another device plays only the provider's songs
@@ -288,6 +289,7 @@ fn forget(
 }
 
 type Whence = Rc<dyn Fn(&App) -> Option<Origin>>;
+type Named = Rc<dyn Fn(&App) -> Option<String>>;
 
 pub(crate) struct TrackSource {
     columns: &'static [ColumnSpec<TrackField>],
@@ -302,8 +304,8 @@ pub(crate) struct TrackSource {
     reach: Reach,
     album: Option<Entity<Detail>>,
     playlist: Option<Entity<Detail>>,
-    /// The artist whose page lists the tracks, whose name the rows leave out.
-    artist: Option<Entity<ArtistDetail>>,
+    /// Names the artist whose page lists the tracks, whose name the rows leave out.
+    artist: Option<Named>,
     history: Option<Entity<History>>,
     /// Whether the rows are the listener's radio stations, which they put in order by dragging.
     stations: bool,
@@ -313,9 +315,10 @@ pub(crate) struct TrackSource {
     spread: RefCell<Option<Spread>>,
     /// The first row the playing track sits on, kept for the rows and the track it was found for.
     playing: RefCell<Option<(Stamp, TrackId, Option<usize>)>>,
-    /// Keys the Random sort, so the shuffle holds still until the page is opened again or
-    /// refreshed.
+    /// Keys the Random sort, so the shuffle holds still until the page is refreshed.
     seed: RandomState,
+    /// Whether the artists have a column of their own, or fold under the title of one.
+    artists_shown: bool,
 }
 
 struct Spread {
@@ -406,6 +409,7 @@ impl TrackSource {
             spread: RefCell::new(None),
             playing: RefCell::new(None),
             seed: RandomState::new(),
+            artists_shown: false,
         }
     }
 
@@ -515,15 +519,15 @@ impl TrackSource {
         }
     }
 
-    /// Whether a favorites filter has something to drop. An album or a playlist can hold songs
-    /// that are not favorites on any shelf, and a library page only when a catalog shelf has
+    /// Whether a favorites filter has something to drop. An album, a playlist or an artist can hold
+    /// songs that are not favorites on any shelf, and a library page only when a catalog shelf has
     /// songs listed here.
     fn starrable(&self, cx: &App) -> bool {
         let Some(library) = self.is_liked.as_ref() else {
             return false;
         };
         if !self.shelved {
-            return self.album.is_some() || self.playlist.is_some();
+            return self.album.is_some() || self.playlist.is_some() || self.artist.is_some();
         }
         let library = library.read(cx);
         [Shelf::Streaming, Shelf::Local].into_iter().any(|shelf| {
@@ -580,6 +584,16 @@ impl TrackSource {
         }
     }
 
+    /// What the library says about the listener's favorites among the rows, as one number that
+    /// changes with any of them. The filter, the Date liked column and its sort all follow it.
+    pub(crate) fn favorites_stamp(&self, cx: &App) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for track in self.provider.tracks(cx).iter() {
+            (self.starred(track, cx), self.liked_at(track, cx)).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     /// Whether the Favorites only filter is on, so a change to the favorites changes the rows.
     pub(crate) fn favorites_only(&self) -> bool {
         self.sieve.favorites
@@ -592,12 +606,38 @@ impl TrackSource {
         }
     }
 
-    /// The day the listener favorited a track, when a catalog shelf knows it.
+    /// Whether every filter but Favorites only keeps the track.
+    fn kept(&self, track: &Track, cx: &App) -> bool {
+        if !self.sieve.keeps(track) {
+            return false;
+        }
+        let shelf = track.id.as_ref().map_or(Shelf::Streaming, Shelf::of_track);
+        if (self.sieve.downloaded || self.downloads_only(shelf, cx))
+            && !track
+                .provider_id()
+                .is_some_and(|id| state::downloaded(id, cx))
+        {
+            return false;
+        }
+        !self.reach.active() || (track.id.is_some() && self.reach.keeps_shelf(shelf))
+    }
+
+    /// How the menu lists Favorites only, which drops the tracks that are no favorites.
+    fn favorites_offer(&self, cx: &App) -> Offer {
+        if self.sieve.favorites {
+            return Offer::Active;
+        }
+        let tracks = self.provider.tracks(cx);
+        let unstarred = tracks.iter().filter(|track| !self.starred(track, cx));
+        Offer::over(unstarred, |track| self.kept(track, cx))
+    }
+
+    /// The day the listener favorited a track, when the library knows it.
     fn liked_at(&self, track: &Track, cx: &App) -> Option<i64> {
         let (Some(library), Some(id)) = (&self.is_liked, track.id.as_ref()) else {
             return None;
         };
-        library.read(cx).track_liked_at(id)
+        library.read(cx).track_saved_at(id)
     }
 
     pub(crate) fn with_playlist(mut self, detail: Entity<Detail>) -> Self {
@@ -610,8 +650,9 @@ impl TrackSource {
         self
     }
 
-    pub(crate) fn with_artist(mut self, detail: Entity<ArtistDetail>) -> Self {
-        self.artist = Some(detail);
+    /// Marks the rows as the songs of one artist, whose name `named` gives once it is known.
+    pub(crate) fn with_artist(mut self, named: impl Fn(&App) -> Option<String> + 'static) -> Self {
+        self.artist = Some(Rc::new(named));
         self
     }
 
@@ -624,28 +665,8 @@ impl TrackSource {
         ArtistsCell::new(cell, &track.artist_refs, track.artists.clone(), color).into_any_element()
     }
 
-    /// The album's name, which opens the album and, right-clicked, the album's own menu. In a row
-    /// with artists under the title it steps down a size, so the title leads the row.
+    /// The album's name, which opens the album and, right-clicked, the album's own menu.
     fn album_cell(
-        &self,
-        cell: &Cell<TrackField>,
-        track: &Track,
-        color: Hsla,
-        cx: &App,
-    ) -> AnyElement {
-        let name = self.album_name(cell, track, color, cx);
-        match cell.stacked {
-            true => div()
-                .flex_none()
-                .h_full()
-                .text_size(cx.theme().text(Text::Label))
-                .child(name)
-                .into_any_element(),
-            false => name,
-        }
-    }
-
-    fn album_name(
         &self,
         cell: &Cell<TrackField>,
         track: &Track,
@@ -780,15 +801,14 @@ impl TrackSource {
             .into_any_element()
     }
 
-    /// Whether the title names the track's artists under it. An album page has no artist column
-    /// and names them only on a track whose artists differ from the album's. Any other table names
-    /// them once it folded its artist column, unless they are the artist whose page it is.
+    /// Names a track's artists under the title when their column folds, or on an album page
+    /// whenever that column is out, unless the page already credits exactly those artists.
     fn names_artists(&self, cell: &Cell<TrackField>, track: &Track, cx: &App) -> bool {
-        let shown = match self.album.is_some() {
-            true => true,
+        let under = match self.album.is_some() {
+            true => !self.artists_shown,
             false => cell.carries == Some(TrackField::Artists),
         };
-        shown && !track.artists.is_empty() && !self.credits_page_artists(track, cx)
+        under && !track.artists.is_empty() && !self.credits_page_artists(track, cx)
     }
 
     /// Whether a track credits exactly the artists its page is about, an album's own artists or the
@@ -799,12 +819,9 @@ impl TrackSource {
                 .read(cx)
                 .header()
                 .map(|header| (lowered(&header.artist_refs), header.artist.clone())),
-            (None, Some(artist)) => artist.read(cx).artist().map(|artist| {
-                (
-                    BTreeSet::from([artist.name.to_lowercase()]),
-                    Some(artist.name.clone()),
-                )
-            }),
+            (None, Some(named)) => {
+                named(cx).map(|name| (BTreeSet::from([name.to_lowercase()]), Some(name)))
+            }
             (None, None) => None,
         };
         let Some((names, joined)) = page else {
@@ -931,6 +948,10 @@ impl TableSource for TrackSource {
         self.provider.tracks(cx).len()
     }
 
+    fn laid_out(&mut self, visible: &[TrackField]) {
+        self.artists_shown = visible.contains(&TrackField::Artists);
+    }
+
     /// A list that comes in the order it was added shows no Date added column, even once a
     /// song added here has been stamped with today's date.
     fn populated(&self, field: TrackField, rows: &[usize], cx: &App) -> bool {
@@ -940,22 +961,22 @@ impl TableSource for TrackSource {
         if field == TrackField::Random {
             return false;
         }
-        if field == TrackField::LikedAt {
-            return self
-                .is_liked
-                .as_ref()
-                .is_some_and(|library| library.read(cx).dates_likes(LibraryPart::Tracks));
-        }
         if rows.is_empty() {
-            return field != TrackField::AddedAt || self.provider.dates_rows(cx);
+            return match field {
+                TrackField::AddedAt => self.provider.dates_rows(cx),
+                TrackField::LikedAt => false,
+                _ => true,
+            };
         }
         let tracks = self.provider.tracks(cx);
         let mut shown = rows.iter().filter_map(|&row| tracks.get(row));
         match field {
             TrackField::Artists => shown.any(|track| !track.artists.is_empty()),
             TrackField::Album => shown.any(|track| !track.album.is_empty()),
+            TrackField::Year => shown.any(|track| track.release_date.is_some()),
             TrackField::Genre => shown.any(|track| !track.genres.is_empty()),
             TrackField::AddedAt => shown.any(|track| self.provider.added_at(track, cx).is_some()),
+            TrackField::LikedAt => shown.any(|track| self.liked_at(track, cx).is_some()),
             TrackField::PlayedAt => shown.any(|track| track.added_at.is_some()),
             TrackField::AddedBy => shown.any(|track| track.meta.added_by.is_some()),
             TrackField::Plays => shown.any(|track| track.meta.playcount.is_some()),
@@ -978,24 +999,9 @@ impl TableSource for TrackSource {
 
     fn matches(&self, row: usize, query: &str, cx: &App) -> bool {
         self.peek(row, cx).is_some_and(|track| {
-            if !self.sieve.keeps(track) {
-                return false;
-            }
-            if self.sieve.favorites && !self.starred(track, cx) {
-                return false;
-            }
-            let shelf = track.id.as_ref().map_or(Shelf::Streaming, Shelf::of_track);
-            if (self.sieve.downloaded || self.downloads_only(shelf, cx))
-                && !track
-                    .provider_id()
-                    .is_some_and(|id| state::downloaded(id, cx))
-            {
-                return false;
-            }
-            if self.reach.active() && (track.id.is_none() || !self.reach.keeps_shelf(shelf)) {
-                return false;
-            }
-            hits(track, query)
+            self.kept(track, cx)
+                && (!self.sieve.favorites || self.starred(track, cx))
+                && hits(track, query)
         })
     }
 
@@ -1019,12 +1025,14 @@ impl TableSource for TrackSource {
             key: "filter-hide-explicit",
             label: t!("filter-hide-explicit"),
             on: self.sieve.hide_explicit,
+            offer: Offer::Active,
         }));
         if self.starrable(cx) {
             axes.push(Filter::Flag(FlagAxis {
                 key: "filter-favorites",
                 label: t!("filter-favorites"),
                 on: self.sieve.favorites,
+                offer: self.favorites_offer(cx),
             }));
         }
         // Offline mode already keeps a shelf to its downloads, so the filter would do nothing.
@@ -1034,6 +1042,7 @@ impl TableSource for TrackSource {
                 key: "filter-downloaded",
                 label: t!("filter-downloaded"),
                 on: self.sieve.downloaded,
+                offer: Offer::Active,
             }));
         }
         if self.shelved {
@@ -1157,10 +1166,27 @@ impl TableSource for TrackSource {
             TrackField::Genre => TextCell::new(&cell, track.genres.join(", "))
                 .text_color(detail)
                 .into_any_element(),
+            TrackField::Year => TextCell::new(
+                &cell,
+                track
+                    .release_date
+                    .map(|date| date.year().to_string())
+                    .unwrap_or_default(),
+            )
+            .text_color(detail)
+            .into_any_element(),
             TrackField::AddedAt => {
                 TextCell::new(&cell, format::stamp(self.provider.added_at(track, cx)))
                     .text_color(detail)
-                    .when_some(track.meta.added_by.clone(), TextCell::credit)
+                    .when_some(
+                        track.meta.added_by.clone().filter(|_| {
+                            !self
+                                .columns
+                                .iter()
+                                .any(|spec| spec.field == TrackField::AddedBy)
+                        }),
+                        TextCell::credit,
+                    )
                     .into_any_element()
             }
             TrackField::LikedAt => TextCell::new(&cell, format::stamp(self.liked_at(track, cx)))
@@ -1171,7 +1197,7 @@ impl TableSource for TrackSource {
                     &cell,
                     "added-name",
                     added.name.clone(),
-                    Destination::User(added.id.clone().into()),
+                    contributor_page(&added, cx),
                 )
                 .text_color(detail)
                 .credit(added)
@@ -1201,7 +1227,7 @@ impl TableSource for TrackSource {
     /// A track list keeps one row height whether or not its artists sit under the titles, so
     /// turning the artist column on or narrowing the window never resizes the rows. Compact rows
     /// keep the artists in their column and stand one line tall, except on an album page, which
-    /// has no artist column and names a guest artist under the title.
+    /// names a guest artist under the title while that column is out.
     fn tall(&self, metrics: &Metrics) -> bool {
         metrics.stacks || self.album.is_some()
     }
@@ -1261,9 +1287,10 @@ impl TableSource for TrackSource {
     /// than through the library on every comparison.
     fn sort(&self, field: TrackField, direction: Sort, rows: &mut [usize], cx: &App) {
         let tracks = self.provider.tracks(cx);
+        let descending = matches!(direction, Sort::Descending);
         match (field, self.provider.arrival(cx)) {
-            (TrackField::AddedAt, Some(arrival)) => sort::by_arrival(arrival, direction, rows),
-            (TrackField::AddedAt, None) => sort::ranked(rows, direction, |row| {
+            (TrackField::AddedAt, Some(arrival)) => sort::by_arrival(arrival, descending, rows),
+            (TrackField::AddedAt, None) => sort::ranked(rows, descending, |row| {
                 tracks
                     .get(row)
                     .and_then(|track| self.provider.added_at(track, cx))
@@ -1276,7 +1303,7 @@ impl TableSource for TrackSource {
                         .hash_one((id, id.is_some_and(Option::is_none).then_some(row)))
                 })
             }
-            (TrackField::LikedAt, _) => sort::ranked(rows, direction, |row| {
+            (TrackField::LikedAt, _) => sort::ranked(rows, descending, |row| {
                 tracks.get(row).and_then(|track| self.liked_at(track, cx))
             }),
             _ => sort::by_field(tracks, field, direction, rows),

@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use ui::{
     ActiveTheme as _, Card, Deck, DraggedPin, Edge, Label, MenuItem, Panel, Picker, Pin, PinKind,
-    Pinnable as _, Popup, SNUG, Scroller, Shield, Side, Spot, Text, Vacancy, drop_gap, drop_into,
-    drop_marker,
+    Pinnable as _, Popup, SNUG, Scroller, Shield, Side, Smooth as _, Spot, Text, Vacancy, drop_gap,
+    drop_into, drop_marker,
 };
 
 use gpui::accesskit::Role;
@@ -17,10 +17,11 @@ use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
-    Addition, AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora,
-    Variant,
+    Addition, AppSettings, Item, Leaving, Library, PinOrigin as _, PinSort, Pins, Playback, Shelf,
+    Slot, Sonora, Variant,
 };
 
+use crate::chrome::SessionsButton;
 use crate::chrome::panels;
 use crate::shared::cards::track_status;
 use crate::shared::menus::{ItemMenu, item_menu};
@@ -73,6 +74,8 @@ pub(crate) struct SidebarLeft {
     playback: Entity<Playback>,
     pins: Entity<Pins>,
     library: Entity<Library>,
+    /// The Sessions picker, drawn while one of the sidebar's slots holds it.
+    sessions: Entity<SessionsButton>,
     track_menu: ItemMenu,
     context_menu: Option<(Pin, Point<Pixels>)>,
     scrollbar: Entity<ui::Scrollbar>,
@@ -95,6 +98,11 @@ impl SidebarLeft {
         // a Comments item placed here shows while a song can carry them
         let comments = Sonora::global(cx).comments.clone();
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+        // and Sessions once there is something to connect to
+        let devices = Sonora::global(cx).devices.clone();
+        cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        let listening = Sonora::global(cx).listening.clone();
+        cx.observe(&listening, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();
@@ -142,6 +150,7 @@ impl SidebarLeft {
             playback,
             pins,
             library,
+            sessions: cx.new(SessionsButton::new),
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             context_menu: None,
             scrollbar,
@@ -330,10 +339,18 @@ impl SidebarLeft {
             rows.push(self.gap(cx));
             return rows;
         }
-        let draw = |slot: Slot, cx: &App| {
+        let draw = |slot: Slot, cx: &mut App| {
             let drawn = panels::items(slot, cx)
                 .into_iter()
-                .map(|item| (item, panels::control(item, slot, variant, window, cx)))
+                .map(|item| {
+                    let element = match item {
+                        Item::Sessions => {
+                            SessionsButton::in_slot(&self.sessions, slot, variant, window, cx)
+                        }
+                        item => panels::control(item, slot, variant, window, cx),
+                    };
+                    (item, element)
+                })
                 .collect();
             panels::lay_out(slot, drawn, cx)
         };
@@ -613,14 +630,16 @@ impl SidebarLeft {
         let accent = theme.sidebar_accent;
         let destination = Destination::from(&pin);
         // A station has no page of its own, so its row tunes in rather than opening one
-        let station = (pin.kind == PinKind::Station).then(|| Track {
+        let station = (pin.kind == PinKind::Radio).then(|| Track {
             id: Some(state::pinned_track(&pin)),
             name: pin.title.clone(),
             cover: pin.cover.as_deref().map(Into::into),
             playable: true,
             ..Track::default()
         });
-        let active = station.is_none() && destination == self.trail.read(cx).current();
+        // and a provider's station has none either, so its row plays it
+        let starts = pin.kind == PinKind::Station;
+        let active = station.is_none() && !starts && destination == self.trail.read(cx).current();
         let opened = pin.clone();
         let target = pin.clone();
         let aimed = self.drop_into.as_ref() == Some(&pin);
@@ -634,7 +653,7 @@ impl SidebarLeft {
         };
 
         // a folder has no origin, so its row only opens
-        let origin = Origin::of_pin(&pin);
+        let origin = pin.plays();
         let (tuned, playing) = match (&station, &origin) {
             (Some(track), _) => track_status(track, &self.playback, cx),
             (None, Some(origin)) => (false, self.playback.read(cx).engaged(origin, cx)),
@@ -644,6 +663,7 @@ impl SidebarLeft {
         let warmed = origin.clone();
         let live = station.is_some();
         let (started, pressed) = (station.clone(), station);
+        let played = origin.clone().filter(|_| starts);
 
         let folded = self.folded();
         let key = format!("{}-{}", pin.kind.key(), pin.id);
@@ -694,7 +714,12 @@ impl SidebarLeft {
                         .playback
                         .update(cx, |playback, cx| playback.toggle_play(cx)),
                     Some(track) => tune_all(track, cx),
-                    None => navigate(destination.clone(), cx),
+                    None => match &played {
+                        Some(origin) => this
+                            .playback
+                            .update(cx, |playback, cx| playback.toggle_origin(origin, cx)),
+                        None => navigate(destination.clone(), cx),
+                    },
                 }
             }))
             .menu(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -864,7 +889,8 @@ impl Render for SidebarLeft {
         self.scrollbar
             .update(cx, |scrollbar, cx| scrollbar.set_passive(rail, cx));
         // The edge drags past the rail to zero, so a drag can close the sidebar.
-        let panel = Panel::new("sidebar-left", Side::Left, self.breadth())
+        let breadth = window.pixel_snap(self.breadth());
+        let panel = Panel::new("sidebar-left", Side::Left, breadth)
             .limits(Pixels::ZERO, MAX_WIDTH)
             .reach(self.ceiling(window, cx))
             .grip_above(bottom)
@@ -932,7 +958,7 @@ impl Render for SidebarLeft {
             .when(overlaid, |this| {
                 this.occlude()
                     .absolute()
-                    .left(self.resize.shown - self.breadth())
+                    .left(self.resize.shown - breadth)
                     .top_0()
                     .bottom_0()
             })
@@ -1044,7 +1070,11 @@ fn caption(kind: &'static str, marked: bool, cx: &App) -> impl IntoElement {
                     .text_color(theme.primary.opacity(PIN_MARK)),
             )
         })
-        .child(div().min_w_0().truncate().child(i18n::lookup(kind, None)))
+        .child(
+            div()
+                .min_w_0()
+                .child(ui::ClippedText::new("kind", i18n::lookup(kind, None))),
+        )
 }
 
 fn hint(cx: &App) -> AnyElement {
@@ -1061,7 +1091,7 @@ fn hint(cx: &App) -> AnyElement {
         .mx_2()
         .px_2()
         .py_1()
-        .rounded(theme.radius)
+        .smooth(theme.radius)
         .border_1()
         .border_dashed()
         .border_color(theme.sidebar_border)
