@@ -408,11 +408,11 @@ pub trait MiddleScrolling: Sized {
 impl MiddleScrolling for Div {
     fn middle_scroll(self, bar: &Entity<Scrollbar>) -> Self {
         self.capture_any_mouse_down(|event, window, cx| {
-            if event.button == MouseButton::Middle {
-                window.prevent_default();
-            } else if MiddleScroll::cancel(cx) {
+            if MiddleScroll::cancel(cx) {
                 window.refresh();
                 cx.stop_propagation();
+            } else if event.button == MouseButton::Middle {
+                window.prevent_default();
             }
         })
         .on_mouse_down(MouseButton::Middle, {
