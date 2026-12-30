@@ -1620,15 +1620,12 @@ impl LyricsSheet {
                             .verse_rows
                             .place(&row.look, height, sheet.clone(), cx)
                             .map(|element| (element, height)),
-                        Standing::Sung(height) => {
-                            self.live_rows.get(&row.look.index).map(|view| {
-                                let fresh = view.read(cx).fresh();
-                                let place =
-                                    StyleRefinement::default().flex_none().w_full().h(height);
-                                let row = view.clone().cached(place).island().stale(fresh);
-                                (row.into_any_element(), height)
-                            })
-                        }
+                        Standing::Sung(height) => self.live_rows.get(&row.look.index).map(|view| {
+                            let fresh = view.read(cx).fresh();
+                            let place = StyleRefinement::default().flex_none().w_full().h(height);
+                            let row = view.clone().cached(place).island().stale(fresh);
+                            (row.into_any_element(), height)
+                        }),
                     };
                     match kept {
                         Some((element, height)) => placed.push_tall(element, height),
