@@ -256,6 +256,16 @@ count-tracks =
         [one] { $count }트랙
        *[other] { $count }트랙
     }
+count-albums =
+    { $count ->
+        [one] 앨범 { $count }개
+       *[other] 앨범 { $count }개
+    }
+count-artists =
+    { $count ->
+        [one] 아티스트 { $count }명
+       *[other] 아티스트 { $count }명
+    }
 count-stations =
     { $count ->
         [one] 방송국 { $count }개

@@ -478,6 +478,11 @@ settings-romanized-first = 원문 위에 로마자 표기 표시
 settings-romanized-first-detail = 로마자 표기를 기본 줄로 표시하고 원문을 그 아래에 표시합니다.
 settings-lyrics-priority = 제공업체 우선순위
 settings-lyrics-priority-detail = 동기화된 가사를 보유한 가장 높은 우선순위의 소스에서 가사를 표시합니다.
+settings-lyrics-preference = 우선 표시
+settings-lyrics-preference-detail = 단어별 동기화 및 듀엣 가사는 목록에서 우선순위가 낮은 소스에서 가져올 수 있습니다. 듀엣 가사가 없는 곡은 단어별 동기화 가사를 사용합니다.
+settings-lyrics-preference-source-order = 소스 순서
+settings-lyrics-preference-word-synced = 단어별 동기화 가사
+settings-lyrics-preference-duets = 듀엣 가사
 settings-lyrics-providers-detail = 가사를 검색할 서비스를 선택하세요.
 settings-lyrics-providers-selected = { $count ->
     [one] { $count }개 선택됨
