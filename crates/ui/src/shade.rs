@@ -61,9 +61,14 @@ impl Shade {
         })
     }
 
+    /// Whether the veil blurs the page rather than only fading it.
+    fn blurs(cx: &App) -> bool {
+        blurring(cx) && effects()
+    }
+
     /// How far down the veil reaches.
-    fn foot(self, blurs: bool) -> Pixels {
-        match blurs {
+    fn foot(self, cx: &App) -> Pixels {
+        match Self::blurs(cx) {
             true => self.depth + self.tail.min(BLUR_TAIL),
             false => self.depth + self.tail,
         }
@@ -72,8 +77,8 @@ impl Shade {
     /// The veil's blur and colour, `width` wide.
     fn lay(self, width: Pixels, corners: Corners<Pixels>, window: &Window, cx: &App) -> Div {
         let page = cx.theme().background;
-        let blurs = blurring(cx) && effects();
-        let foot = self.foot(blurs);
+        let blurs = Self::blurs(cx);
+        let foot = self.foot(cx);
         div()
             .relative()
             .w(width)
@@ -170,7 +175,8 @@ pub struct ShadeVeil {
 }
 
 /// What a [`ShadeVeil`] draws, kept from frame to frame. A veil is hundreds of strips that stay
-/// the same while the page scrolls under it, so they are laid out only once its shape changes.
+/// the same while the page scrolls under it, so they are laid out only once its shape changes. A
+/// change of the theme or of the blur setting draws the whole window anew, veil included.
 #[derive(PartialEq)]
 struct Veiled {
     shade: Shade,
@@ -234,7 +240,7 @@ impl Element for ShadeVeil {
             *veiled = wanted;
             stale
         });
-        let foot = self.shade.foot(blurring(cx) && effects());
+        let foot = self.shade.foot(cx);
         let mut veil = veiled
             .cached(StyleRefinement::default().w(view.size.width).h(foot))
             .stale(stale)
