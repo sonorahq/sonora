@@ -308,6 +308,7 @@ impl Render for Input {
         let theme = *cx.theme();
         let height = match (self.bare, self.compact) {
             (true, _) => theme.metrics.list_row,
+            (false, true) if self.beside_buttons => theme.metrics.control,
             (false, true) => theme.metrics.control_small,
             (false, false) => theme.metrics.field,
         };

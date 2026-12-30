@@ -842,11 +842,9 @@ impl Root {
     }
 
     fn options(&self, cx: &Context<Self>) -> TitleBarOptions {
-        let content = self.toolbar.clone().map(Into::into);
-
         match self.view {
-            RootView::Workspace => self.shells.workspace.read(cx).title_bar(content, cx),
-            RootView::Fullscreen => self.shells.fullscreen.read(cx).title_bar(content, cx),
+            RootView::Workspace => self.shells.workspace.read(cx).title_bar(cx),
+            RootView::Fullscreen => self.shells.fullscreen.read(cx).title_bar(cx),
         }
     }
 

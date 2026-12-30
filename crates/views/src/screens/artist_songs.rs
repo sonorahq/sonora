@@ -14,6 +14,7 @@ use ui::{
     total,
 };
 
+use crate::chrome::tools::FilterChips;
 use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::artist_links::ArtistLinks as _;
@@ -266,6 +267,7 @@ impl ArtistSongsView {
         .meta(strip)
         .action(play)
         .action(shuffle)
+        .tools(self.toolbar.clone())
     }
 
     /// What closes the list: that the songs could not be read or that there is nothing to show.
@@ -353,10 +355,19 @@ impl Render for ArtistSongsView {
             .when(cover.is_some() || songs.is_painting(), |stage| {
                 stage.cover(cover, None)
             });
+        let view = self.me.clone();
+        let chips = FilterChips::new(self.table.filters(cx), move |change, cx| {
+            view.update(cx, |view, cx| view.sift(change, cx)).ok();
+        });
+        let pad = cx.theme().metrics.pad;
+        let chips = chips
+            .any()
+            .then(|| div().flex().px(inset).pb(pad).child(chips));
         Page::new("artist-songs-page", &self.scrollbar)
             .pt(inset)
             .pb(inset)
             .sticky_header(stage, self.header(cx), window, cx)
+            .child(div().children(chips))
             .table(&self.table)
             .children(self.footing(cx))
             .into_any_element()

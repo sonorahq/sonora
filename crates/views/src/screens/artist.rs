@@ -365,6 +365,7 @@ impl ArtistView {
             })
             .actions(self.favorite_button(cx))
             .actions(overflow)
+            .tools(self.toolbar.clone())
             .circle()
     }
 

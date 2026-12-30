@@ -27,6 +27,7 @@ use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::Item;
 use crate::shared::trouble;
 
+use crate::chrome::tools::FilterChips;
 use crate::chrome::tools::{self, Sliders};
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled};
 use crate::shared::blend::Joined;
@@ -117,6 +118,9 @@ impl Tracks for DetailTracks {
             .has::<PlaylistArrival>()
     }
 }
+
+/// How many tools the list of an album or a playlist has: search, filters and sorting.
+const DETAIL_TOOLS: f32 = 3.;
 
 pub(crate) struct DetailView {
     detail: Entity<Detail>,
@@ -574,7 +578,10 @@ impl DetailView {
             true => {
                 let gap = ACTION_GAP.to_pixels(window.rem_size());
                 let step = theme.metrics.control + gap;
-                let room = PageHero::room(self.width - theme.metrics.inset * 2., window, cx);
+                // The list's tools share the row with the buttons.
+                let tools = step * DETAIL_TOOLS + theme.metrics.pad * 2.;
+                let room =
+                    PageHero::room(self.width - theme.metrics.inset * 2., window, cx) - tools;
                 ((room - play.width(window, cx) - step) / step)
                     .floor()
                     .max(0.) as usize
@@ -594,6 +601,7 @@ impl DetailView {
         };
         let library = self.library_button(cx).filter(|_| fits());
         let download = self.download_button(cx).filter(|_| fits());
+        let spared = menu.is_some();
         let overflow = menu.map(|menu| {
             Picker::icon("detail-overflow", &self.popovers, "icons/ellipsis.svg")
                 .tooltip("common-more")
@@ -640,9 +648,12 @@ impl DetailView {
             .meta(strip)
             .action(play)
             .actions(shuffle)
-            .actions(library)
-            .actions(download)
+            .map(|hero| match spared {
+                true => hero.resting_actions(library).resting_actions(download),
+                false => hero.actions(library).actions(download),
+            })
             .actions(overflow)
+            .tools(self.toolbar.clone())
             .drag_start(move |event, window, cx| {
                 window.prevent_default();
                 view.update(cx, |this, cx| {
@@ -651,6 +662,28 @@ impl DetailView {
                 })
                 .ok();
             })
+    }
+
+    /// The filters that narrow the tracks, over the table, while there are any.
+    fn chips(&self, cx: &App) -> Option<AnyElement> {
+        let view = self.me.clone();
+        let chips = FilterChips::new(self.table.filters(cx), move |change, cx| {
+            view.update(cx, |view, cx| view.sift(change, cx)).ok();
+        })
+        .summary(t!(
+            "filter-summary",
+            shown = self.table.row_count(cx),
+            total = self.detail.read(cx).tracks().len()
+        ));
+        let metrics = cx.theme().metrics;
+        chips.any().then(|| {
+            div()
+                .flex()
+                .px(metrics.inset)
+                .pb(metrics.pad)
+                .child(chips)
+                .into_any_element()
+        })
     }
 
     /// Opens the album's or the playlist's `large` cover in the viewer.
@@ -946,6 +979,7 @@ impl Render for DetailView {
 
         let rails = self.recommended(cx);
         let stage = self.stage(cx);
+        let chips = self.chips(cx);
         let release_at = self
             .detail
             .read(cx)
@@ -969,9 +1003,13 @@ impl Render for DetailView {
                     .sticky_header(stage, self.header(window, cx), window, cx)
                     // The countdown keeps its place while it is away, so the table stays the
                     // page's third child and its rows are measured from the same child each frame.
-                    .child(div().when_some(countdown, |this, pill| {
-                        this.flex().px(inset).pb_6().child(pill)
-                    }))
+                    .child(
+                        div()
+                            .when_some(countdown, |this, pill| {
+                                this.child(div().flex().px(inset).pb_6().child(pill))
+                            })
+                            .children(chips),
+                    )
                     .table(&self.table)
                     .children(self.notices(cx))
                     .child(

@@ -246,7 +246,7 @@ impl Workspace {
 }
 
 impl Shell for Workspace {
-    fn title_bar(&self, content: Option<AnyView>, cx: &App) -> TitleBarOptions {
+    fn title_bar(&self, cx: &App) -> TitleBarOptions {
         TitleBarOptions {
             navigation: true,
             sidebar_open: self.sidebar.read(cx).is_open(),
@@ -254,7 +254,6 @@ impl Shell for Workspace {
             // The page lies on the chrome as a sheet with its own edge.
             border: false,
             sheet: true,
-            content,
             transparent: false,
         }
     }

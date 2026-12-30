@@ -43,6 +43,8 @@ pub(crate) struct Tool {
     key: &'static str,
     element: AnyElement,
     shown: bool,
+    /// Whether the tool stands before the search, see [`Tool::leading`].
+    leading: bool,
 }
 
 impl Tool {
@@ -51,12 +53,20 @@ impl Tool {
             key,
             element: element.into_any_element(),
             shown: true,
+            leading: false,
         }
     }
 
     /// Whether the tool belongs in the toolbar now. A hidden one folds away and stops drawing.
     pub(crate) fn shown(mut self, shown: bool) -> Self {
         self.shown = shown;
+        self
+    }
+
+    /// Stands the tool before the search field, for one that adds to the list rather than changing
+    /// how it shows.
+    pub(crate) fn leading(mut self) -> Self {
+        self.leading = true;
         self
     }
 }
@@ -77,7 +87,7 @@ impl Toolbar {
         let input = cx.new(|cx| {
             Input::new("common-search", cx)
                 .icon("icons/search.svg")
-                .compact()
+                .beside_buttons()
         });
 
         cx.observe(&input, |this, input, cx| {
@@ -200,13 +210,16 @@ impl Render for Toolbar {
             Some(tools) => tools(cx),
             None => Vec::new(),
         };
-        let tools = tools
-            .into_iter()
-            .filter_map(|tool| {
-                self.slots
-                    .slot(tool.key, tool.shown, tool.element, window, cx)
-            })
-            .collect::<Vec<_>>();
+        let (mut leading, mut tools_after) = (Vec::new(), Vec::new());
+        for tool in tools {
+            let drawn = self
+                .slots
+                .slot(tool.key, tool.shown, tool.element, window, cx);
+            match tool.leading {
+                true => leading.extend(drawn),
+                false => tools_after.extend(drawn),
+            }
+        }
         let field = self.apply.is_some().then(|| {
             let field = div()
                 .flex()
@@ -257,7 +270,8 @@ impl Render for Toolbar {
                         walk(window, cx, |list, _, cx| list.activate(cx));
                     })
             })
-            .children(tools)
+            .children(leading)
+            // The field opens to the left of its button, so nothing after it moves.
             .when(self.apply.is_some(), |this| {
                 this.children(field.flatten()).child(
                     Button::new("search-toggle")
@@ -269,13 +283,12 @@ impl Render for Toolbar {
                             true => "common-dismiss",
                             false => "common-search",
                         })
-                        .small()
-                        .barred()
                         .ghost()
                         .aria_expanded(self.open)
                         .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
                 )
             })
+            .children(tools_after)
     }
 }
 

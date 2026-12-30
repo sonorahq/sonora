@@ -3,15 +3,23 @@ use std::rc::Rc;
 
 use crate::chrome::Tool;
 use gpui::prelude::*;
-use gpui::{App, div};
+use gpui::{App, IntoElement, RenderOnce, SharedString, Window, div};
+use i18n::t;
 use ui::{
     ActiveTheme as _, Button, Filter, FilterChange, Label, MenuItem, Mode, Picker, Popovers,
-    RangeScrubber, RangeState, Sort, SortAxis, Text,
+    RangeScrubber, RangeState, Sort, SortAxis, Switch, Text,
 };
 
 const FILTERS: &str = "filters";
 const SORTS: &str = "sorts";
 const VIEWS: &str = "view-toggle";
+/// How strongly the filter button and the chips of its filters take the accent, at rest and under
+/// the pointer.
+const LIT_FILL: f32 = 0.14;
+const LIT_HOVER: f32 = 0.24;
+
+/// Applies a changed filter to the list it narrows.
+type Change = Rc<dyn Fn(FilterChange, &mut App)>;
 
 #[derive(Default)]
 pub(crate) struct Sliders(RefCell<Vec<(&'static str, RangeState)>>);
@@ -40,7 +48,7 @@ pub(crate) fn sorts(
     let rank = Rc::new(rank);
 
     let picker = Picker::icon(SORTS, group, "icons/arrow-up-down.svg")
-        .barred()
+        .large()
         .tooltip("tool-sort")
         .sticky()
         .tint(match sorted {
@@ -74,7 +82,7 @@ pub(crate) fn filters(
     cx: &App,
 ) -> Tool {
     let theme = *cx.theme();
-    let narrowed = axes.iter().any(|axis| axis.narrowed());
+    let narrowed = axes.iter().filter(|axis| axis.narrowed()).count();
     let filter_fn = Rc::new(filter_fn);
 
     let offered = axes.iter().filter(|axis| !axis.idle());
@@ -107,7 +115,10 @@ pub(crate) fn filters(
                                 ))
                                 .spoken(gpui::SharedString::from(format!("{key}-range")))
                                 .text_size(theme.text(Text::Small))
-                                .text_color(theme.muted_foreground),
+                                .text_color(match axis.whole() {
+                                    true => theme.muted_foreground,
+                                    false => theme.primary,
+                                }),
                             ),
                     )
                     .child(
@@ -127,29 +138,40 @@ pub(crate) fn filters(
             let on = axis.on;
             let filter_fn = filter_fn.clone();
 
+            // A switch says the row turns something on, where a bare name reads as a command.
             MenuItem::new(key, axis.label.clone())
-                .selected(on)
+                .trailing(Switch::new(key, on).name(axis.label.clone()))
                 .on_click(move |_, _, cx| filter_fn(FilterChange::Flag(key, !on), cx))
         }
     });
 
     let reset = filter_fn.clone();
 
-    let picker = Picker::icon(FILTERS, group, "icons/funnel.svg")
-        .barred()
+    // While anything is narrowed the button is a filled pill that counts the filters.
+    let button = Button::new("filters-picker").icon("icons/funnel.svg");
+    let button = match narrowed {
+        0 => button.ghost().tint(theme.muted_foreground),
+        count => button
+            .label(count.to_string())
+            .fill(
+                theme.primary.opacity(LIT_FILL),
+                theme.primary.opacity(LIT_HOVER),
+            )
+            .tint(theme.primary),
+    };
+    let picker = Picker::button(FILTERS, group, button)
+        .name(t!("tool-filters"))
         .tooltip("tool-filters")
         .sticky()
         .width(Picker::WIDE)
-        .tint(match narrowed {
-            true => theme.primary,
-            false => theme.muted_foreground,
-        })
         .items(items)
-        .item(MenuItem::separator("filters-end"))
-        .item(
-            MenuItem::new("filters-reset", i18n::t!("filter-reset"))
-                .on_click(move |_, _, cx| reset(FilterChange::Reset, cx)),
-        );
+        .when(narrowed > 0, |picker| {
+            picker.item(MenuItem::separator("filters-end")).item(
+                MenuItem::new("filters-reset", t!("filter-reset"))
+                    .icon("icons/x.svg")
+                    .on_click(move |_, _, cx| reset(FilterChange::Reset, cx)),
+            )
+        });
     Tool::new(FILTERS, picker)
 }
 
@@ -169,12 +191,99 @@ pub(crate) fn views(
         Button::new(VIEWS)
             .icon(next.icon())
             .tooltip(next.key())
-            .small()
-            .barred()
             .ghost()
             .on_click(move |_, _, cx| {
                 group.close();
                 shift(next, cx);
             }),
     )
+}
+
+/// The filters that narrow a list right now, each as a chip a press takes off. It draws nothing
+/// while the whole list shows.
+#[derive(IntoElement)]
+pub(crate) struct FilterChips {
+    axes: Vec<Filter>,
+    change: Change,
+    summary: Option<SharedString>,
+}
+
+impl FilterChips {
+    pub(crate) fn new(
+        axes: Vec<Filter>,
+        change: impl Fn(FilterChange, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            axes,
+            change: Rc::new(change),
+            summary: None,
+        }
+    }
+
+    /// Ends the chips with how much of the list they leave.
+    pub(crate) fn summary(mut self, summary: impl Into<SharedString>) -> Self {
+        self.summary = Some(summary.into());
+        self
+    }
+
+    /// Whether any filter is on, so a caller can leave out the room the chips take.
+    pub(crate) fn any(&self) -> bool {
+        self.axes.iter().any(Filter::narrowed)
+    }
+}
+
+impl RenderOnce for FilterChips {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = *cx.theme();
+        let any = self.any();
+        let change = self.change;
+        let chips = self.axes.into_iter().filter(Filter::narrowed).map(|axis| {
+            let change = change.clone();
+            let (key, label) = match &axis {
+                Filter::Range(range) => (
+                    range.key,
+                    t!(
+                        "filter-range",
+                        name = range.label.to_string(),
+                        low = range.unit.say(range.value.0).to_string(),
+                        high = range.unit.say(range.value.1).to_string()
+                    ),
+                ),
+                Filter::Flag(flag) => (flag.key, flag.label.clone()),
+            };
+            Button::new(SharedString::from(format!("filter-chip-{key}")))
+                .small()
+                .name(t!("filter-remove", name = label.to_string()))
+                .label(label)
+                .trailing("icons/x.svg")
+                .fill(
+                    theme.primary.opacity(LIT_FILL),
+                    theme.primary.opacity(LIT_HOVER),
+                )
+                .tint(theme.primary)
+                .on_click(move |_, _, cx| {
+                    let whole = match &axis {
+                        Filter::Range(range) => FilterChange::Range(range.key, range.bounds),
+                        Filter::Flag(flag) => FilterChange::Flag(flag.key, false),
+                    };
+                    change(whole, cx);
+                })
+        });
+
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap_2()
+            .children(chips)
+            .when_some(self.summary.filter(|_| any), |this, summary| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .text_size(theme.text(Text::Label))
+                        .text_color(theme.muted_foreground)
+                        .child(Label::new(summary).spoken("filter-summary")),
+                )
+            })
+    }
 }

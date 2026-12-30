@@ -189,6 +189,9 @@ filter-library = Filter your library
 filter-album = Filter album tracks
 filter-artist-songs = Filter this artist's songs
 filter-reset = Reset filters
+filter-range = { $name }: { $low } – { $high }
+filter-remove = Remove filter: { $name }
+filter-summary = { $shown } of { $total } songs
 filter-duration = Duration
 filter-year = Year
 filter-tracks = Tracks
@@ -256,6 +259,16 @@ count-tracks =
     { $count ->
         [one] { $count } track
        *[other] { $count } tracks
+    }
+count-albums =
+    { $count ->
+        [one] { $count } album
+       *[other] { $count } albums
+    }
+count-artists =
+    { $count ->
+        [one] { $count } artist
+       *[other] { $count } artists
     }
 count-stations =
     { $count ->

@@ -916,9 +916,9 @@ impl PlayerBarIsland {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AccountIcon {
     /// The same person icon for every account.
-    #[default]
     Default,
     /// The logo of the provider in use, in the color of the icons beside it.
+    #[default]
     Provider,
     /// The picture of the signed-in account.
     Profile,

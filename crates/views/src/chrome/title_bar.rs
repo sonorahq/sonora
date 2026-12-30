@@ -11,8 +11,8 @@ use gpui::{
     relative, svg,
 };
 use gpui::{
-    AnyView, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Rems, Render,
+    Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Rems, Render,
 };
 use ui::TrafficLightControls;
 use ui::WindowControls;
@@ -39,8 +39,6 @@ use state::{
 };
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
-/// The rule between the current screen's controls and the account and sidebar segment.
-const SEGMENT_RULE: Pixels = px(1.);
 /// How large a provider's logo draws on the account button. A logo fills its whole box where the
 /// icons beside it keep a margin, so it takes less than their 16 pixels.
 const ACCOUNT_LOGO: Pixels = px(14.);
@@ -79,7 +77,6 @@ pub(crate) struct TitleBarOptions {
     pub border: bool,
     /// Gives the bar the chrome's colour, for a shell whose page lies on it as a sheet.
     pub sheet: bool,
-    pub content: Option<AnyView>,
     /// Lets the fullscreen ambient background show through behind the controls.
     pub transparent: bool,
 }
@@ -92,7 +89,6 @@ impl Default for TitleBarOptions {
             sidebar_right: None,
             border: true,
             sheet: false,
-            content: None,
             transparent: false,
         }
     }
@@ -319,30 +315,6 @@ impl TitleBar {
         )
     }
 
-    fn lyrics_toggle(&self, open: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                Button::new("sidebar-right-toggle")
-                    .ghost()
-                    .small()
-                    .barred()
-                    .icon(match open {
-                        true => "icons/panel-right-close.svg",
-                        false => "icons/panel-right-open.svg",
-                    })
-                    .tooltip("nav-sidebar-right")
-                    .aria_expanded(open)
-                    .on_click(
-                        cx.listener(|_, _, _, cx| cx.emit(TitleBarEvent::ToggleSidebarRight)),
-                    ),
-            )
-    }
-
     /// Keeps one submenu state for every provider that keeps an account per server and has one,
     /// or whose sign-in reaches several accounts or channels, and drops the states of providers
     /// that no longer do.
@@ -543,19 +515,6 @@ impl TitleBar {
             )
     }
 
-    /// The thin upright rule that sets the account and sidebar segment apart from the controls
-    /// of the current screen.
-    fn segment_rule(cx: &App) -> impl IntoElement {
-        let theme = cx.theme();
-
-        div()
-            .flex_none()
-            .w(SEGMENT_RULE)
-            .h(theme.metrics.control_small / 2.)
-            .mx_1()
-            .bg(theme.border)
-    }
-
     fn toggle(&self) -> impl IntoElement {
         let icon = match self.options.sidebar_open {
             true => "icons/panel-left-close.svg",
@@ -594,11 +553,6 @@ impl Render for TitleBar {
         let theme = cx.theme();
         let height = ui::snapped(theme.metrics.title_bar, window);
         let navigation = self.options.navigation;
-        let sidebar_right = self
-            .options
-            .sidebar_right
-            .filter(|_| SidebarRight::available(window));
-        let content = self.options.content.clone();
         let window_fullscreen = window.is_fullscreen();
         let settings = self.settings.read(cx);
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -726,16 +680,12 @@ impl Render for TitleBar {
                                 .child(self.downloads.clone()),
                         )
                     })
-                    .map(|this| match (navigation, content) {
-                        (true, Some(content)) => this.child(content).child(Self::segment_rule(cx)),
-                        (_, content) => this.children(content),
-                    })
-                    .map(|this| match navigation || sidebar_right.is_some() {
+                    .map(|this| match navigation {
                         true => this.pr_1(),
                         false => this.pr_3(),
                     }),
             )
-            .when(navigation || sidebar_right.is_some(), |this| {
+            .when(navigation, |this| {
                 this.child(
                     div()
                         .flex()
@@ -743,12 +693,8 @@ impl Render for TitleBar {
                         .items_center()
                         .gap_1()
                         .pr_3()
-                        // The end slot stands right beside the account button, past the rule after
-                        // the current screen's controls, so it stays put as they come and go.
-                        .when(navigation, |this| this.child(end).child(self.account(cx)))
-                        .when_some(sidebar_right, |this, open| {
-                            this.child(self.lyrics_toggle(open, cx))
-                        }),
+                        .child(end)
+                        .child(self.account(cx)),
                 )
             })
             .when(decorated && !leading, |this| {

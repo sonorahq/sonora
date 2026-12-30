@@ -186,7 +186,7 @@ impl RadioView {
     }
 
     /// The page's hero, with New station and, once there are stations, Export beside it.
-    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn header(&self, cx: &mut Context<Self>) -> PageHero {
         let count = self.stations.read(cx).stations().len();
         let exportable = self.stations.read(cx).any();
 
@@ -211,7 +211,7 @@ impl RadioView {
                         .on_click(|_, _, cx| export(cx)),
                 )
             })
-            .into_any_element()
+            .tools(self.toolbar.clone())
     }
 
     /// What stands in for the stations when there are none to show, or `None` while they load.
@@ -405,12 +405,11 @@ impl Render for RadioView {
         let page = Page::new("radio-page", &self.scrollbar)
             .pt(inset)
             .pb(inset)
-            // The list meets the hero the way every other track table does, and only cards keep
-            // a gap below it
-            .child(
-                Stage::new(self.header(cx), &self.scrollbar)
-                    .accent()
-                    .when(mode == Mode::Grid, |stage| stage.pb(inset)),
+            .sticky_header(
+                Stage::backdrop(&self.scrollbar).accent(),
+                self.header(cx),
+                window,
+                cx,
             )
             .map(|page| match mode {
                 Mode::Grid => page.child(self.cards(&shown, &dial, moving, window, cx)),
@@ -462,21 +461,13 @@ impl Tooled for RadioView {
     fn tools(&self, cx: &App) -> Vec<Tool> {
         let viewed = self.me.clone();
 
-        vec![
-            Tool::new(
-                "new-station",
-                Button::new("new-station")
-                    .icon("icons/plus.svg")
-                    .tooltip("station-create")
-                    .small()
-                    .barred()
-                    .ghost()
-                    .on_click(|_, window, cx| StationEditor::open(StationEdit::Create, window, cx)),
-            ),
-            tools::views(&self.popovers, self.mode(cx), move |mode, cx| {
+        vec![tools::views(
+            &self.popovers,
+            self.mode(cx),
+            move |mode, cx| {
                 viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-            }),
-        ]
+            },
+        )]
     }
 }
 

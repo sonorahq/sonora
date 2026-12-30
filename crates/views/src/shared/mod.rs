@@ -28,6 +28,7 @@ pub(crate) mod nav;
 pub(crate) mod now_playing;
 pub(crate) mod overlay;
 pub(crate) mod page;
+pub(crate) mod page_head;
 pub(crate) mod part;
 pub(crate) mod person_row;
 pub(crate) mod picks;

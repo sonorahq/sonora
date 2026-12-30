@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, ClickEvent, Context, Corners, Entity, EntityId, FocusHandle,
+    AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, EntityId, FocusHandle,
     FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels,
     Point, Render, ScrollEvent, SharedString, SpringConfig, SpringState, Stateful, StyleRefinement,
     Task, TextShadow,
@@ -1561,14 +1561,13 @@ fn explicit_badge(id: &'static str, named: bool) -> impl IntoElement {
 }
 
 impl Shell for FullscreenView {
-    fn title_bar(&self, _content: Option<AnyView>, cx: &App) -> TitleBarOptions {
+    fn title_bar(&self, cx: &App) -> TitleBarOptions {
         TitleBarOptions {
             navigation: false,
             sidebar_open: false,
             sidebar_right: None,
             border: false,
             sheet: false,
-            content: None,
             transparent: ambient::shown(cx),
         }
     }

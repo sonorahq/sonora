@@ -68,6 +68,10 @@ const TEXT_SHADOW_STRENGTH: f32 = 0.5;
 /// The room the title's clip leaves around its line, so the widest shadow fades out before the
 /// clip cuts it.
 const SHADOW_ROOM: Pixels = px(TEXT_SHADOW[1] * 2.);
+/// The room an open search field leaves the title of a compact header.
+const TITLE_ROOM: Pixels = px(120.);
+/// How wide the icon of a tool draws.
+const TOOL_ICON: Pixels = px(16.);
 /// The space between the buttons in a row of hero actions.
 pub(crate) const ACTION_GAP: Rems = rems(0.5);
 /// The name a clickable hero cover is seen under, for the cover viewer to fly from and back to.
@@ -480,7 +484,9 @@ pub(crate) struct PageHero {
     eyebrow: Option<SharedString>,
     meta: Option<HeroMetaStrip>,
     /// The hero's buttons, in the order they stand under the meta at rest.
-    actions: Vec<AnyElement>,
+    actions: Vec<Action>,
+    /// The controls of the list under the hero, see [`PageHero::tools`].
+    tools: Option<AnyElement>,
     circle: bool,
     explicit: bool,
     drag_start: Option<DragStart>,
@@ -546,6 +552,7 @@ impl PageHero {
             eyebrow: None,
             meta: None,
             actions: Vec::new(),
+            tools: None,
             circle: false,
             explicit: false,
             drag_start: None,
@@ -660,7 +667,25 @@ impl PageHero {
     /// that order under the meta. Folded into a page's compact header they stand against its
     /// right edge in the reverse order, so the first of them, Play, ends the row there.
     pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
-        self.actions.push(action.into_any_element());
+        self.actions.push(Action::lasting(action));
+        self
+    }
+
+    /// Adds buttons that stand only while the hero is at rest, for those the overflow menu also
+    /// offers. The compact header leaves them out, so the tools and Play keep their room.
+    pub(crate) fn resting_actions<E: IntoElement>(
+        mut self,
+        actions: impl IntoIterator<Item = E>,
+    ) -> Self {
+        self.actions
+            .extend(actions.into_iter().map(Action::resting));
+        self
+    }
+
+    /// Stands the controls of the list under the hero at the right end of its actions. As the
+    /// hero folds they glide up to the left of the actions at the right edge, in sight all the way.
+    pub(crate) fn tools(mut self, tools: impl IntoElement) -> Self {
+        self.tools = Some(tools.into_any_element());
         self
     }
 
@@ -668,7 +693,7 @@ impl PageHero {
     /// when it holds one.
     pub(crate) fn actions<E: IntoElement>(mut self, actions: impl IntoIterator<Item = E>) -> Self {
         self.actions
-            .extend(actions.into_iter().map(IntoElement::into_any_element));
+            .extend(actions.into_iter().map(Action::lasting));
         self
     }
 
@@ -797,6 +822,7 @@ impl RenderOnce for PageHero {
                     title: skeleton_line(title_size).max_w_full().child(title),
                     meta: Some(skeleton_line(theme.text(META)).child(meta)),
                     actions: Some(Actions::known(actions, ACTION_SKELETON)),
+                    tools: None,
                 }
                 .place(&pose, &folding, window),
                 None => column
@@ -937,6 +963,14 @@ impl RenderOnce for PageHero {
                                 .meta
                                 .map(|strip| meta(strip.one_line(SHADOW_ROOM).sunk(pose.sunk))),
                             actions,
+                            tools: self.tools.map(|tools| {
+                                Tools::measured(
+                                    tools,
+                                    (self.id.clone(), "hero-tools-width"),
+                                    window,
+                                    cx,
+                                )
+                            }),
                         }
                         .place(&pose, &folding, window)
                     }
@@ -944,8 +978,17 @@ impl RenderOnce for PageHero {
                         .children(eyebrow)
                         .child(title)
                         .children(self.meta.map(meta))
-                        .when(!self.actions.is_empty(), |column| {
-                            column.child(div().pt(ACTIONS_LIFT).child(action_row(self.actions)))
+                        .when(!self.actions.is_empty() || self.tools.is_some(), |column| {
+                            let actions = self.actions.into_iter().map(|action| action.element);
+                            column.child(
+                                div()
+                                    .pt(ACTIONS_LIFT)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(action_row(actions))
+                                    .children(self.tools),
+                            )
                         }),
                 }
             })
@@ -1038,6 +1081,9 @@ struct Pose {
     edge: f32,
     edge_top: Pixels,
     slide: Pixels,
+    /// Where the list's tools stand on their way from the actions under the meta to those at the
+    /// right edge.
+    tools_top: Pixels,
     /// How much of the room the actions at the right edge take the text gives up, from 0 while
     /// they stand nowhere to 1 before they start to show.
     beside: f32,
@@ -1054,12 +1100,13 @@ struct Pose {
 
 impl Pose {
     /// The places that stand on whole device pixels at either end of a fold.
-    const PLACES: [fn(&mut Self) -> &mut Pixels; 6] = [
+    const PLACES: [fn(&mut Self) -> &mut Pixels; 7] = [
         |pose| &mut pose.cover_top,
         |pose| &mut pose.title_top,
         |pose| &mut pose.meta_top,
         |pose| &mut pose.below_top,
         |pose| &mut pose.edge_top,
+        |pose| &mut pose.tools_top,
         |pose| &mut pose.eyebrow_foot,
     ];
 }
@@ -1070,15 +1117,57 @@ struct Column {
     title: Div,
     meta: Option<Div>,
     actions: Option<Actions>,
+    tools: Option<Tools>,
+}
+
+/// One of a hero's buttons.
+struct Action {
+    element: AnyElement,
+    /// Whether the compact header leaves the button out, see [`PageHero::resting_actions`].
+    resting: bool,
+}
+
+impl Action {
+    fn lasting(element: impl IntoElement) -> Self {
+        Self {
+            element: element.into_any_element(),
+            resting: false,
+        }
+    }
+
+    fn resting(element: impl IntoElement) -> Self {
+        Self {
+            resting: true,
+            ..Self::lasting(element)
+        }
+    }
+}
+
+/// How wide a row stands under the meta and at the right edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Spans {
+    below: Option<Pixels>,
+    edge: Option<Pixels>,
 }
 
 /// A folding hero's buttons, and how wide their row stands.
 struct Actions {
-    buttons: Vec<AnyElement>,
-    /// How wide the row stands, unknown until it has been laid out once.
+    buttons: Vec<Action>,
+    /// How wide the row stands at the right edge, unknown until a row has been laid out once.
     width: Option<Pixels>,
+    /// How wide the row stands under the meta.
+    below: Option<Pixels>,
+    /// How much wider the row under the meta stands than the one at the edge.
+    dropped: Pixels,
     /// Where the row reports its width once laid out, when it is not known up front.
-    measured: Option<Entity<Option<Pixels>>>,
+    measured: Option<Entity<Spans>>,
+}
+
+/// The controls of the list under a folding hero, and how wide they stand.
+struct Tools {
+    element: AnyElement,
+    width: Option<Pixels>,
+    measured: Entity<Option<Pixels>>,
 }
 
 impl Folding {
@@ -1252,6 +1341,13 @@ impl Folding {
         let leaving = smoothstep(linear / ACTIONS_OUT);
         let coming = smoothstep((linear - ACTIONS_IN) / ACTIONS_IN_SPAN);
         let fade = smoothstep(linear / EYEBROW_FADE);
+        // The actions stand off the foot at rest, where the text's settle does not reach.
+        let below_top = text_bottom - self.settle * (1. - eased)
+            + self.spacing
+            + self.lift * (1. - ACTIONS_CLOSE * leaving)
+            - ACTIONS_DRIFT * leaving;
+        let edge_top = (art - self.control) / 2.;
+        let rising = smoothstep((linear - ACTIONS_OUT) / (1. - ACTIONS_OUT));
         Pose {
             height: pad_top + art + pad_bottom,
             pad_top,
@@ -1271,13 +1367,10 @@ impl Folding {
             scaling: linear > 0. && linear < 1. && self.title.0 != self.title.1,
             meta_top,
             below: 1. - leaving,
-            // The actions stand off the foot at rest, where the text's settle does not reach.
-            below_top: text_bottom - self.settle * (1. - eased)
-                + self.spacing
-                + self.lift * (1. - ACTIONS_CLOSE * leaving)
-                - ACTIONS_DRIFT * leaving,
+            below_top,
             edge: coming,
-            edge_top: (art - self.control) / 2.,
+            edge_top,
+            tools_top: lerp(below_top, edge_top, rising),
             slide: ACTIONS_SLIDE * (1. - coming),
             beside: smoothstep((linear - ACTIONS_OUT) / (ACTIONS_IN - ACTIONS_OUT)),
             grown: (self.cover - cover) + (self.gap - gap),
@@ -1293,10 +1386,24 @@ impl Column {
     /// Stands the parts where `pose` puts them, the text at the left, which keeps clear of the
     /// actions wherever they stand at the right edge.
     fn place(self, pose: &Pose, folding: &Folding, window: &Window) -> Div {
-        let actions = self
+        let edge = self
             .actions
             .as_ref()
             .map(|actions| actions.width.unwrap_or_default());
+        let below = self
+            .actions
+            .as_ref()
+            .and_then(|actions| actions.below)
+            .unwrap_or_default();
+        let tools = self
+            .tools
+            .as_ref()
+            .map(|tools| tools.width.unwrap_or_default() + folding.aside);
+        // The text clears the tools as well, which stand to the left of the edge's actions.
+        let actions = match (edge, tools) {
+            (None, None) => None,
+            (edge, tools) => Some(edge.unwrap_or_default() + tools.unwrap_or_default()),
+        };
         let reach = actions.map_or(Pixels::ZERO, |width| width + folding.aside);
         let beside = reach * pose.beside;
         let (meta_right, meta_clip) = folding.meta_bounds(pose, actions);
@@ -1353,6 +1460,56 @@ impl Column {
                     .child(meta.absolute().top(room).left(room).right(-overhang))
             }))
             .children(self.actions.map(|actions| actions.place(pose)))
+            .children(self.tools.map(|tools| {
+                let beside = edge.map_or(Pixels::ZERO, |width| width + folding.aside / 2.);
+                // At rest the last icon, rather than the room around it, ends on the list's edge.
+                let overhang = tools_overhang(folding.control);
+                tools
+                    .place(folding.control)
+                    .top(pose.tools_top)
+                    // An open search field gives way to the actions under the meta, then to the
+                    // start of the title.
+                    .left(lerp(below + folding.aside, TITLE_ROOM, pose.beside))
+                    .right(folding.whole(lerp(-overhang, beside, pose.beside)))
+            }))
+    }
+}
+
+impl Tools {
+    /// Tools whose width is kept under `key`, so the text makes way for them.
+    fn measured(
+        element: AnyElement,
+        key: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let measured = window.use_keyed_state(key, cx, |_, _| None);
+        Self {
+            element,
+            width: *measured.read(cx),
+            measured,
+        }
+    }
+
+    /// The tools against the right end of the room they are given, `height` tall.
+    fn place(self, height: Pixels) -> Div {
+        let measured = self.measured;
+        div()
+            .absolute()
+            .h(height)
+            .flex()
+            .items_center()
+            .justify_end()
+            .child(self.element)
+            .on_children_prepainted(move |bounds, _, cx| {
+                let laid = bounds.first().map(|bounds| bounds.size.width);
+                if laid.is_some() && *measured.read(cx) != laid {
+                    measured.update(cx, |width, cx| {
+                        *width = laid;
+                        cx.notify();
+                    });
+                }
+            })
     }
 }
 
@@ -1360,15 +1517,25 @@ impl Actions {
     /// Buttons whose row reports its width to the state kept under `key`, so the text makes way
     /// for it by as much from the next frame on.
     fn measured(
-        buttons: Vec<AnyElement>,
+        buttons: Vec<Action>,
         key: impl Into<ElementId>,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let measured = window.use_keyed_state(key, cx, |_, _| None);
+        let measured = window.use_keyed_state(key, cx, |_, _| Spans::default());
+        let spans = *measured.read(cx);
+        // Every button that stays behind is an icon on its own, as wide as it is tall.
+        let resting = buttons.iter().filter(|action| action.resting).count() as f32;
+        let step = cx.theme().metrics.control + ACTION_GAP.to_pixels(window.rem_size());
+        let dropped = step * resting;
         Self {
             buttons,
-            width: *measured.read(cx),
+            width: spans
+                .below
+                .map(|width| (width - dropped).max(Pixels::ZERO))
+                .or(spans.edge),
+            below: spans.below,
+            dropped,
             measured: Some(measured),
         }
     }
@@ -1376,8 +1543,10 @@ impl Actions {
     /// One element `width` wide standing in for the buttons, as a skeleton does.
     fn known(element: impl IntoElement, width: Pixels) -> Self {
         Self {
-            buttons: vec![element.into_any_element()],
+            buttons: vec![Action::lasting(element)],
             width: Some(width),
+            below: Some(width),
+            dropped: Pixels::ZERO,
             measured: None,
         }
     }
@@ -1388,13 +1557,17 @@ impl Actions {
     /// between pixels. A row the text has not made way for yet, since it was never measured,
     /// stands unseen for the frame it takes.
     fn place(self, pose: &Pose) -> Div {
-        let (row, alpha) = match pose.edge > 0. {
+        let edge = pose.edge > 0.;
+        let dropped = self.dropped;
+        let (row, alpha) = match edge {
             false => (
                 div()
                     .absolute()
                     .left_0()
                     .top(pose.below_top)
-                    .child(action_row(self.buttons)),
+                    .child(action_row(
+                        self.buttons.into_iter().map(|action| action.element),
+                    )),
                 pose.below,
             ),
             true => (
@@ -1402,7 +1575,13 @@ impl Actions {
                     .absolute()
                     .right(-pose.slide)
                     .top(pose.edge_top)
-                    .child(action_row(self.buttons.into_iter().rev())),
+                    .child(action_row(
+                        self.buttons
+                            .into_iter()
+                            .rev()
+                            .filter(|action| !action.resting)
+                            .map(|action| action.element),
+                    )),
                 match self.width {
                     Some(_) => pose.edge,
                     None => 0.,
@@ -1417,10 +1596,22 @@ impl Actions {
                 let Some(bounds) = bounds.first() else {
                     return;
                 };
-                let laid = Some(bounds.size.width);
-                if *measured.read(cx) != laid {
-                    measured.update(cx, |width, cx| {
-                        *width = laid;
+                let laid = bounds.size.width;
+                // The row not on show follows the one that is, since they hold the same buttons
+                // but for those that stay behind.
+                let spans = match edge {
+                    true => Spans {
+                        below: Some(laid + dropped),
+                        edge: Some(laid),
+                    },
+                    false => Spans {
+                        below: Some(laid),
+                        edge: Some((laid - dropped).max(Pixels::ZERO)),
+                    },
+                };
+                if *measured.read(cx) != spans {
+                    measured.update(cx, |kept, cx| {
+                        *kept = spans;
                         cx.notify();
                     });
                 }
@@ -1437,6 +1628,11 @@ fn action_row(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
         .items_center()
         .gap(ACTION_GAP)
         .children(buttons)
+}
+
+/// How far a row of tools `control` tall reaches past the edge its last icon ends on.
+pub(crate) fn tools_overhang(control: Pixels) -> Pixels {
+    (control - TOOL_ICON) / 2.
 }
 
 /// The height of one line of text at `size`, on the device pixel the text system lays it out
