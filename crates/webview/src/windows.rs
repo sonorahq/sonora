@@ -10,11 +10,13 @@ use anyhow::{Context as _, Result};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, GetAvailableCoreWebView2BrowserVersionString,
     ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller, ICoreWebView2Environment10,
+    ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR,
-    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    ExecuteScriptCompletedHandler, GetCookiesCompletedHandler,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler,
+    GetCookiesCompletedHandler,
 };
 use windows::Win32::Foundation::{E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -28,6 +30,11 @@ use windows::core::{GUID, Interface as _, PCWSTR, PWSTR, w};
 
 use crate::native::{Fetch, HEIGHT, MIN_HEIGHT, MIN_WIDTH, Reading, WIDTH};
 use crate::{Cookie, Target};
+
+/// Turns off device bound sessions. With them on, Google ties a sign-in to a key that is deleted
+/// with the window's private profile, and the cookies stop working within hours.
+const BROWSER_ARGUMENTS: &str =
+    "--disable-features=DeviceBoundSessions,EnableBoundSessionCredentials";
 
 pub(crate) fn supported() -> bool {
     true
@@ -237,15 +244,24 @@ fn begin_environment(
         },
     ));
     let folder = user_data_folder()?;
+    let options = environment_options();
     unsafe {
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
             PCWSTR(folder.as_ptr()),
-            None,
+            &options,
             &handler,
         )
     }
     .context("cannot start the WebView2 environment")
+}
+
+/// The options every window starts WebView2 with. They must be the same for all of them, since
+/// WebView2 refuses a second environment on the same data folder with other options.
+fn environment_options() -> ICoreWebView2EnvironmentOptions {
+    let options = CoreWebView2EnvironmentOptions::default();
+    unsafe { options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_owned()) };
+    options.into()
 }
 
 /// Sonora's own cache folder for WebView2's browser state, as a wide string. WebView2 otherwise

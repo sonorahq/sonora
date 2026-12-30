@@ -438,8 +438,6 @@ settings-romanized-lyrics-detail = Zobrazuje místně vytvořenou výslovnost pr
 settings-romanization-writing-systems = Písmové systémy
 settings-lyrics-priority = Priorita poskytovatelů
 settings-lyrics-priority-detail = Sonora zobrazí synchronizovaný text z nejvýše postaveného zdroje, který ho má
-settings-lyrics-word-synced-first = Upřednostnit texty po slovech
-settings-lyrics-word-synced-first-detail = Nejdřív zobrazit text časovaný slovo po slově, i ze zdroje níže v seznamu
 settings-lyrics-providers-detail = Vyber služby, ve kterých se mají hledat texty písní
 settings-lyrics-providers-selected = { $count ->
     [one] Vybrán { $count } poskytovatel

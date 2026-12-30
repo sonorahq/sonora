@@ -467,8 +467,6 @@ settings-romanized-first = متن به خط لاتین بالای متن اصل�
 settings-romanized-first-detail = متن به خط لاتین را خط اصلی کنید و متن اصلی را زیر آن نشان دهید
 settings-lyrics-priority = اولویت ارائه‌دهنده
 settings-lyrics-priority-detail = Sonora متن ترانه همگام‌شده را از بالاترین منبعی که آن را دارد نشان می‌دهد
-settings-lyrics-word-synced-first = اولویت با متن کلمه‌به‌کلمه
-settings-lyrics-word-synced-first-detail = متن زمان‌بندی‌شدهٔ کلمه‌به‌کلمه را اول نشان بده، حتی اگر از منبعی پایین‌تر در فهرست باشد
 settings-lyrics-providers-detail = مشخص کنید در کدام سرویس‌ها به دنبال متن ترانه بگردید
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } انتخاب‌شده

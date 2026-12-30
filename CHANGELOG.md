@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Animated covers from Subsonic servers play on the player and headers.
 - Lyrics follow the seek bar while you drag it.
 - Choose a separate font for lyrics.
+- Prioritize duet lyrics over the order of your lyrics sources.
 - Pick Fluid or Classic for the seek and volume bars.
 - Create smart playlists, folders and imports from the New playlist button.
 - Filter your playlists down to smart ones on Navidrome and Plex.
@@ -86,6 +87,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A song's radio no longer plays that song again.
 - Shuffled playlists keep all their songs after a restart.
 - Quick picks on Home fill up even if you have no liked songs.
+- YouTube Music sign-ins on Windows no longer expire within hours.
+- Songs you play on Spotify show in your Spotify history again.
+- Shuffle leaves played songs alone, and turning it off restores the order.
 
 ## [0.55.2] - 2026-12-27
 

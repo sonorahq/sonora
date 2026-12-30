@@ -420,8 +420,6 @@ settings-romanized-lyrics-detail = Hiện cách phát âm được tạo cục b
 settings-romanization-writing-systems = Hệ chữ viết
 settings-lyrics-priority = Thứ tự ưu tiên dịch vụ
 settings-lyrics-priority-detail = Sonora hiển thị lời bài hát đồng bộ từ nguồn cao nhất có lời
-settings-lyrics-word-synced-first = Ưu tiên lời bài hát đồng bộ theo từng từ
-settings-lyrics-word-synced-first-detail = Hiện trước lời bài hát được căn thời gian theo từng từ, kể cả từ nguồn thấp hơn trong danh sách
 settings-lyrics-providers-detail =Chọn các dịch vụ dùng để tìm lời bài hát
 settings-lyrics-providers-selected = { $count ->
    *[other] Đã chọn { $count }
