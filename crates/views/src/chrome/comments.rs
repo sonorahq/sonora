@@ -1507,7 +1507,7 @@ impl Pops {
             .detach();
         cx.observe(&playback, |this, _, cx| this.keep_up(cx))
             .detach();
-        Self {
+        let mut this = Self {
             pops: Vec::new(),
             track: None,
             last: Duration::ZERO,
@@ -1521,7 +1521,10 @@ impl Pops {
             runs: Vec::new(),
             ran: (0, 0),
             beat: None,
-        }
+        };
+        // a song may be playing already, and then neither of the two notifies
+        this.keep_up(cx);
+        this
     }
 
     /// Checks playback every `BEAT` for as long as it can pass a comment or one is up, and once
