@@ -125,6 +125,17 @@ pub(super) struct CreditItem {
 }
 
 impl BodyPlan {
+    /// Whether the song moves nothing in the body but the sung rows, which redraw on their own.
+    pub(super) fn only_sings(&self) -> bool {
+        self.rows.iter().all(|item| match item {
+            Item::Verse(verse) => {
+                matches!(verse.standing, Standing::Sung(_)) || verse.look.position.is_none()
+            }
+            Item::Break(_) => false,
+            Item::Spare(_) | Item::Folded | Item::Credit(_) => true,
+        })
+    }
+
     /// Whether the body drawn from `self` can stand for one drawn from `next`, but for the sung
     /// rows of both, which redraw on their own.
     pub(super) fn alike(&self, next: &Self) -> bool {

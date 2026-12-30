@@ -1,5 +1,6 @@
-//! When anything on a karaoke sheet moves with the song. Between those stretches every frame
-//! would draw what the last one did, so the sheet sleeps through the gaps.
+//! When anything on a karaoke sheet moves with the song, and when that is only the sweep over the
+//! sung words. While nothing moves the sheet sleeps, since every frame would draw what the last
+//! one did. While only the sweep does, the sung rows follow the song without the sheet.
 
 use std::time::Duration;
 
@@ -27,8 +28,14 @@ pub(super) struct Tempo {
     pub(super) stirs: Stirs,
 }
 
-/// The stretches of a song in which something on its sheet moves, in order and apart.
-pub(super) struct Stirs(Vec<Span>);
+/// When something on the sheet of a song moves, and when it moves as more than the sweep.
+pub(super) struct Stirs {
+    /// The stretches in which something moves, in order and apart.
+    moving: Vec<Span>,
+    /// The stretches in which a [`LineState`] changes, as one line takes over from another or
+    /// fades out of the lead, in the order they start in.
+    turns: Vec<Span>,
+}
 
 /// What the sheet does at one position of the song.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +117,7 @@ impl Stirs {
     /// and of the texts under them. They may be longer than what moves but never shorter.
     fn new(lines: &[LyricsLine], reading: Reading, (pace, under): (f32, f32)) -> Self {
         let mut spans: Vec<Span> = Vec::new();
+        let mut turns: Vec<Span> = Vec::new();
         for line in lines {
             let mut text = |wording: Wording, start: Duration, pace: f32| {
                 if let Some(words) = wording.words {
@@ -131,7 +139,7 @@ impl Stirs {
             }
             let own = own_sung_end(line);
             // the line fades from its own end on and is drawn plain once its tail is over
-            spans.extend(own.map(|end| (end, end + Motion::Control.span())));
+            turns.extend(own.map(|end| (end, end + Motion::Control.span())));
             let moments = [Some(line.start), line.sung_end()]
                 .into_iter()
                 .chain([own.map(|end| end + karaoke_tail())])
@@ -140,8 +148,10 @@ impl Stirs {
                         .iter()
                         .flat_map(|lane| [Some(lane.start), lane.sung_end()]),
                 );
-            spans.extend(moments.flatten().map(|at| (at, at)));
+            turns.extend(moments.flatten().map(|at| (at, at)));
         }
+        turns.sort_unstable();
+        spans.extend_from_slice(&turns);
         spans.sort_unstable();
         let mut merged: Vec<Span> = Vec::new();
         for (start, end) in spans {
@@ -151,13 +161,24 @@ impl Stirs {
                 _ => merged.push((start, end)),
             }
         }
-        Self(merged)
+        Self {
+            moving: merged,
+            turns,
+        }
+    }
+
+    /// Whether nothing but the sweep moves on the sheet from one position to the other, both
+    /// included, so the rows drawn at one of them hold at the other.
+    pub(super) fn only_sweeps(&self, from: Duration, to: Duration) -> bool {
+        let (from, to) = (from.min(to), from.max(to));
+        let next = self.turns.partition_point(|&(start, _)| start <= to);
+        !self.turns[..next].iter().any(|&(_, end)| end >= from)
     }
 
     /// What the sheet does at `position`.
     pub(super) fn at(&self, position: Duration) -> Stir {
-        let next = self.0.partition_point(|&(_, end)| end < position);
-        match self.0.get(next) {
+        let next = self.moving.partition_point(|&(_, end)| end < position);
+        match self.moving.get(next) {
             Some(&(start, _)) if start <= position => Stir::Now,
             Some(&(start, _)) => Stir::In(start - position),
             None => Stir::Over,
@@ -246,6 +267,26 @@ mod tests {
             assert_eq!(states(&lines, at), states(&lines, at + wait), "{at:?}");
         }
         assert!(slept > 2000, "only slept through {slept} of 6000 steps");
+    }
+
+    #[test]
+    fn rows_follow_the_song_alone_only_while_their_lines_stand_as_they_are() {
+        let lines = song();
+        let stirs = Tempo::new((0, Reading::default()), &lines).stirs;
+        let mut alone = 0;
+        // a frame, a late frame and a seek ahead
+        for (step, gap) in (0..6000).flat_map(|step| [8, 100, 900].map(|gap| (step, gap))) {
+            let (from, to) = (ms(step * 5), ms(step * 5 + gap));
+            if stirs.only_sweeps(from, to) {
+                alone += 1;
+                assert_eq!(
+                    states(&lines, from),
+                    states(&lines, to),
+                    "{from:?} to {to:?}"
+                );
+            }
+        }
+        assert!(alone > 9000, "only alone in {alone} of 18000 steps");
     }
 
     #[test]

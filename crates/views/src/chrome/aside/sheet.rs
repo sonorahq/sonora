@@ -25,6 +25,7 @@ use ui::{
 
 use crate::chrome::{Chrome, PlayerBar};
 use crate::root::lyrics_font;
+use crate::shared::animation::on_song_frame;
 use crate::shared::{effects, quiet};
 
 use super::body::{
@@ -285,6 +286,11 @@ pub(crate) struct LyricsSheet {
     /// Draws the sheet again at the moment kept with it, for a karaoke that moves on a timer or
     /// does not move until then.
     waking: Option<(Instant, Task<()>)>,
+    /// Where the song stood as the sung rows last drew, while nothing but their sweep moves. The
+    /// rows then follow the song by themselves, and the sheet is left out of the frame.
+    alone: Option<Duration>,
+    /// Whether [`Self::sing`] runs at the start of the next frame of the song.
+    singing: bool,
     showed: bool,
     /// The sheet's lines with only their letters kept, to tell which lines a better sheet rewrites.
     readings: Vec<String>,
@@ -472,6 +478,8 @@ impl LyricsSheet {
             sinking: None,
             swept_frame: Instant::now(),
             waking: None,
+            alone: None,
+            singing: false,
             showed: false,
             readings: Vec::new(),
             rewritten: HashSet::new(),
@@ -663,35 +671,89 @@ impl LyricsSheet {
     /// Asks for the next frame of something that moves on its own, the karaoke sweep or a plain
     /// sheet scrolling with the song.
     fn keep_moving(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let saved = match window.is_window_active() {
-            true => None,
-            false => self.settings.read(cx).battery_saver(),
-        };
         // Rising letters and a plain sheet move a pixel or two over a second, which only reads as
         // smooth on every frame the display draws. A timer of its own beats against the display and stutters.
-        if saved.is_none() && ui::motion::animates(cx) {
+        if self.in_step(window, cx) {
             window.request_animation_frame();
             return;
         }
-        let interval = KARAOKE_FRAME.max(saved.unwrap_or_default());
+        let saved = self.saved(window, cx).unwrap_or_default();
+        let interval = KARAOKE_FRAME.max(saved);
         self.wake_in(interval.saturating_sub(self.swept_frame.elapsed()), cx);
     }
 
-    /// Asks for the next frame of the karaoke at `position`, or for one once something on it moves
-    /// again. A seek or a pause draws the sheet by itself, which decides anew.
-    fn keep_singing(
+    /// How long the battery saver has a frame of the sheet wait, `None` where it does not.
+    fn saved(&self, window: &Window, cx: &App) -> Option<Duration> {
+        match window.is_window_active() {
+            true => None,
+            false => self.settings.read(cx).battery_saver(),
+        }
+    }
+
+    /// Whether what moves on its own is drawn on the frames of the display rather than on a timer.
+    fn in_step(&self, window: &Window, cx: &App) -> bool {
+        self.saved(window, cx).is_none() && ui::motion::animates(cx)
+    }
+
+    /// Whether the karaoke moves at `position`. Where it does not, the sheet draws again once it
+    /// does. A seek or a pause draws the sheet by itself, which decides anew.
+    fn sweeps(
         &mut self,
         lines: &[LyricsLine],
         reading: Reading,
         position: Duration,
-        window: &Window,
         cx: &mut Context<Self>,
-    ) {
-        match self.tempo(lines, reading, cx).stirs.at(position) {
-            Stir::Now => self.keep_moving(window, cx),
-            Stir::In(wait) => self.wake_in(wait, cx),
-            Stir::Over => {}
+    ) -> bool {
+        let stir = self.tempo(lines, reading, cx).stirs.at(position);
+        if let Stir::In(wait) = stir {
+            self.wake_in(wait, cx);
         }
+        stir == Stir::Now
+    }
+
+    /// Has the sung rows move on in the next frame of the song while they follow it alone. A sung
+    /// row calls it as it draws.
+    pub(super) fn sing_on(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.alone.is_none() || std::mem::replace(&mut self.singing, true) {
+            return;
+        }
+        let sheet = cx.weak_entity();
+        on_song_frame(window, move |window, cx| {
+            sheet.update(cx, |sheet, cx| sheet.sing(window, cx)).ok();
+        });
+    }
+
+    /// Moves the sung rows on to where the song stands now and has only those draw. Once anything
+    /// else moves with the song the sheet draws instead, which works out its rows anew.
+    fn sing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.singing = false;
+        // a sheet that drew since asks for its own frames
+        let Some(from) = self.alone.take() else {
+            return;
+        };
+        let place = self.playback.read(cx).shown_place(cx);
+        let sweeps = self.tempo.as_ref().is_some_and(|Tempo { stirs, .. }| {
+            stirs.only_sweeps(from, place.at) && stirs.at(place.at) == Stir::Now
+        });
+        if !place.flows || !sweeps || !self.follows_alone(window, cx) {
+            self.panel.redraw(cx);
+            return;
+        }
+        self.alone = Some(place.at);
+        self.drawn = Instant::now();
+        self.word_views.turn();
+        for row in self.live_rows.values() {
+            row.update(cx, |row, cx| {
+                row.sing(place.at);
+                cx.notify();
+            });
+        }
+    }
+
+    /// Whether the sheet stands still around its sung rows and draws them in step with the display,
+    /// so they may follow the song without it.
+    fn follows_alone(&self, window: &Window, cx: &App) -> bool {
+        self.pinned && self.pinning.is_none() && self.in_step(window, cx)
     }
 
     /// Draws the sheet again after `wait`, unless it is going to sooner.
@@ -854,6 +916,8 @@ impl LyricsSheet {
     }
 
     fn verses(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.alone = None;
+        self.word_views.turn();
         let theme = *cx.theme();
         let place = self.playback.read(cx).shown_place(cx);
         let Place {
@@ -1078,20 +1142,19 @@ impl LyricsSheet {
         self.settled.clear();
 
         let mut drifting = false;
+        let mut sweeps = false;
         // The rows of a synced sheet, which its body builds.
         let mut items: Vec<Item> = Vec::new();
         let mut body = match (&lines, &state) {
             (Some(lines), _) => {
                 let active_line = sung_line(lines, position);
-                if singing
+                sweeps = singing
                     && karaoke_effects
                     && lines.iter().enumerate().any(|(index, line)| {
                         line.worded()
                             && primary_karaoke_visible(line, Some(index) == active_line, position)
                     })
-                {
-                    self.keep_singing(lines, reading, position, window, cx);
-                }
+                    && self.sweeps(lines, reading, position, cx);
                 match std::mem::take(&mut self.adopting) || !animations {
                     true => self.leads.settle(active_line),
                     false => self.leads.follow(active_line),
@@ -1486,7 +1549,6 @@ impl LyricsSheet {
         if drifting {
             window.request_animation_frame();
         }
-        self.word_views.finish();
 
         let (over, under) = match &lines {
             Some(lines) => self.verse_slack(lyric_row_count(lines), &slots, window, cx),
@@ -1514,8 +1576,13 @@ impl LyricsSheet {
             self.row_slots = slots;
             let bar = self.verse_bar.read(cx);
             let moving = drifting || rewrapped || self.aiming || bar.gliding();
-            let scroll = (scroll.offset(), scroll.max_offset().y, bar.presentation());
-            return self.plan_body(items, look, scroll, moving, window, cx);
+            let plan = BodyPlan {
+                rows: items,
+                scroller: look,
+                scroll: (scroll.offset(), scroll.max_offset().y, bar.presentation()),
+                moving,
+            };
+            return self.plan_body(plan, sweeps.then_some(position), window, cx);
         }
         self.body = None;
         self.live_rows.clear();
@@ -1526,25 +1593,19 @@ impl LyricsSheet {
     }
 
     /// Settles what the body of a synced sheet holds this frame and answers the body. It replays
-    /// when nothing but its sung rows changed since it last drew, and those redraw alone.
+    /// when nothing but its sung rows changed since it last drew, and those redraw alone. While
+    /// the karaoke `sweeps` over them they go on so without the sheet, or the sheet draws again.
     fn plan_body(
         &mut self,
-        rows: Vec<Item>,
-        scroller: ScrollerLook,
-        scroll: (gpui::Point<Pixels>, Pixels, gpui::Point<Pixels>),
-        moving: bool,
+        plan: BodyPlan,
+        sweeps: Option<Duration>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let plan = BodyPlan {
-            rows,
-            scroller,
-            scroll,
-            moving,
-        };
         let mut stale = self.body.as_ref().is_none_or(|was| !was.alike(&plan));
         let sheet = cx.entity().downgrade();
         let mut live = HashMap::new();
+        let mut sung = false;
         for item in &plan.rows {
             let Item::Verse(verse) = item else {
                 continue;
@@ -1558,12 +1619,21 @@ impl LyricsSheet {
                 .remove(&index)
                 .unwrap_or_else(|| cx.new(|_| VerseRow::new(sheet.clone(), &verse.look)));
             let changed = view.update(cx, |row, _| row.set_look(&verse.look));
+            sung |= changed;
             if changed && !stale && !window.redraw_island_now(view.entity_id()) {
                 stale = true;
             }
             live.insert(index, view);
         }
         self.live_rows = live;
+        // A body that replays comes out the same until something but the sweep moves, and a row
+        // that draws now asks for the frames after this one.
+        let alone = !stale && sung && plan.only_sings() && self.follows_alone(window, cx);
+        match sweeps {
+            Some(position) if alone => self.alone = Some(position),
+            Some(_) => self.keep_moving(window, cx),
+            None => {}
+        }
         self.body = Some(plan);
         self.body_view
             .clone()
