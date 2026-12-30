@@ -404,6 +404,8 @@ impl Comments {
             self.chosen = None;
         }
         self.follow(cx);
+        // what follows playback for the panel starts and stops with it
+        cx.notify();
     }
 
     /// Reads the next page of the listing, unless one is on its way or none is left.
