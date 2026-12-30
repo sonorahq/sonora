@@ -156,7 +156,8 @@ pub(crate) struct HeroMetaStrip {
     items: Vec<MetaItem>,
     /// The room kept around a strip held to one line, see [`HeroMetaStrip::one_line`].
     one_line: Option<Pixels>,
-    /// How far the lead has sunk into the colour of the facts after it, from 0 to 1.
+    /// How far the lead has sunk into the colour of the facts after it, from 0 to 1. Those facts
+    /// fade out along with it.
     sunk: f32,
 }
 
@@ -188,8 +189,9 @@ impl HeroMetaStrip {
         self
     }
 
-    /// Sinks the lead into the colour of the other facts by `sunk`. A folded header stands the
-    /// strip right under the title, where two bright names would compete.
+    /// Sinks the lead into the colour of the other facts by `sunk` and fades those facts out. A
+    /// folded header stands the strip right under the title, where two bright names would compete
+    /// and more than the lead is clutter. A strip without a lead keeps its facts.
     fn sunk(mut self, sunk: f32) -> Self {
         self.sunk = sunk;
         self
@@ -223,7 +225,15 @@ impl RenderOnce for HeroMetaStrip {
             });
 
         let lead = mix(theme.foreground, theme.muted_foreground, self.sunk);
+        let led = self
+            .items
+            .iter()
+            .any(|item| matches!(item, MetaItem::Lead(_)));
         for (index, item) in self.items.into_iter().enumerate() {
+            let fading = led && !matches!(item, MetaItem::Lead(_));
+            if fading && self.sunk >= 1. {
+                continue;
+            }
             let item = match item {
                 MetaItem::Lead(draw) => draw(lead),
                 MetaItem::Text(text) => Label::new(text)
@@ -238,6 +248,9 @@ impl RenderOnce for HeroMetaStrip {
                     .flex_none()
                     .items_center()
                     .gap_1()
+                    .when(fading && self.sunk > 0., |this| {
+                        this.opacity(1. - self.sunk)
+                    })
                     .when(index > 0, |this| this.child("·"))
                     .child(item),
             );
