@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::motion::{STEP_STALL, Sprung, paced, spring};
-use crate::soft::{Lane, Laned, SOFT};
+use crate::soft::{Lane, Laned};
 use crate::tooltip::{DELAY, Perch, Tooltip};
 
 /// How far apart the end of a line and its own beginning behind it are.
@@ -341,7 +341,7 @@ impl Runout {
 impl Strip {
     /// The lane a line at rest in `bounds` is painted in.
     pub(crate) fn lane(&self, bounds: Bounds<Pixels>) -> Lane {
-        let (left, right) = self.edges(0.);
+        let (left, right) = self.hidden(bounds.size.width, Pixels::ZERO);
         Lane {
             bounds,
             left,
@@ -364,19 +364,20 @@ impl Strip {
         self.width + window.pixel_snap(GAP)
     }
 
-    /// How much of the full fade the left and the right side have when the beginning has `lead`.
-    fn edges(&self, lead: f32) -> (f32, f32) {
+    /// How much is hidden past the left and the right side of `room` when the line is `lead` away
+    /// from the nearest beginning.
+    fn hidden(&self, room: Pixels, lead: Pixels) -> (Pixels, Pixels) {
+        let end = (self.width - room).max(Pixels::ZERO) + lead;
         match self.rtl {
-            true => (1., lead),
-            false => (lead, 1.),
+            true => (end, lead),
+            false => (lead, end),
         }
     }
 
     /// The line `way` along to its next beginning, filling the room it is put in.
     fn at(&self, way: Pixels, window: &mut Window, cx: &mut App) -> Laned {
         let span = self.span(window);
-        let lead = (way.min(span - way) / SOFT).clamp(0., 1.);
-        let (left, right) = self.edges(lead);
+        let lead = way.min(span - way).max(Pixels::ZERO);
         let line = (self.content)(Copy::Line, window, cx);
         let copy = (self.content)(Copy::Behind, window, cx);
         // Both stand in one box from the first frame, so the copy starts on the pixel grid with
@@ -404,7 +405,8 @@ impl Strip {
                     .child(copy),
             );
         let room = div().relative().size_full().child(strip);
-        Laned::new(room, left, right, self.layered)
+        let strip = self.clone();
+        Laned::new(room, self.layered, move |room| strip.hidden(room, lead))
     }
 }
 
