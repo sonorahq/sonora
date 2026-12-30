@@ -425,8 +425,6 @@ settings-romanized-lyrics-detail = Показувати локально зіб�
 settings-romanization-writing-systems = Системи письма
 settings-lyrics-priority = Пріоритет джерел
 settings-lyrics-priority-detail = Sonora показує синхронізований текст із найвищого джерела, яке його має
-settings-lyrics-word-synced-first = Спершу тексти з таймінгами слів
-settings-lyrics-word-synced-first-detail = Показувати текст із таймінгами слово за словом першим, навіть якщо його джерело нижче у списку
 settings-lyrics-providers-detail = Виберіть сервіси для пошуку текстів пісень
 settings-lyrics-providers-selected = { $count ->
     [one] Вибрано { $count } джерело

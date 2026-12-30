@@ -484,8 +484,11 @@ settings-romanized-first = Romanization above the original
 settings-romanized-first-detail = Make the romanized text the main line and show the original below it
 settings-lyrics-priority = Provider priority
 settings-lyrics-priority-detail = Sonora shows synced lyrics from the highest source that has them
-settings-lyrics-word-synced-first = Prioritize word-synced lyrics
-settings-lyrics-word-synced-first-detail = Show lyrics timed word by word first, even from a source lower in the list
+settings-lyrics-preference = Prioritize
+settings-lyrics-preference-detail = Word-synced and duet lyrics can come from a source lower in the list. Songs without duet lyrics use word-synced ones.
+settings-lyrics-preference-source-order = Source order
+settings-lyrics-preference-word-synced = Word-synced lyrics
+settings-lyrics-preference-duets = Duet lyrics
 settings-lyrics-providers-detail =Choose which services to search for lyrics
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } selected

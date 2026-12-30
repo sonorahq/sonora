@@ -38,6 +38,7 @@ use logic::lyrics::sources::{
     LYRICS_SOURCES, RomanizationScripts, lyrics_priority, place_lyrics_provider,
 };
 use logic::queue::gap_target;
+use lyrics::Preference;
 use lyrics::romanize::{Reading, Scripts};
 use music::{Codec, Quality, Transcode, WritingSystem};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
@@ -708,6 +709,8 @@ struct Lyrics {
     /// come from. The source order then only settles lyrics of the same kind. It took a new key
     /// when it came on by default, so settings saved while it was off pick up the new default.
     prefer_word_synced: bool,
+    /// Whether lyrics that tell the singers apart are shown ahead of the word-synced ones too.
+    prefer_duets: bool,
     local_files: bool,
     karaoke: bool,
     blur: bool,
@@ -1182,6 +1185,7 @@ impl Default for Lyrics {
             },
             priority: lyrics_priority(&[]),
             prefer_word_synced: true,
+            prefer_duets: false,
             local_files: true,
             karaoke: true,
             blur: true,
@@ -1933,9 +1937,14 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    /// Whether lyrics timed word by word are shown ahead of any others, whatever their source.
-    pub fn lyrics_word_synced_first(&self) -> bool {
-        self.values.lyrics.prefer_word_synced
+    /// The kind of lyrics shown ahead of any others, whatever their source.
+    pub fn lyrics_preference(&self) -> Preference {
+        let lyrics = &self.values.lyrics;
+        match (lyrics.prefer_duets, lyrics.prefer_word_synced) {
+            (true, _) => Preference::Duets,
+            (false, true) => Preference::WordSynced,
+            (false, false) => Preference::SourceOrder,
+        }
     }
 
     pub fn lyrics_provider_enabled(&self, provider: &str) -> bool {
@@ -2770,8 +2779,9 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_lyrics_word_synced_first(&mut self, first: bool, cx: &mut Context<Self>) {
-        self.values.lyrics.prefer_word_synced = first;
+    pub fn set_lyrics_preference(&mut self, preference: Preference, cx: &mut Context<Self>) {
+        self.values.lyrics.prefer_word_synced = preference != Preference::SourceOrder;
+        self.values.lyrics.prefer_duets = preference == Preference::Duets;
         self.schedule_save(cx);
     }
 
