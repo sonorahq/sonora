@@ -39,6 +39,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Windows installer shows the privacy policy.
 - Put the Sessions button in the title bar or the sidebar.
 - Add, change or remove a local song's cover in the tag editor.
+- Edit a song's lyrics in the tag editor, or load them from a text file.
 
 ### Changed
 

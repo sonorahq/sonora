@@ -295,6 +295,7 @@ tags-edit-title = Edit tags
 tags-sheet-song = Song
 tags-sheet-album = Album
 tags-sheet-details = Details
+tags-sheet-lyrics = Lyrics
 tags-title = Title
 tags-artist = Artist
 tags-artists = Artists
@@ -318,6 +319,8 @@ tags-cover = Cover
 tags-cover-choose = Choose cover picture
 tags-cover-remove = Remove cover
 tags-cover-too-large = This picture is larger than 10 MB
+tags-lyrics = Lyrics
+tags-lyrics-from-file = Lyrics from file
 
 # New releases
 releases-eyebrow = From artists you follow
