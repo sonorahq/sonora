@@ -339,6 +339,9 @@ impl TagEditor {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
+        if self.picking_cover.is_some() || self.lyrics_busy() {
+            return;
+        }
         let TagState::Ready(held) = self.tags.read(cx).state() else {
             return;
         };
@@ -360,6 +363,11 @@ impl TagEditor {
         self.tags
             .update(cx, |tags, cx| tags.save(edited, cover, cx));
         cx.notify();
+    }
+
+    /// Whether picking a lyrics file is under way, while the lyrics field is off.
+    fn lyrics_busy(&self) -> bool {
+        self.picking_lyrics.is_some()
     }
 
     /// Adds an empty field below the others of `credit` and puts the caret in it.
@@ -419,6 +427,7 @@ impl TagEditor {
             })
             .ok();
         }));
+        cx.notify();
     }
 
     fn remove_cover(&mut self, cx: &mut Context<Self>) {
@@ -463,6 +472,7 @@ impl TagEditor {
             })
             .ok();
         }));
+        cx.notify();
     }
 
     fn sheets(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -563,14 +573,19 @@ impl TagEditor {
                 })),
                 Row::Names(credit) => form.fields(self.name_fields(*credit, cx)),
                 Row::Cover => form.child(self.cover_editor(cx)),
-                Row::Lyrics => form
-                    .child(self.lyrics_editor(cx))
-                    .placed([self.lyrics.read(cx).focus_handle(cx)]),
+                Row::Lyrics => {
+                    let form = form.child(self.lyrics_editor(cx));
+                    match self.lyrics_busy() {
+                        true => form,
+                        false => form.placed([self.lyrics.read(cx).focus_handle(cx)]),
+                    }
+                }
             },
         )
     }
 
     fn lyrics_editor(&self, cx: &Context<Self>) -> impl IntoElement {
+        let busy = self.lyrics_busy();
         div()
             .flex()
             .flex_col()
@@ -593,7 +608,7 @@ impl TagEditor {
                         .small()
                         .icon("icons/file-music.svg")
                         .label(t!("tags-lyrics-from-file"))
-                        .disabled(self.picking_lyrics.is_some())
+                        .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.lyrics_from_file(cx))),
                 ),
             )
@@ -644,7 +659,7 @@ impl TagEditor {
             Row::Fields(fields) => fields.first().map(|field| &self.inputs[field.slot()]),
             Row::Names(credit) => self.names[credit.slot()].first(),
             Row::Cover => None,
-            Row::Lyrics => Some(&self.lyrics),
+            Row::Lyrics => (!self.lyrics_busy()).then_some(&self.lyrics),
         });
         if let Some(first) = first {
             first.update(cx, |input, cx| input.focus(window, cx));
@@ -683,6 +698,9 @@ impl Render for TagEditor {
         if let Some(pending) = pending {
             self.fill(&pending, cx);
         }
+        let lyrics_busy = self.lyrics_busy();
+        self.lyrics
+            .update(cx, |input, cx| input.set_disabled(lyrics_busy, cx));
 
         div()
             .absolute()
@@ -732,7 +750,9 @@ impl Render for TagEditor {
                         Button::new("save-tag-edit")
                             .primary()
                             .label(t!("common-save"))
-                            .disabled(!ready || saving)
+                            .disabled(
+                                !ready || saving || lyrics_busy || self.picking_cover.is_some(),
+                            )
                             .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
                     )
                     .on_dismiss(cx.listener(|this, _, window, cx| this.close(window, cx)))
