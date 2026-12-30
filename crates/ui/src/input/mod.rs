@@ -563,6 +563,9 @@ pub struct Input {
     fills: bool,
     last_layout: Option<TextLayout>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// Visible room and text overflow last drawn by a single-line field, so a resize that
+    /// leaves the caret still can still bring it into view.
+    last_view: Option<(Pixels, Pixels)>,
     content_height: Pixels,
     /// Caret last drawn, `None` after an edit at a still caret.
     caret: Option<usize>,
@@ -613,6 +616,7 @@ impl Input {
             fills: false,
             last_layout: None,
             last_bounds: None,
+            last_view: None,
             content_height: Pixels::ZERO,
             caret: None,
             caret_downstream: true,

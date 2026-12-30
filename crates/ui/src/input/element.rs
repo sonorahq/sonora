@@ -69,6 +69,8 @@ struct Painted {
     layout: Option<TextLayout>,
     caret: Option<PaintQuad>,
     selection: Vec<PaintQuad>,
+    /// The room and overflow of a single-line field's last paint.
+    view: Option<(Pixels, Pixels)>,
 }
 
 /// The boxes covering the selected stretch, between consecutive caret stops in visual
@@ -263,6 +265,7 @@ impl Element for Text {
             window.request_animation_frame();
         }
 
+        let mut view = None;
         let origin = match input.multiline {
             true => {
                 if moved && let Some(bar) = &self.bar {
@@ -295,10 +298,12 @@ impl Element for Text {
                     .first()
                     .map_or(Pixels::ZERO, |line| line.shaped.width());
                 let overflow = (line_width - room).max(Pixels::ZERO);
+                view = Some((room, overflow));
+                let view_changed = input.last_view != view;
                 input.hscroll.max.set(overflow);
                 input.glide.sync(&input.hscroll);
                 let mut scroll = (-input.hscroll.offset().x).clamp(Pixels::ZERO, overflow);
-                if moved {
+                if moved || view_changed {
                     let mut wanted = scroll;
                     if caret_at.x - wanted > room {
                         wanted = caret_at.x - room;
@@ -357,6 +362,7 @@ impl Element for Text {
             layout: Some(layout),
             caret,
             selection,
+            view,
         }
     }
 
@@ -424,6 +430,7 @@ impl Element for Text {
                 cx.notify();
             }
             input.caret = Some(input.cursor());
+            input.last_view = painted.view;
             input.last_layout = (!input.content.is_empty()).then_some(layout);
             let painted = Bounds::from_corners(origin, bounds.bottom_right());
             let before = input.last_bounds.replace(painted);

@@ -56,8 +56,8 @@ type HoverGuard = Rc<dyn Fn(bool, AnyWindowHandle, &mut App)>;
 type ScrollGuard = Rc<dyn Fn(Pixels, &mut App) -> Option<Pixels>>;
 
 /// The scrollbar middle-button auto-scrolling drives now, one for the whole app. A window
-/// closing clears it, so a latched auto-scroll in a closed window cannot swallow wheel
-/// events in windows that stay open.
+/// closing cancels it, so neither a closed window nor an orphaned grip can keep scrolling or
+/// swallow wheel events in windows that stay open.
 #[derive(Default)]
 pub struct MiddleScroll {
     active: Option<WeakEntity<Scrollbar>>,
@@ -910,7 +910,7 @@ impl MiddleScroll {
         if !cx.default_global::<MiddleScroll>().watching_close {
             cx.default_global::<MiddleScroll>().watching_close = true;
             cx.on_window_closed(|cx, _| {
-                cx.default_global::<MiddleScroll>().active = None;
+                MiddleScroll::cancel(cx);
             })
             .detach();
         }
