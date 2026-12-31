@@ -91,7 +91,7 @@ impl Plate {
                     .smooth(corner)
                     .opacity(shown)
             }))
-            .child(outline(corner, |_| true));
+            .child(outline(corner, |_, _| true));
         let (plate, lit) = match pressable {
             true => plate.glow_level(&id, false, 1., window, cx),
             false => (plate, 0.),
@@ -191,6 +191,6 @@ pub(crate) fn plate_thumb(
                     .object_fit(ObjectFit::Cover)
                     .smooth(corner),
             )
-            .child(outline(corner, |_| true))
+            .child(outline(corner, |_, _| true))
         })
 }
