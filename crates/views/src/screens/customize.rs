@@ -126,7 +126,7 @@ impl Render for CustomizeView {
             .items_center()
             .p(theme.metrics.inset)
             .pt(theme.metrics.inset * TOP)
-            .pb(Chrome::foot_room(theme.metrics.inset, cx))
+            .pb(Chrome::bottom(cx) + theme.metrics.inset)
             .child(
                 div()
                     .flex()

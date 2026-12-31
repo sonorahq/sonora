@@ -348,8 +348,6 @@ pub(crate) struct Chrome {
     reserved_right: Pixels,
     /// The part of a page covered by the translucent player bar.
     player_bottom: Pixels,
-    /// How far up from a page's foot the bar and the blur over it reach.
-    player_reach: Pixels,
     /// Whether the bar is an island standing on the sheet clear of both sidebars.
     island_clear: bool,
     /// How round each corner of the page's sheet is once every sidebar has landed.
@@ -463,14 +461,6 @@ impl Chrome {
         Self::get(cx).player_bottom
     }
 
-    /// The room a page with `pad` of its own at the foot keeps after its last item, so the item
-    /// can rise above the player bar and clear of the blur the page passes through under an
-    /// island.
-    pub fn foot_room(pad: Pixels, cx: &App) -> Pixels {
-        let chrome = Self::get(cx);
-        (chrome.player_bottom + pad).max(chrome.player_reach)
-    }
-
     /// How much of a sidebar's foot the player bar covers: what it covers of a page when it runs
     /// under the sidebar, nothing while it stands as an island clear of it.
     pub fn sidebar_bottom(cx: &App) -> Pixels {
@@ -511,13 +501,11 @@ impl Chrome {
         });
     }
 
-    /// Publishes the player bar's overlap after its responsive height has been resolved, and how
-    /// far up the page the blur over it reaches.
-    pub(crate) fn set_bottom(bottom: Pixels, reach: Pixels, cx: &mut App) {
+    /// Publishes the player bar's overlap after its responsive height has been resolved.
+    pub(crate) fn set_bottom(bottom: Pixels, cx: &mut App) {
         Self::entity(cx).update(cx, |chrome, cx| {
-            if (chrome.player_bottom, chrome.player_reach) != (bottom, reach) {
+            if chrome.player_bottom != bottom {
                 chrome.player_bottom = bottom;
-                chrome.player_reach = reach;
                 cx.notify();
                 cx.refresh_windows();
             }
