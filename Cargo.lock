@@ -112,7 +112,7 @@ dependencies = [
 [[package]]
 name = "agent"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 
 [[package]]
 name = "ahash"
@@ -303,7 +303,7 @@ dependencies = [
 [[package]]
 name = "apple"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -343,7 +343,7 @@ dependencies = [
 [[package]]
 name = "archive"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -407,7 +407,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 [[package]]
 name = "artwork"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "agent",
  "anyhow",
@@ -1775,7 +1775,7 @@ dependencies = [
 [[package]]
 name = "deezer"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "agent",
  "anyhow",
@@ -2088,7 +2088,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 [[package]]
 name = "engine"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3859,7 +3859,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jellyfin"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "agent",
  "anyhow",
@@ -4236,7 +4236,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 [[package]]
 name = "local"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4318,7 +4318,7 @@ dependencies = [
 [[package]]
 name = "logic"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "deunicode",
@@ -4377,7 +4377,7 @@ dependencies = [
 [[package]]
 name = "lyric-sources"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "agent",
  "anyhow",
@@ -4398,7 +4398,7 @@ dependencies = [
 [[package]]
 name = "lyrics"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "deunicode",
@@ -4673,7 +4673,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 [[package]]
 name = "music"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5801,7 +5801,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "plex"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "agent",
  "anyhow",
@@ -6722,7 +6722,7 @@ dependencies = [
 [[package]]
 name = "rooms"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "futures",
@@ -7040,7 +7040,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "scrobble"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "agent",
  "anyhow",
@@ -7411,7 +7411,7 @@ dependencies = [
 [[package]]
 name = "soloist"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7498,7 +7498,7 @@ dependencies = [
 [[package]]
 name = "sound"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "aes",
  "agent",
@@ -7537,7 +7537,7 @@ dependencies = [
 [[package]]
 name = "soundcloud"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "agent",
  "anyhow",
@@ -7636,7 +7636,7 @@ dependencies = [
 [[package]]
 name = "spotify"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "aes",
  "agent",
@@ -7747,7 +7747,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "storage"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -7822,7 +7822,7 @@ dependencies = [
 [[package]]
 name = "subsonic"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7873,7 +7873,7 @@ dependencies = [
 [[package]]
 name = "symphonia"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "lazy_static",
  "symphonia-bundle-flac",
@@ -7904,7 +7904,7 @@ dependencies = [
 [[package]]
 name = "symphonia-bundle-flac"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "log",
  "symphonia-common",
@@ -7915,7 +7915,7 @@ dependencies = [
 [[package]]
 name = "symphonia-bundle-mp3"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "lazy_static",
  "log",
@@ -7925,7 +7925,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-aac"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "lazy_static",
  "log",
@@ -7936,7 +7936,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-alac"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "log",
  "symphonia-common",
@@ -7946,7 +7946,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-pcm"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "log",
  "symphonia-core",
@@ -7955,7 +7955,7 @@ dependencies = [
 [[package]]
 name = "symphonia-codec-vorbis"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "log",
  "symphonia-common",
@@ -7965,7 +7965,7 @@ dependencies = [
 [[package]]
 name = "symphonia-common"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "log",
  "symphonia-core",
@@ -7975,7 +7975,7 @@ dependencies = [
 [[package]]
 name = "symphonia-core"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -7988,7 +7988,7 @@ dependencies = [
 [[package]]
 name = "symphonia-format-isomp4"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "log",
  "symphonia-common",
@@ -7999,7 +7999,7 @@ dependencies = [
 [[package]]
 name = "symphonia-format-mkv"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "lazy_static",
  "log",
@@ -8010,7 +8010,7 @@ dependencies = [
 [[package]]
 name = "symphonia-format-ogg"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "log",
  "symphonia-common",
@@ -8021,7 +8021,7 @@ dependencies = [
 [[package]]
 name = "symphonia-format-riff"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "extended",
  "log",
@@ -8032,7 +8032,7 @@ dependencies = [
 [[package]]
 name = "symphonia-metadata"
 version = "0.6.1"
-source = "git+https://github.com/sonorahq/Symphonia?rev=b8600e881fdecd27a77925b7f74119efa8630c3a#b8600e881fdecd27a77925b7f74119efa8630c3a"
+source = "git+https://github.com/sonorahq/Symphonia?rev=6e60503b6484994a980b9af21f087bf054e76669#6e60503b6484994a980b9af21f087bf054e76669"
 dependencies = [
  "lazy_static",
  "log",
@@ -8201,7 +8201,7 @@ dependencies = [
 [[package]]
 name = "tidal"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "agent",
  "anyhow",
@@ -8335,7 +8335,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 [[package]]
 name = "tls"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "log",
  "reqwest 0.13.5",
@@ -9539,7 +9539,7 @@ checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 [[package]]
 name = "widevine"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "agent",
  "anyhow",
@@ -10028,7 +10028,7 @@ dependencies = [
 [[package]]
 name = "youtube"
 version = "0.55.1"
-source = "git+https://github.com/sonorahq/sonora-core?rev=094416c6e459faa9a3485276859ce344fef5c27b#094416c6e459faa9a3485276859ce344fef5c27b"
+source = "git+https://github.com/sonorahq/sonora-core?rev=9f3fcab722162cb5ad1f983c549c8d2ffe172ead#9f3fcab722162cb5ad1f983c549c8d2ffe172ead"
 dependencies = [
  "anyhow",
  "async-trait",
