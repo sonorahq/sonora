@@ -244,6 +244,7 @@ impl ReleasesView {
         Deck::new("releases-deck")
             .rows(heights)
             .gap(gap)
+            .replayed()
             .draw(move |index, _, cx| {
                 let Some(row) = rows.get(index).copied() else {
                     return div().into_any_element();

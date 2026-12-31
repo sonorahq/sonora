@@ -378,7 +378,7 @@ impl SearchView {
                     .aria_selected(true)
                     .aria_active_descendant()
             })
-            .when_some(self.transport(hit, &me, cx), |card, (playing, play)| {
+            .when_some(self.transport(hit, &me), |card, (playing, play)| {
                 card.play(playing, play)
             })
             .when_some(hit.pin(), Pinnable::pin)

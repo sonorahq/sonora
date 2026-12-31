@@ -15,7 +15,7 @@ use i18n::t;
 use music::features::{ArtistBios, BannerShape, Playcounts};
 use music::{ItemId, ReleaseType, SavedArtist, Track};
 use router::{Destination, navigate};
-use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
+use state::{AppSettings, ArtistDetail, Origin, Playback, PlaybackStatus, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
 use ui::{
@@ -38,9 +38,7 @@ use crate::shared::picks::Picks;
 use crate::shared::shelved::Shelved;
 use crate::shared::shelves::{CardRail, PagedHead};
 use crate::shared::stage::Stage;
-use crate::shared::tracks::{
-    PlaybackStatus, TrackSource, TrackTable as _, Tracks, playback_status,
-};
+use crate::shared::tracks::{TrackSource, TrackTable as _, Tracks};
 use crate::shared::trouble;
 use crate::shared::unfold::unfold;
 
@@ -207,10 +205,10 @@ impl ArtistView {
             cx.notify();
         })
         .detach();
-        let current_playback = playback_status(&playback, cx);
+        let current_playback = PlaybackStatus::of(playback.read(cx), cx);
         let artist_id = detail.read(cx).id().cloned();
         cx.observe(&playback, |this, playback, cx| {
-            if !this.playback_status.changed(&playback, cx) {
+            if !this.playback_status.follow(playback.read(cx), cx) {
                 return;
             }
             this.table.update(cx, |table, cx| table.refresh(cx));
@@ -690,6 +688,7 @@ impl ArtistView {
                     .rows(std::iter::repeat_n(height, rows))
                     .gap(gap)
                     .on_measure(move |top, _, _| lead.set(Some(top)))
+                    .replayed()
                     .draw(move |row, _, cx| {
                         let Some(view) = opened.upgrade() else {
                             return div().into_any_element();

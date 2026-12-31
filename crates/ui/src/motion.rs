@@ -698,14 +698,18 @@ pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
     }
 
     /// Feeds `glow` from the pointer over the element, for a highlight that something else
-    /// paints from [`Glow::fading_level`], and tells `heard` so that it draws again. The element
-    /// takes no other `on_hover`.
+    /// paints from [`Glow::fading_level`], and tells `heard` so that it draws again. Nobody
+    /// observing `glow` hears of it, and the element takes no other `on_hover`.
     fn glow_for(
         self,
         glow: Entity<Glow>,
         heard: impl Fn(&bool, &mut Window, &mut App) + 'static,
     ) -> Self {
-        hearing(self, glow, Some(Box::new(heard)))
+        self.hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(move |hovered, window, cx| {
+                glow.update(cx, |glow, _| glow.hover(*hovered));
+                heard(hovered, window, cx);
+            })
     }
 
     /// Fills the element with `fill` under the pointer at once, and lets the fill fade back to

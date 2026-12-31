@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::artwork::cover_palette;
-use crate::artwork::{Artwork, Avatar};
+use crate::artwork::{Artwork, Avatar, prefetching};
 use crate::button::Button;
 use crate::clipped_text::ClippedText;
 use crate::glass::{Glass, blurring};
@@ -613,6 +613,10 @@ impl RenderOnce for Card {
                 .when(accent, Artwork::accent)
                 .into_any_element(),
         };
+        // A tile whose row is only prefetched is laid out for its cover to load.
+        if tile.is_some() && prefetching() {
+            return base.w(art).child(leading);
+        }
         let leading = match glyph.filter(|_| !loading) {
             None => leading,
             Some(glyph) => crate::artwork::marked(leading, art, corner, glyph, cx),

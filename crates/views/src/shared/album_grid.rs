@@ -8,6 +8,7 @@ use gpui::{
 use music::Album;
 use music::ItemId;
 use state::Playback;
+use ui::Fed as _;
 
 use crate::chrome::Chrome;
 use crate::shared::cards;
@@ -198,7 +199,7 @@ pub(crate) struct AlbumTile {
 impl AlbumTile {
     /// Shows `look` from the next render, answering whether it differs from what the tile
     /// showed. The grid sets it while it draws, when a notify would only land a frame late, so
-    /// the grid draws a changed tile without its cache instead.
+    /// the grid draws a changed tile as stale instead.
     fn show(&mut self, look: TileLook) -> bool {
         if self.look == look {
             return false;
@@ -222,91 +223,46 @@ impl Render for AlbumTile {
     }
 }
 
-/// The album tiles of one grid by album id, kept for as long as the grid draws them. A tile
-/// the grid left out since the last `sweep` is dropped by the next one.
-pub(crate) struct AlbumTiles {
-    prefix: &'static str,
-    tiles: HashMap<ItemId, Kept>,
-    /// Counts the sweeps, so a tile knows whether the grid drew it since the last one.
-    turn: u64,
-}
-
-/// A tile and the sweep turn the grid last drew it on.
-struct Kept {
-    tile: Entity<AlbumTile>,
-    turn: u64,
-}
+/// The album tiles a row of cards drew last, by album id.
+#[derive(Default)]
+struct AlbumTiles(HashMap<ItemId, Entity<AlbumTile>>);
 
 impl AlbumTiles {
-    pub(crate) fn new(prefix: &'static str) -> Self {
-        Self {
-            prefix,
-            tiles: HashMap::new(),
-            turn: 0,
-        }
-    }
-
-    /// Drops the tiles the grid did not draw since the last sweep, which are the ones that
-    /// left the rows on screen and the row prefetched past them. The owner sweeps each time it
-    /// renders, before its grid draws again.
-    pub(crate) fn sweep(&mut self) {
-        let turn = self.turn;
-        self.tiles.retain(|_, kept| kept.turn == turn);
-        self.turn += 1;
-    }
-
-    /// A row of cards showing `looks` laid out by `layout`, each one `height` tall, from the
-    /// tiles kept for those albums or new ones for the albums without.
-    pub(crate) fn row(
+    /// The tiles showing `looks` in order, each with whether its look changed, from the tiles the
+    /// row had for those albums and new ones for the albums without. The others are dropped.
+    fn show(
         &mut self,
-        layout: CardLayout,
-        height: Pixels,
+        prefix: &'static str,
         looks: Vec<TileLook>,
         playback: &Entity<Playback>,
         cx: &mut App,
-    ) -> AlbumGrid {
-        let prefix = self.prefix;
-        let turn = self.turn;
-        let tiles = looks
+    ) -> Vec<(Entity<AlbumTile>, bool)> {
+        let mut before = std::mem::take(&mut self.0);
+        looks
             .into_iter()
             .map(|look| {
-                let made = |look: TileLook, cx: &mut App| {
-                    cx.new(|_| AlbumTile {
-                        prefix,
-                        look,
-                        playback: playback.clone(),
-                    })
-                };
-                match self.tiles.get_mut(&look.album.id) {
-                    // An album listed twice gets a tile of its own each time, since one view
-                    // cannot be drawn in two places.
-                    Some(kept) if kept.turn == turn => (made(look, cx), false),
-                    Some(kept) => {
-                        kept.turn = turn;
-                        let changed = kept.tile.update(cx, |tile, _| tile.show(look));
-                        (kept.tile.clone(), changed)
+                let id = look.album.id.clone();
+                // An album listed twice finds its tile taken and gets one of its own each time,
+                // since one view cannot be drawn in two places.
+                let (tile, changed) = match before.remove(&id) {
+                    Some(tile) => {
+                        let changed = tile.update(cx, |tile, _| tile.show(look));
+                        (tile, changed)
                     }
                     None => {
-                        let id = look.album.id.clone();
-                        let tile = made(look, cx);
-                        self.tiles.insert(
-                            id,
-                            Kept {
-                                tile: tile.clone(),
-                                turn,
-                            },
-                        );
+                        let playback = playback.clone();
+                        let tile = cx.new(|_| AlbumTile {
+                            prefix,
+                            look,
+                            playback,
+                        });
                         (tile, false)
                     }
-                }
+                };
+                self.0.insert(id, tile.clone());
+                (tile, changed)
             })
-            .collect();
-
-        AlbumGrid {
-            layout,
-            height,
-            tiles,
-        }
+            .collect()
     }
 }
 
@@ -314,46 +270,66 @@ impl AlbumTiles {
 /// that only moved, as a scroll moves them, replays moved.
 #[derive(IntoElement)]
 pub(crate) struct AlbumGrid {
+    prefix: &'static str,
     layout: CardLayout,
     height: Pixels,
-    /// The tiles in order, each with whether its look changed this frame.
-    tiles: Vec<(Entity<AlbumTile>, bool)>,
+    looks: Vec<TileLook>,
+    playback: Entity<Playback>,
+}
+
+impl AlbumGrid {
+    /// A row of cards showing `looks` laid out by `layout`, each one `height` tall, whose element
+    /// ids start with `prefix`.
+    pub(crate) fn new(
+        prefix: &'static str,
+        layout: CardLayout,
+        height: Pixels,
+        looks: Vec<TileLook>,
+        playback: Entity<Playback>,
+    ) -> Self {
+        Self {
+            prefix,
+            layout,
+            height,
+            looks,
+            playback,
+        }
+    }
 }
 
 impl RenderOnce for AlbumGrid {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
+            prefix,
             layout,
             height,
-            tiles,
+            looks,
+            playback,
         } = self;
-        // A cached view is laid out without rendering, which would load no covers for a row
-        // that is only prefetched, and would replay a changed tile's last frame.
-        let plain = ui::prefetching();
-        let cards = tiles
-            .into_iter()
-            .enumerate()
-            .map(|(column, (tile, changed))| match plain || changed {
-                true => div()
-                    .flex_none()
-                    .ml(layout.lead(column))
-                    .w(layout.card)
-                    .h(height)
-                    .child(tile)
-                    .into_any_element(),
-                false => tile
-                    .cached(
-                        StyleRefinement::default()
-                            .flex_none()
-                            .ml(layout.lead(column))
-                            .w(layout.card)
-                            .h(height),
-                    )
-                    .movable()
-                    .into_any_element(),
-            });
+        let row = div().flex().w_full();
+        // Nothing of a row that is only prefetched is drawn, so it has no tiles to keep.
+        if ui::prefetching() {
+            return row.children(looks.into_iter().map(|look| {
+                cards::told_album_card(prefix, &look.album, look.playing, &playback, cx)
+                    .tile(look.width)
+            }));
+        }
 
-        div().flex().w_full().children(cards)
+        let kept = window.use_keyed_state("album-tiles", cx, |_, _| AlbumTiles::default());
+        let tiles = kept.update(cx, |kept, cx| kept.show(prefix, looks, &playback, cx));
+        row.children(
+            tiles
+                .into_iter()
+                .enumerate()
+                .map(|(column, (tile, changed))| {
+                    let place = StyleRefinement::default()
+                        .flex_none()
+                        .ml(layout.lead(column))
+                        .w(layout.card)
+                        .h(height);
+                    tile.compared(place, changed).movable()
+                }),
+        )
     }
 }
 

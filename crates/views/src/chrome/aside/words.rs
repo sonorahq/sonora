@@ -7,6 +7,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 
 use gpui::{AnyElement, App, Entity, Pixels, StyleRefinement, Window};
+use ui::Fed as _;
 
 use super::lettering::{LetterLook, Lettering};
 
@@ -119,9 +120,8 @@ impl WordViews {
         };
         // The word covers the whole row, as its letters are placed against the row's edges. It
         // is laid out on its own, so a word built again leaves the sheet's layout be.
-        view.cached(StyleRefinement::default().absolute().inset_0())
+        view.compared(StyleRefinement::default().absolute().inset_0(), changed)
             .movable()
-            .stale(changed)
             .into_any_element()
     }
 
@@ -159,9 +159,8 @@ impl WordViews {
                 (view, true)
             }
         };
-        view.cached(StyleRefinement::default().absolute().inset_0())
+        view.compared(StyleRefinement::default().absolute().inset_0(), changed)
             .movable()
-            .stale(changed)
             .into_any_element()
     }
 

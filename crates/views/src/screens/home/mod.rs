@@ -10,13 +10,12 @@ use gpui::{
 };
 use i18n::t;
 use music::GenreItem;
-use state::{Home, Network, Playback, Sonora};
+use state::{Home, Network, Playback, PlaybackStatus, Sonora};
 use ui::{ActiveTheme as _, Lazy, Mode, Popup, Scrollbar, Steady};
 
 use crate::shared::page::Page;
 use crate::shared::picks::Picks;
 use crate::shared::shelves::Shelves;
-use crate::shared::tracks::{PlaybackStatus, playback_status};
 use crate::shared::trouble;
 
 pub(crate) struct HomeView {
@@ -56,9 +55,9 @@ impl HomeView {
         let shelves = cx.new(|_| Shelves::new("home-shelf", playback.clone()));
         cx.observe(&shelves, |_, _, cx| cx.notify()).detach();
 
-        let current_playback = playback_status(&playback, cx);
+        let current_playback = PlaybackStatus::of(playback.read(cx), cx);
         cx.observe(&playback, |this, playback, cx| {
-            if this.playback_status.changed(&playback, cx) {
+            if this.playback_status.follow(playback.read(cx), cx) {
                 cx.notify();
             }
         })

@@ -73,8 +73,8 @@ use crate::on_air::OnAir;
 use crate::queue::{Queue, QueuePlacement};
 use crate::seeking::{Grasp, Place, Scrub, Sought};
 use crate::{
-    AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, QueueKind, QueuePosition,
-    Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
+    AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, PlaybackStatus, QueueKind,
+    QueuePosition, Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
 };
 const POSITION_INTERVAL: Duration = Duration::from_millis(500);
 /// Position reports that can still arrive from before a seek: one already in the channel and
@@ -1665,36 +1665,20 @@ impl Playback {
         }
     }
 
-    /// What a play button for `origin` shows, read like `control`. `None` when the current track
-    /// came from somewhere else, so pressing it starts `origin` afresh.
+    /// See [`PlaybackStatus::playing_from`].
     pub fn playing_from(&self, origin: &Origin, cx: &App) -> Option<bool> {
-        if let Some((devices, remote)) = self.steering(cx) {
-            return (devices.read(cx).origin(cx).as_ref() == Some(origin))
-                .then_some(remote.state.playing);
-        }
-        match self.origin(cx) == Some(origin) {
-            true => self.control(),
-            false => None,
-        }
+        PlaybackStatus::of(self, cx).playing_from(origin)
     }
 
-    /// Whether a play button for `origin` shows pause: a press on it is still fetching its
-    /// tracks, or its tracks play and no press on another collection is pending. Both answer
-    /// the press in the frame it lands, before anything new plays.
-    pub fn engaged(&self, origin: &Origin, cx: &App) -> bool {
-        match self.sought.as_ref().filter(|_| self.fetch.is_some()) {
-            Some((sought, _)) => sought == origin,
-            None => self.playing_from(origin, cx) == Some(true),
-        }
+    /// The collection a press is waiting for the tracks of.
+    pub fn awaited(&self) -> Option<&Origin> {
+        let (sought, _) = self.sought.as_ref().filter(|_| self.fetch.is_some())?;
+        Some(sought)
     }
 
     /// Whether a press on `origin` is waiting for its tracks.
     fn awaits(&self, origin: &Origin) -> bool {
-        self.fetch.is_some()
-            && self
-                .sought
-                .as_ref()
-                .is_some_and(|(sought, _)| sought == origin)
+        self.awaited() == Some(origin)
     }
 
     /// Fetches `origin` ahead of a press, as when the pointer rests on its play button, so the
@@ -2743,6 +2727,15 @@ impl Playback {
         self.has_active_playback().then(|| self.wants_playing())
     }
 
+    /// What a play button for the shown track shows, read like [`Self::control`]. Another device
+    /// can always be told to resume.
+    pub fn shown_control(&self, cx: &App) -> Option<bool> {
+        match self.steered(cx) {
+            Some(remote) => Some(remote.state.playing),
+            None => self.control(),
+        }
+    }
+
     /// Whether a play press with no track loaded starts the finished queue over instead of
     /// doing nothing.
     pub fn can_restart_queue(&self, cx: &App) -> bool {
@@ -2770,12 +2763,7 @@ impl Playback {
     /// starts it otherwise. A press while another collection is still fetching drops that
     /// press, and leaves this one playing when it already was.
     pub fn toggle_origin(&mut self, origin: &Origin, cx: &mut Context<Self>) {
-        if self.fetch.is_some()
-            && self
-                .sought
-                .as_ref()
-                .is_some_and(|(sought, _)| sought != origin)
-        {
+        if self.awaited().is_some_and(|sought| sought != origin) {
             self.fetch = None;
             self.sought = None;
             cx.notify();
@@ -2950,7 +2938,7 @@ impl Playback {
     }
 
     /// The id of [`Self::shown_track`], without copying the track.
-    fn shown_id(&self, cx: &App) -> Option<TrackId> {
+    pub fn shown_id(&self, cx: &App) -> Option<TrackId> {
         match self.steering(cx) {
             Some((_, remote)) => remote
                 .state
