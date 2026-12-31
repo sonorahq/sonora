@@ -609,7 +609,7 @@ jobs:
           if [ -n "$NIGHTLY" ]; then
             version=nightly
             number="$NIGHTLY"
-            update="$zsync|nightly|sonora-*-$ARCH.AppImage.zsync"
+            update="$zsync|nightly-build|sonora-*-$ARCH.AppImage.zsync"
           fi
 
           {
