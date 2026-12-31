@@ -5,14 +5,13 @@ use music::{
     Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Station, Track,
 };
 use router::{Destination, navigate};
-use state::{Folder, Origin, Peek, Playback, Sonora};
+use state::{Folder, Origin, Peek, Playback, PlaybackStatus, Sonora};
 use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
 use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
 use crate::shared::pins::Pinned as _;
-use crate::shared::tracks::track_playback;
 
 const BULLET: SharedString = SharedString::new_static("·");
 /// How many of a release's credits a card lists. Anything past this is clipped by the card's
@@ -32,7 +31,7 @@ pub(crate) fn album_card(
 
 /// Whether `album` is the one playing, as its card shows it.
 pub(crate) fn album_playing(album: &Album, playback: &Entity<Playback>, cx: &App) -> bool {
-    playback.read(cx).engaged(&album_origin(album), cx)
+    PlaybackStatus::of(playback.read(cx), cx).engaged(&album_origin(album))
 }
 
 /// The card `album_card` builds, told whether the album is playing rather than reading
@@ -75,7 +74,7 @@ pub(crate) fn playlist_card(
     cx: &App,
 ) -> Card {
     let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
-    let playing = playback.read(cx).engaged(&origin, cx);
+    let playing = PlaybackStatus::of(playback.read(cx), cx).engaged(&origin);
     let pin = playlist.pin();
     let opened = SharedString::from(playlist.id.text());
 
@@ -109,7 +108,7 @@ pub(crate) fn station_card(
     cx: &App,
 ) -> Card {
     let origin = Origin::station(station.id.clone()).named(station.name.clone());
-    let playing = playback.read(cx).engaged(&origin, cx);
+    let playing = PlaybackStatus::of(playback.read(cx), cx).engaged(&origin);
     let (pressed, toggled) = (origin.clone(), playback.clone());
     let kind = t!("kind-provider-station");
 
@@ -217,10 +216,13 @@ pub(crate) fn track_card(
 
 /// Whether the track is the one in the player, and whether its play button shows pause.
 pub(crate) fn track_status(track: &Track, playback: &Entity<Playback>, cx: &App) -> (bool, bool) {
-    let (playing, control) = track_playback(playback.read(cx), cx);
-    let current = track.id.is_some() && playing == track.id;
+    let status = PlaybackStatus::of(playback.read(cx), cx);
+    let id = track.id.as_ref();
 
-    (current, current && control == Some(true))
+    (
+        id.is_some_and(|id| status.holds(id)),
+        id.is_some_and(|id| status.plays(id)),
+    )
 }
 
 /// The artists of a track as the small muted links under its name.
@@ -549,7 +551,7 @@ pub(crate) fn artist_card(
     cx: &App,
 ) -> Card {
     let origin = Origin::artist(artist.id.clone()).named(artist.name.clone());
-    let playing = playback.read(cx).engaged(&origin, cx);
+    let playing = PlaybackStatus::of(playback.read(cx), cx).engaged(&origin);
     let pin = artist.pin();
     let opened = SharedString::from(artist.id.text());
 

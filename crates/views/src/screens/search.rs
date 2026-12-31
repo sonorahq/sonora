@@ -15,7 +15,7 @@ use music::{Album, Playlist, SavedArtist, Station, Track};
 use router::Destination;
 use state::{
     AlbumHit, AppSettings, ArtistHit, Genres, Hit, Listed, Network, Picked as _, Playback,
-    PlaylistHit, Search, Slot, Sonora,
+    PlaybackStatus, PlaylistHit, Search, Slot, Sonora,
 };
 use ui::ActiveTheme as _;
 use ui::Input;
@@ -31,7 +31,6 @@ use crate::shared::menus::{Item, ItemMenu};
 use crate::shared::page::Page;
 use crate::shared::shelves::{self, PagedHead};
 use crate::shared::station_menu::station_menu;
-use crate::shared::tracks::{PlaybackStatus, playback_status};
 use crate::shared::trouble;
 use walk::{Walk, Way};
 
@@ -243,9 +242,9 @@ impl SearchView {
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        let current_playback = playback_status(&playback, cx);
+        let current_playback = PlaybackStatus::of(playback.read(cx), cx);
         cx.observe(&playback, |this, playback, cx| {
-            if this.playback_status.changed(&playback, cx) {
+            if this.playback_status.follow(playback.read(cx), cx) {
                 cx.notify();
             }
         })
@@ -752,7 +751,7 @@ impl SearchView {
 
         hit.card(place, compact, current, cx)
             .when(hit.opens(), |card| card.press(pressed(hit, me)))
-            .when_some(self.transport(hit, me, cx), |card, (playing, play)| {
+            .when_some(self.transport(hit, me), |card, (playing, play)| {
                 card.play(playing, play)
             })
             .when_some(HitMenu::of(hit, cx), |card, target| {
@@ -771,18 +770,18 @@ impl SearchView {
     /// Whether `hit` is the song or station loaded in the player now, playing or paused.
     fn current(&self, hit: &Hit) -> bool {
         hit.plays()
-            .is_some_and(|id| Some(id) == self.playback_status.0)
+            .is_some_and(|id| self.playback_status.holds(&id))
     }
 
     /// The play button of a hit. Playing from it files the hit in the search history, as opening
     /// it would, and hands the keyboard to the page.
-    fn transport(&self, hit: &Hit, me: &WeakEntity<Self>, cx: &App) -> Option<(bool, Play)> {
+    fn transport(&self, hit: &Hit, me: &WeakEntity<Self>) -> Option<(bool, Play)> {
         let playing = match hit {
-            Hit::Song(_) | Hit::Radio(_) => {
-                self.current(hit) && self.playback_status.1 == Some(true)
-            }
+            Hit::Song(_) | Hit::Radio(_) => hit
+                .plays()
+                .is_some_and(|id| self.playback_status.plays(&id)),
             Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => {
-                self.playback.read(cx).engaged(&hit.origin()?, cx)
+                self.playback_status.engaged(&hit.origin()?)
             }
             Hit::Account(_) => return None,
         };

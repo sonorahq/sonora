@@ -2,7 +2,7 @@ mod albums;
 mod artists;
 mod playlists;
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -25,7 +25,7 @@ use music::{Arrival, ItemId, Shape, Track, TrackId};
 use router::{Destination, LibraryTab, navigate};
 use state::{
     Addition, AppSettings, DownloadsChanged, Library, LibraryPart, LibraryState, Network, Origin,
-    Playback, Scan, Shelf, Sonora,
+    Playback, PlaybackStatus, Scan, Shelf, Sonora,
 };
 use ui::{
     ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Label, Menu, Mode, Offer, Pin,
@@ -33,17 +33,14 @@ use ui::{
     TableEvent, TableSource, TableState, Text, Vacancy, runtime, scrolled, snapped, total,
 };
 
-use crate::shared::album_grid::{AlbumTiles, CardGrid, TileLook};
+use crate::shared::album_grid::{AlbumGrid, CardGrid, TileLook};
 use crate::shared::blend::{self, Joined};
 use crate::shared::hero::{HeroMetaStrip, HeroPlayButton, PageHero};
 use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
 use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
-use crate::shared::tracks::{
-    PlaybackStatus, SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks,
-    playback_status,
-};
+use crate::shared::tracks::{SONGS_COLUMNS, TrackField, TrackSource, TrackTable as _, Tracks};
 use crate::shared::{cards, local, text, trouble};
 use albums::{AlbumField, AlbumSource};
 use artists::{ArtistField, ArtistSource};
@@ -254,8 +251,6 @@ pub struct LibraryView {
     /// catch up when they are shown.
     query: String,
     unqueried: [bool; 4],
-    /// The album cards drawn as views of their own, shared with the deck that draws them.
-    album_tiles: Rc<RefCell<AlbumTiles>>,
     card_scrollbar: Entity<Scrollbar>,
     scrollbar: Entity<Scrollbar>,
     songs: Entity<TableState<TrackSource>>,
@@ -367,9 +362,9 @@ impl LibraryView {
         cx.observe(&Scan::global(cx), |_, _, cx| cx.notify())
             .detach();
 
-        let current_playback = playback_status(&playback, cx);
+        let current_playback = PlaybackStatus::of(playback.read(cx), cx);
         cx.observe(&playback, |this, playback, cx| {
-            if !this.playback_status.changed(&playback, cx) {
+            if !this.playback_status.follow(playback.read(cx), cx) {
                 return;
             }
             for table in this.tables() {
@@ -452,7 +447,6 @@ impl LibraryView {
             stale: [false; 4],
             query: String::new(),
             unqueried: [false; 4],
-            album_tiles: Rc::new(RefCell::new(AlbumTiles::new("library-album"))),
             card_scrollbar,
             scrollbar,
             songs,
@@ -1015,7 +1009,8 @@ impl LibraryView {
             self.card_columns = columns;
             self.cards_dirty = true;
         }
-        if self.cards_dirty {
+        let rebuilt = self.cards_dirty;
+        if rebuilt {
             self.card_rows = match self.section {
                 Section::Songs => deck(&self.songs, columns, cx),
                 Section::Albums => deck(&self.albums, columns, cx),
@@ -1043,7 +1038,6 @@ impl LibraryView {
         let rows = self.card_rows.clone();
         let section = self.section;
         let view = self.me.clone();
-        let tiles = self.album_tiles.clone();
         let playback = self.playback.clone();
 
         Page::new("library-cards", &self.card_scrollbar)
@@ -1053,6 +1047,8 @@ impl LibraryView {
                 Deck::new("library-deck")
                     .rows(heights)
                     .gap(gap)
+                    .replayed()
+                    .stale(rebuilt)
                     .draw(move |index, _, cx| {
                         let Some(row) = rows.get(index) else {
                             return div().into_any_element();
@@ -1093,10 +1089,14 @@ impl LibraryView {
                                         .into_any_element(),
                                     Section::Albums => {
                                         let looks = view.read(cx).album_looks(cards, card, cx);
-                                        tiles
-                                            .borrow_mut()
-                                            .row(layout, tile, looks, &playback, cx)
-                                            .into_any_element()
+                                        AlbumGrid::new(
+                                            "library-album",
+                                            layout,
+                                            tile,
+                                            looks,
+                                            playback.clone(),
+                                        )
+                                        .into_any_element()
                                     }
                                     Section::Playlists => CardGrid::new(layout)
                                         .children(cards.iter().filter_map(|&(display, row)| {
@@ -1280,7 +1280,6 @@ impl LibraryView {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.freshen(cx);
-        self.album_tiles.borrow_mut().sweep();
 
         let theme = *cx.theme();
         let inset = theme.metrics.inset;
