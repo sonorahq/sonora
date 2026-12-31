@@ -27,7 +27,9 @@ use crate::chrome::{Chrome, PlayerBar};
 use crate::root::lyrics_font;
 use crate::shared::{effects, quiet};
 
-use super::body::{BodyPlan, BreakItem, CreditItem, Item, ScrollerLook, SheetBody, VerseItem};
+use super::body::{
+    BodyPlan, BreakItem, CreditItem, Item, ScrollerLook, SheetBody, Standing, VerseItem,
+};
 use super::interlude::{DOTS_OPENING, Interlude, Stand};
 use super::lead::Leads;
 use super::placed::Placed;
@@ -1394,50 +1396,16 @@ impl LyricsSheet {
                         verse_pad,
                         reading,
                     };
-                    // A settled row that stood still last frame replays what it drew then, at
-                    // the height it was laid out at.
-                    let still = settled
-                        && measured
-                        && !traded
-                        && translation == px(0.)
-                        && self.was_settled.get(row) == Some(&true)
-                        && look.position.is_none()
-                        && verse_touch == Touch::default();
-                    let height = still
+                    let laid = (measured && !traded && translation == px(0.))
                         .then(|| laid_rows.row(row))
                         .flatten()
-                        .map(|bounds| bounds.size.height);
-                    // A sung row standing still, laid out last frame at the size it has now, with
-                    // the same lanes and with nothing of it animating then, redraws alone as the
-                    // song moves while the body around it replays.
-                    let laid_alike = self.body.as_ref().is_some_and(|body| {
-                        matches!(
-                            body.rows.get(row),
-                            Some(Item::Verse(was))
-                                if was.look.index == index
-                                    && was.look.size == look.size
-                                    && !was.look.growing
-                                    && !was.look.shrinking
-                                    && was.look.lanes == look.lanes
-                        )
-                    });
-                    let live_height = (look.position.is_some()
-                        && measured
-                        && laid_alike
-                        && !traded
-                        && translation == px(0.)
-                        && !look.growing
-                        && !look.shrinking
-                        && verse_touch == Touch::default())
-                    .then(|| laid_rows.row(row))
-                    .flatten()
-                    .map(|bounds| bounds.size.height);
+                        .map(|bounds| snapped(bounds.size.height, window));
+                    let standing = self.standing(&look, settled, laid);
                     items.push(Item::Verse(Box::new(VerseItem {
                         look,
                         translation,
                         traded,
-                        height: live_height.or(height),
-                        live: live_height.is_some(),
+                        standing,
                     })));
                 }
 
@@ -1573,7 +1541,7 @@ impl LyricsSheet {
             let Item::Verse(verse) = item else {
                 continue;
             };
-            if !verse.live {
+            if !matches!(verse.standing, Standing::Sung(_)) {
                 continue;
             }
             let index = verse.look.index;
@@ -1594,6 +1562,35 @@ impl LyricsSheet {
             .cached(StyleRefinement::default().relative().size_full().min_h_0())
             .stale(stale)
             .into_any_element()
+    }
+
+    /// How the line of `look` stands this frame. `laid` is how tall its row was laid out last
+    /// frame, when that still holds for where and how the row stands now.
+    fn standing(&self, look: &RowLook, settled: bool, laid: Option<Pixels>) -> Standing {
+        let Some(height) = laid.filter(|_| look.touch == Touch::default()) else {
+            return Standing::Moving;
+        };
+        let was_settled = self.was_settled.get(look.row) == Some(&true);
+        let steady = !look.growing && !look.shrinking && self.laid_alike(look);
+        match look.position {
+            None if settled && was_settled => Standing::Still(height),
+            Some(_) if steady => Standing::Sung(height),
+            _ => Standing::Moving,
+        }
+    }
+
+    /// Whether the body drawn last held the line of `look` at the size it has now, with the same
+    /// lanes and without it growing or shrinking.
+    fn laid_alike(&self, look: &RowLook) -> bool {
+        let row = self.body.as_ref().and_then(|body| body.rows.get(look.row));
+        let Some(Item::Verse(was)) = row else {
+            return false;
+        };
+        was.look.index == look.index
+            && was.look.size == look.size
+            && was.look.lanes == look.lanes
+            && !was.look.growing
+            && !was.look.shrinking
     }
 
     /// Builds the scroller of a synced sheet from what the sheet settled for it this frame.
@@ -1617,30 +1614,28 @@ impl LyricsSheet {
                     placed.push(notes);
                 }
                 Item::Verse(row) => {
-                    let replayed = match (row.live, row.height) {
-                        (true, Some(height)) => self.live_rows.get(&row.look.index).map(|view| {
+                    let kept = match row.standing {
+                        Standing::Moving => None,
+                        Standing::Still(height) => self
+                            .verse_rows
+                            .place(&row.look, height, sheet.clone(), cx)
+                            .map(|element| (element, height)),
+                        Standing::Sung(height) => self.live_rows.get(&row.look.index).map(|view| {
                             let fresh = view.read(cx).fresh();
-                            view.clone()
-                                .cached(StyleRefinement::default().flex_none().w_full().h(height))
-                                .island()
-                                .stale(fresh)
-                                .into_any_element()
+                            let place = StyleRefinement::default().flex_none().w_full().h(height);
+                            let row = view.clone().cached(place).island().stale(fresh);
+                            (row.into_any_element(), height)
                         }),
-                        (false, Some(height)) => {
-                            self.verse_rows.place(&row.look, height, sheet.clone(), cx)
-                        }
-                        _ => None,
                     };
-                    let element = match replayed {
-                        Some(element) => element,
+                    match kept {
+                        Some((element, height)) => placed.push_tall(element, height),
                         None => {
                             let verse_line = self
                                 .verse_line(&row.look, window, cx)
                                 .when(row.traded, |this| this.mt(snapped(look.gap * 0.5, window)));
-                            adrift(verse_line, row.translation, row.traded)
+                            placed.push(adrift(verse_line, row.translation, row.traded));
                         }
-                    };
-                    placed.push(element);
+                    }
                 }
                 Item::Credit(credit) => placed.push(Self::credit_note(credit, verse_pad, &theme)),
             }
