@@ -173,9 +173,10 @@ jobs:
             commit -q -m "upgpkg: sonora-nightly-bin ${NUMBER//-/.}-1"
           git push origin HEAD:master
 
-  # sonora-nightly in nolight132/homebrew-tap follows the nightly disk image, whose name never
-  # changes, so only its version and checksum move. It needs TAP_DEPLOY_KEY, a deploy key with
-  # write access to the tap.
+  # sonora-nightly in nolight132/homebrew-tap follows the nightly disk images, whose names never
+  # change, so only its version and checksums move. The cask may still name the universal image
+  # instead of one per architecture. It needs TAP_DEPLOY_KEY, a deploy key with write access to the
+  # tap.
   tap:
     needs: [gate, build]
     if: needs.gate.outputs.tap == 'true'
@@ -187,9 +188,14 @@ jobs:
           NUMBER: ${{ needs.gate.outputs.number }}
         run: |
           set -euo pipefail
-          sum="$(curl -fsSL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/nightly-build/SHA256SUMS" \
-            | awk '$2 == "sonora-nightly-macos.dmg" { print $1 }')"
-          test -n "$sum"
+          curl -fsSL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/nightly-build/SHA256SUMS" > sums
+          sum() { awk -v file="$1" '$2 == file { print $1 }' sums; }
+          universal="$(sum sonora-nightly-macos.dmg)"
+          arm64="$(sum sonora-nightly-macos-arm64.dmg)"
+          x86_64="$(sum sonora-nightly-macos-x86_64.dmg)"
+          test -n "$universal"
+          test -n "$arm64"
+          test -n "$x86_64"
 
           install -d -m 700 ~/.ssh
           printf '%s\n' "$TAP_DEPLOY_KEY" > ~/.ssh/tap
@@ -203,7 +209,9 @@ jobs:
           cd tap
           sed -i \
             -e "s/^  version \".*\"$/  version \"$NUMBER\"/" \
-            -e "s/^  sha256 \".*\"$/  sha256 \"$sum\"/" \
+            -e "s/^  sha256 \".*\"$/  sha256 \"$universal\"/" \
+            -e "/^  on_arm do$/,/^  end$/s/sha256 \".*\"/sha256 \"$arm64\"/" \
+            -e "/^  on_intel do$/,/^  end$/s/sha256 \".*\"/sha256 \"$x86_64\"/" \
             Casks/sonora-nightly.rb
           if git diff --quiet; then
             echo "::notice::the cask is already at $NUMBER"

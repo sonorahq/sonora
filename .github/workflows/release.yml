@@ -295,10 +295,15 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Every image is built on one runner, since GitHub often has no macOS runner to spare. The updater
+  # takes the asset whose name ends in -macos.dmg, which has to stay the universal image. The images
+  # of one architecture are for the Homebrew casks.
   bundle:
     name: macos app bundle
     needs: build
     runs-on: macos-26
+    env:
+      IMAGES: macos macos-arm64 macos-x86_64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -403,6 +408,21 @@ jobs:
           jq -n --arg version "$version" --arg channel "$channel" --arg commit "$GITHUB_SHA" \
             '{version: $version, channel: $channel, commit: $commit}' > Sonora.app/Contents/Resources/sonora-build.json
 
+      # Each image gets a folder of its name with what goes on it.
+      - name: split the bundle by architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          for image in $IMAGES; do
+            mkdir "$image"
+            cp -R Sonora.app "$image/"
+            executable="$image/Sonora.app/Contents/MacOS/sonora"
+            if [ "$image" != macos ]; then
+              lipo "$executable" -thin "${image#macos-}" -output "$executable"
+            fi
+            lipo -info "$executable"
+          done
+
       # MACOS_CERTIFICATE is the base64 of a .p12 holding the Developer ID Application certificate
       # and its key, and APPLE_API_KEY the .p8 of an App Store Connect API key with the Developer
       # role. A fork without them gets an ad hoc signature and no notarization.
@@ -458,27 +478,31 @@ jobs:
         run: |
           set -euo pipefail
 
-          # A bundle reused from a release still carries that release's stapled ticket.
-          rm -f Sonora.app/Contents/CodeResources
+          for image in $IMAGES; do
+            app="$image/Sonora.app"
 
-          if [ "$IDENTITY" = - ]; then
-            codesign --force --sign - Sonora.app
-          else
+            # A bundle reused from a release still carries that release's stapled ticket.
+            rm -f "$app/Contents/CodeResources"
+
+            if [ "$IDENTITY" = - ]; then
+              codesign --force --sign - "$app"
+            else
+              codesign \
+                --force \
+                --options runtime \
+                --timestamp \
+                --entitlements assets/macos/sonora.entitlements \
+                --sign "$IDENTITY" \
+                "$app"
+            fi
+
             codesign \
-              --force \
-              --options runtime \
-              --timestamp \
-              --entitlements assets/macos/sonora.entitlements \
-              --sign "$IDENTITY" \
-              Sonora.app
-          fi
-
-          codesign \
-            --verify \
-            --strict \
-            --verbose=2 \
-            Sonora.app
-          codesign --display --entitlements - --verbose=2 Sonora.app
+              --verify \
+              --strict \
+              --verbose=2 \
+              "$app"
+            codesign --display --entitlements - --verbose=2 "$app"
+          done
 
       # The app gets its own ticket stapled before it goes on the disk image, so a copy Homebrew or
       # the updater takes off the image opens offline too.
@@ -491,38 +515,42 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          ditto -c -k --keepParent Sonora.app "$RUNNER_TEMP/Sonora.zip"
-          bash scripts/notarize-macos.sh "$RUNNER_TEMP/Sonora.zip"
-          rm "$RUNNER_TEMP/Sonora.zip"
-          xcrun stapler staple Sonora.app
-          spctl --assess --type execute --verbose=2 Sonora.app
+          for image in $IMAGES; do
+            app="$image/Sonora.app"
+            ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Sonora.zip"
+            bash scripts/notarize-macos.sh "$RUNNER_TEMP/Sonora.zip"
+            rm "$RUNNER_TEMP/Sonora.zip"
+            xcrun stapler staple "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+          done
 
-      - name: create the disk image
+      - name: create the disk images
         shell: bash
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           IDENTITY: ${{ steps.identity.outputs.identity }}
         run: |
           set -euo pipefail
-          mkdir -p dist staging
-          cp -R Sonora.app staging/
-          ln -s /Applications staging/Applications
-          megabytes=$(du -ms staging | cut -f1)
-          image="dist/sonora-$VERSION-macos.dmg"
-          hdiutil create \
-            -volname Sonora \
-            -srcfolder staging \
-            -size "$((megabytes + 128))m" \
-            -ov \
-            -format UDZO \
-            "$image"
+          mkdir -p dist
+          for image in $IMAGES; do
+            ln -s /Applications "$image/Applications"
+            megabytes=$(du -ms "$image" | cut -f1)
+            dmg="dist/sonora-$VERSION-$image.dmg"
+            hdiutil create \
+              -volname Sonora \
+              -srcfolder "$image" \
+              -size "$((megabytes + 128))m" \
+              -ov \
+              -format UDZO \
+              "$dmg"
 
-          if [ "$IDENTITY" != - ]; then
-            codesign --timestamp --sign "$IDENTITY" "$image"
-            codesign --verify --verbose=2 "$image"
-          fi
+            if [ "$IDENTITY" != - ]; then
+              codesign --timestamp --sign "$IDENTITY" "$dmg"
+              codesign --verify --verbose=2 "$dmg"
+            fi
+          done
 
-      - name: notarize the disk image
+      - name: notarize the disk images
         if: steps.identity.outputs.notarize
         shell: bash
         env:
@@ -532,10 +560,12 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          image="dist/sonora-$VERSION-macos.dmg"
-          bash scripts/notarize-macos.sh "$image"
-          xcrun stapler staple "$image"
-          spctl --assess --type open --context context:primary-signature --verbose=2 "$image"
+          for image in $IMAGES; do
+            dmg="dist/sonora-$VERSION-$image.dmg"
+            bash scripts/notarize-macos.sh "$dmg"
+            xcrun stapler staple "$dmg"
+            spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          done
 
       - name: forget the signing keys
         if: always()
