@@ -1,5 +1,16 @@
-//! The rows of a lyrics sheet that stand still, each drawn as a cached view of its own, so a
-//! frame of the karaoke sweep replays the settled verses rather than building them again.
+//! The rows of a lyrics sheet, each drawn as a cached view of its own, so a frame of the karaoke
+//! sweep replays the settled verses rather than building them again.
+//!
+//! What a frame draws is decided on four levels, and one that has nothing new replays with all
+//! the levels under it:
+//!
+//! - the sheet stays out of the frame while [`Stirs::only_sweeps`](super::stirs::Stirs) holds and
+//!   has the sung rows follow the song by themselves,
+//! - its body replays while [`BodyPlan::alike`](super::body::BodyPlan) finds the same rows at the
+//!   same places, leaving out where the sung ones stand in the song,
+//! - a row replays while its [`RowLook`] is the same and it stands still or is sung in place,
+//!   which [`Standing`](super::body::Standing) says,
+//! - a word of a sung row replays while the letters in its look are the same.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -172,6 +183,12 @@ impl VerseRow {
         self.fresh
     }
 
+    /// Moves a sung row on to `position`, with everything else about it as it was.
+    pub(super) fn sing(&mut self, position: Duration) {
+        self.look.position = Some(position);
+        self.fresh = true;
+    }
+
     /// Hands the row what to draw, and answers whether that changed since it last rendered.
     pub(super) fn set_look(&mut self, look: &RowLook) -> bool {
         self.fresh |= self.look != *look;
@@ -188,7 +205,12 @@ impl Render for VerseRow {
         };
         let look = self.look;
         sheet
-            .update(cx, |sheet, cx| sheet.verse_line(&look, window, cx))
+            .update(cx, |sheet, cx| {
+                if look.position.is_some() {
+                    sheet.sing_on(window, cx);
+                }
+                sheet.verse_line(&look, window, cx)
+            })
             .into_any_element()
     }
 }

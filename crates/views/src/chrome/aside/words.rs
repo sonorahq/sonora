@@ -165,11 +165,12 @@ impl WordViews {
             .into_any_element()
     }
 
-    /// Ends a frame of the sheet, dropping the views of words and sweeps it no longer drew.
-    pub(super) fn finish(&mut self) {
+    /// Starts a turn of drawing, dropping the views of words and sweeps that neither of the last
+    /// two drew. A frame takes two turns when the sheet itself draws after its sung rows moved on.
+    pub(super) fn turn(&mut self) {
         let turn = self.turn;
-        self.views.retain(|_, (_, drawn)| *drawn == turn);
-        self.sweeps.retain(|_, (_, drawn)| *drawn == turn);
+        self.views.retain(|_, (_, drawn)| *drawn + 1 >= turn);
+        self.sweeps.retain(|_, (_, drawn)| *drawn + 1 >= turn);
         self.turn += 1;
     }
 }
