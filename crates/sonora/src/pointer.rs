@@ -11,7 +11,9 @@
 //! arriving as scroll events. A touchscreen swipe, which Direct Manipulation does not claim,
 //! is classified here instead: a tap clicks, a two-finger tap or a press held in place brings
 //! up the context menu, and travel past a small slop turns into wheel messages to the same
-//! window, which GPUI scrolls like any wheel.
+//! window, which GPUI scrolls like any wheel. A slide that starts off the client area — the
+//! title bar, a caption button, a resize border — is forwarded as a mouse drag instead, so
+//! the frame still moves and resizes under a finger.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -19,14 +21,17 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::System::SystemServices::MK_LBUTTON;
 use windows::Win32::UI::Accessibility::RegisterPointerInputTarget;
-use windows::Win32::UI::Input::Pointer::GetPointerType;
+use windows::Win32::UI::Input::Pointer::{
+    GetPointerInfo, GetPointerType, POINTER_FLAG_CANCELED, POINTER_INFO,
+};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    HTCAPTION, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, POINTER_INPUT_TYPE, PT_TOUCH, PT_TOUCHPAD,
-    PostMessageW, SendMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCRBUTTONDOWN,
-    WM_NCRBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTNOWHERE, POINTER_INPUT_TYPE,
+    PT_TOUCH, PT_TOUCHPAD, PostMessageW, SendMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_NCLBUTTONUP, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
 /// Our slot in the window's subclass chain. Any value unique to this crate does.
@@ -74,6 +79,16 @@ struct Contacts {
     right_fired: bool,
     last_tap: Option<(Instant, (i32, i32))>,
     parked: bool,
+    /// Where every touch contact in flight last stood, so a remaining contact can take over
+    /// the gesture when the driving one lifts.
+    lasts: HashMap<u32, (i32, i32)>,
+    /// Whether the system canceled part of this gesture, which no click may be judged from.
+    cancelled: bool,
+    /// The non-client hit under the driving contact when it landed, or a client hit for a
+    /// slide: a slide off the client area drags as mouse input instead of scrolling.
+    hit: i32,
+    /// Whether the driving contact's slide is being forwarded as a mouse drag.
+    forwarding: bool,
 }
 
 /// Registers the window for touch pointer input and puts the pointer subclass ahead of GPUI.
@@ -117,9 +132,20 @@ unsafe extern "system" fn subclass(
                     return DefSubclassProc(hwnd, message, wparam, lparam);
                 };
                 match message {
-                    WM_POINTERDOWN => contacts.press(id, touch, point(lparam)),
+                    WM_POINTERDOWN => contacts.press(hwnd, id, touch, point(lparam)),
                     WM_POINTERUPDATE if touch => contacts.swipe(hwnd, id, point(lparam)),
-                    WM_POINTERUP => contacts.lift(hwnd, id),
+                    WM_POINTERUP => {
+                        if touch && canceled(id) {
+                            contacts.cancel(hwnd, id);
+                        } else {
+                            // The release carries the contact's final position, which may
+                            // have crossed the slop since its last update: judge it first.
+                            if touch && contacts.driver == Some(id) {
+                                contacts.swipe(hwnd, id, point(lparam));
+                            }
+                            contacts.lift(hwnd, id, point(lparam));
+                        }
+                    }
                     _ => {}
                 }
                 return LRESULT(0);
@@ -130,7 +156,7 @@ unsafe extern "system" fn subclass(
                 if contacts.kind(pointer_id(wparam)).is_some() =>
             {
                 if message == WM_POINTERCAPTURECHANGED {
-                    contacts.cancel(pointer_id(wparam));
+                    contacts.cancel(hwnd, pointer_id(wparam));
                 }
                 return LRESULT(0);
             }
@@ -163,12 +189,14 @@ impl Contacts {
     }
 
     /// Takes a contact down. The first touch contact to land drives the gesture: where it
-    /// started and when is what a tap, a held press and a slide are told apart by.
-    fn press(&mut self, id: u32, touch: bool, at: (i32, i32)) {
+    /// started and when is what a tap, a held press and a slide are told apart by, and what
+    /// stands under it is what a slide does there.
+    fn press(&mut self, hwnd: HWND, id: u32, touch: bool, at: (i32, i32)) {
         if !touch {
             return;
         }
         self.touch.insert(id, Instant::now());
+        self.lasts.insert(id, at);
         self.contacts = self.contacts.max(self.touch.len());
         if self.driver.is_none() && self.since.is_none() {
             self.driver = Some(id);
@@ -178,22 +206,44 @@ impl Contacts {
             self.carry = (0., 0.);
             self.scrolled = false;
             self.right_fired = false;
+            self.hit = unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_NCHITTEST,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(packed(at) as isize)),
+                )
+            }
+            .0 as i32;
         }
     }
 
-    /// Lets a contact up. When the last touch contact lifts, the gesture it belonged to is
-    /// judged: a tap clicks, a two-finger tap or a held press brings up the context menu, and
-    /// a slide, which already scrolled as it went, does nothing.
-    fn lift(&mut self, hwnd: HWND, id: u32) {
+    /// Lets a contact up at `at`. When the last touch contact lifts, the gesture it belonged
+    /// to is judged: a tap clicks, a two-finger tap or a held press brings up the context
+    /// menu, and a slide, which already scrolled or dragged as it went, does nothing. A
+    /// driving contact that lifts mid-gesture hands the gesture to a remaining contact,
+    /// rebased where that contact stands, so its travel is still followed.
+    fn lift(&mut self, hwnd: HWND, id: u32, at: (i32, i32)) {
         let Some(touch) = self.kinds.remove(&id) else {
             return;
         };
+        self.lasts.remove(&id);
         if !touch {
             return;
         }
         self.touch.remove(&id);
         if self.driver == Some(id) {
             self.driver = None;
+            if self.forwarding {
+                release_at(hwnd, self.hit, at);
+                self.forwarding = false;
+            } else if let Some(next) = self.touch.keys().next().copied() {
+                let stood = self.lasts.get(&next).copied().unwrap_or(at);
+                self.driver = Some(next);
+                self.start = stood;
+                self.last = stood;
+                self.carry = (0., 0.);
+            }
         }
         if self.touch.is_empty() {
             self.finish(hwnd);
@@ -201,12 +251,21 @@ impl Contacts {
     }
 
     /// Forgets a contact the system took away, judging nothing: a captured contact's gesture
-    /// is over without a click or a scroll for it.
-    fn cancel(&mut self, id: u32) {
-        self.kinds.remove(&id);
+    /// is over without a click or a scroll for it, and so is any gesture it belonged to, so
+    /// the contacts it leaves behind drain without judging a click from its remains either.
+    fn cancel(&mut self, hwnd: HWND, id: u32) {
+        let touch = self.kinds.remove(&id).unwrap_or(false);
+        self.lasts.remove(&id);
         self.touch.remove(&id);
+        if touch {
+            self.cancelled = true;
+        }
         if self.driver == Some(id) {
             self.driver = None;
+            if self.forwarding {
+                release_at(hwnd, self.hit, self.last);
+                self.forwarding = false;
+            }
         }
         if self.touch.is_empty() {
             self.reset();
@@ -214,32 +273,35 @@ impl Contacts {
     }
 
     /// Judges the gesture the last touch contact just ended and puts the gesture state away.
-    /// A tap that follows another within the double-tap window clicks twice at its own point,
-    /// which GPUI counts as a double click there, however imprecise a finger's taps land.
+    /// A tap that follows another within the double-tap window clicks once at the first tap's
+    /// point, which GPUI counts as the pair's double click: a finger's taps land too widely
+    /// apart for its own tolerance, and replaying a whole click would act twice instead.
     fn finish(&mut self, hwnd: HWND) {
         if self.scrolled {
             // The slide parked the hover off the window, and it stays there: restoring it
             // to the cursor now would light up whatever stands under it the moment the
             // scroll stops, while the pointer itself is still hidden. The next real mouse
             // move brings the hover back to the cursor on its own.
-        } else if !self.right_fired {
+        } else if !self.right_fired && !self.cancelled {
             let held = self
                 .since
                 .is_some_and(|since| since.elapsed() >= LONG_PRESS);
             match (self.contacts, held) {
                 (1, false) => {
                     let now = Instant::now();
-                    let double = self.last_tap.is_some_and(|(then, at)| {
-                        now.duration_since(then) <= DOUBLE_TAP_WINDOW
-                            && distance(at, self.start) <= DOUBLE_TAP_RANGE
+                    let previous = self.last_tap.filter(|(then, at)| {
+                        now.duration_since(*then) <= DOUBLE_TAP_WINDOW
+                            && distance(*at, self.start) <= DOUBLE_TAP_RANGE
                     });
-                    click(hwnd, true, self.start);
-                    match double {
-                        true => {
-                            click(hwnd, true, self.start);
+                    match previous {
+                        Some((_, first)) => {
+                            click(hwnd, true, first);
                             self.last_tap = None;
                         }
-                        false => self.last_tap = Some((now, self.start)),
+                        None => {
+                            click(hwnd, true, self.start);
+                            self.last_tap = Some((now, self.start));
+                        }
                     }
                 }
                 _ => {
@@ -278,6 +340,9 @@ impl Contacts {
         self.contacts = 0;
         self.scrolled = false;
         self.right_fired = false;
+        self.cancelled = false;
+        self.forwarding = false;
+        self.hit = 0;
     }
 
     /// Follows the driving touch contact. Travel inside the slop is held back from the wheel
@@ -285,6 +350,11 @@ impl Contacts {
     /// contact held in place past the long-press time brings up the context menu there and
     /// then slides no further.
     fn swipe(&mut self, hwnd: HWND, id: u32, at: (i32, i32)) {
+        self.lasts.insert(id, at);
+        if self.forwarding && self.driver == Some(id) {
+            move_to(hwnd, at);
+            return;
+        }
         if self.driver != Some(id) {
             return;
         }
@@ -299,7 +369,18 @@ impl Contacts {
         if !self.scrolled {
             let wandered = ((at.0 - self.start.0).pow(2) + (at.1 - self.start.1).pow(2)) as f32;
             if wandered.sqrt() >= SLOP {
-                self.scrolled = true;
+                match self.hit as u32 {
+                    // Over the client area a slide scrolls. Off it — the title bar, a caption
+                    // button, a resize border — the press belongs to the frame, so the slide
+                    // is forwarded as the mouse drag it is instead of scrolling under it.
+                    HTCLIENT | HTNOWHERE => self.scrolled = true,
+                    _ => {
+                        self.forwarding = true;
+                        press_at(hwnd, self.hit, self.start);
+                        move_to(hwnd, at);
+                        return;
+                    }
+                }
             } else if self
                 .since
                 .is_some_and(|since| since.elapsed() >= LONG_PRESS)
@@ -414,6 +495,57 @@ fn wheel(hwnd: HWND, message: u32, units: i32, at: (i32, i32)) {
             message,
             Some(wparam),
             Some(LPARAM(packed(at) as isize)),
+        )
+    };
+}
+
+/// Whether Windows canceled pointer `id`, as opposed to lifting it: its release is no tap's
+/// end and must not be judged as one.
+fn canceled(id: u32) -> bool {
+    let mut info = POINTER_INFO::default();
+    unsafe { GetPointerInfo(id, &mut info) }.is_ok()
+        && info.pointerFlags.0 & POINTER_FLAG_CANCELED.0 != 0
+}
+
+/// Posts the non-client press a forwarded slide starts with, at the hit test's point and code,
+/// so the frame drags or presses exactly as it would for the mouse.
+fn press_at(hwnd: HWND, hit: i32, screen_at: (i32, i32)) {
+    let _ = unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_NCLBUTTONDOWN,
+            WPARAM(hit as usize),
+            LPARAM(packed(screen_at) as isize),
+        )
+    };
+}
+
+/// Posts the non-client release a forwarded slide ends with.
+fn release_at(hwnd: HWND, hit: i32, screen_at: (i32, i32)) {
+    let _ = unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_NCLBUTTONUP,
+            WPARAM(hit as usize),
+            LPARAM(packed(screen_at) as isize),
+        )
+    };
+}
+
+/// Posts a mouse move with the left button held to the point, in client coordinates as move
+/// messages carry them, for a forwarded slide's travel.
+fn move_to(hwnd: HWND, screen_at: (i32, i32)) {
+    let mut at = POINT {
+        x: screen_at.0,
+        y: screen_at.1,
+    };
+    let _ = unsafe { ScreenToClient(hwnd, &mut at) };
+    let _ = unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_MOUSEMOVE,
+            WPARAM(MK_LBUTTON.0 as usize),
+            LPARAM(packed((at.x, at.y)) as isize),
         )
     };
 }
