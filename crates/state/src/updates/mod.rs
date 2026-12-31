@@ -869,4 +869,30 @@ mod tests {
         std::fs::write(&path, "tampered").unwrap();
         assert!(Held::open(&path, &checksum).is_err());
     }
+
+    #[test]
+    fn an_update_on_a_network_share_is_refused() {
+        assert_eq!(
+            install::local_path(r"\\?\C:\Users\me\Sonora-Setup.exe").unwrap(),
+            std::path::PathBuf::from(r"C:\Users\me\Sonora-Setup.exe")
+        );
+        assert!(install::local_path(r"\\?\UNC\localhost@8080\share\Sonora-Setup.exe").is_err());
+        assert!(install::local_path(r"\\server\share\Sonora-Setup.exe").is_err());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_held_update_cannot_be_changed() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("setup");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("update");
+        std::fs::write(&path, "update").unwrap();
+        let _held = Held::open(&path, &hex(&Sha256::digest("update"))).unwrap();
+
+        assert!(std::fs::write(&path, "tampered").is_err());
+        assert!(std::fs::rename(&path, folder.join("aside")).is_err());
+        assert!(std::fs::rename(&folder, root.path().join("aside")).is_err());
+        assert!(std::fs::remove_file(&path).is_err());
+    }
 }

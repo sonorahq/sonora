@@ -101,8 +101,12 @@ impl Staged {
 
     /// Deletes the staged update, whatever a preparation left beside the running copy and
     /// everything else in the update folder. It never deletes a path the manifest names, since
-    /// other programs can write the manifest.
+    /// other programs can write the manifest. A Sonora with administrator rights deletes nothing,
+    /// since those programs can also redirect the folder.
     pub fn clear() {
+        if Install::current().elevated() {
+            return;
+        }
         if let Some(beside) = Install::current().beside() {
             super::install::discard(&beside);
         }

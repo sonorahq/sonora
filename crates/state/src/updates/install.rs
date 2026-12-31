@@ -349,11 +349,19 @@ fn real_path(file: &File) -> Result<PathBuf> {
         .into_string()
         .ok()
         .context("the path is not valid unicode")?;
-    // The elevation prompt does not take the verbatim form this comes back in.
-    Ok(match path.strip_prefix(r"\\?\UNC\") {
-        Some(share) => PathBuf::from(format!(r"\\{share}")),
-        None => PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(&path)),
-    })
+    local_path(&path)
+}
+
+/// Drops the verbatim prefix Windows spells an open file's path with, which the elevation prompt
+/// does not take. A file on a network share is refused, since its server may ignore the lock on
+/// it and answer the installer with other bytes than it answered the checksum with.
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn local_path(verbatim: &str) -> Result<PathBuf> {
+    let path = verbatim.strip_prefix(r"\\?\").unwrap_or(verbatim);
+    if path.starts_with(r"\\") || path.starts_with(r"UNC\") {
+        anyhow::bail!("the update lies on a network share");
+    }
+    Ok(PathBuf::from(path))
 }
 
 /// Moves the downloaded installer into a new folder of its own, since the installer may load
