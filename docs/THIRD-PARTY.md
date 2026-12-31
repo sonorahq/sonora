@@ -666,11 +666,11 @@ Used by 637 crate(s):
 - [xmlwriter 0.1.0](https://github.com/RazrFalcon/xmlwriter) — Copyright (c) 2019 Reizner Evgeniy
 - [yazi 0.2.2](https://github.com/dfrg/yazi) — Copyright (c) 2020 Chad Brokaw
 - [yeslogic-fontconfig-sys 6.0.2](https://github.com/yeslogic/fontconfig-rs) — Copyright 2019 YesLogic Pty. Ltd; Copyright 2016 Manuel Reinhardt; Copyright 2014 Austin Bonander; Copyright 2013 The Servo Project Developers
-- [zbus 5.19.0](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+- [zbus 5.19.2](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - [zbus 6.6.0](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - [zbus-lockstep 0.5.2](https://github.com/luukvanderduim/zbus-lockstep)
 - [zbus-lockstep-macros 0.5.2](https://github.com/luukvanderduim/zbus-lockstep)
-- [zbus_macros 5.19.0](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+- [zbus_macros 5.19.2](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - [zbus_macros 6.6.0](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - [zbus_names 4.3.5](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - [zbus_utils 6.2.0](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -690,9 +690,9 @@ Used by 637 crate(s):
 - [zruntime 0.2.5](https://github.com/z-galaxy/zruntime) — Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors; Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 - [zune-core 0.5.4](https://github.com/etemesi254/zune-image) — Copyright (c) zune-image developers
 - [zune-jpeg 0.5.15](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg) — Copyright (c) zune-image developers
-- [zvariant 5.15.1](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+- [zvariant 5.15.2](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - [zvariant_derive 5.15.1](https://github.com/z-galaxy/zbus/) — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
-- [zvariant_utils 4.2.0](https://github.com/z-galaxy/zbus/)
+- [zvariant_utils 4.2.1](https://github.com/z-galaxy/zbus/)
 
 ```text
 MIT License
