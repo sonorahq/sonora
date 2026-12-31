@@ -444,6 +444,7 @@ impl TagEditor {
     }
 
     fn remove_cover(&mut self, cx: &mut Context<Self>) {
+        self.picking_cover = None;
         self.cover = CoverEdit::Remove;
         cx.notify();
     }
