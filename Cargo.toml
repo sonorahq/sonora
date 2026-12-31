@@ -11,27 +11,27 @@ repository = "https://github.com/sonorahq/sonora"
 
 [workspace.dependencies]
 # The crates every Sonora app shares, all at one revision of sonorahq/sonora-core. Move them together.
-agent = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-apple = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-archive = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-artwork = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-deezer = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-jellyfin = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-local = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-logic = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-lyric-sources = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-music = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-plex = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-rooms = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-scrobble = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-soloist = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-soundcloud = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-spotify = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-storage = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-subsonic = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-tidal = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
-youtube = { git = "https://github.com/sonorahq/sonora-core", rev = "094416c6e459faa9a3485276859ce344fef5c27b" }
+agent = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+apple = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+archive = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+artwork = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+deezer = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+jellyfin = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+local = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+logic = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+lyric-sources = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+music = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+plex = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+rooms = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+scrobble = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+soloist = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+soundcloud = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+spotify = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+storage = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+subsonic = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+tidal = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
+youtube = { git = "https://github.com/sonorahq/sonora-core", rev = "9f3fcab722162cb5ad1f983c549c8d2ffe172ead" }
 
 cli = { path = "crates/cli" }
 embed = { path = "crates/embed" }
@@ -215,20 +215,20 @@ tokio = { version = "1.54", features = [
 [patch.crates-io]
 # Symphonia 0.6.1 plus a fix that decodes the 33-bit side channel of 32-bit stereo FLAC. Every
 # Symphonia crate comes from the fork, so the codec traits rodio and Sonora share stay one type.
-symphonia = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-core = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-common = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-metadata = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-bundle-flac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-bundle-mp3 = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-codec-aac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-codec-alac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-codec-pcm = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-codec-vorbis = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-format-isomp4 = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-format-mkv = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-format-ogg = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
-symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-core = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-common = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-metadata = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-bundle-flac = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-bundle-mp3 = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-codec-aac = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-codec-alac = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-codec-pcm = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-codec-vorbis = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-format-isomp4 = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-format-mkv = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-format-ogg = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
 # RustAudio/rodio#920, which moves rodio to Symphonia 0.6, with its seeks fixed to keep the channel
 # order and to end the track when a seek lands past what the demuxer can reach, the cpal stream
 # under a device sink handed out so the PulseAudio stream can be renamed, and a decoder's codec
