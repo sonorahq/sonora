@@ -1,0 +1,471 @@
+//! Touchpad and touchscreen pointer input on Windows, kept out of the compatibility mouse.
+//!
+//! A precision touchpad's two-finger scroll and a touchscreen swipe reach Windows as pointer
+//! contacts. GPUI turns a touchpad contact that Direct Manipulation claims into scroll events,
+//! but it never handles the `WM_POINTER*` messages themselves, so a contact it does not claim
+//! falls through to `DefWindowProc` and comes back as compatibility mouse input: the scroll
+//! gesture presses the left button and drags or selects whatever is under it. This module
+//! subclasses the window ahead of GPUI, registers for touch pointer input so the compatibility
+//! mouse stops at the source, and swallows the pointer messages of touch and touchpad contacts.
+//! The Direct Manipulation hit test still reaches GPUI untouched, so touchpad scrolls keep
+//! arriving as scroll events. A touchscreen swipe, which Direct Manipulation does not claim,
+//! is classified here instead: a tap clicks, a two-finger tap or a press held in place brings
+//! up the context menu, and travel past a small slop turns into wheel messages to the same
+//! window, which GPUI scrolls like any wheel.
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::Accessibility::RegisterPointerInputTarget;
+use windows::Win32::UI::Input::Pointer::GetPointerType;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    HTCAPTION, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, POINTER_INPUT_TYPE, PT_TOUCH, PT_TOUCHPAD,
+    PostMessageW, SendMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCRBUTTONDOWN,
+    WM_NCRBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
+};
+
+/// Our slot in the window's subclass chain. Any value unique to this crate does.
+const SUBCLASS: usize = 0x736f_7074;
+/// Pointer messages. The `windows` crate carries the wheel messages below but not these.
+const WM_POINTERUPDATE: u32 = 0x0245;
+const WM_POINTERDOWN: u32 = 0x0246;
+const WM_POINTERUP: u32 = 0x0247;
+const WM_POINTERENTER: u32 = 0x0249;
+const WM_POINTERLEAVE: u32 = 0x024a;
+const WM_POINTERCAPTURECHANGED: u32 = 0x024c;
+/// Screen pixels of finger travel that make one wheel notch. A notch scrolls a few lines, and
+/// a finger slide travels far, so this stays well above a notch's lines to keep a slide calm.
+const TRAVEL_PER_NOTCH: f32 = 144.;
+/// How soon after a tap a second tap counts as its double, and how far apart the two may land:
+/// a finger taps less precisely than the few pixels the system's double-click tolerance
+/// allows, so a double tap's click is posted twice at the second tap's point for GPUI to
+/// count it as a double click there.
+const DOUBLE_TAP_WINDOW: Duration = Duration::from_millis(500);
+const DOUBLE_TAP_RANGE: f32 = 40.;
+/// Wheel delta units per notch, as `WM_MOUSEWHEEL` carries them.
+const WHEEL_DELTA: f32 = 120.;
+/// Screen pixels a touch contact may wander before its gesture counts as a slide rather than a
+/// tap. Travel inside it is held back from the wheel, so a tap never scrolls.
+const SLOP: f32 = 12.;
+/// How long a touch contact held in place takes before it counts as a press for the context
+/// menu, as long-press menus everywhere do.
+const LONG_PRESS: Duration = Duration::from_millis(600);
+
+/// The pointer contacts in flight over the window as far as swallowing them is concerned: which
+/// kind each contact is (`true` for touch, `false` for a Direct Manipulation touchpad contact),
+/// and the gesture the first touch contact to land is driving — where it started, when, how
+/// many contacts have joined it, and what is left of its travel towards the next wheel notch.
+#[derive(Default)]
+struct Contacts {
+    kinds: HashMap<u32, bool>,
+    touch: HashMap<u32, Instant>,
+    driver: Option<u32>,
+    start: (i32, i32),
+    last: (i32, i32),
+    since: Option<Instant>,
+    carry: (f32, f32),
+    contacts: usize,
+    scrolled: bool,
+    right_fired: bool,
+    last_tap: Option<(Instant, (i32, i32))>,
+    parked: bool,
+}
+
+/// Registers the window for touch pointer input and puts the pointer subclass ahead of GPUI.
+/// Registration is what stops Windows from minting compatibility mouse input for touch
+/// contacts; touchpad contacts Direct Manipulation already registered keep flowing to it.
+pub fn install(handle: *mut c_void) {
+    let hwnd = HWND(handle);
+    let data = Box::into_raw(Box::<Contacts>::default());
+    unsafe {
+        let _ = RegisterPointerInputTarget(hwnd, PT_TOUCH);
+        if !SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, data as usize).as_bool() {
+            drop(Box::from_raw(data));
+            log::warn!("pointer: cannot keep touchpad scrolls out of the mouse");
+        }
+    }
+}
+
+/// Swallows the pointer messages of touch and touchpad contacts so they never become a click
+/// drag, and hands `DefSubclassProc` everything else, the Direct Manipulation hit test among
+/// it. Runs ahead of GPUI's window procedure and never takes over its place.
+unsafe extern "system" fn subclass(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _subclass: usize,
+    data: usize,
+) -> LRESULT {
+    unsafe {
+        let contacts = &mut *(data as *mut Contacts);
+        match message {
+            WM_NCDESTROY => {
+                let _ = RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS);
+                let result = DefSubclassProc(hwnd, message, wparam, lparam);
+                drop(Box::from_raw(data as *mut Contacts));
+                return result;
+            }
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
+                let id = pointer_id(wparam);
+                let Some(touch) = contacts.kind(id) else {
+                    return DefSubclassProc(hwnd, message, wparam, lparam);
+                };
+                match message {
+                    WM_POINTERDOWN => contacts.press(id, touch, point(lparam)),
+                    WM_POINTERUPDATE if touch => contacts.swipe(hwnd, id, point(lparam)),
+                    WM_POINTERUP => contacts.lift(hwnd, id),
+                    _ => {}
+                }
+                return LRESULT(0);
+            }
+            // A contact Direct Manipulation has captured sends no more updates worth following,
+            // and following its capture change tells us nothing either.
+            WM_POINTERENTER | WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED
+                if contacts.kind(pointer_id(wparam)).is_some() =>
+            {
+                if message == WM_POINTERCAPTURECHANGED {
+                    contacts.cancel(pointer_id(wparam));
+                }
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+}
+
+impl Contacts {
+    /// Whether pointer `id` is contact we swallow, `true` for touch and `false` for a touchpad,
+    /// registering its kind on first sight. `None` for a mouse or pen, which keeps its messages.
+    fn kind(&mut self, id: u32) -> Option<bool> {
+        if let Some(touch) = self.kinds.get(&id) {
+            return Some(*touch);
+        }
+        let mut kind = POINTER_INPUT_TYPE::default();
+        if unsafe { GetPointerType(id, &mut kind) }.is_err() {
+            return None;
+        }
+        let touch = if kind == PT_TOUCH {
+            true
+        } else if kind == PT_TOUCHPAD {
+            false
+        } else {
+            return None;
+        };
+        self.kinds.insert(id, touch);
+        Some(touch)
+    }
+
+    /// Takes a contact down. The first touch contact to land drives the gesture: where it
+    /// started and when is what a tap, a held press and a slide are told apart by.
+    fn press(&mut self, id: u32, touch: bool, at: (i32, i32)) {
+        if !touch {
+            return;
+        }
+        self.touch.insert(id, Instant::now());
+        self.contacts = self.contacts.max(self.touch.len());
+        if self.driver.is_none() && self.since.is_none() {
+            self.driver = Some(id);
+            self.start = at;
+            self.last = at;
+            self.since = Some(Instant::now());
+            self.carry = (0., 0.);
+            self.scrolled = false;
+            self.right_fired = false;
+        }
+    }
+
+    /// Lets a contact up. When the last touch contact lifts, the gesture it belonged to is
+    /// judged: a tap clicks, a two-finger tap or a held press brings up the context menu, and
+    /// a slide, which already scrolled as it went, does nothing.
+    fn lift(&mut self, hwnd: HWND, id: u32) {
+        let Some(touch) = self.kinds.remove(&id) else {
+            return;
+        };
+        if !touch {
+            return;
+        }
+        self.touch.remove(&id);
+        if self.driver == Some(id) {
+            self.driver = None;
+        }
+        if self.touch.is_empty() {
+            self.finish(hwnd);
+        }
+    }
+
+    /// Forgets a contact the system took away, judging nothing: a captured contact's gesture
+    /// is over without a click or a scroll for it.
+    fn cancel(&mut self, id: u32) {
+        self.kinds.remove(&id);
+        self.touch.remove(&id);
+        if self.driver == Some(id) {
+            self.driver = None;
+        }
+        if self.touch.is_empty() {
+            self.reset();
+        }
+    }
+
+    /// Judges the gesture the last touch contact just ended and puts the gesture state away.
+    /// A tap that follows another within the double-tap window clicks twice at its own point,
+    /// which GPUI counts as a double click there, however imprecise a finger's taps land.
+    fn finish(&mut self, hwnd: HWND) {
+        if self.scrolled {
+            // The slide parked the hover off the window, and it stays there: restoring it
+            // to the cursor now would light up whatever stands under it the moment the
+            // scroll stops, while the pointer itself is still hidden. The next real mouse
+            // move brings the hover back to the cursor on its own.
+        } else if !self.right_fired {
+            let held = self
+                .since
+                .is_some_and(|since| since.elapsed() >= LONG_PRESS);
+            match (self.contacts, held) {
+                (1, false) => {
+                    let now = Instant::now();
+                    let double = self.last_tap.is_some_and(|(then, at)| {
+                        now.duration_since(then) <= DOUBLE_TAP_WINDOW
+                            && distance(at, self.start) <= DOUBLE_TAP_RANGE
+                    });
+                    click(hwnd, true, self.start);
+                    match double {
+                        true => {
+                            click(hwnd, true, self.start);
+                            self.last_tap = None;
+                        }
+                        false => self.last_tap = Some((now, self.start)),
+                    }
+                }
+                _ => {
+                    click(hwnd, false, self.start);
+                    self.last_tap = None;
+                }
+            }
+        }
+        self.reset();
+    }
+
+    /// Parks GPUI's hover off the window for the slide, on alternating points just outside
+    /// it: GPUI drops a move to the point it already believes the cursor is at, so each park
+    /// steps to the other point or the wheel's hover at the finger would survive it.
+    fn park(&mut self, hwnd: HWND) {
+        self.parked = !self.parked;
+        let at = match self.parked {
+            true => (-100, -100),
+            false => (-99, -100),
+        };
+        let _ = unsafe {
+            SendMessageW(
+                hwnd,
+                WM_MOUSEMOVE,
+                Some(WPARAM(0)),
+                Some(LPARAM(packed(at) as isize)),
+            )
+        };
+    }
+
+    /// Puts the gesture state away for the next contact to land.
+    fn reset(&mut self) {
+        self.driver = None;
+        self.since = None;
+        self.carry = (0., 0.);
+        self.contacts = 0;
+        self.scrolled = false;
+        self.right_fired = false;
+    }
+
+    /// Follows the driving touch contact. Travel inside the slop is held back from the wheel
+    /// so a tap never scrolls; past it the contact slides and the page scrolls with it. A
+    /// contact held in place past the long-press time brings up the context menu there and
+    /// then slides no further.
+    fn swipe(&mut self, hwnd: HWND, id: u32, at: (i32, i32)) {
+        if self.driver != Some(id) {
+            return;
+        }
+        let travel = (at.0 - self.last.0, at.1 - self.last.1);
+        self.last = at;
+        self.carry.0 += travel.0 as f32;
+        self.carry.1 += travel.1 as f32;
+        if self.right_fired {
+            self.carry = (0., 0.);
+            return;
+        }
+        if !self.scrolled {
+            let wandered = ((at.0 - self.start.0).pow(2) + (at.1 - self.start.1).pow(2)) as f32;
+            if wandered.sqrt() >= SLOP {
+                self.scrolled = true;
+            } else if self
+                .since
+                .is_some_and(|since| since.elapsed() >= LONG_PRESS)
+            {
+                click(hwnd, false, at);
+                self.right_fired = true;
+                self.carry = (0., 0.);
+                return;
+            } else {
+                return;
+            }
+        }
+        let (units_x, units_y) = wheel_units(self.carry, (0., 0.));
+        self.carry.0 -= spent(units_x, true);
+        self.carry.1 -= spent(units_y, false);
+        if units_y != 0 {
+            wheel(hwnd, WM_MOUSEWHEEL, units_y, at);
+        }
+        if units_x != 0 {
+            wheel(hwnd, WM_MOUSEHWHEEL, units_x, at);
+        }
+        if units_x != 0 || units_y != 0 {
+            // The wheel messages moved GPUI's hover to the sliding finger, which lights up
+            // every field it passes over -- and putting it back over the cursor lights up
+            // every field that scrolls under the cursor instead. Park it off the window for
+            // the slide; the cursor gets it back when the finger lifts.
+            self.park(hwnd);
+        }
+    }
+}
+
+/// The wheel units the travel since the last update makes, on each axis, horizontal units
+/// already flipped for `WM_MOUSEHWHEEL`, whose sign runs opposite to a finger moving left.
+/// `carry` is the travel kept back from earlier updates.
+fn wheel_units(carry: (f32, f32), travel: (f32, f32)) -> (i32, i32) {
+    let units =
+        |kept: f32, now: f32| ((kept + now) * WHEEL_DELTA / TRAVEL_PER_NOTCH).round() as i32;
+    (-units(carry.0, travel.0), units(carry.1, travel.1))
+}
+
+/// How much of `units` worth of finger travel the messages just sent spent, on one axis.
+fn spent(units: i32, horizontal: bool) -> f32 {
+    let units = match horizontal {
+        true => -units,
+        false => units,
+    };
+    units as f32 * TRAVEL_PER_NOTCH / WHEEL_DELTA
+}
+
+/// Posts a click of the left (`left` true) or right button to the window at the screen point,
+/// so GPUI sees the press a tap makes. Over a caption button the click is a non-client one,
+/// as a real click there is, or the button never presses; elsewhere it is a client click in
+/// client coordinates, as button messages carry them.
+fn click(hwnd: HWND, left: bool, screen_at: (i32, i32)) {
+    // GPUI answers a window-control hit test for wherever its mouse last stood, not for the
+    // point in the message, so stand over the tap first or the test answers for the cursor.
+    let mut client = POINT {
+        x: screen_at.0,
+        y: screen_at.1,
+    };
+    let _ = unsafe { ScreenToClient(hwnd, &mut client) };
+    let _ = unsafe {
+        SendMessageW(
+            hwnd,
+            WM_MOUSEMOVE,
+            Some(WPARAM(0)),
+            Some(LPARAM(packed((client.x, client.y)) as isize)),
+        )
+    };
+    let hit = unsafe {
+        SendMessageW(
+            hwnd,
+            WM_NCHITTEST,
+            Some(WPARAM(0)),
+            Some(LPARAM(packed(screen_at) as isize)),
+        )
+    }
+    .0;
+    if [HTCAPTION, HTMINBUTTON, HTMAXBUTTON, HTCLOSE].contains(&(hit as u32)) {
+        let (down, up) = match left {
+            true => (WM_NCLBUTTONDOWN, WM_NCLBUTTONUP),
+            false => (WM_NCRBUTTONDOWN, WM_NCRBUTTONUP),
+        };
+        let wparam = WPARAM(hit as usize);
+        let lparam = LPARAM(packed(screen_at) as isize);
+        let _ = unsafe { PostMessageW(Some(hwnd), down, wparam, lparam) };
+        let _ = unsafe { PostMessageW(Some(hwnd), up, wparam, lparam) };
+        return;
+    }
+    let lparam = LPARAM(packed((client.x, client.y)) as isize);
+    let (down, up) = match left {
+        true => (WM_LBUTTONDOWN, WM_LBUTTONUP),
+        false => (WM_RBUTTONDOWN, WM_RBUTTONUP),
+    };
+    let _ = unsafe { PostMessageW(Some(hwnd), down, WPARAM(0), lparam) };
+    let _ = unsafe { PostMessageW(Some(hwnd), up, WPARAM(0), lparam) };
+}
+
+/// How far apart two screen points are, in pixels.
+fn distance(a: (i32, i32), b: (i32, i32)) -> f32 {
+    (((a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)) as f32).sqrt()
+}
+
+/// Sends one wheel message carrying `units` to the window over the pointer's screen point.
+/// Sent, not posted, so the hover park behind it in [`Contacts::swipe`] runs strictly after
+/// it, before any paint can show the hover it moved.
+fn wheel(hwnd: HWND, message: u32, units: i32, at: (i32, i32)) {
+    let wparam = WPARAM(((units as u16 as u32) << 16) as usize);
+    let _ = unsafe {
+        SendMessageW(
+            hwnd,
+            message,
+            Some(wparam),
+            Some(LPARAM(packed(at) as isize)),
+        )
+    };
+}
+
+/// The pointer id a pointer message carries.
+fn pointer_id(wparam: WPARAM) -> u32 {
+    (wparam.0 & 0xffff) as u32
+}
+
+/// The screen point a pointer message carries, packed into its low words.
+fn point(lparam: LPARAM) -> (i32, i32) {
+    (
+        (lparam.0 & 0xffff) as u16 as i16 as i32,
+        ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32,
+    )
+}
+
+/// A screen point packed the way a wheel message carries it.
+fn packed(at: (i32, i32)) -> i32 {
+    (((at.1 as u32 & 0xffff) << 16) | (at.0 as u32 & 0xffff)) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{distance, packed, point, wheel_units};
+    use windows::Win32::Foundation::LPARAM;
+
+    #[test]
+    fn finger_up_gives_wheel_down_units() {
+        // A finger moving up and to the left scrolls down and right, as Direct Manipulation
+        // reports a touchpad's travel, so the vertical units go negative and the horizontal
+        // ones, which `WM_MOUSEHWHEEL` carries flipped, go positive.
+        assert_eq!(wheel_units((0., 0.), (-144., -144.)), (120, -120));
+        assert_eq!(wheel_units((0., 0.), (144., 144.)), (-120, 120));
+    }
+
+    #[test]
+    fn a_fraction_of_a_notch_spends_nothing_yet() {
+        assert_eq!(wheel_units((0., 0.), (12., -24.)), (-10, -20));
+        assert_eq!(wheel_units((0., 0.), (0., -100.)), (0, -83));
+    }
+
+    #[test]
+    fn tap_points_measure_the_gap_between_them() {
+        assert_eq!(distance((0, 0), (3, 4)), 5.);
+        assert_eq!(distance((10, 10), (10, 10)), 0.);
+    }
+
+    #[test]
+    fn points_round_trip_through_their_packing() {
+        for at in [(0, 0), (-5, 7), (1920, -1080)] {
+            assert_eq!(point(LPARAM(packed(at) as isize)), at);
+        }
+    }
+}

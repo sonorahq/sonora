@@ -84,7 +84,11 @@ impl RenderOnce for TrafficLightControls {
             .flex_none()
             .items_center()
             .gap(GAP)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // On Windows the maximize dot is the system's to press: stopping the press here
+            // would tell GPUI the app handled it and skip the toggle it alone performs.
+            .when(!cfg!(target_os = "windows"), |this| {
+                this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })
             .children(wanted.into_iter().map(move |control| {
                 control.wire(
                     div()

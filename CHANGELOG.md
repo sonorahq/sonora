@@ -59,6 +59,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Touchpad scrolling on Windows scrolls the page instead of dragging it.
 - Date liked shows when you favorited a song.
 - The fullscreen visualizer stays blurred in Lyrics and Queue.
 - Animations no longer jump by whole pixels on fast displays.
