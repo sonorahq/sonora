@@ -16,12 +16,14 @@ use sha2::{Digest as _, Sha256};
 use tokio::task::AbortHandle;
 
 use crate::{AppSettings, Io, Outcome, Toast, Toasts, join};
-use install::Install;
+use install::{Install, hex};
 use staged::Staged;
 
 pub use staged::start_staged;
 
 const RELEASES: &str = "https://api.github.com/repos/sonorahq/sonora/releases";
+/// Where GitHub serves the assets of a release, under its tag.
+const DOWNLOADS: &str = "https://github.com/sonorahq/sonora/releases/download";
 const SUMS: &str = "SHA256SUMS";
 /// The tag of the one nightly prerelease. The older `nightly` release is immutable and frozen, so
 /// its tag can never be reused.
@@ -94,6 +96,17 @@ impl Channel {
             Self::Nightly => format!("{RELEASES}/tags/{NIGHTLY_TAG}"),
         }
     }
+
+    /// Where the checksums of `version` are published, or `None` when it is no version. The
+    /// address is built from the version's numbers alone, so text from a tampered manifest cannot
+    /// lead it to another repository.
+    fn sums(self, version: &str) -> Option<String> {
+        let (major, minor, patch, _) = ordered(version)?;
+        Some(match self {
+            Self::Stable => format!("{DOWNLOADS}/v{major}.{minor}.{patch}/{SUMS}"),
+            Self::Nightly => format!("{DOWNLOADS}/{NIGHTLY_TAG}/{SUMS}"),
+        })
+    }
 }
 
 /// The package's displayed version, falling back to the compiled version for portable copies.
@@ -116,6 +129,12 @@ pub fn commit() -> Option<&'static str> {
 /// A copy a package manager installed, or a portable one, does not.
 pub fn updates_itself() -> bool {
     Install::current().updates_itself()
+}
+
+/// Whether an update may download in the background and go in on the next start. A Windows install
+/// for all users, or a Sonora run as administrator, only offers its updates.
+pub fn stages_updates() -> bool {
+    Install::current().stages()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,8 +426,10 @@ impl Updates {
         self.task = Some(cx.spawn(async move |this, cx| {
             let install = io.spawn(async move {
                 let _staging = STAGING.lock().await;
-                let path = download(&http, &package, &sums, &version, &progress).await?;
-                tokio::task::spawn_blocking(move || Install::current().apply(path)).await?
+                let (path, checksum) =
+                    download(&http, &package, &sums, &version, &progress).await?;
+                tokio::task::spawn_blocking(move || Install::current().apply(path, &checksum))
+                    .await?
             });
             // Dropping this task abandons the install, so the tokio side stops with it rather
             // than putting in a release the listener walked away from.
@@ -430,13 +451,16 @@ impl Updates {
         }
         let version = release.version.clone();
         let channel = self.channel;
+        let http = self.http.clone();
         let io = self.io.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let begun = join(io.spawn_blocking(move || {
-                let staged = Staged::read()
+            let begun = join(io.spawn(async move {
+                let staged = tokio::task::spawn_blocking(Staged::read)
+                    .await?
                     .filter(|staged| staged.holds(&version, channel))
                     .context("the update is no longer staged")?;
-                staged.begin()
+                let held = staged.hold(&http).await?;
+                tokio::task::spawn_blocking(move || staged.begin(&held)).await?
             }))
             .await;
             this.update(cx, |this, cx| this.finish(begun, cx)).ok();
@@ -572,10 +596,10 @@ enum Heard {
 }
 
 /// The channel settings ask for and whether updates install themselves, which needs update
-/// checks on, automatic installs on and a copy that updates itself.
+/// checks on, automatic installs on and a copy that may stage them.
 fn wishes(settings: &Entity<AppSettings>, cx: &gpui::App) -> (Channel, bool) {
     let settings = settings.read(cx);
-    let automatic = updates_itself() && settings.check_updates() && settings.auto_update();
+    let automatic = stages_updates() && settings.check_updates() && settings.auto_update();
     (settings.update_channel(), automatic)
 }
 
@@ -683,26 +707,21 @@ async fn stage(http: &reqwest::Client, release: &Release, channel: Channel) -> R
         .sums
         .as_deref()
         .context("the release has no checksums")?;
-    let path = download(http, package, sums, &release.version, &AtomicU32::new(0)).await?;
+    let (path, checksum) =
+        download(http, package, sums, &release.version, &AtomicU32::new(0)).await?;
     let prepared = tokio::task::spawn_blocking(move || Install::current().prepare(path)).await??;
     Ok(Staged {
         version: release.version.clone(),
         channel,
         prepared: Some(prepared),
+        checksum,
         tried: false,
     })
 }
 
-/// Streams the asset into the update folder while hashing it, and keeps it only when the hash
-/// matches the one the release lists. The file is deleted when the returned path is dropped. How far it has got goes into `progress` in
-/// [`PROGRESS_STEPS`] whenever the server says how large the asset is.
-async fn download(
-    http: &reqwest::Client,
-    package: &Asset,
-    sums: &str,
-    version: &str,
-    progress: &AtomicU32,
-) -> Result<tempfile::TempPath> {
+/// Fetches the checksums at `sums` and gives the one listed for the asset this install updates
+/// from.
+async fn listed(http: &reqwest::Client, sums: &str) -> Result<String> {
     let listed = http
         .get(sums)
         .header("User-Agent", AGENT)
@@ -714,12 +733,27 @@ async fn download(
         .text()
         .await
         .context("cannot read the checksums")?;
-    let expected = listed
+    let install = Install::current();
+    listed
         .lines()
         .filter_map(|line| line.split_once(char::is_whitespace))
-        .find(|(_, name)| name.trim() == package.name)
+        .find(|(_, name)| install.wants(name.trim()))
         .map(|(sum, _)| sum.trim().to_ascii_lowercase())
-        .context("the release lists no checksum for the update")?;
+        .context("the release lists no checksum for the update")
+}
+
+/// Streams the asset into the update folder while hashing it, and keeps it only when the hash
+/// matches the one the release lists. Returns the file, which is deleted when the path is
+/// dropped, and that hash. How far it has got goes into `progress` in [`PROGRESS_STEPS`] whenever
+/// the server says how large the asset is.
+async fn download(
+    http: &reqwest::Client,
+    package: &Asset,
+    sums: &str,
+    version: &str,
+    progress: &AtomicU32,
+) -> Result<(tempfile::TempPath, String)> {
+    let expected = listed(http, sums).await?;
 
     let mut response = http
         .get(&package.browser_download_url)
@@ -754,7 +788,7 @@ async fn download(
     if checksum != expected {
         anyhow::bail!("the update does not match its checksum");
     }
-    Ok(path)
+    Ok((path, checksum))
 }
 
 /// Writes every chunk `queued` brings into a new file of the update folder while hashing it, and
@@ -777,12 +811,7 @@ fn keep(
         file.write_all(chunk.as_ref())
             .context("cannot keep the update")?;
     }
-    let checksum = hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    Ok((file.into_temp_path(), checksum))
+    Ok((file.into_temp_path(), hex(&hasher.finalize())))
 }
 
 /// Whether `offered` on `channel` should replace the running build. Within the running build's
@@ -811,4 +840,33 @@ fn ordered(version: &str) -> Option<(u64, u64, u64, u64)> {
         .and_then(|date| date.parse().ok())
         .unwrap_or(0);
     Some((parts.next()??, parts.next()??, parts.next()??, date))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use install::Held;
+
+    #[test]
+    fn a_tampered_version_stays_in_the_release_folder() {
+        assert_eq!(
+            Channel::Stable
+                .sums("9.9.9-/../../../../../evil/repo")
+                .as_deref(),
+            Some("https://github.com/sonorahq/sonora/releases/download/v9.9.9/SHA256SUMS")
+        );
+        assert_eq!(Channel::Stable.sums("../../evil"), None);
+    }
+
+    #[test]
+    fn a_file_changed_after_its_download_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("update");
+        std::fs::write(&path, "update").unwrap();
+        let checksum = hex(&Sha256::digest("update"));
+        assert!(Held::open(&path, &checksum).is_ok());
+
+        std::fs::write(&path, "tampered").unwrap();
+        assert!(Held::open(&path, &checksum).is_err());
+    }
 }

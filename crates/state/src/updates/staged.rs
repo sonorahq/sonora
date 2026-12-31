@@ -1,12 +1,16 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
 use super::Channel;
-use super::install::Install;
+use super::install::{Held, Install};
 
 const MANIFEST: &str = "staged.json";
+/// How long an update may wait for the release's checksum before it is left for another launch.
+/// No window is open yet while a launch waits.
+const RECHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// An update an earlier run downloaded and prepared in the background, which the next launch
 /// puts in place before it opens a window. It is kept as `staged.json` in [`folder`].
@@ -14,9 +18,12 @@ const MANIFEST: &str = "staged.json";
 pub(super) struct Staged {
     pub version: String,
     pub channel: Channel,
-    /// What [`Install::swap`] takes. `None` once a launch tried it and the old version still
+    /// What [`Held::open`] takes. `None` once a launch tried it and the old version still
     /// started, which leaves that version to the update card.
     pub prepared: Option<PathBuf>,
+    /// The checksum the release listed for the asset when it was downloaded.
+    #[serde(default)]
+    pub checksum: String,
     /// Set by the launch that starts the swap, so the one after can tell it did not take.
     #[serde(default)]
     pub tried: bool,
@@ -40,36 +47,62 @@ impl Staged {
         self.version == version && self.channel == channel && self.prepared.is_some() && !self.tried
     }
 
-    /// Marks the update as tried, then puts it in place and schedules the new version to start
-    /// once this process exits. The caller quits right after a success.
-    pub fn begin(mut self) -> Result<()> {
+    /// Checks the prepared update once more and holds it for [`Self::begin`]. An update that no
+    /// longer matches is deleted, so the next look downloads it again. One whose checksum cannot
+    /// be fetched stays for later.
+    pub async fn hold(&self, http: &reqwest::Client) -> Result<Held> {
         let prepared = self
             .prepared
             .clone()
             .context("the staged update was already tried")?;
+        let checksum = self.trusted_checksum(http).await?;
+        tokio::task::spawn_blocking(move || {
+            Held::open(&prepared, &checksum).inspect_err(|_| Self::clear())
+        })
+        .await?
+    }
+
+    /// The checksum the prepared file has to have. Windows runs that file as a program, so there
+    /// the release is asked again rather than trusting a manifest that lies beside the file. A
+    /// nightly that follows nightlies keeps to the manifest, since the checksums of the build it
+    /// staged are gone once the next one is published.
+    async fn trusted_checksum(&self, http: &reqwest::Client) -> Result<String> {
+        let replaced = self.channel == Channel::Nightly && Channel::running() == Channel::Nightly;
+        if !cfg!(target_os = "windows") || replaced {
+            return Ok(self.checksum.clone());
+        }
+        let sums = self
+            .channel
+            .sums(&self.version)
+            .context("the staged update has no valid version")?;
+        tokio::time::timeout(RECHECK_TIMEOUT, super::listed(http, &sums))
+            .await
+            .context("the checksums took too long")?
+    }
+
+    /// Marks the update as tried, then puts it in place and schedules the new version to start
+    /// once this process exits. The caller quits right after a success.
+    pub fn begin(mut self, held: &Held) -> Result<()> {
         self.tried = true;
         self.write()?;
-        Install::current().swap(&prepared)
+        Install::current().swap(held)
     }
 
     /// Drops the prepared files but keeps the manifest as a note that this version would not go
     /// in by itself, so the update card offers it instead of staging it again.
     pub fn give_up(mut self) {
-        if let Some(prepared) = self.prepared.take() {
-            super::install::discard(&prepared);
-        }
+        Self::clear();
+        self.prepared = None;
         self.tried = true;
         if let Err(error) = self.write() {
             log::warn!("updates: cannot note the failed update: {error:#}");
         }
     }
 
-    /// Deletes the staged update, its prepared files, whatever an abandoned preparation left
-    /// beside the running copy and everything else in the update folder.
+    /// Deletes the staged update, whatever a preparation left beside the running copy and
+    /// everything else in the update folder. It never deletes a path the manifest names, since
+    /// other programs can write the manifest.
     pub fn clear() {
-        if let Some(prepared) = Self::read().and_then(|staged| staged.prepared) {
-            super::install::discard(&prepared);
-        }
         if let Some(beside) = Install::current().beside() {
             super::install::discard(&beside);
         }
@@ -87,9 +120,17 @@ pub(super) fn folder() -> Option<PathBuf> {
 /// Puts an update an earlier run staged in place and arranges for the new version to start once
 /// this process exits. Returns whether it did, in which case the caller exits at once without
 /// opening a window. A launch that carries files or links leaves the update for the next one,
-/// since the new version would start without them.
+/// since the new version would start without them. It may ask GitHub for the update's checksum, so
+/// the crypto provider has to be installed first.
 pub fn start_staged(carries_items: bool) -> bool {
-    if !Install::current().updates_itself() {
+    let install = Install::current();
+    if !install.updates_itself() || install.elevated() {
+        return false;
+    }
+    if !install.stages() {
+        if let Some(folder) = folder().filter(|folder| folder.exists()) {
+            super::install::discard(&folder);
+        }
         return false;
     }
     let Some(staged) = Staged::read() else {
@@ -114,7 +155,14 @@ pub fn start_staged(carries_items: bool) -> bool {
         return false;
     }
     let version = staged.version.clone();
-    match staged.clone().begin() {
+    let held = match hold(&staged) {
+        Ok(held) => held,
+        Err(error) => {
+            log::warn!("updates: cannot check {version} before installing it: {error:#}");
+            return false;
+        }
+    };
+    match staged.clone().begin(&held) {
         Ok(()) => {
             log::info!("updates: installing {version} before starting");
             true
@@ -125,4 +173,14 @@ pub fn start_staged(carries_items: bool) -> bool {
             false
         }
     }
+}
+
+/// Runs [`Staged::hold`] to its end on a runtime of its own, since a launch gets here before the
+/// app has one.
+fn hold(staged: &Staged) -> Result<Held> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("cannot start a runtime")?
+        .block_on(staged.hold(&music::tls::client()))
 }

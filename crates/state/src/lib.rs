@@ -146,7 +146,8 @@ pub use tags::{TagState, Tags};
 pub use tally::Tally;
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
 pub use updates::{
-    Channel, Release, UpdateState, Updates, commit, start_staged, updates_itself, version,
+    Channel, Release, UpdateState, Updates, commit, stages_updates, start_staged, updates_itself,
+    version,
 };
 pub use usage::Usage;
 pub use vault::CACHE_GB_RANGE;

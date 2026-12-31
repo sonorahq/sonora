@@ -109,16 +109,16 @@ fn main() -> ExitCode {
         single::Instance::Running => return ExitCode::SUCCESS,
         single::Instance::Failed => exit(1),
     };
-    // Only the instance that owns the socket may replace Sonora, never a hand-off to one that runs.
-    if state::start_staged(!args.is_empty()) {
-        return ExitCode::SUCCESS;
-    }
     // reqwest is built without a crypto provider, so a client built before this line panics.
     // Every client uses ring from here on. A second install only means another crate got there
     // first.
     rustls::crypto::ring::default_provider()
         .install_default()
         .ok();
+    // Only the instance that owns the socket may replace Sonora, never a hand-off to one that runs.
+    if state::start_staged(!args.is_empty()) {
+        return ExitCode::SUCCESS;
+    }
 
     // A provider that is signed in to through a window has to name that window's engine itself.
     if let Some(browser) = webview::agent() {
