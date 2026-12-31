@@ -7,9 +7,9 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, Background, Bounds, Corners, Div, DragMoveEvent, ElementId, Empty, Hitbox, HitboxBehavior,
-    Hsla, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Render, SharedString, Stateful, StyleRefinement, Window, canvas, div, fill, linear_color_stop,
-    linear_gradient, point, px, relative,
+    Hsla, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Render, SharedString, Stateful, StyleRefinement, TouchDragEvent, TouchPhase,
+    Window, canvas, div, fill, linear_color_stop, linear_gradient, point, px, relative,
 };
 
 const TRACK: f32 = 0.5;
@@ -107,6 +107,10 @@ struct Grip {
     hovered: Cell<bool>,
     /// Whether the pointer holds the scrubber, in either look.
     held: Cell<bool>,
+    /// Whether a touch drag claimed this scrubber, so its moves and release are followed.
+    /// Kept here, not in a render closure: the press itself redraws, and a flag redrawn
+    /// fresh each frame would read unclaimed by the first move.
+    touch_claimed: Cell<bool>,
     /// What to call when a hold ends without a release, as last drawn.
     lost: RefCell<Option<Signal>>,
     /// Whether the pointer has moved since pressing, so catching up locks straight into dragging.
@@ -143,6 +147,7 @@ impl ScrubberState {
             grip: Rc::new(Grip {
                 hovered: Cell::new(false),
                 held: Cell::new(false),
+                touch_claimed: Cell::new(false),
                 lost: RefCell::new(None),
                 dragged: Cell::new(false),
                 swollen: Cell::new(Sprung::at(0.)),
@@ -594,6 +599,7 @@ impl RenderOnce for Scrubber {
             }
         };
 
+        let touch_state = state.clone();
         let dragged = {
             let on_move = on_move.clone();
             let mine = id.clone();
@@ -641,6 +647,63 @@ impl RenderOnce for Scrubber {
             if let Some(handler) = on_release.as_ref() {
                 handler(event, window, cx);
             }
+        };
+
+        // A touch drag drives the bar the way a mouse drag does, claiming the touch at its
+        // start so the recognizer hands the slide here instead of panning the page (and
+        // turning volume by scroll steps) under it. The listener is a window listener and
+        // hears every touch in the window, so only a touch that starts on the bar is
+        // claimed, and only a claimed touch is followed to its release.
+        let touch = {
+            let state = touch_state;
+            let on_move = on_move.clone();
+            let down = down.clone();
+            let released = released.clone();
+            let bounds = bounds.clone();
+            Rc::new(
+                move |event: &TouchDragEvent, window: &mut Window, cx: &mut App| match event.phase {
+                    TouchPhase::Started => {
+                        if bounds.get().contains(&event.position) {
+                            state.grip.touch_claimed.set(true);
+                            window.prevent_default();
+                            down(
+                                &MouseDownEvent {
+                                    button: MouseButton::Left,
+                                    position: event.position,
+                                    modifiers: Modifiers::default(),
+                                    click_count: 1,
+                                    first_mouse: false,
+                                },
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    TouchPhase::Moved => {
+                        if state.grip.touch_claimed.get() && state.grip.held.get() {
+                            let target = at(&state, event.position);
+                            state.grip.drag(target, cx);
+                            if let Some(handler) = on_move.as_ref() {
+                                handler(&target, window, cx);
+                            }
+                        }
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        if state.grip.touch_claimed.replace(false) {
+                            released(
+                                &MouseUpEvent {
+                                    button: MouseButton::Left,
+                                    position: event.position,
+                                    modifiers: Modifiers::default(),
+                                    click_count: 1,
+                                },
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                },
+            )
         };
 
         let inset = match enabled {
@@ -873,6 +936,14 @@ impl RenderOnce for Scrubber {
                     move |_, hitbox, window, _| {
                         if let Some(hitbox) = hitbox {
                             grip.watch(hitbox, window);
+                            let touch = touch.clone();
+                            window.on_mouse_event(
+                                move |event: &TouchDragEvent, phase, window, cx| {
+                                    if phase.bubble() {
+                                        touch(event, window, cx);
+                                    }
+                                },
+                            );
                         }
                     },
                 )
@@ -943,6 +1014,7 @@ impl Grip {
     /// Lets go of the scrubber, whose fill then glides to wherever its owner has it. Returns
     /// whether it was held.
     fn release(&self) -> bool {
+        self.touch_claimed.set(false);
         self.dragged.set(false);
         self.drag_target.set(None);
         let held = self.held.replace(false);
