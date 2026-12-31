@@ -1684,6 +1684,9 @@ impl Render for Root {
         // bar under the fade moves along with the player's. The player is read only while it is
         // drawn, so a closed one redraws nothing when it changes.
         let drawn = matches!(self.view, RootView::Fullscreen) || left.is_some();
+        // Everything the player shows ends with the window, so a blur that read past the right or
+        // the bottom edge would find nothing there and darken towards it.
+        window.keep_backdrops_within_edges(drawn);
         let room = match drawn && self.shells.fullscreen.read(cx).tucks_cover(window) {
             false => 1.,
             true => match self.view {
