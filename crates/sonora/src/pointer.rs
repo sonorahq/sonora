@@ -20,7 +20,7 @@ use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::System::SystemServices::MK_LBUTTON;
 use windows::Win32::UI::Accessibility::RegisterPointerInputTarget;
 use windows::Win32::UI::Input::Pointer::{
@@ -274,7 +274,13 @@ impl Contacts {
                 // A drag or resize has no completion to suppress and keeps its hit.
                 match self.hit as u32 {
                     HTMINBUTTON | HTMAXBUTTON | HTCLOSE => {
-                        release_at(hwnd, HTNOWHERE as i32, (-100, -100))
+                        // The off-window point is taken from the client corner, not
+                        // fixed screen coordinates: on a monitor above-left of the
+                        // primary, a fixed negative point can sit on another window (or
+                        // this one's buttons after a move) and fire a click after all.
+                        let mut outside = POINT { x: -100, y: -100 };
+                        let _ = unsafe { ClientToScreen(hwnd, &mut outside) };
+                        release_at(hwnd, HTNOWHERE as i32, (outside.x, outside.y))
                     }
                     _ => {
                         let hit = hit_at(hwnd, self.last);
