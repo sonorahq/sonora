@@ -167,10 +167,10 @@ impl Item {
         Self::Forward,
         Self::Refresh,
         Self::Fullscreen,
+        Self::Sessions,
         Self::Comments,
         Self::Lyrics,
         Self::Queue,
-        Self::Sessions,
         Self::Members,
         Self::Account,
         Self::MiniPlayer,
@@ -248,10 +248,10 @@ impl Default for Panels {
             slots: [
                 vec![Back, Forward, Refresh],
                 Vec::new(),
-                vec![Sessions, Account, MiniPlayer],
+                vec![Account, MiniPlayer],
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Comments, Lyrics, Queue],
+                vec![Sessions, Comments, Lyrics, Queue],
                 vec![Fullscreen],
             ],
         }
@@ -479,7 +479,7 @@ mod tests {
         let mut panels = Panels::default();
         assert!(!panels.place(Item::Account, None, Slot::Sidebar, 0));
         assert!(!panels.place(Item::Account, None, Slot::Player, 0));
-        assert!(!panels.remove(Slot::TitleEnd, 1));
+        assert!(!panels.remove(Slot::TitleEnd, 0));
         assert!(panels.place(Item::Account, None, Slot::TitleStart, 0));
         assert_eq!(Panels::read(&panels.stored()), panels);
         assert_eq!(panels.find(Item::Account), Some((Slot::TitleStart, 0)));

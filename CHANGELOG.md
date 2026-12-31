@@ -54,7 +54,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An artist's favorites open as a page you can sort and filter.
 - The German translation is complete again.
 - The volume icon animates and shows more waves at higher volume.
-- The Sessions and mini player buttons sit in the title bar by default.
+- The mini player button sits in the title bar by default.
 - Move the account button within the title bar from Customize panels.
 - The song button on your Discord status opens the song on sono.rs.
 - Scrolling, lyrics and Now playing use less power and take less memory.
