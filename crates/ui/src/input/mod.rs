@@ -245,6 +245,103 @@ struct TextLine {
     shaped: WrappedLine,
     start: usize,
     top: Pixels,
+    /// The paragraph's grapheme boundaries, which include the insides of ligatures that
+    /// glyph starts alone would skip as caret stops.
+    bounds: Vec<usize>,
+    /// A single-row bidirectional paragraph's glyphs by their logical edges, empty when
+    /// the paragraph reads left to right or wraps. The placed layout gives one point per
+    /// offset there, but a boundary between runs of opposite directions has two: past the
+    /// glyph before it on one side of the run, before the glyph at it on the other.
+    edges: Vec<GlyphEdges>,
+}
+
+/// One glyph's caret edges in reading order: where the caret sits before it and after it.
+#[derive(Clone, Copy)]
+struct GlyphEdges {
+    index: usize,
+    before: Pixels,
+    after: Pixels,
+}
+
+impl TextLine {
+    /// Where the caret at `bound` sits on one side in a bidirectional paragraph: downstream
+    /// is past the glyph before it, upstream is before the glyph at it. `None` outside such
+    /// a paragraph or inside a glyph, where the placed layout's point stands.
+    fn edge_point(&self, bound: usize, downstream: bool) -> Option<Point<Pixels>> {
+        if self.edges.is_empty() {
+            return None;
+        }
+        let following = self.edges.iter().find(|edge| edge.index == bound);
+        let preceding = self.edges.iter().rev().find(|edge| edge.index < bound);
+        if bound != self.shaped.len() && following.is_none() {
+            return None;
+        }
+        let x = match downstream {
+            true => preceding.map_or(following?.before, |edge| edge.after),
+            false => following.map_or(preceding?.after, |edge| edge.before),
+        };
+        Some(point(x, self.top))
+    }
+}
+
+/// The logical edges of `runs` of glyphs (byte index and left edge, in shaped order) in a
+/// paragraph `width` wide. Left-to-right glyphs (indices ascending) need none, as both sides
+/// of a boundary share a point there; a run against the byte order is read from its other
+/// edge. A run of one glyph takes its direction from its logical neighbours instead.
+fn bidirectional_edges(runs: &[&[(usize, Pixels)]], width: Pixels) -> Vec<GlyphEdges> {
+    if runs
+        .iter()
+        .all(|run| run.windows(2).all(|pair| pair[0].0 < pair[1].0))
+    {
+        return Vec::new();
+    }
+    // Each glyph with its run's direction, where a run of more than one glyph shows it.
+    let glyphs: Vec<(usize, Pixels, Option<bool>)> = runs
+        .iter()
+        .flat_map(|run| {
+            let rtl = (run.len() > 1).then(|| run.last().is_some_and(|last| last.0 < run[0].0));
+            run.iter().map(move |&(index, x)| (index, x, rtl))
+        })
+        .collect();
+    let mut visual: Vec<usize> = (0..glyphs.len()).collect();
+    visual.sort_by_key(|&at| glyphs[at].1);
+    let mut advance = vec![Pixels::ZERO; glyphs.len()];
+    for (at, &glyph) in visual.iter().enumerate() {
+        let right = visual.get(at + 1).map_or(width, |&next| glyphs[next].1);
+        advance[glyph] = (right - glyphs[glyph].1).max(Pixels::ZERO);
+    }
+    let mut logical: Vec<usize> = (0..glyphs.len()).collect();
+    logical.sort_by_key(|&at| glyphs[at].0);
+    logical
+        .iter()
+        .enumerate()
+        .map(|(at, &glyph)| {
+            let (index, left, run_rtl) = glyphs[glyph];
+            let right = left + advance[glyph];
+            let rtl = run_rtl.unwrap_or_else(|| {
+                match (
+                    logical.get(at + 1),
+                    at.checked_sub(1).and_then(|at| logical.get(at)),
+                ) {
+                    (Some(&next), _) => glyphs[next].1 < left,
+                    (None, Some(&previous)) => glyphs[previous].1 > left,
+                    (None, None) => false,
+                }
+            });
+            match rtl {
+                true => GlyphEdges {
+                    index,
+                    before: right,
+                    after: left,
+                },
+                false => GlyphEdges {
+                    index,
+                    before: left,
+                    after: right,
+                },
+            }
+        })
+        .collect()
 }
 
 /// Last frame's layout: paragraphs, their places, total height.
@@ -255,14 +352,44 @@ struct TextLayout {
 }
 
 impl TextLayout {
-    fn new(lines: Vec<WrappedLine>, line_height: Pixels) -> Self {
+    fn new(lines: Vec<WrappedLine>, line_height: Pixels, text: &str) -> Self {
         let mut built: Vec<TextLine> = Vec::with_capacity(lines.len());
         let mut top = Pixels::ZERO;
         let mut start = 0;
         for shaped in lines {
             let length = shaped.len();
             let height = line_height * shaped.row_count() as f32;
-            built.push(TextLine { shaped, start, top });
+            let paragraph = text.get(start..start + length).unwrap_or_default();
+            let mut bounds: Vec<usize> = paragraph
+                .grapheme_indices(true)
+                .map(|(index, _)| index)
+                .collect();
+            bounds.push(length);
+            let edges = match shaped.row_count() {
+                1 => {
+                    let runs: Vec<Vec<(usize, Pixels)>> = shaped
+                        .runs()
+                        .iter()
+                        .map(|run| {
+                            run.glyphs
+                                .iter()
+                                .map(|glyph| (glyph.index, glyph.position.x))
+                                .collect()
+                        })
+                        .collect();
+                    let slices: Vec<&[(usize, Pixels)]> =
+                        runs.iter().map(|run| run.as_slice()).collect();
+                    bidirectional_edges(&slices, shaped.width())
+                }
+                _ => Vec::new(),
+            };
+            built.push(TextLine {
+                shaped,
+                start,
+                top,
+                bounds,
+                edges,
+            });
             start += length + 1;
             top += height;
         }
@@ -281,7 +408,7 @@ impl TextLayout {
     fn stops(&self) -> CaretStops {
         let mut stops = Vec::new();
         for line in &self.lines {
-            let mut bounds = vec![0, line.shaped.len()];
+            let mut bounds = line.bounds.clone();
             for run in line.shaped.runs() {
                 for glyph in &run.glyphs {
                     bounds.push(glyph.index);
@@ -289,17 +416,10 @@ impl TextLayout {
             }
             bounds.sort_unstable();
             bounds.dedup();
-            let placed = line
-                .shaped
-                .placed(self.line_height, TextAlign::Left, line.shaped.width());
             for bound in bounds {
                 for downstream in [true, false] {
-                    let affinity = match downstream {
-                        true => WrapAffinity::Downstream,
-                        false => WrapAffinity::Upstream,
-                    };
-                    if let Some(at) = placed.position_for_index(bound, affinity) {
-                        stops.push((line.start + bound, downstream, point(at.x, line.top + at.y)));
+                    if let Some(at) = self.point(line.start + bound, downstream) {
+                        stops.push((line.start + bound, downstream, at));
                     }
                 }
             }
@@ -335,6 +455,9 @@ impl TextLayout {
         let index = self.line_at(offset)?;
         let line = &self.lines[index];
         let local = offset.saturating_sub(line.start).min(line.shaped.len());
+        if let Some(at) = line.edge_point(local, downstream) {
+            return Some(at);
+        }
         let affinity = match downstream {
             true => WrapAffinity::Downstream,
             false => WrapAffinity::Upstream,
@@ -368,7 +491,15 @@ impl TextLayout {
             .placed(self.line_height, TextAlign::Left, line.shaped.width())
             .closest_index_for_position(point(position.x, local))
             .unwrap_or_else(|index| index);
-        (at + line.start, at != row_range(&line.shaped, row).end)
+        // In a bidirectional paragraph the two sides of the clicked boundary sit at
+        // opposite ends of the run between them, so the side nearer the press wins.
+        let downstream = match (line.edge_point(at, true), line.edge_point(at, false)) {
+            (Some(after), Some(before)) => {
+                (position.x - after.x).abs() <= (position.x - before.x).abs()
+            }
+            _ => at != row_range(&line.shaped, row).end,
+        };
+        (at + line.start, downstream)
     }
 }
 
@@ -435,20 +566,29 @@ impl ScrollPosition for Horizontal {
 }
 
 fn previous_boundary(text: &str, offset: usize) -> usize {
-    let offset = clamp_offset(text, offset);
-    text.grapheme_indices(true)
-        .map(|(index, _)| index)
-        .rev()
-        .find(|&index| index < offset)
-        .unwrap_or(0)
+    boundary(text, offset, false)
 }
 
 fn next_boundary(text: &str, offset: usize) -> usize {
+    boundary(text, offset, true)
+}
+
+/// The grapheme boundary after (`forward`) or before `offset`, or the nearer end of `text`.
+fn boundary(text: &str, offset: usize, forward: bool) -> usize {
     let offset = clamp_offset(text, offset);
-    text.grapheme_indices(true)
-        .map(|(index, _)| index)
-        .find(|&index| index > offset)
-        .unwrap_or(text.len())
+    match forward {
+        true => text
+            .grapheme_indices(true)
+            .map(|(index, _)| index)
+            .find(|&index| index > offset)
+            .unwrap_or(text.len()),
+        false => text
+            .grapheme_indices(true)
+            .map(|(index, _)| index)
+            .rev()
+            .find(|&index| index < offset)
+            .unwrap_or(0),
+    }
 }
 
 fn previous_word(text: &str, offset: usize) -> usize {
@@ -471,6 +611,34 @@ fn next_word(text: &str, offset: usize) -> usize {
         .map(|(index, _)| index)
         .unwrap_or(word.len());
     offset + skipped + end
+}
+
+/// Whether a word ends at `offset`: a letter before it, whitespace or the end after it.
+fn word_ends_at(text: &str, offset: usize) -> bool {
+    let offset = clamp_offset(text, offset);
+    offset > 0
+        && text[..offset]
+            .chars()
+            .next_back()
+            .is_some_and(|character| !character.is_whitespace())
+        && text[offset..]
+            .chars()
+            .next()
+            .is_none_or(|character| character.is_whitespace())
+}
+
+/// Whether a word starts at `offset`: whitespace or the start before it, a letter after it.
+fn word_starts_at(text: &str, offset: usize) -> bool {
+    let offset = clamp_offset(text, offset);
+    offset < text.len()
+        && text[offset..]
+            .chars()
+            .next()
+            .is_some_and(|character| !character.is_whitespace())
+        && text[..offset]
+            .chars()
+            .next_back()
+            .is_none_or(|character| character.is_whitespace())
 }
 
 fn word_at(text: &str, offset: usize) -> Range<usize> {
@@ -563,8 +731,9 @@ pub struct Input {
     fills: bool,
     last_layout: Option<TextLayout>,
     last_bounds: Option<Bounds<Pixels>>,
-    /// Visible room and text overflow last drawn by a single-line field, so a resize that
-    /// leaves the caret still can still bring it into view.
+    /// The view last drawn — a single-line field's visible room and text overflow, a
+    /// multiline field's caret row and viewport height — so a resize or reflow that leaves
+    /// the caret still can still bring it into view.
     last_view: Option<(Pixels, Pixels)>,
     content_height: Pixels,
     /// Caret last drawn, `None` after an edit at a still caret.
@@ -586,6 +755,14 @@ pub struct Input {
     ring: crate::motion::Movement,
     /// Whether the field is turned down and ignores editing until it is let back up.
     disabled: bool,
+}
+
+/// Assigns `value` to `slot` and redraws the field, unless the slot already holds it.
+fn assign<T: PartialEq>(slot: &mut T, value: T, cx: &mut Context<Input>) {
+    if *slot != value {
+        *slot = value;
+        cx.notify();
+    }
 }
 
 impl Input {
@@ -655,10 +832,7 @@ impl Input {
 
     /// Switches between the normal field height and the height of a compact control.
     pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
-        if self.compact != compact {
-            self.compact = compact;
-            cx.notify();
-        }
+        assign(&mut self.compact, compact, cx);
     }
 
     pub fn tucked(mut self) -> Self {
@@ -678,10 +852,7 @@ impl Input {
     /// Turns a field that lies flat on a page into glass by `raised`, from 0 to 1, as content
     /// comes to pass under it. It keeps its own fill all the while, so nothing jumps.
     pub fn set_raised(&mut self, raised: f32, cx: &mut Context<Self>) {
-        if self.raised != raised {
-            self.raised = raised;
-            cx.notify();
-        }
+        assign(&mut self.raised, raised, cx);
     }
 
     /// Drops the field's fill and border and gives it a list row's height and a larger icon,
@@ -734,19 +905,13 @@ impl Input {
 
     /// Changes the Fluent key of the unit drawn after the text, redrawing only when it differs.
     pub fn set_suffix(&mut self, key: Option<SharedString>, cx: &mut Context<Self>) {
-        if self.suffix != key {
-            self.suffix = key;
-            cx.notify();
-        }
+        assign(&mut self.suffix, key, cx);
     }
 
     /// Draws `text` muted at the field's end, after the text, in even digits: a value that
     /// changes on its own, such as the moment a comment lands at. It redraws only when it differs.
     pub fn set_trailing(&mut self, text: Option<SharedString>, cx: &mut Context<Self>) {
-        if self.trailing != text {
-            self.trailing = text;
-            cx.notify();
-        }
+        assign(&mut self.trailing, text, cx);
     }
 
     /// Shows `keystroke`, the shortcut that focuses the field, as a row of keys at its end while
@@ -759,10 +924,7 @@ impl Input {
     /// Changes the keystroke drawn at the field's end, for a shortcut the user rebinds. `None`
     /// draws none.
     pub fn set_shortcut(&mut self, keystroke: Option<SharedString>, cx: &mut Context<Self>) {
-        if self.shortcut != keystroke {
-            self.shortcut = keystroke;
-            cx.notify();
-        }
+        assign(&mut self.shortcut, keystroke, cx);
     }
 
     pub fn text(&self) -> &str {
@@ -770,23 +932,18 @@ impl Input {
     }
 
     pub fn set_hint(&mut self, hint: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.hint = hint.into();
-        cx.notify();
+        assign(&mut self.hint, hint.into(), cx);
     }
 
     /// Marks the field as holding something that was turned down, or clears the mark.
     pub fn set_invalid(&mut self, invalid: bool, cx: &mut Context<Self>) {
-        if self.invalid != invalid {
-            self.invalid = invalid;
-            cx.notify();
-        }
+        assign(&mut self.invalid, invalid, cx);
     }
 
     /// Draws the content as dots, or stops. Offsets stay content offsets either way, so the
     /// caret and the selection survive the flip.
     pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
-        self.masked = masked;
-        cx.notify();
+        assign(&mut self.masked, masked, cx);
     }
 
     fn placeholder(&self) -> SharedString {
@@ -811,10 +968,7 @@ impl Input {
     /// Turns the field down or lets it back up. While it is down it takes no focus, edits
     /// or presses, and draws dimmed.
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
-        if self.disabled != disabled {
-            self.disabled = disabled;
-            cx.notify();
-        }
+        assign(&mut self.disabled, disabled, cx);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -856,8 +1010,6 @@ impl Input {
         self.replace_text_in_range(None, "", window, cx);
     }
 
-    /// Whether the text reads right to left, going by its first letter that has a direction. The
-    /// arrow keys then move the other way through it, so the caret still goes where they point.
     /// `offset` in the text the layout holds — the masked display text while masked.
     fn display_offset(&self, offset: usize) -> usize {
         match self.masked && !self.content.is_empty() {
@@ -887,14 +1039,29 @@ impl Input {
     }
 
     /// The caret stop one step visually right (`right`) or left of the caret, as a content
-    /// offset and its side. `None` inside means the caret is already at that edge.
-    fn neighbour_stop(&self, layout: &TextLayout, right: bool) -> Option<Option<(usize, bool)>> {
+    /// offset and its side. `None` inside means the caret is already at that edge. With
+    /// `skip_same_point` stops sharing the caret's place are passed over, so a plain arrow
+    /// step always moves the caret visibly; extending a selection still lands on each.
+    fn neighbour_stop(
+        &self,
+        layout: &TextLayout,
+        right: bool,
+        skip_same_point: bool,
+    ) -> Option<Option<(usize, bool)>> {
         let (stops, index) = self.stop_index(layout)?;
-        let neighbour = match right {
-            true => stops.get(index + 1),
-            false => index.checked_sub(1).and_then(|index| stops.get(index)),
+        let here = stops[index].2;
+        let found = match right {
+            true => stops
+                .iter()
+                .skip(index + 1)
+                .find(|(_, _, at)| !skip_same_point || *at != here),
+            false => stops
+                .iter()
+                .take(index)
+                .rev()
+                .find(|(_, _, at)| !skip_same_point || *at != here),
         };
-        Some(neighbour.map(|(offset, downstream, _)| (self.content_offset(*offset), *downstream)))
+        Some(found.map(|(offset, downstream, _)| (self.content_offset(*offset), *downstream)))
     }
 
     /// Moves the caret one stop visually right (`right`) or left, across runs of either
@@ -929,7 +1096,7 @@ impl Input {
             self.caret_downstream = downstream;
             return;
         }
-        match self.neighbour_stop(layout, right) {
+        match self.neighbour_stop(layout, right, true) {
             Some(Some((offset, downstream))) => {
                 self.move_to(offset, cx);
                 self.caret_downstream = downstream;
@@ -944,7 +1111,7 @@ impl Input {
         let Some(layout) = self.last_layout.as_ref() else {
             return;
         };
-        let Some(neighbour) = self.neighbour_stop(layout, right) else {
+        let Some(neighbour) = self.neighbour_stop(layout, right, false) else {
             return;
         };
         let (offset, downstream) =
@@ -953,27 +1120,54 @@ impl Input {
         self.caret_downstream = downstream;
     }
 
-    /// Steps by word in the logical direction that `right` visually is at the caret, worked
-    /// out from which way the neighbouring grapheme stop lies.
+    /// Steps by word in the pressed direction: to the next stop that ends a word visually
+    /// right, or starts one visually left. Landing on stops in visual order keeps the step
+    /// moving that way even at a bidirectional edge, where the logically neighbouring word
+    /// boundary can sit back across the run just travelled.
     fn visual_word(&mut self, right: bool, select: bool, cx: &mut Context<Self>) {
         let Some(layout) = self.last_layout.as_ref() else {
             return;
         };
-        let Some(Some((offset, _))) = self.neighbour_stop(layout, right) else {
+        let Some((stops, index)) = self.stop_index(layout) else {
             return;
         };
-        let forward = offset > self.cursor();
-        let backward = right ^ forward;
-        let motion: Motion = match backward {
-            true => previous_word,
-            false => next_word,
-        };
-        match select {
-            true => {
-                self.extend(motion, cx);
-                self.caret_downstream = !backward;
+        let found =
+            match right {
+                true => stops.iter().skip(index + 1).find(|(offset, _, _)| {
+                    word_ends_at(&self.content, self.content_offset(*offset))
+                }),
+                false => stops.iter().take(index).rev().find(|(offset, _, _)| {
+                    word_starts_at(&self.content, self.content_offset(*offset))
+                }),
+            };
+        match found {
+            Some((offset, downstream, _)) => {
+                let offset = self.content_offset(*offset);
+                match select {
+                    true => self.select_to(offset, cx),
+                    false => self.move_to(offset, cx),
+                }
+                self.caret_downstream = *downstream;
             }
-            false => self.step(motion, backward, cx),
+            None => {
+                // No word boundary that way (whitespace only, or already at the end): step
+                // by word in the logical direction the press is at the caret.
+                let backward = match right {
+                    true => self.line_rtl(),
+                    false => !self.line_rtl(),
+                };
+                let motion: Motion = match backward {
+                    true => previous_word,
+                    false => next_word,
+                };
+                match select {
+                    true => {
+                        self.extend(motion, cx);
+                        self.caret_downstream = !backward;
+                    }
+                    false => self.step(motion, backward, cx),
+                }
+            }
         }
     }
 
@@ -1040,28 +1234,33 @@ impl Input {
         }
     }
 
-    fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
+    /// Goes to the start (`start`) or end of the caret's line, extending the selection if
+    /// `select`. The side the caret draws on follows the line's direction, so it lands at
+    /// the visual edge it travelled to.
+    fn go_to_bound(&mut self, start: bool, select: bool, cx: &mut Context<Self>) {
         let rtl = self.line_rtl();
-        self.move_to(self.line_bound(true), cx);
-        self.caret_downstream = !rtl;
+        let offset = self.line_bound(start);
+        match select {
+            true => self.select_to(offset, cx),
+            false => self.move_to(offset, cx),
+        }
+        self.caret_downstream = start ^ rtl;
+    }
+
+    fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_bound(true, false, cx);
     }
 
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        let rtl = self.line_rtl();
-        self.move_to(self.line_bound(false), cx);
-        self.caret_downstream = rtl;
+        self.go_to_bound(false, false, cx);
     }
 
     fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
-        let rtl = self.line_rtl();
-        self.select_to(self.line_bound(true), cx);
-        self.caret_downstream = !rtl;
+        self.go_to_bound(true, true, cx);
     }
 
     fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
-        let rtl = self.line_rtl();
-        self.select_to(self.line_bound(false), cx);
-        self.caret_downstream = rtl;
+        self.go_to_bound(false, true, cx);
     }
 
     fn space(&mut self, _: &Space, window: &mut Window, cx: &mut Context<Self>) {
@@ -1098,12 +1297,7 @@ impl Input {
         let Some(layout) = self.last_layout.as_ref() else {
             return;
         };
-        let masked = self.masked && !self.content.is_empty();
-        let cursor = self.cursor();
-        let display = match masked {
-            true => mask_map(&self.content)[cursor],
-            false => cursor,
-        };
+        let display = self.display_offset(self.cursor());
         let Some(at) = layout.point(display, self.caret_downstream) else {
             return;
         };
@@ -1144,10 +1338,7 @@ impl Input {
             }
             remaining -= line.shaped.row_count();
         }
-        let offset = match masked {
-            true => content_at(&self.content, offset),
-            false => offset,
-        };
+        let offset = self.content_offset(offset);
         match select {
             true => self.select_to(offset, cx),
             false => self.move_to(offset, cx),
@@ -1234,15 +1425,25 @@ impl Input {
         self.erase(|text, _| text.len(), window, cx);
     }
 
-    /// Copies the selected text and says whether it did. A masked field never gives its text away,
-    /// so neither copying nor cutting takes anything from it.
-    fn write_selection(&self, cx: &mut Context<Self>) -> bool {
+    /// The selected text, or `None` when there is none. A masked field never gives its
+    /// text away, so neither copying nor cutting takes anything from it.
+    fn selected_text(&self) -> Option<String> {
         let range = clamp_range(&self.content, &self.selected_range);
-        if self.masked || range.is_empty() {
-            return false;
+        match (self.masked, range.is_empty()) {
+            (false, false) => Some(self.content[range].to_owned()),
+            _ => None,
         }
-        crate::ClipboardCopy::write(self.content[range].to_owned(), cx);
-        true
+    }
+
+    /// Copies the selected text and says whether it did.
+    fn write_selection(&self, cx: &mut Context<Self>) -> bool {
+        match self.selected_text() {
+            Some(text) => {
+                crate::ClipboardCopy::write(text, cx);
+                true
+            }
+            None => false,
+        }
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
@@ -1445,11 +1646,7 @@ impl Input {
         };
         let (offset, downstream) =
             layout.index_at(point(position.x - bounds.left(), position.y - bounds.top()));
-        let offset = match self.masked && !self.content.is_empty() {
-            true => content_at(&self.content, offset),
-            false => clamp_offset(&self.content, offset),
-        };
-        (offset, downstream)
+        (self.content_offset(offset), downstream)
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -1480,14 +1677,12 @@ impl Input {
     /// apps. A masked field never offers its text.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn publish_selection(&self, cx: &mut Context<Self>) {
-        let range = clamp_range(&self.content, &self.selected_range);
-        if self.masked || range.is_empty() {
-            return;
+        if let Some(text) = self.selected_text() {
+            cx.write_clipboard(
+                gpui::ClipboardKind::Primary,
+                gpui::ClipboardItem::new_string(text),
+            );
         }
-        cx.write_clipboard(
-            gpui::ClipboardKind::Primary,
-            gpui::ClipboardItem::new_string(self.content[range].to_owned()),
-        );
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -1631,11 +1826,7 @@ impl EntityInputHandler for Input {
         };
         let bounds = self.last_bounds?;
         let range = clamp_range(&self.content, &self.range_from_utf16(&range_utf16));
-        let at = |offset: usize| match self.masked && !self.content.is_empty() {
-            true => mask_map(&self.content)[offset],
-            false => offset,
-        };
-        let at = layout.point(at(range.start), self.caret_downstream)?;
+        let at = layout.point(self.display_offset(range.start), self.caret_downstream)?;
         Some(Bounds::new(
             bounds.origin + at,
             size(CARET, layout.line_height),
@@ -1652,11 +1843,7 @@ impl EntityInputHandler for Input {
         let layout = self.last_layout.as_ref()?;
         let (index, _) =
             layout.index_at(point(position.x - bounds.left(), position.y - bounds.top()));
-        let index = match self.masked && !self.content.is_empty() {
-            true => content_at(&self.content, index),
-            false => clamp_offset(&self.content, index),
-        };
-        Some(offset_to_utf16(&self.content, index))
+        Some(offset_to_utf16(&self.content, self.content_offset(index)))
     }
 }
 

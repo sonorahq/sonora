@@ -69,7 +69,8 @@ struct Painted {
     layout: Option<TextLayout>,
     caret: Option<PaintQuad>,
     selection: Vec<PaintQuad>,
-    /// The room and overflow of a single-line field's last paint.
+    /// The view a caret-following correction watches: a single-line field's room and
+    /// overflow, a multiline field's caret row and viewport height.
     view: Option<(Pixels, Pixels)>,
 }
 
@@ -194,12 +195,10 @@ impl Element for Text {
             Some((_, map)) => map[offset.min(input.content.len())],
             None => offset,
         };
+        let mapped = |range: &Range<usize>| clamp_range(&text, &(at(range.start)..at(range.end)));
         let selected = match empty {
             true => 0..0,
-            false => clamp_range(
-                &text,
-                &(at(input.selected_range.start)..at(input.selected_range.end)),
-            ),
+            false => mapped(&input.selected_range),
         };
         let cursor = match empty {
             true => 0,
@@ -207,10 +206,7 @@ impl Element for Text {
         };
         let marked = match empty {
             true => None,
-            false => input
-                .marked_range
-                .as_ref()
-                .map(|range| clamp_range(&text, &(at(range.start)..at(range.end)))),
+            false => input.marked_range.as_ref().map(mapped),
         };
 
         let run = TextRun {
@@ -253,11 +249,11 @@ impl Element for Text {
             .then(|| (bounds.size.width - CARET).max(px(1.)));
         let lines = window
             .text_system()
-            .shape_text(text, font_size, &runs, wrap, None)
+            .shape_text(text.clone(), font_size, &runs, wrap, None)
             .unwrap_or_default()
             .into_iter()
             .collect();
-        let layout = TextLayout::new(lines, line_height);
+        let layout = TextLayout::new(lines, line_height, &text);
         let caret_at = layout
             .point(cursor, input.caret_downstream)
             .unwrap_or_default();
@@ -268,13 +264,18 @@ impl Element for Text {
         let mut view = None;
         let origin = match input.multiline {
             true => {
-                if moved && let Some(bar) = &self.bar {
+                if let Some(bar) = &self.bar {
                     let scroll = bar.read(cx).scroll().clone();
                     let offset = (-scroll.offset().y).max(Pixels::ZERO);
                     let viewport = scroll.bounds().size.height;
+                    view = Some((caret_at.y, viewport));
+                    let view_changed = input.last_view != view;
                     let pad = theme.metrics.pad;
                     let max = (layout.height + pad * 2. - viewport).max(Pixels::ZERO);
-                    if viewport > Pixels::ZERO {
+                    // A reflow that moves the caret's row, or a resized viewport, reveals
+                    // the caret again; with neither changed the field keeps the scroll the
+                    // listener set by hand.
+                    if (moved || view_changed) && viewport > Pixels::ZERO {
                         let wanted = if caret_at.y < offset - pad {
                             caret_at.y
                         } else if caret_at.y + line_height > offset + viewport - pad {
