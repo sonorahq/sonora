@@ -6,9 +6,9 @@ use gpui::prelude::*;
 use gpui::{
     AbsoluteLength, Anchor, AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, DefiniteLength,
     Div, ElementId, Entity, FocusHandle, Focusable as _, Global, Interactivity, Length,
-    MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
-    SharedString, Size, Stateful, StyleRefinement, Window, anchored, deferred, div, phi, point, px,
-    svg,
+    MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+    ScrollEvent, SharedString, Size, Stateful, StyleRefinement, Window, anchored, deferred, div,
+    phi, point, px, svg,
 };
 
 use crate::Artwork;
@@ -1476,6 +1476,19 @@ impl RenderOnce for Menu {
                 this.on_mouse_down_out(move |event, window, cx| {
                     if !blocked(event.position) {
                         dismiss(&(), window, cx);
+                        // A right press elsewhere means to open that place's menu, not
+                        // only to put this one away: the shield over the window took the
+                        // press, so it never reached the element under it. Press it again
+                        // once the shield is out of the hitboxes, a frame on, and that
+                        // element opens its menu as if pressed now.
+                        if shielded && event.button == MouseButton::Right {
+                            let down = event.clone();
+                            window.on_next_frame(move |window, _| {
+                                window.on_next_frame(move |window, cx| {
+                                    window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                                });
+                            });
+                        }
                     }
                 })
             })
