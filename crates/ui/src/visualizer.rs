@@ -39,8 +39,8 @@ const SPANS: usize = 6;
 const POINTS: usize = SPANS + 5;
 
 /// A line drawn along the wave.
-struct Stroke {
-    effect: Effect,
+pub(crate) struct Stroke {
+    pub(crate) effect: Effect,
     /// Half the line's width.
     half: Pixels,
     /// How far past the line its edge still shows.
@@ -74,9 +74,10 @@ macro_rules! stroke {
 }
 
 /// The wave's line and the body under it. The shader works the blur of the line out itself.
-static LINE: Stroke = stroke!("sonora-wave", half: 1.0, blur: 0.7, filled: true);
+pub(crate) static LINE: Stroke = stroke!("sonora-wave", half: 1.0, blur: 0.7, filled: true);
 /// The line of the wave's glow, which its layer blurs.
-static GLOW_LINE: Stroke = stroke!("sonora-wave-glow", half: 1.2, blur: 0.0, filled: false);
+pub(crate) static GLOW_LINE: Stroke =
+    stroke!("sonora-wave-glow", half: 1.2, blur: 0.0, filled: false);
 
 /// How the spectrum is drawn behind the fullscreen artwork.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

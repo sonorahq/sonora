@@ -694,6 +694,7 @@ fn open_window(cx: &mut App) -> gpui::Task<()> {
             #[cfg(windows)]
             window_title::install(window.window_handle(), cx);
             state::remember_window(window, cx);
+            ui::prepare_effects(window, cx);
             cx.new(|cx| Root::new(session, library, playback, queue, window, cx))
         },
     );

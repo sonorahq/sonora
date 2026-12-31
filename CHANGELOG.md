@@ -99,6 +99,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Shuffle leaves played songs alone, and turning it off restores the order.
 - YouTube Music playlists and liked songs show and sort by their real date added.
 - Songs downloaded before 0.55.2 play again on Windows and Linux. Found by @fr-hydrocarbon.
+- Opening Now playing for the first time no longer freezes for a moment.
 
 ## [0.55.2] - 2026-12-27
 

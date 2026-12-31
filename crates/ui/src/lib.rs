@@ -166,6 +166,7 @@ pub use scroller::{MiddleScrolling, Scroller, perch_room, perched, return_to, re
 pub use scrubber::{Scrubber, ScrubberState, Swell};
 pub use separator::Separator;
 pub use shade::{SHADE_TAIL, Shade, ShadeVeil, Shaded};
+pub use shader::prepare_effects;
 pub use shield::Shield;
 pub use skeleton::{Initials, Skeleton};
 pub use slots::Slots;
