@@ -55,8 +55,10 @@ const DOUBLE_TAP_RANGE: f32 = 40.;
 /// Wheel delta units per notch, as `WM_MOUSEWHEEL` carries them.
 const WHEEL_DELTA: f32 = 120.;
 /// Screen pixels a touch contact may wander before its gesture counts as a slide rather than a
-/// tap. Travel inside it is held back from the wheel, so a tap never scrolls.
-const SLOP: f32 = 12.;
+/// tap. Travel inside it is held back from the wheel, so a tap never scrolls — a finger's taps
+/// wander this far landing and lifting, and a slide loses nothing by it: the held-back travel
+/// is spent as wheel the moment the slop is crossed.
+const SLOP: f32 = 28.;
 /// How long a touch contact held in place takes before it counts as a press for the context
 /// menu, as long-press menus everywhere do.
 const LONG_PRESS: Duration = Duration::from_millis(600);
@@ -89,6 +91,10 @@ struct Contacts {
     hit: i32,
     /// Whether the driving contact's slide is being forwarded as a mouse drag.
     forwarding: bool,
+    /// The axis the slide locked to once it crossed the slop, `true` for horizontal. A slide
+    /// travels one way; the other axis is finger jitter, and wheeling it too would scroll
+    /// the page up and down under a sideways slide — a tremble instead of a scroll.
+    horizontal: Option<bool>,
 }
 
 /// Registers the window for touch pointer input and puts the pointer subclass ahead of GPUI.
@@ -206,6 +212,7 @@ impl Contacts {
             self.carry = (0., 0.);
             self.scrolled = false;
             self.right_fired = false;
+            self.horizontal = None;
             self.hit = unsafe {
                 SendMessageW(
                     hwnd,
@@ -243,6 +250,7 @@ impl Contacts {
                 self.start = stood;
                 self.last = stood;
                 self.carry = (0., 0.);
+                self.horizontal = None;
             }
         }
         if self.touch.is_empty() {
@@ -342,6 +350,7 @@ impl Contacts {
         self.right_fired = false;
         self.cancelled = false;
         self.forwarding = false;
+        self.horizontal = None;
         self.hit = 0;
     }
 
@@ -366,14 +375,19 @@ impl Contacts {
             self.carry = (0., 0.);
             return;
         }
-        if !self.scrolled {
+        if self.horizontal.is_none() {
             let wandered = ((at.0 - self.start.0).pow(2) + (at.1 - self.start.1).pow(2)) as f32;
             if wandered.sqrt() >= SLOP {
                 match self.hit as u32 {
-                    // Over the client area a slide scrolls. Off it — the title bar, a caption
-                    // button, a resize border — the press belongs to the frame, so the slide
-                    // is forwarded as the mouse drag it is instead of scrolling under it.
-                    HTCLIENT | HTNOWHERE => self.scrolled = true,
+                    // Over the client area a slide scrolls, on the axis it set out along.
+                    // Off it — the title bar, a caption button, a resize border — the press
+                    // belongs to the frame, so the slide is forwarded as the mouse drag it
+                    // is instead of scrolling under it.
+                    HTCLIENT | HTNOWHERE => {
+                        self.scrolled = true;
+                        self.horizontal =
+                            Some((at.0 - self.start.0).abs() >= (at.1 - self.start.1).abs());
+                    }
                     _ => {
                         self.forwarding = true;
                         press_at(hwnd, self.hit, self.start);
@@ -381,9 +395,10 @@ impl Contacts {
                         return;
                     }
                 }
-            } else if self
-                .since
-                .is_some_and(|since| since.elapsed() >= LONG_PRESS)
+            } else if !self.scrolled
+                && self
+                    .since
+                    .is_some_and(|since| since.elapsed() >= LONG_PRESS)
             {
                 click(hwnd, false, at);
                 self.right_fired = true;
@@ -393,7 +408,20 @@ impl Contacts {
                 return;
             }
         }
-        let (units_x, units_y) = wheel_units(self.carry, (0., 0.));
+        let (mut units_x, mut units_y) = wheel_units(self.carry, (0., 0.));
+        // Only the locked axis wheels; the other is finger jitter, held back and dropped
+        // rather than spent as a tremble on the axis the slide is not travelling along.
+        match self.horizontal {
+            Some(true) => {
+                units_y = 0;
+                self.carry.1 = 0.;
+            }
+            Some(false) => {
+                units_x = 0;
+                self.carry.0 = 0.;
+            }
+            None => {}
+        }
         self.carry.0 -= spent(units_x, true);
         self.carry.1 -= spent(units_y, false);
         if units_y != 0 {
