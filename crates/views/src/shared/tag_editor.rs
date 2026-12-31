@@ -1,23 +1,26 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     App, Context, Entity, Focusable as _, FontWeight, Global, PathPromptOptions, Render,
-    SharedString, Task, Window, div,
+    SharedString, Task, Window, div, svg,
 };
 use i18n::t;
 use music::{Track, TrackTags};
 use state::{AppSettings, CoverEdit, Io, Outcome, Sonora, TagState, Tags, Toasts, cover_problem};
 use ui::{
-    ActiveTheme as _, Artwork, Button, Checkbox, Form, Input, Label, Modal, ModalFocus, NextField,
-    TabBar, Text,
+    ActiveTheme as _, Artwork, Button, Checkbox, Form, Input, LEADING, Label, Modal, ModalFocus,
+    NextField, TabBar, Text,
 };
 
 use crate::shared::overlay::Overlay;
 
 /// How large a text file loaded as lyrics may be.
 const LYRICS_FILE_MAX: u64 = 4 * 1024 * 1024;
+/// The extensions a lyrics file beside a track may carry, in the order they are tried, as the
+/// local provider's lyrics lookup tries them. This mirrors that provider's `SIDECARS`.
+const SIDECARS: [&str; 4] = ["ttml", "TTML", "lrc", "LRC"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sheet {
@@ -238,6 +241,9 @@ pub(crate) struct TagEditor {
     /// track with no artist still shows a field.
     names: [Vec<Entity<Input>>; 2],
     lyrics: Entity<Input>,
+    /// The sidecar lyrics file beside the open track, when it has one. Its lyrics win over the
+    /// embedded ones, so the lyrics sheet says so above the field.
+    sidecar: Option<PathBuf>,
     sheet: Sheet,
     filled: bool,
     cover: CoverEdit,
@@ -272,6 +278,7 @@ impl TagEditor {
                     inputs,
                     names: Credit::ALL.map(|credit| vec![name_input(credit, cx)]),
                     lyrics: cx.new(|cx| Input::new("", cx).multiline().fills().name("tags-lyrics")),
+                    sidecar: None,
                     sheet: Sheet::Song,
                     filled: false,
                     cover: CoverEdit::Keep,
@@ -291,6 +298,11 @@ impl TagEditor {
     }
 
     fn show(&mut self, track: Track, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidecar = track
+            .id
+            .as_ref()
+            .and_then(|id| id.local())
+            .and_then(sidecar_lyrics);
         self.sheet = Sheet::Song;
         self.filled = false;
         self.cover = CoverEdit::Keep;
@@ -309,6 +321,7 @@ impl TagEditor {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.picking_cover = None;
         self.picking_lyrics = None;
+        self.sidecar = None;
         self.tags.update(cx, |tags, cx| tags.close(cx));
         self.focus.release(window, cx);
         cx.notify();
@@ -593,6 +606,9 @@ impl TagEditor {
             .min_h_0()
             .gap_2()
             .w_full()
+            .when_some(self.sidecar.clone(), |this, sidecar| {
+                this.child(sidecar_notice(sidecar, cx))
+            })
             .child(
                 div()
                     .flex()
@@ -760,6 +776,87 @@ impl Render for TagEditor {
             )
             .into_any_element()
     }
+}
+
+/// The sidecar lyrics file beside the track at `path`, when one sits there as a file: the
+/// first of [`SIDECARS`] present, which is the one the lyrics lookup reads first.
+fn sidecar_lyrics(path: &Path) -> Option<PathBuf> {
+    SIDECARS
+        .iter()
+        .map(|extension| path.with_extension(extension))
+        .find(|sidecar| sidecar.is_file())
+}
+
+/// A note above the lyrics field that the sidecar lyrics file beside the track takes priority
+/// over the lyrics embedded in it, with a link that opens the file in the default text editor.
+fn sidecar_notice(sidecar: PathBuf, cx: &App) -> impl IntoElement {
+    let theme = *cx.theme();
+    let kind = sidecar
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map_or_else(
+            || "LRC".to_owned(),
+            |extension| extension.to_ascii_uppercase(),
+        );
+    let note = t!("tags-lyrics-sidecar", kind = kind.as_str());
+    let label = t!("tags-lyrics-sidecar-open", kind = kind.as_str());
+    // The height of the note's first line, so the icon centres on it rather than sitting on
+    // the line box's top edge.
+    let line = theme.text(Text::Small) * LEADING;
+    div()
+        .flex()
+        .items_start()
+        .gap_2()
+        .child(
+            div().flex().flex_none().items_center().h(line).child(
+                svg()
+                    .path(icons::path("icons/info.svg"))
+                    .size(theme.text(Text::Body))
+                    .flex_none()
+                    .text_color(theme.muted_foreground),
+            ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(theme.text(Text::Small))
+                        .line_height(line)
+                        .text_color(theme.muted_foreground)
+                        .child(note),
+                )
+                .child(
+                    div()
+                        .id("tags-lyrics-sidecar-open")
+                        .role(Role::Link)
+                        .aria_label(label.clone())
+                        .self_start()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .cursor_pointer()
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.foreground)
+                        .hover(|style| style.underline())
+                        .on_click(move |_, _, _cx| {
+                            if let Err(error) = open::that_detached(&sidecar) {
+                                log::warn!("tags: cannot open {}: {error}", sidecar.display());
+                            }
+                        })
+                        .child(label)
+                        .child(
+                            svg()
+                                .path(icons::path("icons/square-arrow-out-up-right.svg"))
+                                .size(theme.text(Text::Small))
+                                .flex_none()
+                                .text_color(theme.foreground),
+                        ),
+                ),
+        )
 }
 
 /// Reads a file as UTF-8 lyrics with `\n` line breaks, or answers the Fluent key of why it
