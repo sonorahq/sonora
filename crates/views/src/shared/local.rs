@@ -43,12 +43,12 @@ pub(crate) fn choose_offline_folder(then: fn(&mut App), cx: &mut App) {
 /// Opens the shared folder picker. With `offline` it also switches the app to the local source
 /// and calls that function afterwards.
 fn prompt_folder(offline: Option<fn(&mut App)>, cx: &mut App) {
-    let receiver = cx.prompt_for_paths(PathPromptOptions {
+    let receiver = ui::Engaged::during(cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
         multiple: true,
         prompt: None,
-    });
+    }));
     let library = Sonora::global(cx).library.clone();
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(paths))) = receiver.await else {
@@ -88,12 +88,12 @@ pub(crate) fn pick_path(
     then: impl FnOnce(PathBuf, &mut App) + 'static,
     cx: &mut App,
 ) {
-    let receiver = cx.prompt_for_paths(PathPromptOptions {
+    let receiver = ui::Engaged::during(cx.prompt_for_paths(PathPromptOptions {
         files: !folder,
         directories: folder,
         multiple: false,
         prompt: None,
-    });
+    }));
     cx.spawn(async move |cx| {
         let path = match receiver.await {
             Ok(Ok(Some(paths))) => paths.into_iter().next(),
@@ -122,7 +122,7 @@ pub(crate) fn save_path(
         .or_else(dirs::document_dir)
         .or_else(dirs::home_dir)
         .unwrap_or_default();
-    let receiver = cx.prompt_for_new_path(&directory, Some(name));
+    let receiver = ui::Engaged::during(cx.prompt_for_new_path(&directory, Some(name)));
     cx.spawn(async move |cx| {
         let path = match receiver.await {
             Ok(Ok(path)) => path,

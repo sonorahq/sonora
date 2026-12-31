@@ -10,6 +10,7 @@ mod controls;
 mod deck;
 mod drag;
 mod dropdown;
+mod engaged;
 mod filters;
 mod flight;
 mod form;
@@ -102,6 +103,7 @@ pub use controls::WindowFrame;
 pub use deck::Deck;
 pub use drag::{Edge, Ghost, drop_gap, drop_into, drop_marker, grip, picked_gap_sits};
 pub use dropdown::Dropdown;
+pub use engaged::Engaged;
 pub use filters::{
     Filter, FilterChange, FlagAxis, Offer, RangeAxis, RangeScrubber, RangeState, SortAxis, Unit,
 };
@@ -117,8 +119,8 @@ pub use input::{
     Backspace, BackspaceToStart, BackspaceWord, Copy, Cut, Delete, DeleteToEnd, DeleteWord,
     Dismiss, End, FieldMarks, FocusAfterFrame, FocusFallback, Home, INPUT_CONTEXT, Input, Left,
     Paste, Right, SelectAll, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectWordLeft,
-    SelectWordRight, ShowCharacterPalette, Space, WordLeft, WordRight, refresh_primary_paste,
-    single_line,
+    SelectWordRight, ShowCharacterPalette, Space, Typed, WordLeft, WordRight,
+    refresh_primary_paste, single_line,
 };
 pub use kbd::Kbd;
 pub use label::{Faint, Label, SpokenLabel};

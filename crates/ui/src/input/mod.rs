@@ -5,7 +5,7 @@ use gpui::actions;
 use gpui::{
     App, Bounds, Context, EntityInputHandler, FocusHandle, Focusable, Global, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, UTF16Selection, Window,
-    point, px,
+    WindowId, point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -68,6 +68,22 @@ type Motion = fn(&str, usize) -> usize;
 struct Kept(bool);
 
 impl Global for Kept {}
+
+/// The window text was last entered in, set again on every entry. An input method composes and
+/// commits text without a keystroke, so whoever follows the user's activity observes this too.
+pub struct Typed(WindowId);
+
+impl Global for Typed {}
+
+impl Typed {
+    pub(crate) fn announce(window: &Window, cx: &mut App) {
+        cx.set_global(Self(window.window_handle().window_id()));
+    }
+
+    pub fn window(cx: &App) -> Option<WindowId> {
+        cx.try_global::<Self>().map(|typed| typed.0)
+    }
+}
 
 /// Where the keyboard goes when a field or menu lets go of it with nothing earlier to hand it
 /// back to. A window without focus sends shortcuts and the actions buttons dispatch only to its
@@ -1066,9 +1082,10 @@ impl EntityInputHandler for Input {
         &mut self,
         range_utf16: Option<Range<usize>>,
         text: &str,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        Typed::announce(window, cx);
         let range = self.edited_range(range_utf16.as_ref());
         self.splice(&range, text);
 
@@ -1084,9 +1101,10 @@ impl EntityInputHandler for Input {
         range_utf16: Option<Range<usize>>,
         text: &str,
         selected: Option<Range<usize>>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        Typed::announce(window, cx);
         let range = self.edited_range(range_utf16.as_ref());
         self.splice(&range, text);
 

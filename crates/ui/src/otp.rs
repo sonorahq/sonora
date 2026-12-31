@@ -6,7 +6,7 @@ use gpui::{
     MouseButton, Pixels, SharedString, StyleRefinement, UTF16Selection, Window, canvas, div, px,
 };
 
-use crate::input::{Backspace, BackspaceToStart, BackspaceWord, INPUT_CONTEXT, Paste};
+use crate::input::{Backspace, BackspaceToStart, BackspaceWord, INPUT_CONTEXT, Paste, Typed};
 use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 use crate::{Text, tabular};
@@ -327,9 +327,10 @@ impl EntityInputHandler for OtpInput {
         &mut self,
         _: Option<Range<usize>>,
         text: &str,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        Typed::announce(window, cx);
         self.push(text, cx);
     }
 
@@ -340,9 +341,10 @@ impl EntityInputHandler for OtpInput {
         _: Option<Range<usize>>,
         _: &str,
         _: Option<Range<usize>>,
-        _: &mut Window,
-        _: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
+        Typed::announce(window, cx);
     }
 
     fn bounds_for_range(

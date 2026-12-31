@@ -105,12 +105,12 @@ impl StationEditor {
 
     /// Asks for a picture on this computer and puts its path in the logo field.
     fn choose_cover(&mut self, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
+        let receiver = ui::Engaged::during(cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: None,
-        });
+        }));
         self.picking = Some(cx.spawn(async move |this, cx| {
             let picked = match receiver.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),

@@ -502,6 +502,12 @@ pub fn navigate(destination: Destination, cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.go(destination, cx));
 }
 
+/// Shows `destination` over the current page without the listener asking, keeping the pages Back
+/// and Forward lead to.
+pub fn cover(destination: Destination, cx: &mut App) {
+    trail(cx).update(cx, |navigation, cx| navigation.cover(destination, cx));
+}
+
 /// Replaces the current destination so Back and Forward do not revisit a page that disappeared.
 pub fn replace(destination: Destination, cx: &mut App) {
     trail(cx).update(cx, |navigation, cx| navigation.replace(destination, cx));

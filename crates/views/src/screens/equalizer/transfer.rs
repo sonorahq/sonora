@@ -66,12 +66,12 @@ impl EqualizerView {
     }
 
     fn import_file(&mut self, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
+        let receiver = ui::Engaged::during(cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: None,
-        });
+        }));
         self.file = Some(cx.spawn(async move |this, cx| {
             let path = match receiver.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
@@ -129,7 +129,8 @@ impl EqualizerView {
         let directory = dirs::document_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_default();
-        let receiver = cx.prompt_for_new_path(&directory, Some(&format!("{name}.txt")));
+        let receiver =
+            ui::Engaged::during(cx.prompt_for_new_path(&directory, Some(&format!("{name}.txt"))));
         self.file = Some(cx.spawn(async move |_, cx| {
             let path = match receiver.await {
                 Ok(Ok(path)) => path,

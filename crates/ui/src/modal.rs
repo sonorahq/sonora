@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use crate::button::Button;
+use crate::engaged::Engaged;
 use crate::form::{FORM_CONTEXT, Submit};
 use crate::input::FocusAfterFrame as _;
 use crate::linger::Linger;
@@ -308,6 +309,12 @@ impl RenderOnce for Modal {
             latest.set(latest.get() + 1);
             latest.get()
         });
+        // kept in the dialog's element state, so the mark goes away with the dialog
+        window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(id.clone()), "engaged".into()),
+            cx,
+            |_, _| Engaged::hold(),
+        );
         if let Some(dismiss) = dismiss.clone() {
             let window_id = window.window_handle().window_id();
             let guard = window.use_keyed_state(

@@ -156,8 +156,15 @@ settings-preview-artist = Artist
 settings-preview-album = Album
 settings-fullscreen-controls-autohide = Hide controls
 settings-fullscreen-controls-autohide-detail = Fade out the playback controls in Now playing while the pointer rests
+settings-idle-fullscreen = Show when idle
+settings-idle-fullscreen-detail = While music plays, fill the Sonora window after this much time without input, even if you work in another app
+settings-idle-fullscreen-off = Off
+settings-idle-fullscreen-minutes = { $count ->
+    [one] { $count } min
+   *[other] { $count } mins
+}
 settings-os-fullscreen = Use OS fullscreen
-settings-os-fullscreen-detail = Make Now playing fill the whole screen, the way F11 does
+settings-os-fullscreen-detail = Fill the whole screen like F11 when you open Now playing manually
 settings-icons = Icon pack
 settings-icons-detail = Choose the icon set the interface draws from
 settings-motion = Reduce motion
@@ -369,7 +376,7 @@ settings-signal-path = Signal path
 settings-sleep = Sleep timer
 settings-sleep-detail = Lets the music stop on its own after a set time, so it can play you to sleep
 settings-stay-awake = Stay awake while playing
-settings-stay-awake-detail = Prevent sleep while playing and keep the display on while Now playing is open
+settings-stay-awake-detail = Prevent sleep during playback and keep the display on when you open or interact with Now playing
 settings-sleep-off = Off
 settings-sleep-end-of-track = End of track
 settings-sleep-minutes = { $count } mins

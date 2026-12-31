@@ -162,12 +162,12 @@ impl PlaylistEditor {
     /// Asks for a picture and shows it in the preview once it passes a quick check. A file
     /// that fails says why in a toast and leaves the cover as it was.
     fn choose_cover(&mut self, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
+        let receiver = ui::Engaged::during(cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: None,
-        });
+        }));
         self.picking = Some(cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
                 return;

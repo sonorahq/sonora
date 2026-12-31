@@ -543,12 +543,12 @@ impl SettingsView {
     /// not decode is refused with a toast and leaves the current background as it was.
     fn choose_background_image(&mut self, window: &Window, cx: &mut Context<Self>) {
         let room = crate::chrome::wallpaper::room(window, cx);
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
+        let receiver = ui::Engaged::during(cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: None,
-        });
+        }));
         self.background_task = Some(cx.spawn(async move |this, cx| {
             let path = match receiver.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),

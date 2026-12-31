@@ -415,7 +415,7 @@ impl Render for Ambient {
 }
 
 /// Whether what fullscreen shows plays, here or on the device that has playback.
-fn playing(cx: &App) -> bool {
+pub(crate) fn playing(cx: &App) -> bool {
     let playback = Sonora::global(cx).playback.read(cx);
     match playback.steered(cx) {
         Some(elsewhere) => elsewhere.state.playing,

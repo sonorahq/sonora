@@ -1,5 +1,7 @@
+use std::num::NonZeroU16;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, div};
+use gpui::{AnyElement, App, Context, SharedString, div};
 use i18n::t;
 use state::{FullscreenControlsAutohide, SideTab};
 use ui::{Button, MenuItem, Picker, Switch, VisualizerStyle};
@@ -23,6 +25,9 @@ const SCREENS: [(Option<SideTab>, &str, &str); 3] = [
     ),
 ];
 const AUTOHIDE: &str = "fullscreen-controls-autohide";
+const IDLE: &str = "idle-fullscreen";
+/// The waits the idle picker offers, in minutes, after Off.
+const IDLE_MINUTES: [u16; 6] = [1, 2, 5, 10, 15, 30];
 const VISUALIZER: &str = "visualizer";
 
 impl SettingsView {
@@ -40,7 +45,11 @@ impl SettingsView {
                         .into_iter()
                         .flatten(),
                 ),
-            Group::untitled().rows([Slot::FullscreenControlsAutohide, Slot::OsFullscreen]),
+            Group::untitled().rows([
+                Slot::FullscreenControlsAutohide,
+                Slot::IdleFullscreen,
+                Slot::OsFullscreen,
+            ]),
         ]
     }
 
@@ -177,6 +186,31 @@ impl SettingsView {
         Row::picker(t!("settings-fullscreen-controls-autohide"), picker).into_any_element()
     }
 
+    /// How long the window sits untouched while music plays before Now playing fills it, off
+    /// included, as a picker like the one above it.
+    pub(super) fn idle_fullscreen_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).idle_fullscreen();
+
+        let choices = std::iter::once(None).chain(IDLE_MINUTES.map(NonZeroU16::new));
+        let picker = Picker::new(IDLE, &self.popovers, idle_label(chosen))
+            .width(Picker::NARROW)
+            .items(choices.map(|minutes| {
+                let id = minutes.map_or(0, |minutes| usize::from(minutes.get()));
+                MenuItem::new((IDLE, id), idle_label(minutes))
+                    .selected(minutes == chosen)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings
+                            .update(cx, |settings, cx| settings.set_idle_fullscreen(minutes, cx));
+                        this.popovers.close();
+                        cx.notify();
+                    }))
+            }));
+
+        Row::picker(t!("settings-idle-fullscreen"), picker)
+            .detail(t!("settings-idle-fullscreen-detail"))
+            .into_any_element()
+    }
+
     pub(super) fn os_fullscreen_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.settings.read(cx).os_fullscreen();
 
@@ -188,5 +222,12 @@ impl SettingsView {
             })),
         )
         .into_any_element()
+    }
+}
+
+fn idle_label(minutes: Option<NonZeroU16>) -> SharedString {
+    match minutes {
+        Some(minutes) => t!("settings-idle-fullscreen-minutes", count = minutes.get()),
+        None => t!("settings-idle-fullscreen-off"),
     }
 }

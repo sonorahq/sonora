@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::{AnyView, Context, Entity, MouseButton, NavigationDirection, Render, Task};
 use gpui::{App, Font, FontFallbacks, SharedString, StyleRefinement, font, prelude::*};
 use gpui::{Pixels, Window, deferred, div};
@@ -31,6 +33,7 @@ use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
 use crate::screens::search::SearchView;
 use crate::screens::settings::SettingsHeader;
+use crate::shared::activity::Activity;
 use crate::shared::ambient::{self, Ambient};
 use crate::shared::confirm::Confirm;
 use crate::shared::menus::CardMenu;
@@ -64,6 +67,8 @@ const NEARLY_WHOLE: f32 = 0.9999;
 /// The paint layer toasts take. Dialogs paint at 0 and menus at 1, so a toast shows over an
 /// open dialog and a menu opened after it still shows over the toast.
 const TOAST_LAYER: usize = 1;
+/// How soon a track still loading when the idle wait ends is asked about again.
+const IDLE_RETRY: Duration = Duration::from_secs(1);
 
 struct Screens {
     home: Entity<HomeView>,
@@ -234,6 +239,8 @@ pub struct Root {
     os_follow: Option<bool>,
     /// Whether the window is in OS fullscreen because opening the fullscreen view put it there.
     os_entered: bool,
+    /// Armed in the workspace, kept after an automatic opening until the first input.
+    idle: Option<Activity>,
     /// The theme the shell wore when the window last moved off it. Fullscreen wears its own
     /// over the ambient field, so the shell fading out keeps this one while the shell coming in
     /// already wears the window's.
@@ -403,12 +410,24 @@ impl Root {
         })
         .detach();
 
+        // Uncovering a window on another display need not give it focus.
+        cx.observe_window_visibility(window, |this, _, _, cx| {
+            if this.view == RootView::Workspace {
+                this.idle = None;
+                cx.notify();
+            }
+        })
+        .detach();
+
         // Re-read the system preference when the window becomes active instead of keeping a
         // long-lived portal listener alive. This picks up changes after the user returns from
         // the desktop accessibility settings.
-        cx.observe_window_activation(window, |_, window, cx| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 return;
+            }
+            if let Some(idle) = &this.idle {
+                idle.restart(cx);
             }
             // Pick up plays made on other devices while Sonora was in the background, off the
             // window coming back to the foreground rather than a poll.
@@ -489,6 +508,7 @@ impl Root {
             shell_left: false,
             os_follow: None,
             os_entered: false,
+            idle: None,
             parted: None,
             screens: Screens {
                 home,
@@ -746,12 +766,19 @@ impl Root {
 
     /// Tells the adaptive theme and the wake lock whether fullscreen is up. The ambient
     /// background is painted out of the cover's hues, so fullscreen samples the cover even with
-    /// the adaptive theme off, and leaving drops the tint again.
+    /// the adaptive theme off, and leaving drops the tint again. A player that opened on its own
+    /// lets the display sleep, since nobody may be there to watch it.
     fn announce_fullscreen(&self, fullscreen: bool, cx: &mut Context<Self>) {
         self.adaptive
             .update(cx, |adaptive, cx| adaptive.set_fullscreen(fullscreen, cx));
         let wake = Sonora::global(cx).wake.clone();
-        wake.update(cx, |wake, cx| wake.set_fullscreen(fullscreen, cx));
+        let watched = fullscreen && !self.opened_by_idle();
+        wake.update(cx, |wake, cx| wake.set_fullscreen(watched, cx));
+    }
+
+    /// The same automatic opening must skip both OS fullscreen and the display lock.
+    fn opened_by_idle(&self) -> bool {
+        self.idle.as_ref().is_some_and(Activity::elapsed)
     }
 
     /// Carries the window into or out of OS fullscreen with the fullscreen view when the setting
@@ -786,6 +813,57 @@ impl Root {
             (false, RootView::Fullscreen) => Some(self.shells.fullscreen.read(cx).focus_handle()),
         };
         ui::FocusFallback::set(fallback, cx);
+    }
+
+    /// A change of track may buffer without interrupting the wait.
+    fn idle_delay(&self, window: &Window, cx: &App) -> Option<Duration> {
+        let minutes = Sonora::global(cx).settings.read(cx).idle_fullscreen()?;
+        let waiting = !self.signing_in
+            && window.is_visible()
+            && self.overlays.is_empty()
+            && ambient::playing(cx);
+        waiting.then(|| Duration::from_mins(u64::from(minutes.get())))
+    }
+
+    /// Keeps the wait in step with the settings and what plays, starting it over whenever either
+    /// lets it run again. The player on show leaves it alone, since it tells how that opened.
+    fn follow_idle(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.view == RootView::Fullscreen {
+            return;
+        }
+        let delay = self.idle_delay(window, cx);
+        if self.idle.as_ref().map(|idle| idle.delay) == delay {
+            return;
+        }
+        self.idle = delay.map(|delay| Activity::new(delay, window, cx, Self::doze, Self::resume));
+    }
+
+    /// Opens the player once the wait is over, laid over the page so nothing of it is lost. A
+    /// track still loading is asked about again shortly, while a dialog, a file chooser or a drag
+    /// starts the wait over.
+    fn doze(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Duration> {
+        let delay = self.idle_delay(window, cx);
+        if delay.is_none()
+            || self.idle.as_ref().map(|idle| idle.delay) != delay
+            || ui::Engaged::any()
+            || cx.has_active_drag()
+        {
+            self.idle = None;
+            cx.notify();
+            return None;
+        }
+        if !self.playback.read(cx).shown_queue(cx).playing {
+            return Some(IDLE_RETRY);
+        }
+        router::cover(Destination::Fullscreen, cx);
+        None
+    }
+
+    /// The first input after an automatic opening restores the normal display policy.
+    fn resume(&mut self, cx: &mut Context<Self>) {
+        self.idle = None;
+        self.announce_fullscreen(self.view == RootView::Fullscreen, cx);
+        cx.notify();
     }
 
     fn toggle_fullscreen(&mut self, cx: &mut Context<Self>) {
@@ -1210,9 +1288,13 @@ impl Root {
         }
         if let Destination::Settings(page) = destination {
             let page = *page;
-            self.screens
-                .settings
-                .update(cx, |view, cx| view.select(page, cx));
+            let uncovered = router::trail(cx).read(cx).uncovered();
+            self.screens.settings.update(cx, |view, cx| {
+                if uncovered {
+                    view.keep_search();
+                }
+                view.select(page, cx);
+            });
         }
     }
 
@@ -1220,7 +1302,12 @@ impl Root {
         clear_listing(cx);
         let opening = matches!(destination, Destination::Fullscreen);
         if opening != matches!(self.view, RootView::Fullscreen) {
-            self.os_follow = Some(opening);
+            // A player that opened on its own leaves the window as it is.
+            let automatic = opening && self.opened_by_idle();
+            if !automatic {
+                self.idle = None;
+            }
+            self.os_follow = (!automatic).then_some(opening);
             self.parted = Some(*cx.theme());
             self.shells
                 .fullscreen
@@ -1853,6 +1940,8 @@ impl Render for Root {
             .children(self.overlays.mount(&self.theme_invite, window, cx))
             .children(self.overlays.mount(&self.powerbar, window, cx));
 
+        self.follow_idle(window, cx);
+
         // Whether the page colour goes down under everything. The ambient field, the ground
         // fading in under an opening player and a see-through workspace each bring their own.
         let paged = !ambient && !opening && !grounded;
@@ -1871,6 +1960,7 @@ impl Render for Root {
             })
             .when(paged && !backed, |this| this.bg(theme.background))
             .text_color(theme.foreground)
+            .children(self.idle.as_ref().map(Activity::listen))
             .capture_any_mouse_down(|_, window, cx| {
                 if ui::MiddleScroll::cancel(cx) {
                     window.refresh();

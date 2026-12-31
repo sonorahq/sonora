@@ -18,6 +18,7 @@ pub(crate) use self::themes::{is_own_link, read_link as read_theme_link};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -565,6 +566,9 @@ struct WindowStyle {
     #[cfg(not(target_os = "macos"))]
     traffic_lights_reversed: bool,
     os_fullscreen: bool,
+    /// Minutes of inactivity before Now playing opens on its own, 0 for never.
+    #[serde(deserialize_with = "read_idle_minutes")]
+    idle_minutes: Option<NonZeroU16>,
 }
 
 /// The `[motion]` table: animation and frame rate.
@@ -1107,6 +1111,7 @@ impl Default for WindowStyle {
             #[cfg(not(target_os = "macos"))]
             traffic_lights_reversed: false,
             os_fullscreen: false,
+            idle_minutes: None,
         }
     }
 }
@@ -2347,6 +2352,11 @@ impl AppSettings {
         self.values.window.os_fullscreen
     }
 
+    /// Minutes of window inactivity before Now playing opens, or `None` when disabled.
+    pub fn idle_fullscreen(&self) -> Option<NonZeroU16> {
+        self.values.window.idle_minutes
+    }
+
     pub fn stillness(&self) -> Stillness {
         Stillness::from_id(&self.values.motion.reduce)
     }
@@ -3508,6 +3518,11 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_idle_fullscreen(&mut self, minutes: Option<NonZeroU16>, cx: &mut Context<Self>) {
+        self.values.window.idle_minutes = minutes;
+        self.schedule_save(cx);
+    }
+
     pub fn set_stillness(&mut self, stillness: Stillness, cx: &mut Context<Self>) {
         if self.stillness() == stillness {
             return;
@@ -4392,6 +4407,17 @@ fn read_frame_rate<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
             false => rate.clamp(MIN_FRAME_RATE as f64, u32::MAX as f64) as u32,
         }),
     })
+}
+
+/// Reads the idle wait, taking 0 and anything that is no wait as off, so a hand edit never makes
+/// the file unreadable.
+fn read_idle_minutes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<NonZeroU16>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_f64()
+        .and_then(|minutes| NonZeroU16::new(minutes.clamp(0., u16::MAX.into()) as u16)))
 }
 
 /// The saved order with unknown and repeated names dropped and every source it lacks appended
