@@ -18,6 +18,7 @@ use crate::chrome::Chrome;
 mod body;
 mod interlude;
 mod lead;
+mod lettering;
 mod placed;
 mod queue;
 mod rows;
