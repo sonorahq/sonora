@@ -788,7 +788,7 @@ fn sidecar_lyrics(path: &Path) -> Option<PathBuf> {
         .find(|sidecar| sidecar.is_file())
 }
 
-/// A note above the lyrics field that the sidecar lyrics file beside the track takes priority
+/// A note above the lyrics field that the sidecar lyrics file beside the track may take priority
 /// over the lyrics embedded in it, with a link that opens the file in the default text editor.
 fn sidecar_notice(sidecar: PathBuf, cx: &App) -> impl IntoElement {
     let theme = *cx.theme();

@@ -321,7 +321,7 @@ tags-cover-remove = Remove cover
 tags-cover-too-large = This picture is larger than 10 MB
 tags-lyrics = Lyrics
 tags-lyrics-from-file = Lyrics from file
-tags-lyrics-sidecar = This track has an associated { $kind } file, which takes priority over the track's own embedded lyrics in Sonora.
+tags-lyrics-sidecar = This track has an associated { $kind } file, which may take priority over the track's own embedded lyrics in Sonora.
 tags-lyrics-sidecar-open = Open the { $kind } file in the text editor
 
 # New releases
