@@ -98,11 +98,19 @@ pub(super) struct VerseItem {
     pub(super) translation: Pixels,
     /// Whether the voice changed from the line before, which sets the line off by a margin.
     pub(super) traded: bool,
-    /// The height a row that stood still last frame was laid out at, which it replays at.
-    pub(super) height: Option<Pixels>,
-    /// Whether the row is sung, so it redraws alone as the song moves while the rest of the body
-    /// replays. Such a row has its height from last frame too.
-    pub(super) live: bool,
+    pub(super) standing: Standing,
+}
+
+/// How a synced line stands in the sheet, which decides how its row is drawn.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Standing {
+    /// It moves, changes its size or was not laid out yet, so it is built and measured anew.
+    Moving,
+    /// Nothing about it moves, so it replays what it drew last, as tall as it was laid out.
+    Still(Pixels),
+    /// Only the song moves in it, so it redraws alone, as tall as it was laid out, while the rest
+    /// of the body replays.
+    Sung(Pixels),
 }
 
 /// The credit under the lines of a sheet.
@@ -125,13 +133,15 @@ impl BodyPlan {
             && self.scroll == next.scroll
             && self.rows.len() == next.rows.len()
             && self.rows.iter().zip(&next.rows).all(|pair| match pair {
-                (Item::Verse(was), Item::Verse(now)) if was.live && now.live => {
+                (Item::Verse(was), Item::Verse(now))
+                    if matches!(now.standing, Standing::Sung(_))
+                        && was.standing == now.standing =>
+                {
                     let mut moved = was.look;
                     moved.position = now.look.position;
                     moved == now.look
                         && was.translation == now.translation
                         && was.traded == now.traded
-                        && was.height == now.height
                 }
                 (was, now) => was == now,
             })
