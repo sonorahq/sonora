@@ -213,15 +213,7 @@ impl Contacts {
             self.scrolled = false;
             self.right_fired = false;
             self.horizontal = None;
-            self.hit = unsafe {
-                SendMessageW(
-                    hwnd,
-                    WM_NCHITTEST,
-                    Some(WPARAM(0)),
-                    Some(LPARAM(packed(at) as isize)),
-                )
-            }
-            .0 as i32;
+            self.hit = hit_at(hwnd, at);
         }
     }
 
@@ -242,7 +234,10 @@ impl Contacts {
         if self.driver == Some(id) {
             self.driver = None;
             if self.forwarding {
-                release_at(hwnd, self.hit, at);
+                // Release where the finger actually is: a caption press completes only
+                // if the finger is still on it, wherever it started.
+                let hit = hit_at(hwnd, at);
+                release_at(hwnd, hit, at);
                 self.forwarding = false;
             } else if let Some(next) = self.touch.keys().next().copied() {
                 let stood = self.lasts.get(&next).copied().unwrap_or(at);
@@ -271,7 +266,8 @@ impl Contacts {
         if self.driver == Some(id) {
             self.driver = None;
             if self.forwarding {
-                release_at(hwnd, self.hit, self.last);
+                let hit = hit_at(hwnd, self.last);
+                release_at(hwnd, hit, self.last);
                 self.forwarding = false;
             }
         }
@@ -390,6 +386,9 @@ impl Contacts {
                     }
                     _ => {
                         self.forwarding = true;
+                        // The drag is its own press and release: scrolled stops finish()
+                        // from posting a second click at the start point afterwards.
+                        self.scrolled = true;
                         press_at(hwnd, self.hit, self.start);
                         move_to(hwnd, at);
                         return;
@@ -458,13 +457,10 @@ fn spent(units: i32, horizontal: bool) -> f32 {
     units as f32 * TRAVEL_PER_NOTCH / WHEEL_DELTA
 }
 
-/// Posts a click of the left (`left` true) or right button to the window at the screen point,
-/// so GPUI sees the press a tap makes. Over a caption button the click is a non-client one,
-/// as a real click there is, or the button never presses; elsewhere it is a client click in
-/// client coordinates, as button messages carry them.
-fn click(hwnd: HWND, left: bool, screen_at: (i32, i32)) {
-    // GPUI answers a window-control hit test for wherever its mouse last stood, not for the
-    // point in the message, so stand over the tap first or the test answers for the cursor.
+/// The non-client hit at a screen point, asked the way GPUI answers it: its window-control
+/// hit test consults wherever its mouse last stood, not the point in the message, so stand
+/// over the point with a mouse move first or the answer is for the cursor.
+fn hit_at(hwnd: HWND, screen_at: (i32, i32)) -> i32 {
     let mut client = POINT {
         x: screen_at.0,
         y: screen_at.1,
@@ -478,7 +474,7 @@ fn click(hwnd: HWND, left: bool, screen_at: (i32, i32)) {
             Some(LPARAM(packed((client.x, client.y)) as isize)),
         )
     };
-    let hit = unsafe {
+    unsafe {
         SendMessageW(
             hwnd,
             WM_NCHITTEST,
@@ -486,7 +482,20 @@ fn click(hwnd: HWND, left: bool, screen_at: (i32, i32)) {
             Some(LPARAM(packed(screen_at) as isize)),
         )
     }
-    .0;
+    .0 as i32
+}
+
+/// Posts a click of the left (`left` true) or right button to the window at the screen point,
+/// so GPUI sees the press a tap makes. Over a caption button the click is a non-client one,
+/// as a real click there is, or the button never presses; elsewhere it is a client click in
+/// client coordinates, as button messages carry them.
+fn click(hwnd: HWND, left: bool, screen_at: (i32, i32)) {
+    let hit = hit_at(hwnd, screen_at);
+    let mut client = POINT {
+        x: screen_at.0,
+        y: screen_at.1,
+    };
+    let _ = unsafe { ScreenToClient(hwnd, &mut client) };
     if [HTCAPTION, HTMINBUTTON, HTMAXBUTTON, HTCLOSE].contains(&(hit as u32)) {
         let (down, up) = match left {
             true => (WM_NCLBUTTONDOWN, WM_NCLBUTTONUP),
