@@ -103,7 +103,7 @@ fn melted(picture: DynamicImage, width: u32, height: u32) -> RgbaImage {
     let clear = filling(picture, width, height);
     let shrunk = |across: u32, down: u32| {
         let whole = [0, 0, width, height];
-        let small = scaled(clear.clone(), whole, across, down, FilterType::Bilinear);
+        let small = scaled(&clear, whole, across, down, FilterType::Bilinear);
         Texels::read(&small.into_rgba8())
     };
     let hazy = shrunk((HAZE as f32 * ASPECT).ceil() as u32, HAZE).widened(width);
@@ -146,7 +146,7 @@ fn filling(picture: DynamicImage, width: u32, height: u32) -> DynamicImage {
         true => FilterType::Hamming,
         false => FilterType::Bilinear,
     };
-    scaled(picture, crop, width, height, filter)
+    scaled(&picture, crop, width, height, filter)
 }
 
 /// Blurs a small picture until only its light is left, lifts its colours and holds back what is
