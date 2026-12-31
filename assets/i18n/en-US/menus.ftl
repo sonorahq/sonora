@@ -34,6 +34,7 @@ menu-copy-link = Copy link
 menu-copy-link-universal = sono.rs
 menu-copy-link-universal-hint = Opens on any service
 menu-copy-local-path = Local path
+menu-share-options = Share options…
 menu-select-all = Select all
 menu-remove-from-queue = Remove from queue
 menu-export-playlist = Export playlist…
@@ -141,6 +142,16 @@ folder-delete-confirm = Delete “{ $name }”? The playlists in it stay in your
 playlist-again-title = Add it again?
 playlist-again-confirm = This track is already in “{ $name }”. Add another copy?
 playlist-again-add = Add again
+
+# share editor
+share-title = Share options
+share-expires = Link expiration
+share-expires-server = Server default
+share-expires-day = 1 day
+share-expires-week = 1 week
+share-expires-month = 30 days
+share-expires-year = 1 year
+share-downloads = Allow downloads
 
 # station editor
 station-create = New station

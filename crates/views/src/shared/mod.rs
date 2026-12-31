@@ -41,6 +41,7 @@ pub(crate) mod popups;
 pub(crate) mod powerbar;
 pub(crate) mod row_button;
 pub(crate) mod seek;
+pub(crate) mod share_editor;
 pub(crate) mod shell_swap;
 pub(crate) mod shelved;
 pub(crate) mod shelves;
