@@ -266,7 +266,14 @@ impl Contacts {
         if self.driver == Some(id) {
             self.driver = None;
             if self.forwarding {
-                let hit = hit_at(hwnd, self.last);
+                // A canceled press must end without completing: over a caption button a
+                // release carrying that button's hit is what completes it in GPUI, so
+                // release with nowhere instead. A drag or resize has no completion to
+                // suppress and keeps the hit at the finger.
+                let hit = match self.hit as u32 {
+                    HTMINBUTTON | HTMAXBUTTON | HTCLOSE => HTNOWHERE as i32,
+                    _ => hit_at(hwnd, self.last),
+                };
                 release_at(hwnd, hit, self.last);
                 self.forwarding = false;
             }
