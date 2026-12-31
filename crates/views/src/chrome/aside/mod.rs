@@ -23,6 +23,7 @@ mod placed;
 mod queue;
 mod rows;
 mod sheet;
+mod stirs;
 mod verse;
 mod words;
 
