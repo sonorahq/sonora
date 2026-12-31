@@ -30,6 +30,12 @@ impl Effect {
             .get_or_init(|| Shader::new(ShaderSource::new(self.label, self.wgsl)).ok())
     }
 
+    /// Whether the source passes GPUI's validation.
+    #[cfg(test)]
+    pub(crate) fn valid(&self) -> bool {
+        self.shader().is_some()
+    }
+
     /// A child that fills its positioned parent with one instance of the effect, rounded by
     /// `radius`. The effect animates only by the instance's time, so an animated owner requests
     /// its own frames.
