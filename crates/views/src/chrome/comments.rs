@@ -104,7 +104,8 @@ pub(crate) struct Comments {
     composed: Rc<Cell<Pixels>>,
     /// The song the comments are of, so a reply in progress goes with the song it answers.
     track: Option<TrackId>,
-    _moment: gpui::Task<()>,
+    /// Brings the moment at the field's end in line with playback, held only while it moves.
+    moment: Option<gpui::Task<()>>,
 }
 
 /// What the list asks of the panel around it.
@@ -150,9 +151,14 @@ impl Comments {
             } else if gone {
                 this.drop_reply(cx);
             }
+            this.show_moment(cx);
             cx.notify();
         })
         .detach();
+        // the field says where a comment written now lands, which moves as the song plays
+        let playback = Sonora::global(cx).playback.clone();
+        cx.observe(&playback, |this, _, cx| this.show_moment(cx))
+            .detach();
         let list = cx.new(CommentList::new);
         cx.subscribe(&list, |this, _, event: &ListEvent, cx| match event {
             // the comment pops up as if playback had just passed it
@@ -202,35 +208,34 @@ impl Comments {
             foot: None,
             composed: Rc::new(Cell::new(cx.theme().metrics.control)),
             track: thread.read(cx).track().cloned(),
-            // the field says where a comment written now lands, which moves as the song plays
-            _moment: cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(MOMENT_BEAT).await;
-                    if this.update(cx, |this, cx| this.show_moment(cx)).is_err() {
-                        break;
-                    }
-                }
-            }),
+            moment: None,
         }
     }
 
     /// Shows at the field's end the moment a comment written now lands at, once there is
     /// something written: the moment playing, or the one of the comment a reply answers, which
-    /// the reply goes to.
+    /// the reply goes to. While the moment moves with the song it is brought up to date every
+    /// `MOMENT_BEAT`.
     fn show_moment(&mut self, cx: &mut Context<Self>) {
         let written = !self.field.read(cx).text().trim().is_empty();
         let sonora = Sonora::global(cx);
+        let thread = sonora.comments.read(cx);
+        let playback = sonora.playback.read(cx);
         // one on a song that does not play lands at its start
-        let at = match self.replying.as_ref().and_then(|comment| comment.at) {
-            Some(at) => at,
-            None if sonora.comments.read(cx).of_playing() => {
-                sonora.playback.read(cx).live_position()
-            }
-            None => Duration::ZERO,
+        let (at, moving) = match self.replying.as_ref().and_then(|comment| comment.at) {
+            Some(at) => (at, false),
+            None if thread.of_playing() => (playback.live_position(), thread.follows_playback(cx)),
+            None => (Duration::ZERO, false),
         };
         let moment = written.then(|| clock(at));
         self.field
             .update(cx, |field, cx| field.set_trailing(moment, cx));
+        self.moment = (written && moving).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(MOMENT_BEAT).await;
+                this.update(cx, |this, cx| this.show_moment(cx)).ok();
+            })
+        });
     }
 
     /// Where the field rests above the panel's foot: as far in from it as from the panel's
@@ -1485,22 +1490,21 @@ struct Pops {
     /// were worked out from.
     runs: Vec<usize>,
     ran: (usize, usize),
-    _beat: gpui::Task<()>,
+    /// Checks playback for the comments it passes, held only while it can pass any.
+    beat: Option<gpui::Task<()>>,
 }
 
 impl EventEmitter<PopEvent> for Pops {}
 
 impl Pops {
     fn new(cx: &mut Context<Self>) -> Self {
-        let beat = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(BEAT).await;
-                if this.update(cx, |this, cx| this.check(cx)).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
+        let sonora = Sonora::global(cx);
+        let (thread, playback) = (sonora.comments.clone(), sonora.playback.clone());
+        cx.observe(&thread, |this: &mut Self, _, cx| this.keep_up(cx))
+            .detach();
+        cx.observe(&playback, |this, _, cx| this.keep_up(cx))
+            .detach();
+        let mut this = Self {
             pops: Vec::new(),
             track: None,
             last: Duration::ZERO,
@@ -1513,8 +1517,41 @@ impl Pops {
             landing: None,
             runs: Vec::new(),
             ran: (0, 0),
-            _beat: beat,
+            beat: None,
+        };
+        // a song may be playing already, and then neither of the two notifies
+        this.keep_up(cx);
+        this
+    }
+
+    /// Checks playback every `BEAT` for as long as it can pass a comment or one is up, and once
+    /// more after a change, so a seek, another song or the panel closing is taken in.
+    fn keep_up(&mut self, cx: &mut Context<Self>) {
+        if self.beat.is_some() {
+            return;
         }
+        self.beat = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(BEAT).await;
+                let going = this.update(cx, |this, cx| {
+                    this.check(cx);
+                    let going = this.passing(cx) || !this.pops.is_empty();
+                    if !going {
+                        this.beat = None;
+                    }
+                    going
+                });
+                if !going.unwrap_or(false) {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Whether playback moves through a song whose comments the panel shows.
+    fn passing(&self, cx: &App) -> bool {
+        let thread = Sonora::global(cx).comments.read(cx);
+        *thread.state() == CommentsState::Ready && thread.follows_playback(cx)
     }
 
     /// Puts up the run of the moment the listener played the song from by pressing `comment`'s,
