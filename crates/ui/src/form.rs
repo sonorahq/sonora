@@ -213,6 +213,7 @@ pub struct Field {
     note: Option<SharedString>,
     error: Option<SharedString>,
     required: bool,
+    fills: bool,
 }
 
 impl Field {
@@ -228,7 +229,14 @@ impl Field {
             note: None,
             error: None,
             required: false,
+            fills: false,
         }
+    }
+
+    /// Stretches the control to take the height its parent leaves, rather than its own.
+    pub fn fills(mut self) -> Self {
+        self.fills = true;
+        self
     }
 
     /// Marks the field as one the form cannot be sent without.
@@ -286,6 +294,7 @@ impl RenderOnce for Field {
             note,
             error,
             required,
+            fills,
         } = self;
         let theme = cx.theme();
         let overrides = std::mem::take(base.style());
@@ -356,13 +365,21 @@ impl RenderOnce for Field {
             .flex_col()
             .gap_1p5()
             .min_w_0()
+            .when(fills, |field| field.flex_1().min_h_0())
             .children(heading)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(control))
+                    .when(fills, |row| row.flex_1().min_h_0())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .when(fills, |control| control.h_full().min_h_0())
+                            .child(control),
+                    )
                     .children(end),
             )
             .children(under);

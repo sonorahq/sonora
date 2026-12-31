@@ -971,6 +971,10 @@ impl Input {
         assign(&mut self.disabled, disabled, cx);
     }
 
+    pub fn disabled(&self) -> bool {
+        self.disabled
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         if !self.disabled {
             window.focus(&self.focus_handle, cx);

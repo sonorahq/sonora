@@ -38,7 +38,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Match sample rate works on PipeWire and PulseAudio outputs.
 - The Windows installer shows the privacy policy.
 - Put the Sessions button in the title bar or the sidebar.
-- Tag editor now supports changing embedded album cover and lyrics.
+- Tag editor now supports changing embedded album cover and lyrics, and writing multiline comments.
 
 ### Changed
 

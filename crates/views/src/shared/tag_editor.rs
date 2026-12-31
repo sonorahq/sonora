@@ -60,21 +60,32 @@ impl Sheet {
                 Row::Fields(&[Field::Composer]),
                 Row::Fields(&[Field::Publisher]),
                 Row::Fields(&[Field::Isrc]),
-                Row::Fields(&[Field::Comment]),
+                Row::Fill(Field::Comment),
             ],
-            Sheet::Lyrics => &[Row::Lyrics],
+            Sheet::Lyrics => &[
+                Row::SidecarNotice,
+                Row::Fill(Field::Lyrics),
+                Row::LyricsFromFile,
+            ],
         }
+    }
+
+    /// Whether any row fills the sheet.
+    fn fills(self) -> bool {
+        self.rows().iter().any(|row| matches!(row, Row::Fill(_)))
     }
 }
 
 /// One line of a sheet: single-value fields side by side, a list of artist names, the cover
-/// editor or the lyrics editor.
+/// editor, a multiline field filling the remaining vertical space, etc.
 #[derive(Clone, Copy)]
 enum Row {
     Fields(&'static [Field]),
     Names(Credit),
     Cover,
-    Lyrics,
+    Fill(Field),
+    SidecarNotice,
+    LyricsFromFile,
 }
 
 /// Whose artists a list of names holds: the track's own or the album's.
@@ -153,10 +164,11 @@ enum Field {
     Publisher,
     Isrc,
     Comment,
+    Lyrics,
 }
 
 impl Field {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Title,
         Self::TrackNumber,
         Self::TrackTotal,
@@ -169,6 +181,7 @@ impl Field {
         Self::Publisher,
         Self::Isrc,
         Self::Comment,
+        Self::Lyrics,
     ];
 
     fn slot(self) -> usize {
@@ -192,7 +205,23 @@ impl Field {
             Field::Publisher => "tags-publisher",
             Field::Isrc => "tags-isrc",
             Field::Comment => "tags-comment",
+            Field::Lyrics => "tags-lyrics",
         }
+    }
+
+    /// Whether this is a multiline field that fills its sheet.
+    fn multiline(self) -> bool {
+        matches!(self, Field::Comment | Field::Lyrics)
+    }
+
+    /// Whether to save the text exactly as typed, without trimming it.
+    fn verbatim(self) -> bool {
+        matches!(self, Field::Lyrics)
+    }
+
+    /// Whether to label the field.
+    fn labelled(self) -> bool {
+        matches!(self, Field::Comment)
     }
 
     fn read(self, tags: &TrackTags) -> &str {
@@ -209,6 +238,7 @@ impl Field {
             Field::Publisher => &tags.publisher,
             Field::Isrc => &tags.isrc,
             Field::Comment => &tags.comment,
+            Field::Lyrics => &tags.lyrics,
         }
     }
 
@@ -226,6 +256,7 @@ impl Field {
             Field::Publisher => &mut tags.publisher,
             Field::Isrc => &mut tags.isrc,
             Field::Comment => &mut tags.comment,
+            Field::Lyrics => &mut tags.lyrics,
         };
         *held = value;
     }
@@ -240,7 +271,6 @@ pub(crate) struct TagEditor {
     /// One input per name for each credit, indexed by `Credit::slot`. A list is never empty, so a
     /// track with no artist still shows a field.
     names: [Vec<Entity<Input>>; 2],
-    lyrics: Entity<Input>,
     /// The sidecar lyrics file beside the open track, when it has one. Its lyrics win over the
     /// embedded ones, so the lyrics sheet says so above the field.
     sidecar: Option<PathBuf>,
@@ -268,16 +298,13 @@ impl TagEditor {
                 let tags = cx.new(|cx| Tags::new(session, library, settings.clone(), io, cx));
                 cx.observe(&tags, |_, _, cx| cx.notify()).detach();
                 cx.observe(&settings, |_, _, cx| cx.notify()).detach();
-                let inputs = Field::ALL
-                    .map(|field| cx.new(|cx| Input::new(field.key(), cx)))
-                    .to_vec();
+                let inputs = Field::ALL.map(|field| field_input(field, cx)).to_vec();
 
                 Self {
                     tags,
                     settings,
                     inputs,
                     names: Credit::ALL.map(|credit| vec![name_input(credit, cx)]),
-                    lyrics: cx.new(|cx| Input::new("", cx).multiline().fills().name("tags-lyrics")),
                     sidecar: None,
                     sheet: Sheet::Song,
                     filled: false,
@@ -330,7 +357,8 @@ impl TagEditor {
     fn fill(&mut self, tags: &TrackTags, cx: &mut Context<Self>) {
         for field in Field::ALL {
             let value = field.read(tags).to_owned();
-            self.inputs[field.slot()].update(cx, |input, cx| input.set_text(value, cx));
+            self.input(field)
+                .update(cx, |input, cx| input.set_text(value, cx));
         }
         for credit in Credit::ALL {
             let names = match credit.read(tags) {
@@ -346,8 +374,6 @@ impl TagEditor {
                 })
                 .collect();
         }
-        self.lyrics
-            .update(cx, |input, cx| input.set_text(tags.lyrics.clone(), cx));
         self.filled = true;
     }
 
@@ -360,7 +386,11 @@ impl TagEditor {
         };
         let mut edited = held.as_ref().clone();
         for field in Field::ALL {
-            let value = self.inputs[field.slot()].read(cx).text().trim().to_owned();
+            let text = self.input(field).read(cx).text();
+            let value = match field.verbatim() {
+                true => text.to_owned(),
+                false => text.trim().to_owned(),
+            };
             field.write(&mut edited, value);
         }
         for credit in Credit::ALL {
@@ -371,11 +401,15 @@ impl TagEditor {
                 .collect();
             credit.write(&mut edited, names);
         }
-        edited.lyrics = self.lyrics.read(cx).text().to_owned();
         let cover = self.cover.clone();
         self.tags
             .update(cx, |tags, cx| tags.save(edited, cover, cx));
         cx.notify();
+    }
+
+    /// The input holding `field`'s text.
+    fn input(&self, field: Field) -> &Entity<Input> {
+        &self.inputs[field.slot()]
     }
 
     /// Whether picking a lyrics file is under way, while the lyrics field is off.
@@ -475,7 +509,9 @@ impl TagEditor {
                 .await;
             this.update(cx, |this, cx| {
                 match text {
-                    Ok(text) => this.lyrics.update(cx, |input, cx| input.set_text(text, cx)),
+                    Ok(text) => this
+                        .input(Field::Lyrics)
+                        .update(cx, |input, cx| input.set_text(text, cx)),
                     Err(problem) => {
                         log::warn!("tags: cannot read the lyrics file: {problem}");
                         Toasts::show(Outcome::Failed, problem, cx);
@@ -582,53 +618,48 @@ impl TagEditor {
             Form::new("tag-editor-form").flex_1().min_h_0(),
             |form, row| match row {
                 Row::Fields(fields) => form.row(fields.iter().map(|field| {
-                    ui::Field::new(&self.inputs[field.slot()], cx)
-                        .label(i18n::lookup(field.key(), None))
+                    ui::Field::new(self.input(*field), cx).label(i18n::lookup(field.key(), None))
                 })),
                 Row::Names(credit) => form.fields(self.name_fields(*credit, cx)),
                 Row::Cover => form.child(self.cover_editor(cx)),
-                Row::Lyrics => {
-                    let form = form.child(self.lyrics_editor(cx));
-                    match self.lyrics_busy() {
+                Row::Fill(field) => {
+                    let form = form.child(self.fill_editor(*field, cx));
+                    match self.input(*field).read(cx).disabled() {
                         true => form,
-                        false => form.placed([self.lyrics.read(cx).focus_handle(cx)]),
+                        false => form.placed([self.input(*field).read(cx).focus_handle(cx)]),
                     }
                 }
+                Row::SidecarNotice => match &self.sidecar {
+                    Some(sidecar) => form.child(sidecar_notice(sidecar.clone(), cx)),
+                    None => form,
+                },
+                Row::LyricsFromFile => form.child(self.lyrics_from_file_row(cx)),
             },
         )
     }
 
-    fn lyrics_editor(&self, cx: &Context<Self>) -> impl IntoElement {
-        let busy = self.lyrics_busy();
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_2()
-            .w_full()
-            .when_some(self.sidecar.clone(), |this, sidecar| {
-                this.child(sidecar_notice(sidecar, cx))
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(self.lyrics.clone()),
-            )
-            .child(
-                div().flex().flex_wrap().gap_2().child(
-                    Button::new("lyrics-from-file")
-                        .secondary()
-                        .small()
-                        .icon("icons/file-music.svg")
-                        .label(t!("tags-lyrics-from-file"))
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.lyrics_from_file(cx))),
-                ),
-            )
+    /// A field that fills the rest of its sheet.
+    fn fill_editor(&self, field: Field, cx: &Context<Self>) -> impl IntoElement {
+        div().flex().flex_col().flex_1().min_h_0().w_full().child({
+            let editor = ui::Field::new(self.input(field), cx).fills();
+            match field.labelled() {
+                true => editor.label(i18n::lookup(field.key(), None)),
+                false => editor,
+            }
+        })
+    }
+
+    /// The button for loading lyrics from a file.
+    fn lyrics_from_file_row(&self, cx: &Context<Self>) -> impl IntoElement {
+        div().flex().flex_wrap().gap_2().child(
+            Button::new("lyrics-from-file")
+                .secondary()
+                .small()
+                .icon("icons/file-music.svg")
+                .label(t!("tags-lyrics-from-file"))
+                .disabled(self.lyrics_busy())
+                .on_click(cx.listener(|this, _, _, cx| this.lyrics_from_file(cx))),
+        )
     }
 
     /// The fields of `credit`, one per name, with a button to add another beside the label and
@@ -673,10 +704,13 @@ impl TagEditor {
     /// itself holds the focus.
     fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.sheet.rows().iter().find_map(|row| match row {
-            Row::Fields(fields) => fields.first().map(|field| &self.inputs[field.slot()]),
+            Row::Fields(fields) => fields.first().map(|field| self.input(*field)),
             Row::Names(credit) => self.names[credit.slot()].first(),
-            Row::Cover => None,
-            Row::Lyrics => (!self.lyrics_busy()).then_some(&self.lyrics),
+            Row::Cover | Row::SidecarNotice | Row::LyricsFromFile => None,
+            Row::Fill(field) => match self.input(*field).read(cx).disabled() {
+                true => None,
+                false => Some(self.input(*field)),
+            },
         });
         if let Some(first) = first {
             first.update(cx, |input, cx| input.focus(window, cx));
@@ -716,7 +750,7 @@ impl Render for TagEditor {
             self.fill(&pending, cx);
         }
         let lyrics_busy = self.lyrics_busy();
-        self.lyrics
+        self.input(Field::Lyrics)
             .update(cx, |input, cx| input.set_disabled(lyrics_busy, cx));
 
         div()
@@ -728,7 +762,7 @@ impl Render for TagEditor {
             }))
             .child(
                 Modal::new("tag-editor", t!("tags-edit-title"))
-                    .when(self.sheet == Sheet::Lyrics, |modal| modal.fill())
+                    .when(self.sheet.fills(), |modal| modal.fill())
                     .focus(self.focus.handle())
                     .w(theme.metrics.cover * 3.2)
                     .h(theme.metrics.cover * 4.3)
@@ -880,4 +914,12 @@ fn read_lyrics_file(path: &Path) -> Result<String, &'static str> {
 
 fn name_input(credit: Credit, cx: &mut Context<TagEditor>) -> Entity<Input> {
     cx.new(|cx| Input::new(credit.input(), cx))
+}
+
+/// Creates a field's input. Multiline fields fill the rest of the sheet.
+fn field_input(field: Field, cx: &mut Context<TagEditor>) -> Entity<Input> {
+    cx.new(|cx| match field.multiline() {
+        true => Input::new(field.key(), cx).multiline().fills(),
+        false => Input::new(field.key(), cx),
+    })
 }
