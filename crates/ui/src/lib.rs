@@ -10,6 +10,7 @@ mod controls;
 mod deck;
 mod drag;
 mod dropdown;
+mod fed;
 mod filters;
 mod flight;
 mod form;
@@ -77,6 +78,7 @@ mod toast;
 mod tooltip;
 mod traffic_light_controls;
 mod unfold;
+mod unseen;
 mod vacancy;
 mod veil;
 mod view;
@@ -86,8 +88,8 @@ mod waves;
 
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
-    Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, clear_artwork_cache, cover_palette,
-    marked, picture_format, prefetch, prefetching, read_picture, set_artwork_variants,
+    Artwork, Avatar, PREFETCH_REACH, artwork_usage, clear_artwork_cache, cover_palette, marked,
+    picture_format, prefetch, prefetching, read_picture, set_artwork_variants,
 };
 pub use badge::Badge;
 pub use button::{Button, SMALL_INSET};
@@ -102,6 +104,7 @@ pub use controls::WindowFrame;
 pub use deck::Deck;
 pub use drag::{Edge, Ghost, drop_gap, drop_into, drop_marker, grip, picked_gap_sits};
 pub use dropdown::Dropdown;
+pub use fed::Fed;
 pub use filters::{
     Filter, FilterChange, FlagAxis, Offer, RangeAxis, RangeScrubber, RangeState, SortAxis, Unit,
 };

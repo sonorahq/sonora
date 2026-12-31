@@ -4,12 +4,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, Pixels, StyleRefinement, Window, div, point, px};
 use music::features::BannerShape;
 use state::Sonora;
-use ui::{
-    ActiveTheme as _, MiddleScrolling as _, SHADE_TAIL, Scrollbar, Shade, Smooth as _, smoothstep,
-    snapped,
-};
+use ui::{ActiveTheme as _, SHADE_TAIL, Scrollbar, Shade, Smooth as _, smoothstep, snapped};
 
-use crate::chrome::{Chrome, Sides};
+use crate::chrome::Chrome;
 use crate::shared::banner::Banner;
 use crate::shared::hero::PageHero;
 
@@ -322,60 +319,6 @@ fn shade(depth: Pixels, passed: Pixels) -> Shade {
         depth,
         tail: passed.clamp(Pixels::ZERO, SHADE_TAIL),
         strength: smoothstep(passed / SHADE_TAIL),
-    }
-}
-
-/// The hero a page pins over its top. It stands on the page itself, with its cover and its
-/// actions on the same edges as the rest of the page's content from rest until it is compact. What
-/// passes under it goes under the page's shade first, see [`Passing`].
-#[derive(IntoElement)]
-pub(crate) struct StickyHero {
-    hero: PageHero,
-    fold: Fold,
-    /// The room the hero keeps above its cover at rest, see `FoldHeights::resting`.
-    above: Pixels,
-    /// The scrollbar of the page the hero is pinned over.
-    bar: Entity<Scrollbar>,
-    /// The page's padding on either side of its content.
-    sides: Sides,
-}
-
-impl StickyHero {
-    pub(crate) fn new(
-        hero: PageHero,
-        fold: Fold,
-        above: Pixels,
-        bar: &Entity<Scrollbar>,
-        sides: Sides,
-    ) -> Self {
-        Self {
-            hero,
-            fold,
-            above,
-            bar: bar.clone(),
-            sides,
-        }
-    }
-}
-
-impl RenderOnce for StickyHero {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let inset = cx.theme().metrics.inset;
-        let fold = self.fold;
-
-        div()
-            .absolute()
-            .top(fold.top)
-            .left_0()
-            .right_0()
-            .h(fold.height)
-            // The hero takes the pointer from the rows and cards under it, and hands the wheel
-            // and the middle button on to the page.
-            .block_mouse_except_scroll()
-            .middle_scroll(&self.bar)
-            .pl(self.sides.left + inset)
-            .pr(self.sides.right + inset)
-            .child(self.hero.folded(fold.progress, self.above))
     }
 }
 

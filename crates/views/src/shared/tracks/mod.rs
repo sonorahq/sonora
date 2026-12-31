@@ -46,46 +46,6 @@ use sort::hits;
 /// How strongly an unsaved track's heart shows on its row.
 const SETTLED: f32 = 0.5;
 
-/// The current track, its `Playback::control` and its queue origin. A screen keeps the last
-/// status and redraws only when it changes, including a move between collections of the same song.
-#[derive(PartialEq)]
-pub(crate) struct PlaybackStatus(pub Option<TrackId>, pub Option<bool>, pub Option<Origin>);
-
-impl PlaybackStatus {
-    /// Keeps the latest status and reports whether a screen needs to refresh.
-    pub(crate) fn changed(&mut self, playback: &Entity<Playback>, cx: &App) -> bool {
-        let current = playback_status(playback, cx);
-        if *self == current {
-            return false;
-        }
-        *self = current;
-        true
-    }
-}
-
-pub(crate) fn playback_status(playback: &Entity<Playback>, cx: &App) -> PlaybackStatus {
-    let playback = playback.read(cx);
-    let (track, playing) = track_playback(playback, cx);
-    PlaybackStatus(track, playing, playback.shown_origin(cx))
-}
-
-/// The song the player shows, on this app or on the device it steers, and what a play button for
-/// it shows, read like [`Playback::control`].
-pub(crate) fn track_playback(playback: &Playback, cx: &App) -> (Option<TrackId>, Option<bool>) {
-    if let Some(remote) = playback.steered(cx) {
-        return (
-            // another device plays only the provider's songs
-            remote
-                .state
-                .track
-                .as_ref()
-                .map(|track| TrackId::Provider(track.id.clone())),
-            remote.state.track.as_ref().map(|_| remote.state.playing),
-        );
-    }
-    let track = playback.track().and_then(|track| track.id.clone());
-    (track, playback.control())
-}
 pub(crate) trait Tracks: 'static {
     fn tracks<'a>(&self, cx: &'a App) -> Joined<'a, Track>;
     fn is_loading(&self, cx: &App) -> bool;
@@ -893,9 +853,9 @@ impl TrackSource {
 
     /// The first row the current track sits on, and whether it is playing locally or remotely.
     fn current_row(&self, cx: &App) -> Option<(usize, bool)> {
-        let (current, playing) = track_playback(self.playback.read(cx), cx);
-        let current = current?;
-        let playing = playing?;
+        let playback = self.playback.read(cx);
+        let current = playback.shown_id(cx)?;
+        let playing = playback.shown_control(cx)?;
         let tracks = self.provider.tracks(cx);
         // where the playing track first sits is found once per list, and found again once a
         // reorder in place has put another track there

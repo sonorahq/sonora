@@ -9,7 +9,7 @@ use gpui::{
 };
 use i18n::t;
 use music::{Album, Track, TrackId};
-use state::{Origin, Playback};
+use state::{Origin, Playback, PlaybackStatus};
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, Label, MenuItem, Perch, Pin,
     Pinnable as _, Skeleton, Smooth as _, Springs, Sprung, TableState, Text, Theme, Tipped as _,
@@ -17,7 +17,7 @@ use ui::{
 };
 
 use crate::chrome::{Chrome, Toolbar, ToolbarRoom};
-use crate::shared::tracks::{TrackSource, TrackTable as _, track_playback};
+use crate::shared::tracks::{TrackSource, TrackTable as _};
 
 /// How wide a hero's cover stands, as a share of the content area, between the two sizes the
 /// metrics hold it to.
@@ -491,15 +491,13 @@ impl RenderOnce for HeroPlayButton {
             return div().flex().child(self.shuffle_button(cx));
         }
         let playing = {
-            let playback = self.playback.read(cx);
+            let status = PlaybackStatus::of(self.playback.read(cx), cx);
             match self.listing.whence(cx) {
-                Some(origin) => playback.playing_from(&origin, cx),
-                None => {
-                    let (current, control) = track_playback(playback, cx);
-                    current
-                        .filter(|current| self.listing.holds(current, cx))
-                        .and(control)
-                }
+                Some(origin) => status.playing_from(&origin),
+                None => status
+                    .track
+                    .filter(|current| self.listing.holds(current, cx))
+                    .and(status.control),
             }
         };
         let disabled = !self.listing.can_start(cx);

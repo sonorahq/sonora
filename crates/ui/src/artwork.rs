@@ -10,20 +10,19 @@ use futures::channel::oneshot;
 use futures::{AsyncReadExt as _, FutureExt as _};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Asset, AssetLogger, BorderStyle, Bounds, Div, ElementId, Entity, Global,
-    GlobalElementId, Hsla, ImageCache, ImageCacheError, ImageSource, InspectorElementId,
-    Interactivity, LayoutId, ObjectFit, Pixels, Position, RenderImage, Resource, SharedString,
-    SharedUri, Style, StyleRefinement, Styled, Task, WeakEntity, Window, canvas, div, img, px, svg,
+    AnyElement, App, Asset, AssetLogger, BorderStyle, Div, ElementId, Entity, Global, Hsla,
+    ImageCache, ImageCacheError, ImageSource, Interactivity, ObjectFit, Pixels, RenderImage,
+    Resource, SharedString, SharedUri, StyleRefinement, Styled, Task, WeakEntity, Window, canvas,
+    div, img, px, svg,
 };
 use image::{
     AnimationDecoder, ColorType, DynamicImage, Frame, ImageDecoder, ImageFormat, Limits, RgbaImage,
     codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
     imageops,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{Cursor, Read as _};
-use std::panic::Location;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
@@ -119,16 +118,13 @@ enum Picture {
 thread_local! {
     /// Set while `prefetch` lays out rows that will not be drawn.
     static PREFETCHING: Cell<bool> = const { Cell::new(false) };
-    /// Set when a cover laid out by `prefetch` was not ready yet, so its caller lays it out
-    /// again on a later frame.
-    static PREFETCH_MISSED: Cell<bool> = const { Cell::new(false) };
-    /// Moves whenever a cover lands in the cache or is condemned, so a prefetch that found
-    /// every cover ready holds only until the cache changes.
-    static EPOCH: Cell<u64> = const { Cell::new(0) };
+    /// The covers laid out by `prefetch` that were not ready yet.
+    static MISSED: RefCell<Vec<ArtworkKey>> = const { RefCell::new(Vec::new()) };
+    /// Moves whenever covers leave the cache. See [`artwork_departures`].
+    static DEPARTURES: Cell<u64> = const { Cell::new(0) };
 }
 
 type Job = Box<dyn FnOnce() + Send>;
-type Settled = Box<dyn FnOnce(&[bool])>;
 
 #[derive(Clone, Hash)]
 struct ArtworkSource {
@@ -797,7 +793,6 @@ impl ArtworkCache {
         }
         let value = decoded.map(|decoded| decoded.image);
         let bytes = value.as_ref().map_or(0, |image| image_bytes(image));
-        advance_epoch();
         self.held.insert(
             resource,
             Cached {
@@ -830,7 +825,7 @@ impl ArtworkCache {
         let Some(cached) = self.held.remove(resource) else {
             return;
         };
-        advance_epoch();
+        note_departure();
         self.condemned.insert(resource.clone(), cached);
     }
 
@@ -954,7 +949,7 @@ impl ArtworkCache {
         self.condemned_soft
             .extend(self.soft.drain().map(|(_, soft)| soft.image));
         self.softening.clear();
-        advance_epoch();
+        note_departure();
         self.release(cx);
     }
 
@@ -1000,7 +995,6 @@ impl ArtworkCache {
         if !self.softening.finish(&key, job) {
             return;
         }
-        advance_epoch();
         match self.soft.len() >= SOFT_ITEMS {
             true => {
                 self.condemned_soft
@@ -1348,17 +1342,45 @@ pub fn clear_artwork_cache(cx: &mut App) {
 
 /// Lays out `element` without drawing it, so the covers inside start loading before it
 /// scrolls into view. Those loads take at most `PREFETCH_PENDING` of the slots, so a cover
-/// already on screen never waits behind one that is not. Answers whether every cover it asked
-/// for was ready, in which case laying it out again gains nothing until [`artwork_epoch`]
-/// moves.
-pub fn prefetch(mut element: AnyElement, window: &mut Window, cx: &mut App) -> bool {
+/// already on screen never waits behind one that is not. Answers the covers that were not ready.
+/// Laying the element out again gains nothing once none of them is missing, until
+/// [`artwork_departures`] moves.
+pub fn prefetch(mut element: AnyElement, window: &mut Window, cx: &mut App) -> Missing {
     let outer = PREFETCHING.replace(true);
-    let missed = PREFETCH_MISSED.replace(false);
+    let mut missed = MISSED.take();
     element.request_layout(window, cx);
     PREFETCHING.set(outer);
-    let ready = !PREFETCH_MISSED.get();
-    PREFETCH_MISSED.set(missed || !ready);
-    ready
+    let missing = MISSED.take();
+    if outer {
+        missed.extend(missing.iter().cloned());
+    }
+    MISSED.set(missed);
+    Missing(missing)
+}
+
+/// Notes that a prefetched element asked for `picture` at `edge` and it was not ready.
+fn note_missed(picture: &Picture, edge: u32) {
+    MISSED.with_borrow_mut(|missed| missed.push((picture.clone(), edge)));
+}
+
+/// The covers a prefetched element still waits for.
+pub struct Missing(Vec<ArtworkKey>);
+
+impl Missing {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Asks for the covers again, as laying the element out again would, and forgets the ones
+    /// that are ready.
+    pub(crate) fn ask_again(&mut self, window: &mut Window, cx: &mut App) {
+        let outer = PREFETCHING.replace(true);
+        ArtworkCache::entity(cx).update(cx, |cache, cx| {
+            self.0
+                .retain(|(picture, edge)| cache.load_at(picture, *edge, window, cx).is_none());
+        });
+        PREFETCHING.set(outer);
+    }
 }
 
 /// The ground of the plate called `name`, on the picture at `cover` when it has one, for drawing
@@ -1382,7 +1404,7 @@ pub(crate) fn plate_ground(
             Some(drawn) => drawn.ok(),
             None => {
                 if PREFETCHING.get() {
-                    PREFETCH_MISSED.set(true);
+                    note_missed(&picture, width);
                 }
                 cache.stand_in(&picture, width)
             }
@@ -1390,103 +1412,21 @@ pub(crate) fn plate_ground(
     })
 }
 
-/// Counts the changes to the cover cache. A prefetch that found every cover ready under one
-/// count finds them ready again under the same count, so it can be left out until it moves.
-pub(crate) fn artwork_epoch() -> u64 {
-    EPOCH.get()
+/// Counts the times covers left the cache. A prefetch that found every cover ready finds them
+/// ready again until it moves.
+pub(crate) fn artwork_departures() -> u64 {
+    DEPARTURES.get()
 }
 
-fn advance_epoch() {
-    EPOCH.set(EPOCH.get().wrapping_add(1));
+fn note_departure() {
+    DEPARTURES.set(DEPARTURES.get().wrapping_add(1));
 }
 
 /// Whether `prefetch` is laying out what is being built, which will not be drawn. An element
-/// that draws a view through `cached` has to render it plainly then, since a cached view is
-/// laid out without rendering and so would load no covers.
+/// that draws a view through `cached` has to render it plainly then, as [`Fed`](crate::Fed) does,
+/// since a cached view is laid out without rendering and so would load no covers.
 pub fn prefetching() -> bool {
     PREFETCHING.get()
-}
-
-/// Rows just past the edge of a list, laid out with `prefetch` while the list is, so their
-/// covers are loading when they scroll in. It takes no room and draws nothing.
-pub struct Prefetch {
-    rows: Vec<AnyElement>,
-    settled: Option<Settled>,
-}
-
-impl Prefetch {
-    pub fn new(rows: impl IntoIterator<Item = AnyElement>) -> Self {
-        Self {
-            rows: rows.into_iter().collect(),
-            settled: None,
-        }
-    }
-
-    /// Tells `settled` once the rows are laid out whether every cover each of them asked for
-    /// was ready, as [`prefetch`] answers it, in the order the rows were given.
-    pub fn on_settled(mut self, settled: impl FnOnce(&[bool]) + 'static) -> Self {
-        self.settled = Some(Box::new(settled));
-        self
-    }
-}
-
-impl Element for Prefetch {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let ready: Vec<bool> = self
-            .rows
-            .drain(..)
-            .map(|row| prefetch(row, window, cx))
-            .collect();
-        if let Some(settled) = self.settled.take() {
-            settled(&ready);
-        }
-        let style = Style {
-            position: Position::Absolute,
-            ..Style::default()
-        };
-
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Self::PrepaintState {
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) {
-    }
 }
 
 fn image_bytes(image: &RenderImage) -> usize {
@@ -1753,7 +1693,7 @@ impl RenderOnce for Artwork {
                     let loaded =
                         cache.update(cx, |cache, cx| cache.load_at(&resource, edge, window, cx));
                     if loaded.is_none() {
-                        PREFETCH_MISSED.set(true);
+                        note_missed(&resource, edge);
                     }
                     return div().w(size).h(tall).into_any_element();
                 }

@@ -17,8 +17,8 @@ use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
-    Addition, AppSettings, Item, Leaving, Library, PinOrigin as _, PinSort, Pins, Playback, Shelf,
-    Slot, Sonora, Variant,
+    Addition, AppSettings, Item, Leaving, Library, PinOrigin as _, PinSort, Pins, Playback,
+    PlaybackStatus, Shelf, Slot, Sonora, Variant,
 };
 
 use crate::chrome::SessionsButton;
@@ -656,7 +656,10 @@ impl SidebarLeft {
         let origin = pin.plays();
         let (tuned, playing) = match (&station, &origin) {
             (Some(track), _) => track_status(track, &self.playback, cx),
-            (None, Some(origin)) => (false, self.playback.read(cx).engaged(origin, cx)),
+            (None, Some(origin)) => (
+                false,
+                PlaybackStatus::of(self.playback.read(cx), cx).engaged(origin),
+            ),
             (None, None) => (false, false),
         };
         let plays = station.is_some() || origin.is_some();

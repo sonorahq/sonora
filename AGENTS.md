@@ -75,6 +75,9 @@ sonora → views → state → sonora-core
   features belong in a `state` entity, not a view. An entity that caches provider data clears on
   `SessionEvent::SignedOut`.
 - **Never drive a player from a view.** Go through `state::Playback`.
+- **A view its owner feeds draws through `ui::Fed`.** `fed` draws the view again whenever the owner
+  draws for more than a scroll, so its `changed` covers only what the owner decides while it draws.
+  `compared` draws it again for `changed` alone. Never pair `cached` with `only_scrolled` yourself.
 - **Animations glide on their own.** gpui keeps whatever an animation moves through layout off
   the pixel grid until it settles, text included, and lands it on the grid once it stops. Move
   things through layout (`left`, `top`, sizes), since a prepaint offset stays on whole pixels.

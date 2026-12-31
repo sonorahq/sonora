@@ -32,6 +32,7 @@ mod panels;
 mod people;
 mod pins;
 mod playback;
+mod playback_status;
 mod portraits;
 mod potoken;
 mod profile;
@@ -110,6 +111,7 @@ pub use panels::{Item, Panels, Slot, Variant};
 pub use people::People;
 pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{PinOrigin, Playback, PlaybackState, PositionTick, ScrubTick, Unreachable};
+pub use playback_status::PlaybackStatus;
 pub use portraits::Portraits;
 pub use profile::{Followed, Profile};
 pub use queue::{

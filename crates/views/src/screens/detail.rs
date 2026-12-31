@@ -11,7 +11,7 @@ use music::{Album, AlbumDetail, Arrival, ItemId, Playlist, ReleaseType, Track};
 use router::navigate;
 use state::{
     AppSettings, Collection, Detail, DownloadsChanged, LibraryEvent, Origin, Outcome, Playback,
-    Progress, Reorder, Shelf, Sonora, Toasts,
+    PlaybackStatus, Progress, Reorder, Shelf, Sonora, Toasts,
 };
 use ui::{
     ActiveTheme as _, ArrowRing, Button, Card, InlineLink, InlineLinks, Label, Menu, Picker,
@@ -41,10 +41,7 @@ use crate::shared::shelved::Shelved;
 use crate::shared::shelves::CardRail;
 use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
-use crate::shared::tracks::{
-    PlaybackStatus, TrackField, TrackSource, TrackTable as _, Tracks, playback_status,
-    playlist_columns,
-};
+use crate::shared::tracks::{TrackField, TrackSource, TrackTable as _, Tracks, playlist_columns};
 
 enum Saveable {
     Album(Album),
@@ -290,9 +287,9 @@ impl DetailView {
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
 
-        let current_playback = playback_status(&playback, cx);
+        let current_playback = PlaybackStatus::of(playback.read(cx), cx);
         cx.observe(&playback, |this, playback, cx| {
-            if !this.playback_status.changed(&playback, cx) {
+            if !this.playback_status.follow(playback.read(cx), cx) {
                 return;
             }
             this.table.update(cx, |table, cx| table.refresh(cx));
