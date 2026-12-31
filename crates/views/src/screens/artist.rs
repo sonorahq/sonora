@@ -347,17 +347,13 @@ impl ArtistView {
             })
             .when(!silent, |hero| {
                 hero.play(
-                    HeroPlayButton::new(
-                        "play-artist",
-                        self.popular.as_ref().clone(),
-                        self.playback.clone(),
-                    )
-                    .load_origin(self.playing_from(cx)),
+                    HeroPlayButton::new("play-artist", self.popular.clone(), self.playback.clone())
+                        .load_origin(self.playing_from(cx)),
                 )
                 .action(
                     HeroPlayButton::shuffle(
                         "shuffle-artist",
-                        self.popular.as_ref().clone(),
+                        self.popular.clone(),
                         self.playback.clone(),
                     )
                     .load_origin(self.playing_from(cx)),
