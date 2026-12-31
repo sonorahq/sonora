@@ -19,8 +19,8 @@ use state::{
 };
 use ui::FocusAfterFrame as _;
 use ui::{
-    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Input, Label, Lazy,
-    Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Smooth as _, Spin,
+    Activate, ActiveTheme as _, Card, Cascade, Deck, Dismiss, Dropdown, Engaged, Input, Label,
+    Lazy, Popovers, Room, Scrollbar, ScrubberState, SelectNext, SelectPrevious, Smooth as _, Spin,
     Submit, Unfold, Vacancy, ease_out_quad, paced, snapped,
 };
 
@@ -118,6 +118,7 @@ enum Slot {
     PlayerBarTimeLeft,
     SeekBarStyle,
     FullscreenControlsAutohide,
+    IdleFullscreen,
     OsFullscreen,
     Lyrics,
     Karaoke,
@@ -292,7 +293,8 @@ pub struct SettingsView {
     /// The setting a search result opened and when, lit for a moment after the page moves to it.
     marked: Option<(Slot, Instant)>,
     /// Whether the next route keeps the search, for the list Enter asks for on the equalizer,
-    /// which shares the header but not the page that lists it.
+    /// which shares the header but not the page that lists it, and for a page the player only
+    /// covered.
     keep_search: bool,
     /// Where a lyrics source dragged over the priority list would land, as a gap between the
     /// enabled sources. `None` while the drop would leave the order as it is.
@@ -383,7 +385,7 @@ pub struct SettingsView {
     /// The shortcut, by id, whose new key the page is waiting for.
     recording: Option<&'static str>,
     /// Catches every key pressed while a shortcut records, before it does anything else.
-    recorder: Option<Subscription>,
+    recorder: Option<(Subscription, Engaged)>,
     updates: Entity<Updates>,
     contributors: Entity<Contributors>,
     /// Turns the icon of the button that checks for updates while the check runs.
@@ -705,6 +707,11 @@ impl SettingsView {
                 self.stop_recording(cx);
             }
         }
+    }
+
+    /// Leaves the search as it is through the next [`Self::select`].
+    pub(crate) fn keep_search(&mut self) {
+        self.keep_search = true;
     }
 
     pub(crate) fn searching(&self) -> bool {
@@ -1167,6 +1174,10 @@ impl SettingsView {
                 t!("settings-fullscreen-controls-autohide"),
                 t!("settings-fullscreen-controls-autohide-detail"),
             ),
+            Slot::IdleFullscreen => (
+                t!("settings-idle-fullscreen"),
+                t!("settings-idle-fullscreen-detail"),
+            ),
             Slot::OsFullscreen => (
                 t!("settings-os-fullscreen"),
                 t!("settings-os-fullscreen-detail"),
@@ -1448,6 +1459,7 @@ impl SettingsView {
             Slot::Opacity => self.opacity_row(cx),
             Slot::Blur => self.blur_row(cx),
             Slot::FullscreenControlsAutohide => self.fullscreen_controls_autohide_row(cx),
+            Slot::IdleFullscreen => self.idle_fullscreen_row(cx),
             Slot::OsFullscreen => self.os_fullscreen_row(cx),
             Slot::LyricsFont => self.lyrics_font_row(cx),
             Slot::PanelLyricsSize => self.panel_lyrics_size_row(cx),

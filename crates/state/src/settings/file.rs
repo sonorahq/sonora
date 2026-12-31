@@ -540,6 +540,36 @@ mod tests {
     }
 
     #[test]
+    fn disabling_idle_fullscreen_preserves_manual_fullscreen() {
+        let previous = "[window]\nos_fullscreen = true\nidle_minutes = 5\n";
+        let mut values = read(previous).unwrap();
+        assert_eq!(values.window.idle_minutes.unwrap().get(), 5);
+        values.window.idle_minutes = None;
+        let saved = write(&values, previous).unwrap();
+        let loaded = read(&saved).unwrap();
+        assert!(loaded.window.os_fullscreen);
+        assert!(loaded.window.idle_minutes.is_none());
+    }
+
+    #[test]
+    fn an_odd_idle_wait_leaves_the_file_readable() {
+        for (written, minutes) in [
+            ("0", None),
+            ("-5", None),
+            ("\"off\"", None),
+            ("70000", Some(u16::MAX)),
+        ] {
+            let text = format!("[window]\nos_fullscreen = true\nidle_minutes = {written}\n");
+            let values = read(&text).unwrap();
+            assert!(values.window.os_fullscreen);
+            assert_eq!(
+                values.window.idle_minutes.map(|minutes| minutes.get()),
+                minutes
+            );
+        }
+    }
+
+    #[test]
     fn a_save_keeps_the_users_comments_and_drops_defaults() {
         let previous = "\
 [discord]

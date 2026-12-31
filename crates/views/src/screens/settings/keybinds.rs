@@ -5,7 +5,7 @@ use gpui::{AnyElement, App, Context, Keystroke, SharedString, Window, div};
 use i18n::t;
 use input::{Section, Shortcut};
 use state::{Outcome, Toasts};
-use ui::{ActiveTheme as _, Button, Kbd};
+use ui::{ActiveTheme as _, Button, Engaged, Kbd};
 
 use super::Row;
 use super::{Group, SettingsView, Slot};
@@ -111,12 +111,13 @@ impl SettingsView {
         window.focus(&self.focus, cx);
         self.recording = Some(id);
         let view = cx.entity().downgrade();
-        self.recorder = Some(cx.intercept_keystrokes(move |event, _, cx| {
+        let keys = cx.intercept_keystrokes(move |event, _, cx| {
             cx.stop_propagation();
             let keystroke = event.keystroke.clone();
             view.update(cx, |this, cx| this.recorded(&keystroke, cx))
                 .ok();
-        }));
+        });
+        self.recorder = Some((keys, Engaged::hold()));
         cx.notify();
     }
 

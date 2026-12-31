@@ -13,6 +13,10 @@ pub struct Navigation {
     last_settings: Option<Destination>,
     /// Whether Back or Forward led to the current page.
     returned: bool,
+    /// Whether the current page only covers the one before it, and so is no part of the trail.
+    covering: bool,
+    /// Whether the current page was covered and nothing else, so it stands as it was left.
+    uncovered: bool,
 }
 
 impl EventEmitter<NavigationEvent> for Navigation {}
@@ -24,6 +28,8 @@ impl Navigation {
             at: 0,
             last_settings: None,
             returned: false,
+            covering: false,
+            uncovered: false,
         }
     }
 
@@ -44,6 +50,11 @@ impl Navigation {
         self.returned
     }
 
+    /// Whether going back took away a page that only covered this one.
+    pub fn uncovered(&self) -> bool {
+        self.uncovered
+    }
+
     pub fn go(&mut self, destination: Destination, cx: &mut Context<Self>) {
         if self.current() == destination {
             return;
@@ -61,12 +72,29 @@ impl Navigation {
         self.arrive(false, cx);
     }
 
+    /// Lays `destination` over the current page for a move the listener did not ask for. The
+    /// pages ahead stay, and going back or forward leaves no trace of it.
+    pub fn cover(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        if self.current() == destination {
+            return;
+        }
+        self.at += 1;
+        self.trail.insert(self.at, destination);
+        self.arrive(false, cx);
+        self.covering = true;
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if !self.can_go_back() {
             return;
         }
+        let covering = self.covering;
+        if covering {
+            self.trail.remove(self.at);
+        }
         self.at -= 1;
         self.arrive(true, cx);
+        self.uncovered = covering;
     }
 
     /// Replaces the current page without leaving its stale destination in navigation history.
@@ -112,16 +140,52 @@ impl Navigation {
         if !self.can_go_forward() {
             return;
         }
-        self.at += 1;
+        match self.covering {
+            // the page ahead moves into the place of the one that goes
+            true => _ = self.trail.remove(self.at),
+            false => self.at += 1,
+        }
         self.arrive(true, cx);
     }
 
     fn arrive(&mut self, returned: bool, cx: &mut Context<Self>) {
         self.returned = returned;
+        self.covering = false;
+        self.uncovered = false;
         if self.current().in_settings() {
             self.last_settings = Some(self.current());
         }
         cx.emit(NavigationEvent::Moved(self.current()));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_covering_page_leaves_the_trail_as_it_was(cx: &mut TestAppContext) {
+        let trail = cx.new(|_| Navigation::new(Destination::Home));
+        trail.update(cx, |trail, cx| {
+            trail.go(Destination::Radio, cx);
+            trail.go(Destination::Search, cx);
+            trail.back(cx);
+
+            trail.cover(Destination::Fullscreen, cx);
+            assert_eq!(trail.current(), Destination::Fullscreen);
+            trail.back(cx);
+            assert_eq!(trail.current(), Destination::Radio);
+            assert!(trail.uncovered());
+
+            trail.cover(Destination::Fullscreen, cx);
+            trail.forward(cx);
+            assert_eq!(trail.current(), Destination::Search);
+            assert!(!trail.can_go_forward() && !trail.uncovered());
+            trail.back(cx);
+            assert_eq!(trail.current(), Destination::Radio);
+        });
     }
 }

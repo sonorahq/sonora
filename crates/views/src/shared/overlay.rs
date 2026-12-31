@@ -20,6 +20,11 @@ pub(crate) struct Overlays {
 }
 
 impl Overlays {
+    /// Whether no dialog, prompt or menu is drawn over the shells.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.drawn.is_empty()
+    }
+
     /// `overlay` as a child to draw this frame, or `None` while it is closed.
     pub(crate) fn mount<V: Overlay>(
         &mut self,
