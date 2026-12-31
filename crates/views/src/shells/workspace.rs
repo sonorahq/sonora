@@ -28,9 +28,6 @@ const SLIDE: Duration = Duration::from_millis(200);
 /// How close the island's shift between the sheet's centre and the window's, or its glide on
 /// from where the pointer held it, has to come to its end to count as landed.
 const SHIFT_REST: f32 = 0.002;
-/// How tall the band the page fades out through under the island stands, as a multiple of the
-/// island's bar.
-const ISLAND_FADE: f32 = 2.;
 
 pub(crate) struct Workspace {
     sidebar: Entity<SidebarLeft>,
@@ -317,12 +314,7 @@ impl Render for Workspace {
             true => bar_height,
             false => Pixels::ZERO,
         };
-        // An island's page blurs and fades out over a band taller than the bar.
-        let band = match floating {
-            true => bar_height * ISLAND_FADE,
-            false => Pixels::ZERO,
-        };
-        Chrome::set_bottom(bottom, bottom.max(band), cx);
+        Chrome::set_bottom(bottom, cx);
         // The sheet meets the window's edge wherever no chrome lies beside it, rounding into a
         // sidebar as it slides out, and its bottom runs under a translucent player bar to the
         // window's foot. Pages pad against the corners the sheet lands with, and only the frame
@@ -615,11 +607,11 @@ impl Render for Workspace {
                                     }),
                             )
                             .when(floating, |this| {
-                                // the page blurs and fades under the island, as it passes
-                                // behind it rather than through it
+                                // the page blurs and fades only as it passes under the island,
+                                // so the rows above it stay sharp
                                 let ground = cx.theme().background;
                                 this.child(foot_fade(
-                                    band,
+                                    bar_height,
                                     bar_height,
                                     ground,
                                     Corners {
