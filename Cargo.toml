@@ -114,6 +114,10 @@ ksni = { version = "0.3", default-features = false, features = [
 # Mint 22 still ship, so every Flatpak bus connection fails its handshake there. Stay on zbus 5
 # until those releases carry a newer proxy.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+# blocking 1.7.0 never ends its idle threads and each of them wakes twice a second
+# (smol-rs/blocking#83). Sonora does not call it, only zbus and smol do. Drop this line and the one
+# in crates/sonora once a release with the fix is out.
+blocking = ">=1.6, <1.7"
 libc = "0.2"
 log = "0.4"
 moka = { version = "0.12", features = ["future", "sync"] }
