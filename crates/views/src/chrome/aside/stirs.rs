@@ -150,6 +150,9 @@ impl Stirs {
                 );
             turns.extend(moments.flatten().map(|at| (at, at)));
         }
+        // the break after the last line may start only once that line is closed
+        let closed = lines.last().and_then(|last| last.end);
+        turns.extend(closed.map(|at| (at, at)));
         turns.sort_unstable();
         spans.extend_from_slice(&turns);
         spans.sort_unstable();
@@ -240,11 +243,12 @@ mod tests {
 
     /// Everything the rows of `lines` take from the song at `at` besides the sweep.
     fn states(lines: &[LyricsLine], at: Duration) -> (Option<usize>, Vec<LineState>, Vec<bool>) {
-        let active = sung_line(lines, at);
+        let total = ms(40000);
+        let active = sung_line(lines, at, total);
         let state = |(index, line)| LineState::of(line, index, active, at);
         let lanes = lines.iter().flat_map(|line| &line.secondary);
         (
-            active_lyrics_row(lines, at),
+            active_lyrics_row(lines, at, total),
             lines.iter().enumerate().map(state).collect(),
             lanes
                 .flat_map(|lane| [Some(lane.start), lane.sung_end()])

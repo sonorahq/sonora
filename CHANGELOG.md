@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Switch between the mini player and the main window with a shortcut, M by default.
+- Lyrics show the instrumental break dots after the last line too.
 
 ## [1.0.0] - 2027-01-01
 
