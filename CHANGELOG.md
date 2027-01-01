@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-01
+
 ### Added
 
 - A step-by-step guide shows new listeners around Sonora.
@@ -3477,7 +3479,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.2...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/sonorahq/sonora/compare/v0.55.2...v1.0.0
 [0.55.2]: https://github.com/sonorahq/sonora/compare/v0.55.1...v0.55.2
 [0.55.1]: https://github.com/sonorahq/sonora/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0
