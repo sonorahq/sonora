@@ -43,6 +43,7 @@ actions!(
         ShowMainWindow,
         OpenHome,
         OpenHistory,
+        OpenStats,
         OpenSongs,
         OpenAlbums,
         OpenArtists,

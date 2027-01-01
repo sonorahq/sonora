@@ -25,7 +25,11 @@ impl Global for HidingToTray {}
 /// since the tray it was hidden from brings it back.
 #[cfg(target_os = "linux")]
 pub fn hide_to_tray(cx: &mut App) {
-    let Some(window) = cx.windows().first().copied() else {
+    let Some(window) = cx
+        .windows()
+        .into_iter()
+        .find(|window| window.downcast::<views::Root>().is_some())
+    else {
         return;
     };
     cx.set_global(HidingToTray);
@@ -49,6 +53,18 @@ pub fn register(lingers: bool, cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx: &mut App| cx.unhide_other_apps());
 
     cx.on_window_closed(move |cx, _| {
+        let host_open = cx.windows().into_iter().any(|window| {
+            window.downcast::<views::Root>().is_some()
+                || window.downcast::<views::MiniPlayer>().is_some()
+        });
+        let hiding = cx.has_global::<HidingToTray>();
+        let keep = lingers
+            && (hiding || Sonora::global(cx).settings.read(cx).close_to_tray());
+        // The desktop island is not a window the listener works in. Leaving it open after the
+        // others close would keep Sonora running with nothing to quit from.
+        if !host_open && !keep {
+            crate::island::close(cx);
+        }
         if !cx.windows().is_empty() {
             return;
         }
@@ -76,7 +92,7 @@ pub fn register(lingers: bool, cx: &mut App) {
     // Root handles Refresh whenever a window is open; this runs only without one (the macOS menu).
     cx.on_action(
         |_: &Refresh, cx: &mut App| match router::trail(cx).read(cx).current() {
-            Destination::History => {
+            Destination::History | Destination::Stats => {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.refresh(cx));
             }

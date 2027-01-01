@@ -10,6 +10,7 @@ mod dock;
 #[cfg(target_os = "macos")]
 mod gestures;
 mod http;
+mod island;
 mod logging;
 mod memory;
 mod single;
@@ -249,6 +250,7 @@ fn main() -> ExitCode {
         memory::watch(cx);
 
         open_window(cx).detach();
+        island::install(cx);
         let session = Sonora::global(cx).session.clone();
         session.update(cx, |session, cx| session.restore(cx));
 
@@ -699,8 +701,9 @@ fn open_window(cx: &mut App) -> gpui::Task<()> {
         },
     );
     // gpui opens the window on the app's next turn, and Sonora cannot run without it.
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         opening.await.expect("failed to open window");
+        cx.update(island::sync);
     })
 }
 

@@ -23,6 +23,18 @@
 ### A native, familiar music streaming client
 
 Stream from your favorite services and play local files — all in one **native** app.
+
+This tree adds listening stats, a Dynamic Island for the song playing, and a weekly recap on Home. Stats stay on this device and are counted from the plays Sonora already keeps.
+
+## Run from source
+
+Use the toolchain in `rust-toolchain.toml`. On Linux, build with g++:
+
+```sh
+CXX=g++ cargo run --locked --package sonora
+```
+
+Open Stats from the sidebar or with Ctrl+Shift+H. The Dynamic Island floats on the desktop while a song is playing. Drag it anywhere, and use Settings → Player bar to place it, resize it, or turn it off.
 </div>
 
 <div align="center">

@@ -597,6 +597,18 @@ struct PlayerBar {
     time_left: bool,
     /// How the seek line and the volume slider draw, by its id. See `SeekBarStyle`.
     seek_style: String,
+    /// Whether the Dynamic Island shows now playing and today's listening.
+    dynamic_island: bool,
+    /// Where the Dynamic Island shows, by its id. See `DynamicIslandPlace`.
+    dynamic_island_place: String,
+    /// Where the Dynamic Island rests, by its id. See `DynamicIslandAnchor`.
+    dynamic_island_anchor: String,
+    /// How large the Dynamic Island draws, by its id. See `DynamicIslandSize`.
+    dynamic_island_size: String,
+    /// Whether the Dynamic Island shows how long you have listened today.
+    dynamic_island_today: bool,
+    /// Whether the Dynamic Island opens with its playback controls showing.
+    dynamic_island_open: bool,
 }
 
 /// The `[visualizer]` table: the visualizer.
@@ -877,11 +889,11 @@ impl SeekBarStyle {
 /// the bar whatever the choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlayerBarIsland {
-    #[default]
     Off,
     /// Only on a vast window, where a bar across the whole foot would stretch thin.
     Wide,
     /// As soon as the window has room for the layout as an island.
+    #[default]
     Fits,
 }
 
@@ -911,6 +923,165 @@ impl PlayerBarIsland {
             "wide" => Self::Wide,
             "fits" => Self::Fits,
             _ => Self::Off,
+        }
+    }
+}
+
+/// Where the Dynamic Island shows: inside the Sonora window, or in its own window on the desktop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DynamicIslandPlace {
+    Window,
+    /// A window of its own that stays above other windows and can be dragged anywhere.
+    #[default]
+    Desktop,
+}
+
+impl DynamicIslandPlace {
+    pub const ALL: [Self; 2] = [Self::Window, Self::Desktop];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::Desktop => "desktop",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Window => "settings-dynamic-island-place-window",
+            Self::Desktop => "settings-dynamic-island-place-desktop",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "window" => Self::Window,
+            _ => Self::Desktop,
+        }
+    }
+}
+
+/// Where the Dynamic Island rests until it is dragged somewhere else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DynamicIslandAnchor {
+    TopLeft,
+    #[default]
+    Top,
+    TopRight,
+    Bottom,
+    /// The spot the listener dragged it to.
+    Free,
+}
+
+impl DynamicIslandAnchor {
+    pub const ALL: [Self; 5] = [
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+        Self::Bottom,
+        Self::Free,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::TopLeft => "top-left",
+            Self::Top => "top",
+            Self::TopRight => "top-right",
+            Self::Bottom => "bottom",
+            Self::Free => "free",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::TopLeft => "settings-dynamic-island-anchor-left",
+            Self::Top => "settings-dynamic-island-anchor-top",
+            Self::TopRight => "settings-dynamic-island-anchor-right",
+            Self::Bottom => "settings-dynamic-island-anchor-bottom",
+            Self::Free => "settings-dynamic-island-anchor-free",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "top-left" => Self::TopLeft,
+            "top-right" => Self::TopRight,
+            "bottom" => Self::Bottom,
+            "free" => Self::Free,
+            _ => Self::Top,
+        }
+    }
+}
+
+/// How large the Dynamic Island draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DynamicIslandSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl DynamicIslandSize {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Small => "settings-dynamic-island-size-small",
+            Self::Medium => "settings-dynamic-island-size-medium",
+            Self::Large => "settings-dynamic-island-size-large",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "small" => Self::Small,
+            "large" => Self::Large,
+            _ => Self::Medium,
+        }
+    }
+
+    /// Cover art side while the island is collapsed, in pixels.
+    pub fn cover(self) -> f32 {
+        match self {
+            Self::Small => 28.,
+            Self::Medium => 36.,
+            Self::Large => 44.,
+        }
+    }
+
+    /// Cover art side while the island is open, in pixels.
+    pub fn open_cover(self) -> f32 {
+        match self {
+            Self::Small => 40.,
+            Self::Medium => 48.,
+            Self::Large => 56.,
+        }
+    }
+
+    /// Maximum width of the collapsed capsule. Short titles take less room.
+    pub fn compact_width(self) -> f32 {
+        match self {
+            Self::Small => 256.,
+            Self::Medium => 296.,
+            Self::Large => 336.,
+        }
+    }
+
+    /// Width of the opened capsule, in pixels.
+    pub fn open_width(self) -> f32 {
+        match self {
+            Self::Small => 292.,
+            Self::Medium => 328.,
+            Self::Large => 368.,
         }
     }
 }
@@ -1131,6 +1302,12 @@ impl Default for PlayerBar {
             transparent: true,
             time_left: false,
             seek_style: SeekBarStyle::default().id().to_owned(),
+            dynamic_island: true,
+            dynamic_island_place: DynamicIslandPlace::default().id().to_owned(),
+            dynamic_island_anchor: DynamicIslandAnchor::default().id().to_owned(),
+            dynamic_island_size: DynamicIslandSize::default().id().to_owned(),
+            dynamic_island_today: true,
+            dynamic_island_open: false,
         }
     }
 }
@@ -1307,6 +1484,8 @@ struct StateValues {
     queues: KeptQueues,
     window: Option<Frame>,
     mini_player: Option<Frame>,
+    /// Where a dragged Dynamic Island was left, in the coordinates of the place it shows in.
+    island: Option<[f32; 2]>,
     system_theme: String,
     /// The variant last chosen in each theme family, by family id.
     theme_variants: HashMap<String, String>,
@@ -1352,6 +1531,7 @@ impl Default for StateValues {
             queues: KeptQueues::default(),
             window: None,
             mini_player: None,
+            island: None,
             system_theme: ThemeKind::Dark.id().to_owned(),
             theme_variants: HashMap::new(),
             picks: Vec::new(),
@@ -2240,6 +2420,43 @@ impl AppSettings {
     /// Whether the island stands in the middle of the page rather than of the window.
     pub fn player_bar_island_page(&self) -> bool {
         self.values.player_bar.island_page
+    }
+
+    /// Whether the Dynamic Island shows now playing and today's listening.
+    pub fn dynamic_island(&self) -> bool {
+        self.values.player_bar.dynamic_island
+    }
+
+    /// Whether the Dynamic Island stays in the Sonora window or floats on the desktop.
+    pub fn dynamic_island_place(&self) -> DynamicIslandPlace {
+        DynamicIslandPlace::from_id(&self.values.player_bar.dynamic_island_place)
+    }
+
+    /// Where the Dynamic Island rests. A drag stores `Free` and a separate spot.
+    pub fn dynamic_island_anchor(&self) -> DynamicIslandAnchor {
+        DynamicIslandAnchor::from_id(&self.values.player_bar.dynamic_island_anchor)
+    }
+
+    /// How large the Dynamic Island draws.
+    pub fn dynamic_island_size(&self) -> DynamicIslandSize {
+        DynamicIslandSize::from_id(&self.values.player_bar.dynamic_island_size)
+    }
+
+    /// Whether the Dynamic Island shows how long you have listened today.
+    pub fn dynamic_island_today(&self) -> bool {
+        self.values.player_bar.dynamic_island_today
+    }
+
+    /// Whether the Dynamic Island opens with its playback controls showing.
+    pub fn dynamic_island_open(&self) -> bool {
+        self.values.player_bar.dynamic_island_open
+    }
+
+    /// The spot a dragged Dynamic Island was left, if it has been dragged.
+    pub fn dynamic_island_spot(&self) -> Option<(f32, f32)> {
+        self.state
+            .island
+            .and_then(|[x, y]| (x.is_finite() && y.is_finite()).then_some((x, y)))
     }
 
     /// Whether the listener asked for a see-through player bar. What the bar does is
@@ -3398,6 +3615,60 @@ impl AppSettings {
     pub fn set_player_bar_island_page(&mut self, page: bool, cx: &mut Context<Self>) {
         self.values.player_bar.island_page = page;
         self.schedule_save(cx);
+    }
+
+    pub fn set_dynamic_island(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.values.player_bar.dynamic_island = on;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_dynamic_island_place(&mut self, place: DynamicIslandPlace, cx: &mut Context<Self>) {
+        if self.dynamic_island_place() == place {
+            return;
+        }
+        self.values.player_bar.dynamic_island_place = place.id().to_owned();
+        // A spot saved in the window is the wrong place on the desktop, and the other way around.
+        self.state.island = None;
+        if self.dynamic_island_anchor() == DynamicIslandAnchor::Free {
+            self.values.player_bar.dynamic_island_anchor = DynamicIslandAnchor::Top.id().to_owned();
+        }
+        self.schedule_save(cx);
+        self.schedule_state_save(cx);
+    }
+
+    pub fn set_dynamic_island_anchor(
+        &mut self,
+        anchor: DynamicIslandAnchor,
+        cx: &mut Context<Self>,
+    ) {
+        self.values.player_bar.dynamic_island_anchor = anchor.id().to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_dynamic_island_size(&mut self, size: DynamicIslandSize, cx: &mut Context<Self>) {
+        self.values.player_bar.dynamic_island_size = size.id().to_owned();
+        self.schedule_save(cx);
+    }
+
+    pub fn set_dynamic_island_today(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.values.player_bar.dynamic_island_today = on;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_dynamic_island_open(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.values.player_bar.dynamic_island_open = on;
+        self.schedule_save(cx);
+    }
+
+    /// Remembers where the Dynamic Island was dragged and switches it to that free spot.
+    pub fn set_dynamic_island_spot(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        self.values.player_bar.dynamic_island_anchor = DynamicIslandAnchor::Free.id().to_owned();
+        self.state.island = Some([x, y]);
+        self.schedule_save(cx);
+        self.schedule_state_save(cx);
     }
 
     /// Lets the page scroll under the player bar, or restores the solid bar below the page.

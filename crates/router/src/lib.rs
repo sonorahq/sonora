@@ -43,17 +43,20 @@ pub enum NavEntry {
     Playlists,
     Radio,
     History,
+    /// Listening totals, streaks and charts drawn from the plays kept on this device.
+    Stats,
     Releases,
     Settings,
     Pins,
 }
 
 impl NavEntry {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Home,
         Self::Search,
         Self::New,
         Self::Releases,
+        Self::Stats,
         Self::History,
         Self::Settings,
         Self::Songs,
@@ -75,6 +78,7 @@ impl NavEntry {
             Self::Playlists => "playlists",
             Self::Radio => "radio",
             Self::History => "history",
+            Self::Stats => "stats",
             Self::Releases => "releases",
             Self::Settings => "settings",
             Self::Pins => "sidebar-pins",
@@ -92,6 +96,7 @@ impl NavEntry {
             Self::Playlists => "nav-playlists",
             Self::Radio => "nav-radio",
             Self::History => "nav-history",
+            Self::Stats => "nav-stats",
             Self::Releases => "nav-releases",
             Self::Settings => "nav-settings",
             Self::Pins => "nav-pinned",
@@ -110,6 +115,7 @@ pub enum Screen {
     Home,
     Search,
     History,
+    Stats,
     Songs,
     Albums,
     Playlists,
@@ -117,7 +123,7 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Home,
         Self::Search,
         Self::Songs,
@@ -125,6 +131,7 @@ impl Screen {
         Self::Artists,
         Self::Playlists,
         Self::History,
+        Self::Stats,
     ];
 
     pub fn id(self) -> &'static str {
@@ -132,6 +139,7 @@ impl Screen {
             Self::Home => "home",
             Self::Search => "search",
             Self::History => "history",
+            Self::Stats => "stats",
             Self::Songs => "songs",
             Self::Albums => "albums",
             Self::Playlists => "playlists",
@@ -144,6 +152,7 @@ impl Screen {
             Self::Home => "nav-home",
             Self::Search => "nav-search",
             Self::History => "nav-history",
+            Self::Stats => "nav-stats",
             Self::Songs => "nav-songs",
             Self::Albums => "nav-albums",
             Self::Playlists => "nav-playlists",
@@ -164,6 +173,7 @@ impl Screen {
             Self::Home => Destination::Home,
             Self::Search => Destination::Search,
             Self::History => Destination::History,
+            Self::Stats => Destination::Stats,
             Self::Songs => Destination::Library(LibraryTab::Songs),
             Self::Albums => Destination::Library(LibraryTab::Albums),
             Self::Playlists => Destination::Library(LibraryTab::Playlists),
@@ -386,6 +396,8 @@ impl SettingsTab {
 pub enum Destination {
     Home,
     History,
+    /// Listening totals drawn from the plays kept on this device.
+    Stats,
     /// The new releases of the followed artists, day by day.
     Releases,
     Library(LibraryTab),

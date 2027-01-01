@@ -10,8 +10,8 @@ use ui::{FORM_CONTEXT, INPUT_CONTEXT, MENU_CONTEXT, TABLE_CONTEXT};
 use crate::{
     CycleRepeat, DecreaseFontSize, IncreaseFontSize, NavigateBack, NavigateForward, OpenAlbums,
     OpenArtists, OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch,
-    OpenSettings, OpenSongs, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT, SeekBack,
-    SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, TogglePlayback,
+    OpenSettings, OpenSongs, OpenStats, POWERBAR_CONTEXT, Refresh, ResetFontSize, SEARCH_CONTEXT,
+    SeekBack, SeekForward, SongNext, SongPrevious, ToggleFullscreen, ToggleLyrics, TogglePlayback,
     TogglePowerbar, ToggleQueue, ToggleShuffle, ToggleSidebar, ToggleWindowFullscreen, VolumeDown,
     VolumeUp, WORKSPACE_CONTEXT,
 };
@@ -261,6 +261,15 @@ const SHORTCUTS: &[Shortcut] = &[
         scope: Scope::Anywhere,
         bind: bind::<OpenHistory>,
         defaults: &["ctrl-h"],
+        mac: &[],
+    },
+    Shortcut {
+        id: "open-stats",
+        key: "keybind-open-stats",
+        section: Section::Navigation,
+        scope: Scope::Anywhere,
+        bind: bind::<OpenStats>,
+        defaults: &["ctrl-shift-h"],
         mac: &[],
     },
     Shortcut {
