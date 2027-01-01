@@ -233,7 +233,7 @@ symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "
 # order and to end the track when a seek lands past what the demuxer can reach, the cpal stream
 # under a device sink handed out so the PulseAudio stream can be renamed, and a decoder's codec
 # parameters handed out so the signal path can name the codec.
-rodio = { git = "https://github.com/sonorahq/rodio", rev = "5c27c839ddc4eb779536c072a54da579aa7d9755" }
+rodio = { git = "https://github.com/sonorahq/rodio", rev = "45a3b55a4269a51f0636e14f35c14aeac8027ec2" }
 # cpal 0.18.2 plus RustAudio/cpal#1409, which lets the PulseAudio host name the application and
 # its streams instead of `cpal-pulseaudio-<pid>`, so Discord's screen share and volume mixers see
 # Sonora, a rename of a PulseAudio stream while it plays, and an AVFoundation output on macOS,
@@ -244,7 +244,8 @@ cpal = { git = "https://github.com/sonorahq/cpal", rev = "82285d3098bb826d32c044
 # sink states pipewire-pulse sends for a sink in error, which otherwise fail the whole device list.
 # A closed stream is deleted once, since a second delete could remove the next stream on its channel
 # and leave the output waiting forever.
-pulseaudio = { git = "https://github.com/sonorahq/pulseaudio-rs", rev = "29560d7b53eeaa3ed38cf96d17091c6393a5d779" }
+# It wakes only for data and for room a stuck write waits for, and ends a stream the server killed.
+pulseaudio = { git = "https://github.com/sonorahq/pulseaudio-rs", rev = "6da17c385c86989a8302eaca1c457bb89d5a6701" }
 opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "cde9bfc9af236aadf88cc65dceb50b6dab743209" }
 
 [workspace.lints.clippy]
