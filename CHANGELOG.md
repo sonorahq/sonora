@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Play the files you uploaded to Spotify from the Local Files playlist.
+
 ## [1.0.0] - 2027-01-01
 
 ### Added
