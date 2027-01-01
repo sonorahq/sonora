@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Pixels, Point, Render, ScrollEvent,
-    ScrollHandle, SharedString, Task, WeakEntity, Window, div, point, px,
+    AnyElement, App, ClickEvent, Context, Entity, Pixels, Point, Render, ScrollEvent, ScrollHandle,
+    SharedString, Task, WeakEntity, Window, div, point, px,
 };
 
 use crate::chrome::Chrome;
@@ -19,9 +19,9 @@ use state::{AppSettings, ArtistDetail, Origin, Playback, PlaybackStatus, Shelf, 
 use ui::ActiveTheme as _;
 use ui::Listing as _;
 use ui::{
-    Button, CELL_PADDING, Card, Deck, Label, MIN_CONTENT, Mode, Pending, Picker, Pin, PinKind,
-    Popovers, Popup, Scrollbar, Steady, TabBar, TableDelegate, TableEvent, TableState, Text,
-    scrolled, snapped,
+    Button, CELL_PADDING, Card, Deck, Emphasis, Emphasized as _, Label, MIN_CONTENT, Mode, Pending,
+    Picker, Pin, PinKind, Popovers, Popup, Scrollbar, Steady, TabBar, TableDelegate, TableEvent,
+    TableState, Text, scrolled, snapped,
 };
 
 use crate::chrome::tools;
@@ -737,7 +737,7 @@ impl ArtistView {
                     Label::new(t!("artist-releases"))
                         .heading("artist-releases-heading", 2)
                         .text_size(theme.text(Text::Title))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .emphasis(Emphasis::Title)
                 })
                 .when(!filters.is_empty(), |this| {
                     let chosen = self.release_filter;

@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, FontWeight, Pixels, SharedString, Task, div, px};
+use gpui::{AnyElement, App, Context, Pixels, SharedString, Task, div, px};
 use i18n::t;
 use jiff::Timestamp;
-use ui::{ActiveTheme as _, Motion, Motioned as _, Smooth as _, Text};
+use ui::{ActiveTheme as _, Emphasis, Emphasized as _, Motion, Motioned as _, Smooth as _, Text};
 
 /// How far a new digit drops in from above as the countdown ticks.
 const TICK_DROP: Pixels = px(8.);
@@ -156,7 +156,7 @@ pub(crate) fn pill(id: &'static str, left: Left, cx: &App) -> AnyElement {
                                     div()
                                         .overflow_hidden()
                                         .text_size(theme.text(Text::Large))
-                                        .font_weight(FontWeight::BOLD)
+                                        .emphasis(Emphasis::Figures)
                                         .font_features(ui::tabular())
                                         .text_color(theme.foreground)
                                         .child(digits),

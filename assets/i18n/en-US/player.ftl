@@ -34,7 +34,12 @@ player-fullscreen-leave = Leave Now playing
 player-time-left = -{ $time }
 player-time-left-spoken = { $time } left
 devices-this-computer = This computer
+devices-playing = Playing from this device
 devices-connecting = Connecting…
+devices-sonora = Sonora
+devices-signed-out = Not signed in to { $provider }
+devices-other-account = Another { $provider } account
+devices-fixed = This track can't be moved
 devices-jam-join = Join a Jam…
 devices-jam-join-title = Join a Jam
 devices-jam-join-detail = Paste the link a friend shared with you
@@ -62,7 +67,7 @@ devices-jam-invite-detail = { $count ->
    *[other] { $count } people are already in this Jam.
 }
 devices-jam-invite-join = Join
-player-sessions = Sessions
+player-devices = Devices
 devices-spotify-jams = Spotify Jams
 devices-session-start = Start a Session
 devices-session-join = Join a Session…

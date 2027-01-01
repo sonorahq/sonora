@@ -17,6 +17,7 @@ pub use prefetch::{Missing, PREFETCH_REACH, prefetch, prefetching};
 
 use crate::metrics::snapped;
 use crate::skeleton::Skeleton;
+use crate::smiley::Smiley;
 use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 use crate::theme::legible;
@@ -25,9 +26,10 @@ use decode::{ANIMATED, Picture, WIDE};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, BorderStyle, Div, ElementId, Hsla, ImageSource, Interactivity, ObjectFit,
-    Pixels, SharedString, StyleRefinement, Styled, Window, canvas, div, img, px, svg,
+    Pixels, RenderImage, SharedString, Size, StyleRefinement, Styled, Window, canvas, div, img, px,
+    svg,
 };
-use prefetch::note_missed;
+use prefetch::{ahead, note_missed};
 use std::sync::Arc;
 
 const FALLBACK_ICON: &str = "icons/music.svg";
@@ -42,6 +44,8 @@ const MAX_SAMPLE_EDGE: u32 = 4096;
 /// The step decode edges are rounded up to. A power of two would decode up to four times
 /// the pixels drawn.
 const EDGE_STEP: u32 = 64;
+/// The width in pixels of a wide picture that is loaded ahead.
+const SKETCH: u32 = 192;
 
 /// The edge a cover drawn at `size` is decoded at: its physical size rounded up to the next
 /// `EDGE_STEP`, so nearby sizes share one decode, and never past `MAX_SAMPLE_EDGE`.
@@ -60,6 +64,14 @@ impl Avatar {
     pub fn new(url: Option<impl Into<SharedString>>) -> Self {
         Self {
             art: Artwork::new(url).circle().flex_none(),
+        }
+    }
+
+    /// The picture at `url` of the person called `name`, or a smiling face of their own without one.
+    #[track_caller]
+    pub fn person(name: impl Into<SharedString>, url: Option<impl Into<SharedString>>) -> Self {
+        Self {
+            art: Artwork::new(url).circle().flex_none().person(name),
         }
     }
 
@@ -95,6 +107,8 @@ pub struct Artwork {
     circle: bool,
     radius: Option<Pixels>,
     fallback: SharedString,
+    /// Whose picture it is, for a face in place of the fallback icon.
+    person: Option<SharedString>,
     accent: bool,
     soft: bool,
     animated: bool,
@@ -121,6 +135,7 @@ impl Artwork {
             overlay: false,
             bare: false,
             fallback: FALLBACK_ICON.into(),
+            person: None,
             accent: false,
             fit: ObjectFit::Cover,
             sample: None,
@@ -160,6 +175,13 @@ impl Artwork {
         self
     }
 
+    /// Stands a smiling face in for the picture of the person called `name` while there is none.
+    /// Meant for circles.
+    pub fn person(mut self, name: impl Into<SharedString>) -> Self {
+        self.person = Some(name.into());
+        self
+    }
+
     pub fn soft(mut self, soft: bool) -> Self {
         self.soft = soft;
         self
@@ -189,6 +211,81 @@ impl Artwork {
     /// stand in for it, for an overlay that fades in only once it has something to show.
     pub fn decoded(url: &str, size: Pixels, window: &Window, cx: &mut App) -> bool {
         Self::decoded_with(url, size, false, window, cx)
+    }
+
+    /// Loads `url` for drawing at `size` and says whether it can be drawn without waiting, which a
+    /// failed load can too. For a view that shows something only together with its cover: called
+    /// while the view renders, it has the view drawn again once the cover is there.
+    pub fn load(url: &str, size: Pixels, window: &mut Window, cx: &mut App) -> bool {
+        let cache = ArtworkCache::entity(cx);
+        let edge = sample_edge(snapped(size, window), window);
+        let picture = Picture::Cover(resource(url.to_owned()));
+        cache
+            .update(cx, |cache, cx| cache.load_at(&picture, edge, window, cx))
+            .is_some()
+    }
+
+    /// The picture at `url` in its own aspect for drawing `width` wide, or `None` while it loads and
+    /// when it cannot. The view that asks is drawn again once it is there.
+    pub(crate) fn panorama(
+        url: &str,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        Self::landscape(url, sample_edge(width, window), window, cx)
+    }
+
+    /// Loads the picture at `url` like [`Self::panorama`], but so small that many of them are kept at
+    /// once. It takes only the loads that covers on screen leave free.
+    pub(crate) fn prepare_wide(url: &str, window: &mut Window, cx: &mut App) {
+        ahead(|| Self::landscape(url, SKETCH, window, cx));
+    }
+
+    /// What [`Self::prepare_wide`] loaded of the picture at `url`.
+    pub(crate) fn sketch(url: &str, window: &Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+        let picture = Picture::Cover(resource(url.to_owned()));
+        let cache = ArtworkCache::entity(cx).read(cx);
+        cache.exact(&picture, SKETCH | WIDE, window)
+    }
+
+    fn landscape(
+        url: &str,
+        edge: u32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let cache = ArtworkCache::entity(cx);
+        let picture = Picture::Cover(resource(url.to_owned()));
+        cache
+            .update(cx, |cache, cx| {
+                cache.load_at(&picture, edge | WIDE, window, cx)
+            })?
+            .ok()
+    }
+
+    /// The glass that stands in for the banner of the person called `name`, in the colour of the picture
+    /// at `face`, or `None` while it is drawn. The view that asks is drawn again once it is there.
+    pub(crate) fn glass(
+        name: &SharedString,
+        face: Option<&str>,
+        area: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let scale = window.scale_factor();
+        let [width, height] = [area.width, area.height]
+            .map(|side| ((side / px(1.) * scale).round() as u32).clamp(1, MAX_SAMPLE_EDGE));
+        let picture = Picture::Glass {
+            name: name.clone(),
+            face: face.map(|face| resource(face.to_owned())),
+            dark: cx.theme().background.l < 0.5,
+            height,
+        };
+        let cache = ArtworkCache::entity(cx);
+        cache
+            .update(cx, |cache, cx| cache.load_at(&picture, width, window, cx))?
+            .ok()
     }
 
     /// The same check for a cover drawn with [`Artwork::animated`], which is held apart from its
@@ -259,6 +356,7 @@ impl RenderOnce for Artwork {
             circle,
             radius,
             fallback,
+            person,
             accent,
             soft,
             animated,
@@ -283,14 +381,9 @@ impl RenderOnce for Artwork {
             (false, Some(radius)) => radius,
             (false, None) => theme.cover_radius(size),
         };
-        let placeholder = {
-            let fallback = fallback.clone();
-            move || match overlay {
-                true => div().w(size).h(tall).into_any_element(),
-                false => {
-                    blank(size, tall, rounded, muted, glyph, fallback.clone()).into_any_element()
-                }
-            }
+        let stand_in = move || match &person {
+            Some(name) => div().child(Smiley::new(name, size)),
+            None => blank(size, tall, rounded, muted, glyph, fallback.clone()),
         };
 
         match url {
@@ -387,7 +480,10 @@ impl RenderOnce for Artwork {
                                 .h(tall)
                                 .object_fit(fit)
                                 .smooth(rounded)
-                                .with_fallback(placeholder)
+                                .with_fallback(move || match overlay {
+                                    true => div().w(size).h(tall).into_any_element(),
+                                    false => stand_in().into_any_element(),
+                                })
                                 .id((url, edge as usize)),
                         )
                         .when(!bare, |this| this.child(outline(rounded, outlined))),
@@ -396,7 +492,7 @@ impl RenderOnce for Artwork {
                 .into_any_element()
             }
             None => refined(
-                blank(size, tall, rounded, muted, glyph, fallback).when(!bare, |this| {
+                stand_in().when(!bare, |this| {
                     this.relative().child(outline(rounded, |_, _| true))
                 }),
                 interactivity,

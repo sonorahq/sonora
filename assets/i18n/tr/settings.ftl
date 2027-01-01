@@ -4,7 +4,7 @@ settings-search-results = Arama sonuçları
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Servisler
+settings-page-providers = Hesap ve kitaplık
 settings-page-appearance = Görünüm
 settings-page-player-bar = Oynatıcı çubuğu
 settings-player-bar-layout = Düzen

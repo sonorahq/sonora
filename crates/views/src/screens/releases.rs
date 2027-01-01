@@ -4,15 +4,17 @@ use std::rc::Rc;
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, SharedString,
-    Window, div,
+    AnyElement, App, Context, Entity, Pixels, Render, ScrollHandle, SharedString, Window, div,
 };
 use i18n::t;
 use state::{
     NewRelease, Playback, ReleaseGroup, ReleaseKind, ReleasePeriod, Releases, ReleasesState,
     Sonora, release_groups,
 };
-use ui::{ActiveTheme as _, Button, Card, Deck, Label, Scrollbar, Steady, Text, Vacancy, snapped};
+use ui::{
+    ActiveTheme as _, Button, Card, Deck, Emphasis, Emphasized as _, Label, Scrollbar, Steady,
+    Text, Vacancy, snapped,
+};
 
 use crate::chrome::Chrome;
 use crate::shared::album_grid::CardGrid;
@@ -355,7 +357,7 @@ fn period_heading(period: ReleasePeriod, cx: &App) -> AnyElement {
         .flex()
         .items_end()
         .text_size(theme.text(Text::Title))
-        .font_weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Title)
         .into_any_element()
 }
 

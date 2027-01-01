@@ -3,7 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher as _};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Entity, MouseUpEvent, Pixels, Point, SharedString, Window};
 use i18n::t;
@@ -12,6 +12,8 @@ use ui::{Scrubber, Swell, clock};
 
 /// How far a fraction has to move before a redraw shows it.
 const STEP: f32 = 0.004;
+/// How far a song may stand from where it should have played to before that counts as a seek.
+const LEAP: Duration = Duration::from_millis(1500);
 /// The width of a seek bar clock in ems, for a track under and over an hour.
 const CLOCK_SHORT: f32 = 3.4;
 const CLOCK_LONG: f32 = 5.4;
@@ -110,6 +112,42 @@ pub(crate) fn fraction(elapsed: Duration, total: Duration) -> f32 {
     }
 }
 
+/// Where a seek bar last drew its song, to tell a seek made elsewhere from the song playing on.
+#[derive(Clone, Copy)]
+pub(crate) struct Stand {
+    subject: u64,
+    at: Duration,
+    playing: bool,
+    drawn: Instant,
+}
+
+impl Stand {
+    /// The song `subject` names, drawn now at `at`.
+    pub(crate) fn new(subject: u64, at: Duration, playing: bool) -> Self {
+        Self {
+            subject,
+            at,
+            playing,
+            drawn: Instant::now(),
+        }
+    }
+
+    /// Whether the same song of length `total` got to `next` by a seek rather than by playing. A
+    /// song that played out and started over did not seek.
+    pub(crate) fn leapt(&self, next: &Self, total: Duration) -> bool {
+        if self.subject != next.subject {
+            return false;
+        }
+        let played = match self.playing {
+            true => next.drawn.saturating_duration_since(self.drawn),
+            false => Duration::ZERO,
+        };
+        let expected = (self.at + played).min(total);
+        let over = self.playing && expected + LEAP >= total && next.at <= LEAP;
+        !over && expected.abs_diff(next.at) > LEAP
+    }
+}
+
 /// The width of one seek bar clock in ems. It fits a clock for a track of `total`, and adds the
 /// minus sign when `time_left` makes the right clock count down.
 pub(crate) fn clock_ems(total: Duration, time_left: bool) -> f32 {
@@ -193,6 +231,36 @@ pub(crate) fn moved(before: Option<f32>, after: Option<f32>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_seek_leaps() {
+        let secs = Duration::from_secs;
+        let total = secs(200);
+        let start = Instant::now();
+        let stand = |subject, at, playing, after| Stand {
+            subject,
+            at: secs(at),
+            playing,
+            drawn: start + secs(after),
+        };
+        let playing = stand(1, 40, true, 0);
+
+        assert!(!playing.leapt(&stand(1, 41, true, 1), total));
+        assert!(!playing.leapt(&stand(1, 70, true, 30), total), "drawn late");
+        assert!(playing.leapt(&stand(1, 120, true, 1), total));
+        assert!(playing.leapt(&stand(1, 5, true, 1), total));
+        assert!(
+            !playing.leapt(&stand(2, 120, true, 1), total),
+            "another song"
+        );
+
+        let paused = stand(1, 40, false, 0);
+        assert!(!paused.leapt(&stand(1, 40, false, 30), total));
+        assert!(paused.leapt(&stand(1, 90, false, 1), total));
+
+        let ending = stand(1, 199, true, 0);
+        assert!(!ending.leapt(&stand(1, 0, true, 1), total), "on repeat");
+    }
 
     #[test]
     fn clock_width_adds_the_sign_only_when_counting_down() {

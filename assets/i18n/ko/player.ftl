@@ -62,7 +62,7 @@ devices-jam-invite-detail = { $count ->
    *[other] 이미 { $count }명이 이 Jam에 참여하고 있습니다.
 }
 devices-jam-invite-join = 참여
-player-sessions = 세션
+player-devices = 기기
 devices-spotify-jams = Spotify Jam
 devices-session-start = 세션 시작
 devices-session-join = 세션 참여…

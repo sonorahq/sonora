@@ -59,7 +59,7 @@ devices-jam-invite-detail = { $count ->
    *[other] Bu Jam'de zaten { $count } kişi var.
 }
 devices-jam-invite-join = Katıl
-player-sessions = Oturumlar
+player-devices = Cihazlar
 devices-spotify-jams = Spotify Jam'leri
 devices-session-start = Oturum başlat
 devices-session-join = Oturuma katıl…

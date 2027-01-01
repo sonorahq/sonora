@@ -4,7 +4,7 @@ settings-search-results = Rezultatet e kërkimit
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Ofruesit
+settings-page-providers = Llogaria dhe biblioteka
 settings-page-appearance = Pamja
 settings-page-player-bar = Shiriti i luajtësit
 settings-player-bar-layout = Paraqitja

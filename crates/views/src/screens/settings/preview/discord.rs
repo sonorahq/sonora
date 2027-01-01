@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, Pixels, SharedString,
-    Subscription, Window, div, px, relative, rgb, rgba, svg,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, Pixels, SharedString, Subscription,
+    Window, div, px, relative, rgb, rgba, svg,
 };
 use i18n::t;
 use music::features::PublicService;
@@ -24,8 +24,8 @@ use state::{DiscordBadge, DiscordDisplay, DiscordName, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Glowing as _;
 use ui::{
-    Artwork, HoverFade, Label, Menu, MenuItem, Perch, Picker, Popover, Popovers, Text, Tipped as _,
-    tabular,
+    Artwork, Emphasis, Emphasized as _, HoverFade, Label, Menu, MenuItem, Perch, Picker, Popover,
+    Popovers, Text, Tipped as _, tabular,
 };
 
 use super::PreviewFrame;
@@ -607,7 +607,7 @@ fn link(link: Link, warning: Hsla) -> impl IntoElement {
         .gap_1()
         .rounded(BUTTON_RADIUS)
         .text_size(BUTTON_SIZE)
-        .font_weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .map(|this| match on {
             true => this
                 .bg(rgb(BUTTON))
@@ -830,7 +830,7 @@ fn details(
             Label::new(title)
                 .spoken("discord-preview-title")
                 .text_size(TITLE_SIZE)
-                .font_weight(FontWeight::SEMIBOLD)
+                .emphasis(Emphasis::Title)
                 .text_color(rgb(TITLE))
                 .truncate(),
         )

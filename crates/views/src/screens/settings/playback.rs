@@ -7,7 +7,7 @@ use i18n::t;
 use music::drm::Origin;
 use music::features::{AiMarks, SkipSegments, Transcodes};
 use music::{Codec, Encoding, Offer, Quality, Transcode};
-use state::{CdmState, Shelf, Sleep, SoloistState};
+use state::{CdmState, Shelf, Sleep, SoloistState, Sonora};
 use ui::{
     ActiveTheme as _, Button, Label, MenuItem, OptionCard, Picker, Scrubber, Smooth as _, Switch,
     Text,
@@ -67,6 +67,9 @@ impl SettingsView {
             groups.push(Group::new("settings-group-soloist").rows([Slot::Soloist]));
         }
         groups.extend(self.sessions_groups(cx));
+        if Sonora::global(cx).account.read(cx).member().is_some() {
+            groups.push(Group::new("settings-group-sonora-remote").rows([Slot::SonoraRemote]));
+        }
         groups.extend(self.connect_groups(cx));
         groups
     }
@@ -281,7 +284,6 @@ impl SettingsView {
     }
 
     pub(super) fn stream_bitrate_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = *cx.theme();
         let transcode = self.playback.read(cx).transcode();
 
         let picker = Picker::new(
@@ -289,7 +291,7 @@ impl SettingsView {
             &self.popovers,
             bitrate_label(transcode.bitrate),
         )
-        .width(Picker::REGULAR)
+        .width(Picker::WIDE)
         .items(
             std::iter::once(None)
                 .chain(Transcode::BITRATES.map(Some))
@@ -297,12 +299,7 @@ impl SettingsView {
                     let id = bitrate.map_or_else(|| "unlimited".into(), |kbps| kbps.to_string());
                     MenuItem::new(SharedString::from(id), bitrate_label(bitrate))
                         .selected(bitrate == transcode.bitrate)
-                        .detail(
-                            div()
-                                .text_color(theme.muted_foreground)
-                                .text_size(theme.text(Text::Small))
-                                .child(bitrate_detail(bitrate)),
-                        )
+                        .detail(bitrate_detail(bitrate))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.playback.update(cx, |playback, cx| {
                                 playback.set_transcode(

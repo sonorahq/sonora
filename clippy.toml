@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "gpui::Styled::font_weight", reason = "say what the text is with `ui::Emphasized::emphasis`" },
+]

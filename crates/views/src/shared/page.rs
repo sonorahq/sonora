@@ -281,6 +281,7 @@ impl Page {
         // stays below zero then: the table finds the window's bottom edge from it.
         viewport.height -= covered;
         viewport.covered_top = covered;
+        viewport.unplaced = laid.is_none();
         table.set_viewport(viewport, cx);
         Stand {
             gap: -passed,

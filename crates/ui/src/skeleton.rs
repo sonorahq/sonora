@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt as _, App, Div, Interactivity, Pixels, SharedString, StyleRefinement,
-    Window, div, ease_in_out, svg,
+    Animation, AnimationExt as _, App, Div, Interactivity, StyleRefinement, Window, div,
+    ease_in_out,
 };
 
 use crate::motion;
@@ -14,8 +14,6 @@ const PULSE: Duration = Duration::from_millis(1400);
 /// How many times a second the pulse redraws. Its opacity moves too little per frame to tell
 /// 30 Hz from the display's rate, and every redraw renders the page that waits for data.
 const PULSE_RATE: f32 = 30.;
-/// How large an icon stands inside its circle, as a share of the circle's side.
-const GLYPH: f32 = 0.42;
 
 #[derive(IntoElement)]
 pub struct Skeleton {
@@ -86,87 +84,6 @@ impl RenderOnce for Skeleton {
                 .into_any_element(),
             false => skeleton.opacity(pulse(0.)).into_any_element(),
         }
-    }
-}
-
-#[derive(IntoElement)]
-pub struct Initials {
-    base: Div,
-    name: SharedString,
-    icon: Option<SharedString>,
-    size: Pixels,
-}
-
-impl Initials {
-    #[track_caller]
-    pub fn new(name: impl Into<SharedString>, size: Pixels) -> Self {
-        Self {
-            base: div(),
-            name: name.into(),
-            icon: None,
-            size,
-        }
-    }
-
-    /// Draws `icon`, spelled `"icons/<name>.svg"`, in place of the letters, for a profile that
-    /// stands for something other than a person.
-    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
-        self.icon = Some(icon.into());
-        self
-    }
-}
-
-impl Styled for Initials {
-    fn style(&mut self) -> &mut StyleRefinement {
-        self.base.style()
-    }
-}
-
-impl InteractiveElement for Initials {
-    fn interactivity(&mut self) -> &mut Interactivity {
-        self.base.interactivity()
-    }
-}
-
-impl RenderOnce for Initials {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self {
-            mut base,
-            name,
-            icon,
-            size,
-        } = self;
-        let letters = name
-            .split_whitespace()
-            .filter_map(|word| word.chars().next())
-            .take(2)
-            .collect::<String>()
-            .to_uppercase();
-
-        let theme = cx.theme();
-        let overrides = std::mem::take(base.style());
-
-        let mut initials = base
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(size)
-            .rounded_full()
-            .bg(theme.secondary)
-            .text_size(size * 0.34)
-            .text_color(theme.muted_foreground)
-            .map(|this| match icon {
-                Some(icon) => this.child(
-                    svg()
-                        .path(icons::path(&icon))
-                        .size(size * GLYPH)
-                        .text_color(theme.muted_foreground),
-                ),
-                None => this.child(letters),
-            });
-        initials.style().refine(&overrides);
-        initials
     }
 }
 

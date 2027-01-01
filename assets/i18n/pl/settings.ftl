@@ -4,7 +4,7 @@ settings-search-results = Wyniki wyszukiwania
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Serwisy
+settings-page-providers = Konto i biblioteka
 settings-page-appearance = Wygląd
 settings-page-player-bar = Pasek odtwarzacza
 settings-player-bar-layout = Układ

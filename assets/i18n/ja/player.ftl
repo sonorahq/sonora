@@ -60,7 +60,7 @@ devices-jam-invite-detail = { $count ->
    *[other] この Jam にはすでに{ $count }人が参加しています。
 }
 devices-jam-invite-join = 参加
-player-sessions = セッション
+player-devices = デバイス
 devices-spotify-jams = Spotify Jam
 devices-session-start = セッションを開始
 devices-session-join = セッションに参加…

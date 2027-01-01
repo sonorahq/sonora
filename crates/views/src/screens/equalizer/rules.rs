@@ -177,7 +177,6 @@ impl EqualizerView {
         self.device_menu.prepare(&rows, open, cx);
 
         let theme = *cx.theme();
-        let small = theme.text(Text::Small);
         let settings = self.settings.read(cx);
         let devices = self.outputs.read(cx).devices();
         let ruled = |device: &RuleDevice| {
@@ -203,14 +202,7 @@ impl EqualizerView {
                 ));
                 MenuItem::new(id, label)
                     .selected(chosen.is_some_and(|chosen| chosen.id() == device.id()))
-                    .when_some(detail, |item, detail| {
-                        item.detail(
-                            div()
-                                .text_size(small)
-                                .text_color(theme.muted_foreground)
-                                .child(detail),
-                        )
-                    })
+                    .when_some(detail, MenuItem::detail)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.rule_device = Some(device.clone());
                         cx.notify();

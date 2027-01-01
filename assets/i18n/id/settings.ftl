@@ -4,7 +4,7 @@ settings-search-results = Hasil pencarian
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Layanan
+settings-page-providers = Akun dan koleksi
 settings-page-appearance = Tampilan
 settings-page-player-bar = Bilah pemutar
 settings-player-bar-layout = Tata letak

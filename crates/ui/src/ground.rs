@@ -52,6 +52,13 @@ const BRIGHT: f32 = 100.;
 const HELD: f32 = 0.34;
 /// The white laid over a picture, since a black one would vanish on a black page.
 const LIFT: f32 = 0.055;
+/// The side a picture is scaled down to before its colour is read.
+const SEEN: u32 = 24;
+/// The chroma from which a picture lights a glass at full strength, the one below which its colour is
+/// taken for grey, and how much chroma its pixels need on average.
+const FULL: f64 = 0.1;
+const LEAST: f64 = 0.018;
+const SPREAD: f64 = 0.01;
 
 /// The ground of the plate called `name`, `width` pixels wide and as tall as `ASPECT` makes it, in
 /// BGRA. It stands on the encoded `picture` when there is one that decodes, and on the light of its
@@ -72,6 +79,70 @@ pub(crate) fn draw(name: &str, picture: Option<&[u8]>, width: u32) -> RgbaImage 
     }
 }
 
+/// The reeded glass that stands in for the banner of a person, in BGRA. The name places its lights
+/// and the encoded `picture` of the person colours them. Without a picture, or with a grey one, the
+/// glass is grey and as `dark` as the theme. The website draws the same glass.
+pub(crate) fn glass(
+    name: &str,
+    picture: Option<&[u8]>,
+    dark: bool,
+    width: u32,
+    height: u32,
+) -> RgbaImage {
+    let picture = picture.and_then(|bytes| {
+        decoded(bytes)
+            .inspect_err(|error| log::debug!("ground: cannot decode a picture: {error}"))
+            .ok()
+    });
+    let tint = picture
+        .and_then(|picture| {
+            let whole = [0, 0, picture.width(), picture.height()];
+            tint(&scaled(&picture, whole, SEEN, SEEN, FilterType::Bilinear).into_rgba8())
+        })
+        .unwrap_or(match dark {
+            true => Tint::Dark,
+            false => Tint::Light,
+        });
+    let light = Light {
+        tint,
+        ..Light::of(name)
+    };
+    lit(&light, width.max(1), height.max(1))
+}
+
+/// The colour of a picture, or `None` when it is mostly grey. Vivid pixels count more.
+fn tint(picture: &RgbaImage) -> Option<Tint> {
+    let (mut a, mut b, mut weight) = (0., 0., 0.);
+    for pixel in picture.pixels() {
+        let (x, y) = oklab(over_black(pixel.0));
+        let chroma = x.hypot(y);
+        a += x * chroma;
+        b += y * chroma;
+        weight += chroma;
+    }
+    let count = f64::from(picture.width() * picture.height());
+    let chroma = a.hypot(b) / weight;
+    (weight >= SPREAD * count && chroma >= LEAST).then(|| Tint::Hue {
+        degrees: b.atan2(a).to_degrees().rem_euclid(360.),
+        strength: (chroma / FULL).min(1.),
+    })
+}
+
+/// The `a` and `b` of an sRGB colour from 0 to 255 in OKLab.
+fn oklab(color: [f32; 3]) -> (f64, f64) {
+    let [red, green, blue] = color.map(|value| match f64::from(value) {
+        value if value <= 10.31 => value / 3294.6,
+        value => ((value / 255. + 0.055) / 1.055).powf(2.4),
+    });
+    let l = (0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue).cbrt();
+    let m = (0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue).cbrt();
+    let s = (0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue).cbrt();
+    (
+        1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    )
+}
+
 /// The first frame of an encoded picture, turned the way it was taken. One whose header claims more
 /// than the `image` crate allows by default is refused before anything is allocated for it.
 fn decoded(bytes: &[u8]) -> Result<DynamicImage, ImageCacheError> {
@@ -85,13 +156,18 @@ fn decoded(bytes: &[u8]) -> Result<DynamicImage, ImageCacheError> {
     Ok(picture)
 }
 
-/// The light of a name as the ribs show it, dark towards the bottom where the name lies.
+/// The light of a name as the ribs show it, dark towards the bottom where the name lies. Light glass
+/// keeps its brightness.
 fn lit(light: &Light, width: u32, height: u32) -> RgbaImage {
     let ribbed = ribbed(&light.texels(), width, height);
     let mut row = vec![[0.; 3]; width as usize];
+    let shade = match light.tint {
+        Tint::Light => 0.,
+        _ => 0.34,
+    };
     painted(width, height, |y, share, line| {
         ribbed.row(y, height, &mut row);
-        let dark = 1. - 0.34 * segment(share, 0.45, 1.);
+        let dark = 1. - shade * segment(share, 0.45, 1.);
         for (into, color) in line.iter_mut().zip(&row) {
             *into = color.map(|channel| channel * dark);
         }
@@ -225,21 +301,51 @@ fn tone(share: f32) -> (f32, f32) {
     )
 }
 
+/// A number that looks drawn by lot but is the same for `name` on every device (FNV-1a).
+pub(crate) fn sum(name: &str) -> u32 {
+    name.bytes().fold(2_166_136_261, |sum, byte| {
+        (sum ^ u32::from(byte)).wrapping_mul(16_777_619)
+    })
+}
+
+/// What colours the light behind the glass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tint {
+    /// A hue and how strong it is, from 0 to 1.
+    Hue { degrees: f64, strength: f64 },
+    /// Grey glass for a dark page.
+    Dark,
+    /// Grey glass for a light page.
+    Light,
+}
+
+impl Tint {
+    /// The colour where the two lights shine as strongly as `near` and `far`, from 0 to 1.
+    fn color(self, near: f64, far: f64) -> [f32; 3] {
+        match self {
+            Self::Hue { degrees, strength } => oklch(
+                0.2 + 0.5 * near + 0.14 * far,
+                (0.06 + 0.1 * near + 0.07 * far) * strength,
+                degrees + 34. * far - 22. * near,
+            ),
+            Self::Dark => oklch(0.17 + 0.32 * near + 0.1 * far, 0., 0.),
+            Self::Light => oklch(0.78 + 0.2 * near + 0.08 * far, 0., 0.),
+        }
+    }
+}
+
 /// The light behind the glass of a name that has no picture. It comes from the name alone, so a
 /// genre looks the same everywhere, and its hue from the name's place in the alphabet, so a sorted
 /// list runs through the colours in order. The phone app works it out the same way, to the digit.
 struct Light {
-    /// In degrees.
-    hue: f64,
+    tint: Tint,
     near: (f64, f64),
     far: (f64, f64),
 }
 
 impl Light {
     fn of(name: &str) -> Self {
-        let sum = name.bytes().fold(2_166_136_261_u32, |sum, byte| {
-            (sum ^ u32::from(byte)).wrapping_mul(16_777_619)
-        });
+        let sum = sum(name);
         let chance = f64::from(sum % 9973) / 9973.;
         let mut letters = name
             .nfd()
@@ -255,7 +361,10 @@ impl Light {
         };
         let turn = chance * TAU;
         Self {
-            hue: 20. + place * 320.,
+            tint: Tint::Hue {
+                degrees: 20. + place * 320.,
+                strength: 1.,
+            },
             near: (0.5 + 0.42 * turn.cos(), 0.42 + 0.4 * turn.sin()),
             far: (
                 0.5 - 0.45 * (turn + 0.6).cos(),
@@ -278,11 +387,7 @@ impl Light {
                 };
                 let near = glow(self.near, 3.4, 3.);
                 let far = glow(self.far, 4., 4.);
-                colors.push(oklch(
-                    0.2 + 0.5 * near + 0.14 * far,
-                    0.06 + 0.1 * near + 0.07 * far,
-                    self.hue + 34. * far - 22. * near,
-                ));
+                colors.push(self.tint.color(near, far));
             }
         }
         Texels {
@@ -493,7 +598,11 @@ mod tests {
         ];
         for (name, hue, texels) in known {
             let light = Light::of(name);
-            assert!((light.hue - hue).abs() < 1e-3, "{name}: {}", light.hue);
+            let Tint::Hue { degrees, strength } = light.tint else {
+                panic!("{name} has no hue");
+            };
+            assert!((degrees - hue).abs() < 1e-3, "{name}: {degrees}");
+            assert_eq!(strength, 1., "{name}");
             let drawn = light.texels();
             let found = [(0, 0), (22, 14), (43, 27)]
                 .map(|(x, y)| drawn.at(x, y).map(|channel| channel as u8));
@@ -509,6 +618,46 @@ mod tests {
             let height = (width as f32 / ASPECT).round() as u32;
             assert_eq!(ribs(width, height), 14., "{width}");
         }
+    }
+
+    /// The website takes the same tint from the same pixels.
+    #[test]
+    fn a_glass_has_the_colour_of_the_picture() {
+        let known = [
+            ([[200, 40, 40], [200, 40, 40]], Some((26.7705, 1.))),
+            ([[150, 110, 80], [90, 84, 80]], Some((57.7576, 0.5932))),
+            ([[30, 60, 160], [240, 240, 240]], Some((266.0309, 1.))),
+            ([[12, 12, 12], [230, 230, 230]], None),
+        ];
+        for (colors, expected) in known {
+            let picture = RgbaImage::from_fn(2, 2, |x, _| {
+                let [red, green, blue] = colors[x as usize];
+                image::Rgba([red, green, blue, 255])
+            });
+            let found = tint(&picture).map(|tint| match tint {
+                Tint::Hue { degrees, strength } => (degrees, strength),
+                grey => panic!("{grey:?} is not taken from a picture"),
+            });
+            match (found, expected) {
+                (Some(found), Some(expected)) => {
+                    assert!((found.0 - expected.0).abs() < 0.01, "{colors:?}: {found:?}");
+                    assert!(
+                        (found.1 - expected.1).abs() < 0.001,
+                        "{colors:?}: {found:?}"
+                    );
+                }
+                (found, expected) => assert_eq!(found, expected, "{colors:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_glass_without_a_colour_follows_the_theme() {
+        let glass = |picture, dark| glass("ada", picture, dark, 64, 20);
+        assert_eq!(glass(Some(b"nothing"), true), glass(None, true));
+        let dark = glass(None, true);
+        assert!(dark.pixels().all(|pixel| pixel.0[0] < 128));
+        assert!(glass(None, false).pixels().all(|pixel| pixel.0[0] > 100));
     }
 
     #[test]

@@ -4,7 +4,7 @@ settings-search-results = 検索結果
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = サービス
+settings-page-providers = アカウントとライブラリ
 settings-page-appearance = 外観
 settings-page-player-bar = プレイヤーバー
 settings-player-bar-layout = レイアウト

@@ -741,26 +741,28 @@ impl SettingsView {
         Row::tabs(t!("settings-row-size"), choices).into_any_element()
     }
 
-    /// What the account button in the title bar shows, as one segmented control.
+    /// What the account button in the title bar shows.
     pub(super) fn account_icon_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.settings.read(cx).account_icon();
-        let choices = ui::TabBar::segmented(
+        let picker = Picker::new(
             "account-icon",
-            AccountIcon::ALL.map(|icon| (icon, i18n::lookup(icon.key(), None))),
-            chosen,
-            cx.listener(|this, icon: &AccountIcon, _, cx| {
-                let icon = *icon;
-                this.settings
-                    .update(cx, |settings, cx| settings.set_account_icon(icon, cx));
-            }),
+            &self.popovers,
+            i18n::lookup(chosen.key(), None),
         )
-        .flex_none();
-        Row::new(
-            t!("settings-account-icon"),
-            choices.name(t!("settings-account-icon")).into_any_element(),
-        )
-        .detail(t!("settings-account-icon-detail"))
-        .into_any_element()
+        .width(Picker::NARROW)
+        .items(AccountIcon::ALL.map(|icon| {
+            MenuItem::new(icon.id(), i18n::lookup(icon.key(), None))
+                .selected(icon == chosen)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_account_icon(icon, cx));
+                    cx.notify();
+                }))
+        }));
+
+        Row::picker(t!("settings-account-icon"), picker)
+            .detail(t!("settings-account-icon-detail"))
+            .into_any_element()
     }
 
     /// The way into the customize page, where the bars are arranged.

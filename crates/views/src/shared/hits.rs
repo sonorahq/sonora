@@ -9,7 +9,7 @@ use router::{Destination, navigate};
 use state::{Hit, Kind, Origin, Peek, Picked as _, Playback, PlaybackStatus, Shelf, Sonora, Spot};
 use ui::{ActiveTheme as _, Card, InlineLink, InlineLinks, Pinnable, Text, Theme, clock, tabular};
 
-use crate::shared::account::{PERSON, account_page};
+use crate::shared::account::account_page;
 use crate::shared::ahead::{CardAhead as _, rest};
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
@@ -110,8 +110,7 @@ impl HitCard for Hit {
                 .fallback(ui::PinKind::Station.icon()),
             Hit::Account(account) => Card::new(("account", place), account.name.clone())
                 .cover(account.avatar.clone())
-                .fallback(PERSON)
-                .circle()
+                .person()
                 .underline(),
         };
 

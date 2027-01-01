@@ -63,7 +63,7 @@ devices-jam-invite-detail = { $count ->
    *[other] V tomto Jamu už je { $count } lidí.
 }
 devices-jam-invite-join = Připojit se
-player-sessions = Relace
+player-devices = Zařízení
 devices-spotify-jams = Jamy Spotify
 devices-session-start = Spustit Relaci
 devices-session-join = Připojit se k Relaci…

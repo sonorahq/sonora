@@ -4,7 +4,7 @@ settings-search-results = نتایج جست‌وجو
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = سرویس‌دهنده‌ها
+settings-page-providers = حساب و کتابخانه
 settings-page-appearance = ظاهر
 settings-page-player-bar = نوار پخش
 settings-player-bar-layout = چیدمان

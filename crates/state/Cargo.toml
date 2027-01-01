@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+account.workspace = true
 anyhow.workspace = true
 archive.workspace = true
 artwork.workspace = true

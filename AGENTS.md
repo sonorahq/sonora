@@ -59,6 +59,13 @@ sonora → views → state → sonora-core
   literal `px(…)` is allowed only for a local, non-scaling detail declared as a module `const`. A
   new color token goes into `Theme`, every `Theme::*()` constructor, `ThemeOverrides` and
   `apply_color!`.
+- **Text says what it is, not how heavy it is.** Take the size from `theme.text(Text::…)` and the
+  weight from `.emphasis(Emphasis::…)`. `ui/src/emphasis.rs` says which kind is for what. Body text,
+  rows of a list, the line under a name and explanations stay plain however small they are, and
+  need no call. `Name` is for one thing that stands on its own, `Tag` for a short label that stands
+  alone, `Title` for titles and group names. When everything in a view is heavy, nothing stands
+  out, so take emphasis away before adding more. Clippy refuses `font_weight`, and text that fits
+  no kind gets a new one in `Emphasis` rather than an `#[allow]`.
 - **Never write a bare breakpoint.** Use the `ui::Room` ladder, and classify width with
   `Chrome::room` or `Chrome::content`, never the raw viewport. A view whose layout depends on
   width observes `Chrome::entity(cx)`.

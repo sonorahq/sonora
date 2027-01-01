@@ -3,16 +3,16 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, DragMoveEvent, Entity, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div,
+    AnyElement, App, Context, DragMoveEvent, Entity, MouseButton, MouseDownEvent, Pixels, Point,
+    Render, ScrollHandle, SharedString, WeakEntity, Window, div,
 };
 use i18n::t;
 use music::Track;
 use state::{Listed, Playback, RadioStations, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Card, DraggedPin, Flight, Label, Listing as _, Menu, MenuItem, Mode,
-    Pinnable as _, Popovers, Popup, Scrollbar, Spot, TableDelegate, TableEvent, TableState,
-    snapped,
+    ActiveTheme as _, Button, Card, DraggedPin, Emphasis, Flight, Label, Listing as _, Menu,
+    MenuItem, Mode, Pinnable as _, Popovers, Popup, Scrollbar, Spot, TableDelegate, TableEvent,
+    TableState, snapped,
 };
 
 use crate::chrome::{Chrome, Searchable, Tool, Toolbar, Tooled, tools};
@@ -259,7 +259,7 @@ impl RadioView {
         .cover(listed.station.artwork().map(str::to_owned))
         .fallback("icons/radio.svg")
         .tint(tint)
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .stops()
         .when(!caption.is_empty(), |card| {
             card.description(caption.clone())

@@ -1,12 +1,12 @@
 use gpui::prelude::*;
-use gpui::{App, ElementId, Entity, FontWeight, SharedString, div};
+use gpui::{App, ElementId, Entity, SharedString, div};
 use i18n::t;
 use music::{
     Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Station, Track,
 };
 use router::{Destination, navigate};
 use state::{Folder, Origin, Peek, Playback, PlaybackStatus, Sonora};
-use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
+use ui::{ActiveTheme as _, Card, Emphasis, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
 use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
@@ -54,7 +54,7 @@ pub(crate) fn told_album_card(
             SharedString::from(album.artists.clone()),
         ]))
         .cover(cover)
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .underline()
         .bare_meta(released(album, cx.theme()))
         .map(|card| playable(card, origin, playing, playback))
@@ -86,7 +86,7 @@ pub(crate) fn playlist_card(
                 .clone()
                 .or_else(|| library_cover(&playlist.id, cx)),
         )
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .underline()
         .meta(ui::ClippedText::new("meta", playlist.owner.clone()))
         .map(|card| playable(card, origin, playing, playback))
@@ -116,7 +116,7 @@ pub(crate) fn station_card(
         .aria_description(kind.clone())
         .cover(station.cover.clone())
         .fallback(PinKind::Station.icon())
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .meta(ui::ClippedText::new("meta", kind))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| {
@@ -146,7 +146,7 @@ pub(crate) fn folder_card(
         .cover(pin.cover.clone())
         .fallback(PinKind::Folder.icon())
         .when(covered, |card| card.glyph(PinKind::Folder.icon()))
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .underline()
         .meta(ui::ClippedText::new("meta", holding(folder)))
         .press(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
@@ -267,7 +267,7 @@ pub(crate) fn item_card(
             let restarted = track.clone();
 
             track_card(id, track, playback, cx)
-                .weight(FontWeight::MEDIUM)
+                .emphasis(Emphasis::Name)
                 .bare_meta(track_artists(
                     SharedString::new_static("item-card-artist"),
                     track,
@@ -292,7 +292,7 @@ pub(crate) fn genre_card(id: impl Into<ElementId>, genre: &Genre) -> Card {
     Card::new(id, SharedString::from(genre.name.clone()))
         .cover(genre.cover.clone())
         .plate()
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .press(move |_, _, cx| navigate(Destination::Genre(opened.clone()), cx))
 }
 
@@ -358,7 +358,7 @@ pub(crate) fn listed(
     cx: &App,
 ) -> Card {
     let theme = *cx.theme();
-    let card = item_card(id, item, playback, cx).weight(FontWeight::NORMAL);
+    let card = item_card(id, item, playback, cx).emphasis(Emphasis::Plain);
 
     match item {
         GenreItem::Track(track) => card
@@ -560,7 +560,7 @@ pub(crate) fn artist_card(
         .fallback(ui::PinKind::Artist.icon())
         .aria_description(i18n::lookup("artist-eyebrow", None))
         .circle()
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .underline()
         .meta(ui::ClippedText::new(
             "meta",

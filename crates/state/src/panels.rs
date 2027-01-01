@@ -62,6 +62,8 @@ pub enum Item {
     Members,
     /// The right panel's comments on the song playing.
     Comments,
+    /// The right panel's friends of the listener's Sonora account.
+    Friends,
     Sessions,
     /// The quick search over pages, songs and actions.
     QuickSearch,
@@ -79,6 +81,13 @@ pub struct Panels {
 
 /// [`Panels`] as `settings.toml` keeps it: item ids by slot id.
 pub(crate) type StoredPanels = BTreeMap<String, Vec<String>>;
+
+/// The items the default arrangement gained after Sonora began to store arrangements. One stored before
+/// an item existed gets it in its usual place once.
+const LATER: [Item; 1] = [Item::Friends];
+/// The key a stored arrangement lists the items of [`LATER`] under that it was made with, so one the
+/// listener took out stays out.
+const MET: &str = "met";
 
 impl Slot {
     pub const ALL: [Self; 7] = [
@@ -150,7 +159,7 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Home,
         Self::Search,
         Self::Picks,
@@ -171,6 +180,7 @@ impl Item {
         Self::Comments,
         Self::Lyrics,
         Self::Queue,
+        Self::Friends,
         Self::Members,
         Self::MiniPlayer,
         Self::Account,
@@ -205,6 +215,7 @@ impl Item {
             Self::Queue => "queue",
             Self::Members => "members",
             Self::Comments => "comments",
+            Self::Friends => "friends",
             Self::Sessions => "sessions",
             Self::QuickSearch => "quick-search",
             Self::Account => "account",
@@ -248,7 +259,7 @@ impl Default for Panels {
             slots: [
                 vec![Back, Forward, Refresh],
                 Vec::new(),
-                vec![MiniPlayer, Account],
+                vec![Friends, MiniPlayer, Account],
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
                 vec![Sessions, Comments, Lyrics, Queue],
@@ -301,6 +312,12 @@ impl Panels {
             panels.hide(Item::Fullscreen);
             panels.slot_mut(Slot::PlayerEnd).push(Item::Fullscreen);
         }
+        let met = stored.get(MET).map(Vec::as_slice).unwrap_or_default();
+        for item in LATER {
+            if !met.iter().any(|id| id == item.id()) {
+                panels.show(item);
+            }
+        }
         if !panels.holds(Item::Account) {
             panels.slot_mut(Slot::TitleEnd).push(Item::Account);
         }
@@ -314,6 +331,10 @@ impl Panels {
                 let ids = self.slot(slot).iter().map(|item| item.id().to_owned());
                 (slot.id().to_owned(), ids.collect())
             })
+            .chain([(
+                MET.to_owned(),
+                LATER.iter().map(|item| item.id().to_owned()).collect(),
+            )])
             .collect()
     }
 
@@ -470,7 +491,12 @@ mod tests {
         ]);
         assert_eq!(
             Panels::read(&older).slot(Slot::TitleEnd),
-            [Item::Sessions, Item::MiniPlayer, Item::Account]
+            [
+                Item::Sessions,
+                Item::Friends,
+                Item::MiniPlayer,
+                Item::Account
+            ]
         );
     }
 
@@ -479,7 +505,7 @@ mod tests {
         let mut panels = Panels::default();
         assert!(!panels.place(Item::Account, None, Slot::Sidebar, 0));
         assert!(!panels.place(Item::Account, None, Slot::Player, 0));
-        assert!(!panels.remove(Slot::TitleEnd, 1));
+        assert!(!panels.remove(Slot::TitleEnd, 2));
         assert!(panels.place(Item::Account, None, Slot::TitleStart, 0));
         assert_eq!(Panels::read(&panels.stored()), panels);
         assert_eq!(panels.find(Item::Account), Some((Slot::TitleStart, 0)));
@@ -494,6 +520,17 @@ mod tests {
         let panels = Panels::read(&released);
         assert!(!panels.holds(Item::MiniPlayer));
         assert_eq!(panels.slot(Slot::PlayerEnd), [Item::Fullscreen]);
+    }
+
+    #[test]
+    fn later_item_joins_an_older_arrangement_once() {
+        let mut panels = Panels::read(&stored(&[(Slot::TitleEnd, &[Item::Home])]));
+        assert_eq!(
+            panels.slot(Slot::TitleEnd),
+            [Item::Home, Item::Friends, Item::Account]
+        );
+        panels.hide(Item::Friends);
+        assert!(!Panels::read(&panels.stored()).holds(Item::Friends));
     }
 
     #[test]

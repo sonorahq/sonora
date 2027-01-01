@@ -10,17 +10,17 @@ use gpui::prelude::*;
 
 use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, Font, FontWeight, HitboxBehavior, MouseUpEvent,
-    Pixels, Render, ScrollHandle, SharedString, Size, SpringState, Stateful, StyleRefinement, Task,
-    Window, canvas, div, ease_in_out, px,
+    AnyElement, App, Bounds, Context, Div, Entity, Font, HitboxBehavior, MouseUpEvent, Pixels,
+    Render, ScrollHandle, SharedString, Size, SpringState, Stateful, StyleRefinement, Task, Window,
+    canvas, div, ease_in_out, px,
 };
 use i18n::t;
 use lyrics::romanize::{Reading, Wording};
 use music::{LyricsAttribution, LyricsHit, LyricsLine};
 use state::{AppSettings, Lyrics, LyricsState, Network, Place, Playback, Queue, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Label, Motion, Scrollbar, Scroller, Smooth as _, Springs, Sprung,
-    Text, mix, snapped,
+    ActiveTheme as _, Button, Emphasis, Emphasized as _, Label, Motion, Scrollbar, Scroller,
+    Smooth as _, Springs, Sprung, Text, mix, snapped,
 };
 
 use crate::chrome::{Chrome, PlayerBar};
@@ -2057,7 +2057,7 @@ impl LyricsSheet {
             .text_size(verse)
             .line_height(line_height)
             .text_color(tint)
-            .font_weight(FontWeight::SEMIBOLD)
+            .emphasis(Emphasis::Lyric)
             .child(content)
             .haze(
                 softness,

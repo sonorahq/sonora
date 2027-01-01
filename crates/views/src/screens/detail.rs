@@ -128,8 +128,8 @@ pub(crate) struct DetailView {
     settings: Entity<AppSettings>,
     section: &'static str,
     sorted: Option<String>,
-    /// The first row of the run the listener last moved and the tracks on it, kept picked
-    /// across rebuilds.
+    /// The first row of the run the listener last moved, or of the song they came for, and the
+    /// tracks on it, kept picked across rebuilds.
     moved: Option<(usize, Vec<music::TrackId>)>,
     shown: Option<ItemId>,
     /// The favorites among the rows as the table last read them, see
@@ -218,9 +218,13 @@ impl DetailView {
             }
             this.retune(cx);
             this.rebuild(cx);
+            this.point_out(cx);
             cx.notify();
         })
         .detach();
+        let finder = Sonora::global(cx).song_finder.clone();
+        cx.observe(&finder, |this, _, cx| this.point_out(cx))
+            .detach();
 
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, move |this, _, cx| {
@@ -404,6 +408,31 @@ impl DetailView {
             table.rebuild(cx);
         });
         self.moved = moved;
+    }
+
+    /// Picks the song the listener came to the album for and scrolls to it, once its rows are here.
+    fn point_out(&mut self, cx: &mut Context<Self>) {
+        let finder = Sonora::global(cx).song_finder.clone();
+        let detail = self.detail.read(cx);
+        let Some((id, tracks)) = detail
+            .album()
+            .map(|album| (album.id.clone(), detail.tracks()))
+        else {
+            return;
+        };
+        let tracks = tracks.to_vec();
+        let row = finder.update(cx, |finder, _| finder.point_out(&id, &tracks));
+        let Some(row) = row else {
+            return;
+        };
+        let track = tracks[row].id.clone();
+        // the rows are built again as the rest of the page arrives
+        self.moved = track.map(|track| (row, vec![track]));
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().point_out(row);
+            cx.notify();
+        });
+        cx.notify();
     }
 
     /// Moves a playlist row, and picks it at its new place once the move has started.

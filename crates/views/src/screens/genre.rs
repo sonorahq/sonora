@@ -3,12 +3,15 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Pixels, Render, ScrollHandle, SharedString,
-    WeakEntity, Window, div, px,
+    AnyElement, App, Context, Entity, Pixels, Render, ScrollHandle, SharedString, WeakEntity,
+    Window, div, px,
 };
 use i18n::t;
 use state::{AppSettings, BrowsePage, GenreDetails, Playback, Sonora};
-use ui::{ActiveTheme as _, Label, Mode, Popovers, Scrollbar, Skeleton, Steady, Text};
+use ui::{
+    ActiveTheme as _, Emphasis, Emphasized as _, Label, Mode, Popovers, Scrollbar, Skeleton,
+    Steady, Text,
+};
 
 use crate::chrome::{Chrome, Tool, Toolbar, Tooled, tools};
 use crate::shared::cards;
@@ -256,7 +259,7 @@ impl Render for GenreView {
                                             Label::new(title)
                                                 .heading("genre-title", 1)
                                                 .text_size(theme.text(Text::Display))
-                                                .font_weight(FontWeight::SEMIBOLD),
+                                                .emphasis(Emphasis::Title),
                                         )
                                         .child(self.toolbar.clone()),
                                 )

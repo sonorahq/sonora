@@ -4,7 +4,7 @@ settings-search-results = 搜尋結果
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = 服務供應商
+settings-page-providers = 帳號與音樂資料庫
 settings-page-appearance = 外觀
 settings-page-player-bar = 播放列
 settings-player-bar-layout = 版面配置

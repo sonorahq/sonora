@@ -3,17 +3,17 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Global, Hsla,
-    MouseButton, MouseDownEvent, Pixels, Rems, SharedString, TextShadow, Window, canvas, div, px,
-    relative, rems,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, Global, Hsla, MouseButton,
+    MouseDownEvent, Pixels, Rems, SharedString, TextShadow, Window, canvas, div, px, relative,
+    rems,
 };
 use i18n::t;
 use music::{Album, Track, TrackId};
 use state::{Origin, Playback, PlaybackStatus};
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, Label, MenuItem, Perch, Pin,
-    Pinnable as _, Skeleton, Smooth as _, Springs, Sprung, TableState, Text, Theme, Tipped as _,
-    mix, smoothstep, snapped,
+    ActiveTheme as _, Artwork, Badge, Button, Emphasis, Emphasized as _, Flight, LEADING, Label,
+    MenuItem, Perch, Pin, Pinnable as _, Skeleton, Smooth as _, Springs, Sprung, TableState, Text,
+    Theme, Tipped as _, mix, smoothstep, snapped,
 };
 
 use crate::chrome::{Chrome, Toolbar, ToolbarRoom};
@@ -218,6 +218,7 @@ impl RenderOnce for HeroMetaStrip {
             .items_center()
             .gap_1()
             .text_size(theme.text(META))
+            .emphasis(Emphasis::Tag)
             .text_color(theme.muted_foreground)
             .map(|strip| match self.one_line {
                 Some(_) => strip.flex_none(),
@@ -1011,7 +1012,7 @@ impl RenderOnce for PageHero {
                     .gap_3()
                     .min_w_0()
                     .text_size(title_size)
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .emphasis(Emphasis::Title)
                     .child(
                         div()
                             .id((self.id.clone(), "title"))

@@ -2,11 +2,13 @@
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ElementId, FontWeight, Pixels, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Div, ElementId, Pixels, SharedString, Window, div, px};
 use i18n::t;
 use music::{Fan, Fans};
 use state::{Shelf, SongDetail};
-use ui::{ActiveTheme as _, Button, Label, Smooth as _, TabBar, Text, tabular};
+use ui::{
+    ActiveTheme as _, Button, Emphasis, Emphasized as _, Label, Smooth as _, TabBar, Text, tabular,
+};
 
 use super::rail::Rail;
 use crate::chrome::jam;
@@ -228,7 +230,7 @@ fn stand(
                                 .border_color(theme.background)
                                 .bg(badge_bg)
                                 .text_size(small)
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .emphasis(Emphasis::Title)
                                 .text_color(badge_fg)
                                 .font_features(tabular())
                                 .child(SharedString::from((place + 1).to_string())),
@@ -293,7 +295,7 @@ fn named(fan: &Fan, cx: &App) -> Div {
         .child(
             div()
                 .min_w_0()
-                .font_weight(FontWeight::MEDIUM)
+                .emphasis(Emphasis::Name)
                 .child(ui::ClippedText::new("name", fan.who.name.clone())),
         )
         .when(fan.verified, |this| {

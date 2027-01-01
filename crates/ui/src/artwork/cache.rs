@@ -519,6 +519,17 @@ impl ArtworkCache {
         Some(image)
     }
 
+    /// The picture held for `resource` at exactly `edge`, without loading it.
+    pub(super) fn exact(
+        &self,
+        resource: &Picture,
+        edge: u32,
+        window: &Window,
+    ) -> Option<Arc<RenderImage>> {
+        let key = (resource.clone(), edge);
+        self.held.shown_by(&key, window)?.image().cloned()
+    }
+
     /// Whether `window` can draw a cover at `edge` without waiting on a load, counting a failed
     /// load, which draws the placeholder, and a stand-in at a nearby edge.
     pub(super) fn holds(&self, resource: &Picture, edge: u32, soft: bool, window: &Window) -> bool {

@@ -8,11 +8,10 @@ use gpui::prelude::*;
 use gpui::accesskit::{Role, Toggled};
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, DragMoveEvent, Entity, ExternalPaths, FocusHandle,
-    FontWeight, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString,
+    Modifiers, MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString,
     UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use i18n::t;
-use music::features::Radio;
 use music::{Contributor, RadioSeed, Shape, Track};
 use router::{Destination, LibraryTab, Link as _};
 use state::{
@@ -20,12 +19,13 @@ use state::{
     QueueView, Shelf, Sonora, Whence,
 };
 use ui::{
-    ActiveTheme as _, Avatar, Button, Card, ClippedText, Deselect, Dismiss, DraggedPin, Edge,
-    Glowing as _, Initials, Label, PREFETCH_REACH, Perch, Pin, PinKind, Pinnable as _, Popup,
-    Scrollbar, Scroller, Spot, Text, drop_gap, drop_marker, picked_gap_sits, prefetch, snapped,
+    ActiveTheme as _, Button, Card, ClippedText, Deselect, Dismiss, DraggedPin, Edge, Emphasis,
+    Emphasized as _, Glowing as _, Label, PREFETCH_REACH, Perch, Pin, PinKind, Pinnable as _,
+    Popup, Scrollbar, Scroller, Spot, Text, drop_gap, drop_marker, picked_gap_sits, prefetch,
+    snapped,
 };
 
-use crate::chrome::{Chrome, PlayerBar, section_label};
+use crate::chrome::{Chrome, PlayerBar, jam, section_label};
 use crate::shared::account::contributor_page;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::effects;
@@ -73,8 +73,10 @@ struct RowLook {
     drop_line: Option<Edge>,
     /// Whether the row is a song someone queued by hand, which names who did when it is known.
     queued: bool,
-    /// Whether the row is on another device, where local queue editing is disabled.
-    remote: bool,
+    /// Whether the row can be picked, moved and removed.
+    editable: bool,
+    /// Whether the row is in this app's own queue.
+    own: bool,
     /// Whether the provider mixed the song in as a recommendation.
     recommended: bool,
     /// Whether the row is part of the picked selection, which a drag moves together.
@@ -195,21 +197,16 @@ impl QueuePanel {
         panel: PanelFrame,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&queue, |this, queue, cx| {
-            let revision = queue.read(cx).revision();
-            if this
-                .context_menu
-                .as_ref()
-                .is_some_and(|menu| menu.revision != revision)
-            {
-                this.track_menu.reset(cx);
-                this.context_menu = None;
-            }
+        cx.observe(&queue, |this, _, cx| {
+            this.settle_menu(cx);
             this.panel.redraw(cx);
         })
         .detach();
-        cx.observe(&playback, |this, _, cx| this.panel.redraw(cx))
-            .detach();
+        cx.observe(&playback, |this, _, cx| {
+            this.settle_menu(cx);
+            this.panel.redraw(cx);
+        })
+        .detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |this, _, cx| this.panel.redraw(cx))
             .detach();
@@ -251,6 +248,22 @@ impl QueuePanel {
         }
     }
 
+    /// The queue on show, of this app or of the device that plays.
+    fn listing(&self, cx: &App) -> QueueView {
+        self.playback.read(cx).shown_queue(cx)
+    }
+
+    /// Closes the menu of a row once the order of the queue has changed under it.
+    fn settle_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(opened) = self.context_menu.as_ref().map(|menu| menu.revision) else {
+            return;
+        };
+        if self.listing(cx).revision(cx) != opened {
+            self.track_menu.reset(cx);
+            self.context_menu = None;
+        }
+    }
+
     /// Pins the now-playing row again on the next draw.
     pub(super) fn anchor(&mut self, cx: &mut Context<Self>) {
         self.anchor = true;
@@ -272,61 +285,58 @@ impl QueuePanel {
         cx.notify();
     }
 
-    /// The controls that change this app's own queue, at the end of the panel's title row.
-    fn controls(&self, cx: &mut Context<Self>) -> Div {
+    /// The controls that change the queue, at the end of the panel's title row. The queue of another device
+    /// has no Reset, and the switch of the similar songs only where that device lets others use it.
+    fn controls(&self, listing: &QueueView, cx: &mut Context<Self>) -> Div {
         let theme = *cx.theme();
+        let own = listing.is_own();
+        let playback = self.playback.read(cx);
+        let autoplay = playback.shown_autoplay(cx);
+        let runs_out = playback.shown_repeat(cx).runs_out();
 
         div()
             .flex()
             .items_center()
             .gap_1()
-            // Only where a station exists to keep the queue going, and never under an internet
-            // radio station, which has no end for it to follow.
-            .when(
-                Sonora::global(cx)
-                    .session
-                    .read(cx)
-                    .features_of(Shelf::Streaming)
-                    .has::<dyn Radio>()
-                    && !self.playback.read(cx).listen_mode().live(),
-                |this| {
-                    this.child(
-                        Button::new("toggle-radio")
-                            .ghost()
-                            .small()
-                            .icon("icons/radio.svg")
-                            .tooltip("queue-radio")
-                            .aria_toggled(Toggled::from(self.queue.read(cx).suggesting()))
-                            .tint(match self.queue.read(cx).autoplay() {
-                                true => theme.primary,
-                                false => theme.muted_foreground,
-                            })
-                            .disabled(!self.queue.read(cx).suggestions_allowed())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.playback
-                                    .update(cx, |playback, cx| playback.toggle_autoplay(cx));
-                            })),
-                    )
-                },
-            )
-            .child(
-                Button::new("reset-queue")
-                    .ghost()
-                    .small()
-                    .label(t!("queue-reset"))
-                    .tint(theme.muted_foreground)
-                    .disabled(!self.queue.read(cx).reordered())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.queue.update(cx, |queue, cx| queue.reset(cx));
-                    })),
-            )
+            .when_some(autoplay, |this, autoplay| {
+                this.child(
+                    Button::new("toggle-radio")
+                        .ghost()
+                        .small()
+                        .icon("icons/radio.svg")
+                        .tooltip("queue-radio")
+                        .aria_toggled(Toggled::from(autoplay && runs_out))
+                        .tint(match autoplay {
+                            true => theme.primary,
+                            false => theme.muted_foreground,
+                        })
+                        .disabled(!runs_out)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.playback
+                                .update(cx, |playback, cx| playback.toggle_autoplay(cx));
+                        })),
+                )
+            })
+            .when(own, |this| {
+                this.child(
+                    Button::new("reset-queue")
+                        .ghost()
+                        .small()
+                        .label(t!("queue-reset"))
+                        .tint(theme.muted_foreground)
+                        .disabled(!self.queue.read(cx).reordered())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.queue.update(cx, |queue, cx| queue.reset(cx));
+                        })),
+                )
+            })
             .child(
                 Button::new("clear-queue")
                     .ghost()
                     .small()
                     .label(t!("queue-clear"))
                     .tint(theme.muted_foreground)
-                    .disabled(!self.queue.read(cx).can_clear())
+                    .disabled(!listing.can_clear(cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.playback
                             .update(cx, |playback, cx| playback.clear_queued(cx));
@@ -334,23 +344,14 @@ impl QueuePanel {
             )
     }
 
-    /// The upcoming occurrence ids in the order the queue lists them.
-    fn upcoming_uids(&self, cx: &App) -> Vec<String> {
-        self.queue
-            .read(cx)
-            .upcoming_uids()
-            .map(str::to_owned)
-            .collect()
-    }
-
     /// The picked rows as upcoming indices, in play order. An occurrence can sit in the history
     /// and in the queue at once (a replay), so the queue's own order answers which upcoming row
     /// a picked song is, never the first place the whole queue holds it. The queue is walked
     /// once, so a wide selection costs no more than the queue is long.
     fn picked_rows(&self, cx: &App) -> Vec<usize> {
-        self.queue
-            .read(cx)
-            .upcoming_uids()
+        self.listing(cx)
+            .upcoming_uids(cx)
+            .iter()
             .enumerate()
             .filter(|(_, uid)| self.picked.holds(uid))
             .map(|(index, _)| index)
@@ -360,15 +361,19 @@ impl QueuePanel {
     /// The pins of the picked songs in queue order, which a drag of the selection carries out of
     /// the queue. Stations and songs without an id stay behind, though a move within the queue
     /// takes every picked row.
-    fn picked_pins(&self, cx: &App) -> Rc<[Pin]> {
-        let queue = self.queue.read(cx);
-        song_pins(&self.picked, queue.upcoming().zip(queue.upcoming_uids()))
+    fn picked_pins(&self, listing: &QueueView, cx: &App) -> Rc<[Pin]> {
+        let uids = || listing.upcoming_uids(cx);
+        song_pins(&self.picked, uids, |at| {
+            listing.track(QueuePosition::Upcoming(at), cx)
+        })
     }
 
     /// The pins of the picked history songs in play order, which a drag copies into the queue.
-    fn past_picked_pins(&self, cx: &App) -> Rc<[Pin]> {
-        let queue = self.queue.read(cx);
-        song_pins(&self.past_picked, queue.past().zip(queue.past_uids()))
+    fn past_picked_pins(&self, listing: &QueueView, cx: &App) -> Rc<[Pin]> {
+        let uids = || listing.past_uids(cx);
+        song_pins(&self.past_picked, uids, |at| {
+            listing.track(QueuePosition::Past(at), cx)
+        })
     }
 
     /// The picked rows a drag pressed on upcoming row `held` moves together, when that row is
@@ -380,7 +385,7 @@ impl QueuePanel {
 
     /// Picks the queue row `uid` as a click with `modifiers` does, over the rows the queue lists.
     fn pick(&mut self, uid: &str, extend: bool, toggle: bool, cx: &mut Context<Self>) {
-        let order = self.upcoming_uids(cx);
+        let order = self.listing(cx).upcoming_uids(cx);
         self.past_picked.clear();
         self.picked.pick(uid, &order, extend, toggle);
         cx.notify();
@@ -388,7 +393,7 @@ impl QueuePanel {
 
     /// Picks the history row `uid` as a click does, over the rows the history lists.
     fn pick_past(&mut self, uid: &str, extend: bool, toggle: bool, cx: &mut Context<Self>) {
-        let order: Vec<String> = self.queue.read(cx).past_uids().map(str::to_owned).collect();
+        let order = self.listing(cx).past_uids(cx);
         self.picked.clear();
         self.past_picked.pick(uid, &order, extend, toggle);
         cx.notify();
@@ -403,20 +408,21 @@ impl QueuePanel {
         self.past_picked.clear();
     }
 
-    /// Drops picks for songs the queue no longer lists, or every pick over another device's
-    /// queue, which this app does not edit. A song that plays again can sit in the history and
+    /// Drops picks for songs the queue no longer lists, or every pick over a queue that cannot be edited. A song that plays again can sit in the history and
     /// the queue at once, so only the upcoming entries keep a pick, and the upcoming ids are
     /// gathered once rather than searched for each pick.
-    fn settle_picked(&mut self, editable: bool, cx: &App) {
-        if !editable {
+    fn settle_picked(&mut self, listing: &QueueView, cx: &App) {
+        if !listing.editable() {
             self.clear_picks();
-            return;
         }
-        let queue = self.queue.read(cx);
-        let listed: HashSet<&str> = queue.upcoming_uids().collect();
-        self.picked.retain(|uid| listed.contains(uid));
-        let played: HashSet<&str> = queue.past_uids().collect();
-        self.past_picked.retain(|uid| played.contains(uid));
+        if !self.picked.is_empty() {
+            let listed: HashSet<String> = listing.upcoming_uids(cx).into_iter().collect();
+            self.picked.retain(|uid| listed.contains(uid));
+        }
+        if !self.past_picked.is_empty() {
+            let played: HashSet<String> = listing.past_uids(cx).into_iter().collect();
+            self.past_picked.retain(|uid| played.contains(uid));
+        }
     }
 
     /// Clears every pick on Escape, which the workspace sends as `Deselect` or `Dismiss`, or lets
@@ -482,15 +488,11 @@ impl QueuePanel {
             Dragged::Pin(dragged) => match (dragged.spot(QUEUE), gap) {
                 (Some(held), Some(gap)) => {
                     let rows = self.picked_move(held, cx);
-                    self.queue.update(cx, |queue, cx| {
-                        if queue.revision() != held.revision {
-                            return;
-                        }
-                        match rows {
-                            Some(rows) => queue.move_upcoming_to_gap_many(&rows, gap, cx),
-                            None => queue.move_upcoming_to_gap(held.index, gap, cx),
-                        }
-                    });
+                    let rows = rows.unwrap_or_else(|| vec![held.index]);
+                    if self.listing(cx).revision(cx) == held.revision {
+                        self.playback
+                            .update(cx, |playback, cx| playback.move_upcoming(&rows, gap, cx));
+                    }
                 }
                 (Some(_), None) => {}
                 (None, gap) => self.playback.update(cx, |playback, cx| {
@@ -505,7 +507,7 @@ impl QueuePanel {
     }
 
     /// Removes the dragged row only if it was released past the panel, away from any place that
-    /// takes it, and still names the same occurrence in Sonora's queue.
+    /// takes it, and still names the same occurrence in the queue.
     fn remove_dragged(&mut self, cx: &mut Context<Self>) {
         let Some((spot, dragged)) = self.dragged_queue.take() else {
             return;
@@ -513,14 +515,11 @@ impl QueuePanel {
         if !cx.has_active_drag() || !dragged.discards() {
             return;
         }
-        let queue = self.queue.read(cx);
-        if queue.revision() != spot.revision {
+        let listing = self.listing(cx);
+        if listing.revision(cx) != spot.revision {
             return;
         }
-        let Some(uid) = queue
-            .uid(QueuePosition::Upcoming(spot.index))
-            .map(str::to_owned)
-        else {
+        let Some(uid) = listing.uid(QueuePosition::Upcoming(spot.index), cx) else {
             return;
         };
         self.playback
@@ -536,16 +535,17 @@ impl QueuePanel {
         (place, total): (usize, usize),
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let remote = look.remote;
+        let RowLook { editable, own, .. } = look;
         let theme = *cx.theme();
-        let queue_index = position.upcoming().filter(|_| !remote);
+        let queue_index = position.upcoming().filter(|_| editable);
         let uid = listing.uid(position, cx);
         let remote_pick = listing.remote_pick(position, cx);
         let play_uid = uid.clone();
         let press_pick = remote_pick.clone();
         let press_uid = uid.clone();
         let current = position == QueuePosition::Current;
-        let removable = !remote && !current;
+        // what another device has played stays in its history
+        let removable = !current && (own || queue_index.is_some());
         let title = match position {
             QueuePosition::Past(_) => theme.muted_foreground,
             QueuePosition::Current => theme.primary,
@@ -618,20 +618,16 @@ impl QueuePanel {
         .when(track.explicit, Card::explicit)
         .when(look.recommended, Card::recommended)
         .when(station, |card| card.fallback("icons/radio.svg").stops())
-        .when(!remote || current || remote_pick.is_some(), |card| {
+        .when(own || current || remote_pick.is_some(), |card| {
             card.play(
                 look.playing,
                 cx.listener(move |this, _, _, cx| {
                     this.playback
-                        .update(cx, |playback, cx| match (remote, play_uid.as_deref()) {
-                            (true, _) if current => playback.toggle_play(cx),
-                            (true, _) => {
-                                if let Some(pick) = &remote_pick {
-                                    playback.jump_remote_queue(pick, cx);
-                                }
-                            }
-                            (false, Some(uid)) => playback.play_queue(uid, cx),
-                            _ => {}
+                        .update(cx, |playback, cx| match (&remote_pick, &play_uid) {
+                            _ if current => playback.toggle_play(cx),
+                            (Some(pick), _) => playback.jump_remote_queue(pick, cx),
+                            (None, Some(uid)) => playback.play_queue(uid, cx),
+                            (None, None) => {}
                         });
                 }),
             )
@@ -645,7 +641,7 @@ impl QueuePanel {
             });
             cx.notify();
         }))
-        .when(!current && (!remote || press_pick.is_some()), |card| {
+        .when(!current && (own || press_pick.is_some()), |card| {
             card.press(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 let (modifiers, clicks) = match event {
                     ClickEvent::Mouse(click) => (click.down.modifiers, click.down.click_count),
@@ -653,11 +649,11 @@ impl QueuePanel {
                     // click would.
                     _ => (Modifiers::default(), 2),
                 };
-                // One click on a row of this app's own queue picks it, and only a second click,
+                // One click on a row of a queue that can be edited picks it, and only a second click,
                 // or the play button, plays it. A click with Shift or Ctrl always picks, so fast
                 // toggling never plays the row.
                 let picking = clicks < 2 || modifiers.shift || modifiers.secondary(cx);
-                if !remote
+                if editable
                     && picking
                     && let Some(uid) = press_uid.as_deref()
                 {
@@ -690,10 +686,14 @@ impl QueuePanel {
                     .tint(theme.muted_foreground)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
+                        let Some(uid) = uid.as_deref() else { return };
+                        if !own {
+                            this.playback
+                                .update(cx, |playback, cx| playback.remove_queued(uid, cx));
+                            return;
+                        }
                         this.queue.update(cx, |queue, cx| {
-                            if let Some(position) =
-                                uid.as_deref().and_then(|uid| queue.position(uid))
-                            {
+                            if let Some(position) = queue.position(uid) {
                                 queue.remove(position, cx);
                             }
                         });
@@ -899,7 +899,7 @@ impl QueuePanel {
         sections: Sections,
         cx: &mut Context<Self>,
     ) -> gpui::UniformList {
-        let remote = !listing.editable();
+        let (editable, own) = (listing.editable(), listing.is_own());
         let from = listing
             .origin(cx)
             .and_then(|origin| self.playing_from(&origin, cx));
@@ -909,8 +909,8 @@ impl QueuePanel {
         // The picked rows the rows draw as picked, and the pins a drag of them carries.
         let selection = self.picked.clone();
         let past_selection = self.past_picked.clone();
-        let group = self.picked_pins(cx);
-        let past_group = self.past_picked_pins(cx);
+        let group = self.picked_pins(&listing, cx);
+        let past_group = self.past_picked_pins(&listing, cx);
         // A uniform list only draws rows inside its padding, so the space under a see-through
         // player bar is made of blank rows, which keeps the songs scrolling under it drawn.
         let under = (self.panel.bottom(cx) / cx.theme().metrics.list_row).ceil() as usize;
@@ -963,7 +963,8 @@ impl QueuePanel {
                             playing: audible && position == QueuePosition::Current,
                             drop_line,
                             queued: sections.kind(position) == Some(state::QueueKind::Queued),
-                            remote,
+                            editable,
+                            own,
                             recommended: listing.recommended(position, cx),
                             picked: listing.uid(position, cx).is_some_and(|uid| match position {
                                 QueuePosition::Upcoming(_) => selection.holds(&uid),
@@ -1007,15 +1008,17 @@ impl Render for QueuePanel {
         self.scrollbar.read(cx).sync();
         let listing = self.playback.read(cx).shown_queue(cx);
         let sections = listing.sections.clone();
-        let remote = !listing.editable();
+        let editable = listing.editable();
         let empty = sections.is_empty();
-        self.settle_picked(!remote, cx);
+        self.settle_picked(&listing, cx);
         if !cx.has_active_drag() {
             self.drop_gap = None;
             self.dragged_queue = None;
         }
 
-        if sections.past > self.past_len {
+        // another device tells its history anew with each start, which can leave fewer rows above the song
+        let shrunk = !listing.is_own() && sections.past < self.past_len;
+        if sections.past > self.past_len || shrunk {
             self.anchor = true;
         }
         self.past_len = sections.past;
@@ -1031,7 +1034,7 @@ impl Render for QueuePanel {
             self.pin(&sections, window, cx);
         }
 
-        let controls = (!remote).then(|| self.controls(cx));
+        let controls = editable.then(|| self.controls(&listing, cx));
         div()
             .flex()
             .flex_col()
@@ -1059,7 +1062,7 @@ impl Render for QueuePanel {
                     let inside = event.bounds.contains(&event.event.position);
                     let held = dragged
                         .spot(QUEUE)
-                        .filter(|spot| !remote && this.queue.read(cx).revision() == spot.revision);
+                        .filter(|spot| editable && this.listing(cx).revision(cx) == spot.revision);
                     // A selection moves within the queue but never leaves it on a drop outside.
                     let group = held.is_some_and(|held| this.picked_move(held, cx).is_some());
                     let spot = held.filter(|_| !group);
@@ -1070,7 +1073,7 @@ impl Render for QueuePanel {
                     }
                 }),
             )
-            .when(!remote, |this| {
+            .when(editable, |this| {
                 this.on_mouse_up_out(
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.remove_dragged(cx)),
@@ -1097,7 +1100,7 @@ impl Render for QueuePanel {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .when(!remote, |this| {
+                    .when(editable, |this| {
                         this.on_drop(cx.listener(|this, dragged: &DraggedPin, _, cx| {
                             this.land(Dragged::Pin(dragged), cx)
                         }))
@@ -1159,8 +1162,8 @@ impl Render for QueuePanel {
     }
 }
 
-/// The part of the queue row `key` that names who queued the song: a bullet, their round picture
-/// or initials, and "Added by NAME", which opens their page where they have one.
+/// The part of the queue row `key` that names who queued the song: a bullet, their round
+/// picture, and "Added by NAME", which opens their page where they have one.
 fn adder(key: &str, added: &Contributor, theme: &ui::Theme, cx: &App) -> Div {
     let face = theme.text(Text::Small) * ADDER_FACE;
     let label = t!("queue-added-by", name = added.name.as_str());
@@ -1170,12 +1173,7 @@ fn adder(key: &str, added: &Contributor, theme: &ui::Theme, cx: &App) -> Div {
         .items_center()
         .gap_1()
         .child(BULLET)
-        .child(match &added.avatar {
-            Some(image) => Avatar::new(Some(image.clone()))
-                .size(face)
-                .into_any_element(),
-            None => Initials::new(added.name.clone(), face).into_any_element(),
-        })
+        .child(jam::adder_face(added, face))
         .child(
             div()
                 .id(SharedString::from(format!("queue-adder-{key}")))
@@ -1200,15 +1198,19 @@ fn track_place(sections: &Sections, position: QueuePosition) -> (usize, usize) {
     (before + 1, sections.past + current + sections.upcoming)
 }
 
-/// The song pins of the `tracks` whose occurrence ids `picked` holds, in their order. Fewer
-/// than two picks carry nothing, since a single row drags its own pin.
-fn song_pins<'a>(picked: &Picked, tracks: impl Iterator<Item = (&'a Track, &'a str)>) -> Rc<[Pin]> {
+/// The song pins of the rows that `picked` holds, in their order. `uids` lists the occurrence ids of all rows
+/// and `track` gives the song of one. Fewer than two picks carry nothing, since a single row drags its own pin.
+fn song_pins(
+    picked: &Picked,
+    uids: impl FnOnce() -> Vec<String>,
+    track: impl Fn(usize) -> Option<Track>,
+) -> Rc<[Pin]> {
     if picked.uids.len() < 2 {
         return Rc::from([]);
     }
-    tracks
-        .filter(|(_, uid)| picked.holds(uid))
-        .filter_map(|(track, _)| track.pin())
+    let uids = uids();
+    let held = uids.iter().enumerate().filter(|(_, uid)| picked.holds(uid));
+    held.filter_map(|(at, _)| track(at)?.pin())
         .filter(|pin| pin.kind == PinKind::Song)
         .collect()
 }
@@ -1223,7 +1225,7 @@ fn source_link(name: SharedString, to: Destination, cx: &App) -> impl IntoElemen
         .flex_shrink(1.)
         .text_size(theme.text(Text::Small))
         .text_color(theme.muted_foreground)
-        .font_weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Title)
         .cursor_pointer()
         .hover(|style| style.underline())
         .link(to)

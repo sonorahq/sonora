@@ -11,8 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Corners, Entity, EventEmitter, Focusable as _, FontWeight,
-    Hsla, ListAlignment, ListOffset, ListState, Pixels, Render, SharedString, SpringConfig,
+    AnyElement, App, Bounds, Context, Corners, Entity, EventEmitter, Focusable as _, Hsla,
+    ListAlignment, ListOffset, ListState, Pixels, Render, SharedString, SpringConfig,
     StyleRefinement, StyledText, Window, canvas, div, list, px, svg,
 };
 use i18n::t;
@@ -20,9 +20,10 @@ use music::{Comment, TrackId};
 use router::{Destination, Link as _};
 use state::{CommentsState, Playback, Shelf, Sonora};
 use ui::{
-    ActiveTheme as _, Button, ClippedText, Dismiss, FORM_CONTEXT, FocusAfterFrame as _, Glass as _,
-    Glowing as _, Input, Label, Perch, Scrollbar, Scroller, Skeleton, Smooth as _, Sprung, Submit,
-    Text, Tipped as _, clock, ease_out_cubic, snapped, tabular,
+    ActiveTheme as _, Button, ClippedText, Dismiss, Emphasis, Emphasized as _, FORM_CONTEXT,
+    FocusAfterFrame as _, Glass as _, Glowing as _, Input, Label, Perch, Scrollbar, Scroller,
+    Skeleton, Smooth as _, Sprung, Submit, Text, Tipped as _, clock, ease_out_cubic, snapped,
+    tabular,
 };
 
 use crate::chrome::{Chrome, PlayerBar, foot_fade, jam};
@@ -934,7 +935,7 @@ impl CommentList {
         let author = div()
             .id(SharedString::from(format!("comment-author-{key}")))
             .min_w_0()
-            .font_weight(FontWeight::MEDIUM)
+            .emphasis(Emphasis::Name)
             .text_color(theme.foreground)
             .child(ClippedText::new("name", name.clone()))
             .when_some(
@@ -2017,7 +2018,7 @@ fn card(comment: &Comment, key: usize, cx: &App) -> gpui::Stateful<gpui::Div> {
                         .child(
                             div()
                                 .min_w_0()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .emphasis(Emphasis::Title)
                                 .child(ClippedText::new("name", comment.author.name.clone())),
                         )
                         .children(comment.at.map(|at| {

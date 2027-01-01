@@ -8,7 +8,7 @@ pub(crate) mod genre;
 pub(crate) mod history;
 pub(crate) mod home;
 pub(crate) mod library;
-pub(crate) mod login;
+pub(crate) mod onboarding;
 pub(crate) mod radio;
 pub(crate) mod releases;
 pub(crate) mod search;

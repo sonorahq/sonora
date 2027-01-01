@@ -2,12 +2,12 @@
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, FontWeight, SharedString, Window, div};
+use gpui::{App, SharedString, Window, div};
 use i18n::t;
 use music::TrackId;
 use router::Destination;
 use state::{Peek, Shelf, Sonora, Spot};
-use ui::{ActiveTheme as _, InlineLink, InlineLinks, Text};
+use ui::{ActiveTheme as _, Emphasis, Emphasized as _, InlineLink, InlineLinks, Text};
 
 use super::rail::Rail;
 use crate::shared::ahead::rest;
@@ -73,7 +73,7 @@ impl RenderOnce for Yours {
                 .id(id)
                 .role(Role::Label)
                 .aria_value(text.clone())
-                .font_weight(FontWeight::MEDIUM)
+                .emphasis(Emphasis::Name)
                 .child(text)
         };
         // one fact: what it is about as an icon beside its first line, then the lines
@@ -124,7 +124,7 @@ impl RenderOnce for Yours {
                             theme.foreground,
                         )
                         .wrap()
-                        .font_weight(FontWeight::MEDIUM)
+                        .emphasis(Emphasis::Name)
                         .on_click(|id, cx| router::navigate(Destination::Playlist(id), cx))
                         .on_rest(|id, resting, cx| {
                             rest(Peek::Playlist(routed(&id), 0), Spot::Link, resting, cx)
