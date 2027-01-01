@@ -6,10 +6,11 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use anyhow::Result;
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, Task};
 use logic::links::{UNIVERSAL_KEPT, instant, universal_key};
 use music::MediaKind;
-use music::features::ServerShares;
+use music::features::{ServerShares, ShareSettings, ShareTerms};
 use music::link::{self, Linked};
 use music::universal::{self, Lookup};
 
@@ -200,9 +201,32 @@ impl Links {
         let Some(shares) = shares else {
             return Toasts::show(Outcome::Failed, "toast-share-failed", cx);
         };
-        let work = async move { shares.server_share(kind, &id).await };
+        self.copy_made(async move { shares.server_share(kind, &id).await }, cx);
+    }
+
+    /// Asks the signed-in provider's server for a new public link to `id` on `terms` and copies
+    /// it, the way `share` does.
+    pub fn share_on_terms(&mut self, id: String, terms: ShareTerms, cx: &mut Context<Self>) {
+        self.supersede_copy();
+        let shares = self
+            .session
+            .read(cx)
+            .features_of(Shelf::Streaming)
+            .get::<dyn ShareSettings>();
+        let Some(shares) = shares else {
+            return Toasts::show(Outcome::Failed, "toast-share-failed", cx);
+        };
+        self.copy_made(async move { shares.share_on_terms(&id, terms).await }, cx);
+    }
+
+    /// Copies the link `making` ends in, unless a newer copy takes its place first.
+    fn copy_made(
+        &mut self,
+        making: impl Future<Output = Result<String>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let task = Io::global(cx).load(
-            work,
+            making,
             |this: &mut Self, made, cx| {
                 this.copying = Copying::None;
                 match made {

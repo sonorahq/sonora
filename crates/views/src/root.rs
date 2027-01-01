@@ -40,6 +40,7 @@ use crate::shared::menus::CardMenu;
 use crate::shared::overlay::Overlays;
 use crate::shared::playlist_editor::PlaylistEditor;
 use crate::shared::powerbar::{Powerbar, PowerbarEvent};
+use crate::shared::share_editor::ShareEditor;
 use crate::shared::shell_swap::{Phase, ShellSwap};
 use crate::shared::shelved::routed;
 use crate::shared::smart_playlist::SmartPlaylistEditor;
@@ -116,6 +117,7 @@ struct Dialogs {
     playlist_editor: Entity<PlaylistEditor>,
     smart_playlist_editor: Entity<SmartPlaylistEditor>,
     station_editor: Entity<StationEditor>,
+    share_editor: Entity<ShareEditor>,
     tag_editor: Entity<TagEditor>,
     confirm: Entity<Confirm>,
     widevine: Entity<WidevinePrompt>,
@@ -133,6 +135,7 @@ impl Dialogs {
             playlist_editor: PlaylistEditor::entity(cx),
             smart_playlist_editor: SmartPlaylistEditor::entity(cx),
             station_editor: StationEditor::entity(cx),
+            share_editor: ShareEditor::entity(cx),
             tag_editor: TagEditor::entity(cx),
             confirm: Confirm::entity(cx),
             widevine: cx.new(WidevinePrompt::new),
@@ -151,6 +154,7 @@ impl Dialogs {
             overlays.mount(&self.playlist_editor, window, cx),
             overlays.mount(&self.smart_playlist_editor, window, cx),
             overlays.mount(&self.station_editor, window, cx),
+            overlays.mount(&self.share_editor, window, cx),
             overlays.mount(&self.tag_editor, window, cx),
             overlays.mount(&self.confirm, window, cx),
             overlays.mount(&self.widevine, window, cx),

@@ -5,7 +5,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 use i18n::t;
 use music::features::{
-    FolderEdits, PlaylistVisibility, PublicService, Radio, ServerShares, SmartPlaylists, Stations,
+    FolderEdits, PlaylistVisibility, PublicService, Radio, ServerShares, ShareSettings,
+    SmartPlaylists, Stations,
 };
 use music::universal::Lookup;
 use music::{
@@ -29,6 +30,7 @@ use crate::shared::local;
 use crate::shared::marks::ProviderMark;
 use crate::shared::pins::Pinned as _;
 use crate::shared::playlist_editor::{Edit, PlaylistEditor};
+use crate::shared::share_editor::ShareEditor;
 use crate::shared::shelved::Shelved;
 use crate::shared::smart_playlist::{SmartEdit, SmartPlaylistEditor};
 use crate::shared::tag_editor::TagEditor;
@@ -1441,12 +1443,12 @@ fn playlist_menu(
             actions,
             match imported {
                 true => Vec::new(),
-                false => vec![copy_link_item(
+                false => copy_link_items(
                     "copy-playlist-link",
                     MediaKind::Playlist,
                     Some(Shelved::item(&copied)),
                     cx,
-                )],
+                ),
             },
         ],
     )
@@ -1743,7 +1745,7 @@ fn sparse_menu(pin: &Pin, playback: Entity<Playback>, cx: &App) -> Menu {
         vec![
             open.into_iter().collect(),
             transport_items(pin, playback, cx),
-            vec![copy_link_item("copy-pin-link", kind, copied, cx)],
+            copy_link_items("copy-pin-link", kind, copied, cx),
         ],
     )
 }
@@ -1953,6 +1955,7 @@ fn copy_link_menu(
             let item = MenuItem::new(id, provider).icon(ProviderMark::of(slug).logo());
             link_action(item, kind, target.clone(), cx)
         });
+    let options = share_options_item(target.as_ref(), cx);
     let path = local.map(|path| {
         MenuItem::new("copy-local-path", t!("menu-copy-local-path"))
             .icon(LOCAL_MARK)
@@ -1963,6 +1966,7 @@ fn copy_link_menu(
         .when(public, |menu| menu.on_shown(prefetch))
         .item(universal)
         .items(provider)
+        .items(options)
         .items(path);
     MenuItem::new("copy-link", t!("menu-copy-link"))
         .icon("icons/link.svg")
@@ -1980,6 +1984,38 @@ fn copy_link_item(
 ) -> MenuItem {
     let item = MenuItem::new(id, t!("menu-copy-link")).icon("icons/link.svg");
     link_action(item, kind, target, cx)
+}
+
+/// The Copy link item, and under it the share options where the server takes them.
+fn copy_link_items(
+    id: &'static str,
+    kind: MediaKind,
+    target: Option<Shelved>,
+    cx: &App,
+) -> Vec<MenuItem> {
+    let options = share_options_item(target.as_ref(), cx);
+    std::iter::once(copy_link_item(id, kind, target, cx))
+        .chain(options)
+        .collect()
+}
+
+/// The item that asks how long a link to `target` works and whether it offers a download before
+/// the server makes it, or `None` where the server takes no such terms.
+fn share_options_item(target: Option<&Shelved>, cx: &App) -> Option<MenuItem> {
+    let target = target.filter(|target| {
+        !target.shelf.local()
+            && Sonora::global(cx)
+                .session
+                .read(cx)
+                .features_of(target.shelf)
+                .has::<dyn ShareSettings>()
+    })?;
+    let id = target.id.clone();
+    Some(
+        MenuItem::new("share-options", t!("menu-share-options"))
+            .icon("icons/sliders-horizontal.svg")
+            .on_click(move |_, window, cx| ShareEditor::open(id.clone(), window, cx)),
+    )
 }
 
 /// Makes `item` copy the link to `target`, or disables it with the reason when there is none.
