@@ -67,7 +67,7 @@ Install with [Brew](https://brew.sh/):
 brew install --cask nolight132/tap/sonora
 ```
 
-Or install the [disk image](https://github.com/sonorahq/sonora/releases/latest), which updates itself.
+Or install the latest `macos.dmg` from [Releases](https://github.com/sonorahq/sonora/releases/latest), which updates itself.
 
 ### Linux
 
