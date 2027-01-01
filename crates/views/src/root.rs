@@ -5,10 +5,10 @@ use gpui::{App, Font, FontFallbacks, SharedString, StyleRefinement, font, prelud
 use gpui::{Pixels, Window, deferred, div};
 use input::{
     CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenAlbums, OpenArtists,
-    OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch, OpenSettings,
-    OpenSongs, Refresh, ShowFriends, ShowMembers, Throttle as _, ToggleComments, ToggleFriends,
-    ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleSidebar,
-    ToggleWindowFullscreen, ZoomWindow,
+    OpenFilter, OpenHistory, OpenHome, OpenMiniPlayer, OpenPlaylists, OpenRadio, OpenSearch,
+    OpenSettings, OpenSongs, Refresh, ShowFriends, ShowMembers, Throttle as _, ToggleComments,
+    ToggleFriends, ToggleFullscreen, ToggleLyrics, ToggleMiniPlayer, TogglePowerbar, ToggleQueue,
+    ToggleSidebar, ToggleWindowFullscreen, ZoomWindow,
 };
 use music::features::Playcounts;
 use music::{Circle, TrackId};
@@ -1975,6 +1975,12 @@ impl Render for Root {
                 // The sign-in screen stands in for every shell, so there is nothing to search.
                 if !this.signing_in {
                     Powerbar::toggle(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMiniPlayer, window, cx| {
+                // Signing in needs the main window, which the mini player would close.
+                if !this.signing_in {
+                    window.dispatch_action(Box::new(OpenMiniPlayer), cx);
                 }
             }))
             .on_action(

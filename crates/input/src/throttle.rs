@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{Action, App, DispatchPhase, Global, MouseDownEvent, Window, canvas};
 
 use crate::{
-    ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleSidebar,
+    ToggleFullscreen, ToggleLyrics, ToggleMiniPlayer, TogglePowerbar, ToggleQueue, ToggleSidebar,
     ToggleWindowFullscreen,
 };
 
@@ -46,12 +46,13 @@ impl Presses {
 
 /// Throttles the toggle shortcuts for everything under an element, which is the window's root.
 pub trait Throttle: InteractiveElement + ParentElement + Sized {
-    /// Drops a key repeat of fullscreen, lyrics, queue, sidebar, powerbar or window fullscreen that
-    /// comes within [`QUIET`] of the last press that acted. Actions carry no repeat flag and run
-    /// before key listeners, so a press counts as a repeat when no key went up and no mouse button
-    /// went down since that toggle last acted. It listens in the capture phase, so it sees each
-    /// press before any view that handles it. Mouse buttons are heard for the whole window, since
-    /// a listener on the element misses presses on chrome that occludes it, such as the title bar.
+    /// Drops a key repeat of fullscreen, lyrics, mini player, queue, sidebar, powerbar or window
+    /// fullscreen that comes within [`QUIET`] of the last press that acted. Actions carry no repeat
+    /// flag and run before key listeners, so a press counts as a repeat when no key went up and no
+    /// mouse button went down since that toggle last acted. It listens in the capture phase, so it
+    /// sees each press before any view that handles it. Mouse buttons are heard for the whole
+    /// window, since a listener on the element misses presses on chrome that occludes it, such as
+    /// the title bar.
     fn throttle_toggles(self) -> Self {
         self.capture_key_up(|_, _, cx| cx.default_global::<Presses>().release())
             .child(
@@ -70,6 +71,7 @@ pub trait Throttle: InteractiveElement + ParentElement + Sized {
             )
             .capture_action(gate::<ToggleFullscreen>)
             .capture_action(gate::<ToggleLyrics>)
+            .capture_action(gate::<ToggleMiniPlayer>)
             .capture_action(gate::<ToggleQueue>)
             .capture_action(gate::<ToggleSidebar>)
             .capture_action(gate::<TogglePowerbar>)

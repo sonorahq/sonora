@@ -10,7 +10,9 @@ use gpui::{
     WindowBackgroundAppearance, WindowControlArea, canvas, div, point, px,
 };
 use i18n::t;
-use input::{CloseWindow, ShowMainWindow, ShowMembers, WORKSPACE_CONTEXT};
+use input::{
+    CloseWindow, ShowMainWindow, ShowMembers, Throttle as _, ToggleMiniPlayer, WORKSPACE_CONTEXT,
+};
 use state::{Cover, Playback, SideTab, Sonora};
 use ui::{
     ActiveTheme as _, Artwork, Button, ClippedText, Entrance, Springs, Sprung, TabBar, Text,
@@ -126,6 +128,10 @@ impl MiniPlayer {
             .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        // A queue row that held the focus takes it along when its tab closes, and no shortcut is
+        // heard without it.
+        cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
+            .detach();
         let mut player = Self {
             playback,
             cover,
@@ -558,9 +564,13 @@ impl Render for MiniPlayer {
             .text_size(theme.font_size)
             .key_context(WORKSPACE_CONTEXT)
             .track_focus(&self.focus)
+            .throttle_toggles()
             // Closing the mini player brings the main window back, from the button, the close
             // shortcut or Escape alike.
             .on_action(|_: &CloseWindow, window, cx| {
+                window.dispatch_action(Box::new(ShowMainWindow), cx)
+            })
+            .on_action(|_: &ToggleMiniPlayer, window, cx| {
                 window.dispatch_action(Box::new(ShowMainWindow), cx)
             })
             // The Members panel lives in the main window.

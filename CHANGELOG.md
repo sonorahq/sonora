@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Switch between the mini player and the main window with a shortcut, M by default.
+
 ## [1.0.0] - 2027-01-01
 
 ### Added

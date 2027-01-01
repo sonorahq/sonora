@@ -40,6 +40,7 @@ actions!(
         OpenSearch,
         OpenSettings,
         OpenMiniPlayer,
+        ToggleMiniPlayer,
         ShowMainWindow,
         OpenHome,
         OpenHistory,
