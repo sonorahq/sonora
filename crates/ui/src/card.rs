@@ -3,15 +3,15 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Interactivity, MouseButton,
-    MouseDownEvent, Pixels, SharedString, Stateful, StyleRefinement, Window, div, px, relative,
-    rems, svg,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, Interactivity, MouseButton, MouseDownEvent,
+    Pixels, SharedString, Stateful, StyleRefinement, Window, div, px, relative, rems, svg,
 };
 
 use crate::artwork::cover_palette;
 use crate::artwork::{Artwork, Avatar, prefetching};
 use crate::button::Button;
 use crate::clipped_text::ClippedText;
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::glass::{Glass, blurring};
 use crate::label::{TAILS, Tails as _};
 use crate::metrics::{Text, snapped};
@@ -61,12 +61,13 @@ pub struct Card {
     /// What a screen reader reads after the title, standing in for the meta line it cannot reach.
     description: Option<SharedString>,
     size: Option<Text>,
-    weight: Option<FontWeight>,
+    emphasis: Option<Emphasis>,
     meta: Option<AnyElement>,
     bare: bool,
     trailing: Option<AnyElement>,
     cover: Option<String>,
     fallback: Option<SharedString>,
+    person: bool,
     /// A glyph laid over the cover under the overlay veil, see [`Card::glyph`].
     glyph: Option<SharedString>,
     /// What stands where the cover would, see [`Card::number`].
@@ -120,12 +121,13 @@ impl Card {
             eyebrow: None,
             description: None,
             size: None,
-            weight: None,
+            emphasis: None,
             meta: None,
             bare: false,
             trailing: None,
             cover: None,
             fallback: None,
+            person: false,
             glyph: None,
             number: None,
             accent: false,
@@ -310,6 +312,12 @@ impl Card {
         self
     }
 
+    /// A round card for the person its title names, who smiles while they have no picture.
+    pub fn person(mut self) -> Self {
+        self.person = true;
+        self.circle()
+    }
+
     /// Lays `icon` over the cover under a veil, for a card whose picture alone would pass for
     /// something else, as a folder wearing the cover of a playlist inside it does.
     pub fn glyph(mut self, icon: impl Into<SharedString>) -> Self {
@@ -358,8 +366,9 @@ impl Card {
         self
     }
 
-    pub fn weight(mut self, weight: FontWeight) -> Self {
-        self.weight = Some(weight);
+    /// How heavy the title is, which is plain unless this says otherwise.
+    pub fn emphasis(mut self, emphasis: Emphasis) -> Self {
+        self.emphasis = Some(emphasis);
         self
     }
 
@@ -483,12 +492,13 @@ impl RenderOnce for Card {
             eyebrow,
             description,
             size,
-            weight,
+            emphasis,
             meta,
             bare,
             trailing,
             cover,
             fallback,
+            person,
             glyph,
             number,
             accent,
@@ -602,6 +612,9 @@ impl RenderOnce for Card {
             false if plate && cover.is_none() => {
                 plate_thumb(&title, art, corner, window, cx).into_any_element()
             }
+            false if person => Avatar::person(title.clone(), cover)
+                .size(art)
+                .into_any_element(),
             false if circle => Avatar::new(cover)
                 .size(art)
                 .when_some(fallback, Avatar::fallback)
@@ -842,7 +855,7 @@ impl RenderOnce for Card {
                     drag_start(event, window, cx)
                 })
             })
-            .when_some(weight, |this, weight| this.font_weight(weight))
+            .when_some(emphasis, |this, emphasis| this.emphasis(emphasis))
             .when(underline, |this| this.hover(|style| style.underline()))
             .text_color(tint.unwrap_or(theme.foreground))
             .when_some(size, |this, size| this.text_size(theme.text(size)))
@@ -973,7 +986,7 @@ impl RenderOnce for Card {
                                     div()
                                         .text_size(theme.text(Text::Small))
                                         .text_color(theme.muted_foreground)
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .emphasis(Emphasis::Title)
                                         .child(eyebrow),
                                 )
                                 .child(

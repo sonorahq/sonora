@@ -25,7 +25,7 @@ use crate::BuildBranch;
 use crate::chrome::SessionsButton;
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
-use crate::chrome::panels::{self, Look};
+use crate::chrome::panels::{self, Look, Rests as _};
 use crate::screens::search::SearchView;
 use crate::shared::account::own_page;
 use crate::shared::marks::ProviderMark;
@@ -131,6 +131,9 @@ impl TitleBar {
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.observe(&Sonora::global(cx).session.clone(), |_, _, cx| cx.notify())
             .detach();
+        // the account button can show the picture of the Sonora account
+        cx.observe(&Sonora::global(cx).account.clone(), |_, _, cx| cx.notify())
+            .detach();
         // Radio placed in the bar shows once there is a station.
         cx.observe(&Sonora::global(cx).radio_stations.clone(), |_, _, cx| {
             cx.notify()
@@ -138,6 +141,9 @@ impl TitleBar {
         .detach();
         // and Comments while a song can carry them
         cx.observe(&Sonora::global(cx).comments.clone(), |_, _, cx| cx.notify())
+            .detach();
+        // and Friends says when one waits for an answer
+        cx.observe(&Sonora::global(cx).friends.clone(), |_, _, cx| cx.notify())
             .detach();
         // and Sessions once there is something to connect to.
         cx.observe(&Sonora::global(cx).devices.clone(), |_, _, cx| cx.notify())
@@ -468,7 +474,7 @@ impl TitleBar {
             .into_any_element()
     }
 
-    fn toggle(&self) -> impl IntoElement {
+    fn toggle(&self, cx: &App) -> impl IntoElement + use<> {
         let icon = match self.options.sidebar_open {
             true => "icons/panel-left-close.svg",
             false => "icons/panel-left-open.svg",
@@ -490,6 +496,7 @@ impl TitleBar {
                     .aria_expanded(self.options.sidebar_open)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
             )
+            .rests(cx)
     }
 }
 
@@ -606,7 +613,7 @@ impl Render for TitleBar {
                     .when(leading, |this| {
                         this.child(window_controls(true, traffic_light))
                     })
-                    .when(navigation, |this| this.child(self.toggle())),
+                    .when(navigation, |this| this.child(self.toggle(cx))),
             )
             .child(
                 div()
@@ -630,7 +637,8 @@ impl Render for TitleBar {
                                 .flex_none()
                                 .occlude()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(self.downloads.clone()),
+                                .child(self.downloads.clone())
+                                .rests(cx),
                         )
                     })
                     .map(|this| match navigation {

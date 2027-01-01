@@ -4,7 +4,7 @@ settings-search-results = Resultats de la cerca
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Proveïdors
+settings-page-providers = Compte i biblioteca
 settings-page-appearance = Aparença
 settings-page-player-bar = Barra del reproductor
 settings-player-bar-layout = Disposició

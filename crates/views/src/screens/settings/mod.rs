@@ -14,8 +14,8 @@ use input::{CHECKLIST_CONTEXT, SEARCH_CONTEXT};
 use music::SignInPrompt;
 use router::{Destination, SettingsPage, SettingsTab, navigate};
 use state::{
-    AppSettings, Contributors, Drm, Equalizer, Io, Outputs, Playback, Scan, Scrobbling, Session,
-    SessionState, Sleep, Soloist, Sonora, Updates,
+    AppSettings, Contributors, Drm, Equalizer, Gallery, Io, Outputs, Playback, Scan, Scrobbling,
+    Session, SessionState, Sleep, Soloist, Sonora, Updates,
 };
 use ui::FocusAfterFrame as _;
 use ui::{
@@ -30,6 +30,7 @@ use crate::shared::popups::{Credentials, SearchPopup};
 use crate::shared::text;
 
 mod about;
+mod account;
 mod accounts;
 mod appearance;
 mod connect;
@@ -81,6 +82,8 @@ const STORAGE_POLL: Duration = Duration::from_secs(2);
 /// a search scores slots by their title and detail, and only visible groups build their rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
+    /// The listener's own account with Sonora, as a card.
+    SonoraAccount,
     Accounts,
     AccountsLink,
     LocalFolder,
@@ -160,6 +163,7 @@ enum Slot {
     SpotifyConnectCustom,
     SessionsOfficial,
     SessionsServer,
+    SonoraRemote,
     /// The Discord status drawn as Discord shows it, changed by clicking its parts.
     Discord,
     /// The status's choices the card cannot show, as chips under it.
@@ -325,6 +329,9 @@ pub struct SettingsView {
     editing_credentials: bool,
     secret: Entity<Input>,
     manual_secret: Option<(&'static str, &'static str)>,
+    /// Whether the invitation to a Sonora account asks for the address of the listener's own server.
+    account_custom: bool,
+    account_server: Entity<Input>,
     scrobbling: Entity<Scrobbling>,
     scrobble_first: Entity<Input>,
     scrobble_second: Entity<Input>,
@@ -386,6 +393,8 @@ pub struct SettingsView {
     recorder: Option<Subscription>,
     updates: Entity<Updates>,
     contributors: Entity<Contributors>,
+    /// The covers beside the invitation to a Sonora account.
+    gallery: Entity<Gallery>,
     /// Turns the icon of the button that checks for updates while the check runs.
     update_spin: RefCell<Spin>,
 }
@@ -407,6 +416,9 @@ impl SettingsView {
         cx.observe(&updates, |this, _, cx| this.remeasure(cx))
             .detach();
         let contributors = cx.new(|_| Contributors::default());
+        let gallery = cx.new(Gallery::new);
+        cx.observe(&gallery, |this, _, cx| this.remeasure(cx))
+            .detach();
         cx.observe(&contributors, |this, _, cx| this.remeasure(cx))
             .detach();
         cx.observe(&drm, |this, _, cx| this.remeasure(cx)).detach();
@@ -427,6 +439,14 @@ impl SettingsView {
         .detach();
         cx.observe(&scrobbling, |this, _, cx| this.remeasure(cx))
             .detach();
+        let account = Sonora::global(cx).account.clone();
+        cx.observe(&account, |this, account, cx| {
+            if account.read(cx).member().is_some() {
+                this.account_custom = false;
+            }
+            this.remeasure(cx);
+        })
+        .detach();
         cx.observe(&settings, |this, _, cx| {
             this.show_filter_shortcut(cx);
             this.remeasure(cx);
@@ -532,6 +552,7 @@ impl SettingsView {
             session,
             updates,
             contributors,
+            gallery,
             update_spin: RefCell::default(),
             storage: None,
             playback,
@@ -581,6 +602,8 @@ impl SettingsView {
             selected_libraries,
             library_draft: Vec::new(),
             library_account: None,
+            account_custom: false,
+            account_server: cx.new(|cx| Input::new("common-server-address", cx)),
             scrobbling,
             scrobble_first: cx.new(|cx| Input::new("common-api-key", cx)),
             scrobble_second: cx.new(|cx| Input::new("settings-scrobble-secret", cx)),
@@ -881,7 +904,7 @@ impl SettingsView {
             self.clear_search(cx);
             return true;
         }
-        false
+        self.dismiss_account(cx)
     }
 
     /// The groups a page shows, in order.
@@ -1071,6 +1094,11 @@ impl SettingsView {
                 t!("settings-taskbar-progress"),
                 t!("settings-taskbar-progress-detail"),
             ),
+            Slot::SonoraAccount => {
+                let (name, status) = self.sonora_account_meta(cx);
+                let about = t!("settings-account");
+                (about, format!("{name} {status}").into())
+            }
             Slot::Accounts => {
                 let detail = t!("settings-accounts-detail");
                 let names = self.account_words(cx);
@@ -1343,6 +1371,7 @@ impl SettingsView {
             ),
             Slot::SessionsOfficial => (t!("settings-sessions-official"), SharedString::default()),
             Slot::SessionsServer => (t!("common-server-address"), SharedString::default()),
+            Slot::SonoraRemote => (t!("settings-sonora-remote"), SharedString::default()),
             Slot::Discord => (
                 t!("settings-discord"),
                 [
@@ -1424,7 +1453,7 @@ impl SettingsView {
             Slot::TrayIcon => self.tray_icon_row(cx),
             Slot::NowPlayingOnFileOpen => self.now_playing_on_file_open_row(cx),
             Slot::TaskbarProgress => self.taskbar_progress_row(cx),
-            Slot::Accounts => div().into_any_element(),
+            Slot::SonoraAccount | Slot::Accounts => div().into_any_element(),
             Slot::AccountsLink => self.accounts_link_row(cx),
             Slot::LocalFolder => self.local_folder_row(cx),
             Slot::SubsonicLibrary => self.subsonic_library_row(cx),
@@ -1501,6 +1530,7 @@ impl SettingsView {
             Slot::SpotifyConnectCustom => self.spotify_connect_custom_row(cx),
             Slot::SessionsOfficial => self.sessions_official_row(cx),
             Slot::SessionsServer => self.sessions_server_row(cx),
+            Slot::SonoraRemote => self.sonora_remote_row(cx),
             Slot::Discord => self.discord_card(window, cx),
             Slot::DiscordOptions => self.discord_options(cx),
             Slot::DiscordCoverOfficial => self.discord_cover_official_row(cx),
@@ -1524,6 +1554,7 @@ impl SettingsView {
     /// draws its row instead.
     fn cards(&self, slot: Slot, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match slot {
+            Slot::SonoraAccount => self.sonora_account_section(window, cx),
             Slot::Accounts => self.accounts_cards(window, cx),
             Slot::Scrobbles => self.scrobble_cards(window, cx),
             Slot::Theme => self.theme_cards(cx),
@@ -1547,6 +1578,12 @@ impl SettingsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // the account names itself and takes the whole width
+        if let Some(slot @ Slot::SonoraAccount) = group.cards {
+            let cards = self.cards(slot, window, cx);
+            let cards = self.marking(slot, cards, window, cx);
+            return self.revealing(Reveal::Slot(slot), cards, cx);
+        }
         let Group { title, cards, rows } = group;
         // a name wider than the column wraps onto more lines, since translations often run longer
         let heading = title.map(|key| {
@@ -1757,6 +1794,7 @@ impl SettingsView {
     fn sections(&self, page: SettingsPage, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let groups = self.groups(page, cx);
+        let bare = page == SettingsPage::Providers && self.sonora_account_filled(cx);
         let indent = groups.iter().any(|group| group.title.is_some());
         let mut blocks = groups
             .into_iter()
@@ -1786,8 +1824,9 @@ impl SettingsView {
                     .when(index > 0, |this| {
                         this.mt(theme.metrics.pad)
                             .pt(theme.metrics.pad)
-                            .border_t_1()
-                            .border_color(theme.border)
+                            .when(!(bare && index == 1), |this| {
+                                this.border_t_1().border_color(theme.border)
+                            })
                     })
                     .child(shown)
             })

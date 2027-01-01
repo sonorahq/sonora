@@ -4,7 +4,7 @@ settings-search-results = 搜索结果
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = 服务提供商
+settings-page-providers = 账号与音乐库
 settings-page-appearance = 外观
 settings-page-player-bar = 播放栏
 settings-player-bar-layout = 布局

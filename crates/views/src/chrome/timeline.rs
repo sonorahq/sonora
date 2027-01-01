@@ -10,11 +10,13 @@ use gpui::{
 };
 use i18n::t;
 use state::{AppSettings, Playback, PlaybackState, SeekBarStyle, Sonora};
-use ui::{Label, Scrubber, ScrubberState, Swell, clock, snapped, tabular};
+use ui::{
+    Emphasis, Emphasized as _, Label, Scrubber, ScrubberState, Swell, clock, snapped, tabular,
+};
 
 use crate::chrome::player_bar::LINE_DROP;
 use crate::shared::seek::{
-    SeekLook as _, SeekTime, clock_ems, fraction, moved, scrubbed, seek_style, track_subject,
+    SeekLook as _, SeekTime, Stand, clock_ems, fraction, moved, scrubbed, seek_style, track_subject,
 };
 
 /// How thick the slim seek line draws at rest and wide open, as multiples of the usual track.
@@ -72,6 +74,8 @@ pub(crate) struct Timeline {
     scale: f32,
     /// What the last render drew, so a report that changes none of it draws nothing.
     drawn: Option<Drawn>,
+    /// Where the song stood at the last render, so a seek from anywhere else glides the bar.
+    stood: Option<Stand>,
     /// How far the slim seek line has opened, from 0 for a thin bare line to 1 for a thick one
     /// with both clocks above it. `None` for the full seek bar, with the clocks at either end.
     spread: Option<f32>,
@@ -165,6 +169,7 @@ impl Timeline {
             over: None,
             scale: 1.,
             drawn: None,
+            stood: None,
             spread: None,
             low: false,
             glide: None,
@@ -181,6 +186,7 @@ impl Timeline {
         if !shown {
             self.glide = None;
             self.over = None;
+            self.stood = None;
         } else {
             cx.notify();
         }
@@ -433,6 +439,12 @@ impl Render for Timeline {
         if fluid_playing {
             time.progress = fraction(live_elapsed, total);
         }
+        let playing = playback.shown_place(cx).flows;
+        let stand = Stand::new(subject, live_elapsed, playing);
+        let leapt = self
+            .stood
+            .replace(stand)
+            .is_some_and(|stood| stood.leapt(&stand, total));
         self.pace_glide(cx);
         let clock_width = clock_text * clock_ems(total, time_left);
 
@@ -450,6 +462,7 @@ impl Render for Timeline {
                 .flex_none()
                 .whitespace_nowrap()
                 .text_size(clock_text)
+                .emphasis(Emphasis::Tag)
                 .font_features(tabular())
                 .text_color(ink)
                 .when_else(align_end, |this| this.text_right(), |this| this.text_left())
@@ -534,6 +547,7 @@ impl Render for Timeline {
                 div().flex_1().min_w_0().child(
                     Scrubber::new(&self.seek, time.progress)
                         .subject(subject)
+                        .leaps(leapt)
                         .name(t!("song-position"))
                         .value(time.elapsed.clone())
                         .look(self.swell, cx)
@@ -584,6 +598,7 @@ impl Render for Timeline {
 fn clock_width(text: SharedString, size: Pixels, window: &Window) -> Pixels {
     let mut font = window.text_style().font();
     font.features = tabular();
+    font.weight = Emphasis::Tag.weight();
     let run = TextRun {
         len: text.len(),
         font,

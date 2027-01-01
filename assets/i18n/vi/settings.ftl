@@ -4,7 +4,7 @@ settings-search-results = Kết quả tìm kiếm
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Dịch vụ
+settings-page-providers = Tài khoản và thư viện
 settings-page-appearance = Diện mạo
 settings-page-player-bar = Thanh phát nhạc
 settings-player-bar-layout = Bố cục

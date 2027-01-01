@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use archive::backlog::{self, Backlog, Submit};
 use futures::future::join_all;
-use gpui::{App, Context, Entity, SharedString, Task};
+use gpui::{App, Context, Entity, EventEmitter, SharedString, Task};
 use logic::connect::collection_of;
 use logic::heard::Heard;
 use music::connect::Collection;
@@ -338,6 +338,21 @@ impl ScrobbleRow {
     }
 }
 
+/// What becomes of the play under way, for whoever keeps track of it beside the services.
+pub(crate) enum PlayNews {
+    /// The current play started or goes on.
+    Playing,
+    /// How long it was heard so far, and whether that makes it a listen. It comes once it does and
+    /// again when the play is over.
+    Heard {
+        id: TrackId,
+        heard: Duration,
+        counted: bool,
+    },
+}
+
+impl EventEmitter<PlayNews> for Scrobbling {}
+
 pub struct Scrobbling {
     playback: Entity<Playback>,
     session: Entity<Session>,
@@ -356,6 +371,8 @@ pub struct Scrobbling {
     heard: Heard,
     /// Whether the current play has already gone to the provider it came from.
     reported: bool,
+    /// Whether the current play was heard long enough to be a listen.
+    counted: bool,
     /// Where the current track was last heard, for the report that says it stopped.
     position: Duration,
     /// The current track's length, which tells a track that played out from one left early.
@@ -460,6 +477,7 @@ impl Scrobbling {
             since: None,
             heard: Heard::default(),
             reported: false,
+            counted: false,
             position: Duration::ZERO,
             length: Duration::ZERO,
             began: Cause::Listener,
@@ -689,6 +707,7 @@ impl Scrobbling {
         let resumed = track.id.is_some() && self.current == track.id;
         if !resumed {
             if self.current.is_some() {
+                self.tell_heard(cx);
                 self.stream(Cause::Skipped, cx);
             }
             let playback = self.playback.read(cx);
@@ -702,6 +721,7 @@ impl Scrobbling {
             self.since = None;
             self.heard = Heard::default();
             self.reported = false;
+            self.counted = false;
             for row in &mut self.rows {
                 row.sent = false;
             }
@@ -715,6 +735,18 @@ impl Scrobbling {
         self.listening(true);
         self.report(Report::Playing, cx);
         self.show(cx);
+        cx.emit(PlayNews::Playing);
+    }
+
+    /// Tells how long the current play was heard so far.
+    fn tell_heard(&self, cx: &mut Context<Self>) {
+        if let Some(id) = self.current.clone().filter(|id| !id.is_station()) {
+            cx.emit(PlayNews::Heard {
+                id,
+                heard: self.time_listened(),
+                counted: self.counted,
+            });
+        }
     }
 
     /// Tells every live service that the current play is playing from the last position heard.
@@ -747,6 +779,7 @@ impl Scrobbling {
             true => {
                 self.report(Report::Playing, cx);
                 self.show(cx);
+                cx.emit(PlayNews::Playing);
             }
             false => {
                 self.report(Report::Paused, cx);
@@ -760,6 +793,7 @@ impl Scrobbling {
     /// the services. The next track, if one follows, shows its own a moment later.
     fn end(&mut self, cx: &mut Context<Self>) {
         if self.current.is_some() {
+            self.tell_heard(cx);
             self.stream(Cause::Listener, cx);
         }
         self.report(Report::Stopped, cx);
@@ -773,6 +807,7 @@ impl Scrobbling {
         self.current = None;
         self.heard = Heard::default();
         self.reported = false;
+        self.counted = false;
         self.listened = Duration::ZERO;
         self.since = None;
         for row in &mut self.rows {
@@ -886,6 +921,13 @@ impl Scrobbling {
             return;
         }
 
+        if !self.counted {
+            self.counted = true;
+            self.tell_heard(cx);
+        }
+        let Some(play) = self.play.as_ref() else {
+            return;
+        };
         if !self.reported
             && let Some((client, id)) = self.provider(cx)
         {

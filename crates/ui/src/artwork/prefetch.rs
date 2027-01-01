@@ -34,6 +34,15 @@ pub fn prefetch(mut element: AnyElement, window: &mut Window, cx: &mut App) -> M
     Missing(missing)
 }
 
+/// Runs `ask` as if for an element laid out by [`prefetch`], so what it loads takes only the slots
+/// that covers on screen leave free.
+pub(super) fn ahead<T>(ask: impl FnOnce() -> T) -> T {
+    let outer = PREFETCHING.replace(true);
+    let answer = ask();
+    PREFETCHING.set(outer);
+    answer
+}
+
 /// Notes that a prefetched element asked for `picture` at `edge` and it was not ready.
 pub(super) fn note_missed(picture: &Picture, edge: u32) {
     MISSED.with_borrow_mut(|missed| missed.push((picture.clone(), edge)));

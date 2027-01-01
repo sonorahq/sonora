@@ -4,7 +4,7 @@ settings-search-results = Výsledky hledání
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Poskytovatelé
+settings-page-providers = Účet a knihovna
 settings-page-appearance = Vzhled
 settings-page-player-bar = Panel přehrávače
 settings-player-bar-layout = Rozložení

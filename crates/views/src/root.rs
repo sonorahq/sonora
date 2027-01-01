@@ -6,8 +6,9 @@ use gpui::{Pixels, Window, deferred, div};
 use input::{
     CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenAlbums, OpenArtists,
     OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch, OpenSettings,
-    OpenSongs, Refresh, ShowMembers, Throttle as _, ToggleComments, ToggleFullscreen, ToggleLyrics,
-    TogglePowerbar, ToggleQueue, ToggleSidebar, ToggleWindowFullscreen, ZoomWindow,
+    OpenSongs, Refresh, ShowFriends, ShowMembers, Throttle as _, ToggleComments, ToggleFriends,
+    ToggleFullscreen, ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleSidebar,
+    ToggleWindowFullscreen, ZoomWindow,
 };
 use music::features::Playcounts;
 use music::{Circle, TrackId};
@@ -26,8 +27,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
-    TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled, Wallpaper,
+    Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionInvite, SessionJoin,
+    ThemeInvite, TitleBar, TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled, Wallpaper,
 };
 use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
@@ -51,7 +52,7 @@ use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
     Adaptive, ArtistSongsView, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView,
-    GenreView, HistoryView, HomeView, LibraryView, LoginView, PeopleView, ReleasesView,
+    GenreView, HistoryView, HomeView, LibraryView, OnboardingView, PeopleView, ReleasesView,
     SettingsView, SongView, UserView,
 };
 
@@ -123,6 +124,7 @@ struct Dialogs {
     jam_code: Entity<JamCode>,
     session_join: Entity<SessionJoin>,
     session_code: Entity<SessionCode>,
+    session_invite: Entity<SessionInvite>,
 }
 
 impl Dialogs {
@@ -139,6 +141,7 @@ impl Dialogs {
             jam_code: cx.new(JamCode::new),
             session_join: cx.new(SessionJoin::new),
             session_code: cx.new(SessionCode::new),
+            session_invite: cx.new(SessionInvite::new),
         }
     }
 
@@ -156,6 +159,7 @@ impl Dialogs {
             overlays.mount(&self.jam_code, window, cx),
             overlays.mount(&self.session_join, window, cx),
             overlays.mount(&self.session_code, window, cx),
+            overlays.mount(&self.session_invite, window, cx),
         ]
         .into_iter()
         .flatten()
@@ -201,7 +205,7 @@ pub struct Root {
     session: Entity<Session>,
     playback: Entity<Playback>,
     io: Io,
-    login: Entity<LoginView>,
+    onboarding: Entity<OnboardingView>,
     title_bar: Entity<TitleBar>,
     ambient: Entity<Ambient>,
     /// The question before a Jam link is joined, drawn over whichever shell is up so a link
@@ -294,7 +298,8 @@ impl Root {
         })
         .detach();
 
-        let login = cx.new(|cx| LoginView::new(session.clone(), cx));
+        let onboarding = cx.new(|cx| OnboardingView::new(session.clone(), cx));
+        cx.observe(&onboarding, |_, _, cx| cx.notify()).detach();
 
         let navigation = router::trail(cx);
 
@@ -420,12 +425,6 @@ impl Root {
             if !window.is_window_active() {
                 return;
             }
-            // Pick up plays made on other devices while Sonora was in the background, off the
-            // window coming back to the foreground rather than a poll.
-            Sonora::global(cx)
-                .history
-                .clone()
-                .update(cx, |history, cx| history.refresh(cx));
             ui::refresh_primary_paste(cx);
             let settings = Sonora::global(cx).settings.clone();
             let (stillness, pace) = {
@@ -482,7 +481,7 @@ impl Root {
             session,
             playback,
             io,
-            login,
+            onboarding,
             title_bar,
             shells: Shells {
                 workspace,
@@ -1537,8 +1536,12 @@ impl Render for Root {
             SessionState::SignedOut | SessionState::Failed(_) => true,
             SessionState::Restoring | SessionState::SignedIn(_) | SessionState::Offline(_) => false,
             SessionState::Authorizing(_) => self.signing_in,
-        };
+        } || self.onboarding.read(cx).open(cx);
         self.signing_in = show_sign_in;
+        // The setup and the app give way to each other, so for a moment both are drawn.
+        let lift = self.onboarding.update(cx, |onboarding, cx| {
+            onboarding.lift(show_sign_in, window, cx)
+        });
         self.follow_focus_fallback(cx);
 
         match self.pending.take() {
@@ -1558,9 +1561,11 @@ impl Render for Root {
         }
         self.follow_os_fullscreen(window, cx);
 
-        let options = match show_sign_in {
+        let covered = lift == 1. || (show_sign_in && OnboardingView::cover(lift) == 1.);
+        let options = match covered {
             // The sign-in screen runs under the bar, so the bar keeps only the window controls
-            // and its drag area over it.
+            // and its drag area over it. Until it covers the app the bar is still the app's, and it
+            // changes while it is covered itself, a frame before it is drawn over the setup.
             true => TitleBarOptions {
                 border: false,
                 transparent: true,
@@ -1975,6 +1980,12 @@ impl Render for Root {
             .on_action(
                 cx.listener(|this, _: &ShowMembers, _, cx| this.reveal_side(SideTab::Members, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &ShowFriends, _, cx| this.reveal_side(SideTab::Friends, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleFriends, _, cx| this.show_side(SideTab::Friends, cx)),
+            )
             // The background image lies under all of it and takes the page colour over itself.
             .when(backed, |this| {
                 this.child(
@@ -1992,8 +2003,8 @@ impl Render for Root {
             .children(leaving)
             .children(arriving)
             // The sign-in screen fills the whole window, under the bar.
-            .when(show_sign_in, |this| {
-                this.child(div().absolute().inset_0().child(self.login.clone()))
+            .when(lift == 1., |this| {
+                this.child(div().absolute().inset_0().child(self.onboarding.clone()))
             })
             // The bar only changes when it is told to, so a frame drawn for the lyrics or the
             // progress bar replays it rather than building it again.
@@ -2016,7 +2027,17 @@ impl Render for Root {
                         ),
                     ),
             )
-            .when(!show_sign_in, |this| this.child(shell));
+            .when(lift < 1., |this| this.child(shell))
+            // On its way in or out it lies over the app, bar included, which changes under it.
+            .when(lift > 0. && lift < 1., |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .opacity(OnboardingView::cover(lift))
+                        .child(self.onboarding.clone()),
+                )
+            });
         // A closed menu or dialog fades out here, over everything else in the window.
         let root = root.child(ui::lingers());
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]

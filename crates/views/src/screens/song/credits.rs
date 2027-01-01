@@ -2,12 +2,12 @@
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ElementId, FontWeight, SharedString, Window, div};
+use gpui::{AnyElement, App, ElementId, SharedString, Window, div};
 use i18n::t;
 use music::{Credit, CreditSection, ItemId};
 use router::Destination;
 use state::{Peek, SongDetail};
-use ui::{ActiveTheme as _, Avatar, Initials, SMALL_INSET, Text};
+use ui::{ActiveTheme as _, Avatar, Emphasis, Emphasized as _, SMALL_INSET, Text};
 
 use super::rail::Rail;
 use crate::shared::person_row::{opening, person_row};
@@ -211,10 +211,7 @@ impl RenderOnce for Credits {
 fn credit_row(index: usize, person: Person, roles: &SharedString, cx: &App) -> AnyElement {
     let thumb = cx.theme().metrics.thumb;
     let Person { name, id, portrait } = person;
-    let avatar = match portrait {
-        Some(portrait) => Avatar::new(Some(portrait)).size(thumb).into_any_element(),
-        None => Initials::new(name.clone(), thumb).into_any_element(),
-    };
+    let avatar = Avatar::person(name.clone(), portrait).size(thumb);
     let row = person_row(("song-credit", index), cx)
         // A row with a page takes the link role from `Link` and is named by its label. One
         // without stays a label, which AccessKit names by its value. The roles follow as the
@@ -229,7 +226,7 @@ fn credit_row(index: usize, person: Person, roles: &SharedString, cx: &App) -> A
             div()
                 .flex_1()
                 .min_w_0()
-                .font_weight(FontWeight::MEDIUM)
+                .emphasis(Emphasis::Name)
                 .child(ui::ClippedText::new("name", name)),
         );
     match id {

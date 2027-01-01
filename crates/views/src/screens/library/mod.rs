@@ -15,8 +15,8 @@ use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FontWeight, MouseButton, Pixels,
-    Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, MouseButton, Pixels, Point, Render,
+    ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
 };
 use i18n::t;
 use logic::tables::ranked;
@@ -28,9 +28,10 @@ use state::{
     Playback, PlaybackStatus, Scan, Shelf, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Button, Card, Deck, FilterChange, LEADING, Label, Menu, Mode, Offer, Pin,
-    Pinnable, Popovers, Popup, Room, Scrollbar, Sort, SortAxis, SplitButton, TableDelegate,
-    TableEvent, TableSource, TableState, Text, Vacancy, runtime, scrolled, snapped, total,
+    ActiveTheme as _, Button, Card, Deck, Emphasis, FilterChange, LEADING, Label, Menu, Mode,
+    Offer, Pin, Pinnable, Popovers, Popup, Room, Scrollbar, Sort, SortAxis, SplitButton,
+    TableDelegate, TableEvent, TableSource, TableState, Text, Vacancy, runtime, scrolled, snapped,
+    total,
 };
 
 use crate::shared::album_grid::{AlbumGrid, CardGrid, TileLook};
@@ -1154,7 +1155,7 @@ impl LibraryView {
                 .tile(card)
                 .cover(track.cover.as_deref().map(str::to_owned))
                 .when_some(pin, Pinnable::pin)
-                .weight(FontWeight::MEDIUM)
+                .emphasis(Emphasis::Name)
                 .flat()
                 .when(track.explicit, Card::explicit)
                 .map(|card| cards::marked_local(card, local))

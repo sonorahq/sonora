@@ -4,12 +4,15 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, Entity, FontStyle, FontWeight, HighlightStyle, Pixels, SharedString,
-    StyledText, Window, div, px,
+    App, ClickEvent, Div, Entity, FontStyle, HighlightStyle, Pixels, SharedString, StyledText,
+    Window, div, px,
 };
 use i18n::t;
 use router::{Destination, navigate};
-use ui::{ActiveTheme as _, Artwork, Button, Label, Modal, Scrollbar, Scroller, Text};
+use ui::{
+    ActiveTheme as _, Artwork, Button, Emphasis, Emphasized as _, Label, Modal, Scrollbar,
+    Scroller, Text,
+};
 
 const PORTRAIT: Pixels = px(112.);
 /// How many lines of the biography show before the dialog has to be opened for the rest.
@@ -101,7 +104,7 @@ impl RenderOnce for AboutArtist {
                     .child(
                         Label::new(self.name)
                             .text_size(theme.text(Text::Large))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .emphasis(Emphasis::Title)
                             .min_w_0()
                             .truncate(),
                     )

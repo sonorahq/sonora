@@ -4,7 +4,7 @@ settings-search-results = Результаты поиска
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Сервисы
+settings-page-providers = Аккаунт и библиотека
 settings-page-appearance = Внешний вид
 settings-page-player-bar = Панель плеера
 settings-player-bar-layout = Раскладка
@@ -457,6 +457,10 @@ settings-sessions-official = Использовать официальный с�
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Адаптивное контекстное меню
 settings-adaptive-menu-detail = Убирает пункты, которые уже видны в строке, — например альбом или исполнителя
+settings-account-browser = Продолжить в браузере
+settings-account-connecting = Подключение…
+settings-account-waiting-browser = Ожидание браузера…
+settings-account-custom = Свой сервер
 settings-accounts = Стриминговые сервисы
 settings-accounts-detail = Сервисы, из которых это устройство может слушать музыку
 settings-provider-current = Используется

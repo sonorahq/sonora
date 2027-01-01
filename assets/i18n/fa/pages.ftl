@@ -4,10 +4,8 @@ members-picked = آهنگ در حال پخش در صف قرار گرفت
 members-listens-on = { $name }، در { $service } گوش می‌دهد
 
 # login
-login-restoring = در حال بررسی جلسه ذخیره‌شده شما…
 login-authorizing = در انتظار تأیید در مرورگر شما…
 login-browser-confirmed = ورود کامل شد. می‌توانید به Sonora برگردید.
-login-signed-in = وارد شده به‌عنوان { $name }
 login-failed-title = ورود ناموفق بود
 login-window-title = ورود به { $provider }
 challenge-window-title = به { $provider } نشان دهید ربات نیستید
@@ -69,10 +67,6 @@ login-library-title = یک کتابخانهٔ موسیقی انتخاب کنید
 login-library-detail = این سرور بیش از یک کتابخانهٔ موسیقی دارد. کتابخانه‌ای را که Sonora باید نشان دهد انتخاب کنید.
 login-choose-title = ورود به { $provider }
 login-choose-detail = نحوه ورود به { $provider } را انتخاب کنید.
-login-providers = سرویس‌های موسیقی
-login-welcome-title = به Sonora خوش آمدید
-login-welcome-detail = می‌توانید بعداً در تنظیمات سرویس‌های بیشتری اضافه کنید.
-login-or = یا
 login-offline-title = آفلاین
 login-offline-use = ادامه به‌صورت آفلاین
 

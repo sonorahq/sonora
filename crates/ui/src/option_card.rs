@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Interactivity, MouseButton, Pixels,
-    SharedString, Stateful, StyleRefinement, Window, div, px, relative, svg,
+    AnyElement, App, ClickEvent, Div, ElementId, Interactivity, MouseButton, Pixels, SharedString,
+    Stateful, StyleRefinement, Window, div, px, relative, svg,
 };
 
 use std::time::Duration;
@@ -10,6 +10,7 @@ use i18n::t;
 
 use crate::button::Button;
 use crate::clipped_text::ClippedText;
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::menu::Menu;
 use crate::metrics::Text;
 use crate::motion::{HoverFade, mix};
@@ -352,7 +353,7 @@ impl RenderOnce for OptionCard {
                             .max_w_full()
                             .text_size(theme.text(Text::Label))
                             .text_color(color)
-                            .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
+                            .when(selected, |this| this.emphasis(Emphasis::Name))
                             .child(
                                 div()
                                     .min_w_0()

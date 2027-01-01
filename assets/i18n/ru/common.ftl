@@ -59,6 +59,7 @@ nav-search = Поиск
 nav-library = Моя медиатека
 sidebar-library = Медиатека
 nav-settings = Настройки
+panels-customize = Настроить панели
 account-view = Открыть профиль
 account-manage = Мои аккаунты
 account-label-numbered = { $label } ({ $number })

@@ -15,7 +15,7 @@ use gpui::{
 };
 use lyrics::romanize::{Reading, Stacked, Wording};
 use music::{LyricsLane, LyricsLine, LyricsWord, RomanizedText, Voice};
-use ui::{Motion, Springs, Text, Vacancy, ease_out_expo};
+use ui::{Emphasis, Emphasized as _, Motion, Springs, Text, Vacancy, ease_out_expo};
 use unicode_bidi::{BidiClass, Direction};
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -235,7 +235,7 @@ pub(crate) fn verse(
         })
         .line_height(active_size * ui::LEADING)
         .text_color(tint)
-        .font_weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Lyric)
         .child(
             div()
                 .flex()
@@ -301,7 +301,7 @@ pub(super) fn plain_lyrics(
         .flex_col()
         .gap_1()
         .text_size(size)
-        .font_weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Lyric)
         .text_color(sung.theme.foreground)
         .when(sung.mirrored, |this| this.text_right())
         .map(|this| match rtl || stacked {
@@ -310,13 +310,13 @@ pub(super) fn plain_lyrics(
                 div()
                     .flex()
                     .flex_col()
-                    .child(lane(line.main.text, size, FontWeight::SEMIBOLD))
+                    .child(lane(line.main.text, size, Emphasis::Lyric.weight()))
                     .when_some(line.under, |this, under| {
                         this.child(
-                            lane(under.text, sung.lane, FontWeight::NORMAL)
+                            lane(under.text, sung.lane, Emphasis::Plain.weight())
                                 .text_size(sung.lane)
                                 .text_color(quiet(&sung.theme))
-                                .font_weight(FontWeight::NORMAL),
+                                .emphasis(Emphasis::Plain),
                         )
                     })
             })),
@@ -1438,7 +1438,7 @@ pub(super) fn lyrics_wrap_rows(
     width: Pixels,
     window: &mut Window,
 ) -> Option<Wrapped> {
-    weighted_wrap_rows(parts, font_size, FontWeight::SEMIBOLD, width, window)
+    weighted_wrap_rows(parts, font_size, Emphasis::Lyric.weight(), width, window)
 }
 
 fn weighted_wrap_rows(

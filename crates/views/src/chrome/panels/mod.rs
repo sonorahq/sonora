@@ -8,6 +8,7 @@
 //! leave a hole where it would land.
 
 mod tools;
+mod trial;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -28,6 +29,7 @@ use ui::{ActiveTheme as _, Button, Flight, Smooth as _, Springs, Sprung, Text};
 
 pub(crate) use self::tools::Look;
 use self::tools::tool;
+pub(crate) use self::trial::{Rests, Trial};
 use crate::shared::nav::{nav_icon, nav_row};
 
 /// How quickly a grabbed item shrinks into the card it is held as.
@@ -1259,6 +1261,7 @@ pub(crate) fn control(
     let id = SharedString::from(format!("{}-{}", slot.id(), item.id()));
     let button = lit(item, slot, face(item, slot, variant, id, cx), cx)
         .disabled(!tool.enabled(cx))
+        .when(tool.awaited(cx), |button| button.status(cx.theme().primary))
         .on_click(move |_, window, cx| tool.press(window, cx));
     Some(button.into_any_element())
 }

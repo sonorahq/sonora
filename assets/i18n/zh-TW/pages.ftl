@@ -4,10 +4,8 @@ members-picked = 將正在播放的歌曲加入了播放佇列
 members-listens-on = { $name }，正在用 { $service } 聆聽
 
 # login
-login-restoring = 正在檢查已儲存的工作階段…
 login-authorizing = 正在瀏覽器中等待授權…
 login-browser-confirmed = 登入完成。你可以返回 Sonora 了。
-login-signed-in = 已登入為 { $name }
 login-failed-title = 登入失敗
 login-window-title = 登入 { $provider }
 challenge-window-title = 向 { $provider } 證明你不是機器人
@@ -65,10 +63,6 @@ login-library-title = 選擇音樂資料庫
 login-library-detail = 此伺服器有多個音樂資料庫。請選擇 Sonora 應顯示的音樂資料庫。
 login-choose-title = 登入 { $provider }
 login-choose-detail = 選擇登入 { $provider } 的方式。
-login-providers = 音樂服務
-login-welcome-title = 歡迎使用 Sonora
-login-welcome-detail = 你之後可以在設定中新增更多服務。
-login-or = 或
 login-offline-title = 離線
 login-offline-use = 離線繼續
 folder-empty = 這個資料夾是空的

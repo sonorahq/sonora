@@ -3,14 +3,15 @@
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Render, ScrollHandle, SharedString, Window, div,
-};
+use gpui::{AnyElement, App, Context, Entity, Render, ScrollHandle, SharedString, Window, div};
 use i18n::t;
 use music::{Circle, Contributor, Follower};
 use router::{Destination, Link as _, replace, trail};
 use state::{Peek, People, Shelf};
-use ui::{ActiveTheme as _, Deck, Scrollbar, Skeleton, Steady, TabBar, Text, Vacancy, snapped};
+use ui::{
+    ActiveTheme as _, Deck, Emphasis, Emphasized as _, Scrollbar, Skeleton, Steady, TabBar, Text,
+    Vacancy, snapped,
+};
 
 use super::side::{SIDES, Side};
 use crate::chrome::{Chrome, jam};
@@ -259,7 +260,7 @@ impl RenderOnce for Account {
                     .aria_label(name.clone())
                     .min_w_0()
                     .text_size(size)
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .emphasis(Emphasis::Title)
                     .child(ui::ClippedText::new("name", name)),
             )
             .into_any_element()
@@ -284,7 +285,7 @@ fn person_of(person: &Follower, (place, count): (usize, usize), cx: &App) -> Any
             div()
                 .flex_1()
                 .min_w_0()
-                .font_weight(FontWeight::MEDIUM)
+                .emphasis(Emphasis::Name)
                 .child(ui::ClippedText::new("name", name)),
         );
     opening(row, page, artist.clone().map(Peek::Artist), cx)

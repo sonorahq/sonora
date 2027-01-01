@@ -58,6 +58,8 @@ actions!(
         SearchQueue,
         ShowMembers,
         ToggleComments,
+        ToggleFriends,
+        ShowFriends,
         CloseWindow,
         MinimizeWindow,
         ZoomWindow,
@@ -81,6 +83,8 @@ pub const WORKSPACE_CONTEXT: &str = "Workspace";
 pub const COVER_VIEWER_CONTEXT: &str = "CoverViewer";
 pub const SEARCH_CONTEXT: &str = "Search";
 pub const POWERBAR_CONTEXT: &str = "Powerbar";
+/// The context of a field with suggestions under it, which the arrow keys walk.
+pub const SUGGEST_CONTEXT: &str = "Suggest";
 /// The context of an open list of checkboxes, where Space ticks the row under the cursor and
 /// Enter keeps what is ticked.
 pub const CHECKLIST_CONTEXT: &str = "Checklist";
@@ -189,6 +193,8 @@ fn shared() -> Vec<KeyBinding> {
         KeyBinding::new("enter", Submit, menu),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("down", SelectNext, Some(SUGGEST_CONTEXT)),
+        KeyBinding::new("up", SelectPrevious, Some(SUGGEST_CONTEXT)),
         KeyBinding::new("down", SelectNext, Some(POWERBAR_CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(POWERBAR_CONTEXT)),
         KeyBinding::new("enter", Submit, Some(POWERBAR_CONTEXT)),

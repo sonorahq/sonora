@@ -288,6 +288,8 @@ pub enum SideTab {
     Members,
     /// The listeners' comments on the song playing, on a provider that keeps them.
     Comments,
+    /// The friends of the listener's Sonora account and what they play.
+    Friends,
 }
 
 /// The views of the fullscreen player the visualizer is drawn in. Only the cover has it by
@@ -302,13 +304,14 @@ pub struct VisualizerScreens {
 
 impl VisualizerScreens {
     /// Whether the visualizer is drawn while the fullscreen player shows `panel`, which is the
-    /// cover alone when there is none. The members and comments panels never show there.
+    /// cover alone when there is none. The members, comments and friends panels
+    /// never show there.
     pub fn contains(self, panel: Option<SideTab>) -> bool {
         match panel {
             None => self.cover,
             Some(SideTab::Lyrics) => self.lyrics,
             Some(SideTab::Queue) => self.queue,
-            Some(SideTab::Members | SideTab::Comments) => false,
+            Some(SideTab::Members | SideTab::Comments | SideTab::Friends) => false,
         }
     }
 
@@ -317,7 +320,7 @@ impl VisualizerScreens {
             None => self.cover = shown,
             Some(SideTab::Lyrics) => self.lyrics = shown,
             Some(SideTab::Queue) => self.queue = shown,
-            Some(SideTab::Members | SideTab::Comments) => {}
+            Some(SideTab::Members | SideTab::Comments | SideTab::Friends) => {}
         }
     }
 }
@@ -449,6 +452,7 @@ struct Values {
     lyrics: Lyrics,
     spotify: Spotify,
     sessions: Sessions,
+    account: SonoraAccount,
     discord: Discord,
     scrobbling: Scrobbling,
     /// What every slot of the title bar, the sidebar and the player bar holds, once the
@@ -745,6 +749,14 @@ struct Sessions {
     server: String,
 }
 
+/// The `[account]` table: the listener's Sonora account.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct SonoraAccount {
+    /// Whether this app takes part in Sonora Remote.
+    remote: bool,
+}
+
 /// The `[discord]` table: the Discord status.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -923,18 +935,21 @@ pub enum AccountIcon {
     /// The logo of the provider in use, in the color of the icons beside it.
     #[default]
     Provider,
-    /// The picture of the signed-in account.
+    /// The picture of the account at the provider in use.
     Profile,
+    /// The picture of the Sonora account.
+    Sonora,
 }
 
 impl AccountIcon {
-    pub const ALL: [Self; 3] = [Self::Person, Self::Provider, Self::Profile];
+    pub const ALL: [Self; 4] = [Self::Person, Self::Provider, Self::Profile, Self::Sonora];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Person => "default",
             Self::Provider => "provider",
             Self::Profile => "profile",
+            Self::Sonora => "sonora",
         }
     }
 
@@ -944,6 +959,7 @@ impl AccountIcon {
             Self::Person => "settings-account-icon-person",
             Self::Provider => "settings-account-icon-provider",
             Self::Profile => "settings-account-icon-profile",
+            Self::Sonora => "settings-account-icon-sonora",
         }
     }
 
@@ -952,6 +968,7 @@ impl AccountIcon {
         match id {
             "default" => Self::Person,
             "profile" => Self::Profile,
+            "sonora" => Self::Sonora,
             _ => Self::Provider,
         }
     }
@@ -1210,6 +1227,12 @@ impl Default for Spotify {
     }
 }
 
+impl Default for SonoraAccount {
+    fn default() -> Self {
+        Self { remote: true }
+    }
+}
+
 impl Default for Sessions {
     fn default() -> Self {
         Self {
@@ -1293,6 +1316,10 @@ struct StateValues {
     /// build reads its own default instead of failing on a null.
     #[serde(skip_serializing_if = "Option::is_none")]
     provider: Option<String>,
+    /// The account each slot was signed in to last, by slug, for telling whether another device uses
+    /// the same one.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    accounts: HashMap<String, String>,
     tables: HashMap<String, Layout>,
     sorting: HashMap<String, Option<Sorting>>,
     filters: HashMap<String, HashMap<String, FilterValue>>,
@@ -1302,6 +1329,7 @@ struct StateValues {
     sidebar_full_library: bool,
     sidebar_pin_sort: String,
     sidebar_pin_reversed: bool,
+    friends_feed_open: bool,
     /// The saved queues, of which this value holds the live one.
     #[serde(rename = "resume")]
     queues: KeptQueues,
@@ -1322,6 +1350,8 @@ struct StateValues {
     /// Whether the tag editor puts back the dates of the files it rewrites, as the listener
     /// last left its checkbox.
     keep_tag_dates: bool,
+    /// Whether the listener went through the setup, after which only its first page comes back.
+    onboarded: bool,
 }
 
 impl Default for StateValues {
@@ -1340,6 +1370,7 @@ impl Default for StateValues {
             repeat: Repeat::Off,
             radio: true,
             provider: None,
+            accounts: HashMap::new(),
             tables: HashMap::new(),
             sorting: HashMap::new(),
             filters: HashMap::new(),
@@ -1349,6 +1380,7 @@ impl Default for StateValues {
             sidebar_full_library: false,
             sidebar_pin_sort: String::new(),
             sidebar_pin_reversed: false,
+            friends_feed_open: true,
             queues: KeptQueues::default(),
             window: None,
             mini_player: None,
@@ -1359,6 +1391,7 @@ impl Default for StateValues {
             equalizer_advanced: false,
             equalizer_scratch: None,
             keep_tag_dates: false,
+            onboarded: false,
         }
     }
 }
@@ -1769,6 +1802,12 @@ impl AppSettings {
             Some(stored) => Panels::read(stored),
             None => Panels::default(),
         }
+    }
+
+    /// Whether this app takes part in Sonora Remote, by which the listener's devices share one playback and control
+    /// each other.
+    pub fn sonora_remote(&self) -> bool {
+        self.values.account.remote
     }
 
     /// Whether Sonora Sessions go through the official server.
@@ -2625,6 +2664,11 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_sonora_remote(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.values.account.remote = on;
+        self.schedule_save(cx);
+    }
+
     pub fn set_sessions_official(&mut self, official: bool, cx: &mut Context<Self>) {
         self.values.sessions.official = official;
         self.schedule_save(cx);
@@ -3186,6 +3230,16 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
+    /// Whether the songs the friends played lately are expanded in the Friends panel.
+    pub fn friends_feed_open(&self) -> bool {
+        self.state.friends_feed_open
+    }
+
+    pub fn set_friends_feed_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.state.friends_feed_open = open;
+        self.schedule_state_save(cx);
+    }
+
     /// Whether the sidebar lists the rest of the library under the pins.
     pub fn sidebar_full_library(&self) -> bool {
         self.state.sidebar_full_library
@@ -3293,6 +3347,19 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
+    /// Whether the listener went through the setup, or signed in before there was one.
+    pub fn onboarded(&self) -> bool {
+        self.state.onboarded || !self.state.accounts.is_empty()
+    }
+
+    /// Remembers that the listener went through the setup. Saying it again saves nothing.
+    pub fn set_onboarded(&mut self, cx: &mut Context<Self>) {
+        if !self.state.onboarded {
+            self.state.onboarded = true;
+            self.schedule_state_save(cx);
+        }
+    }
+
     /// Whether a tag edit leaves the modification time of the files it rewrites as it was.
     pub fn keep_tag_dates(&self) -> bool {
         self.state.keep_tag_dates
@@ -3321,6 +3388,31 @@ impl AppSettings {
         }
         self.state.provider = provider;
         self.schedule_state_save(cx);
+    }
+
+    /// The account the slot `slug` was signed in to last.
+    pub(crate) fn account_of(&self, slug: &str) -> Option<&str> {
+        self.state.accounts.get(slug).map(String::as_str)
+    }
+
+    /// Notes which account the slot `slug` is signed in to, or that it is signed in to none.
+    pub(crate) fn set_account(
+        &mut self,
+        slug: &str,
+        account: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.account_of(slug) == account {
+            return;
+        }
+        match account {
+            Some(account) => self
+                .state
+                .accounts
+                .insert(slug.to_owned(), account.to_owned()),
+            None => self.state.accounts.remove(slug),
+        };
+        self.save_state_quietly(cx);
     }
 
     /// Selects a provider for startup, or clears the preference to restore the last-used provider.

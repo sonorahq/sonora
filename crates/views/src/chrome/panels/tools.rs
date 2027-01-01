@@ -5,8 +5,8 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Pixels, Window, svg};
 use input::{
-    OpenMiniPlayer, OpenSearch, ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics,
-    TogglePowerbar, ToggleQueue,
+    OpenMiniPlayer, OpenSearch, ShowMembers, ToggleComments, ToggleFriends, ToggleFullscreen,
+    ToggleLyrics, TogglePowerbar, ToggleQueue,
 };
 use music::Contributor;
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
@@ -64,6 +64,11 @@ pub(crate) trait Tool {
     fn on(&self, cx: &App) -> Option<bool> {
         let destination = self.route()?;
         Some(destination.same_section(&router::trail(cx).read(cx).current()))
+    }
+
+    /// Whether something waits for the listener behind the item, which a dot over its icon says.
+    fn awaited(&self, _cx: &App) -> bool {
+        false
     }
 
     /// Whether a lit item takes the selected look, rather than only full ink.
@@ -127,6 +132,7 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Queue => &Side(SideTab::Queue),
         Item::Members => &Side(SideTab::Members),
         Item::Comments => &Side(SideTab::Comments),
+        Item::Friends => &Side(SideTab::Friends),
         Item::Sessions => &Sessions,
         Item::QuickSearch => &QuickSearch,
         Item::Account => &Account,
@@ -424,6 +430,7 @@ impl Tool for Side {
             SideTab::Queue => "queue-title",
             SideTab::Members => "members-title",
             SideTab::Comments => "comments-title",
+            SideTab::Friends => "friends-title",
         }
     }
 
@@ -433,6 +440,7 @@ impl Tool for Side {
             SideTab::Queue => "icons/list-music.svg",
             SideTab::Members => "icons/users-round-collaboration.svg",
             SideTab::Comments => "icons/message-circle.svg",
+            SideTab::Friends => "icons/users-round.svg",
         }
     }
 
@@ -444,13 +452,20 @@ impl Tool for Side {
             && match self.0 {
                 SideTab::Lyrics => sonora.settings.read(cx).lyrics_enabled(),
                 SideTab::Comments => sonora.comments.read(cx).available(cx),
-                SideTab::Queue | SideTab::Members => true,
+                SideTab::Queue | SideTab::Members | SideTab::Friends => true,
             }
     }
 
     fn on(&self, cx: &App) -> Option<bool> {
         let settings = Sonora::global(cx).settings.read(cx);
         Some(settings.sidebar_right_open() && settings.sidebar_right_tab() == self.0)
+    }
+
+    /// A friend's request or invitation waits while the panel that shows it is closed.
+    fn awaited(&self, cx: &App) -> bool {
+        self.0 == SideTab::Friends
+            && self.on(cx) != Some(true)
+            && Sonora::global(cx).friends.read(cx).awaited()
     }
 
     fn follows_fullscreen(&self) -> bool {
@@ -463,17 +478,18 @@ impl Tool for Side {
             SideTab::Queue => window.dispatch_action(Box::new(ToggleQueue), cx),
             SideTab::Members => window.dispatch_action(Box::new(ShowMembers), cx),
             SideTab::Comments => window.dispatch_action(Box::new(ToggleComments), cx),
+            SideTab::Friends => window.dispatch_action(Box::new(ToggleFriends), cx),
         }
     }
 }
 
-/// The Sessions picker, which each bar draws itself since its menu has state. It shows once there
+/// The Devices picker, which each bar draws itself since its menu has state. It shows once there
 /// is something to connect to, and is lit while a session, a Jam or playback elsewhere is on.
 struct Sessions;
 
 impl Tool for Sessions {
     fn label(&self) -> &'static str {
-        "player-sessions"
+        "player-devices"
     }
 
     fn icon(&self) -> &'static str {
@@ -495,7 +511,8 @@ impl Tool for Sessions {
         let connect = devices.available();
         Some(
             sonora.listening.read(cx).room().is_some()
-                || (connect && (devices.jam().is_some() || devices.away().is_some())),
+                || devices.plays_away()
+                || (connect && devices.jam().is_some()),
         )
     }
 
@@ -539,15 +556,21 @@ impl Tool for Account {
 
     /// What the settings chose for the button. The icon shows instead when that has nothing to
     /// show: the logo while Offline is the source, and the picture for a guest or before the
-    /// account is signed in.
+    /// account is signed in. A Sonora account without a picture shows the face it gets everywhere.
     fn picture(&self, side: Pixels, cx: &App) -> Option<AnyElement> {
         let sonora = Sonora::global(cx);
         let session = sonora.session.read(cx);
-        if session.local_only() {
-            return None;
-        }
         match sonora.settings.read(cx).account_icon() {
             AccountIcon::Person => None,
+            AccountIcon::Sonora => sonora.account.read(cx).member().map(|member| {
+                let who = Contributor {
+                    id: member.page(),
+                    name: member.name.clone(),
+                    avatar: member.picture(),
+                };
+                jam::adder_face(&who, side * ACCOUNT_PICTURE)
+            }),
+            AccountIcon::Provider | AccountIcon::Profile if session.local_only() => None,
             AccountIcon::Provider => {
                 let mark = ProviderMark::of(session.provider_slug()?);
                 Some(

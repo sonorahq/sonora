@@ -52,6 +52,14 @@ pub(super) enum Picture {
         name: SharedString,
         cover: Option<Resource>,
     },
+    /// The glass that stands in for the banner of the person called `name`, in the colour of their
+    /// `face`. Its edge is the width it is drawn at.
+    Glass {
+        name: SharedString,
+        face: Option<Resource>,
+        dark: bool,
+        height: u32,
+    },
 }
 
 #[derive(Clone, Hash)]
@@ -155,7 +163,22 @@ impl Asset for ArtworkAssetLoader {
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         match source.picture {
             Picture::Cover(resource) => load_cover(resource, source.edge, cx).boxed(),
-            Picture::Ground { name, cover } => load_ground(name, cover, source.edge, cx).boxed(),
+            Picture::Ground { name, cover } => {
+                let width = source.edge;
+                load_drawn(cover, cx, move |cover| ground::draw(&name, cover, width)).boxed()
+            }
+            Picture::Glass {
+                name,
+                face,
+                dark,
+                height,
+            } => {
+                let width = source.edge;
+                load_drawn(face, cx, move |face| {
+                    ground::glass(&name, face, dark, width, height)
+                })
+                .boxed()
+            }
         }
     }
 }
@@ -203,30 +226,25 @@ pub(super) fn load_cover(
     }
 }
 
-/// Draws the ground of the plate called `name`, `width` pixels wide. One whose picture does not
-/// load gets the light of its name.
-fn load_ground(
-    name: SharedString,
-    cover: Option<Resource>,
-    width: u32,
+/// Runs `draw` on a decoder thread with the encoded picture at `resource`, or with none when there is
+/// no picture or it does not load.
+fn load_drawn(
+    resource: Option<Resource>,
     cx: &App,
+    draw: impl FnOnce(Option<&[u8]>) -> RgbaImage + Send + 'static,
 ) -> impl std::future::Future<Output = Result<Decoded, ImageCacheError>> + Send + 'static {
-    let bytes = cover.map(|cover| fetch(cover, None, cx));
+    let bytes = resource.map(|resource| fetch(resource, None, cx));
 
     async move {
         let bytes = match bytes {
             None => None,
             Some(bytes) => bytes
                 .await
-                .inspect_err(|error| log::debug!("artwork: no picture for {name}: {error}"))
+                .inspect_err(|error| log::debug!("artwork: no picture to draw on: {error}"))
                 .ok(),
         };
         on_decoder(move |_| Decoded {
-            image: Arc::new(RenderImage::new(vec![Frame::new(ground::draw(
-                &name,
-                bytes.as_deref(),
-                width,
-            ))])),
+            image: Arc::new(RenderImage::new(vec![Frame::new(draw(bytes.as_deref()))])),
             palette: CoverPalette::default(),
         })
         .await

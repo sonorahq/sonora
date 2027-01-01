@@ -1,3 +1,4 @@
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::metrics::{Text, snapped};
 use crate::motion::{Springs, Sprung};
 use crate::theme::ActiveTheme as _;
@@ -228,6 +229,7 @@ pub struct Scrubber {
     /// Identifies the track or state the scrubber shows so a change resets any glide in flight.
     subject: Option<u64>,
     glides: bool,
+    leaps: bool,
     fraction: f32,
     filled: Hsla,
     empty: Hsla,
@@ -275,6 +277,7 @@ impl Scrubber {
             swell: None,
             subject: None,
             glides: false,
+            leaps: false,
             fraction: fraction.clamp(0., 1.),
             filled: gpui::white(),
             empty: gpui::black(),
@@ -317,6 +320,14 @@ impl Scrubber {
     /// or a key turns the volume.
     pub fn glides(mut self) -> Self {
         self.glides = true;
+        self
+    }
+
+    /// Glides the fill of a bar that swells to its new fraction from this draw on, as after a seek
+    /// made somewhere other than on the bar. It ends once the fill gets there, and the bar then
+    /// follows its owner directly again.
+    pub fn leaps(mut self, leaps: bool) -> Self {
+        self.leaps = leaps;
         self
     }
 
@@ -469,6 +480,7 @@ impl RenderOnce for Scrubber {
             swell,
             subject,
             glides,
+            leaps,
             fraction,
             filled,
             empty,
@@ -561,6 +573,9 @@ impl RenderOnce for Scrubber {
 
         let swollen = swell.zip(side).map(|(swell, side)| {
             grip.glides.set(glides);
+            if leaps && grip.follow.get() == Follow::Idle {
+                grip.follow.set(Follow::Gliding);
+            }
             let shown = grip.displayed(fraction, subject, length_dp, window, cx);
             Bar {
                 vertical,
@@ -750,6 +765,7 @@ impl RenderOnce for Scrubber {
                                             .border_color(popover_border)
                                             .text_color(popover_text)
                                             .text_size(text_size)
+                                            .emphasis(Emphasis::Tag)
                                             .whitespace_nowrap()
                                             .child(text),
                                     ),
@@ -827,6 +843,7 @@ impl RenderOnce for Scrubber {
                                             .border_color(popover_border)
                                             .text_color(popover_text)
                                             .text_size(text_size)
+                                            .emphasis(Emphasis::Tag)
                                             .child(text),
                                     ),
                             )

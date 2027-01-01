@@ -20,6 +20,7 @@ pub(crate) mod equalizer;
 pub(crate) mod format;
 pub(crate) mod hero;
 pub(crate) mod hits;
+pub(crate) mod layout_card;
 pub(crate) mod likers;
 pub(crate) mod local;
 pub(crate) mod marks;

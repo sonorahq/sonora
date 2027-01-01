@@ -9,10 +9,10 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AbsoluteLength, AnyElement, App, Bounds, ClickEvent, Context, Corners, Div, DragMoveEvent,
-    Empty, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, Hsla, Interactivity,
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
-    SharedString, Stateful, StyleRefinement, TextAlign, WeakEntity, Window, actions, canvas, div,
-    fill, point, px, rems, svg,
+    Empty, Entity, EventEmitter, FocusHandle, Focusable, Global, Hsla, Interactivity, Modifiers,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, TextAlign, WeakEntity, Window, actions, canvas, div, fill, point, px, rems,
+    svg,
 };
 
 use i18n::t;
@@ -20,6 +20,7 @@ use i18n::t;
 use crate::artwork::PREFETCH_REACH;
 use crate::clipped_text::ClippedText;
 use crate::drag::{Edge, drop_gap, drop_marker, picked_gap_sits};
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::fed::Fed as _;
 use crate::filters::FilterChange;
 use crate::input::SelectAll;
@@ -458,7 +459,8 @@ pub struct TableDelegate<S: TableSource> {
     query: String,
     /// Set when a search was cleared, so the next render scrolls whatever row is selected by
     /// then back into view. A new search before that render drops it.
-    pending_reveal: bool,
+    /// How the picked row comes into view with the next frame.
+    pending_reveal: Option<Reveal>,
     /// The source rows in display order with the filters and the limit applied but not the
     /// search. `order` is these rows while nothing is searched.
     kept: Vec<usize>,
@@ -506,7 +508,7 @@ impl<S: TableSource> TableDelegate<S> {
             marked: HashSet::new(),
             sort: None,
             query: String::new(),
-            pending_reveal: false,
+            pending_reveal: None,
             kept: Vec::new(),
             order: Vec::new(),
             filled,
@@ -642,6 +644,13 @@ impl<S: TableSource> TableDelegate<S> {
     /// Picks source row `row` alone, as a click on it would.
     pub fn select(&mut self, row: usize) {
         self.pick(row, false, false);
+    }
+
+    /// Picks source row `row` alone and brings it into view with the next frame, in the middle of
+    /// what is seen unless it stands in view already.
+    pub fn point_out(&mut self, row: usize) {
+        self.select(row);
+        self.pending_reveal = Some(Reveal::Middle);
     }
 
     /// Picks the shown rows from source row `first` to source row `last`, as a click on the
@@ -968,8 +977,9 @@ impl<S: TableSource> TableDelegate<S> {
         self.query = query.trim().to_lowercase();
         self.search(cx);
         match self.query.is_empty() {
-            true => self.pending_reveal |= searching,
-            false => self.pending_reveal = false,
+            true if searching => self.pending_reveal = Some(Reveal::Nearest),
+            true => {}
+            false => self.pending_reveal = None,
         }
     }
 
@@ -1159,6 +1169,15 @@ pub struct Toggle {
     pub visible: bool,
 }
 
+/// Where a row that is out of view comes to stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reveal {
+    /// At the edge it is nearest to, so the region moves as little as that takes.
+    Nearest,
+    /// In the middle, or as near to it as the ends of the table let it.
+    Middle,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Viewport {
     pub top: Pixels,
@@ -1172,6 +1191,9 @@ pub struct Viewport {
     /// hero, still takes while the table has yet to reach the top edge. The rows are seen
     /// through that much less of the viewport, so a keyboard step counts it out.
     pub lead: Pixels,
+    /// Whether the page has yet to lay the table out, so nothing tells how much stands above it. A
+    /// row waits for that before it is scrolled to.
+    pub unplaced: bool,
 }
 
 impl Viewport {
@@ -1186,6 +1208,7 @@ impl Viewport {
             covered: Pixels::ZERO,
             // A top above the table's own is how far the page above it still reaches down.
             lead: (-top).max(Pixels::ZERO),
+            unplaced: false,
         }
     }
 
@@ -1794,7 +1817,7 @@ impl<S: TableSource> TableState<S> {
             return;
         };
         cx.emit(TableEvent::Moved { from, to });
-        self.reveal(to, false, window, cx);
+        self.reveal(to, Reveal::Nearest, false, window, cx);
     }
 
     fn fire_activate(&mut self, cx: &mut Context<Self>) {
@@ -1977,12 +2000,19 @@ impl<S: TableSource> TableState<S> {
     fn walk(&mut self, display: usize, glided: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.delegate
             .pick(self.delegate.row(display), window.modifiers().shift, false);
-        self.reveal(display, glided, window, cx);
+        self.reveal(display, Reveal::Nearest, glided, window, cx);
         cx.notify();
     }
 
-    /// Brings displayed row `display` into view, moving the region as little as that takes.
-    fn reveal(&self, display: usize, glided: bool, window: &mut Window, cx: &mut App) {
+    /// Brings displayed row `display` into view to stand at `place`. A row in view stays where it is.
+    fn reveal(
+        &self,
+        display: usize,
+        place: Reveal,
+        glided: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let Some(scroll) = &self.scroll else {
             return;
         };
@@ -1994,12 +2024,20 @@ impl<S: TableSource> TableState<S> {
         let ahead = self.ahead(glided, cx);
         let seen = self.seen(head, ahead);
 
-        let delta = if top < seen.start {
+        let nearest = if top < seen.start {
             top - seen.start
         } else if top + row > seen.end {
             top + row - seen.end
         } else {
             return;
+        };
+        let delta = match place {
+            Reveal::Nearest => nearest,
+            Reveal::Middle => {
+                let end = self.height(head, row, self.delegate.slots()) - seen.end;
+                let middle = top + row / 2. - (seen.start + seen.end) / 2.;
+                middle.min(end.max(nearest)).max(head - seen.start)
+            }
         };
 
         let offset = scroll.offset();
@@ -2011,16 +2049,25 @@ impl<S: TableSource> TableState<S> {
         }
     }
 
-    /// Scrolls the selected row back into view once after a search was cleared. The owner
+    /// Scrolls the picked row into view once after a search was cleared or the row was pointed out. The owner
     /// measured the viewport and the scrollbar synced its glide before this render, so both
     /// follow the jump by hand or the rows draw from the old spot and the next wheel tick
     /// snaps back to it.
-    fn reveal_after_clear(&mut self, window: &mut Window, cx: &mut App) {
+    fn reveal_picked(&mut self, window: &mut Window, cx: &mut App) {
         let Some(scroll) = self.scroll.clone() else {
             return;
         };
-        if !std::mem::take(&mut self.delegate.pending_reveal) {
+        let Some(place) = self.delegate.pending_reveal else {
             return;
+        };
+        if self.viewport.unplaced {
+            return window.request_animation_frame();
+        }
+        // The page above the table may have been measured as it stood for other rows, so the next
+        // frame looks once more whether the row is in view.
+        self.delegate.pending_reveal = (place == Reveal::Middle).then_some(Reveal::Nearest);
+        if self.delegate.pending_reveal.is_some() {
+            window.request_animation_frame();
         }
         let Some(display) = self
             .delegate
@@ -2030,7 +2077,7 @@ impl<S: TableSource> TableState<S> {
             return;
         };
         let before = scroll.offset().y;
-        self.reveal(display, false, window, cx);
+        self.reveal(display, place, false, window, cx);
         let reach = self.viewport.top - self.viewport.lead + before - scroll.offset().y;
         self.viewport.top = reach.max(Pixels::ZERO);
         self.viewport.lead = (-reach).max(Pixels::ZERO);
@@ -2975,7 +3022,7 @@ impl<S: TableSource> TableState<S> {
             .items_center()
             .pt(row_height * HEADING_LIFT)
             .text_size(theme.text(Text::Body))
-            .font_weight(FontWeight::SEMIBOLD)
+            .emphasis(Emphasis::Title)
             .text_color(theme.muted_foreground)
             .when_some(lead, |this, (width, align)| {
                 this.child(
@@ -3194,7 +3241,7 @@ fn headings<S: TableSource>(source: &S, order: &[usize], cx: &App) -> Vec<Headin
 impl<S: TableSource> Render for TableState<S> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.delegate.measure(window, cx);
-        self.reveal_after_clear(window, cx);
+        self.reveal_picked(window, cx);
 
         let metrics = cx.theme().metrics;
         let row = snapped(self.delegate.row_height(metrics), window);
@@ -3789,13 +3836,13 @@ mod tests {
             cx.set_global(Theme::dark());
             let mut table = TableDelegate::new(Rows, px(800.), cx);
             table.set_query("", cx);
-            assert!(!table.pending_reveal);
+            assert_eq!(table.pending_reveal, None);
             table.set_query("odd", cx);
             table.set_query("", cx);
             table.set_query("", cx);
-            assert!(table.pending_reveal);
+            assert_eq!(table.pending_reveal, Some(Reveal::Nearest));
             table.set_query("ev", cx);
-            assert!(!table.pending_reveal);
+            assert_eq!(table.pending_reveal, None);
         });
     }
 
@@ -3890,6 +3937,29 @@ mod tests {
         );
         let viewport = view.read_with(cx, |table, _| table.viewport);
         assert_eq!((viewport.top, viewport.lead), (shown, px(0.)));
+    }
+
+    #[gpui::test]
+    async fn a_row_pointed_out_waits_for_the_page_to_place_the_table(cx: &mut TestAppContext) {
+        let (view, scroll, ref mut cx, row, head) = table(cx);
+        let point_out = |unplaced, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |table, cx| {
+                table.set_viewport(Viewport {
+                    unplaced,
+                    ..seen_from(px(0.))
+                });
+                table.delegate_mut().point_out(500);
+                cx.notify();
+            });
+            cx.run_until_parked_with_frame();
+        };
+        point_out(true, cx);
+        assert_eq!(scroll.offset().y, px(0.));
+
+        point_out(false, cx);
+        let shown = -scroll.offset().y;
+        let middle = head + row * 500. + row / 2.;
+        assert_eq!(middle, shown + (head + px(400.)) / 2.);
     }
 
     #[gpui::test]

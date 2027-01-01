@@ -77,6 +77,8 @@ struct Held {
     edits: Vec<(TrackId, Option<Track>)>,
     /// Whether the favorite songs of a `Shape::Catalog` shelf are still being read.
     starring: bool,
+    /// Whether the last load of a `Shape::Catalog` shelf brought the favorite songs.
+    starred_arrived: bool,
     tasks: Vec<Task<()>>,
     /// When the last load started, so a refresh can tell a load worth waiting for from one
     /// that has stalled.
@@ -114,6 +116,7 @@ impl Held {
             starred: Starred::default(),
             edits: Vec::new(),
             starring: false,
+            starred_arrived: false,
             tasks: Vec::new(),
             started: None,
             again: None,
@@ -1972,6 +1975,42 @@ impl Library {
         (!tracks.is_empty()).then(|| tracks.share())
     }
 
+    /// Every song the library of `shelf` lists, which on a catalog shelf is more than the favorites. `None`
+    /// while it does not hold all of them.
+    pub(crate) fn whole_songs(&self, shelf: Shelf) -> Option<Arc<Vec<Track>>> {
+        let held = self.held(shelf);
+        if !held.shape.is_catalog() {
+            return self.whole_favorites(shelf);
+        }
+        let ready = held.ready()?;
+        (!held.awaited.contains(&LibraryPart::Tracks) && !ready.tracks.is_empty())
+            .then(|| ready.tracks.share())
+    }
+
+    /// The favorite songs of `shelf`, empty when there are none, once the provider has listed all of
+    /// them in this run and has answered every change made to them here. A removal its toast still
+    /// holds back counts as unanswered.
+    pub fn confirmed_favorites(&self, shelf: Shelf) -> Option<Arc<Vec<Track>>> {
+        let held = self.held(shelf);
+        let arrived = match held.shape {
+            Shape::Saved => {
+                let ready = held.ready()?;
+                !held.awaited.contains(&LibraryPart::Tracks)
+                    && !held.stale.contains(&LibraryPart::Tracks)
+                    && !ready
+                        .problems
+                        .iter()
+                        .any(|problem| problem.part == LibraryPart::Tracks)
+            }
+            Shape::Catalog(_) => held.starred_arrived,
+        };
+        let changing = self.pending.keys().any(|id| Shelf::of_track(id) == shelf);
+        match arrived && !changing {
+            true => Some(held.favorites()?.tracks.share()),
+            false => None,
+        }
+    }
+
     /// When the listener favorited an item of `part`, on a catalog shelf whose rows carry the day
     /// each item joined the catalog instead. `None` for an item that is not a favorite and on a
     /// shelf whose rows are the favorites, since their `added_at` already holds that day.
@@ -3264,7 +3303,8 @@ impl Library {
                 if let Some(origin) = origin {
                     this.note_added(&origin, vec![track_id.clone()], cx);
                 }
-                if let Some(track) = liked {
+                if let Some(mut track) = liked {
+                    track.stamp_added();
                     track.confirmed(true, cx);
                     this.set_saved(track, true);
                     cx.notify();
@@ -4596,7 +4636,7 @@ impl Library {
             return;
         };
         let tracks = favorites.tracks;
-        let same = |held: &Track| held.id.as_ref() == Some(&id);
+        let same = |held: &Track| held.goes_by(&id);
         match saved {
             true if !tracks.iter().any(same) => arrival.admit(tracks, track),
             false => tracks.retain(|held| !same(held)),
@@ -4624,7 +4664,10 @@ impl Library {
             return;
         };
         let tracks = favorites.tracks;
-        tracks.retain(|track| !track.id.as_ref().is_some_and(|id| changed.contains(id)));
+        tracks.retain(|track| {
+            let mut ids = track.id.iter().chain(&track.meta.aliases);
+            !ids.any(|id| changed.contains(id))
+        });
         let adds = changes
             .iter()
             .filter(|(_, previous)| previous.is_none())
@@ -4904,6 +4947,7 @@ impl Library {
         held.edits.retain(|(id, _)| asked.contains(id));
         held.awaited = LibraryPart::ALL.to_vec();
         held.starring = shape.is_catalog();
+        held.starred_arrived = false;
         match held.stale.is_empty() {
             true => {
                 held.state = LibraryState::Loading;
@@ -5157,6 +5201,7 @@ impl Library {
         }
         if star(held, landed) {
             if part == LibraryPart::Tracks && held.shape.is_catalog() {
+                held.starred_arrived = true;
                 held.reapply_edits();
             }
             self.keep(shelf, Kind::Starred, part, cx);
