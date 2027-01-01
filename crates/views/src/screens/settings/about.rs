@@ -77,13 +77,15 @@ const MEMBERS: [Member; 5] = [
 
 impl SettingsView {
     pub(super) fn about_groups(&self) -> Vec<Group> {
-        let itself = state::updates_itself()
-            .then_some([Slot::AutoUpdate, Slot::Channel])
-            .into_iter()
-            .flatten();
+        let stages = state::stages_updates().then_some(Slot::AutoUpdate);
+        let itself = state::updates_itself().then_some(Slot::Channel);
         vec![
-            Group::new("settings-group-updates")
-                .rows([Slot::Version, Slot::Updates].into_iter().chain(itself)),
+            Group::new("settings-group-updates").rows(
+                [Slot::Version, Slot::Updates]
+                    .into_iter()
+                    .chain(stages)
+                    .chain(itself),
+            ),
             Group::new("settings-group-project").rows([Slot::Log, Slot::License, Slot::Source]),
         ]
     }

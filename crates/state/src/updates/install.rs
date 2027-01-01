@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io::Read as _;
 #[cfg(not(target_os = "windows"))]
 use std::mem::DropGuard;
 use std::path::{Path, PathBuf};
@@ -5,6 +7,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use anyhow::{Context as _, Result};
+use sha2::{Digest as _, Sha256};
 
 #[cfg(target_os = "windows")]
 const UNINSTALLER: &str = "unins000.exe";
@@ -30,9 +33,11 @@ const CASKROOMS: [&str; 4] = [
 /// How this copy of Sonora was installed, which decides whether it may replace itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Install {
-    /// The Windows installer, which upgrades the install in place.
+    /// The Windows installer, which upgrades the install in place. `shared` is an install for all
+    /// users, which the installer asks for elevation to upgrade. `elevated` is a Sonora that runs
+    /// with administrator rights the user's other programs lack.
     #[cfg(target_os = "windows")]
-    Setup,
+    Setup { shared: bool, elevated: bool },
     /// An app bundle Sonora can write beside, outside Homebrew and the Nix store.
     #[cfg(target_os = "macos")]
     Bundle(PathBuf),
@@ -54,11 +59,32 @@ impl Install {
         *self != Self::Managed
     }
 
+    /// Whether a downloaded update may wait on the disk for the next launch. Every program of this
+    /// user can write where it waits, so an update that ends up with administrator rights only
+    /// ever goes in right after its download.
+    pub(super) fn stages(&self) -> bool {
+        match self {
+            #[cfg(target_os = "windows")]
+            Self::Setup { shared, elevated } => !shared && !elevated,
+            other => other.updates_itself(),
+        }
+    }
+
+    /// Whether this process holds administrator rights the user's other programs lack. It must not
+    /// clean up folders those programs can redirect.
+    pub(super) fn elevated(&self) -> bool {
+        match self {
+            #[cfg(target_os = "windows")]
+            Self::Setup { elevated, .. } => *elevated,
+            _ => false,
+        }
+    }
+
     /// Whether a release asset is the one this install updates from.
     pub(super) fn wants(&self, asset: &str) -> bool {
         match self {
             #[cfg(target_os = "windows")]
-            Self::Setup => asset == INSTALLER,
+            Self::Setup { .. } => asset == INSTALLER,
             #[cfg(target_os = "macos")]
             Self::Bundle(_) => asset.ends_with("-macos.dmg"),
             #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -74,10 +100,7 @@ impl Install {
     pub(super) fn prepare(&self, download: tempfile::TempPath) -> Result<PathBuf> {
         match self {
             #[cfg(target_os = "windows")]
-            Self::Setup => download
-                .keep()
-                .map_err(std::io::Error::from)
-                .context("cannot keep the installer"),
+            Self::Setup { .. } => isolate(download),
             #[cfg(target_os = "macos")]
             Self::Bundle(_) => unpack_bundle(&download, &self.beside().context("no bundle")?),
             #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -89,14 +112,14 @@ impl Install {
     /// Puts a prepared update in place of the running copy and arranges for the new one to
     /// start once this process has quit, which the caller does right after. On Windows the
     /// installer does both, and asks for elevation when Sonora was installed for all users.
-    pub(super) fn swap(&self, prepared: &Path) -> Result<()> {
+    pub(super) fn swap(&self, held: &Held) -> Result<()> {
         match self {
             #[cfg(target_os = "windows")]
-            Self::Setup => setup(prepared),
+            Self::Setup { shared, .. } => setup(&held.path, *shared),
             #[cfg(target_os = "macos")]
-            Self::Bundle(bundle) => swap_bundle(prepared, bundle),
+            Self::Bundle(bundle) => swap_bundle(&held.path, bundle),
             #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-            Self::AppImage(image) => swap_image(prepared, image),
+            Self::AppImage(image) => swap_image(&held.path, image),
             Self::Managed => anyhow::bail!("a package manager updates this copy of sonora"),
         }
     }
@@ -114,11 +137,61 @@ impl Install {
         }
     }
 
-    /// Prepares the downloaded asset and puts it in place at once.
-    pub(super) fn apply(&self, download: tempfile::TempPath) -> Result<()> {
+    /// Prepares the downloaded asset and puts it in place at once. `checksum` is the one the
+    /// release lists for it.
+    pub(super) fn apply(&self, download: tempfile::TempPath, checksum: &str) -> Result<()> {
         let prepared = self.prepare(download)?;
-        self.swap(&prepared)
+        self.swap(&Held::open(&prepared, checksum)?)
     }
+}
+
+/// A prepared update that matched its checksum. On Windows no other program can change, move or
+/// delete the file while this lives, nor while the installer started from it runs.
+pub(super) struct Held {
+    path: PathBuf,
+    _file: Option<File>,
+}
+
+impl Held {
+    /// Opens a prepared update and refuses one that does not have `checksum`. An unpacked macOS
+    /// bundle is a folder with no checksum of its own and is taken as it is. Blocks on the disk.
+    pub(super) fn open(prepared: &Path, checksum: &str) -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        if prepared.is_dir() {
+            return Ok(Self {
+                path: prepared.to_path_buf(),
+                _file: None,
+            });
+        }
+        let mut file = lock(prepared).context("cannot open the prepared update")?;
+        let mut hasher = Sha256::new();
+        let mut chunk = vec![0; 64 * 1024];
+        loop {
+            let read = file
+                .read(&mut chunk)
+                .context("cannot read the prepared update")?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&chunk[..read]);
+        }
+        if hex(&hasher.finalize()) != checksum {
+            anyhow::bail!("the prepared update does not match its checksum");
+        }
+        #[cfg(target_os = "windows")]
+        let path = real_path(&file).context("cannot locate the prepared update")?;
+        #[cfg(not(target_os = "windows"))]
+        let path = prepared.to_path_buf();
+        Ok(Self {
+            path,
+            _file: Some(file),
+        })
+    }
+}
+
+/// Spells a digest the way `SHA256SUMS` does.
+pub(super) fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Deletes a file or a folder with everything in it. One that is already gone, or that another
@@ -142,7 +215,10 @@ fn detect() -> Install {
         .and_then(|exe| Some(exe.parent()?.join(UNINSTALLER)))
         .is_some_and(|uninstaller| uninstaller.exists());
     match installed {
-        true => Install::Setup,
+        true => Install::Setup {
+            shared: for_everyone(),
+            elevated: elevated(),
+        },
         false => Install::Managed,
     }
 }
@@ -213,13 +289,141 @@ fn writable(folder: &Path) -> bool {
     unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
 }
 
+#[cfg(not(target_os = "windows"))]
+fn lock(path: &Path) -> std::io::Result<File> {
+    File::open(path)
+}
+
+/// Opens a file so that others may only read it. The installer inherits the handle, which keeps
+/// the file as it is after Sonora quits, while the user still answers the elevation prompt.
+#[cfg(target_os = "windows")]
+fn lock(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    let file = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)?;
+    // SAFETY: the handle belongs to `file`, which is open.
+    let inherited = unsafe {
+        SetHandleInformation(
+            file.as_raw_handle(),
+            HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+        )
+    };
+    match inherited {
+        0 => Err(std::io::Error::last_os_error()),
+        _ => Ok(file),
+    }
+}
+
+/// Where an open file really is, with every link on the way resolved. Windows refuses to rename
+/// the folders above an open file, so this path keeps naming it.
+#[cfg(target_os = "windows")]
+fn real_path(file: &File) -> Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW,
+    };
+
+    let mut buffer = vec![0u16; 32 * 1024];
+    // SAFETY: the handle is open and the length is that of the buffer.
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            FILE_NAME_NORMALIZED,
+        )
+    } as usize;
+    if length == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let path = buffer.get(..length).context("the path is too long")?;
+    let path = std::ffi::OsString::from_wide(path)
+        .into_string()
+        .ok()
+        .context("the path is not valid unicode")?;
+    local_path(&path)
+}
+
+/// Drops the verbatim prefix Windows spells an open file's path with, which the elevation prompt
+/// does not take. A file on a network share is refused, since its server may ignore the lock on
+/// it and answer the installer with other bytes than it answered the checksum with.
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn local_path(verbatim: &str) -> Result<PathBuf> {
+    let path = verbatim.strip_prefix(r"\\?\").unwrap_or(verbatim);
+    if path.starts_with(r"\\") || path.starts_with(r"UNC\") {
+        anyhow::bail!("the update lies on a network share");
+    }
+    Ok(PathBuf::from(path))
+}
+
+/// Moves the downloaded installer into a new folder of its own, since the installer may load
+/// libraries that lie beside it. Returns its new path.
+#[cfg(target_os = "windows")]
+fn isolate(download: tempfile::TempPath) -> Result<PathBuf> {
+    let parent = download.parent().context("the installer has no folder")?;
+    let folder = tempfile::Builder::new()
+        .prefix("setup-")
+        .tempdir_in(parent)
+        .context("cannot make a folder for the installer")?;
+    let installer = folder.path().join(INSTALLER);
+    download
+        .persist(&installer)
+        .map_err(|error| error.error)
+        .context("cannot keep the installer")?;
+    let _ = folder.keep();
+    Ok(installer)
+}
+
+/// Whether this process runs with administrator rights that User Account Control keeps from the
+/// user's other programs. Where it is turned off every program has the same rights, which does
+/// not count. A failure to find out counts as elevated.
+#[cfg(target_os = "windows")]
+fn elevated() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION_TYPE, TOKEN_QUERY, TokenElevationType,
+        TokenElevationTypeFull,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: the pseudo handle of the current process needs no closing, and `token` is a live
+    // out pointer.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return true;
+    }
+    let mut kind: TOKEN_ELEVATION_TYPE = 0;
+    let mut length = 0u32;
+    // SAFETY: `kind` is as large as the length passed, and the token is open until closed below.
+    let read = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevationType,
+            (&raw mut kind).cast(),
+            size_of::<TOKEN_ELEVATION_TYPE>() as u32,
+            &mut length,
+        )
+    };
+    // SAFETY: the token was opened above and is not used again.
+    unsafe { CloseHandle(token) };
+    read == 0 || kind == TokenElevationTypeFull
+}
+
 /// Runs the Inno Setup installer silently. It waits for Sonora to quit, upgrades it and starts
 /// it again. It is told which install to upgrade, since left to itself it picks whichever
 /// earlier install it finds first. An install for all users makes the installer ask for
 /// elevation.
 #[cfg(target_os = "windows")]
-fn setup(installer: &Path) -> Result<()> {
-    let scope = match for_everyone() {
+fn setup(installer: &Path, shared: bool) -> Result<()> {
+    let scope = match shared {
         true => "/ALLUSERS",
         false => "/CURRENTUSER",
     };
