@@ -76,6 +76,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Touchpad scrolling on Windows scrolls the page instead of dragging it.
 - Date liked shows when you favorited a song.
 - A liked YouTube Music video keeps its heart after a refresh.
 - Now playing no longer darkens along its right and bottom edges.

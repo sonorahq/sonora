@@ -12,6 +12,8 @@ mod gestures;
 mod http;
 mod logging;
 mod memory;
+#[cfg(windows)]
+mod pointer;
 mod single;
 #[cfg(windows)]
 mod thumbbar;
@@ -689,6 +691,7 @@ fn open_window(cx: &mut App) -> gpui::Task<()> {
             #[cfg(windows)]
             if let Some(handle) = handle {
                 app_icon::install(handle);
+                pointer::install(handle);
                 thumbbar::install(window.window_handle().window_id(), handle, cx);
             }
             #[cfg(windows)]
