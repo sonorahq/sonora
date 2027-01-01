@@ -3382,9 +3382,15 @@ impl Library {
     pub fn remove_tracks_from_playlist(
         &mut self,
         playlist_id: ItemId,
-        rows: Vec<TrackId>,
+        mut rows: Vec<TrackId>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if rows.is_empty() {
+            return true;
+        }
+        // The provider can still return copies that an earlier removal is holding for Undo.
+        let withheld = self.withheld(&playlist_id);
+        rows.retain(|track| !withheld.contains(track));
         if rows.is_empty() {
             return true;
         }
@@ -5218,6 +5224,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    mod removals;
     use std::cell::Cell;
     use std::sync::atomic::{AtomicBool, Ordering};
 
