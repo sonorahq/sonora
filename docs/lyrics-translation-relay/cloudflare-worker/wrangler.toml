@@ -1,0 +1,10 @@
+# The Cloudflare Worker that relays Sonora's lyric translations to Gemini.
+# Deploy it with `npx wrangler deploy`, after setting the two secrets:
+#   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put RELAY_KEY
+# Secrets never go in this file.
+
+name = "sonora-lyrics-relay"
+main = "worker.js"
+compatibility_date = "2026-11-30"
+workers_dev = true

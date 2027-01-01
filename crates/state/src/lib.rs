@@ -60,6 +60,7 @@ mod sponsorblock;
 mod tags;
 mod tally;
 mod toast;
+pub mod translate;
 mod updates;
 mod usage;
 mod vault;
@@ -144,9 +145,9 @@ pub use session::{ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
     AccountIcon, AppSettings, ConnectName, DiscordBadge, DiscordDisplay, DiscordName, FilterValue,
     FullscreenControlsAutohide, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT,
-    SeekBarStyle, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
-    equalizer_profile_label, mini_player_placement, remember_mini_player, remember_window,
-    window_placement,
+    SeekBarStyle, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, TranslationKeyState,
+    VisualizerScreens, equalizer_profile_label, mini_player_placement, remember_mini_player,
+    remember_window, window_placement,
 };
 pub use signal::{Following, Signal};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
@@ -402,6 +403,7 @@ pub fn init(
         let mut settings = AppSettings::load(database.clone());
         settings.watch_files(cx);
         accent::watch(cx);
+        settings.load_translation_keys(cx);
         settings.report_broken(cx);
         settings.save_state_on_quit(cx);
         settings

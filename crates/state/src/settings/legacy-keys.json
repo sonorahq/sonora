@@ -101,5 +101,10 @@
   "scrobble_percent": "scrobbling.percent",
   "scrobble_four_minutes": "scrobbling.four_minutes",
   "panels": "panels",
-  "keybinds": "keybinds"
+  "keybinds": "keybinds",
+  "lyrics_translation_enabled": "lyrics.translation_enabled",
+  "translation_provider": "lyrics.translation_provider",
+  "translation_base_url": "lyrics.translation_base_url",
+  "translation_model": "lyrics.translation_model",
+  "translation_language": "lyrics.translation_language"
 }
