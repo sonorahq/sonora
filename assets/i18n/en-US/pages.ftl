@@ -1,3 +1,50 @@
+# listening stats
+stats-eyebrow = On this device
+stats-range = Time range
+stats-range-week = Last 7 days
+stats-range-month = Last 30 days
+stats-range-all = All kept plays
+stats-loading = Adding up your plays…
+stats-empty = Play a few songs and your listening stats will show up here.
+stats-kept = These figures come from the plays Sonora has kept on this device.
+stats-plays-label = Plays
+stats-time-label = Listened
+stats-tracks-label = Songs
+stats-artists-label = Artists
+stats-albums-label = Albums
+stats-streak-label = Streak
+stats-today-label = Today
+stats-none = None yet
+stats-top-tracks = Top songs
+stats-top-artists = Top artists
+stats-top-albums = Top albums
+stats-by-day = Plays by day
+stats-by-hour = Plays by hour
+stats-day-mon = Mon
+stats-day-tue = Tue
+stats-day-wed = Wed
+stats-day-thu = Thu
+stats-day-fri = Fri
+stats-day-sat = Sat
+stats-day-sun = Sun
+stats-plays =
+    { $count ->
+        [one] { $count } play
+       *[other] { $count } plays
+    }
+stats-streak =
+    { $count ->
+        [one] { $count } day
+       *[other] { $count } days
+    }
+stats-home-title = This week
+stats-home-open = See stats
+island-label = Now playing, { $title }
+island-toggle = Show or hide playback controls
+island-today = { $time } today
+island-window-title = Now playing
+home-stats-empty = Play something to start a listening streak.
+
 members-title = Members
 members-empty = Start or join a Session to see who is listening with you
 members-picked = Queued the song playing now

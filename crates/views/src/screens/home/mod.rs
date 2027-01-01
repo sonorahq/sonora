@@ -6,12 +6,13 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, MouseDownEvent, Pixels, Point, Render, ScrollHandle,
-    WeakEntity, Window, div,
+    SharedString, WeakEntity, Window, div,
 };
 use i18n::t;
 use music::GenreItem;
-use state::{Home, Network, Playback, PlaybackStatus, Sonora};
-use ui::{ActiveTheme as _, Lazy, Mode, Popup, Scrollbar, Steady};
+use router::{Destination, navigate};
+use state::{Home, Network, Playback, PlaybackStatus, Sonora, StatsRange, listening_stats};
+use ui::{ActiveTheme as _, Button, Label, Lazy, Mode, Popup, Scrollbar, Steady, runtime};
 
 use crate::shared::page::Page;
 use crate::shared::picks::Picks;
@@ -51,6 +52,8 @@ impl HomeView {
 
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let history = Sonora::global(cx).history.clone();
+        cx.observe(&history, |_, _, cx| cx.notify()).detach();
 
         let shelves = cx.new(|_| Shelves::new("home-shelf", playback.clone()));
         cx.observe(&shelves, |_, _, cx| cx.notify()).detach();
@@ -197,12 +200,69 @@ impl Render for HomeView {
                     .flex()
                     .flex_col()
                     .gap_8()
+                    .child(home_stats(cx))
                     .child(ui::held("home-quick-picks", picks))
                     .children(shelves),
             )
             .when_some(context_menu, |this, menu| this.child(menu))
             .into_any_element()
     }
+}
+
+fn home_stats(cx: &App) -> impl IntoElement {
+    let theme = *cx.theme();
+    let stats = listening_stats(
+        Sonora::global(cx).history.read(cx).tracks(),
+        StatsRange::Week,
+        jiff::Timestamp::now(),
+        &jiff::tz::TimeZone::system(),
+    );
+    let detail = match stats.plays {
+        0 => t!("home-stats-empty"),
+        _ => SharedString::from(format!(
+            "{} · {}",
+            t!("stats-plays", count = stats.plays as i64),
+            runtime(stats.listened)
+        )),
+    };
+    let top = stats
+        .top_artists
+        .first()
+        .map(|artist| SharedString::from(artist.name.clone()));
+
+    div()
+        .id("home-stats")
+        .role(Role::Group)
+        .aria_label(t!("stats-home-title"))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .p_3()
+        .rounded(theme.radius)
+        .bg(theme.secondary)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w_0()
+                .child(Label::new(t!("stats-home-title")).eyebrow())
+                .child(Label::new(detail))
+                .when_some(top, |this, artist| {
+                    this.child(
+                        Label::new(artist)
+                            .text_color(theme.muted_foreground)
+                            .text_size(theme.text(ui::Text::Small)),
+                    )
+                }),
+        )
+        .child(
+            Button::new("home-open-stats")
+                .secondary()
+                .label(t!("stats-home-open"))
+                .on_click(|_, _, cx| navigate(Destination::Stats, cx)),
+        )
 }
 
 fn open_item_menu(

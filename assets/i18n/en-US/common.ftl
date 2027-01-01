@@ -59,6 +59,7 @@ runtime-hours = { $hours }h { $minutes }m
 
 # navigation
 nav-history = Recents
+nav-stats = Stats
 nav-releases = New Releases
 nav-home = Home
 nav-new = Editors' Picks

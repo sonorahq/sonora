@@ -42,6 +42,7 @@ pub enum Item {
     Picks,
     Releases,
     History,
+    Stats,
     Settings,
     Songs,
     Albums,
@@ -150,11 +151,12 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Home,
         Self::Search,
         Self::Picks,
         Self::Releases,
+        Self::Stats,
         Self::History,
         Self::Settings,
         Self::Songs,
@@ -189,6 +191,7 @@ impl Item {
             Self::Picks => "new",
             Self::Releases => "releases",
             Self::History => "history",
+            Self::Stats => "stats",
             Self::Settings => "settings",
             Self::Songs => "songs",
             Self::Albums => "albums",
@@ -249,7 +252,7 @@ impl Default for Panels {
                 vec![Back, Forward, Refresh],
                 Vec::new(),
                 vec![Account, MiniPlayer],
-                vec![Home, Search, History],
+                vec![Home, Search, Stats, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
                 vec![Sessions, Comments, Lyrics, Queue],
                 vec![Fullscreen],

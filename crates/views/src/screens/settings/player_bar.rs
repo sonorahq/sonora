@@ -4,7 +4,10 @@ use gpui::{
     relative,
 };
 use i18n::t;
-use state::{PlayerBarIsland, PlayerBarLayout, SeekBarStyle};
+use state::{
+    DynamicIslandAnchor, DynamicIslandPlace, DynamicIslandSize, PlayerBarIsland, PlayerBarLayout,
+    SeekBarStyle,
+};
 use ui::{ActiveTheme as _, OptionCard, Smooth as _, Switch};
 
 use super::rows::{Announced as _, grid};
@@ -31,6 +34,12 @@ impl SettingsView {
             Group::untitled().cards(Slot::PlayerBarLayout).rows([
                 Slot::PlayerBarIsland,
                 Slot::PlayerBarIslandPage,
+                Slot::DynamicIsland,
+                Slot::DynamicIslandPlace,
+                Slot::DynamicIslandAnchor,
+                Slot::DynamicIslandSize,
+                Slot::DynamicIslandToday,
+                Slot::DynamicIslandOpen,
                 Slot::PlayerBarTransparent,
             ]),
             Group::new("settings-seek-bar-style")
@@ -170,6 +179,124 @@ impl SettingsView {
                     }),
             )
             .into_any_element()
+    }
+
+    pub(super) fn dynamic_island_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).dynamic_island();
+        Row::switch(
+            t!("settings-dynamic-island"),
+            Switch::new("dynamic-island", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_dynamic_island(!on, cx));
+            })),
+        )
+        .detail(t!("settings-dynamic-island-detail"))
+        .into_any_element()
+    }
+
+    pub(super) fn dynamic_island_place_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let settings = self.settings.read(cx);
+        let on = settings.dynamic_island();
+        let chosen = settings.dynamic_island_place();
+        let choices = ui::TabBar::segmented(
+            "dynamic-island-place",
+            DynamicIslandPlace::ALL.map(|place| (place, i18n::lookup(place.key(), None))),
+            chosen,
+            cx.listener(|this, place: &DynamicIslandPlace, _, cx| {
+                let place = *place;
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_dynamic_island_place(place, cx)
+                });
+            }),
+        )
+        .flex_none();
+        Row::new(
+            t!("settings-dynamic-island-place"),
+            choices
+                .name(t!("settings-dynamic-island-place"))
+                .into_any_element(),
+        )
+        .detail(match on {
+            true => t!("settings-dynamic-island-place-detail"),
+            false => t!("settings-dynamic-island-needs-island"),
+        })
+        .into_any_element()
+    }
+
+    pub(super) fn dynamic_island_anchor_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).dynamic_island_anchor();
+        let choices = ui::TabBar::segmented(
+            "dynamic-island-anchor",
+            DynamicIslandAnchor::ALL.map(|anchor| (anchor, i18n::lookup(anchor.key(), None))),
+            chosen,
+            cx.listener(|this, anchor: &DynamicIslandAnchor, _, cx| {
+                let anchor = *anchor;
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_dynamic_island_anchor(anchor, cx)
+                });
+            }),
+        )
+        .flex_none();
+        Row::new(
+            t!("settings-dynamic-island-anchor"),
+            choices
+                .name(t!("settings-dynamic-island-anchor"))
+                .into_any_element(),
+        )
+        .detail(t!("settings-dynamic-island-anchor-detail"))
+        .into_any_element()
+    }
+
+    pub(super) fn dynamic_island_size_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).dynamic_island_size();
+        let choices = ui::TabBar::segmented(
+            "dynamic-island-size",
+            DynamicIslandSize::ALL.map(|size| (size, i18n::lookup(size.key(), None))),
+            chosen,
+            cx.listener(|this, size: &DynamicIslandSize, _, cx| {
+                let size = *size;
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_dynamic_island_size(size, cx)
+                });
+            }),
+        )
+        .flex_none();
+        Row::new(
+            t!("settings-dynamic-island-size"),
+            choices
+                .name(t!("settings-dynamic-island-size"))
+                .into_any_element(),
+        )
+        .detail(t!("settings-dynamic-island-size-detail"))
+        .into_any_element()
+    }
+
+    pub(super) fn dynamic_island_today_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).dynamic_island_today();
+        Row::switch(
+            t!("settings-dynamic-island-today"),
+            Switch::new("dynamic-island-today", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_dynamic_island_today(!on, cx);
+                });
+            })),
+        )
+        .detail(t!("settings-dynamic-island-today-detail"))
+        .into_any_element()
+    }
+
+    pub(super) fn dynamic_island_open_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).dynamic_island_open();
+        Row::switch(
+            t!("settings-dynamic-island-open"),
+            Switch::new("dynamic-island-open", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.update(cx, |settings, cx| {
+                    settings.set_dynamic_island_open(!on, cx);
+                });
+            })),
+        )
+        .detail(t!("settings-dynamic-island-open-detail"))
+        .into_any_element()
     }
 
     /// Explains that transparency also moves the page behind the player bar. The switch stands

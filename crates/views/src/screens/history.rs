@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, Render, ScrollHandle, SharedString, Window, div};
 use i18n::t;
 use music::Track;
+use router::navigate;
 use state::{History, HistoryState, Playback, Sonora};
 use ui::{
     ActiveTheme as _, Button, Label, Listing as _, Modal, Scrollbar, TableDelegate, TableEvent,
@@ -130,6 +131,13 @@ impl HistoryView {
             .when(Stage::shown(cx), PageHero::shadowed)
             .eyebrow(t!("kind-playlist"))
             .meta(strip)
+            .action(
+                Button::new("history-open-stats")
+                    .secondary()
+                    .icon("icons/gauge.svg")
+                    .label(t!("nav-stats"))
+                    .on_click(|_, _, cx| navigate(router::Destination::Stats, cx)),
+            )
             .action(
                 Button::new("clear-history")
                     .secondary()

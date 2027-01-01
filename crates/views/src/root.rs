@@ -6,8 +6,8 @@ use gpui::{Pixels, Window, deferred, div};
 use input::{
     CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenAlbums, OpenArtists,
     OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch, OpenSettings,
-    OpenSongs, Refresh, ShowMembers, Throttle as _, ToggleComments, ToggleFullscreen, ToggleLyrics,
-    TogglePowerbar, ToggleQueue, ToggleSidebar, ToggleWindowFullscreen, ZoomWindow,
+    OpenSongs, OpenStats, Refresh, ShowMembers, Throttle as _, ToggleComments, ToggleFullscreen,
+    ToggleLyrics, TogglePowerbar, ToggleQueue, ToggleSidebar, ToggleWindowFullscreen, ZoomWindow,
 };
 use music::features::Playcounts;
 use music::{Circle, TrackId};
@@ -26,8 +26,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
-    TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled, Wallpaper,
+    Busy, DynamicIsland, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin,
+    ThemeInvite, TitleBar, TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled, Wallpaper,
 };
 use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
@@ -52,7 +52,7 @@ use crate::shells::workspace::Workspace;
 use crate::{
     Adaptive, ArtistSongsView, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView,
     GenreView, HistoryView, HomeView, LibraryView, LoginView, PeopleView, ReleasesView,
-    SettingsView, SongView, UserView,
+    SettingsView, SongView, StatsView, UserView,
 };
 
 /// How long a page has to be up before what starting or the page before it left behind is freed.
@@ -72,6 +72,7 @@ const TOAST_LAYER: usize = 1;
 struct Screens {
     home: Entity<HomeView>,
     history: Entity<HistoryView>,
+    stats: Entity<StatsView>,
     releases: Entity<ReleasesView>,
     customize: Entity<CustomizeView>,
     library: Entity<LibraryView>,
@@ -203,6 +204,7 @@ pub struct Root {
     io: Io,
     login: Entity<LoginView>,
     title_bar: Entity<TitleBar>,
+    island: Entity<DynamicIsland>,
     ambient: Entity<Ambient>,
     /// The question before a Jam link is joined, drawn over whichever shell is up so a link
     /// opened in fullscreen is answered there.
@@ -272,6 +274,8 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> Self {
         window.replay_root();
+        let island_settings = Sonora::global(cx).settings.clone();
+        cx.observe(&island_settings, |_, _, cx| cx.notify()).detach();
         cx.observe(&session, |this, session, cx| {
             if matches!(session.read(cx).state(), SessionState::SignedOut) {
                 this.navigation_transition = None;
@@ -333,6 +337,7 @@ impl Root {
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
+        let stats = cx.new(|cx| StatsView::new(Sonora::global(cx).history.clone(), cx));
         let releases = Sonora::global(cx).releases.clone();
         let releases = cx.new(|cx| ReleasesView::new(releases, playback.clone(), cx));
         let radio = cx.new(|cx| RadioView::new(playback.clone(), window, cx));
@@ -484,6 +489,7 @@ impl Root {
             io,
             login,
             title_bar,
+            island: cx.new(DynamicIsland::new),
             shells: Shells {
                 workspace,
                 fullscreen,
@@ -504,6 +510,7 @@ impl Root {
             screens: Screens {
                 home,
                 history,
+                stats,
                 releases,
                 customize,
                 library: library_view,
@@ -895,7 +902,7 @@ impl Root {
                 let home = self.screens.home.clone();
                 Box::new(move |cx| home.read(cx).is_loading(cx))
             }
-            Destination::History => {
+            Destination::History | Destination::Stats => {
                 let history = Sonora::global(cx).history.clone();
                 Box::new(move |cx| matches!(history.read(cx).state(), HistoryState::Loading))
             }
@@ -963,7 +970,7 @@ impl Root {
         let library = Sonora::global(cx).library.clone();
         match destination {
             Destination::Home => self.screens.home.update(cx, |home, cx| home.refresh(cx)),
-            Destination::History => {
+            Destination::History | Destination::Stats => {
                 let history = Sonora::global(cx).history.clone();
                 history.update(cx, |history, cx| history.reload(cx));
             }
@@ -1276,6 +1283,11 @@ impl Root {
                 history.update(cx, |history, cx| history.refresh(cx));
                 toolbar = Some(history.read(cx).toolbar());
                 history.into()
+            }
+            Destination::Stats => {
+                let stats = self.screens.stats.clone();
+                stats.update(cx, |stats, cx| stats.refresh(cx));
+                stats.into()
             }
             Destination::Releases => {
                 let releases = self.screens.releases.clone();
@@ -1941,6 +1953,7 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.open_settings(cx)))
             .on_action(|_: &OpenHome, _, cx| navigate(Destination::Home, cx))
             .on_action(|_: &OpenHistory, _, cx| navigate(Destination::History, cx))
+            .on_action(|_: &OpenStats, _, cx| navigate(Destination::Stats, cx))
             .on_action(|_: &OpenSongs, _, cx| navigate(Destination::Library(LibraryTab::Songs), cx))
             .on_action(|_: &OpenAlbums, _, cx| {
                 navigate(Destination::Library(LibraryTab::Albums), cx)
@@ -2016,7 +2029,14 @@ impl Render for Root {
                         ),
                     ),
             )
-            .when(!show_sign_in, |this| this.child(shell));
+            .when(!show_sign_in, |this| this.child(shell))
+            .when(
+                !show_sign_in
+                    && matches!(self.view, RootView::Workspace)
+                    && Sonora::global(cx).settings.read(cx).dynamic_island_place()
+                        == state::DynamicIslandPlace::Window,
+                |this| this.child(self.island.clone()),
+            );
         // A closed menu or dialog fades out here, over everything else in the window.
         let root = root.child(ui::lingers());
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]

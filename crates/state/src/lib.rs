@@ -53,6 +53,7 @@ mod signal;
 mod soloist;
 mod song;
 mod sponsorblock;
+mod stats;
 mod tags;
 mod tally;
 mod toast;
@@ -133,8 +134,9 @@ pub use seeking::{Place, Scrub};
 pub use session::{ProviderInfo, Session, SessionEvent, SessionState, Source};
 pub use settings::{
     AccountIcon, AppSettings, ConnectName, DiscordBadge, DiscordDisplay, DiscordName, FilterValue,
-    FullscreenControlsAutohide, PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT,
-    SeekBarStyle, SideTab, ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
+    DynamicIslandAnchor, DynamicIslandPlace, DynamicIslandSize, FullscreenControlsAutohide,
+    PageWidth, PlayerBarIsland, PlayerBarLayout, Reloaded, SYSTEM_FONT, SeekBarStyle, SideTab,
+    ThemeFamily, ThemeOffer, ThemeVariant, VisualizerScreens,
     equalizer_profile_label, mini_player_placement, remember_mini_player, remember_window,
     window_placement,
 };
@@ -142,6 +144,7 @@ pub use signal::{Following, Signal};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
 pub use sponsorblock::SponsorBlock;
+pub use stats::{ListeningStats, RankedPlay, StatsRange, listening_stats};
 pub use tags::{TagState, Tags};
 pub use tally::Tally;
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
