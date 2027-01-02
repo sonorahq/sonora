@@ -273,6 +273,7 @@ impl Tool for Library {
     fn label(&self) -> &'static str {
         match self.0 {
             LibraryTab::Songs => NavEntry::Songs.key(),
+            LibraryTab::LikedSongs => "library-liked-songs",
             LibraryTab::Albums => NavEntry::Albums.key(),
             LibraryTab::Artists => NavEntry::Artists.key(),
             LibraryTab::Playlists => NavEntry::Playlists.key(),

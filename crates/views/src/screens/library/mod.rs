@@ -51,6 +51,7 @@ impl From<LibraryTab> for Section {
     fn from(tab: LibraryTab) -> Self {
         match tab {
             LibraryTab::Songs => Section::Songs,
+            LibraryTab::LikedSongs => Section::LikedSongs,
             LibraryTab::Albums => Section::Albums,
             LibraryTab::Playlists => Section::Playlists,
             LibraryTab::Artists => Section::Artists,
@@ -64,6 +65,7 @@ impl From<LibraryTab> for Section {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Songs,
+    LikedSongs,
     Albums,
     Playlists,
     Artists,
@@ -95,12 +97,19 @@ enum DeckKey {
 }
 
 impl Section {
-    const ALL: [Self; 4] = [Self::Songs, Self::Albums, Self::Playlists, Self::Artists];
+    const ALL: [Self; 5] = [
+        Self::Songs,
+        Self::Albums,
+        Self::Playlists,
+        Self::Artists,
+        Self::LikedSongs,
+    ];
 
     /// The settings key a section's layout is stored under.
     fn key(self) -> &'static str {
         match self {
             Section::Songs => "songs",
+            Section::LikedSongs => "liked-songs",
             Section::Albums => "albums",
             Section::Playlists => "playlists",
             Section::Artists => "artists",
@@ -109,7 +118,7 @@ impl Section {
 
     fn mode(self) -> Mode {
         match self {
-            Section::Songs => Mode::List,
+            Section::Songs | Section::LikedSongs => Mode::List,
             Section::Albums | Section::Playlists | Section::Artists => Mode::Grid,
         }
     }
@@ -120,15 +129,17 @@ impl Section {
             Section::Albums => 1,
             Section::Playlists => 2,
             Section::Artists => 3,
+            Section::LikedSongs => 4,
         }
     }
 
     fn listing(self) -> bool {
-        self == Section::Songs
+        matches!(self, Section::Songs | Section::LikedSongs)
     }
 
     fn vacancy(self, shelf: Shelf, shape: Shape) -> &'static str {
         match (shelf, shape, self) {
+            (_, _, Section::LikedSongs) => "library-no-songs",
             (Shelf::Local, _, Section::Songs) => "library-no-local-songs",
             (Shelf::Local, _, Section::Albums) => "library-no-local-albums",
             (Shelf::Local, _, Section::Playlists) => "library-no-local-playlists",
@@ -145,7 +156,7 @@ impl Section {
 
     fn glyph(self, shape: Shape) -> &'static str {
         match (self, shape) {
-            (Section::Songs, Shape::Saved) => "icons/heart.svg",
+            (Section::LikedSongs, _) | (Section::Songs, Shape::Saved) => "icons/heart.svg",
             (Section::Songs, Shape::Catalog(_)) => LibraryTab::Songs.icon(),
             (Section::Albums, _) => LibraryTab::Albums.icon(),
             (Section::Playlists, _) => LibraryTab::Playlists.icon(),
@@ -155,7 +166,7 @@ impl Section {
 
     fn part(self) -> LibraryPart {
         match self {
-            Section::Songs => LibraryPart::Tracks,
+            Section::Songs | Section::LikedSongs => LibraryPart::Tracks,
             Section::Albums => LibraryPart::Albums,
             Section::Playlists => LibraryPart::Playlists,
             Section::Artists => LibraryPart::Artists,
@@ -163,34 +174,54 @@ impl Section {
     }
 }
 
-/// The queue origin of a song played from the library: the streaming favorites while the
-/// streaming shelf has songs, and the local files once it is only those.
-fn origin(library: &Library) -> Origin {
-    match library.state(Shelf::Streaming).tracks().is_empty() {
-        true => Origin::local(),
-        false => Origin::saved(),
-    }
+/// When Songs presents the same list as the Liked Songs pin, they share playback controls.
+fn favorites_only(shape: Shape, local: &[Track]) -> bool {
+    shape == Shape::Saved && local.is_empty()
 }
 
-/// The songs of both shelves, the streaming ones first.
+fn origin(section: Section, shape: Shape, streaming: &[Track], local: &[Track]) -> Origin {
+    if section == Section::LikedSongs {
+        return Origin::favorites();
+    }
+    if streaming.is_empty() {
+        return Origin::local();
+    }
+    if favorites_only(shape, local) {
+        return Origin::favorites();
+    }
+    Origin::saved()
+}
+
+/// The ordinary songs table blends both shelves. The pinned view reads the account's favorites.
 struct ShelfTracks {
     library: Entity<Library>,
+    liked: bool,
 }
 
 impl Tracks for ShelfTracks {
     fn tracks<'a>(&self, cx: &'a App) -> Joined<'a, Track> {
-        blend::joined(self.library.read(cx), LibraryState::tracks)
+        let library = self.library.read(cx);
+        if self.liked {
+            library.liked_tracks(Shelf::Streaming).into()
+        } else {
+            blend::joined(library, LibraryState::tracks)
+        }
     }
 
     fn is_loading(&self, cx: &App) -> bool {
-        loading(&self.library, Section::Songs, cx)
+        let section = if self.liked {
+            Section::LikedSongs
+        } else {
+            Section::Songs
+        };
+        loading(&self.library, section, cx)
     }
 
     /// The streaming shelf's order, only while no local file shares the page, since a mixed page
     /// has no one order to follow.
     fn arrival(&self, cx: &App) -> Option<Arrival> {
         let library = self.library.read(cx);
-        if !library.state(Shelf::Local).tracks().is_empty() {
+        if !self.liked && !library.state(Shelf::Local).tracks().is_empty() {
             return None;
         }
         Sonora::global(cx)
@@ -223,10 +254,16 @@ impl Tracks for ShelfTracks {
 
 /// Whether a section is still waiting for rows from either shelf.
 fn loading(library: &Entity<Library>, section: Section, cx: &App) -> bool {
-    blend::waiting(library.read(cx), section.part(), cx)
+    if section == Section::LikedSongs {
+        library
+            .read(cx)
+            .waiting_for_liked_tracks(Shelf::Streaming, cx)
+    } else {
+        blend::waiting(library.read(cx), section.part(), cx)
+    }
 }
 
-/// The four pages of the library, which list the streaming account and the local files together.
+/// The library pages, including the account favorites opened from a pin.
 pub struct LibraryView {
     library: Entity<Library>,
     settings: Entity<AppSettings>,
@@ -235,7 +272,7 @@ pub struct LibraryView {
     /// The listed duration is reused until the song table rebuilds its rows.
     duration: Cell<Option<(u64, Duration)>>,
     section: Section,
-    views: [Mode; 4],
+    views: [Mode; Section::ALL.len()],
     /// The mode the view toggle last offered to leave. A section without a grid keeps it, so
     /// the toggle folds away with the icon it showed rather than swapping it on the way out.
     toggled: Cell<Mode>,
@@ -246,22 +283,24 @@ pub struct LibraryView {
     cards_dirty: bool,
     /// The tables, by section slot, whose rows changed since they were last read. Only the
     /// shown section reads its rows again, and the others wait until they are shown.
-    stale: [bool; 4],
+    stale: [bool; Section::ALL.len()],
     /// What the filter field holds, and the tables, by section slot, that have not been
     /// filtered by it yet. Only the shown section filters as the listener types, and the others
     /// catch up when they are shown.
     query: String,
-    unqueried: [bool; 4],
+    unqueried: [bool; Section::ALL.len()],
+    /// The album cards drawn as views of their own, shared with the deck that draws them.
     card_scrollbar: Entity<Scrollbar>,
     scrollbar: Entity<Scrollbar>,
     songs: Entity<TableState<TrackSource>>,
+    liked_songs: Entity<TableState<TrackSource>>,
     albums: Entity<TableState<AlbumSource>>,
     playlists: Entity<TableState<PlaylistSource>>,
     artists: Entity<TableState<ArtistSource>>,
     context_menu: Option<(LibraryMenu, Point<Pixels>)>,
     toolbar: Entity<Toolbar>,
     popovers: Popovers,
-    sliders: [Sliders; 4],
+    sliders: [Sliders; Section::ALL.len()],
     me: WeakEntity<Self>,
 }
 
@@ -281,31 +320,45 @@ impl LibraryView {
         let id = cx.entity_id();
         let scrollbar = cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(id));
 
-        let songs = cx.new(|cx| {
-            let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
-            crate::shared::tracks::follow_downloads(cx);
-            let source = TrackSource::new(
-                SONGS_COLUMNS,
-                ShelfTracks {
-                    library: library.clone(),
-                },
-                playback.clone(),
-                playlist_scrollbar,
-                cx,
-            )
-            .from({
-                let library = library.clone();
-                move |cx| Some(origin(library.read(cx)))
+        let song_table = |section: Section, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let liked = section == Section::LikedSongs;
+                let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
+                crate::shared::tracks::follow_downloads(cx);
+                let source = TrackSource::new(
+                    SONGS_COLUMNS,
+                    ShelfTracks {
+                        library: library.clone(),
+                        liked,
+                    },
+                    playback.clone(),
+                    playlist_scrollbar,
+                    cx,
+                )
+                .from({
+                    let library = library.clone();
+                    move |cx| {
+                        let library = library.read(cx);
+                        Some(origin(
+                            section,
+                            library.shape(Shelf::Streaming),
+                            library.state(Shelf::Streaming).tracks(),
+                            library.state(Shelf::Local).tracks(),
+                        ))
+                    }
+                })
+                .with_liked(library.clone())
+                .shelved()
+                .table(cx.weak_entity());
+                let mut delegate = TableDelegate::new(source, width, cx)
+                    .with_column_menu(&["title"])
+                    .with_sort(TrackField::AddedAt, RECENT, cx);
+                TableMemory::of(section.key()).recall(&settings, &mut delegate, cx);
+                TableState::new(delegate, cx).follow(&scrollbar, cx)
             })
-            .with_liked(library.clone())
-            .shelved()
-            .table(cx.weak_entity());
-            let mut delegate = TableDelegate::new(source, width, cx)
-                .with_column_menu(&["title"])
-                .with_sort(TrackField::AddedAt, RECENT, cx);
-            TableMemory::of(Section::Songs.key()).recall(&settings, &mut delegate, cx);
-            TableState::new(delegate, cx).follow(&scrollbar, cx)
-        });
+        };
+        let songs = song_table(Section::Songs, cx);
+        let liked_songs = song_table(Section::LikedSongs, cx);
         let albums = cx.new(|cx| {
             let playlist_scrollbar = cx.new(|_| Scrollbar::inset().watching(id));
             let menu = ItemMenu::new(playlist_scrollbar, cx);
@@ -375,20 +428,27 @@ impl LibraryView {
         })
         .detach();
 
-        cx.subscribe(&songs, |this, _, event, cx| match event {
-            TableEvent::DoubleClicked(display) => this.play(*display, cx),
-            TableEvent::Activated(display) => this.tracks().play_or_toggle(*display, cx),
-            // on a saved shelf the list is the favorites, so removing one of its rows unstars it
-            TableEvent::Removed => {
-                if this.library.read(cx).shape(Shelf::Streaming) == Shape::Saved {
-                    let streaming =
-                        |track: &Track| track.id.as_ref().is_some_and(|id| !id.is_local());
-                    this.songs.drop_picked_if(streaming, cx);
+        for (section, table) in [
+            (Section::Songs, &songs),
+            (Section::LikedSongs, &liked_songs),
+        ] {
+            cx.subscribe(table, move |this, table, event, cx| match event {
+                TableEvent::DoubleClicked(display) => table.play(*display, cx),
+                TableEvent::Activated(display) => table.play_or_toggle(*display, cx),
+                // Removing a row from the streaming favorites unstars it.
+                TableEvent::Removed => {
+                    if section == Section::LikedSongs
+                        || this.library.read(cx).shape(Shelf::Streaming) == Shape::Saved
+                    {
+                        let streaming =
+                            |track: &Track| track.id.as_ref().is_some_and(|id| !id.is_local());
+                        table.drop_picked_if(streaming, cx);
+                    }
                 }
-            }
-            _ => this.persist(Section::Songs, cx),
-        })
-        .detach();
+                _ => this.persist(section, cx),
+            })
+            .detach();
+        }
 
         cx.subscribe(&albums, |this, _, event, cx| match event {
             TableEvent::DoubleClicked(display) | TableEvent::Activated(display) => {
@@ -445,12 +505,13 @@ impl LibraryView {
             card_heading: Pixels::ZERO,
             card_rows: Rc::from([]),
             cards_dirty: true,
-            stale: [false; 4],
+            stale: [false; Section::ALL.len()],
             query: String::new(),
-            unqueried: [false; 4],
+            unqueried: [false; Section::ALL.len()],
             card_scrollbar,
             scrollbar,
             songs,
+            liked_songs,
             albums,
             playlists,
             artists,
@@ -484,24 +545,30 @@ impl LibraryView {
     fn table(&self, section: Section) -> &dyn ui::Listing {
         match section {
             Section::Songs => &self.songs,
+            Section::LikedSongs => &self.liked_songs,
             Section::Albums => &self.albums,
             Section::Playlists => &self.playlists,
             Section::Artists => &self.artists,
         }
     }
 
-    fn tables(&self) -> [&dyn ui::Listing; 4] {
-        [&self.songs, &self.albums, &self.playlists, &self.artists]
+    fn tables(&self) -> [&dyn ui::Listing; Section::ALL.len()] {
+        Section::ALL.map(|section| self.table(section))
     }
 
     fn tracks(&self) -> &Entity<TableState<TrackSource>> {
-        &self.songs
+        if self.section == Section::LikedSongs {
+            &self.liked_songs
+        } else {
+            &self.songs
+        }
     }
 
     /// The shelf a new playlist goes to and whose words an empty page uses: the streaming
     /// account once there is one, and the local files before that.
     fn lead(&self, cx: &App) -> Shelf {
-        match Sonora::global(cx).session.read(cx).authenticated()
+        match self.section == Section::LikedSongs
+            || Sonora::global(cx).session.read(cx).authenticated()
             || self.library.read(cx).stocked(Shelf::Streaming)
         {
             true => Shelf::Streaming,
@@ -513,9 +580,11 @@ impl LibraryView {
     /// which is when the page calls itself Liked Songs.
     fn liked_only(&self, cx: &App) -> bool {
         let library = self.library.read(cx);
-        library.shape(Shelf::Streaming) == Shape::Saved
-            && library.state(Shelf::Local).tracks().is_empty()
-            && self.lead(cx) == Shelf::Streaming
+        self.section == Section::LikedSongs
+            || (favorites_only(
+                library.shape(Shelf::Streaming),
+                library.state(Shelf::Local).tracks(),
+            ) && self.lead(cx) == Shelf::Streaming)
     }
 
     fn persist(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -569,7 +638,9 @@ impl LibraryView {
     }
 
     fn note(&self, cx: &App) -> Option<Vacancy> {
-        if let Some(scanning) = self.scanning(cx) {
+        if self.section != Section::LikedSongs
+            && let Some(scanning) = self.scanning(cx)
+        {
             return Some(scanning);
         }
         if loading(&self.library, self.section, cx) {
@@ -586,6 +657,20 @@ impl LibraryView {
         // Offline mode lists only what was downloaded, and with nothing there it says why.
         if Network::offline(cx) {
             return Some(trouble::offline());
+        }
+        if self.section == Section::LikedSongs {
+            return Some(match library.liked_tracks_problem(Shelf::Streaming) {
+                Some(reason) => self.lost(
+                    "library-part-lost",
+                    t!("library-part-not-loaded"),
+                    reason,
+                    Shelf::Streaming,
+                    cx,
+                ),
+                None => Vacancy::new(t!("library-no-songs"))
+                    .spoken("library-vacancy")
+                    .icon(self.section.glyph(self.shape(cx))),
+            });
         }
         for shelf in [Shelf::Streaming, Shelf::Local] {
             match library.state(shelf) {
@@ -647,19 +732,24 @@ impl LibraryView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let liked = self.section == Section::LikedSongs;
         self.library.update(cx, |library, cx| {
             library.refresh(Shelf::Streaming, cx);
-            library.refresh(Shelf::Local, cx);
+            if !liked {
+                library.refresh(Shelf::Local, cx);
+            }
         });
     }
 
     /// Deals the Random sort of songs, albums and artists a new order, so a refresh of the page
     /// reshuffles them.
     pub fn reshuffle(&mut self, cx: &mut Context<Self>) {
-        self.songs.update(cx, |table, cx| {
-            table.delegate_mut().source_mut().reshuffle();
-            table.rebuild(cx);
-        });
+        for songs in [&self.songs, &self.liked_songs] {
+            songs.update(cx, |table, cx| {
+                table.delegate_mut().source_mut().reshuffle();
+                table.rebuild(cx);
+            });
+        }
         self.albums.update(cx, |table, cx| {
             table.delegate_mut().source_mut().reshuffle();
             table.rebuild(cx);
@@ -674,6 +764,7 @@ impl LibraryView {
 
     pub fn select(&mut self, section: Section, cx: &mut Context<Self>) {
         if self.section != section {
+            self.duration.set(None);
             self.scrollbar
                 .read(cx)
                 .scroll()
@@ -691,6 +782,7 @@ impl LibraryView {
         let count = self.table(self.section).row_count(cx);
         let (title, said) = match self.section {
             Section::Songs => (t!("nav-songs"), t!("count-songs", count = count)),
+            Section::LikedSongs => (t!("library-liked-songs"), t!("count-songs", count = count)),
             Section::Albums => (t!("nav-albums"), t!("count-albums", count = count)),
             Section::Playlists => (t!("nav-playlists"), t!("count-playlists", count = count)),
             Section::Artists => (t!("nav-artists"), t!("count-artists", count = count)),
@@ -709,20 +801,21 @@ impl LibraryView {
         // While the songs are still arriving, the providers' own totals are the count to show,
         // so it does not climb a page at a time. A filter counts what it kept, and a search,
         // which only finds songs, changes neither the count nor the runtime.
-        let count = match self.table(Section::Songs).narrowed(cx) {
-            true => listed,
-            false => {
-                let library = self.library.read(cx);
-                let coming: usize = [Shelf::Streaming, Shelf::Local]
-                    .into_iter()
-                    .filter_map(|shelf| {
-                        let expected = library.expected(shelf, Section::Songs.part())?;
-                        Some(expected.saturating_sub(library.state(shelf).tracks().len()))
-                    })
-                    .sum();
-                listed + coming
-            }
-        };
+        let count =
+            match self.section == Section::LikedSongs || self.table(self.section).narrowed(cx) {
+                true => listed,
+                false => {
+                    let library = self.library.read(cx);
+                    let coming: usize = [Shelf::Streaming, Shelf::Local]
+                        .into_iter()
+                        .filter_map(|shelf| {
+                            let expected = library.expected(shelf, Section::Songs.part())?;
+                            Some(expected.saturating_sub(library.state(shelf).tracks().len()))
+                        })
+                        .sum();
+                    listed + coming
+                }
+            };
         let revision = delegate.revision();
         let duration = match self.duration.get() {
             Some((cached, duration)) if cached == revision => duration,
@@ -779,10 +872,6 @@ impl LibraryView {
                         .ok();
                     })
             })
-    }
-
-    fn play(&mut self, display: usize, cx: &mut Context<Self>) {
-        self.tracks().play(display, cx);
     }
 
     fn open_album(&mut self, display: usize, cx: &mut Context<Self>) {
@@ -899,13 +988,13 @@ impl LibraryView {
 
     /// Marks every table's rows as out of date after the library changed. See `invalidate`.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        self.invalidate([true; 4], cx);
+        self.invalidate([true; Section::ALL.len()], cx);
     }
 
     /// Marks the tables `stale` picks, by section slot, as out of date. The shown section reads
     /// its rows again at once while the library page is on screen, and every other table waits
     /// for `freshen` to meet it, so a like does not sort four lists nobody is looking at.
-    fn invalidate(&mut self, stale: [bool; 4], cx: &mut Context<Self>) {
+    fn invalidate(&mut self, stale: [bool; Section::ALL.len()], cx: &mut Context<Self>) {
         self.cards_dirty = true;
         for section in Section::ALL {
             self.stale[section.slot()] |= stale[section.slot()];
@@ -1013,7 +1102,7 @@ impl LibraryView {
         let rebuilt = self.cards_dirty;
         if rebuilt {
             self.card_rows = match self.section {
-                Section::Songs => deck(&self.songs, columns, cx),
+                Section::Songs | Section::LikedSongs => deck(self.tracks(), columns, cx),
                 Section::Albums => deck(&self.albums, columns, cx),
                 Section::Playlists => deck(&self.playlists, columns, cx),
                 Section::Artists => deck(&self.artists, columns, cx),
@@ -1062,8 +1151,8 @@ impl LibraryView {
                             DeckRow::Heading(display) => {
                                 let view = view.read(cx);
                                 let label = match section {
-                                    Section::Songs => {
-                                        view.songs.read(cx).delegate().group(*display, cx)
+                                    Section::Songs | Section::LikedSongs => {
+                                        view.tracks().read(cx).delegate().group(*display, cx)
                                     }
                                     Section::Albums => {
                                         view.albums.read(cx).delegate().group(*display, cx)
@@ -1083,7 +1172,7 @@ impl LibraryView {
                             }
                             DeckRow::Cards(cards) => {
                                 let row = match section {
-                                    Section::Songs => CardGrid::new(layout)
+                                    Section::Songs | Section::LikedSongs => CardGrid::new(layout)
                                         .children(cards.iter().filter_map(|&(display, row)| {
                                             view.read(cx).track_card(display, row, card, cx)
                                         }))
@@ -1333,7 +1422,7 @@ impl Render for LibraryView {
                     })
                     .when(!header, |page| page.pinned_head(tall, head));
                 match section {
-                    Section::Songs => page.table(&self.songs),
+                    Section::Songs | Section::LikedSongs => page.table(self.tracks()),
                     Section::Albums => page.table(&self.albums),
                     Section::Playlists => page.table(&self.playlists),
                     Section::Artists => page.table(&self.artists),
@@ -1657,6 +1746,97 @@ fn deck_heights(rows: &[DeckRow], tile: Pixels, heading: Pixels) -> Vec<Pixels> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn songs_and_the_pin_share_controls_only_for_a_favorites_only_list() {
+        use state::PinOrigin as _;
+        let pin = Pin::liked().plays().unwrap();
+        let streaming = [Track::default()];
+        let local = [Track::default()];
+        let catalog = Shape::Catalog(music::Catalog::Fixed);
+        for (shape, count, shared) in [
+            (Shape::Saved, 0, true),
+            (Shape::Saved, 1, false),
+            (catalog, 0, false),
+            (catalog, 1, false),
+        ] {
+            let local = &local[..count];
+            let songs = origin(Section::Songs, shape, &streaming, local);
+            assert_eq!(origin(Section::LikedSongs, shape, &streaming, local), pin);
+            assert_eq!(
+                songs,
+                if shared {
+                    Origin::favorites()
+                } else {
+                    Origin::saved()
+                }
+            );
+            for (playing, button) in [(&songs, &pin), (&pin, &songs)] {
+                for active in [true, false] {
+                    let status = PlaybackStatus {
+                        track: None,
+                        control: Some(active),
+                        origin: Some(playing.clone()),
+                        awaited: None,
+                    };
+                    assert_eq!(status.playing_from(button), shared.then_some(active));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn favorites_start_instead_of_toggling_a_mixed_songs_queue() {
+        use logic::queue::Order;
+        use state::{PinOrigin as _, PlaybackStatus};
+
+        let favorite = Track {
+            id: Some(TrackId::Provider("favorite".into())),
+            playable: true,
+            ..Track::default()
+        };
+        let local = [Track {
+            id: Some(TrackId::Local("/music/local.flac".into())),
+            playable: true,
+            ..Track::default()
+        }];
+        let streaming = [favorite];
+        let songs = origin(Section::Songs, Shape::Saved, &streaming, &local);
+        let liked = origin(Section::LikedSongs, Shape::Saved, &streaming, &local);
+        let mut queue = Order::new(false);
+        queue.start(
+            Joined::new(&streaming, &local).to_vec(),
+            0,
+            Some(songs.clone()),
+        );
+        assert_eq!(queue.upcoming().len(), 1);
+        let status = |queue: &Order<Origin>| PlaybackStatus {
+            track: queue.current().and_then(|track| track.id.clone()),
+            control: Some(true),
+            origin: queue.origin().cloned(),
+            awaited: None,
+        };
+        assert_eq!(status(&queue).playing_from(&songs), Some(true));
+        assert_eq!(status(&queue).playing_from(&liked), None);
+        queue.start(streaming.to_vec(), 0, Some(liked));
+        assert_eq!(queue.upcoming().len(), 0);
+        assert_eq!(status(&queue).playing_from(&songs), None);
+        assert_eq!(
+            status(&queue).playing_from(&Pin::liked().plays().unwrap()),
+            Some(true)
+        );
+        let mut paused = status(&queue);
+        paused.control = Some(false);
+        assert_eq!(
+            paused.playing_from(&state::Origin::favorites()),
+            Some(false)
+        );
+        assert_eq!(paused.playing_from(&songs), None);
+        assert_eq!(
+            origin(Section::Songs, Shape::Saved, &[], &local),
+            Origin::local()
+        );
+    }
 
     #[test]
     fn card_anchor_follows_a_repacked_row() {

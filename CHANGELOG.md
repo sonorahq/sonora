@@ -17,6 +17,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Local artists list only album artists and favorites, without guests on songs.
 
+### Fixed
+
+- The Favorites pin opens only the account’s favorite songs.
+
 ## [1.0.0] - 2027-01-01
 
 ### Added

@@ -906,6 +906,14 @@ impl Root {
                 let radio = self.screens.radio.clone();
                 Box::new(move |cx| radio.read(cx).is_loading(cx))
             }
+            Destination::Library(LibraryTab::LikedSongs) => {
+                let library = library.clone();
+                Box::new(move |cx| {
+                    library
+                        .read(cx)
+                        .refreshing_liked_tracks(Shelf::Streaming, cx)
+                })
+            }
             Destination::Library(_) => {
                 let session = Sonora::global(cx).session.clone();
                 let streaming = shelf(Shelf::Streaming);
@@ -971,10 +979,12 @@ impl Root {
                 releases.update(cx, |releases, cx| releases.reload(cx));
             }
             Destination::Radio => self.screens.radio.update(cx, |radio, cx| radio.reload(cx)),
-            Destination::Library(_) => {
+            Destination::Library(tab) => {
                 library.update(cx, |library, cx| {
                     library.reload(Shelf::Streaming, cx);
-                    library.reload(Shelf::Local, cx);
+                    if tab != LibraryTab::LikedSongs {
+                        library.reload(Shelf::Local, cx);
+                    }
                 });
                 self.screens
                     .library

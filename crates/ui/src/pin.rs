@@ -22,7 +22,7 @@ pub enum PinKind {
     /// A folder of playlists. It opens, and nothing plays it.
     Folder,
     Song,
-    /// The listener's liked songs, which open the library's Songs page.
+    /// The listener's liked songs, which open the account's favorites in the library.
     Liked,
     /// A radio station, which has no page and tunes in when opened. Saved pins name it by its
     /// old name.

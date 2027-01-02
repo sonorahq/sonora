@@ -1,4 +1,4 @@
-use music::{Album, Playlist, SavedArtist, Station, Track};
+use music::{Album, Playlist, SavedArtist, Shape, Station, Track};
 use state::{Hit, Leaving, Origin, Whence};
 use ui::{DragOrigin, Pin, PinKind};
 
@@ -89,16 +89,68 @@ impl Pinned for Hit {
 
 /// The drag tag for a song picked up from `origin`: what a move takes it out of, the favorites
 /// or a playlist, else `None`.
-pub(crate) fn origin_tag(origin: &Origin) -> Option<DragOrigin> {
-    let leaving = match origin.whence {
-        Whence::Saved => Leaving::Liked,
-        Whence::Playlist => Leaving::Playlist(origin.id.clone()),
-        _ => return None,
+pub(crate) fn origin_tag(origin: &Origin, track: &Track) -> Option<DragOrigin> {
+    // Mixed Songs includes every local file, whether starred or not.
+    let movable = match origin.whence {
+        Whence::Saved => origin.is_favorites() || track.provider_id().is_some(),
+        Whence::Playlist => true,
+        _ => false,
     };
-    Some(DragOrigin::new(leaving))
+    movable.then(|| DragOrigin::new(origin.clone()))
 }
 
 /// What a song dragged with `tag` leaves when it moves, as `origin_tag` put it.
-pub(crate) fn leaving(tag: &DragOrigin) -> Option<Leaving> {
-    tag.get::<Leaving>().cloned()
+pub(crate) fn leaving(tag: &DragOrigin, shape: Shape) -> Option<Leaving> {
+    let origin = tag.get::<Origin>()?;
+    match origin.whence {
+        Whence::Saved if origin.is_favorites() || shape == Shape::Saved => Some(Leaving::Liked),
+        Whence::Playlist => Some(Leaving::Playlist(origin.id.clone())),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shift_drop_from_mixed_songs_keeps_a_local_favorite() {
+        let local = Track {
+            id: Some(music::TrackId::Local("/music/local.flac".into())),
+            ..Track::default()
+        };
+        let departure = |origin: Origin| {
+            origin_tag(&origin, &local).and_then(|tag| leaving(&tag, Shape::Saved))
+        };
+        assert!(departure(Origin::saved()).is_none());
+        assert!(matches!(
+            departure(Origin::favorites()),
+            Some(Leaving::Liked)
+        ));
+        let list = music::ItemId::local("list");
+        assert!(
+            matches!(departure(Origin::playlist(list.clone())), Some(Leaving::Playlist(id)) if id == list)
+        );
+    }
+
+    #[test]
+    fn shift_drop_moves_catalog_favorites_but_copies_catalog_songs() {
+        let catalog = Shape::Catalog(music::Catalog::Fixed);
+        let track = Track {
+            id: Some(music::TrackId::Provider("song".into())),
+            ..Track::default()
+        };
+        let favorites = origin_tag(&state::Origin::favorites(), &track).unwrap();
+        let songs = origin_tag(&Origin::saved(), &track).unwrap();
+        assert!(matches!(leaving(&favorites, catalog), Some(Leaving::Liked)));
+        assert!(leaving(&songs, catalog).is_none());
+        assert!(matches!(
+            leaving(&songs, Shape::Saved),
+            Some(Leaving::Liked)
+        ));
+        assert!(origin_tag(&Origin::local(), &track).is_none());
+        let playlist = Origin::playlist(music::ItemId::provider("list"));
+        let tag = origin_tag(&playlist, &track).unwrap();
+        assert!(matches!(leaving(&tag, catalog), Some(Leaving::Playlist(id)) if id == playlist.id));
+    }
 }

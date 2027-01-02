@@ -1,5 +1,5 @@
+use crate::Origin;
 use gpui::App;
-use logic::origin::Origin;
 use music::TrackId;
 
 use crate::Playback;
@@ -50,8 +50,11 @@ impl PlaybackStatus {
     /// What a play button for `origin` shows, read like [`Playback::control`]. `None` when the song
     /// came from somewhere else, so pressing it starts `origin` afresh.
     pub fn playing_from(&self, origin: &Origin) -> Option<bool> {
-        self.control
-            .filter(|_| self.origin.as_ref() == Some(origin))
+        self.control.filter(|_| {
+            self.origin
+                .as_ref()
+                .is_some_and(|shown| shown.controls(origin))
+        })
     }
 
     /// Whether a play button for `origin` shows pause: a press on it is still fetching its
@@ -67,7 +70,7 @@ impl PlaybackStatus {
 
 #[cfg(test)]
 mod tests {
-    use logic::origin::Origin;
+    use crate::Origin;
     use music::ItemId;
 
     use super::PlaybackStatus;
@@ -83,6 +86,55 @@ mod tests {
             origin: Some(origin),
             awaited: None,
         }
+    }
+
+    #[test]
+    fn remote_saved_controls_toggle_both_library_buttons_without_restarting() {
+        use crate::PinOrigin as _;
+        use music::connect::Collection;
+
+        let pin = ui::Pin::liked().plays().unwrap();
+        let songs = Origin::saved();
+        let mut status = playing(Origin::remote(&Collection::Saved));
+        for active in [true, false] {
+            status.control = Some(active);
+            for button in [&pin, &songs] {
+                assert_eq!(status.playing_from(button), Some(active));
+                assert_eq!(status.engaged(button), active);
+            }
+            assert_eq!(status.playing_from(&album("one")), None);
+        }
+        assert_eq!(playing(songs.clone()).playing_from(&pin), None);
+        assert_eq!(playing(pin).playing_from(&songs), None);
+    }
+
+    #[test]
+    fn taking_back_saved_playback_preserves_both_controls() {
+        use crate::PinOrigin as _;
+        use logic::queue::Order;
+
+        let pin = ui::Pin::liked().plays().unwrap();
+        let mut queue = Order::new(false);
+        let track = music::Track {
+            id: Some(music::TrackId::Provider("song".into())),
+            playable: true,
+            ..music::Track::default()
+        };
+        let received = Origin::handed_over(logic::origin::Origin::saved());
+        queue.start(vec![track], 0, Some(received));
+        let mut status = playing(queue.origin().unwrap().clone());
+        for active in [true, false] {
+            status.control = Some(active);
+            for button in [&pin, &Origin::saved()] {
+                assert_eq!(status.playing_from(button), Some(active));
+                assert_eq!(status.engaged(button), active);
+            }
+        }
+        let mut restored = Order::<Origin>::new(false);
+        let saved = serde_json::to_vec(&queue.record("fixture").unwrap()).unwrap();
+        restored.revive(serde_json::from_slice(&saved).unwrap());
+        assert!(restored.origin().unwrap().controls(&pin));
+        assert!(!Origin::saved().controls(&pin));
     }
 
     #[test]

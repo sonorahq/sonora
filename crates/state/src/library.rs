@@ -79,6 +79,8 @@ struct Held {
     edits: Vec<(TrackId, Option<Track>)>,
     /// Whether the favorite songs of a `Shape::Catalog` shelf are still being read.
     starring: bool,
+    /// A failure reading the catalog's favorites, which are loaded separately from its songs.
+    starred_tracks_problem: Option<String>,
     /// Whether the last load of a `Shape::Catalog` shelf brought the favorite songs.
     starred_arrived: bool,
     tasks: Vec<Task<()>>,
@@ -119,6 +121,7 @@ impl Held {
             guests: HashSet::new(),
             edits: Vec::new(),
             starring: false,
+            starred_tracks_problem: None,
             starred_arrived: false,
             tasks: Vec::new(),
             started: None,
@@ -591,7 +594,11 @@ enum Stage {
 fn star(held: &mut Held, landed: Landed) -> bool {
     held.starred.dates.take();
     match landed {
-        Landed::Tracks(result) => hold("tracks", result, &mut held.starred.tracks),
+        Landed::Tracks(result) => {
+            held.starring = false;
+            held.starred_tracks_problem = result.as_ref().err().map(|error| format!("{error:#}"));
+            hold("tracks", result, &mut held.starred.tracks)
+        }
         Landed::Albums(result) => hold("albums", result, &mut held.starred.albums),
         Landed::Artists(result) => hold("artists", result, &mut held.starred.artists),
         Landed::Playlists(_) => false,
@@ -1982,6 +1989,40 @@ impl Library {
         self.held(shelf).shape
     }
 
+    /// Favorite songs the shelf can display, including the pages that have arrived so far.
+    pub fn liked_tracks(&self, shelf: Shelf) -> &[Track] {
+        self.held(shelf)
+            .favorites()
+            .map_or(&[], |favorites| &favorites.tracks[..])
+    }
+
+    /// Whether the shelf is still loading the rows that feed its favorite songs.
+    pub fn waiting_for_liked_tracks(&self, shelf: Shelf, cx: &App) -> bool {
+        if Network::downloads_only(shelf, cx) {
+            return !self.primed[shelf.slot()];
+        }
+        match self.held(shelf).shape {
+            Shape::Saved => self.loading(shelf, LibraryPart::Tracks),
+            Shape::Catalog(_) => self.held(shelf).starring,
+        }
+    }
+
+    /// A stalled read still has no rows to show, but must allow a manual reload.
+    pub fn refreshing_liked_tracks(&self, shelf: Shelf, cx: &App) -> bool {
+        self.waiting_for_liked_tracks(shelf, cx)
+            && (Network::downloads_only(shelf, cx) || self.held(shelf).loading())
+    }
+
+    /// Why the favorite songs could not load, independent of a catalog's full song list.
+    pub fn liked_tracks_problem(&self, shelf: Shelf) -> Option<&str> {
+        let held = self.held(shelf);
+        match (held.shape, &held.state) {
+            (Shape::Catalog(_), _) => held.starred_tracks_problem.as_deref(),
+            (Shape::Saved, LibraryState::Failed(reason)) => Some(reason),
+            (Shape::Saved, _) => self.part_problem(shelf, LibraryPart::Tracks),
+        }
+    }
+
     /// The favorite songs of `shelf` in the provider's order, when the library holds all of them:
     /// this run's once the last page is in, or the last run's snapshot until then. Playing the
     /// favorites starts from these rather than reading every page from the provider again.
@@ -3229,12 +3270,8 @@ impl Library {
     /// The favorite a moved track leaves, kept whole so the Undo can favorite it again. Only a
     /// favorite the shelf lists and no request is changing can leave.
     fn favorite(&self, track_id: &TrackId) -> Option<Track> {
-        let track = self
-            .held(Shelf::Streaming)
-            .ready()
-            .and_then(|ready| ready.tracks.find(track_id))
-            .filter(|_| self.saved(track_id) && !self.pending(track_id))
-            .cloned();
+        let track =
+            <Track as Savable>::saved_now(self, track_id).filter(|_| !self.pending(track_id));
         if track.is_none() {
             log::warn!("library: cannot unlike a moved track the favorites do not list");
         }
@@ -4984,6 +5021,7 @@ impl Library {
         held.edits.retain(|(id, _)| asked.contains(id));
         held.awaited = LibraryPart::ALL.to_vec();
         held.starring = shape.is_catalog();
+        held.starred_tracks_problem = None;
         held.starred_arrived = false;
         match held.stale.is_empty() {
             true => {
@@ -5237,9 +5275,6 @@ impl Library {
     fn land_starred(&mut self, shelf: Shelf, landed: Landed, cx: &mut Context<Self>) {
         let part = landed.part();
         let held = self.held_mut(shelf);
-        if part == LibraryPart::Tracks {
-            held.starring = false;
-        }
         if star(held, landed) {
             if part == LibraryPart::Tracks && held.shape.is_catalog() {
                 held.starred_arrived = true;
@@ -5440,6 +5475,140 @@ mod tests {
             slug,
             stored: AtomicBool::new(true),
         })
+    }
+
+    #[gpui::test]
+    fn a_catalog_move_finds_the_favorite_before_the_catalog_arrives(cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let io = Io::new().unwrap();
+        let settings = cx.new(|_| crate::AppSettings::kept_in(root.path()));
+        let session =
+            cx.new(|cx| Session::new(Vec::new(), account("local"), settings, io.clone(), cx));
+        let library = cx.new(|cx| Library::new(session, io, cache, cx));
+        library.update(cx, |library, cx| {
+            let shelf = Shelf::Streaming;
+            let held = library.held_mut(shelf);
+            held.clear(Shape::Catalog(music::Catalog::Fixed));
+            held.state = LibraryState::Loading;
+            let id = TrackId::Provider("favorite".into());
+            let track = Track {
+                id: Some(id.clone()),
+                name: "From favorites".into(),
+                ..Track::default()
+            };
+            star(held, Landed::Tracks(Ok(vec![track])));
+            assert!(library.state(shelf).tracks().is_empty());
+            let moved = library.favorite(&id).unwrap();
+            assert_eq!(moved.name, "From favorites");
+            library.pending.insert(
+                id.clone(),
+                cx.spawn(async |_, _| std::future::pending().await),
+            );
+            assert!(library.favorite(&id).is_none());
+            library.pending.remove(&id);
+            library.set_saved(moved.clone(), false);
+            assert!(library.favorite(&id).is_none());
+            library.set_saved(moved, true);
+            assert_eq!(library.liked_tracks(shelf).len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn a_stalled_favorites_read_allows_manual_refresh(cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let io = Io::new().unwrap();
+        let settings = cx.new(|_| crate::AppSettings::kept_in(root.path()));
+        let session =
+            cx.new(|cx| Session::new(Vec::new(), account("local"), settings, io.clone(), cx));
+        let library = cx.new(|cx| Library::new(session, io, cache, cx));
+        library.update(cx, |library, cx| {
+            let shelf = Shelf::Streaming;
+            let held = library.held_mut(shelf);
+            held.clear(Shape::Catalog(music::Catalog::Fixed));
+            held.starring = true;
+            held.started = Some(Instant::now());
+            held.tasks
+                .push(cx.spawn(async |_, _| std::future::pending().await));
+            assert!(library.refreshing_liked_tracks(shelf, cx));
+            library.held_mut(shelf).started = Some(Instant::now() - LOAD_PATIENCE);
+            assert!(library.waiting_for_liked_tracks(shelf, cx));
+            assert!(!library.refreshing_liked_tracks(shelf, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn liked_tracks_keep_the_streaming_favorites_separate_from_the_full_library(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let io = Io::new().unwrap();
+        let settings = cx.new(|_| crate::AppSettings::kept_in(root.path()));
+        let session =
+            cx.new(|cx| Session::new(Vec::new(), account("local"), settings, io.clone(), cx));
+        let library = cx.new(|cx| Library::new(session, io, cache, cx));
+        let favorite = Track {
+            id: Some(TrackId::Provider("favorite".into())),
+            name: "Starred on the account".into(),
+            playable: true,
+            ..Track::default()
+        };
+        let catalog_track = Track {
+            id: Some(TrackId::Provider("catalog-track".into())),
+            name: "Unstarred on the account".into(),
+            playable: true,
+            ..Track::default()
+        };
+        let local_track = Track {
+            id: Some(TrackId::Local(root.path().join("fixture.wav"))),
+            name: "Local file".into(),
+            ..Track::default()
+        };
+
+        library.update(cx, |library, _| {
+            let shelf = library.held_mut(Shelf::Local);
+            place(
+                &mut shelf.state,
+                &mut shelf.awaited,
+                Landed::Tracks(Ok(vec![local_track])),
+                Shelf::Local.fatal(),
+            );
+            assert_eq!(library.state(Shelf::Local).tracks().len(), 1);
+
+            for shape in [Shape::Saved, Shape::Catalog(music::Catalog::Fixed)] {
+                let shelf = library.held_mut(Shelf::Streaming);
+                shelf.clear(shape);
+                let mut songs = vec![favorite.clone()];
+                if shape.is_catalog() {
+                    songs.push(catalog_track.clone());
+                    star(shelf, Landed::Tracks(Ok(vec![favorite.clone()])));
+                }
+                let total = songs.len();
+                place(
+                    &mut shelf.state,
+                    &mut shelf.awaited,
+                    Landed::Tracks(Ok(songs)),
+                    Shelf::Streaming.fatal(),
+                );
+                assert_eq!(library.state(Shelf::Streaming).tracks().len(), total);
+                let liked = library.liked_tracks(Shelf::Streaming);
+                assert_eq!(liked.len(), 1);
+                assert_eq!(liked[0].name, favorite.name);
+            }
+
+            let shelf = library.held_mut(Shelf::Streaming);
+            star(
+                shelf,
+                Landed::Tracks(Err(anyhow::anyhow!("favorites unavailable"))),
+            );
+            assert_eq!(
+                library.liked_tracks_problem(Shelf::Streaming),
+                Some("favorites unavailable")
+            );
+            assert_eq!(library.liked_tracks(Shelf::Streaming).len(), 1);
+        });
     }
 
     fn keep_a_song(snapshots: &Snapshots, slug: &'static str) {

@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::{Origin, Whence};
 use anyhow::Result;
 use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
-use logic::connect::{collection_of, lined_up, recent_queue};
+use logic::connect::collection_of;
 use logic::live::ListenMode;
-use logic::origin::{Origin, Whence};
 use logic::playback::{
     LiveClock, MUTE_THRESHOLD, MuteMemory, Sleep, gain, read_songs, seek_target, throttle_wait,
     volume_after,
@@ -236,7 +236,7 @@ impl PinOrigin for Pin {
             PinKind::Playlist => Origin::playlist(stored()),
             PinKind::Artist => Origin::artist(stored()),
             PinKind::Song => Origin::radio(&crate::pinned_track(self)),
-            PinKind::Liked => Origin::saved(),
+            PinKind::Liked => Origin::favorites(),
             // A station is tuned in rather than fetched, so its origin is one nothing loads, and
             // its address serves only to tell two stations apart
             PinKind::Radio => Origin::of(Whence::Local, stored()),
@@ -1251,7 +1251,7 @@ impl Playback {
         self.fetch = None;
         self.sought = None;
         if self.begin(vec![seed.clone()], 0, Some(origin.clone()), cx) {
-            let station = Station::opening(origin.clone(), origin);
+            let station = Station::opening(origin.clone(), origin.collection);
             self.queue.update(cx, |queue, cx| queue.follow(station, cx));
         }
     }
@@ -1699,7 +1699,7 @@ impl Playback {
                         if let (true, Some(origin), Some(next)) = (starts, origin, next)
                             && this.origin(cx) == Some(&origin)
                         {
-                            let station = Station::from(origin.clone(), origin, next);
+                            let station = Station::from(origin.clone(), origin.collection, next);
                             this.queue.update(cx, |queue, cx| queue.follow(station, cx));
                         }
                         if let Some(key) = placed.and_then(|placed| placed.toast(source)) {
@@ -1925,7 +1925,7 @@ impl Playback {
         if self.begin(tracks, index, Some(origin.clone()), cx)
             && let Some(next) = next
         {
-            let station = Station::from(origin.clone(), origin, next);
+            let station = Station::from(origin.clone(), origin.collection, next);
             self.queue.update(cx, |queue, cx| queue.follow(station, cx));
         }
     }
@@ -2201,7 +2201,7 @@ impl Playback {
             Landing::NoSimilar(_) | Landing::Overtaken | Landing::Taken => None,
         };
         if let Some((key, origin)) = failed {
-            let title = origin.name.unwrap_or_default().to_string();
+            let title = origin.collection.name.unwrap_or_default().to_string();
             Toasts::about(Outcome::Failed, key, title, cx);
         }
         self.keep_going(cx);
@@ -2274,9 +2274,9 @@ impl Playback {
         // the line ends at a song the provider cannot play, such as a local file, which another
         // engine plays in between
         engine.lineup(connect::QueueWindow {
-            previous: recent_queue(queue),
+            previous: queue.recent_queue(),
             current_uid: queue.current_uid().map(str::to_owned),
-            upcoming: queue.connect_upcoming().take(lined_up(queue)).collect(),
+            upcoming: queue.connect_upcoming().take(queue.lined_up()).collect(),
         });
     }
 

@@ -1485,7 +1485,7 @@ fn station_menu(station: &Station, playback: Entity<Playback>, cx: &App) -> Menu
 /// The menu of the liked songs: playing them, the queue and the pin.
 pub(crate) fn liked_menu(playback: Entity<Playback>, cx: &App) -> Menu {
     let pin = Pin::liked();
-    let from = Origin::saved().named(pin.label());
+    let from = state::Origin::favorites().named(pin.label());
 
     sections(
         item_shell("liked-context-menu", vec![pin_tile(pin, cx)]),

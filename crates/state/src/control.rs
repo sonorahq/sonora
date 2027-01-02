@@ -1678,6 +1678,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn favorites_keep_the_same_cli_origin_as_saved_songs() {
+        assert_eq!(
+            wire_origin(&Origin::favorites()),
+            wire_origin(&Origin::saved())
+        );
+    }
+
+    #[test]
     fn queue_position_one_uses_the_next_placement() {
         assert_eq!(Control::placement_for(1), Some(QueuePlacement::Next));
         assert_eq!(Control::placement_for(2), Some(QueuePlacement::Gap(1)));

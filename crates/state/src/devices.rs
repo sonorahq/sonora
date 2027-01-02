@@ -7,9 +7,8 @@ use account::connect::{Companion, Login, There};
 use account::place::Refused;
 use gpui::{App, Context, Entity, Task};
 use logic::connect::{
-    HOLD, Held, RemoteWindow, Shift, Shifting, chosen, collection_of, current_id, hold_playing,
-    jumped, lined_up, load, person, read_track, recent_queue, seeked, skipped_back,
-    skipped_forward, started, untold,
+    HOLD, Held, RemoteWindow, Shift, Shifting, collection_of, current_id, hold_playing, jumped,
+    load, person, read_track, seeked, skipped_back, skipped_forward, started, untold,
 };
 use music::connect::{
     Collection, Command, Connect, Device, Elsewhere, Event, Invite, Jam, JamMember, Mode, Naming,
@@ -1402,29 +1401,20 @@ impl Devices {
     pub(crate) fn origin(&self, cx: &App) -> Option<Origin> {
         let state = &self.elsewhere()?.state;
         let playing = state.track.as_ref().filter(|row| !row.queued)?;
-        let (origin, name) = match state.context.as_ref()? {
-            Collection::Album(id) => (
-                Origin::album(ItemId::provider(id.as_str())),
-                self.listed
-                    .get(&playing.id)
-                    .filter(|track| {
-                        track.album_id.as_ref().map(ItemId::as_str) == Some(id.as_str())
-                    })
-                    .map(|track| &*track.album),
-            ),
-            Collection::Playlist(id) => (
-                Origin::playlist(ItemId::provider(id.as_str())),
-                self.library
-                    .read(cx)
-                    .playlist(&ItemId::provider(id.as_str()))
-                    .map(|playlist| playlist.name.as_str()),
-            ),
-            Collection::Saved => (Origin::saved(), None),
-            Collection::Radio(id) => (Origin::radio(&TrackId::Provider(id.clone())), None),
-            Collection::CollectionRadio(seed, id) => (
-                Origin::collection_radio(*seed, ItemId::provider(id.as_str())),
-                None,
-            ),
+        let context = state.context.as_ref()?;
+        let origin = Origin::remote(context);
+        let name = match context {
+            Collection::Album(_) => self
+                .listed
+                .get(&playing.id)
+                .filter(|track| track.album_id.as_ref() == Some(&origin.id))
+                .map(|track| &*track.album),
+            Collection::Playlist(_) => self
+                .library
+                .read(cx)
+                .playlist(&origin.id)
+                .map(|playlist| playlist.name.as_str()),
+            _ => None,
         };
         Some(match name {
             Some(name) => origin.named(name),
@@ -1667,7 +1657,7 @@ impl Devices {
         // the engine that plays an observing app's queue knows its songs only up to the first one
         // it cannot play, so its edit stands for those and everything after them stays in place
         let upcoming_reach = match self.observes() {
-            true => lined_up(self.queue.read(cx)),
+            true => self.queue.read(cx).lined_up(),
             false => UPCOMING,
         };
         self.change(
@@ -1768,6 +1758,7 @@ impl Devices {
                                 }
                                 let at = state.live_position();
                                 // a start that is paused at once would show where the song stood here before
+                                let origin = origin.map(Origin::handed_over);
                                 match takes && state.playing {
                                     true => playback.start_at(tracks, index, origin, at, cx),
                                     false => playback.keep_at(tracks, index, origin, at, cx),
@@ -1802,7 +1793,7 @@ impl Devices {
             return;
         };
         let features = self.session.read(cx).features_of(Shelf::Streaming).clone();
-        let held = chosen(self.queue.read(cx));
+        let held = self.queue.read(cx).chosen();
         let start = Start {
             state,
             preserve_queue: true,
@@ -1815,7 +1806,7 @@ impl Devices {
             move |this, loaded, cx| {
                 this.filling = None;
                 cx.notify();
-                if chosen(this.queue.read(cx)) != held {
+                if this.queue.read(cx).chosen() != held {
                     return log::debug!(
                         "connect: the queue changed while its missing songs loaded"
                     );
@@ -1912,10 +1903,12 @@ impl Devices {
         let playback = self.playback.read(cx);
         let queue = self.queue.read(cx);
         let track = queue.current()?;
-        let context = queue.context_origin().and_then(collection_of);
+        let context = queue
+            .context_origin()
+            .and_then(|origin| collection_of(origin));
         Some(Snapshot {
             track: queue.connect_current(),
-            previous: recent_queue(queue),
+            previous: queue.recent_queue(),
             upcoming: queue.connect_upcoming().take(UPCOMING).collect(),
             index: context.is_some().then(|| queue.place()).flatten(),
             context,
