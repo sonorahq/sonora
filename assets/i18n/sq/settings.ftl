@@ -4,7 +4,7 @@ settings-search-results = Rezultatet e kërkimit
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Ofruesit
+settings-page-providers = Llogaria dhe biblioteka
 settings-page-appearance = Pamja
 settings-page-player-bar = Shiriti i luajtësit
 settings-player-bar-layout = Paraqitja
@@ -226,14 +226,14 @@ settings-discord-anonymous-detail = Thuaj vetëm se po luhet muzikë, pa titull,
 settings-discord-hide-on-connect = Fshih gjatë Spotify Connect
 settings-discord-hide-on-connect-detail = Lëre statusin te vetë Spotify ndërsa Sonora luan si pajisje Spotify ose luan një pajisje tjetër
 settings-discord-buttons = Butonat
-settings-discord-buttons-detail = Lidhje nën status që miqtë mund t'i hapin, një te kënga në shërbimin e saj dhe një te Sonora
+settings-discord-buttons-detail = Lidhje nën status që miqtë mund t'i hapin, një te kënga në sono.rs dhe një te Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Pamja paraprake e statusit Discord
 settings-discord-preview-listening = Duke dëgjuar { $name }
 settings-discord-preview-music = Muzikë
 settings-discord-preview-elapsed = { $time } kaluar
-settings-discord-preview-listen-on = Dëgjo në { $provider }
+settings-discord-preview-open-on = Hap në sono.rs
 settings-discord-preview-hint = Kliko emrin, emblemën ose një buton për ta ndryshuar
 
 # the Discord status when the track is left out of it
@@ -422,8 +422,6 @@ settings-romanized-lyrics-detail = Shfaq shqiptimin e gjeneruar lokalisht për s
 settings-romanization-writing-systems = Sistemet e shkrimit
 settings-lyrics-priority = Përparësia e ofruesve
 settings-lyrics-priority-detail = Sonora shfaq tekste të sinkronizuara nga burimi më i lartë që i ka
-settings-lyrics-word-synced-first = Jepu përparësi teksteve fjalë për fjalë
-settings-lyrics-word-synced-first-detail = Shfaq së pari tekstet me kohë fjalë për fjalë, edhe nga një burim më poshtë në listë
 settings-lyrics-providers-detail = Zgjidh cilët shërbime të kërkohen për tekste
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } i përzgjedhur
@@ -448,7 +446,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Kontrolli në distancë i Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Seancat
-settings-sessions-button = Shfaq butonin e Seancave
 settings-sessions-official = Përdor serverin zyrtar Sonora Sessions
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Menu kontekstuale adaptive
@@ -472,6 +469,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Drejto Sonora te serveri yt Maloja dhe ngjit një nga çelësat e tij API.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Hyr me identifikuesin tënd Bluesky, ose me një nga çdo server tjetër ATProto, dhe me një fjalëkalim aplikacioni në vend të fjalëkalimit të llogarisë. Çdo dëgjim ruhet publikisht në llogarinë tënde, ku e merr teal.fm.
+settings-scrobble-favorites = Dërgo të preferuarat te { $service }
+settings-scrobble-favorites-detail = Dërgon çdo këngë që shton te të preferuarat ose heq prej tyre. Kur e aktivizon, këngët që janë tashmë aty nuk dërgohen.
 settings-scrobble-provider = Bëj scrobble luajtjet e { $provider }
 settings-scrobble-provider-detail = Fike nëse { $provider } bën tashmë scrobble në Last.fm, që çdo dëgjim të mos numërohet dy herë
 settings-scrobble-on = I lidhur

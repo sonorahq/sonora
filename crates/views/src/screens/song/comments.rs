@@ -5,12 +5,15 @@ use std::time::Duration;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, FontWeight, Pixels, SharedString, Window, div, relative};
+use gpui::{AnyElement, App, ClickEvent, Pixels, SharedString, Window, div, relative};
 use i18n::t;
 use music::Comment;
 use router::Link as _;
 use state::{Shelf, SongDetail};
-use ui::{ActiveTheme as _, Button, SMALL_INSET, Skeleton, Text, clock, tabular};
+use ui::{
+    ActiveTheme as _, Button, Emphasis, Emphasized as _, SMALL_INSET, Skeleton, Text, clock,
+    tabular,
+};
 
 use crate::chrome::comments::{age, hearted, inline, like_count};
 use crate::chrome::jam;
@@ -222,7 +225,7 @@ fn row(
     let author = div()
         .id(SharedString::from(format!("song-comment-author-{key}")))
         .min_w_0()
-        .font_weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .child(ui::ClippedText::new("name", name.clone()))
         .when_some(account_page(&comment.author.id, shelf, cx), |this, page| {
             this.aria_label(name.clone())

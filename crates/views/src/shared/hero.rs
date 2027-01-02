@@ -3,21 +3,21 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Global, Hsla,
-    MouseButton, MouseDownEvent, Pixels, Rems, SharedString, TextShadow, Window, div, px, relative,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, Global, Hsla, MouseButton,
+    MouseDownEvent, Pixels, Rems, SharedString, TextShadow, Window, canvas, div, px, relative,
     rems,
 };
 use i18n::t;
 use music::{Album, Track, TrackId};
-use state::{Origin, Playback};
+use state::{Origin, Playback, PlaybackStatus};
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, LEADING, Label, MenuItem, Perch, Pin,
-    Pinnable as _, Skeleton, Smooth as _, TableState, Text, Theme, Tipped as _, mix, smoothstep,
-    snapped,
+    ActiveTheme as _, Artwork, Badge, Button, Emphasis, Emphasized as _, Flight, LEADING, Label,
+    MenuItem, Perch, Pin, Pinnable as _, Skeleton, Smooth as _, Springs, Sprung, TableState, Text,
+    Theme, Tipped as _, mix, smoothstep, snapped,
 };
 
-use crate::chrome::Chrome;
-use crate::shared::tracks::{TrackSource, TrackTable as _, track_playback};
+use crate::chrome::{Chrome, Toolbar, ToolbarRoom};
+use crate::shared::tracks::{TrackSource, TrackTable as _};
 
 /// How wide a hero's cover stands, as a share of the content area, between the two sizes the
 /// metrics hold it to.
@@ -53,11 +53,16 @@ const ACTIONS_DRIFT: Pixels = px(6.);
 /// as it gets shorter.
 const ACTIONS_CLOSE: f32 = 0.5;
 /// Where in a hero's fold its actions start to come in at the right edge, the part of it they
-/// take to fade in, and how far right of the edge they slide in from. The text makes way for
-/// them between `ACTIONS_OUT` and `ACTIONS_IN`, while no actions stand at all.
+/// take to fade in. The text makes way for them before `ACTIONS_IN`.
 const ACTIONS_IN: f32 = 0.48;
 const ACTIONS_IN_SPAN: f32 = 0.46;
-const ACTIONS_SLIDE: Pixels = px(8.);
+/// How far into its fold a hero starts to trade its places at rest for those compact, see
+/// [`Pose::traded`].
+const TRADE: f32 = 0.45;
+/// How much of a trade is over before the row of actions that comes starts to show.
+const TRADE_LEAD: f32 = 0.2;
+/// How close a trade has to come to its end to count as over.
+const TRADE_REST: f32 = 0.002;
 /// The part of a hero's fold the text shadows fade out over, as the hero leaves its banner.
 const SHADOW_FADE: f32 = 0.6;
 /// The blur of each shadow stacked under the hero's text over a banner. A tight one gives the
@@ -68,6 +73,12 @@ const TEXT_SHADOW_STRENGTH: f32 = 0.5;
 /// The room the title's clip leaves around its line, so the widest shadow fades out before the
 /// clip cuts it.
 const SHADOW_ROOM: Pixels = px(TEXT_SHADOW[1] * 2.);
+/// The room an open search field leaves the title of a compact header while it has enough itself.
+const TITLE_ROOM: Pixels = px(120.);
+/// How far a line of facts without room for its end fades out.
+const META_FADE: Pixels = px(24.);
+/// How wide the icon of a tool draws.
+const TOOL_ICON: Pixels = px(16.);
 /// The space between the buttons in a row of hero actions.
 pub(crate) const ACTION_GAP: Rems = rems(0.5);
 /// The name a clickable hero cover is seen under, for the cover viewer to fly from and back to.
@@ -145,7 +156,8 @@ pub(crate) struct HeroMetaStrip {
     items: Vec<MetaItem>,
     /// The room kept around a strip held to one line, see [`HeroMetaStrip::one_line`].
     one_line: Option<Pixels>,
-    /// How far the lead has sunk into the colour of the facts after it, from 0 to 1.
+    /// How far the lead has sunk into the colour of the facts after it, from 0 to 1. Those facts
+    /// fade out along with it.
     sunk: f32,
 }
 
@@ -177,8 +189,9 @@ impl HeroMetaStrip {
         self
     }
 
-    /// Sinks the lead into the colour of the other facts by `sunk`. A folded header stands the
-    /// strip right under the title, where two bright names would compete.
+    /// Sinks the lead into the colour of the other facts by `sunk` and fades those facts out. A
+    /// folded header stands the strip right under the title, where two bright names would compete
+    /// and more than the lead is clutter. A strip without a lead keeps its facts.
     fn sunk(mut self, sunk: f32) -> Self {
         self.sunk = sunk;
         self
@@ -189,9 +202,8 @@ impl HeroMetaStrip {
         self
     }
 
-    /// Holds the strip to its first line, with `room` around it inside its clip for a text
-    /// shadow and handed back as margin. The facts that do not fit whole wrap out of sight below
-    /// the clip rather than onto a second line, so the strip keeps its height whatever its width.
+    /// Holds the strip to one line that fades out where there is no room for its end, so no fact
+    /// drops out at once as the room changes. `room` is kept around it for a text shadow.
     pub(crate) fn one_line(mut self, room: Pixels) -> Self {
         self.one_line = Some(room);
         self
@@ -203,24 +215,26 @@ impl RenderOnce for HeroMetaStrip {
         let theme = *cx.theme();
         let mut strip = div()
             .flex()
-            .flex_wrap()
             .items_center()
-            .min_w_0()
             .gap_1()
             .text_size(theme.text(META))
+            .emphasis(Emphasis::Tag)
             .text_color(theme.muted_foreground)
-            .when_some(self.one_line, |strip, room| {
-                // A second line starts below the room, so not even its shadow reaches the clip.
-                strip
-                    .h(line(theme.text(META), window) + room * 2.)
-                    .p(room)
-                    .m(-room)
-                    .gap_y(room * 2.)
-                    .overflow_hidden()
+            .map(|strip| match self.one_line {
+                Some(_) => strip.flex_none(),
+                None => strip.flex_wrap().min_w_0(),
             });
 
         let lead = mix(theme.foreground, theme.muted_foreground, self.sunk);
+        let led = self
+            .items
+            .iter()
+            .any(|item| matches!(item, MetaItem::Lead(_)));
         for (index, item) in self.items.into_iter().enumerate() {
+            let fading = led && !matches!(item, MetaItem::Lead(_));
+            if fading && self.sunk >= 1. {
+                continue;
+            }
             let item = match item {
                 MetaItem::Lead(draw) => draw(lead),
                 MetaItem::Text(text) => Label::new(text)
@@ -235,18 +249,52 @@ impl RenderOnce for HeroMetaStrip {
                     .flex_none()
                     .items_center()
                     .gap_1()
+                    .when(fading && self.sunk > 0., |this| {
+                        this.opacity(1. - self.sunk)
+                    })
                     .when(index > 0, |this| this.child("·"))
                     .child(item),
             );
         }
 
-        strip
+        let Some(room) = self.one_line else {
+            return strip;
+        };
+        // The fade grows with what is cut off, so a strip that just runs out of room starts it
+        // from nothing.
+        let faded = window.use_keyed_state("hero-meta-fade", cx, |_, _| Pixels::ZERO);
+        let fade = *faded.read(cx);
+        let edge = canvas(|_, _, _| {}, |_, _, _, _| {}).absolute().inset_0();
+        div()
+            .relative()
+            .flex()
+            .size_full()
+            .py(room)
+            .pl(room)
+            .overflow_hidden()
+            .when(fade > Pixels::ZERO, |this| {
+                this.fade_sides(Pixels::ZERO, fade)
+            })
+            .child(strip)
+            .child(edge)
+            .on_children_prepainted(move |bounds, _, cx| {
+                let [strip, edge] = bounds.as_slice() else {
+                    return;
+                };
+                let fade = (strip.right() - edge.right()).clamp(Pixels::ZERO, META_FADE);
+                if *faded.read(cx) != fade {
+                    faded.update(cx, |faded, cx| {
+                        *faded = fade;
+                        cx.notify();
+                    });
+                }
+            })
     }
 }
 
 /// The tracks ready to play, or a collection to load when its button is pressed.
 enum Listing {
-    Owned(Vec<Track>),
+    Owned(Rc<Vec<Track>>),
     Listed(Entity<TableState<TrackSource>>),
     Origin(Option<Origin>),
 }
@@ -288,7 +336,7 @@ impl Listing {
                 }
                 return;
             }
-            Self::Owned(tracks) => tracks.clone(),
+            Self::Owned(tracks) => tracks.to_vec(),
             Self::Listed(table) => table.ordered(cx),
         };
         let from = self.whence(cx);
@@ -305,19 +353,22 @@ pub(crate) struct HeroPlayButton {
     id: ElementId,
     listing: Listing,
     shuffled: bool,
+    /// Whether Play goes without its label.
+    bare: bool,
     playback: Entity<Playback>,
 }
 
 impl HeroPlayButton {
     pub(crate) fn new(
         id: impl Into<ElementId>,
-        tracks: Vec<Track>,
+        tracks: Rc<Vec<Track>>,
         playback: Entity<Playback>,
     ) -> Self {
         Self {
             id: id.into(),
             listing: Listing::Owned(tracks),
             shuffled: false,
+            bare: false,
             playback,
         }
     }
@@ -332,7 +383,7 @@ impl HeroPlayButton {
     /// starts the tracks from a random one, never mirroring the transport state.
     pub(crate) fn shuffle(
         id: impl Into<ElementId>,
-        tracks: Vec<Track>,
+        tracks: Rc<Vec<Track>>,
         playback: Entity<Playback>,
     ) -> Self {
         Self {
@@ -362,8 +413,15 @@ impl HeroPlayButton {
             id: id.into(),
             listing: Listing::Listed(table.clone()),
             shuffled: false,
+            bare: false,
             playback,
         }
+    }
+
+    /// Draws Play as an icon alone, for a row too narrow for its label.
+    fn bare(mut self, bare: bool) -> Self {
+        self.bare = bare;
+        self
     }
 
     /// The labels the Play button switches between. They are kept short and its width fits the
@@ -374,25 +432,27 @@ impl HeroPlayButton {
 
     /// How wide the button draws, the same whatever its label says.
     pub(crate) fn width(&self, window: &mut Window, cx: &App) -> Pixels {
-        match self.shuffled {
+        match self.shuffled || self.bare {
             true => cx.theme().metrics.control,
-            false => Self::face(self.id.clone(), false).measure(window, cx),
+            false => Self::face(self.id.clone(), false, false).measure(window, cx),
         }
     }
 
-    /// The Play button as it looks while its tracks play and while they do not.
-    fn face(id: ElementId, playing: bool) -> Button {
+    /// The Play button as it looks while its tracks play and while they do not. A `bare` one is an
+    /// icon that says what it does in its tooltip.
+    fn face(id: ElementId, playing: bool, bare: bool) -> Button {
         let [play, pause] = Self::labels();
         let reserve = [play.clone(), pause.clone()];
         let (label, icon) = match playing {
             true => (pause, "icons/pause-filled.svg"),
             false => (play, "icons/play-filled.svg"),
         };
-        Button::new(id)
-            .label(label)
-            .reserve(reserve)
-            .icon(icon)
-            .primary()
+        let button = Button::new(id).icon(icon).primary();
+        match (bare, playing) {
+            (true, true) => button.tooltip("play-pause"),
+            (true, false) => button.tooltip("common-play"),
+            (false, _) => button.label(label).reserve(reserve),
+        }
     }
 
     /// The shuffle as a menu item, for a hero whose Shuffle button folded into its overflow
@@ -432,15 +492,13 @@ impl RenderOnce for HeroPlayButton {
             return div().flex().child(self.shuffle_button(cx));
         }
         let playing = {
-            let playback = self.playback.read(cx);
+            let status = PlaybackStatus::of(self.playback.read(cx), cx);
             match self.listing.whence(cx) {
-                Some(origin) => playback.playing_from(&origin, cx),
-                None => {
-                    let (current, control) = track_playback(playback, cx);
-                    current
-                        .filter(|current| self.listing.holds(current, cx))
-                        .and(control)
-                }
+                Some(origin) => status.playing_from(&origin),
+                None => status
+                    .track
+                    .filter(|current| self.listing.holds(current, cx))
+                    .and(status.control),
             }
         };
         let disabled = !self.listing.can_start(cx);
@@ -448,7 +506,7 @@ impl RenderOnce for HeroPlayButton {
         let playback = self.playback;
 
         div().flex().child(
-            Self::face(self.id, playing == Some(true))
+            Self::face(self.id, playing == Some(true), self.bare)
                 .disabled(disabled)
                 .on_click(move |_, _, cx| {
                     playback.update(cx, |playback, cx| match playing {
@@ -479,8 +537,11 @@ pub(crate) struct PageHero {
     accent: bool,
     eyebrow: Option<SharedString>,
     meta: Option<HeroMetaStrip>,
+    play: Option<HeroPlayButton>,
     /// The hero's buttons, in the order they stand under the meta at rest.
-    actions: Vec<AnyElement>,
+    actions: Vec<Action>,
+    /// The controls of the list under the hero, see [`PageHero::tools`].
+    tools: Option<Entity<Toolbar>>,
     circle: bool,
     explicit: bool,
     drag_start: Option<DragStart>,
@@ -545,7 +606,9 @@ impl PageHero {
             accent: false,
             eyebrow: None,
             meta: None,
+            play: None,
             actions: Vec::new(),
+            tools: None,
             circle: false,
             explicit: false,
             drag_start: None,
@@ -656,11 +719,37 @@ impl PageHero {
         self
     }
 
+    /// Stands `play` first among the hero's actions. It drops its label where they would run into
+    /// the list's tools.
+    pub(crate) fn play(mut self, play: HeroPlayButton) -> Self {
+        self.play = Some(play);
+        self
+    }
+
     /// Adds a button to the hero's actions, after those added before it. At rest they stand in
-    /// that order under the meta. Folded into a page's compact header they stand against its
-    /// right edge in the reverse order, so the first of them, Play, ends the row there.
+    /// that order under the meta. Folded into a page's compact header they stand in it to the left
+    /// of the list's tools. Without tools they stand against the right edge in the reverse order,
+    /// so the first of them, Play, ends the row there.
     pub(crate) fn action(mut self, action: impl IntoElement) -> Self {
-        self.actions.push(action.into_any_element());
+        self.actions.push(Action::lasting(action));
+        self
+    }
+
+    /// Adds buttons that stand only while the hero is at rest, for those the overflow menu also
+    /// offers. The compact header leaves them out, so the tools and Play keep their room.
+    pub(crate) fn resting_actions<E: IntoElement>(
+        mut self,
+        actions: impl IntoIterator<Item = E>,
+    ) -> Self {
+        self.actions
+            .extend(actions.into_iter().map(Action::resting));
+        self
+    }
+
+    /// Stands the controls of the list under the hero at the right edge, level with its actions.
+    /// They keep to that edge as the hero folds and only move up with it.
+    pub(crate) fn tools(mut self, tools: Entity<Toolbar>) -> Self {
+        self.tools = Some(tools);
         self
     }
 
@@ -668,7 +757,7 @@ impl PageHero {
     /// when it holds one.
     pub(crate) fn actions<E: IntoElement>(mut self, actions: impl IntoIterator<Item = E>) -> Self {
         self.actions
-            .extend(actions.into_iter().map(IntoElement::into_any_element));
+            .extend(actions.into_iter().map(Action::lasting));
         self
     }
 
@@ -714,21 +803,53 @@ impl PageHero {
         let lines = Lines {
             eyebrow: self.eyebrow.is_some(),
             meta: self.meta.is_some() || self.pending,
-            actions: !self.actions.is_empty() || self.pending,
+            actions: self.play.is_some() || !self.actions.is_empty() || self.pending,
         };
         Folding::of(lines, Self::cover_side(window, cx), window, cx.theme())
     }
 }
 
 impl RenderOnce for PageHero {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
         let folding = self.folding(window, cx);
+        let span =
+            window.use_keyed_state((self.id.clone(), "hero-span"), cx, |_, _| Span::default());
+        if let Some(play) = self.play.take() {
+            let row =
+                window.use_keyed_state((self.id.clone(), "hero-actions-width"), cx, |_, _| {
+                    Spans::default()
+                });
+            let label = play.width(window, cx) - theme.metrics.control;
+            let closed = self.tools.as_ref().map_or(Pixels::ZERO, |tools| {
+                let closed = tools.read(cx).closed(window).unwrap_or_default();
+                closed - tools_overhang(folding.control) + folding.aside
+            });
+            let below = row.read(cx).below;
+            let bare = span.update(cx, |span, _| {
+                if let (Some(rest), Some(below)) = (span.rest, below) {
+                    let whole = match span.bare {
+                        true => below + label,
+                        false => below,
+                    };
+                    span.bare = whole + closed > rest;
+                }
+                span.bare
+            });
+            self.actions.insert(0, Action::lasting(play.bare(bare)));
+        }
         let acts = folding.lines.actions;
         let resting = Self::cover_side(window, cx);
-        let pose = self
-            .fold
-            .map(|(progress, above)| folding.at(progress, above));
+        let pose = self.fold.map(|(progress, above)| {
+            let pose = folding.at(progress, above);
+            let trade = window.use_keyed_state((self.id.clone(), "hero-trade"), cx, |_, _| {
+                Sprung::at(pose.compact)
+            });
+            let level = trade.update(cx, |trade, cx| {
+                trade.follow(pose.compact, Springs::TRADE, TRADE_REST, window, cx)
+            });
+            pose.traded(level)
+        });
 
         let (art, radius, title_size, shade) = match pose {
             Some(pose) => (pose.cover, pose.radius, pose.title_size, pose.shade),
@@ -797,8 +918,10 @@ impl RenderOnce for PageHero {
                     title: skeleton_line(title_size).max_w_full().child(title),
                     meta: Some(skeleton_line(theme.text(META)).child(meta)),
                     actions: Some(Actions::known(actions, ACTION_SKELETON)),
+                    tools: None,
+                    span,
                 }
-                .place(&pose, &folding, window),
+                .place(&pose, &folding, window, cx),
                 None => column
                     .children(eyebrow)
                     .child(skeleton_line(title_size).child(title))
@@ -889,7 +1012,7 @@ impl RenderOnce for PageHero {
                     .gap_3()
                     .min_w_0()
                     .text_size(title_size)
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .emphasis(Emphasis::Title)
                     .child(
                         div()
                             .id((self.id.clone(), "title"))
@@ -937,15 +1060,33 @@ impl RenderOnce for PageHero {
                                 .meta
                                 .map(|strip| meta(strip.one_line(SHADOW_ROOM).sunk(pose.sunk))),
                             actions,
+                            tools: self.tools.map(|tools| {
+                                Tools::measured(
+                                    tools,
+                                    (self.id.clone(), "hero-tools-width"),
+                                    window,
+                                    cx,
+                                )
+                            }),
+                            span,
                         }
-                        .place(&pose, &folding, window)
+                        .place(&pose, &folding, window, cx)
                     }
                     None => column
                         .children(eyebrow)
                         .child(title)
                         .children(self.meta.map(meta))
-                        .when(!self.actions.is_empty(), |column| {
-                            column.child(div().pt(ACTIONS_LIFT).child(action_row(self.actions)))
+                        .when(!self.actions.is_empty() || self.tools.is_some(), |column| {
+                            let actions = self.actions.into_iter().map(|action| action.element);
+                            column.child(
+                                div()
+                                    .pt(ACTIONS_LIFT)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(action_row(actions))
+                                    .children(self.tools),
+                            )
                         }),
                 }
             })
@@ -1033,11 +1174,14 @@ struct Pose {
     /// How opaque the actions under the meta stand, and where. They stand nowhere at 0.
     below: f32,
     below_top: Pixels,
-    /// How opaque the actions at the right edge stand, where, and how far past the edge they
-    /// still stand as they slide in. They stand nowhere at 0.
+    /// How opaque the actions of the compact header stand, and where. They stand nowhere at 0.
     edge: f32,
     edge_top: Pixels,
-    slide: Pixels,
+    /// Where the list's tools stand on their way up from the line of the actions under the meta.
+    tools_top: Pixels,
+    /// Which row of actions the hero is far enough for, 0 for the one under the meta and 1 for
+    /// the compact header's.
+    compact: f32,
     /// How much of the room the actions at the right edge take the text gives up, from 0 while
     /// they stand nowhere to 1 before they start to show.
     beside: f32,
@@ -1054,14 +1198,27 @@ struct Pose {
 
 impl Pose {
     /// The places that stand on whole device pixels at either end of a fold.
-    const PLACES: [fn(&mut Self) -> &mut Pixels; 6] = [
+    const PLACES: [fn(&mut Self) -> &mut Pixels; 7] = [
         |pose| &mut pose.cover_top,
         |pose| &mut pose.title_top,
         |pose| &mut pose.meta_top,
         |pose| &mut pose.below_top,
         |pose| &mut pose.edge_top,
+        |pose| &mut pose.tools_top,
         |pose| &mut pose.eyebrow_foot,
     ];
+
+    /// The pose with the trade between its two rows of actions `level` of the way to compact. The
+    /// scroll takes a row away, but a wheel folds the hero within a few frames, too few for
+    /// anything to come in smoothly. The row that comes therefore takes its own time.
+    fn traded(self, level: f32) -> Self {
+        let shown = |level: f32| smoothstep((level - TRADE_LEAD) / (1. - TRADE_LEAD));
+        Self {
+            below: self.below.min(shown(1. - level)),
+            edge: self.edge.min(shown(level)),
+            ..self
+        }
+    }
 }
 
 /// The parts of a folding hero's text column, which it places for a pose.
@@ -1070,15 +1227,69 @@ struct Column {
     title: Div,
     meta: Option<Div>,
     actions: Option<Actions>,
+    tools: Option<Tools>,
+    /// How wide the column stands, which it reports once laid out.
+    span: Entity<Span>,
+}
+
+/// One of a hero's buttons.
+struct Action {
+    element: AnyElement,
+    /// Whether the compact header leaves the button out, see [`PageHero::resting_actions`].
+    resting: bool,
+}
+
+impl Action {
+    fn lasting(element: impl IntoElement) -> Self {
+        Self {
+            element: element.into_any_element(),
+            resting: false,
+        }
+    }
+
+    fn resting(element: impl IntoElement) -> Self {
+        Self {
+            resting: true,
+            ..Self::lasting(element)
+        }
+    }
+}
+
+/// What a folding hero knows about its text column from the last frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Span {
+    /// How wide the column stands, and how wide it would at rest.
+    now: Option<Pixels>,
+    rest: Option<Pixels>,
+    /// Whether Play goes without its label.
+    bare: bool,
+}
+
+/// How wide a row stands under the meta and at the right edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Spans {
+    below: Option<Pixels>,
+    edge: Option<Pixels>,
 }
 
 /// A folding hero's buttons, and how wide their row stands.
 struct Actions {
-    buttons: Vec<AnyElement>,
-    /// How wide the row stands, unknown until it has been laid out once.
+    buttons: Vec<Action>,
+    /// How wide the row stands at the right edge, unknown until a row has been laid out once.
     width: Option<Pixels>,
+    /// How wide the row stands under the meta.
+    below: Option<Pixels>,
+    /// How much wider the row under the meta stands than the one at the edge.
+    dropped: Pixels,
     /// Where the row reports its width once laid out, when it is not known up front.
-    measured: Option<Entity<Option<Pixels>>>,
+    measured: Option<Entity<Spans>>,
+}
+
+/// The controls of the list under a folding hero, and how wide they stand.
+struct Tools {
+    toolbar: Entity<Toolbar>,
+    width: Option<Pixels>,
+    measured: Entity<Option<Pixels>>,
 }
 
 impl Folding {
@@ -1181,27 +1392,6 @@ impl Folding {
         )
     }
 
-    /// The total width the text column gains from the shrinking cover and gap by the end of the
-    /// fold.
-    fn full_growth(&self) -> Pixels {
-        (self.cover - self.thumb) + (self.gap - self.thumb_gap)
-    }
-
-    /// How far from the column's right edge the meta strip lays out and clips for `pose`, given
-    /// the edge actions' width. The layout width moves monotonically from the resting width to
-    /// the compact width and never dips below it while the cover is still shrinking. The clip
-    /// keeps a strip that fills the compact width from touching the edge buttons as they fade in.
-    fn meta_bounds(&self, pose: &Pose, actions: Option<Pixels>) -> (Pixels, Pixels) {
-        let reach = actions.map_or(Pixels::ZERO, |width| width + self.aside);
-        let narrow = (reach - self.full_growth()).max(Pixels::ZERO);
-        let layout = pose.grown + narrow * pose.beside;
-        let clip = match (pose.edge > 0., actions) {
-            (true, Some(width)) => layout.max((width - pose.slide).max(Pixels::ZERO)),
-            _ => layout,
-        };
-        (layout, clip)
-    }
-
     /// The hero `progress` of the way through its fold, keeping `above` of room over its cover
     /// at rest. The sizes that make its height move in step with the progress, which follows the
     /// scroll, so the hero's foot stays on the content below it; the type and the places it
@@ -1252,6 +1442,22 @@ impl Folding {
         let leaving = smoothstep(linear / ACTIONS_OUT);
         let coming = smoothstep((linear - ACTIONS_IN) / ACTIONS_IN_SPAN);
         let fade = smoothstep(linear / EYEBROW_FADE);
+        // The actions stand off the foot at rest, where the text's settle does not reach.
+        let below_top = text_bottom - self.settle * (1. - eased)
+            + self.spacing
+            + self.lift * (1. - ACTIONS_CLOSE * leaving)
+            - ACTIONS_DRIFT * leaving;
+        let edge_top = (art - self.control) / 2.;
+        // The tools ease from the place of the actions at rest straight to the one compact, since
+        // a path that followed the actions on their way out would bend halfway up.
+        let tools_low = resting + self.title_line.0 - self.settle
+            + match self.lines.meta {
+                true => self.spacing + self.small,
+                false => Pixels::ZERO,
+            }
+            + self.spacing
+            + self.lift;
+        let tools_high = (self.inner - self.control) / 2.;
         Pose {
             height: pad_top + art + pad_bottom,
             pad_top,
@@ -1271,15 +1477,12 @@ impl Folding {
             scaling: linear > 0. && linear < 1. && self.title.0 != self.title.1,
             meta_top,
             below: 1. - leaving,
-            // The actions stand off the foot at rest, where the text's settle does not reach.
-            below_top: text_bottom - self.settle * (1. - eased)
-                + self.spacing
-                + self.lift * (1. - ACTIONS_CLOSE * leaving)
-                - ACTIONS_DRIFT * leaving,
+            below_top,
             edge: coming,
-            edge_top: (art - self.control) / 2.,
-            slide: ACTIONS_SLIDE * (1. - coming),
-            beside: smoothstep((linear - ACTIONS_OUT) / (ACTIONS_IN - ACTIONS_OUT)),
+            edge_top,
+            tools_top: lerp(tools_low, tools_high, eased),
+            compact: f32::from(linear > TRADE),
+            beside: smoothstep(linear / ACTIONS_IN),
             grown: (self.cover - cover) + (self.gap - gap),
             eyebrow: 1. - fade,
             eyebrow_foot: art - title_top + self.spacing + EYEBROW_DRIFT * fade,
@@ -1292,15 +1495,54 @@ impl Folding {
 impl Column {
     /// Stands the parts where `pose` puts them, the text at the left, which keeps clear of the
     /// actions wherever they stand at the right edge.
-    fn place(self, pose: &Pose, folding: &Folding, window: &Window) -> Div {
-        let actions = self
+    fn place(self, pose: &Pose, folding: &Folding, window: &Window, cx: &App) -> Div {
+        let edge = self
             .actions
             .as_ref()
-            .map(|actions| actions.width.unwrap_or_default());
-        let reach = actions.map_or(Pixels::ZERO, |width| width + folding.aside);
-        let beside = reach * pose.beside;
-        let (meta_right, meta_clip) = folding.meta_bounds(pose, actions);
-        let overhang = meta_clip - meta_right;
+            .map_or(Pixels::ZERO, |actions| actions.width.unwrap_or_default());
+        let overhang = tools_overhang(folding.control);
+        // The tools as they stand now, an open search field included, and without it.
+        let (tools, closed) = match &self.tools {
+            Some(tools) => {
+                let now = tools.width.unwrap_or_default();
+                let closed = tools.toolbar.read(cx).closed(window).unwrap_or(now);
+                match closed > Pixels::ZERO {
+                    true => (now - overhang, closed - overhang + folding.aside / 2.),
+                    false => (Pixels::ZERO, Pixels::ZERO),
+                }
+            }
+            None => (Pixels::ZERO, Pixels::ZERO),
+        };
+        // The actions keep their place in the compact header while the search field covers it.
+        let edge_right = folding.whole(closed);
+        let taken = match self.actions.is_some() {
+            true => tools.max(edge_right + edge),
+            false => tools,
+        };
+        let beside = match taken > Pixels::ZERO {
+            true => (taken + folding.aside) * pose.beside,
+            false => Pixels::ZERO,
+        };
+        let (mut pose, reversed) = (*pose, self.tools.is_none());
+        if let Some(tools) = &self.tools {
+            let toolbar = tools.toolbar.read(cx);
+            if let Some(span) = self.span.read(cx).now {
+                let whole = span + overhang;
+                let below = self.actions.as_ref().and_then(|actions| actions.below);
+                toolbar.fit_in(ToolbarRoom {
+                    beside: match (below, pose.below > 0.) {
+                        (Some(below), true) => whole - below - folding.aside,
+                        (Some(_), false) => Pixels::ZERO,
+                        (None, _) => whole,
+                    },
+                    whole,
+                    spare: TITLE_ROOM * pose.beside,
+                });
+            }
+            pose.below *= toolbar.beside();
+            pose.edge *= toolbar.clearance();
+        }
+        let (span, grown) = (self.span, pose.grown);
         // gpui snaps a text element's line height to whole device pixels, which shifts its
         // baseline by half the rounding error. Counter that shift while the title scales.
         let title_shift = match pose.scaling {
@@ -1340,19 +1582,85 @@ impl Column {
                             .right(beside),
                     ),
             )
-            // The meta lays out at no less than its compact width, so a fact that fits compact
-            // never drops mid-fold and pops back in as the cover finishes shrinking.
             .children(self.meta.map(|meta| {
                 div()
                     .absolute()
                     .top(pose.meta_top - room)
                     .left(-room)
-                    .right(meta_clip)
+                    .right(beside)
                     .h(folding.small + room * 2.)
-                    .when(overhang > Pixels::ZERO, |this| this.overflow_hidden())
-                    .child(meta.absolute().top(room).left(room).right(-overhang))
+                    .child(meta.size_full())
             }))
-            .children(self.actions.map(|actions| actions.place(pose)))
+            .children(
+                self.actions
+                    .map(|actions| actions.place(&pose, edge_right, reversed)),
+            )
+            // The last tool's icon, rather than the room around it, ends on the list's edge.
+            .children(self.tools.map(|tools| {
+                tools
+                    .place(folding.control)
+                    .top(pose.tools_top)
+                    .right(-overhang)
+            }))
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        let (now, rest) = (bounds.size.width, bounds.size.width - grown);
+                        let kept = *span.read(cx);
+                        let laid = Span {
+                            now: Some(now),
+                            rest: Some(rest.round()),
+                            ..kept
+                        };
+                        if kept != laid {
+                            span.update(cx, |span, cx| {
+                                *span = laid;
+                                cx.notify();
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+}
+
+impl Tools {
+    /// Tools whose width is kept under `key`, so the text makes way for them.
+    fn measured(
+        toolbar: Entity<Toolbar>,
+        key: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let measured = window.use_keyed_state(key, cx, |_, _| None);
+        Self {
+            toolbar,
+            width: *measured.read(cx),
+            measured,
+        }
+    }
+
+    /// The tools in a row `height` tall, which reports its width.
+    fn place(self, height: Pixels) -> Div {
+        let measured = self.measured;
+        div()
+            .absolute()
+            .h(height)
+            .flex()
+            .items_center()
+            .child(self.toolbar)
+            .on_children_prepainted(move |bounds, _, cx| {
+                let laid = bounds.first().map(|bounds| bounds.size.width);
+                if laid.is_some() && *measured.read(cx) != laid {
+                    measured.update(cx, |width, cx| {
+                        *width = laid;
+                        cx.notify();
+                    });
+                }
+            })
     }
 }
 
@@ -1360,15 +1668,25 @@ impl Actions {
     /// Buttons whose row reports its width to the state kept under `key`, so the text makes way
     /// for it by as much from the next frame on.
     fn measured(
-        buttons: Vec<AnyElement>,
+        buttons: Vec<Action>,
         key: impl Into<ElementId>,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let measured = window.use_keyed_state(key, cx, |_, _| None);
+        let measured = window.use_keyed_state(key, cx, |_, _| Spans::default());
+        let spans = *measured.read(cx);
+        // Every button that stays behind is an icon on its own, as wide as it is tall.
+        let resting = buttons.iter().filter(|action| action.resting).count() as f32;
+        let step = cx.theme().metrics.control + ACTION_GAP.to_pixels(window.rem_size());
+        let dropped = step * resting;
         Self {
             buttons,
-            width: *measured.read(cx),
+            width: spans
+                .below
+                .map(|width| (width - dropped).max(Pixels::ZERO))
+                .or(spans.edge),
+            below: spans.below,
+            dropped,
             measured: Some(measured),
         }
     }
@@ -1376,33 +1694,46 @@ impl Actions {
     /// One element `width` wide standing in for the buttons, as a skeleton does.
     fn known(element: impl IntoElement, width: Pixels) -> Self {
         Self {
-            buttons: vec![element.into_any_element()],
+            buttons: vec![Action::lasting(element)],
             width: Some(width),
+            below: Some(width),
+            dropped: Pixels::ZERO,
             measured: None,
         }
     }
 
     /// Stands the row where `pose` puts it: under the meta in its own order near rest, or
-    /// centred against the right edge in the reverse order near compact. In between it stands
+    /// centred in the compact header near compact, `right` off its right edge. In between it stands
     /// unseen under the meta, since a row that came back halfway through a fold would start
     /// between pixels. A row the text has not made way for yet, since it was never measured,
-    /// stands unseen for the frame it takes.
-    fn place(self, pose: &Pose) -> Div {
-        let (row, alpha) = match pose.edge > 0. {
+    /// stands unseen for the frame it takes. A `reversed` row ends in its first button there.
+    fn place(self, pose: &Pose, right: Pixels, reversed: bool) -> Div {
+        let edge = pose.edge > 0.;
+        let dropped = self.dropped;
+        let (row, alpha) = match edge {
             false => (
                 div()
                     .absolute()
                     .left_0()
                     .top(pose.below_top)
-                    .child(action_row(self.buttons)),
+                    .child(action_row(
+                        self.buttons.into_iter().map(|action| action.element),
+                    )),
                 pose.below,
             ),
             true => (
-                div()
-                    .absolute()
-                    .right(-pose.slide)
-                    .top(pose.edge_top)
-                    .child(action_row(self.buttons.into_iter().rev())),
+                div().absolute().right(right).top(pose.edge_top).child({
+                    let mut buttons: Vec<_> = self
+                        .buttons
+                        .into_iter()
+                        .filter(|action| !action.resting)
+                        .map(|action| action.element)
+                        .collect();
+                    if reversed {
+                        buttons.reverse();
+                    }
+                    action_row(buttons)
+                }),
                 match self.width {
                     Some(_) => pose.edge,
                     None => 0.,
@@ -1417,10 +1748,22 @@ impl Actions {
                 let Some(bounds) = bounds.first() else {
                     return;
                 };
-                let laid = Some(bounds.size.width);
-                if *measured.read(cx) != laid {
-                    measured.update(cx, |width, cx| {
-                        *width = laid;
+                let laid = bounds.size.width;
+                // The row not on show follows the one that is, since they hold the same buttons
+                // but for those that stay behind.
+                let spans = match edge {
+                    true => Spans {
+                        below: Some(laid + dropped),
+                        edge: Some(laid),
+                    },
+                    false => Spans {
+                        below: Some(laid),
+                        edge: Some((laid - dropped).max(Pixels::ZERO)),
+                    },
+                };
+                if *measured.read(cx) != spans {
+                    measured.update(cx, |kept, cx| {
+                        *kept = spans;
                         cx.notify();
                     });
                 }
@@ -1437,6 +1780,11 @@ fn action_row(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
         .items_center()
         .gap(ACTION_GAP)
         .children(buttons)
+}
+
+/// How far a row of tools `control` tall reaches past the edge its last icon ends on.
+pub(crate) fn tools_overhang(control: Pixels) -> Pixels {
+    (control - TOOL_ICON) / 2.
 }
 
 /// The height of one line of text at `size`, on the device pixel the text system lays it out
@@ -1547,6 +1895,8 @@ mod tests {
         ));
         assert_eq!((rest.below, rest.edge, rest.beside), (1., 0., 0.));
         assert_eq!((rest.eyebrow, rest.shade, rest.grown), (1., 1., px(0.)));
+        // the list's tools stand on the line of the actions
+        assert_eq!((rest.tools_top, rest.compact), (rest.below_top, 0.));
 
         // without a meta the title stands right above the actions, as it always did
         let bare = folding(false).at(0., px(10.));
@@ -1578,8 +1928,9 @@ mod tests {
         assert_eq!(folded.title_top, px(0.));
         assert!(near(folded.meta_top + meta.small, folded.art));
         // the actions stand in the middle against the right edge, the text clear of them
-        assert_eq!((folded.edge_top, folded.slide), (px(2.), px(0.)));
+        assert_eq!(folded.edge_top, px(2.));
         assert_eq!((folded.below, folded.edge, folded.beside), (0., 1., 1.));
+        assert_eq!((folded.tools_top, folded.compact), (folded.edge_top, 1.));
         assert_eq!((folded.eyebrow, folded.shade), (0., 0.));
         assert_eq!(folded.grown, px(172.));
 
@@ -1604,6 +1955,23 @@ mod tests {
             // reduced motion only ever stands the hero at either end, each with its row whole
             assert_eq!(folding.at(0., folding.pad).below, 1.);
             assert_eq!(folding.at(1., folding.pad).edge, 1.);
+        }
+    }
+
+    #[test]
+    fn a_trade_never_shows_a_row_the_scroll_took_away() {
+        let folding = folding(true);
+        for progress in steps() {
+            let pose = folding.at(progress, folding.pad);
+            for level in steps().step_by(50) {
+                let traded = pose.traded(level);
+                assert!(traded.below <= pose.below && traded.edge <= pose.edge);
+            }
+        }
+        // a trade that is over leaves either end as it stands
+        for end in [0., 1.] {
+            let pose = folding.at(end, folding.pad);
+            assert_eq!(pose.traded(end), pose);
         }
     }
 
@@ -1692,7 +2060,7 @@ mod tests {
                     (pose.meta_top, last.meta_top),
                     (pose.below_top, last.below_top),
                     (pose.edge_top, last.edge_top),
-                    (pose.slide, last.slide),
+                    (pose.tools_top, last.tools_top),
                     (pose.title_size, last.title_size),
                     (pose.radius, last.radius),
                     (pose.eyebrow_foot, last.eyebrow_foot),
@@ -1727,41 +2095,6 @@ mod tests {
                 let device = at.as_f32() * 1.25;
                 assert!((device - device.round()).abs() < 0.001, "{index} {at:?}");
                 assert!((at - raw).abs() <= px(0.401), "{index} {at:?} {raw:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_meta_width_never_dips_below_compact_as_the_hero_folds() {
-        let folding = folding(true);
-        let rest_width = px(600.);
-        for actions in [None, Some(px(40.)), Some(px(280.))] {
-            let compact = folding.at(1., folding.pad);
-            let (compact_right, compact_clip) = folding.meta_bounds(&compact, actions);
-            let compact_width = rest_width + compact.grown - compact_right;
-            assert_eq!(compact_clip, compact_right);
-
-            let rest = folding.at(0., folding.pad);
-            let (rest_right, rest_clip) = folding.meta_bounds(&rest, actions);
-            assert_eq!((rest_right, rest_clip), (Pixels::ZERO, Pixels::ZERO));
-
-            let mut prev_width = rest_width;
-            for progress in steps() {
-                let pose = folding.at(progress, folding.pad);
-                let (layout, clip) = folding.meta_bounds(&pose, actions);
-                let width = rest_width + pose.grown - layout;
-                assert!(width <= prev_width + px(0.001), "{actions:?} {progress}");
-                assert!(width >= compact_width - px(0.001), "{actions:?} {progress}");
-                assert!(clip >= layout, "{actions:?} {progress}");
-                if let Some(buttons) = actions
-                    && pose.edge > 0.
-                {
-                    assert!(
-                        clip >= (buttons - pose.slide).max(Pixels::ZERO) - px(0.001),
-                        "{actions:?} {progress}"
-                    );
-                }
-                prev_width = width;
             }
         }
     }

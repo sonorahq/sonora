@@ -1,10 +1,10 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, Interactivity, SharedString, StyleRefinement,
-    Window, div,
+    AnyElement, App, Div, ElementId, Interactivity, SharedString, StyleRefinement, Window, div,
 };
 
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::label::Label;
 use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
@@ -224,7 +224,7 @@ impl RenderOnce for Fact {
                     .flex_1()
                     .min_w_0()
                     .text_right()
-                    .font_weight(FontWeight::MEDIUM),
+                    .emphasis(Emphasis::Name),
                 spoken.map(|id| ElementId::from((id, "value"))),
                 value,
             ));

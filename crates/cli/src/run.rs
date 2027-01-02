@@ -414,7 +414,8 @@ fn describe(failure: &Failure) -> String {
         }
         Failure::AccountChanged => "the account changed while the command was waiting".to_owned(),
         Failure::ReadOnlyPlaylist => {
-            "the provider picks this playlist's tracks, so they cannot be changed".to_owned()
+            "this playlist belongs to someone else or fills itself, so its tracks cannot be changed"
+                .to_owned()
         }
         Failure::UnknownQueueEntry(uid) => format!("no upcoming queue row with id '{uid}'"),
     }

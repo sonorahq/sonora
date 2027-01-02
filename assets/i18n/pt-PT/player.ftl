@@ -58,7 +58,7 @@ devices-jam-invite-detail = { $count ->
    *[other] { $count } pessoas já estão nesta Jam.
 }
 devices-jam-invite-join = Entrar
-player-sessions = Sessões
+player-devices = Dispositivos
 devices-spotify-jams = Jams do Spotify
 devices-session-start = Iniciar uma Sessão
 devices-session-join = Entrar numa Sessão…

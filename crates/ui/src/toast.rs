@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, HighlightStyle, Hsla, InteractiveText,
+    AnyElement, App, ClickEvent, Div, ElementId, HighlightStyle, Hsla, InteractiveText,
     Interactivity, Pixels, SharedString, Stateful, StyleRefinement, StyledText, UnderlineStyle,
     Window, div, px, svg,
 };
@@ -12,6 +12,7 @@ use gpui::{
 use crate::arrow_ring::ArrowRing;
 use crate::button::Button;
 use crate::clipped_text::ClippedText;
+use crate::emphasis::Emphasis;
 use crate::metrics::Text;
 use crate::modal::corners;
 use crate::motion::mix;
@@ -503,7 +504,7 @@ fn with_name_emphasised(
         };
     };
     let emphasis = HighlightStyle {
-        font_weight: Some(FontWeight::SEMIBOLD),
+        font_weight: Some(Emphasis::Title.weight()),
         color: Some(color),
         underline: open.is_some().then_some(UnderlineStyle {
             thickness: LINK_UNDERLINE,

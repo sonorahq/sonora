@@ -8,7 +8,7 @@ use gpui::{
     Div, ElementId, Entity, FocusHandle, Focusable as _, Global, Interactivity, Length,
     MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
     SharedString, Size, Stateful, StyleRefinement, Window, anchored, deferred, div, phi, point, px,
-    svg,
+    relative, svg,
 };
 
 use crate::Artwork;
@@ -17,7 +17,7 @@ use crate::form::Submit;
 use crate::glass::{Glass as _, blurring, popover_fill};
 use crate::input::{FocusAfterFrame as _, FocusFallback, Input};
 use crate::linger::Linger;
-use crate::metrics::snapped;
+use crate::metrics::{LEADING, snapped};
 use crate::motion::{Glow, PRESS_SCALE, Pressing as _, Rising as _, glow_fill};
 use crate::scrollbar::Scrollbar;
 use crate::scroller::MiddleScrolling as _;
@@ -429,7 +429,7 @@ struct Submenu {
 pub struct MenuItem {
     id: ElementId,
     label: SharedString,
-    detail: Option<AnyElement>,
+    detail: Option<SharedString>,
     selected: bool,
     /// Whether a keyboard cursor the owner tracks rests on the row. It paints the row like a
     /// selected one but leaves out the check.
@@ -501,8 +501,9 @@ impl MenuItem {
         }
     }
 
-    pub fn detail(mut self, detail: impl IntoElement) -> Self {
-        self.detail = Some(detail.into_any_element());
+    /// Draws `detail` as a small muted line right under the label.
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
         self
     }
 
@@ -517,6 +518,8 @@ impl MenuItem {
         self
     }
 
+    /// Greys the row out and keeps it from being picked. An action that stops applying while its
+    /// menu is open turns disabled rather than leaving, so the rows never move under the pointer.
     pub fn disabled(mut self) -> Self {
         self.disabled = true;
         self
@@ -1020,7 +1023,7 @@ impl RenderOnce for Menu {
             }
             let action = action.clone();
             let press_action = action.clone().filter(|_| !stays);
-            let press = press.map(|press| match stays {
+            let press = press.filter(|_| !disabled).map(|press| match stays {
                 true => press,
                 false => releasing(press, &row_searches),
             });
@@ -1028,8 +1031,7 @@ impl RenderOnce for Menu {
             let expanded = submenu.as_ref().map(|submenu| submenu.state.is_open());
             let has_artwork = artwork.is_some();
             let leading = leading.filter(|_| !has_artwork && icon.is_none());
-            let detailed = detail.is_some();
-            let pressable = press.is_some() && !disabled;
+            let pressable = press.is_some();
             let pressed = row_press.clone().filter(|_| !disabled);
             let row_id = id.clone();
             // The row keeps its hover fill for a short fade after the pointer leaves. It feeds the
@@ -1057,10 +1059,11 @@ impl RenderOnce for Menu {
                 // a trailing mark crowd the label.
                 .gap_3()
                 .px_3()
-                .when_else(detailed, |this| this.py_2(), |this| this.py_1())
+                .py_1()
                 .smooth(tucked)
                 .role(gpui::accesskit::Role::MenuItem)
                 .aria_label(label.clone())
+                .when_some(detail.clone(), |this, detail| this.aria_description(detail))
                 .when_some(positions[place], |this, position| {
                     this.aria_position_in_set(position)
                         .aria_size_of_set(choices)
@@ -1077,7 +1080,7 @@ impl RenderOnce for Menu {
                 )
                 .when(marked, |this| this.bg(theme.secondary_active))
                 .when_some(fill, |this, fill| this.bg(fill))
-                // the label column fills the row, so a detail wraps at the menu's width rather
+                // the label column fills the row, so a detail is cut at the menu's width rather
                 // than at the label's
                 .child(
                     div()
@@ -1111,6 +1114,9 @@ impl RenderOnce for Menu {
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
+                                // the two lines read as one entry, so they sit closer together
+                                // than the rows do
+                                .when(detail.is_some(), |this| this.line_height(relative(LEADING)))
                                 .child(
                                     div()
                                         .min_w_0()
@@ -1122,7 +1128,15 @@ impl RenderOnce for Menu {
                                                 .quiet(tooltip.is_some()),
                                         ),
                                 )
-                                .when_some(detail, |this, detail| this.child(detail)),
+                                .when_some(detail, |this, detail| {
+                                    this.child(
+                                        div()
+                                            .min_w_0()
+                                            .text_size(theme.text(crate::Text::Small))
+                                            .text_color(theme.muted_foreground)
+                                            .child(ClippedText::new("detail", detail)),
+                                    )
+                                }),
                         ),
                 )
                 .when_some(trailing, |this, trailing| {

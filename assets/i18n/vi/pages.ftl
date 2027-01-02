@@ -3,10 +3,8 @@ members-empty = Bắt đầu hoặc tham gia một phiên nghe để xem ai đan
 members-picked = Đã thêm bài đang phát vào hàng đợi
 
 # login
-login-restoring = Đang kiểm tra phiên đã lưu…
 login-authorizing = Đang chờ cấp quyền trong trình duyệt…
 login-browser-confirmed = Đã đăng nhập xong. Bạn có thể quay lại Sonora.
-login-signed-in = Đã đăng nhập với tên { $name }
 login-failed-title = Đăng nhập thất bại
 login-window-title = Đăng nhập vào { $provider }
 login-problem-region = Spotify không mở phiên từ quốc gia bạn đang ở. Hãy đăng nhập từ quốc gia của bạn, hoặc đổi quốc gia trong tài khoản Spotify.
@@ -62,10 +60,6 @@ login-library-title = Chọn thư viện nhạc
 login-library-detail = Máy chủ này có nhiều thư viện nhạc. Hãy chọn thư viện Sonora sẽ hiển thị.
 login-choose-title = Đăng nhập vào { $provider }
 login-choose-detail = Chọn cách đăng nhập vào { $provider }.
-login-providers = Dịch vụ nhạc
-login-welcome-title = Chào mừng đến với Sonora
-login-welcome-detail = Bạn có thể thêm dịch vụ khác sau trong Cài đặt.
-login-or = hoặc
 login-offline-title = Ngoại tuyến
 login-offline-use = Tiếp tục ngoại tuyến
 

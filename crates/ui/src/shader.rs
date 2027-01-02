@@ -3,9 +3,39 @@
 //! wgpu directly and on Metal and DirectX through naga's translation.
 
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Corners, Pixels, Shader, ShaderInstance, ShaderSource, Window, canvas};
+use gpui::{App, Bounds, Corners, Pixels, Shader, ShaderInstance, ShaderSource, Window, canvas};
+
+use crate::lattice::LATTICE;
+use crate::visualizer::{GLOW_LINE, LINE};
+use crate::waves::WAVES;
+
+/// How long after its window opens the effects start compiling, which leaves the processor to
+/// the first screen.
+const SETTLE: Duration = Duration::from_secs(1);
+
+/// Compiles every effect for `window` in the background shortly after it opens. The first frame
+/// that draws an effect otherwise compiles it, and the window stands still for as long.
+pub fn prepare_effects(window: &mut Window, cx: &mut App) {
+    let executor = cx.background_executor().clone();
+    let registered = cx.background_spawn(async move {
+        executor.timer(SETTLE).await;
+        let effects = [&WAVES, &LINE.effect, &GLOW_LINE.effect, &LATTICE];
+        effects
+            .into_iter()
+            .filter_map(Effect::shader)
+            .collect::<Vec<_>>()
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let shaders = registered.await;
+            cx.update(|window, cx| window.prepare_shaders(&shaders, cx))
+                .ok();
+        })
+        .detach();
+}
 
 /// One WGSL effect, validated and registered with GPUI the first time it paints. A source that
 /// fails validation is logged by GPUI once and then paints nothing.
@@ -28,6 +58,12 @@ impl Effect {
         *self
             .shader
             .get_or_init(|| Shader::new(ShaderSource::new(self.label, self.wgsl)).ok())
+    }
+
+    /// Whether the source passes GPUI's validation.
+    #[cfg(test)]
+    pub(crate) fn valid(&self) -> bool {
+        self.shader().is_some()
     }
 
     /// A child that fills its positioned parent with one instance of the effect, rounded by

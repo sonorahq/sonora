@@ -2,26 +2,27 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use ui::{
-    ActiveTheme as _, Card, Deck, DraggedPin, Edge, Label, MenuItem, Panel, Picker, Pin, PinKind,
-    Pinnable as _, Popup, SNUG, Scroller, Shield, Side, Smooth as _, Spot, Text, Vacancy, drop_gap,
-    drop_into, drop_marker,
+    ActiveTheme as _, Card, Deck, DraggedPin, Edge, Emphasis, Emphasized as _, Label, MenuItem,
+    Panel, Picker, Pin, PinKind, Pinnable as _, Popup, SNUG, Scroller, Shield, Side, Smooth as _,
+    Spot, Text, Vacancy, drop_gap, drop_into, drop_marker,
 };
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, DragMoveEvent, Entity, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, ScrollHandle, SharedString, svg,
+    AnyElement, App, Context, Div, DragMoveEvent, Entity, MouseButton, MouseDownEvent, Pixels,
+    Point, Render, ScrollHandle, SharedString, Stateful, svg,
 };
 use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
-    Addition, AppSettings, Leaving, Library, PinOrigin as _, PinSort, Pins, Playback, Shelf, Slot,
-    Sonora, Variant,
+    Addition, AppSettings, Item, Leaving, Library, PinOrigin as _, PinSort, Pins, Playback,
+    PlaybackStatus, Shelf, Slot, Sonora, Variant,
 };
 
-use crate::chrome::panels;
+use crate::chrome::SessionsButton;
+use crate::chrome::panels::{self, Rests as _};
 use crate::shared::cards::track_status;
 use crate::shared::menus::{ItemMenu, item_menu};
 use crate::shared::nav::nav_icon;
@@ -66,6 +67,7 @@ pub(crate) struct SidebarLeft {
     forced: Option<bool>,
     resize: super::SidebarResize,
     pinned_open: bool,
+    unroll: ui::Unroll,
     dropping: bool,
     drop_gap: Option<usize>,
     /// The playlist a dragged song is held over, which takes the song instead of a new pin.
@@ -73,6 +75,8 @@ pub(crate) struct SidebarLeft {
     playback: Entity<Playback>,
     pins: Entity<Pins>,
     library: Entity<Library>,
+    /// The Sessions picker, drawn while one of the sidebar's slots holds it.
+    sessions: Entity<SessionsButton>,
     track_menu: ItemMenu,
     context_menu: Option<(Pin, Point<Pixels>)>,
     scrollbar: Entity<ui::Scrollbar>,
@@ -95,6 +99,14 @@ impl SidebarLeft {
         // a Comments item placed here shows while a song can carry them
         let comments = Sonora::global(cx).comments.clone();
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+        // and a Friends item says when a friend waits for an answer
+        let friends = Sonora::global(cx).friends.clone();
+        cx.observe(&friends, |_, _, cx| cx.notify()).detach();
+        // and Sessions once there is something to connect to
+        let devices = Sonora::global(cx).devices.clone();
+        cx.observe(&devices, |_, _, cx| cx.notify()).detach();
+        let listening = Sonora::global(cx).listening.clone();
+        cx.observe(&listening, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
         let me = cx.entity_id();
@@ -136,12 +148,14 @@ impl SidebarLeft {
             cramped: false,
             resize: Default::default(),
             pinned_open,
+            unroll: ui::Unroll::new(pinned_open),
             dropping: false,
             drop_gap: None,
             drop_into: None,
             playback,
             pins,
             library,
+            sessions: cx.new(SessionsButton::new),
             track_menu: ItemMenu::new(playlist_scrollbar, cx),
             context_menu: None,
             scrollbar,
@@ -330,10 +344,18 @@ impl SidebarLeft {
             rows.push(self.gap(cx));
             return rows;
         }
-        let draw = |slot: Slot, cx: &App| {
+        let draw = |slot: Slot, cx: &mut App| {
             let drawn = panels::items(slot, cx)
                 .into_iter()
-                .map(|item| (item, panels::control(item, slot, variant, window, cx)))
+                .map(|item| {
+                    let element = match item {
+                        Item::Sessions => {
+                            SessionsButton::in_slot(&self.sessions, slot, variant, window, cx)
+                        }
+                        item => panels::control(item, slot, variant, window, cx),
+                    };
+                    (item, element)
+                })
                 .collect();
             panels::lay_out(slot, drawn, cx)
         };
@@ -369,7 +391,7 @@ impl SidebarLeft {
             .child(
                 Label::new(i18n::lookup(key, None))
                     .eyebrow()
-                    .font_weight(FontWeight::MEDIUM),
+                    .emphasis(Emphasis::Name),
             )
             .into_any_element()
     }
@@ -392,15 +414,16 @@ impl SidebarLeft {
     }
 
     /// The pinned section: its header, and its entries once it is expanded.
-    fn pins(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn pins(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shown = self.unroll.follow(self.pinned_open, window, cx);
         let header = self.pins_header(cx);
-        if !self.pinned_open {
+        if !shown {
             return vec![header];
         }
 
-        std::iter::once(header)
-            .chain(self.pin_entries(window, cx))
-            .collect()
+        let entries = self.pin_entries(window, cx);
+        let entries = entries.map(|entries| self.unroll.wrap(entries, window).into_any_element());
+        std::iter::once(header).chain(entries).collect()
     }
 
     /// The pinned entries, as a `Deck` so only the ones on screen are ever built, or what stands
@@ -446,6 +469,10 @@ impl SidebarLeft {
     fn flip_pins(&mut self, cx: &mut Context<Self>) {
         self.pinned_open = !self.pinned_open;
         let open = self.pinned_open;
+        if !open {
+            // the sort menu goes with its button
+            self.popovers.close();
+        }
         self.settings.update(cx, |settings, cx| {
             settings.set_sidebar_pinned_open(open, cx)
         });
@@ -455,6 +482,8 @@ impl SidebarLeft {
     fn pins_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let open = self.pinned_open;
+        // the sort button comes and goes with the entries
+        let sorting = self.unroll.level();
         let folded = self.folded();
         let toggle = match folded {
             true => nav_icon(
@@ -496,7 +525,18 @@ impl SidebarLeft {
             .mt(theme.metrics.pad)
             .mb(px(2.))
             .child(toggle)
-            .when(open && !folded, |header| header.child(self.sort_picker(cx)))
+            .when(sorting > 0. && !folded, |header| {
+                header.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .opacity(sorting)
+                        .child(self.sort_picker(cx))
+                        .when(!open, |this| {
+                            this.child(div().absolute().inset_0().occlude())
+                        }),
+                )
+            })
             // Dragging over the header aims at the top of the list, which is otherwise
             // out of reach above the first entry.
             .on_drag_move(
@@ -517,33 +557,7 @@ impl SidebarLeft {
     }
 
     fn pins_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = *cx.theme();
-        let open = self.pinned_open;
-
-        div()
-            .id("sidebar-pins-toggle")
-            .role(Role::Button)
-            .aria_label(i18n::lookup("nav-pinned", None))
-            .aria_expanded(open)
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap_1()
-            .cursor_pointer()
-            .child(
-                svg()
-                    .path(icons::path(chevron(open)))
-                    .flex_none()
-                    .size(theme.text(Text::Small))
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
-                Label::new(i18n::lookup("nav-pinned", None))
-                    .eyebrow()
-                    .min_w_0()
-                    .truncate(),
-            )
+        section_toggle("sidebar-pins-toggle", "nav-pinned", self.pinned_open, cx)
             .on_click(cx.listener(|this, _, _, cx| this.flip_pins(cx)))
             .into_any_element()
     }
@@ -639,7 +653,10 @@ impl SidebarLeft {
         let origin = pin.plays();
         let (tuned, playing) = match (&station, &origin) {
             (Some(track), _) => track_status(track, &self.playback, cx),
-            (None, Some(origin)) => (false, self.playback.read(cx).engaged(origin, cx)),
+            (None, Some(origin)) => (
+                false,
+                PlaybackStatus::of(self.playback.read(cx), cx).engaged(origin),
+            ),
             (None, None) => (false, false),
         };
         let plays = station.is_some() || origin.is_some();
@@ -857,7 +874,20 @@ impl Render for SidebarLeft {
 
         panels::animate(window, cx);
         let mut rows = self.navigation(window, cx);
-        rows.extend(self.pins(window, cx));
+        let pins = self.pins(window, cx);
+        match panels::Trial::of(cx) {
+            panels::Trial::Off => rows.extend(pins),
+            _ => rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(panels::spacing(window))
+                    .w_full()
+                    .children(pins)
+                    .rests(cx)
+                    .into_any_element(),
+            ),
+        }
 
         let overlaid = self.overlays();
         let rail = self.folded();
@@ -1098,6 +1128,37 @@ fn vacancy() -> AnyElement {
         .h(VACANCY_HEIGHT)
         .px_2()
         .into_any_element()
+}
+
+/// The title of a section that a click expands or collapses, named by the Fluent key `name`. The
+/// caller adds the click.
+pub(super) fn section_toggle(
+    id: &'static str,
+    name: &'static str,
+    open: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let name = i18n::lookup(name, None);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(name.clone())
+        .aria_expanded(open)
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap_1()
+        .cursor_pointer()
+        .child(
+            svg()
+                .path(icons::path(chevron(open)))
+                .flex_none()
+                .size(theme.text(Text::Small))
+                .text_color(theme.muted_foreground),
+        )
+        .child(Label::new(name).eyebrow().min_w_0().truncate())
 }
 
 fn chevron(open: bool) -> &'static str {

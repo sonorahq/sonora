@@ -71,9 +71,15 @@ impl Springs {
     pub const BELT: SpringConfig = spring(0.4, 0.);
     /// The icon it replaced shrinking away, a little quicker.
     pub const SWAP_OUT: SpringConfig = spring(0.24, 0.);
+    /// The volume icon's waves and cross coming and going, however many of them a change moves
+    /// through.
+    pub const SPEAKER: SpringConfig = spring(0.4, 0.);
     /// Something large travelling to a new place, such as the playing cover flying into the
     /// fullscreen player or sliding aside for a panel.
     pub const FLIGHT: SpringConfig = spring(0.42, 0.);
+    /// The buttons and tools of a page's header trading their places at rest for those in its
+    /// compact header.
+    pub const TRADE: SpringConfig = spring(0.34, 0.);
     /// A field opening out of the button beside it or folding back into it, springing a little
     /// past its place both ways.
     pub const UNFOLD: SpringConfig = spring(0.33, 0.2);
@@ -692,14 +698,18 @@ pub trait Glowing: StatefulInteractiveElement + Styled + Sized {
     }
 
     /// Feeds `glow` from the pointer over the element, for a highlight that something else
-    /// paints from [`Glow::fading_level`], and tells `heard` so that it draws again. The element
-    /// takes no other `on_hover`.
+    /// paints from [`Glow::fading_level`], and tells `heard` so that it draws again. Nobody
+    /// observing `glow` hears of it, and the element takes no other `on_hover`.
     fn glow_for(
         self,
         glow: Entity<Glow>,
         heard: impl Fn(&bool, &mut Window, &mut App) + 'static,
     ) -> Self {
-        hearing(self, glow, Some(Box::new(heard)))
+        self.hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(move |hovered, window, cx| {
+                glow.update(cx, |glow, _| glow.hover(*hovered));
+                heard(hovered, window, cx);
+            })
     }
 
     /// Fills the element with `fill` under the pointer at once, and lets the fill fade back to

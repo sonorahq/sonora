@@ -1,11 +1,11 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Div, ElementId, FontWeight, Rems, SharedString, StyleRefinement, TextAlign, Window, div,
-    rems, svg,
+    App, Div, ElementId, Rems, SharedString, StyleRefinement, TextAlign, Window, div, rems, svg,
 };
 
 use crate::clipped_text::ClippedText;
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::metrics::Text;
 use crate::tabular;
 use crate::theme::ActiveTheme as _;
@@ -33,7 +33,7 @@ pub trait Faint: Styled + Sized {
         self.flex_none()
             .text_size(theme.text(Text::Small))
             .text_color(theme.muted_foreground)
-            .font_weight(FontWeight::SEMIBOLD)
+            .emphasis(Emphasis::Title)
     }
 }
 
@@ -168,7 +168,7 @@ impl Label {
                 Look::Title => this
                     .flex_none()
                     .text_size(theme.text(Text::Title))
-                    .font_weight(FontWeight::SEMIBOLD),
+                    .emphasis(Emphasis::Title),
                 Look::Vacant => this
                     .flex()
                     .w_full()

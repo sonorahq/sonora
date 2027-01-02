@@ -3,7 +3,7 @@ use gpui::{App, Context, Entity, Pixels, Render, StyleRefinement, Window, div, p
 use state::{AppSettings, Playback, Queue, SideTab, Sonora};
 use ui::{ActiveTheme as _, Entrance, MIN_CONTENT, Panel, Room, Side, Veiled as _};
 
-use crate::chrome::{Aside, Comments, Members};
+use crate::chrome::{Aside, Comments, Friends, Members};
 
 const MIN_WIDTH: Pixels = px(240.);
 const MAX_WIDTH: Pixels = px(560.);
@@ -13,11 +13,13 @@ fn fills_content(width: Pixels) -> bool {
 }
 
 /// The right sidebar: the queue and the lyrics, which share one view, the members of the
-/// session or Jam the listener is in, and the comments on the song playing.
+/// session or Jam the listener is in, the comments on the song playing, and the friends of the
+/// listener's Sonora account.
 pub(crate) struct SidebarRight {
     aside: Entity<Aside>,
     members: Entity<Members>,
     comments: Entity<Comments>,
+    friends: Entity<Friends>,
     settings: Entity<AppSettings>,
     width: Pixels,
     open: bool,
@@ -38,14 +40,15 @@ impl SidebarRight {
         let width = px(settings.read(cx).sidebar_right_width()).clamp(MIN_WIDTH, MAX_WIDTH);
         let open = settings.read(cx).sidebar_right_open();
         let tab = settings.read(cx).sidebar_right_tab();
-        // the shared view starts on the queue while the members or the comments are what shows
+        // the shared view starts on the queue while a panel of its own is what shows
         let shown = match tab {
-            SideTab::Members | SideTab::Comments => SideTab::Queue,
+            SideTab::Members | SideTab::Comments | SideTab::Friends => SideTab::Queue,
             tab => tab,
         };
         let aside = cx.new(|cx| Aside::new(queue, playback, shown, true, cx));
         let members = cx.new(Members::new);
         let comments = cx.new(Comments::new);
+        let friends = cx.new(Friends::new);
         cx.observe(&settings, |this, settings, cx| {
             if this.tab != SideTab::Lyrics || settings.read(cx).lyrics_enabled() {
                 return;
@@ -67,6 +70,7 @@ impl SidebarRight {
             aside,
             members,
             comments,
+            friends,
             settings,
             width,
             open,
@@ -224,13 +228,15 @@ impl SidebarRight {
         self.attend(cx);
     }
 
-    /// Tells the comments whether their panel shows, so they load only while it does.
+    /// Tells the comments and the friends whether their panel shows, so they load only while it does.
     fn attend(&self, cx: &mut App) {
-        let shown = self.open && self.tab == SideTab::Comments;
-        Sonora::global(cx)
-            .comments
-            .clone()
-            .update(cx, |comments, cx| comments.want(shown, cx));
+        let shows = |tab| self.open && self.tab == tab;
+        let sonora = Sonora::global(cx);
+        let (comments, friends) = (sonora.comments.clone(), sonora.friends.clone());
+        comments.update(cx, |comments, cx| {
+            comments.want(shows(SideTab::Comments), cx)
+        });
+        friends.update(cx, |friends, cx| friends.want(shows(SideTab::Friends), cx));
     }
 
     fn persist(&self, cx: &mut Context<Self>) {
@@ -258,6 +264,7 @@ impl Render for SidebarRight {
         let tab = match self.tab {
             SideTab::Members => self.members.clone().into_any_element(),
             SideTab::Comments => self.comments.clone().into_any_element(),
+            SideTab::Friends => self.friends.clone().into_any_element(),
             _ if dissolving => self.aside.clone().into_any_element(),
             // The lyrics sheet redraws on its own while a song plays, which leaves the sidebar
             // and the workspace around it be.
@@ -301,6 +308,8 @@ impl Render for SidebarRight {
                                 true => this.entering(hidden),
                                 false => this.veiled(hidden),
                             })
+                            // As the workspace's page does, for the player bar's blur.
+                            .layer_scale_past_edges()
                             .child(tab),
                     )
                     .when(hidden > 0. && !theme.transparent, |this| {

@@ -178,7 +178,7 @@ impl PlaylistEditor {
             let checked = cx
                 .background_spawn({
                     let path = path.clone();
-                    async move { music::cover::check_file(&path) }
+                    async move { music::cover::check_file(&path, false) }
                 })
                 .await;
             this.update(cx, |this, cx| {

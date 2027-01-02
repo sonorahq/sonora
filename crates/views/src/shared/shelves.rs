@@ -24,8 +24,10 @@ use crate::shared::cards;
 const LANE: Pixels = px(260.);
 const LANES: usize = 5;
 const ROWS: usize = 3;
-/// How far from a page's place a rail may stand and still count as standing on it.
-const STEADY: Pixels = px(0.5);
+/// How far from a page's place a rail may stand and still count as standing on it. Layout rounds
+/// the rail and its cards to device pixels, so a rail at its end can rest a little short of where
+/// its last page starts.
+const STEADY: Pixels = px(2.);
 const PENDING: usize = 3;
 pub(crate) const RAIL_GAP: Pixels = px(16.);
 pub(crate) const STACK_GAP: Pixels = px(32.);
@@ -126,6 +128,7 @@ impl Shelves {
             .hold()
             .rows(heights)
             .gap(STACK_GAP)
+            .replayed()
             .draw(move |place, window, cx| {
                 let Some(view) = me.upgrade() else {
                     return div().into_any_element();
@@ -330,6 +333,7 @@ pub(crate) fn plates(
         .hold_items((0..rows).map(|row| row * columns))
         .rows((0..rows).map(|_| Card::plate_height(layout.card)))
         .gap(layout.gap)
+        .replayed()
         .draw(move |row, _, _| {
             let first = row * columns;
             let cells = (first..(first + columns).min(genres.len())).map(|index| {
@@ -776,6 +780,7 @@ impl RenderOnce for Strip {
                                 .hold()
                                 .rows(std::iter::repeat_n(wide, count))
                                 .gap(gap)
+                                .replayed()
                                 .draw(draw),
                         ),
                 )),
@@ -1218,5 +1223,11 @@ mod tests {
         assert_eq!(RAIL.after(px(700.)), Some(2));
         assert_eq!(RAIL.before(px(900.)), Some(1));
         assert_eq!(RAIL.after(px(900.)), None);
+    }
+
+    #[test]
+    fn a_rail_resting_short_of_its_end_by_rounding_has_no_next_page() {
+        assert_eq!(RAIL.after(px(899.)), None);
+        assert_eq!(RAIL.before(px(899.)), Some(1));
     }
 }

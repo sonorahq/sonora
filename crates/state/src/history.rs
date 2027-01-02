@@ -1,15 +1,17 @@
-use std::collections::HashSet;
+use std::sync::Arc;
 
 use anyhow::Result;
-use archive::history::{Applied, Edit, Row, Store, now, remember};
-use gpui::{App, Context, Entity, Task};
-use logic::history::{LOCAL_LIMIT, dedupe, merge_recent};
-use music::{PlayedFrom, Plays, Track, TrackId};
+use archive::history::{Applied, ELSEWHERE, Edit, Row, Store, now};
+use gpui::{App, Context, Entity, EventEmitter, Task};
+use logic::history::{LOCAL_LIMIT, dedupe};
+use music::{MusicApi, PlayedFrom, Track, TrackId};
 use storage::Database;
 
 use crate::playback::PlaybackEvent;
+use crate::scrobble::PlayNews;
 use crate::{
-    Io, Outcome, Playback, Session, SessionEvent, SessionState, Toast, Toasts, Whence, join,
+    Io, Outcome, Playback, Scrobbling, Session, SessionEvent, SessionState, Toast, Toasts, Whence,
+    join,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,17 +21,6 @@ pub enum HistoryState {
     Failed,
 }
 
-/// How far the account's own history has been read past its newest page, which is all a refresh
-/// reads again.
-struct Paging {
-    /// The account the pages are of.
-    scope: String,
-    /// The plays read past the newest page as the list was scrolled to its end, newest first.
-    older: Vec<Track>,
-    /// Where the page after the last one read starts, while there is one.
-    next: Option<String>,
-}
-
 /// A play removed while the Removed toast is up, kept so its Undo can put the play back.
 struct Removal {
     scope: String,
@@ -37,6 +28,19 @@ struct Removal {
     rows: Vec<Row>,
 }
 
+/// Raised once a change made here is written down, for the account to hear of it.
+pub(crate) struct HistoryEdited;
+
+impl EventEmitter<HistoryEdited> for History {}
+
+/// A play recorded here, as the log knows it.
+struct Made {
+    provider: String,
+    id: TrackId,
+    at: i64,
+}
+
+/// The songs played in Sonora. What the provider's account played elsewhere stays with the provider.
 pub struct History {
     session: Entity<Session>,
     playback: Entity<Playback>,
@@ -46,11 +50,18 @@ pub struct History {
     tracks: Vec<Track>,
     pending: Vec<Track>,
     active: Option<(String, TrackId)>,
+    /// The last two plays recorded, newest first, since how long one was heard is told once the next
+    /// one has begun.
+    made: Vec<Made>,
+    /// The song that goes on here from another device and when its play began there.
+    goes_on: Option<(TrackId, i64)>,
+    /// Whether the listener is signed in to a Sonora account, whose history is all of theirs.
+    account: bool,
+    /// Whether the log changed while a load was under way, so another has to follow it.
+    stale: bool,
     task: Option<Task<()>>,
-    /// How far the provider's own history has been read.
-    paging: Option<Paging>,
-    /// Reads the next page of the provider's own history.
-    reading: Option<Task<()>>,
+    /// Reads the log alone, for [`Self::reread`].
+    rereading: Option<Task<()>>,
     /// Edits waiting for the batch under way to finish.
     edits: Vec<Edit>,
     writing: Option<Task<()>>,
@@ -73,7 +84,12 @@ impl History {
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
             SessionEvent::SignedIn | SessionEvent::Reconnected => this.refresh(cx),
-            SessionEvent::SignedOut => this.reset(cx),
+            SessionEvent::SignedOut => {
+                this.reset(cx);
+                if this.account {
+                    this.refresh(cx);
+                }
+            }
             SessionEvent::LocalChanged => this.refresh(cx),
             SessionEvent::WentOffline => {}
         })
@@ -85,18 +101,22 @@ impl History {
         })
         .detach();
 
+        let covers = session.read(cx).covers();
         let mut history = Self {
             session,
             playback,
-            store: Store::new(database),
+            store: Store::new(database, covers),
             io,
             state: HistoryState::Ready,
             tracks: Vec::new(),
             pending: Vec::new(),
             active: None,
+            made: Vec::new(),
+            goes_on: None,
+            account: false,
+            stale: false,
             task: None,
-            paging: None,
-            reading: None,
+            rereading: None,
             edits: Vec::new(),
             writing: None,
             removals: Vec::new(),
@@ -105,6 +125,110 @@ impl History {
         };
         history.refresh(cx);
         history
+    }
+
+    /// Writes down how long each play recorded here was heard, as `scrobbling` measures it.
+    pub(crate) fn follow(&mut self, scrobbling: &Entity<Scrobbling>, cx: &mut Context<Self>) {
+        cx.subscribe(scrobbling, |this, _, news, cx| {
+            let PlayNews::Heard { id, heard, counted } = news else {
+                return;
+            };
+            let Some(Made { provider, id, at }) = this.made.iter().find(|made| made.id == *id)
+            else {
+                return;
+            };
+            let (provider, id, at) = (provider.clone(), id.clone(), *at);
+            let (heard, counted) = (*heard, *counted);
+            this.log(
+                move |store| store.heard(&provider, &id, at, heard, counted),
+                cx,
+            );
+        })
+        .detach();
+    }
+
+    /// Has the song `id` count as the play that `began` on another device, once it goes on here.
+    pub(crate) fn goes_on(&mut self, id: TrackId, began: i64) {
+        self.goes_on = Some((id, began));
+    }
+
+    /// When the latest play of the song `id` made here began, as the log knows it.
+    pub(crate) fn began(&self, id: &TrackId) -> Option<i64> {
+        let made = self.made.iter().find(|made| made.id == *id)?;
+        Some(made.at)
+    }
+
+    /// The session whose plays the log takes in.
+    pub(crate) fn session(&self) -> Entity<Session> {
+        self.session.clone()
+    }
+
+    /// The log itself, for the account to sync.
+    pub(crate) fn store(&self) -> Store {
+        self.store.clone()
+    }
+
+    /// Shows the history of the whole Sonora account, or of the provider's account alone.
+    pub(crate) fn follow_account(&mut self, account: bool, cx: &mut Context<Self>) {
+        self.account = account;
+        self.reread(cx);
+    }
+
+    /// Loads the log again after something else than this entity changed it.
+    pub(crate) fn reread(&mut self, cx: &mut Context<Self>) {
+        self.stale = self.task.is_some();
+        let Some(scope) = self.scope(cx) else {
+            return self.reset(cx);
+        };
+        let store = self.store.clone();
+        let provider = self.session.read(cx).provider_slug();
+        let read = scope.clone();
+        self.rereading = Some(self.io.load(
+            async move { tokio::task::spawn_blocking(move || store.load(&read, provider)).await? },
+            move |this: &mut Self, loaded, cx| {
+                this.rereading = None;
+                if this.scope(cx).as_ref() != Some(&scope) {
+                    return;
+                }
+                match loaded {
+                    Ok(logged) => {
+                        let mut plays = this.pending.clone();
+                        plays.extend(logged);
+                        dedupe(&mut plays);
+                        plays.truncate(LOCAL_LIMIT);
+                        this.tracks = plays;
+                        if this.task.is_none() {
+                            this.state = HistoryState::Ready;
+                        }
+                        cx.notify();
+                    }
+                    Err(error) => log::warn!("history: cannot load plays: {error:#}"),
+                }
+            },
+            cx,
+        ));
+    }
+
+    /// Whether the history shown is that of a Sonora account, with every device and provider.
+    pub fn everywhere(&self) -> bool {
+        self.account
+    }
+
+    /// Writes to the log in the background and raises [`HistoryEdited`].
+    fn log(
+        &self,
+        write: impl FnOnce(&Store) -> Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let store = self.store.clone();
+        let written = self.io.spawn_blocking(move || write(&store));
+        cx.spawn(async move |this, cx| match join(written).await {
+            Ok(()) => {
+                this.update(cx, |_, cx| cx.emit(HistoryEdited)).ok();
+            }
+            Err(error) => log::warn!("history: cannot save a play: {error:#}"),
+        })
+        .detach();
     }
 
     pub fn state(&self) -> &HistoryState {
@@ -127,105 +251,19 @@ impl History {
         Some(plays.fold((1, first), |(count, last), at| (count + 1, last.max(at))))
     }
 
-    /// Whether the provider holds older plays than the list shows.
-    pub fn has_more(&self) -> bool {
-        self.paging
-            .as_ref()
-            .is_some_and(|paging| paging.next.is_some())
-    }
-
-    /// Reads the provider's next page of older plays into the list, unless a read is under way
-    /// or the oldest play is in. A page of plays the list already holds adds nothing.
-    pub fn more(&mut self, cx: &mut Context<Self>) {
-        if self.reading.is_some() || self.task.is_some() {
-            return;
-        }
-        let Some(paging) = &self.paging else {
-            return;
-        };
-        let Some(next) = paging.next.clone() else {
-            return;
-        };
-        let session = self.session.read(cx);
-        let Some(client) = session.client() else {
-            return;
-        };
-        let provider = session.provider_slug();
-        let scope = paging.scope.clone();
-        let read = scope.clone();
-        let store = self.store.clone();
-        let io = self.io.clone();
-        self.reading = Some(cx.spawn(async move |this, cx| {
-            let page =
-                join(io.spawn(async move { client.recently_played_page(Some(&next)).await })).await;
-            let page = match page {
-                Ok(mut plays) => io
-                    .spawn_blocking(move || {
-                        let kept = remember(&store, &read, provider, &mut plays);
-                        (plays, kept)
-                    })
-                    .await
-                    .map_err(anyhow::Error::from),
-                Err(error) => Err(error),
-            };
-            this.update(cx, |this, cx| {
-                this.reading = None;
-                if this
-                    .paging
-                    .as_ref()
-                    .is_none_or(|paging| paging.scope != scope)
-                {
-                    return;
-                }
-                let (plays, kept) = match page {
-                    Ok(page) => page,
-                    Err(error) => {
-                        log::warn!("history: cannot load older plays: {error:#}");
-                        // The end of the list asks again on every frame, so a failed page
-                        // ends the reading until the history is loaded anew.
-                        if let Some(paging) = &mut this.paging {
-                            paging.next = None;
-                        }
-                        return;
-                    }
-                };
-                for track in kept {
-                    this.put_back(track);
-                }
-                let mut seen: HashSet<TrackId> = this
-                    .tracks
-                    .iter()
-                    .filter_map(|track| track.id.clone())
-                    .collect();
-                let room = LOCAL_LIMIT.saturating_sub(this.tracks.len());
-                let fresh: Vec<Track> = plays
-                    .tracks
-                    .into_iter()
-                    .filter(|track| track.id.as_ref().is_some_and(|id| seen.insert(id.clone())))
-                    .take(room)
-                    .collect();
-                this.tracks.extend(fresh.iter().cloned());
-                this.tracks.truncate(LOCAL_LIMIT);
-                if let Some(paging) = &mut this.paging {
-                    paging.next = plays.next.filter(|_| this.tracks.len() < LOCAL_LIMIT);
-                    paging.older.extend(fresh);
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-    }
-
     /// Removes one play and offers to put it back. A play no longer in the list, such as one
     /// removed a moment ago, is left alone.
     pub fn remove(&mut self, track: &Track, cx: &mut Context<Self>) {
-        if track.id.is_none() || track.added_at.is_none() {
+        // a play of another provider is shown without an id
+        if (track.id.is_none() && !self.account) || track.added_at.is_none() {
             return;
         }
         let Some(scope) = self.scope(cx) else {
             return;
         };
-        let same = |held: &Track| held.id == track.id && held.added_at == track.added_at;
+        let same = |held: &Track| {
+            held.id == track.id && held.added_at == track.added_at && held.name == track.name
+        };
         let Some(at) = self.tracks.iter().position(same) else {
             return;
         };
@@ -328,6 +366,7 @@ impl History {
                 Applied::Restored(Ok(())) | Applied::Wiped(Ok(())) => {}
             }
         }
+        cx.emit(HistoryEdited);
         if !removed.is_empty() {
             self.offer_undo(removed, cx);
         }
@@ -401,17 +440,12 @@ impl History {
     /// A load already under way is left to finish and fills the list in its place.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.tracks.clear();
-        self.paging = None;
-        self.reading = None;
         self.state = HistoryState::Loading;
         cx.notify();
         self.refresh(cx);
     }
 
-    /// Loads the plays again and keeps the list on screen until they land, which is how the
-    /// history picks up plays from other devices in the background. An empty list shows the plays
-    /// logged here while the provider is still asked for its own. A provider that dates its
-    /// plays has them kept in the log, so they stay after the provider forgets them.
+    /// Loads the plays again and keeps the list on screen until they land.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.task.is_some() {
             return;
@@ -421,57 +455,23 @@ impl History {
         };
         let store = self.store.clone();
         let io = self.io.clone();
-        // The provider's own cross-device recently played folds in here.
         let client = self.session.read(cx).client();
         let provider = self.session.read(cx).provider_slug();
-        // A reload is loading already, and shows that until the provider has answered.
-        let peek = self.tracks.is_empty() && self.state != HistoryState::Loading;
         // A refresh with something to show must not blank the list back to a skeleton.
         if self.tracks.is_empty() {
             self.state = HistoryState::Loading;
             cx.notify();
         }
-
-        let read = scope.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            if peek && client.is_some() {
-                let (store, read) = (store.clone(), read.clone());
-                let logged = io.spawn_blocking(move || store.load(&read)).await;
-                let shown = this.update(cx, |this, cx| match logged {
-                    Ok(Ok(logged)) if !logged.is_empty() => {
-                        let mut plays = this.pending.clone();
-                        plays.extend(logged);
-                        dedupe(&mut plays);
-                        this.tracks = plays;
-                        this.state = HistoryState::Ready;
-                        cx.notify();
-                    }
-                    // The whole load that follows tells of a failure.
-                    _ => {}
-                });
-                if shown.is_err() {
-                    return;
+            if let (Some(client), Some(provider)) = (client, provider) {
+                let asked = sign_covers(store.clone(), scope.clone(), provider, client);
+                if let Err(error) = join(io.spawn(asked)).await {
+                    log::warn!("history: cannot sign the covers: {error:#}");
                 }
             }
-            let recent = match client {
-                Some(client) => {
-                    join(io.spawn(async move { client.recently_played_page(None).await })).await
-                }
-                None => Ok(Plays::default()),
-            };
-            let (loaded, recent) = io
-                .spawn_blocking(move || {
-                    let mut recent = recent;
-                    if let Ok(plays) = &mut recent {
-                        remember(&store, &read, provider, plays);
-                    }
-                    (store.load(&read), recent)
-                })
-                .await
-                .unwrap_or_else(|error| (Err(error.into()), Ok(Plays::default())));
+            let loaded = join(io.spawn_blocking(move || store.load(&scope, provider))).await;
             this.update(cx, |this, cx| {
                 this.task = None;
-                let recent = this.page_in(&scope, recent);
                 match loaded {
                     Ok(tracks) => {
                         let mut plays = std::mem::take(&mut this.pending);
@@ -480,7 +480,8 @@ impl History {
                             false => plays.extend(tracks),
                         }
                         dedupe(&mut plays);
-                        this.tracks = merge_recent(recent, plays, LOCAL_LIMIT);
+                        plays.truncate(LOCAL_LIMIT);
+                        this.tracks = plays;
                         this.state = HistoryState::Ready;
                     }
                     Err(error) => {
@@ -489,6 +490,9 @@ impl History {
                     }
                 }
                 cx.notify();
+                if std::mem::take(&mut this.stale) {
+                    this.refresh(cx);
+                }
             })
             .ok();
         }));
@@ -497,7 +501,7 @@ impl History {
     /// Adds the track now playing to the history and tells its provider. A radio station is no
     /// song, so it is never recorded.
     fn record(&mut self, cx: &mut Context<Self>) {
-        let Some(scope) = self.scope(cx) else {
+        let Some(scope) = self.signed_in(cx) else {
             return;
         };
         let Some(mut track) = self.playback.read(cx).track().cloned() else {
@@ -517,7 +521,8 @@ impl History {
         }
         self.active = Some(key);
 
-        let played_at = now();
+        let goes_on = self.goes_on.take().filter(|(id, _)| *id == track_id);
+        let played_at = goes_on.map_or_else(now, |(_, began)| began);
         track.added_at = Some(played_at / 1_000);
         // the oldest play goes first, so a full list never grows its buffer to take the newest
         self.tracks.truncate(LOCAL_LIMIT.saturating_sub(1));
@@ -530,19 +535,20 @@ impl History {
 
         self.report(&track_id, cx);
 
-        let store = self.store.clone();
         let provider = provider.to_owned();
-        self.io.spawn(async move {
-            let saved = tokio::task::spawn_blocking(move || {
-                store.save(&scope, &provider, &track, played_at)
-            })
-            .await;
-            match saved {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => log::warn!("history: cannot save a play: {error:#}"),
-                Err(error) => log::warn!("history: save task failed: {error}"),
-            }
-        });
+        self.made.truncate(1);
+        self.made.insert(
+            0,
+            Made {
+                provider: provider.clone(),
+                id: track_id,
+                at: played_at,
+            },
+        );
+        self.log(
+            move |store| store.save(&scope, &provider, &track, played_at),
+            cx,
+        );
     }
 
     /// Reports the play to the provider that owns the track, fire-and-forget. A failure is
@@ -571,7 +577,15 @@ impl History {
         });
     }
 
+    /// Whose plays the list shows: those of the provider's account, or with a Sonora account and no
+    /// provider signed in those of the Sonora account alone.
     fn scope(&self, cx: &Context<Self>) -> Option<String> {
+        self.signed_in(cx)
+            .or_else(|| self.account.then(|| ELSEWHERE.to_owned()))
+    }
+
+    /// The provider's account a play made now belongs to.
+    fn signed_in(&self, cx: &Context<Self>) -> Option<String> {
         let session = self.session.read(cx);
         let SessionState::SignedIn(profile) = session.state() else {
             return None;
@@ -583,37 +597,8 @@ impl History {
         Some(format!("{provider}:{}", profile.id))
     }
 
-    /// Takes in the provider's newest page of plays and returns every play of its history the
-    /// list shows, the older ones read before included, since a refresh reads only that page.
-    /// Plays elsewhere that pushed more than a page between two refreshes leave a gap before
-    /// the older ones, which the next load from scratch fills.
-    fn page_in(&mut self, scope: &str, newest: Result<Plays>) -> Result<Vec<Track>> {
-        let paging = self.paging.take().filter(|paging| paging.scope == scope);
-        let newest = match newest {
-            Ok(newest) => newest,
-            Err(error) => {
-                self.paging = paging;
-                return Err(error);
-            }
-        };
-        let paging = match paging {
-            Some(paging) if !paging.older.is_empty() => paging,
-            _ => Paging {
-                scope: scope.to_owned(),
-                older: Vec::new(),
-                next: newest.next,
-            },
-        };
-        let mut tracks = newest.tracks;
-        tracks.extend(paging.older.iter().cloned());
-        self.paging = Some(paging);
-        Ok(tracks)
-    }
-
     fn reset(&mut self, cx: &mut Context<Self>) {
         self.task = None;
-        self.reading = None;
-        self.paging = None;
         self.active = None;
         self.tracks.clear();
         self.pending.clear();
@@ -625,6 +610,24 @@ impl History {
         self.state = HistoryState::Ready;
         cx.notify();
     }
+}
+
+/// Asks the provider for one song of the log when nothing signs the covers kept of its server, as
+/// after signing in anew. The cover in its answer signs all of them.
+async fn sign_covers(
+    store: Store,
+    scope: String,
+    provider: &'static str,
+    client: Arc<dyn MusicApi>,
+) -> Result<()> {
+    let read = store.clone();
+    let lost = tokio::task::spawn_blocking(move || read.unsigned(&scope, provider)).await??;
+    let Some(id) = lost.as_ref().and_then(TrackId::provider) else {
+        return Ok(());
+    };
+    let track = client.track(id).await?;
+    tokio::task::spawn_blocking(move || store.learn(provider, &track)).await?;
+    Ok(())
 }
 
 /// Shows that a change to the history failed, with the error below it.

@@ -59,16 +59,16 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://github.com/user-attachments/assets/d0357517-a28d-4c90-abd1-4f3e8d8cdedc</image>
-      <caption>GUI showing a playlist</caption>
+      <image>https://raw.githubusercontent.com/sonorahq/sonora/0baa5b8f43fbd58dab8d29983837def31710598f/.github/screenshots/album.png</image>
+      <caption>An album with synced lyrics in the sidebar</caption>
     </screenshot>
     <screenshot>
-      <image>https://github.com/user-attachments/assets/70979e4c-261f-4561-b671-04d28a9971a9</image>
-      <caption>GUI showing lyrics</caption>
+      <image>https://raw.githubusercontent.com/sonorahq/sonora/0baa5b8f43fbd58dab8d29983837def31710598f/.github/screenshots/now-playing.png</image>
+      <caption>Fullscreen synced lyrics</caption>
     </screenshot>
     <screenshot>
-      <image>https://github.com/user-attachments/assets/ff3b4284-25e2-4487-bf9b-60d8f56dc44d</image>
-      <caption>GUI showing an artist's information</caption>
+      <image>https://raw.githubusercontent.com/sonorahq/sonora/0baa5b8f43fbd58dab8d29983837def31710598f/.github/screenshots/artist.png</image>
+      <caption>An artist page with their popular songs</caption>
     </screenshot>
   </screenshots>
 </component>

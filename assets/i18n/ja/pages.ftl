@@ -4,10 +4,8 @@ members-picked = 再生中の曲を追加しました
 
 members-listens-on = { $name }（{ $service } で再生中）
 # login
-login-restoring = 保存されたセッションを確認しています…
 login-authorizing = ブラウザでの承認を待っています…
 login-browser-confirmed = サインインが完了しました。Sonora に戻ってください。
-login-signed-in = { $name } としてサインイン中
 login-failed-title = サインインに失敗しました
 login-window-title = { $provider } にサインイン
 challenge-window-title = { $provider } にロボットでないことを示す
@@ -69,10 +67,6 @@ login-library-title = 音楽ライブラリを選択
 login-library-detail = このサーバーには複数の音楽ライブラリがあります。Sonora に表示するものを選んでください。
 login-choose-title = { $provider } にサインイン
 login-choose-detail = { $provider } へのサインイン方法を選んでください。
-login-providers = 音楽サービス
-login-welcome-title = Sonora へようこそ
-login-welcome-detail = サービスはあとから設定で追加できます。
-login-or = または
 login-offline-title = オフライン
 login-offline-use = オフラインで続ける
 
@@ -207,6 +201,7 @@ search-saved =
 song-eyebrow = 曲
 song-view-album = アルバムを表示
 song-on-album = { $album } に収録
+song-show-full-album = アルバム全体を表示
 song-similar = 似た曲
 song-waveform = 波形
 song-yours = あなたの再生記録

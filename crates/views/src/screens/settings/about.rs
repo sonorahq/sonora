@@ -3,10 +3,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, img, px};
+use gpui::{AnyElement, Context, SharedString, Window, div, img, px};
 use i18n::t;
 use state::{Channel, Contributor, Contributors, UpdateState};
-use ui::{ActiveTheme as _, Avatar, Button, Glowing as _, Label, Smooth as _, Switch, Text};
+use ui::{
+    ActiveTheme as _, Avatar, Button, Emphasis, Emphasized as _, Glowing as _, Label, Smooth as _,
+    Switch, Text,
+};
 
 use super::rows::Row;
 use super::{Beside, Group, SettingsView, Slot};
@@ -77,13 +80,15 @@ const MEMBERS: [Member; 5] = [
 
 impl SettingsView {
     pub(super) fn about_groups(&self) -> Vec<Group> {
-        let itself = state::updates_itself()
-            .then_some([Slot::AutoUpdate, Slot::Channel])
-            .into_iter()
-            .flatten();
+        let stages = state::stages_updates().then_some(Slot::AutoUpdate);
+        let itself = state::updates_itself().then_some(Slot::Channel);
         vec![
-            Group::new("settings-group-updates")
-                .rows([Slot::Version, Slot::Updates].into_iter().chain(itself)),
+            Group::new("settings-group-updates").rows(
+                [Slot::Version, Slot::Updates]
+                    .into_iter()
+                    .chain(stages)
+                    .chain(itself),
+            ),
             Group::new("settings-group-project").rows([Slot::Log, Slot::License, Slot::Source]),
         ]
     }
@@ -321,7 +326,7 @@ impl SettingsView {
                             .max_w_full()
                             .min_w_0()
                             .text_size(theme.text(Text::Small))
-                            .font_weight(FontWeight::MEDIUM)
+                            .emphasis(Emphasis::Name)
                             .child(ui::ClippedText::new("login", member.login)),
                     )
                     .glowed(theme.secondary_hover)

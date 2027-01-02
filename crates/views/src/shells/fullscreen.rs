@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, ClickEvent, Context, Corners, Entity, EntityId, FocusHandle,
-    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels,
-    Point, Render, ScrollEvent, SharedString, SpringConfig, SpringState, Stateful, StyleRefinement,
-    Task, TextShadow,
+    AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, EntityId, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point,
+    Render, ScrollEvent, SharedString, SpringConfig, SpringState, Stateful, StyleRefinement, Task,
+    TextShadow,
 };
 use gpui::{Div, Window, anchored, canvas, div, phi, px, rems};
 use i18n::t;
@@ -20,8 +20,9 @@ use state::{
     AppSettings, Cover, FullscreenControlsAutohide, Playback, PlaybackState, Queue, SideTab, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, Motion, Motioned as _, Popup, Room,
-    Scrollbar, ScrubberState, Springs, Sprung, Swell, TabBar, Text, Veiled as _, Zoom, snapped,
+    ActiveTheme as _, Artwork, Badge, Button, Emphasis, Emphasized as _, Flight, Motion,
+    Motioned as _, Popup, Room, Scrollbar, ScrubberState, Springs, Sprung, Swell, TabBar, Text,
+    Veiled as _, Zoom, snapped,
 };
 
 use crate::chrome::{
@@ -878,7 +879,7 @@ impl FullscreenView {
                             })
                             .min_w_0()
                             .text_size(theme.text(Text::Title))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .emphasis(Emphasis::Title)
                             .when_some(page, |this, page| {
                                 this.cursor_pointer()
                                     .hover(|style| style.underline())
@@ -1561,14 +1562,13 @@ fn explicit_badge(id: &'static str, named: bool) -> impl IntoElement {
 }
 
 impl Shell for FullscreenView {
-    fn title_bar(&self, _content: Option<AnyView>, cx: &App) -> TitleBarOptions {
+    fn title_bar(&self, cx: &App) -> TitleBarOptions {
         TitleBarOptions {
             navigation: false,
             sidebar_open: false,
             sidebar_right: None,
             border: false,
             sheet: false,
-            content: None,
             transparent: ambient::shown(cx),
         }
     }
@@ -1766,15 +1766,15 @@ impl Render for FullscreenView {
             true => theme.tint.map(|tint| theme.primary_of(tint)),
             false => None,
         };
-        // Over a panel the visualizer covers the panel's text, so it is drawn between the panel
-        // and the cover column, which keeps the controls in that column above it. There it is
-        // anchored to the root's own place in the window, which no panel moves, so it stands
-        // where it stood behind. The canvas behind `root_bounds` has no insets of its own and
-        // starts inside the root's padding, so only its size is the root's and the corner
-        // comes from `root_origin`.
+        // The queue paints above the backdrop blur so its rows stay sharp. Over lyrics the
+        // visualizer sits between the sheet and the cover column, with the controls above it.
+        // Anchor it to the root so it stays in place as the panel moves. The canvas behind
+        // `root_bounds` starts inside the root's padding, so take only its size and use
+        // `root_origin` for the corner.
         let root = Bounds::new(self.root_origin.get(), self.root_bounds.get().size);
-        let over =
-            self.panel.is_some() && visualizer_presence > 0. && root.size.height > Pixels::ZERO;
+        let over = self.panel == Some(SideTab::Lyrics)
+            && visualizer_presence > 0.
+            && root.size.height > Pixels::ZERO;
         let mut spectrum: Vec<AnyElement> = Vec::new();
         if visualizer_presence > 0. {
             let look = SpectrumLook {
@@ -1813,11 +1813,10 @@ impl Render for FullscreenView {
         }
         // Straight over the visualizer and under the controls: a backdrop blurs only what is
         // painted before it, so the bars stop reading through the transport while the title
-        // and the artist line keep their own edges. The band fades with the controls, so a
-        // hidden set takes it along, and with the spectrum, so it lasts for as long as bars
-        // still show under the controls. Below `Room::Wide` the bar keeps its cover and title in
-        // place while the controls sleep, so there the band stays under them.
-        let veiled = match narrow {
+        // and the artist line keep their own edges. The band follows the spectrum and stays at
+        // full strength with Lyrics or Queue open, or below `Room::Wide` where the title and
+        // cover stay in place. On the wide artwork screen it also follows the controls.
+        let veiled = match narrow || matches!(self.panel, Some(SideTab::Lyrics | SideTab::Queue)) {
             true => 1.,
             false => 1. - hide,
         };
@@ -1959,9 +1958,8 @@ impl Render for FullscreenView {
                 .top_0()
                 .left_0()
             })
+            .children(behind)
             // A panel the pill closed fades out where it stood while the cover takes the middle.
-            // It goes under the visualizer and its band, which blur and cover it as they did
-            // while it was open.
             .when_some(leaving.filter(|_| self.panel.is_none()), |this, left| {
                 let at = self.panel_bounds.get();
                 let origin = at.origin - self.root_origin.get();
@@ -1976,7 +1974,6 @@ impl Render for FullscreenView {
                         .child(self.aside.clone()),
                 )
             })
-            .children(behind)
             .child({
                 let column = staged.then(|| {
                     div()

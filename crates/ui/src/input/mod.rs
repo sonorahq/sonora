@@ -321,6 +321,8 @@ pub struct Input {
     name: Option<SharedString>,
     icon: Option<SharedString>,
     compact: bool,
+    /// Whether a compact field stands as tall as a regular button, see [`Self::beside_buttons`].
+    beside_buttons: bool,
     tucked: bool,
     blurred: bool,
     /// Whether the field draws no fill or border of its own, for one that is the whole surface
@@ -345,7 +347,8 @@ pub struct Input {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
-    last_layout: Option<ShapedLine>,
+    /// Boxed, since the app makes about a hundred fields and few of them are ever drawn.
+    last_layout: Option<Box<ShapedLine>>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled left under the field, so the caret stays in sight when the
     /// text is wider than the field.
@@ -369,6 +372,7 @@ impl Input {
             name: None,
             icon: None,
             compact: false,
+            beside_buttons: false,
             tucked: false,
             blurred: false,
             raised: 0.,
@@ -403,6 +407,13 @@ impl Input {
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
+    }
+
+    /// Makes the field compact but as tall as a regular button, for one that stands in a row of
+    /// them.
+    pub fn beside_buttons(mut self) -> Self {
+        self.beside_buttons = true;
+        self.compact()
     }
 
     /// Switches between the normal field height and the height of a compact control.

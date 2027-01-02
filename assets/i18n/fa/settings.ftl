@@ -4,7 +4,7 @@ settings-search-results = نتایج جست‌وجو
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = سرویس‌دهنده‌ها
+settings-page-providers = حساب و کتابخانه
 settings-page-appearance = ظاهر
 settings-page-player-bar = نوار پخش
 settings-player-bar-layout = چیدمان
@@ -256,7 +256,7 @@ settings-discord-show-album-detail = نام آلبوم را در خط زیر ه�
 settings-discord-hide-on-connect = پنهان کردن در زمان Spotify Connect
 settings-discord-hide-on-connect-detail = وقتی Sonora به‌عنوان دستگاه Spotify پخش می‌کند یا دستگاه دیگری پخش می‌کند، وضعیت را به Spotify بسپارید
 settings-discord-buttons = دکمه‌ها
-settings-discord-buttons-detail = پیوندهایی زیر وضعیت برای دوستانتان، یکی به آهنگ در سرویس خودش و یکی به Sonora
+settings-discord-buttons-detail = پیوندهایی زیر وضعیت برای دوستانتان، یکی به آهنگ در sono.rs و یکی به Sonora
 
 settings-discord-provider-button-warning = فقط برای آهنگ‌هایی با صفحهٔ عمومی نشان داده می‌شود، نه فایل‌های محلی یا آهنگ‌های سرور خودتان
 # what screen readers call the preview of the Discord status
@@ -265,7 +265,7 @@ settings-discord-preview-listening = در حال گوش دادن به { $name }
 settings-discord-preview-member-list = پیش‌نمایش فهرست اعضای Discord
 settings-discord-preview-music = موسیقی
 settings-discord-preview-elapsed = { $time } گذشته است
-settings-discord-preview-listen-on = گوش دادن در { $provider }
+settings-discord-preview-open-on = باز کردن در sono.rs
 settings-discord-preview-hint = برای تغییر آن، روی یک نام، نشان یا دکمه کلیک کنید
 
 # the Discord status when the track is left out of it
@@ -467,8 +467,6 @@ settings-romanized-first = متن به خط لاتین بالای متن اصل�
 settings-romanized-first-detail = متن به خط لاتین را خط اصلی کنید و متن اصلی را زیر آن نشان دهید
 settings-lyrics-priority = اولویت ارائه‌دهنده
 settings-lyrics-priority-detail = Sonora متن ترانه همگام‌شده را از بالاترین منبعی که آن را دارد نشان می‌دهد
-settings-lyrics-word-synced-first = اولویت با متن کلمه‌به‌کلمه
-settings-lyrics-word-synced-first-detail = متن زمان‌بندی‌شدهٔ کلمه‌به‌کلمه را اول نشان بده، حتی اگر از منبعی پایین‌تر در فهرست باشد
 settings-lyrics-providers-detail = مشخص کنید در کدام سرویس‌ها به دنبال متن ترانه بگردید
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } انتخاب‌شده
@@ -495,7 +493,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = کنترل از راه دور Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = نشست‌ها
-settings-sessions-button = نمایش دکمه نشست‌ها
 settings-sessions-official = استفاده از سرور رسمی نشست‌های Sonora
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = منوی راست‌کلیک تطبیقی
@@ -522,6 +519,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Sonora را به سرور Maloja خود وصل کنید و یکی از کلیدهای API آن را وارد کنید.
 settings-tealfm = teal.fm
 settings-tealfm-detail = با نام کاربری Bluesky خود یا نام کاربری‌ای از هر سرور ATProto دیگر، و یک گذرواژهٔ برنامه وارد شوید، نه گذرواژهٔ حساب. هر بار گوش دادن به‌صورت عمومی در حساب شما ذخیره می‌شود و teal.fm آن را می‌خواند.
+settings-scrobble-favorites = ارسال علاقه‌مندی‌ها به { $service }
+settings-scrobble-favorites-detail = هر آهنگی که به علاقه‌مندی‌ها اضافه یا از آن حذف کنی ارسال می‌شود. با روشن کردن این گزینه، آهنگ‌هایی که از قبل آنجا هستند ارسال نمی‌شوند.
 settings-scrobble-provider = اسکرابل کردن پخش‌های { $provider }
 settings-scrobble-provider-detail = اگر { $provider } خودش به Last.fm اسکرابل می‌کند، این را خاموش کن تا هر گوش دادن دوبار شمرده نشود
 settings-scrobble-on = متصل است

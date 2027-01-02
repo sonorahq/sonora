@@ -1,4 +1,5 @@
 mod accent;
+mod account;
 mod ahead;
 mod ai_filter;
 mod artist;
@@ -16,6 +17,8 @@ mod downloads;
 mod drm;
 mod equalizer;
 mod folder;
+mod friends;
+mod gallery;
 mod genre;
 mod history;
 mod home;
@@ -32,6 +35,7 @@ mod panels;
 mod people;
 mod pins;
 mod playback;
+mod playback_status;
 mod portraits;
 mod potoken;
 mod profile;
@@ -51,6 +55,7 @@ mod settings;
 mod signal;
 mod soloist;
 mod song;
+mod song_finder;
 mod sponsorblock;
 mod tags;
 mod tally;
@@ -61,6 +66,10 @@ mod vault;
 mod wake;
 mod window_shape;
 
+pub use self::account::{Account, AccountSync, FriendNews, SigningIn};
+pub use ::account::{
+    Echo, Friend, Glance, Heard as FriendSong, Person, Song as PlayedSong, song_ref,
+};
 pub use ahead::{Ahead, Spot};
 pub use ai_filter::AiFilter;
 pub use archive::equalizer::{DeviceRule, RuleDevice, Sound};
@@ -73,12 +82,14 @@ pub use contributors::{Contributor, Contributors};
 pub use control::Control;
 pub use cover::Cover;
 pub use detail::{Detail, DetailEvent};
-pub use devices::{Devices, member_account};
+pub use devices::{DeviceNote, DevicePlace, DeviceRow, Devices, member_account};
 pub use discord::song_page as discord_song_page;
 pub use downloads::{Active, Downloads, DownloadsChanged, Pending, Remaining, downloaded};
 pub use drm::{CdmState, Drm};
 pub use equalizer::Equalizer;
 pub use folder::FolderShuffle;
+pub use friends::{Friends, FriendsState};
+pub use gallery::{GALLERY, Gallery, Showing};
 pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
@@ -110,6 +121,7 @@ pub use panels::{Item, Panels, Slot, Variant};
 pub use people::People;
 pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{PinOrigin, Playback, PlaybackState, PositionTick, ScrubTick, Unreachable};
+pub use playback_status::PlaybackStatus;
 pub use portraits::Portraits;
 pub use profile::{Followed, Profile};
 pub use queue::{
@@ -139,12 +151,14 @@ pub use settings::{
 pub use signal::{Following, Signal};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
+pub use song_finder::{SongFinder, SongFound};
 pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
 pub use tally::Tally;
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
 pub use updates::{
-    Channel, Release, UpdateState, Updates, commit, start_staged, updates_itself, version,
+    Channel, Release, UpdateState, Updates, commit, stages_updates, start_staged, updates_itself,
+    version,
 };
 pub use usage::Usage;
 pub use vault::CACHE_GB_RANGE;
@@ -182,7 +196,7 @@ const BLOCKING: usize = 8;
 /// How long an idle blocking thread lingers before it exits. A burst of cover reads should not
 /// leave its threads parked for the default ten seconds.
 const LINGER: Duration = Duration::from_secs(2);
-/// How long library work can go quiet before its freed pages are returned to the kernel.
+/// How long the work that frees much can go quiet before its pages are returned to the kernel.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 const TRIM_QUIET: Duration = Duration::from_secs(2);
 
@@ -247,8 +261,9 @@ impl Io {
         self.runtime.spawn_blocking(func)
     }
 
-    /// Schedules a single glibc heap trim when requests from library work stop arriving.
-    pub(crate) fn trim_heap_after_burst(&self) {
+    /// Schedules a single glibc heap trim for when requests stop arriving. Call it where much was
+    /// just freed, such as after library work or on leaving a page.
+    pub fn trim_heap_after_burst(&self) {
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         self.heap_trim.send_replace(());
     }
@@ -258,7 +273,7 @@ pub(crate) async fn join<T>(handle: JoinHandle<Result<T>>) -> Result<T> {
     handle.await?
 }
 
-/// Waits for library work to go quiet before taking the allocator lock on a blocking thread.
+/// Waits for the requests to go quiet before taking the allocator lock on a blocking thread.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 async fn trim_when_quiet(mut requests: tokio::sync::watch::Receiver<()>) {
     while requests.changed().await.is_ok() {
@@ -309,6 +324,8 @@ pub(crate) fn settled<T>(result: Result<T>, cx: &mut gpui::App) -> std::result::
 }
 
 pub struct Sonora {
+    /// The listener's own account with Sonora, whichever provider is signed in.
+    pub account: Entity<Account>,
     pub session: Entity<Session>,
     /// Reads the page of the link the pointer rests on before it is pressed.
     pub ahead: Entity<Ahead>,
@@ -324,6 +341,9 @@ pub struct Sonora {
     pub library: Entity<Library>,
     pub links: Entity<Links>,
     pub listening: Entity<Listening>,
+    /// The friends of the listener's Sonora account, for the right sidebar's Friends panel.
+    pub friends: Entity<Friends>,
+    pub song_finder: Entity<SongFinder>,
     pub history: Entity<History>,
     pub lyrics: Entity<Lyrics>,
     pub network: Entity<Network>,
@@ -470,20 +490,33 @@ pub fn init(
             playback.clone(),
             session.clone(),
             settings.clone(),
+            &library,
             &network,
             database.clone(),
-            io.clone(),
             cx,
         )
     });
+    history.update(cx, |history, cx| history.follow(&scrobbling, cx));
+    let account = cx.new(|cx| {
+        Account::new(
+            history.clone(),
+            playback.clone(),
+            queue.clone(),
+            library.clone(),
+            &scrobbling,
+            &network,
+            cx,
+        )
+    });
+    account.update(cx, |account, cx| account.follow_settings(&settings, cx));
     let lyrics = cx.new(|cx| {
         Lyrics::new(
             playback.clone(),
             queue.clone(),
             session.clone(),
             settings.clone(),
+            account.clone(),
             lyrics_providers,
-            io.clone(),
             cx,
         )
     });
@@ -527,7 +560,7 @@ pub fn init(
             library.clone(),
             settings.clone(),
             session.clone(),
-            io.clone(),
+            account.clone(),
             cx,
         )
     });
@@ -537,7 +570,19 @@ pub fn init(
             playback.clone(),
             queue.clone(),
             session.clone(),
+            account.clone(),
+            devices.clone(),
             settings.clone(),
+            cx,
+        )
+    });
+    let song_finder = cx.new(|cx| SongFinder::new(session.clone(), io.clone(), cx));
+    let friends = cx.new(|cx| {
+        Friends::new(
+            account.clone(),
+            listening.clone(),
+            song_finder.clone(),
+            &network,
             io.clone(),
             cx,
         )
@@ -567,6 +612,7 @@ pub fn init(
     );
 
     cx.set_global(Sonora {
+        account,
         ahead,
         sponsorblock,
         ai_filter,
@@ -580,6 +626,8 @@ pub fn init(
         drm,
         soloist,
         equalizer,
+        friends,
+        song_finder,
         library,
         links,
         listening,

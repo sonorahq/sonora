@@ -79,7 +79,6 @@ nav-back = 戻る
 nav-forward = 進む
 nav-trail = 移動履歴
 nav-sidebar = サイドバーを切り替え
-nav-sidebar-right = 歌詞と再生キューを表示・非表示
 nav-pinned = ピン留め
 nav-unpin = ピン留めを解除
 nav-pin-hint = ここにドロップしてピン留め
@@ -193,6 +192,7 @@ filter-hide-explicit = 露骨な表現を含む曲を隠す
 filter-favorites = お気に入りのみ
 filter-downloaded = ダウンロード済み
 filter-owned = 自分のもの
+filter-smart = スマートプレイリスト
 filter-local-only = ローカルのみ
 filter-streaming-only = ストリーミングのみ
 
@@ -249,6 +249,14 @@ count-releases =
 count-tracks =
     { $count ->
        *[other] { $count }曲
+    }
+count-albums =
+    { $count ->
+       *[other] { $count }枚のアルバム
+    }
+count-artists =
+    { $count ->
+       *[other] { $count }組のアーティスト
     }
 
 count-stations =

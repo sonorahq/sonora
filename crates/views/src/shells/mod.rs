@@ -1,13 +1,13 @@
 pub(crate) mod fullscreen;
 pub(crate) mod workspace;
 
-use gpui::{AnyView, App, KeyContext, Window};
+use gpui::{App, KeyContext, Window};
 
 use crate::chrome::{Footing, TitleBarOptions};
 
 /// What a shell asks of the chrome root draws around it.
 pub(crate) trait Shell {
-    fn title_bar(&self, content: Option<AnyView>, cx: &App) -> TitleBarOptions;
+    fn title_bar(&self, cx: &App) -> TitleBarOptions;
 
     /// The band along the window's foot the shell keeps for its controls, which the toasts
     /// stand above.

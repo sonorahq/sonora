@@ -4,7 +4,7 @@ settings-search-results = Resultados da pesquisa
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Serviços
+settings-page-providers = Conta e biblioteca
 settings-page-appearance = Aparência
 settings-page-player-bar = Barra do leitor
 settings-player-bar-layout = Layout
@@ -226,14 +226,14 @@ settings-discord-anonymous-detail = Dizer apenas que há música a tocar, sem o 
 settings-discord-hide-on-connect = Ocultar durante o Spotify Connect
 settings-discord-hide-on-connect-detail = Deixar o estado a cargo do próprio Spotify enquanto o Sonora toca como dispositivo Spotify ou outro dispositivo está a tocar
 settings-discord-buttons = Botões
-settings-discord-buttons-detail = Ligações abaixo do estado para os seus amigos abrirem, uma para a faixa no serviço dela e outra para o Sonora
+settings-discord-buttons-detail = Ligações abaixo do estado para os seus amigos abrirem, uma para a faixa no sono.rs e outra para o Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Pré-visualização do estado do Discord
 settings-discord-preview-listening = A ouvir { $name }
 settings-discord-preview-music = Música
 settings-discord-preview-elapsed = { $time } decorridos
-settings-discord-preview-listen-on = Ouvir no { $provider }
+settings-discord-preview-open-on = Abrir no sono.rs
 settings-discord-preview-hint = Clique no nome, no selo ou num botão para o alterar
 
 # the Discord status when the track is left out of it
@@ -422,8 +422,6 @@ settings-romanized-lyrics-detail = Mostrar pronúncia gerada localmente para sis
 settings-romanization-writing-systems = Sistemas de escrita
 settings-lyrics-priority = Prioridade dos serviços
 settings-lyrics-priority-detail = O Sonora mostra letras sincronizadas da fonte mais alta que as tiver
-settings-lyrics-word-synced-first = Dar prioridade a letras sincronizadas por palavra
-settings-lyrics-word-synced-first-detail = Mostrar primeiro as letras com sincronia palavra a palavra, mesmo de uma fonte mais abaixo na lista
 settings-lyrics-providers-detail = Escolha em que serviços procurar letras
 settings-lyrics-providers-selected = { $count ->
     [one] { $count } selecionado
@@ -448,7 +446,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Controlo remoto do Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Sessões
-settings-sessions-button = Mostrar o botão Sessões
 settings-sessions-official = Usar o servidor oficial do Sonora Sessions
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Menu de contexto adaptável
@@ -472,6 +469,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Aponte o Sonora para o seu servidor Maloja e cole uma das chaves de API dele.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Inicie sessão com o seu identificador do Bluesky, ou de qualquer outro servidor ATProto, e uma palavra-passe de aplicação em vez da palavra-passe da conta. Cada audição é guardada publicamente na sua conta, onde o teal.fm a recolhe.
+settings-scrobble-favorites = Enviar favoritas para { $service }
+settings-scrobble-favorites-detail = Envia cada música que adiciona às Favoritas ou remove delas. Ao ativar, as que já estão nas Favoritas não são enviadas.
 settings-scrobble-provider = Fazer scrobbling do que toca no { $provider }
 settings-scrobble-provider-detail = Desative isto se o { $provider } já faz scrobbling para o Last.fm, para que cada audição não seja contada duas vezes
 settings-scrobble-on = Ligado

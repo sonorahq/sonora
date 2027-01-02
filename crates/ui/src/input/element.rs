@@ -291,7 +291,7 @@ impl Element for Text {
         });
 
         let slid = self.input.update(cx, |input, _| {
-            input.last_layout = (!input.content.is_empty()).then_some(line);
+            input.last_layout = (!input.content.is_empty()).then(|| Box::new(line));
             let painted = Bounds::from_corners(origin, bounds.bottom_right());
             let before = input.last_bounds.replace(painted);
             input.marked_range.is_some() && before != Some(painted)
@@ -308,6 +308,7 @@ impl Render for Input {
         let theme = *cx.theme();
         let height = match (self.bare, self.compact) {
             (true, _) => theme.metrics.list_row,
+            (false, true) if self.beside_buttons => theme.metrics.control,
             (false, true) => theme.metrics.control_small,
             (false, false) => theme.metrics.field,
         };

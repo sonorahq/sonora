@@ -4,10 +4,8 @@ members-picked = Şu an çalan şarkıyı sıraya ekledi
 members-listens-on = { $name }, { $service } üzerinden dinliyor
 
 # login
-login-restoring = Kayıtlı oturumun denetleniyor…
 login-authorizing = Tarayıcında izin verilmesi bekleniyor…
 login-browser-confirmed = Oturum açıldı. Sonora'ya dönebilirsin.
-login-signed-in = { $name } olarak oturum açıldı
 login-failed-title = Oturum açılamadı
 login-window-title = { $provider } oturumu aç
 challenge-window-title = { $provider } servisine robot olmadığını göster
@@ -65,10 +63,6 @@ login-library-title = Bir müzik kitaplığı seç
 login-library-detail = Bu sunucuda birden fazla müzik kitaplığı var. Sonora'nın göstereceği kitaplığı seç.
 login-choose-title = { $provider } oturumu aç
 login-choose-detail = { $provider } için oturum açma yolunu seç.
-login-providers = Müzik servisleri
-login-welcome-title = Sonora'ya hoş geldin
-login-welcome-detail = Daha sonra Ayarlar'dan başka servisler ekleyebilirsin.
-login-or = veya
 login-offline-title = Çevrimdışı
 login-offline-use = Çevrimdışı sürdür
 

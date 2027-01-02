@@ -284,8 +284,18 @@ impl Outputs {
         self.match_rate_supported() && self.settings.read(cx).output_match_rate()
     }
 
-    /// Whether the device chosen is played on directly, which is the only kind whose rate can be
-    /// switched.
+    /// Whether the device chosen, or the system's default when none is, can follow each track's
+    /// sample rate.
+    pub fn match_rate_available(&self) -> bool {
+        match self.chosen() {
+            Some(id) => output::can_match_rate(id),
+            None => self
+                .playing()
+                .is_some_and(|(id, _, _)| output::can_match_rate(id)),
+        }
+    }
+
+    /// Whether the device chosen is played on directly, with no sound server in between.
     pub fn direct_chosen(&self) -> bool {
         self.chosen().is_some_and(output::is_direct)
     }
@@ -305,9 +315,9 @@ impl Outputs {
     }
 
     /// Whether the rate follows each track right now: it is turned on, and the stream open is on
-    /// a direct device.
+    /// a device that can.
     pub fn following(&self, cx: &App) -> bool {
-        self.match_rate(cx) && self.current().is_some_and(|device| device.direct)
+        self.match_rate(cx) && self.current().is_some_and(DeviceInfo::can_match_rate)
     }
 
     /// Turns following each track's sample rate on or off, and saves it. The engines reopen,

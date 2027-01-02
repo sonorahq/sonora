@@ -4,16 +4,16 @@ use std::time::Duration;
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, FontWeight, Global, Hsla, Pixels,
-    SharedString, WeakEntity, Window, div, px, relative, svg,
+    AnyElement, App, ClickEvent, Context, ElementId, Global, Hsla, Pixels, SharedString,
+    WeakEntity, Window, div, px, relative, svg,
 };
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
 use router::{Destination, Link as _, SettingsPage, navigate};
 use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
-    MenuItem, Modal, Picker, Radio, Room, Skeleton, Smooth as _, Text, Theme, mix,
+    ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, Emphasis, Emphasized as _, HoverFade,
+    LEADING, Label, MenuItem, Modal, Picker, Radio, Room, Skeleton, Smooth as _, Text, Theme, mix,
 };
 
 use super::rows::DashedOutline;
@@ -39,10 +39,8 @@ const CARD_HEIGHT: f32 = 1.25;
 const ACTIVE_EDGE: f32 = 0.55;
 /// How faint the mark of a provider with no account stands on its card.
 const FAINT_MARK: f32 = 0.45;
-/// How large a service's mark draws in the row that opens the streaming services page, and
-/// how faint it stands there while it has no account.
+/// How large a service's mark draws in the row that opens the streaming services page.
 const STRIP_MARK: Pixels = px(16.);
-const UNUSED_MARK: f32 = 0.3;
 /// How many buttons tall the sign-in choice stands, however few it lists.
 const CHOICES: f32 = 3.;
 /// What the offline card answers to, where a provider card answers to its slug.
@@ -102,11 +100,14 @@ pub(super) struct Kept {
 
 impl SettingsView {
     pub(super) fn accounts_groups(&self) -> Vec<Group> {
-        vec![Group::new("settings-group-library").rows([
-            Slot::AccountsLink,
-            Slot::LocalFolder,
-            Slot::RadioLink,
-        ])]
+        vec![
+            self.sonora_account_group(),
+            Group::new("settings-group-library").rows([
+                Slot::AccountsLink,
+                Slot::LocalFolder,
+                Slot::RadioLink,
+            ]),
+        ]
     }
 
     /// The streaming services page: a card per provider and guest mode, then the library
@@ -121,14 +122,23 @@ impl SettingsView {
         ]
     }
 
-    /// The row that opens the streaming services page. It ends in the mark of every service:
-    /// the one in use in its brand colour, the others with an account in the foreground, and
-    /// the rest faint. Screen readers hear the service in use, or guest mode when that is what
+    /// The services with an account here.
+    pub(super) fn stored_services(&self, cx: &App) -> Vec<&'static str> {
+        self.account_cards(cx)
+            .iter()
+            .filter_map(|card| match card {
+                Card::Account(account) if account.stored => Some(account.slug),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The row that opens the streaming services page. It ends in the marks of the
+    /// services with an account, the one in use in its brand colour, or says that there is none. Screen readers hear the service in use, or guest mode when that is what
     /// plays, as the row's description.
     pub(super) fn accounts_link_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let cards = self.account_cards(cx);
-        let faint = theme.muted_foreground.opacity(UNUSED_MARK);
         let current = cards.iter().find_map(|card| match card {
             Card::Offline { active: true } => Some(t!("login-offline-title")),
             Card::Account(account) if account.active => Some(match account.guest {
@@ -139,22 +149,18 @@ impl SettingsView {
         });
         let marks = cards
             .iter()
-            .map(|card| match card {
-                Card::Account(account) => {
-                    let color = match (account.active, account.stored) {
-                        (true, _) => ProviderMark::of(account.slug).brand(cx),
-                        (false, true) => theme.foreground,
-                        (false, false) => faint,
-                    };
-                    (ProviderMark::of(account.slug).logo(), color)
+            .filter_map(|card| match card {
+                Card::Account(account) if account.active => Some((
+                    ProviderMark::of(account.slug).logo(),
+                    ProviderMark::of(account.slug).brand(cx),
+                )),
+                Card::Account(account) if account.stored => {
+                    Some((ProviderMark::of(account.slug).logo(), theme.foreground))
                 }
-                Card::Offline { active } => {
-                    let color = match active {
-                        true => theme.foreground,
-                        false => faint,
-                    };
-                    (crate::shared::blend::LOCAL_MARK, color)
+                Card::Offline { active: true } => {
+                    Some((crate::shared::blend::LOCAL_MARK, theme.foreground))
                 }
+                _ => None,
             })
             .map(|(logo, color)| {
                 svg()
@@ -168,7 +174,17 @@ impl SettingsView {
         Button::new("accounts")
             .label(t!("settings-accounts"))
             .drill(cx)
-            .aside(div().flex().items_center().gap_2().children(marks))
+            .aside(match marks.is_empty() {
+                true => Label::new(t!("settings-accounts-none"))
+                    .text_color(theme.muted_foreground)
+                    .into_any_element(),
+                false => div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(marks)
+                    .into_any_element(),
+            })
             .when_some(current, |row, current| row.aria_description(current))
             .on_click(|_, _, cx| navigate(Destination::Settings(SettingsPage::Accounts), cx))
             .into_any_element()
@@ -197,14 +213,13 @@ impl SettingsView {
             .items_center()
             .gap_4()
             .child(match self.session.read(cx).state() {
-                SessionState::SignedIn(profile) => match &profile.avatar {
-                    Some(avatar) => Avatar::new(Some(avatar.clone()))
-                        .size(px(64.))
-                        .into_any_element(),
-                    None => Initials::new(profile.display_name.clone(), px(64.))
-                        .when(offline, |this| this.icon(crate::shared::blend::LOCAL_MARK))
-                        .into_any_element(),
-                },
+                SessionState::SignedIn(profile) => match offline {
+                    true => Avatar::new(profile.avatar.clone())
+                        .fallback(crate::shared::blend::LOCAL_MARK),
+                    false => Avatar::person(profile.display_name.clone(), profile.avatar.clone()),
+                }
+                .size(px(64.))
+                .into_any_element(),
                 _ => Skeleton::new().size(px(64.)).circle().into_any_element(),
             })
             .child(
@@ -218,7 +233,7 @@ impl SettingsView {
                             let shown = div()
                                 .id("settings-profile-name")
                                 .text_size(theme.text(Text::Large))
-                                .font_weight(FontWeight::SEMIBOLD);
+                                .emphasis(Emphasis::Title);
                             match own_page(cx) {
                                 Some(page) => shown
                                     .aria_label(name.clone())
@@ -1818,7 +1833,7 @@ impl RenderOnce for ProviderCard {
                                     .min_w_0()
                                     .line_height(relative(LEADING))
                                     .text_size(theme.text(Text::Body))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .emphasis(Emphasis::Name)
                                     .when(!stored && !active, |this| {
                                         this.text_color(mix(
                                             theme.muted_foreground,

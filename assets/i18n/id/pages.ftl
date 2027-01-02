@@ -3,10 +3,8 @@ members-empty = Mulai atau bergabung dengan Sesi untuk melihat siapa saja yang s
 members-picked = Mengantrekan lagu yang sedang diputar
 
 # login
-login-restoring = Memeriksa sesi yang tersimpan…
 login-authorizing = Menunggu otorisasi di peramban…
 login-browser-confirmed = Berhasil masuk. Anda dapat kembali ke Sonora.
-login-signed-in = Masuk sebagai { $name }
 login-failed-title = Gagal masuk
 login-window-title = Masuk ke { $provider }
 login-problem-region = Spotify tidak mendukung sesi dari wilayah tempat Anda berada saat ini. Masuk dari negara asal Anda, atau ubah pengaturan negara di akun Spotify Anda.
@@ -62,10 +60,6 @@ login-library-title = Pilih pustaka musik
 login-library-detail = Server ini memiliki lebih dari satu pustaka musik. Pilih pustaka yang akan ditampilkan Sonora.
 login-choose-title = Masuk ke { $provider }
 login-choose-detail = Pilih cara untuk Masuk ke { $provider }.
-login-providers = Layanan musik
-login-welcome-title = Selamat datang di Sonora
-login-welcome-detail = Anda dapat menambahkan layanan lain nanti di Pengaturan.
-login-or = atau
 login-offline-title = Offline
 login-offline-use = Lanjutkan offline
 

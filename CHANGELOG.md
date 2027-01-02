@@ -9,41 +9,91 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Animated covers from Subsonic servers play on the player and headers.
-- Lyrics follow the seek bar while you drag it.
-- Pick Fluid or Classic for the seek and volume bars.
-- Create smart playlists, folders and imports from the New playlist button.
-- Long titles fade out and scroll instead of ending in dots.
-- Home has a row of stations and smart playlists.
-- Recents lists what you played in other apps on Deezer and Subsonic servers.
-- Songs you play on Deezer show in your Deezer history.
-- Album pages list the other versions of the album.
-- Account profiles with music, links and a follow button where the service has them.
-- See who follows an account and whom it follows.
-- Show your provider's logo or your profile picture on the account button.
-- Show all on an artist lists every song of theirs, newest release first.
-- Hide cover art in song lists from the column menu.
-- Themes can follow your system's accent color.
-- List and play playlists from the command line.
-- Choose the audio output device from the command line.
-- The Windows installer shows the privacy policy.
+- Switch between the mini player and the main window with a shortcut, M by default.
+- Lyrics show the instrumental break dots after the last line too.
+- Find Japanese and Chinese music in your library by typing romaji or pinyin.
 
 ### Changed
 
+- Local artists list only album artists and favorites, without guests on songs.
+
+## [1.0.0] - 2027-01-01
+
+### Added
+
+- A step-by-step guide shows new listeners around Sonora.
+- Sign in to one account for Sonora and sono.rs that keeps your listening history on every device.
+- Control Sonora on one device from another, with one queue shared by all.
+- Move music between your devices with Sonora open.
+- Turn off Sonora Remote on a computer that should play by itself.
+- Your devices share one Session, whichever of them starts it.
+- Your devices show the lyrics of the same source.
+- Your favorite songs from every service show as loved songs on that account.
+- Sort songs by release year in libraries, playlists and albums.
+- Sort playlists randomly or by Date liked, and blends by Date added.
+- Sort album tracks by artist, genre, added, liked or randomly.
+- Send your favorites to Last.fm, Libre.fm and ListenBrainz.
+- Animated covers from Subsonic servers play on the player and headers.
+- Add friends, see what they listen to and invite them to a Session.
+- See what your friends played lately.
+- Open the song a friend plays on your own service.
+- Sessions show the picture of your Sonora account.
+- Lyrics follow the seek bar while you drag it.
+- Choose a separate font for lyrics.
+- Prioritize duet lyrics over the order of your lyrics sources.
+- Pick Fluid or Classic for the seek and volume bars.
+- Create smart playlists, folders and imports from the New playlist button.
+- Filter your playlists down to smart ones on Navidrome and Plex.
+- Long titles fade out and scroll instead of ending in dots.
+- Home has a row of stations and smart playlists.
+- Songs you play on Deezer show in your Deezer history.
+- Album pages list the other versions of the album.
+- Artist pages list similar artists.
+- Account profiles with music, links and a follow button where the service has them.
+- See who follows an account and whom it follows.
+- Show your provider's logo or a profile picture on the account button.
+- Show all on an artist lists every song of theirs, newest release first.
+- Hide cover art in song lists from the column menu.
+- Each account and library keeps its own queue and position.
+- Themes can follow your system's accent color.
+- List and play playlists from the command line.
+- Choose the audio output device from the command line.
+- Match sample rate works on PipeWire and PulseAudio outputs.
+- The Windows installer shows the privacy policy.
+- Put the Devices button in the title bar or the sidebar.
+
+### Changed
+
+- People without a picture get a smiling face of their own.
+- Adopt native Liquid Glass window controls on macOS 26 and above.
 - A new look with round buttons, smooth corners and larger covers.
 - Search shows the best match, then songs, artists, albums and playlists.
 - Genres have colored cards of their own.
 - Shelves have page dots, and quick picks scroll sideways.
 - Page headers blend into the page as you scroll.
+- Search, filters and sorting moved from the title bar into page headers.
 - Covers have a thin outline, so black and white ones stand out.
 - An artist's releases show each album once, in its plain version.
 - Singles from an album no longer crowd an artist's releases.
 - An artist's favorites open as a page you can sort and filter.
 - The German translation is complete again.
+- Recents lists only songs you played in Sonora.
+- The volume icon animates and shows more waves at higher volume.
+- The Sessions button is now called Devices.
+- The mini player button sits in the title bar by default.
+- Move the account button within the title bar from Customize panels.
+- The song button on your Discord status opens the song on sono.rs.
+- Scrolling, lyrics and Now playing use less power and take less memory.
+- On Windows, Sonora uses almost no GPU while other windows cover it.
 
 ### Fixed
 
+- Date liked shows when you favorited a song.
+- A liked YouTube Music video keeps its heart after a refresh.
+- Now playing no longer darkens along its right and bottom edges.
+- The fullscreen visualizer stays blurred in Lyrics and Queue.
 - Animations no longer jump by whole pixels on fast displays.
+- Listening history no longer stores Subsonic and Plex sign-ins.
 - Player controls respond in Spotify Jams that Soloist plays.
 - Spotify recovers in seconds after your network drops, Jam links included.
 - Songs and covers no longer go missing as you scroll a page you just opened.
@@ -54,6 +104,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The next song no longer sounds after you turn autoplay off.
 - Songs no longer restart or skip as a Spotify Jam ends.
 - Opening the mini player on Windows no longer closes Sonora.
+- Signing in to SoundCloud on Windows is no longer blocked as a bot.
 - Internet radio stations play even when your music server is unreachable.
 - Chinese and Japanese suggestions open beside the caret from the first letter.
 - Plex artists list their singles, EPs, live albums and compilations.
@@ -64,6 +115,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Local songs without an album tag share one album per folder.
 - Playback moves back to the Spotify device that handed it to Sonora.
 - Highlights no longer stay on after the pointer leaves.
+- Songs you play on YouTube Music show in your YouTube Music history again.
+- Music no longer goes silent after quick output changes on Linux.
+- YouTube Music search ranks results the way YouTube Music does.
+- YouTube Music search still finds songs while Google blocks your network.
+- Covers of YouTube videos are sharp in the fullscreen player.
+- Music plays over AirPlay on macOS without stopping every few seconds.
+- A song's radio no longer plays that song again.
+- Shuffled playlists keep all their songs after a restart.
+- Quick picks on Home fill up even if you have no liked songs.
+- YouTube Music sign-ins on Windows no longer expire within hours.
+- Songs you play on Spotify show in your Spotify history again.
+- Shuffle leaves played songs alone, and turning it off restores the order.
+- YouTube Music playlists and liked songs show and sort by their real date added.
+- Songs downloaded before 0.55.2 play again on Windows and Linux. Found by @fr-hydrocarbon.
+- Opening Now playing for the first time no longer freezes for a moment.
 
 ## [0.55.2] - 2026-12-27
 
@@ -3423,7 +3489,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.2...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/sonorahq/sonora/compare/v0.55.2...v1.0.0
 [0.55.2]: https://github.com/sonorahq/sonora/compare/v0.55.1...v0.55.2
 [0.55.1]: https://github.com/sonorahq/sonora/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0

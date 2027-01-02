@@ -2,16 +2,26 @@
 //! implementation here and one line in [`tool`], and the bars, the customize page and the drag
 //! that arranges them ask the tool rather than knowing the item.
 
-use gpui::{App, Window};
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Pixels, Window, svg};
 use input::{
-    OpenMiniPlayer, OpenSearch, ShowMembers, ToggleComments, ToggleFullscreen, ToggleLyrics,
-    TogglePowerbar, ToggleQueue,
+    OpenMiniPlayer, OpenSearch, ShowMembers, ToggleComments, ToggleFriends, ToggleFullscreen,
+    ToggleLyrics, TogglePowerbar, ToggleQueue,
 };
+use music::Contributor;
 use router::{Destination, LibraryTab, NavEntry, SettingsPage, navigate, open_settings};
-use state::{Item, SideTab, Slot, Sonora};
+use state::{AccountIcon, Item, SessionState, SideTab, Slot, Sonora};
+use ui::ActiveTheme as _;
 
-use crate::chrome::SidebarRight;
+use crate::chrome::{SidebarRight, jam};
+use crate::shared::marks::ProviderMark;
 use crate::shared::nav::{any_stations, entry_offered};
+
+/// How large a provider's logo draws on the account button, as a share of an icon. A logo fills
+/// its whole box where an icon keeps a margin, so it takes less room than one.
+const ACCOUNT_LOGO: f32 = 0.875;
+/// How wide the profile picture on the account button is, as a share of an icon.
+const ACCOUNT_PICTURE: f32 = 1.25;
 
 /// How an item draws in a slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +42,12 @@ pub(crate) trait Tool {
     /// The icon standing for the item.
     fn icon(&self) -> &'static str;
 
+    /// What the item draws in place of its icon now, sized to stand among icons `side` wide, or
+    /// `None` while it draws the icon.
+    fn picture(&self, _side: Pixels, _cx: &App) -> Option<AnyElement> {
+        None
+    }
+
     /// The page the item opens, if it opens one.
     fn route(&self) -> Option<Destination> {
         None
@@ -50,7 +66,12 @@ pub(crate) trait Tool {
         Some(destination.same_section(&router::trail(cx).read(cx).current()))
     }
 
-    /// Whether a lit item takes the selected look along a bar, rather than only full ink.
+    /// Whether something waits for the listener behind the item, which a dot over its icon says.
+    fn awaited(&self, _cx: &App) -> bool {
+        false
+    }
+
+    /// Whether a lit item takes the selected look, rather than only full ink.
     fn selects(&self) -> bool {
         true
     }
@@ -111,8 +132,10 @@ pub(crate) fn tool(item: Item) -> &'static dyn Tool {
         Item::Queue => &Side(SideTab::Queue),
         Item::Members => &Side(SideTab::Members),
         Item::Comments => &Side(SideTab::Comments),
+        Item::Friends => &Side(SideTab::Friends),
         Item::Sessions => &Sessions,
         Item::QuickSearch => &QuickSearch,
+        Item::Account => &Account,
         Item::Separator => &Separator,
     }
 }
@@ -408,6 +431,7 @@ impl Tool for Side {
             SideTab::Queue => "queue-title",
             SideTab::Members => "members-title",
             SideTab::Comments => "comments-title",
+            SideTab::Friends => "friends-title",
         }
     }
 
@@ -417,6 +441,7 @@ impl Tool for Side {
             SideTab::Queue => "icons/list-music.svg",
             SideTab::Members => "icons/users-round-collaboration.svg",
             SideTab::Comments => "icons/message-circle.svg",
+            SideTab::Friends => "icons/users-round.svg",
         }
     }
 
@@ -428,13 +453,20 @@ impl Tool for Side {
             && match self.0 {
                 SideTab::Lyrics => sonora.settings.read(cx).lyrics_enabled(),
                 SideTab::Comments => sonora.comments.read(cx).available(cx),
-                SideTab::Queue | SideTab::Members => true,
+                SideTab::Queue | SideTab::Members | SideTab::Friends => true,
             }
     }
 
     fn on(&self, cx: &App) -> Option<bool> {
         let settings = Sonora::global(cx).settings.read(cx);
         Some(settings.sidebar_right_open() && settings.sidebar_right_tab() == self.0)
+    }
+
+    /// A friend's request or invitation waits while the panel that shows it is closed.
+    fn awaited(&self, cx: &App) -> bool {
+        self.0 == SideTab::Friends
+            && self.on(cx) != Some(true)
+            && Sonora::global(cx).friends.read(cx).awaited()
     }
 
     fn follows_fullscreen(&self) -> bool {
@@ -447,17 +479,18 @@ impl Tool for Side {
             SideTab::Queue => window.dispatch_action(Box::new(ToggleQueue), cx),
             SideTab::Members => window.dispatch_action(Box::new(ShowMembers), cx),
             SideTab::Comments => window.dispatch_action(Box::new(ToggleComments), cx),
+            SideTab::Friends => window.dispatch_action(Box::new(ToggleFriends), cx),
         }
     }
 }
 
-/// The Sessions picker, which the player bar draws itself. It shows once there is something to
-/// connect to, and is lit while a session, a Jam or playback elsewhere is on.
+/// The Devices picker, which each bar draws itself since its menu has state. It shows once there
+/// is something to connect to, and is lit while a session, a Jam or playback elsewhere is on.
 struct Sessions;
 
 impl Tool for Sessions {
     fn label(&self) -> &'static str {
-        "player-sessions"
+        "player-devices"
     }
 
     fn icon(&self) -> &'static str {
@@ -479,7 +512,8 @@ impl Tool for Sessions {
         let connect = devices.available();
         Some(
             sonora.listening.read(cx).room().is_some()
-                || (connect && (devices.jam().is_some() || devices.away().is_some())),
+                || devices.plays_away()
+                || (connect && devices.jam().is_some()),
         )
     }
 
@@ -505,6 +539,74 @@ impl Tool for QuickSearch {
 
     fn press(&self, window: &mut Window, cx: &mut App) {
         window.dispatch_action(Box::new(TogglePowerbar), cx);
+    }
+}
+
+/// The account button, which the title bar draws itself since its menu has state. It stands for
+/// the account in use, so it always takes full ink.
+struct Account;
+
+impl Tool for Account {
+    fn label(&self) -> &'static str {
+        "tool-account"
+    }
+
+    fn icon(&self) -> &'static str {
+        "icons/circle-user-round.svg"
+    }
+
+    /// What the settings chose for the button. The icon shows instead when that has nothing to
+    /// show: the logo while Offline is the source, and the picture for a guest or before the
+    /// account is signed in. A Sonora account without a picture shows the face it gets everywhere.
+    fn picture(&self, side: Pixels, cx: &App) -> Option<AnyElement> {
+        let sonora = Sonora::global(cx);
+        let session = sonora.session.read(cx);
+        match sonora.settings.read(cx).account_icon() {
+            AccountIcon::Person => None,
+            AccountIcon::Sonora => sonora.account.read(cx).member().map(|member| {
+                let who = Contributor {
+                    id: member.page(),
+                    name: member.name.clone(),
+                    avatar: member.picture(),
+                };
+                jam::adder_face(&who, side * ACCOUNT_PICTURE)
+            }),
+            AccountIcon::Provider | AccountIcon::Profile if session.local_only() => None,
+            AccountIcon::Provider => {
+                let mark = ProviderMark::of(session.provider_slug()?);
+                Some(
+                    svg()
+                        .path(icons::path(mark.logo()))
+                        .size(side * ACCOUNT_LOGO * mark.evened())
+                        .flex_none()
+                        .text_color(cx.theme().foreground)
+                        .into_any_element(),
+                )
+            }
+            AccountIcon::Profile => match session.state() {
+                SessionState::SignedIn(profile) if !session.guest() => {
+                    let who = Contributor {
+                        id: profile.page.clone().unwrap_or_else(|| profile.id.clone()),
+                        name: profile.display_name.clone(),
+                        avatar: profile.avatar.clone(),
+                    };
+                    Some(jam::adder_face(&who, side * ACCOUNT_PICTURE))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    fn on(&self, _cx: &App) -> Option<bool> {
+        Some(true)
+    }
+
+    fn selects(&self) -> bool {
+        false
+    }
+
+    fn pressable(&self) -> bool {
+        false
     }
 }
 

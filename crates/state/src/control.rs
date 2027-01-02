@@ -404,7 +404,7 @@ impl Control {
                     .library
                     .read(cx)
                     .playlist(&item)
-                    .is_some_and(|playlist| playlist.read_only)
+                    .is_some_and(|playlist| !playlist.takes_tracks())
                 {
                     reply.send(Reply::Failed(Failure::ReadOnlyPlaylist)).ok();
                     return;
@@ -699,10 +699,10 @@ impl Control {
         self.pending.insert(key, task);
     }
 
-    /// Applies a remove, move or clear to the local queue and says how it went. While another
-    /// device has playback the queue on show is its own and read-only, so every edit is refused.
+    /// Applies a remove, move or clear to the queue on show and says how it went. Only another Sonora app lets
+    /// its queue be changed from here, so an edit is refused while any other device has playback.
     fn edit_queue(&mut self, edit: QueueCommand, cx: &mut Context<Self>) -> Reply {
-        if self.playback.read(cx).steered(cx).is_some() {
+        if !self.playback.read(cx).shown_queue(cx).editable() {
             return Reply::Failed(Failure::SteeredReadOnly);
         }
         self.playback.update(cx, |playback, cx| {
@@ -912,14 +912,16 @@ impl Control {
             albums,
             playlists,
             artists,
-            ..
+            mixed,
         } = found;
+        // a kind that failed has no place in the provider's order, so the rest is ranked by text
+        let whole = tracks.is_ok() && albums.is_ok() && playlists.is_ok() && artists.is_ok();
         let catalog = Catalog {
             tracks: tracks.unwrap_or_default(),
             albums: albums.unwrap_or_default(),
             playlists: playlists.unwrap_or_default(),
             artists: artists.unwrap_or_default(),
-            mixed: None,
+            mixed: mixed.filter(|_| whole),
         };
         let library = self.library.read(cx).state(Shelf::Streaming);
         let ranked = search::rank(

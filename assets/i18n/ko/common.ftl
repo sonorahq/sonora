@@ -79,7 +79,6 @@ nav-back = 뒤로
 nav-forward = 앞으로
 nav-trail = 탐색 기록
 nav-sidebar = 사이드바 표시/숨기기
-nav-sidebar-right = 가사 및 재생 목록 표시/숨기기
 nav-pinned = 고정됨
 nav-unpin = 고정 해제
 nav-pin-hint = 고정하려면 여기에 놓으세요.
@@ -196,6 +195,7 @@ filter-hide-explicit = 성인용 콘텐츠 숨기기
 filter-favorites = 즐겨찾기만
 filter-downloaded = 다운로드됨
 filter-owned = 내가 만든 항목
+filter-smart = 스마트 플레이리스트
 filter-local-only = 로컬 파일만
 filter-streaming-only = 스트리밍만
 
@@ -255,6 +255,16 @@ count-tracks =
     { $count ->
         [one] { $count }트랙
        *[other] { $count }트랙
+    }
+count-albums =
+    { $count ->
+        [one] 앨범 { $count }개
+       *[other] 앨범 { $count }개
+    }
+count-artists =
+    { $count ->
+        [one] 아티스트 { $count }명
+       *[other] 아티스트 { $count }명
     }
 count-stations =
     { $count ->

@@ -29,15 +29,15 @@ Stream from your favorite services and play local files — all in one **native*
     <table>
       <tr>
         <td colspan="2">
-          <img width="1660" height="1030" alt="Fullscreen lyrics of The Emptiness Machine" src="./.github/screenshots/now-playing.png" />
+          <img width="1650" height="964" alt="Fullscreen lyrics of bad luck by We Came As Romans" src="./.github/screenshots/now-playing.png" />
         </td>
       </tr>
       <tr>
         <td width="50%">
-          <img width="1660" height="1030" alt="The Eternal Blue album with the queue open" src="./.github/screenshots/album.png" />
+          <img width="1650" height="964" alt="The A Beautiful Place To Drown album with lyrics open" src="./.github/screenshots/album.png" />
         </td>
         <td width="50%">
-          <img width="1660" height="1030" alt="The Kinokoteikoku artist page with romanized lyrics" src="./.github/screenshots/artist.png" />
+          <img width="1650" height="964" alt="The A Day To Remember artist page with lyrics open" src="./.github/screenshots/artist.png" />
         </td>
       </tr>
     </table>
@@ -195,27 +195,27 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1766/1766 | 100% |
-| Deutsch (`de`) | 1756/1766 | 99% |
-| Español (`es`) | 1669/1766 | 95% |
-| Català (`ca`) | 1429/1766 | 81% |
-| Français (`fr`) | 1396/1766 | 79% |
-| Italiano (`it`) | 1396/1766 | 79% |
-| Bahasa Indonesia (`id`) | 1681/1766 | 95% |
-| 日本語 (`ja`) | 1766/1766 | 100% |
-| 한국어 (`ko`) | 1766/1766 | 100% |
-| Русский (`ru`) | 1475/1766 | 84% |
-| Українська (`uk`) | 1415/1766 | 80% |
-| Polski (`pl`) | 1396/1766 | 79% |
-| Čeština (`cs`) | 1496/1766 | 85% |
-| Português (Brasil) (`pt-BR`) | 1396/1766 | 79% |
-| Português (Portugal) (`pt-PT`) | 1396/1766 | 79% |
-| 简体中文 (`zh-CN`) | 1396/1766 | 79% |
-| 繁體中文 (`zh-TW`) | 1666/1766 | 94% |
-| Türkçe (`tr`) | 1687/1766 | 96% |
-| Shqip (`sq`) | 1396/1766 | 79% |
-| Tiếng Việt (`vi`) | 1396/1766 | 79% |
-| فارسی (`fa`) | 1722/1766 | 98% |
+| English (`en-US`) | 1898/1898 | 100% |
+| Deutsch (`de`) | 1748/1898 | 92% |
+| Español (`es`) | 1661/1898 | 88% |
+| Català (`ca`) | 1421/1898 | 75% |
+| Français (`fr`) | 1388/1898 | 73% |
+| Italiano (`it`) | 1388/1898 | 73% |
+| Bahasa Indonesia (`id`) | 1673/1898 | 88% |
+| 日本語 (`ja`) | 1777/1898 | 94% |
+| 한국어 (`ko`) | 1777/1898 | 94% |
+| Русский (`ru`) | 1511/1898 | 80% |
+| Українська (`uk`) | 1490/1898 | 79% |
+| Polski (`pl`) | 1388/1898 | 73% |
+| Čeština (`cs`) | 1488/1898 | 78% |
+| Português (Brasil) (`pt-BR`) | 1388/1898 | 73% |
+| Português (Portugal) (`pt-PT`) | 1388/1898 | 73% |
+| 简体中文 (`zh-CN`) | 1388/1898 | 73% |
+| 繁體中文 (`zh-TW`) | 1658/1898 | 87% |
+| Türkçe (`tr`) | 1679/1898 | 88% |
+| Shqip (`sq`) | 1388/1898 | 73% |
+| Tiếng Việt (`vi`) | 1388/1898 | 73% |
+| فارسی (`fa`) | 1714/1898 | 90% |
 
 <!-- i18n:end -->
 

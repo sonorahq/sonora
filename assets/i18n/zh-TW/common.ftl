@@ -74,7 +74,6 @@ nav-back = 返回
 nav-forward = 前進
 nav-trail = 導航歷史
 nav-sidebar = 切換側邊列
-nav-sidebar-right = 顯示或隱藏歌詞和播放佇列
 nav-pinned = 已固定
 nav-unpin = 取消固定
 nav-pin-hint = 拖放到此處以固定

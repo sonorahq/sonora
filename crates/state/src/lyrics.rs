@@ -10,10 +10,11 @@ use logic::lyrics::found::{
     station_query, unchanged,
 };
 use logic::lyrics::{awaits_better, gather, ordered_with_romanizer, unsynced};
-use lyrics::LOCAL;
 use lyrics::romanize::{Romanizer, Scripts};
+use lyrics::{LOCAL, Preference};
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey};
 
+use crate::account::{Account, AccountNews};
 use crate::{AppSettings, Io, Playback, Queue, QueuePosition, Session, SessionEvent, join};
 
 const SAVE_DELAY: Duration = Duration::from_millis(800);
@@ -49,15 +50,18 @@ pub struct Lyrics {
     /// The order of the sources the answer on show was ranked by. A new order looks the track
     /// up again, from what is held, so the source now ranked first is the one shown.
     priority: Vec<String>,
-    /// Whether the answer on show was ranked with word-by-word lyrics ahead of the source order.
-    worded_first: bool,
+    /// The kind of lyrics the answer on show was ranked with ahead of the source order.
+    preference: Preference,
     /// The writing systems the listener reads romanized. Sheets are romanized in these when they
     /// are ranked for the screen, and turning one on romanizes the sheets on screen again.
     scripts: Scripts,
+    /// The source another device shows for this song while the music plays there.
+    there: Option<String>,
     playback: Entity<Playback>,
     queue: Entity<Queue>,
     session: Entity<Session>,
     settings: Entity<AppSettings>,
+    account: Entity<Account>,
     io: Io,
     task: Option<Task<()>>,
     ahead: Option<Task<()>>,
@@ -79,12 +83,13 @@ impl Lyrics {
         queue: Entity<Queue>,
         session: Entity<Session>,
         settings: Entity<AppSettings>,
+        account: Entity<Account>,
         providers: Vec<Arc<dyn LyricsProvider>>,
-        io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&playback, |this, _, cx| {
             this.follow(cx);
+            this.match_there(cx);
             this.prefetch(cx);
         })
         .detach();
@@ -92,10 +97,18 @@ impl Lyrics {
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| {
             this.follow(cx);
+            this.match_there(cx);
             this.prefetch(cx);
         })
         .detach();
         cx.observe(&queue, |this, _, cx| this.prefetch(cx)).detach();
+        cx.subscribe(&account, |this, _, news, cx| {
+            if matches!(news, AccountNews::Devices) {
+                this.match_there(cx);
+            }
+        })
+        .detach();
+        cx.observe_self(|this, cx| this.tell(cx)).detach();
         cx.subscribe(&session, |this, _, event, cx| {
             if !matches!(event, SessionEvent::LocalChanged) {
                 return;
@@ -114,7 +127,7 @@ impl Lyrics {
             let on = settings.lyrics_enabled();
             let enabled = settings.lyrics_providers();
             let priority = settings.lyrics_provider_priority();
-            let worded_first = settings.lyrics_word_synced_first();
+            let preference = settings.lyrics_preference();
             let local_online = settings.lyrics_for_local_files();
             let offline = settings.offline_mode();
             let scripts = settings.lyrics_reading().scripts;
@@ -123,7 +136,7 @@ impl Lyrics {
             if on == this.enabled
                 && enabled == this.enabled_providers
                 && priority == this.priority
-                && worded_first == this.worded_first
+                && preference == this.preference
                 && local_online == this.local_online
                 && offline == this.offline
             {
@@ -135,7 +148,7 @@ impl Lyrics {
             this.enabled = on;
             this.enabled_providers = enabled.to_vec();
             this.priority = priority;
-            this.worded_first = worded_first;
+            this.preference = preference;
             this.local_online = local_online;
             this.offline = offline;
             this.task = None;
@@ -149,7 +162,7 @@ impl Lyrics {
         let enabled = settings.read(cx).lyrics_enabled();
         let enabled_providers = settings.read(cx).lyrics_providers().to_vec();
         let priority = settings.read(cx).lyrics_provider_priority();
-        let worded_first = settings.read(cx).lyrics_word_synced_first();
+        let preference = settings.read(cx).lyrics_preference();
         let scripts = settings.read(cx).lyrics_reading().scripts;
         let store = Sheets::new(storage::Cache::standard());
         let moving = store.clone();
@@ -175,13 +188,15 @@ impl Lyrics {
             local_online: settings.read(cx).lyrics_for_local_files(),
             offline: settings.read(cx).offline_mode(),
             priority,
-            worded_first,
+            preference,
             scripts,
+            there: None,
             playback,
             queue,
             session,
             settings,
-            io,
+            account,
+            io: Io::global(cx),
             task: None,
             ahead: None,
             ahead_of: None,
@@ -235,7 +250,7 @@ impl Lyrics {
 
         let settings = self.settings.read(cx);
         let priority = settings.lyrics_provider_priority();
-        let worded_first = settings.lyrics_word_synced_first();
+        let preference = settings.lyrics_preference();
         let scripts = settings.lyrics_reading().scripts;
         let (enabled, asked) = self.sources(id, cx);
         let cached = match self.recent.iter().find(|(held, _)| held == id) {
@@ -270,7 +285,7 @@ impl Lyrics {
             let instrumental = lyrics::instrumental(&query, &hits);
             let mut romanizer = Romanizer::new(scripts);
             let ranked =
-                ordered_with_romanizer(&query, hits, &priority, worded_first, &mut romanizer);
+                ordered_with_romanizer(&query, hits, &priority, preference, &mut romanizer);
             let state = state_for(&ranked, instrumental);
             if all_failed && state == LyricsState::Missing {
                 return Err(LyricsState::Failed(
@@ -342,6 +357,7 @@ impl Lyrics {
             self.song = self.song.wrapping_add(1);
         }
         self.following = Some(id.clone());
+        self.there = self.source_there(cx);
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
@@ -573,7 +589,7 @@ impl Lyrics {
             query,
             enabled: self.enabled_providers.clone(),
             priority: self.priority.clone(),
-            worded_first: self.worded_first,
+            preference: self.preference,
             scripts: self.scripts,
         }
     }
@@ -583,7 +599,7 @@ impl Lyrics {
     fn ranks_now(&self, ranking: &Ranking, track: &Track, id: &TrackId, cx: &App) -> bool {
         ranking.enabled == self.enabled_providers
             && ranking.priority == self.priority
-            && ranking.worded_first == self.worded_first
+            && ranking.preference == self.preference
             && ranking.scripts == self.scripts
             && asks(
                 &ranking.query,
@@ -778,6 +794,7 @@ impl Lyrics {
         self.task = None;
         self.following = None;
         self.following_query = None;
+        self.there = None;
         self.song = self.song.wrapping_add(1);
         self.hits.clear();
         self.chosen = 0;
@@ -947,7 +964,7 @@ impl Lyrics {
                         displayed,
                         &pending,
                         &ranking.priority,
-                        ranking.worded_first,
+                        ranking.preference,
                     )
                 });
                 let (painted, anchor) = (ranked.clone(), displayed.clone());
@@ -1028,13 +1045,14 @@ impl Lyrics {
         romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
-        if self.settled {
+        let awaited = self.awaited(&ranked);
+        if self.settled && !awaited {
             return;
         }
         let synced = self
             .prospect(&ranked, displayed)
             .is_some_and(|hit| hit.lyrics.synced());
-        if !synced || (waiting && !self.hits.is_empty()) {
+        if !synced || (waiting && !self.hits.is_empty() && !awaited) {
             return;
         }
         match waiting {
@@ -1061,15 +1079,74 @@ impl Lyrics {
         cx.notify();
     }
 
+    /// The best hit of the source another device shows, while the music plays there.
+    fn of_there<'a>(&self, ranked: &'a [LyricsHit]) -> Option<&'a LyricsHit> {
+        let source = self.there.as_deref()?;
+        ranked.iter().find(|hit| hit.source == source)
+    }
+
+    /// Reads which source the device that plays shows this song's lyrics of.
+    fn source_there(&self, cx: &App) -> Option<String> {
+        let source = self
+            .account
+            .read(cx)
+            .lyrics_there(self.following.as_ref()?)?;
+        self.playback.read(cx).steered(cx)?;
+        Some(source.to_owned())
+    }
+
+    /// Whether `ranked` brings the source another device shows, which is not on screen here yet.
+    fn awaited(&self, ranked: &[LyricsHit]) -> bool {
+        !self.picked
+            && self.of_there(ranked).is_some_and(|there| {
+                self.current()
+                    .is_none_or(|shown| shown.source != there.source)
+            })
+    }
+
+    /// Goes over to the source the device that plays shows, unless the listener picked one here.
+    fn match_there(&mut self, cx: &mut Context<Self>) {
+        let there = self.source_there(cx);
+        if self.there == there {
+            return;
+        }
+        self.there = there;
+        if self.awaited(&self.hits) {
+            let hits = self.hits.clone();
+            self.pin(hits, None);
+            return cx.notify();
+        }
+        // a source that answered after the sheet settled is only in the answer held
+        let held = self
+            .recent
+            .iter()
+            .find(|(id, _)| self.following.as_ref() == Some(id));
+        if self.task.is_none()
+            && let Some(shown) = held.and_then(|(_, found)| found.shown.clone())
+            && self.awaited(&shown.hits)
+        {
+            self.put(&shown, cx);
+        }
+    }
+
+    /// Tells the account which source the settled lyrics are from, for the other devices to show the same.
+    fn tell(&self, cx: &mut Context<Self>) {
+        let shown = self.current().filter(|_| self.settled || self.picked);
+        let lyrics = self.following.clone().zip(shown.map(|hit| hit.source));
+        self.account
+            .update(cx, |account, cx| account.shows_lyrics(lyrics, cx));
+    }
+
     /// The hit a ranking would put on screen.
     fn prospect<'a>(
         &'a self,
         ranked: &'a [LyricsHit],
         displayed: Option<&'a LyricsHit>,
     ) -> Option<&'a LyricsHit> {
+        let there = self.of_there(ranked);
         let anchor = match self.picked {
             true => self.hits.get(self.chosen),
-            false => displayed,
+            false => there.or(displayed),
         };
         anchor
             .and_then(|anchor| ranked.iter().find(|hit| same(hit, anchor)))
@@ -1125,7 +1202,7 @@ impl Lyrics {
         romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
-        if !self.settled {
+        if !self.settled || self.awaited(&ranked) {
             log::debug!("lyrics: settling on the best answer");
             self.settled = true;
             self.pin(ranked, displayed);
@@ -1139,7 +1216,7 @@ impl Lyrics {
     fn pin(&mut self, ranked: Vec<LyricsHit>, displayed: Option<&LyricsHit>) {
         let anchor = match self.picked {
             true => self.hits.get(self.chosen).cloned(),
-            false => displayed.cloned(),
+            false => self.of_there(&ranked).or(displayed).cloned(),
         };
         let before = self.current().map(|hit| hit.lyrics.clone());
         let mut hits = ranked;
