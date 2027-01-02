@@ -38,10 +38,9 @@ export function reorder(list: { row: number; count: () => number; at: (index: nu
 
   const places = (index: number) => raise((sheet) => {
     const last = list.count() - 1;
-    const to = (place: number) => {
-      const move = later(index, place);
-      return () => { sheet.close(); move(); };
-    };
+    // Read as the sheet opens. By the time one is tapped the list may have moved on under it.
+    const moves = new Map([0, index - 1, index + 1, last].map((place) => [place, later(index, place)]));
+    const to = (place: number) => () => { sheet.close(); moves.get(place)!(); };
     return (
       <>
         <Show when={index > 0}>

@@ -37,7 +37,7 @@ export function Search() {
     if (!wanted) { setResults(null); setBusy(false); return; }
     if (/^(https?:\/\/|spotify:)\S+$/.test(wanted)) {
       setResults(null);
-      return openLink(wanted, () => number === asks && query().trim() === wanted);
+      return openLink(wanted, () => number === asks && query().trim() === wanted && slug() === provider);
     }
     setBusy(true);
     try {

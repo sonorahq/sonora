@@ -78,10 +78,14 @@ class HiddenPages(private val activity: Activity) {
     ready()
   }
 
-  /** Puts the cookies the open pages came with into the store all pages share. */
-  fun giveCookies() {
+  /** Puts the cookies the open pages came with into the store all pages share, but for those that a
+   *  page of the domain `except` would be sent. */
+  fun giveCookies(except: String? = null) {
+    val spared = except?.trimStart('.')
     for (page in given.values) {
       val domain = page.cookieDomain ?: continue
+      val own = domain.trimStart('.')
+      if (spared != null && (own == spared || own.endsWith(".$spared") || spared.endsWith(".$own"))) continue
       for (cookie in page.cookie?.split(';').orEmpty().map(String::trim).filter(String::isNotEmpty)) {
         CookieManager.getInstance()
           .setCookie("https://${domain.trimStart('.')}", "$cookie; Domain=$domain; Path=/; Secure")

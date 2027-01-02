@@ -133,7 +133,7 @@ function labelOn(fill: string, dark: boolean): string {
 
 /** How much of a cover shows through behind the player, at its controls and at its top, each with the
  *  contrast that what is drawn there keeps. */
-const BEHIND = [[0.3, READABLE], [0.55, LEGIBLE]] as const;
+const BEHIND = [[0.3, READABLE], [0.58, LEGIBLE]] as const;
 /** How much of the cover is taken away at a time where no accent reads on it. */
 const FADE = 0.05;
 /** `colors` for what is drawn over the wash of a cover of the average colour `cover`. The accent is

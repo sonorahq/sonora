@@ -235,12 +235,12 @@ main { position: absolute; inset: 0; }
 .portrait-words p.dim { color: color-mix(in srgb, var(--foreground) 74%, transparent); }
 .glow { position: relative; height: calc(var(--inset-top) + 78vw); max-height: 52vh; }
 .glow-color { position: absolute; inset: -50vh 0 0; transition: background-color 700ms; }
-@supports (animation-timeline: scroll()) {
+@media (prefers-reduced-motion: no-preference) { @supports (animation-timeline: scroll()) {
   .portrait-picture { animation: drift linear both; animation-timeline: scroll(nearest); animation-range: 0 100vw; }
   @keyframes drift { to { transform: translateY(24%); } }
   .portrait-words { animation: pass linear both; animation-timeline: scroll(nearest); animation-range: 52vw 108vw; }
   @keyframes pass { to { opacity: 0; } }
-}
+} }
 .about { display: block; margin: 0 var(--pad); padding: 16px; border-radius: max(var(--radius), 4px); background: var(--secondary); text-align: start; line-height: 1.5; }
 .about p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin-bottom: 8px; }
 .facts { padding: 12px var(--pad) 0; }

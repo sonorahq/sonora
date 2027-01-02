@@ -181,10 +181,11 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     val show = { startActivityForResult(invoke, SignInActivity.intent(activity, ask), "signedIn") }
     if (!ask.fresh) return show()
     // The pages share one store of cookies, and those of the last account would end the sign-in at
-    // once. The pages behind the app keep the ones they were opened with.
+    // once. The pages behind the app get back the ones they were opened with, those of this very
+    // service only when the sign-in is over.
     activity.runOnUiThread {
       CookieManager.getInstance().removeAllCookies {
-        pages.giveCookies()
+        pages.giveCookies(except = ask.domain)
         show()
       }
     }
@@ -192,6 +193,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
   @ActivityCallback
   fun signedIn(invoke: Invoke, result: ActivityResult) {
+    pages.giveCookies()
     val cookies = result.data?.getStringExtra(SignInActivity.COOKIES)
     invoke.resolve(JSObject().apply { put("cookies", cookies) })
   }
