@@ -11,28 +11,29 @@ repository = "https://github.com/sonorahq/sonora"
 
 [workspace.dependencies]
 # The crates every Sonora app shares, all at one revision of sonorahq/sonora-core. Move them together.
-account = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-agent = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-apple = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-archive = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-artwork = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-deezer = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-jellyfin = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-local = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-logic = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-lyrics = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-lyric-sources = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-music = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-plex = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-rooms = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-scrobble = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-soloist = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-soundcloud = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-spotify = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-storage = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-subsonic = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-tidal = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
-youtube = { git = "https://github.com/sonorahq/sonora-core", rev = "42ab0b5ecd89a4b4b9afadc8df8a9a07d4ff87fc" }
+account = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+agent = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+apple = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+archive = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+artwork = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+deezer = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+jellyfin = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+local = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+logic = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+lyrics = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+lyric-sources = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+music = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+plex = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+rooms = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+scrobble = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+soloist = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+sound = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+soundcloud = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+spotify = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+storage = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+subsonic = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+tidal = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
+youtube = { git = "https://github.com/Ancordss/sonora-core", rev = "021ada90b332b478b99efe624d7a25ecb2f416b0" }
 
 cli = { path = "crates/cli" }
 embed = { path = "crates/embed" }
@@ -40,6 +41,7 @@ i18n = { path = "crates/i18n" }
 icons = { path = "crates/icons" }
 input = { path = "crates/input" }
 router = { path = "crates/router" }
+server-core = { path = "crates/server-core" }
 state = { path = "crates/state" }
 ui = { path = "crates/ui" }
 views = { path = "crates/views" }
@@ -95,6 +97,10 @@ windows-sys = { version = "0.61", features = [
 webview2-com = "0.39"
 interprocess = "2.4"
 widestring = "1.2"
+http = "1.5"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25", default-features = false, features = [
     "jpeg",
     "png",
@@ -125,6 +131,7 @@ moka = { version = "0.12", features = ["future", "sync"] }
 mpris-server = "0.10"
 notify = "9.0"
 open = "5.4"
+percent-encoding = "2.3"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
@@ -188,6 +195,7 @@ rustls = { version = "0.23", default-features = false, features = [
     "ring",
     "std",
 ] }
+ring = "0.17"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
 sha2 = "0.11"
@@ -210,6 +218,11 @@ tokio = { version = "1.54", features = [
     "sync",
     "time",
 ] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = [
+    "connect",
+    "rustls-tls-native-roots",
+] }
+tokio-util = { version = "0.7", features = ["codec", "io"] }
 
 # A patch table reaches only the workspace it is written in, so this repeats the one in
 # sonora-core. Copy it again whenever the revision above moves.

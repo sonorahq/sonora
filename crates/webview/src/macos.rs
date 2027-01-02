@@ -5,14 +5,19 @@
 use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly as _};
-use objc2_app_kit::{NSBackingStoreType, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEventMask, NSWindow,
+    NSWindowStyleMask,
+};
 use objc2_foundation::{
-    NSArray, NSHTTPCookie, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest,
+    NSArray, NSDate, NSDefaultRunLoopMode, NSHTTPCookie, NSPoint, NSRect, NSRunLoop, NSSize,
+    NSString, NSURL, NSURLRequest,
 };
 use objc2_web_kit::{
     WKHTTPCookieStore, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
@@ -177,6 +182,43 @@ impl Window {
             self.window.close();
         }
         *self.dismissed.borrow_mut() = true;
+    }
+}
+
+/// Runs a visible sign-in window on this thread until the proof cookies arrive or the user
+/// closes it. The run loop dispatches AppKit events so the page can be typed into and navigated.
+pub(crate) fn sign_in(target: Target) -> Result<Option<String>> {
+    const PATIENCE: Duration = Duration::from_secs(10 * 60);
+    const TICK: f64 = 0.1;
+    let mtm =
+        MainThreadMarker::new().context("the sign-in window has to open on the main thread")?;
+    let app = NSApplication::sharedApplication(mtm);
+    let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    app.finishLaunching();
+    let mut page = crate::Page::open(target)?;
+    app.activate();
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if Instant::now() >= deadline {
+            anyhow::bail!("the sign-in timed out");
+        }
+        match page.poll() {
+            crate::Poll::Pending => {}
+            crate::Poll::Closed => return Ok(None),
+            crate::Poll::Cookies(header) => return Ok(Some(header)),
+        }
+        let until = NSDate::dateWithTimeIntervalSinceNow(TICK);
+        let mode = unsafe { NSDefaultRunLoopMode };
+        if let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+            NSEventMask::Any,
+            Some(&until),
+            mode,
+            true,
+        ) {
+            app.sendEvent(&event);
+        }
+        app.updateWindows();
+        NSRunLoop::currentRunLoop().runMode_beforeDate(mode, &until);
     }
 }
 
