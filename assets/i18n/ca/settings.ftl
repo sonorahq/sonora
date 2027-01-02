@@ -4,7 +4,7 @@ settings-search-results = Resultats de la cerca
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Proveïdors
+settings-page-providers = Compte i biblioteca
 settings-page-appearance = Aparença
 settings-page-player-bar = Barra del reproductor
 settings-player-bar-layout = Disposició
@@ -226,14 +226,14 @@ settings-discord-anonymous-detail = Mostra només que s'està reproduint música
 settings-discord-hide-on-connect = Amaga amb Spotify Connect
 settings-discord-hide-on-connect-detail = Deixa que Spotify mostri el seu propi estat mentre Sonora reprodueix com a dispositiu Spotify o mentre reprodueix un altre dispositiu
 settings-discord-buttons = Botons
-settings-discord-buttons-detail = Enllaços sota l'estat perquè els teus amics els puguin obrir: un a la pista al servei corresponent i un altre a Sonora
+settings-discord-buttons-detail = Enllaços sota l'estat perquè els teus amics els puguin obrir: un a la pista a sono.rs i un altre a Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Previsualització de l'estat de Discord
 settings-discord-preview-listening = Escoltant { $name }
 settings-discord-preview-music = Música
 settings-discord-preview-elapsed = Temps transcorregut: { $time }
-settings-discord-preview-listen-on = Escolta a { $provider }
+settings-discord-preview-open-on = Obre a sono.rs
 settings-discord-preview-hint = Fes clic al nom, a la insígnia o a un botó per canviar-lo
 
 # the Discord status when the track is left out of it
@@ -446,7 +446,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Control remot de Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Sessions
-settings-sessions-button = Mostra el botó de sessions
 settings-sessions-official = Fes servir el servidor oficial de sessions de Sonora
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Menú contextual adaptatiu

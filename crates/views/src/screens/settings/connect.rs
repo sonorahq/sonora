@@ -36,6 +36,20 @@ impl SettingsView {
         vec![Group::new("settings-group-spotify-connect").rows(slots)]
     }
 
+    /// The switch of Sonora Remote, by which the devices of a Sonora account share one playback. It stands only while
+    /// somebody is signed in to one.
+    pub(super) fn sonora_remote_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).sonora_remote();
+        Row::switch(
+            t!("settings-sonora-remote"),
+            Switch::new("sonora-remote", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_sonora_remote(!on, cx));
+            })),
+        )
+        .into_any_element()
+    }
+
     /// The switch that lists this app on the account's devices. Soloist is always listed while it
     /// plays, so the switch is locked on then and an info mark says why.
     pub(super) fn spotify_connect_row(&self, cx: &mut Context<Self>) -> AnyElement {

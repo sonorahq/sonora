@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, SharedString, Task};
-use music::features::TagEditing;
+use music::features::{CoverChange, TagEditing};
 use music::{ScanDepth, Track, TrackId, TrackTags};
 
 use crate::{AppSettings, Io, Library, Outcome, Session, Shelf, Target, Toasts, join};
@@ -118,7 +118,7 @@ impl Tags {
         self.task = Some(cx.spawn(async move |this, cx| {
             let written = join(io.spawn(async move {
                 editor?
-                    .set_track_tags(&id.to_string(), tags, keep_dates)
+                    .set_track_tags(&id.to_string(), tags, CoverChange::Keep, keep_dates)
                     .await
             }))
             .await;

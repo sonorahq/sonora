@@ -428,6 +428,15 @@ impl Queue {
         self.report_removal(taken, cx);
     }
 
+    /// Removes an upcoming song as another device asked, or everything queued without a `position`. The
+    /// listener is at that device, so no toast shows here.
+    pub(crate) fn remove_for(&mut self, position: Option<QueuePosition>, cx: &mut Context<Self>) {
+        self.edit(cx, |order| match position {
+            Some(position) => drop(order.remove(position)),
+            None => drop(order.clear_upcoming()),
+        });
+    }
+
     /// Adds a removed track to the toast that reports removals, or posts a new one once the
     /// last has gone. Every removal restarts its clock.
     fn report_removal(&mut self, taken: Taken, cx: &mut Context<Self>) {

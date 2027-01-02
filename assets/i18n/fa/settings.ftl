@@ -4,7 +4,7 @@ settings-search-results = نتایج جست‌وجو
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = سرویس‌دهنده‌ها
+settings-page-providers = حساب و کتابخانه
 settings-page-appearance = ظاهر
 settings-page-player-bar = نوار پخش
 settings-player-bar-layout = چیدمان
@@ -256,7 +256,7 @@ settings-discord-show-album-detail = نام آلبوم را در خط زیر ه�
 settings-discord-hide-on-connect = پنهان کردن در زمان Spotify Connect
 settings-discord-hide-on-connect-detail = وقتی Sonora به‌عنوان دستگاه Spotify پخش می‌کند یا دستگاه دیگری پخش می‌کند، وضعیت را به Spotify بسپارید
 settings-discord-buttons = دکمه‌ها
-settings-discord-buttons-detail = پیوندهایی زیر وضعیت برای دوستانتان، یکی به آهنگ در سرویس خودش و یکی به Sonora
+settings-discord-buttons-detail = پیوندهایی زیر وضعیت برای دوستانتان، یکی به آهنگ در sono.rs و یکی به Sonora
 
 settings-discord-provider-button-warning = فقط برای آهنگ‌هایی با صفحهٔ عمومی نشان داده می‌شود، نه فایل‌های محلی یا آهنگ‌های سرور خودتان
 # what screen readers call the preview of the Discord status
@@ -265,7 +265,7 @@ settings-discord-preview-listening = در حال گوش دادن به { $name }
 settings-discord-preview-member-list = پیش‌نمایش فهرست اعضای Discord
 settings-discord-preview-music = موسیقی
 settings-discord-preview-elapsed = { $time } گذشته است
-settings-discord-preview-listen-on = گوش دادن در { $provider }
+settings-discord-preview-open-on = باز کردن در sono.rs
 settings-discord-preview-hint = برای تغییر آن، روی یک نام، نشان یا دکمه کلیک کنید
 
 # the Discord status when the track is left out of it
@@ -493,7 +493,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = کنترل از راه دور Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = نشست‌ها
-settings-sessions-button = نمایش دکمه نشست‌ها
 settings-sessions-official = استفاده از سرور رسمی نشست‌های Sonora
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = منوی راست‌کلیک تطبیقی

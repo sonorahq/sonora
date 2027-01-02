@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use account::place::{Arrival, Place};
 use gpui::{App, Context, Entity, SharedString, Task};
 use music::features::IsrcLookup;
 use music::{Track, TrackId};
@@ -14,16 +15,20 @@ use rooms::clock::Clock;
 use rooms::link::{Heard, Link};
 use rooms::matches::{self, Found, Localised, Matches, Wanted};
 use rooms::room::{
-    CHECK, CODE_LENGTH, DRIFT, Held, LATE, LOOKING, Mark, NUDGE, RETRIES, Room, apart, asked_for,
-    ids, marked, outgoing, shareable, shared_upcoming, upcoming_ids,
+    CHECK, DRIFT, Held, LATE, LOOKING, Mark, NUDGE, RETRIES, Room, apart, asked_for, ids, marked,
+    outgoing, shareable, shared_upcoming, upcoming_ids,
 };
+use rooms::seat::{Seat, Ticket};
 use rooms::server;
 use rooms::wire::{Capability, Carried, Member, Reason, Reply, Request, Shared, VERSION};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{
-    AppSettings, Io, Outcome, Playback, Queue, Session, SessionEvent, SessionState, Toasts,
+    Account, AppSettings, Devices, Io, Outcome, Playback, Queue, Session, SessionEvent,
+    SessionState, Toasts,
 };
+
+mod place;
 
 /// Playback here held for a song of the session that cannot play on this provider. The hold
 /// stands until the session moves on, since nothing here is shared meanwhile, so playback let
@@ -51,7 +56,12 @@ pub struct Listening {
     playback: Entity<Playback>,
     queue: Entity<Queue>,
     session: Entity<Session>,
+    /// Gives the picture the others in the session see.
+    account: Entity<Account>,
+    /// Tells whether the music is here or on another device of the listener.
+    devices: Entity<Devices>,
     io: Io,
+    /// The session this app is in. [`Self::room`] is the one of the listener.
     room: Option<Room>,
     link: Option<Link>,
     hearing: Option<Task<()>>,
@@ -117,6 +127,25 @@ pub struct Listening {
     /// The session's songs that failed to load here. They are not loaded again, so a failure of
     /// this app's own, such as a region or a tier, never takes the song from the others.
     unplayable: HashSet<TrackId>,
+    /// The session another device is in for the listener.
+    place: Place,
+    /// What the place in the session here goes by, which other devices take it over with.
+    ticket: Option<Ticket>,
+    /// The member this app was last, once the server let it in.
+    was: Option<String>,
+    /// How the music came here, until the session of a place that was taken over tells its state.
+    arrival: Option<Arrival>,
+    /// The id of the request of another device under way.
+    asked_by: Option<String>,
+    /// Whether another device has the music while the place is still here. Playback here is then no concern
+    /// of the session, and the session starts nothing here.
+    aside: bool,
+    /// Waits for a word of the device that took the music over.
+    doubting: Option<Task<()>>,
+    /// The place as the other devices were told of it last.
+    seated: Option<Seat>,
+    /// Looks at `place` again while something in it runs out.
+    looking: Option<Task<()>>,
 }
 
 impl Listening {
@@ -124,8 +153,9 @@ impl Listening {
         playback: Entity<Playback>,
         queue: Entity<Queue>,
         session: Entity<Session>,
+        account: Entity<Account>,
+        devices: Entity<Devices>,
         settings: Entity<AppSettings>,
-        io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&playback, |this, _, cx| this.on_playback(cx))
@@ -137,11 +167,16 @@ impl Listening {
         cx.observe(&queue, |this, _, cx| this.publish(cx)).detach();
         cx.subscribe(&session, |this, _, event, cx| this.on_session(event, cx))
             .detach();
+        cx.subscribe(&devices, |this, _, news, cx| this.on_devices(news, cx))
+            .detach();
+        cx.observe_self(Self::tell_place).detach();
         Self {
             playback,
             queue,
             session,
-            io,
+            account,
+            devices,
+            io: Io::global(cx),
             room: None,
             link: None,
             hearing: None,
@@ -176,6 +211,15 @@ impl Listening {
             told: None,
             cleaned: None,
             unplayable: HashSet::new(),
+            place: Place::default(),
+            ticket: None,
+            was: None,
+            arrival: None,
+            asked_by: None,
+            aside: false,
+            doubting: None,
+            seated: None,
+            looking: None,
         }
     }
 
@@ -184,23 +228,8 @@ impl Listening {
         self.session.read(cx).client().is_some()
     }
 
-    /// The session the listener is in.
-    pub fn room(&self) -> Option<&Room> {
-        self.room.as_ref()
-    }
-
-    /// Whether a start or join is on its way.
-    pub fn asking(&self) -> bool {
-        self.asking && self.room.is_none()
-    }
-
-    /// Whether the connection dropped and is being made again.
-    pub fn reconnecting(&self) -> bool {
-        self.room.is_some() && (self.retry.is_some() || self.asking)
-    }
-
-    /// Starts a session on the current provider. Its code shows once the server hands it out.
-    pub fn start(&mut self, cx: &mut Context<Self>) {
+    /// Starts a session that this app is in for the listener, on the current provider.
+    fn start_here(&mut self, cx: &mut Context<Self>) {
         if self.room.is_some() || self.asking {
             return;
         }
@@ -209,10 +238,12 @@ impl Listening {
             .provider_slug()
             .filter(|_| session.client().is_some())
         else {
-            return Toasts::show(Outcome::Info, "toast-session-needs-provider", cx);
+            return self.deny(Reason::Invalid, None, "toast-session-needs-provider", cx);
+        };
+        let Some(token) = self.new_ticket(cx) else {
+            return;
         };
         let (name, image) = self.me(cx);
-        self.code_shown = true;
         self.connect(
             Request::Create {
                 version: VERSION,
@@ -220,17 +251,17 @@ impl Listening {
                 image,
                 provider: provider.to_owned(),
                 features: Capability::supported(),
+                token,
             },
             cx,
         );
     }
 
-    /// Joins the session `code` names. The server checks that this app can listen to it: on the
+    /// Joins the session `code` names here. The server checks that this app can listen to it: on the
     /// provider signed in here where every member finds the others' songs on their own, else on
     /// the session's, which the app switches to.
-    pub fn join(&mut self, code: &str, cx: &mut Context<Self>) {
-        let code: String = code.chars().filter(char::is_ascii_digit).collect();
-        if code.len() != CODE_LENGTH || self.asking {
+    fn join_here(&mut self, code: String, cx: &mut Context<Self>) {
+        if self.asking {
             return;
         }
         if self.room.as_ref().is_some_and(|room| room.code == code) {
@@ -240,31 +271,39 @@ impl Listening {
         // hearing none of it
         let session = self.session.read(cx);
         if session.client().is_none() || session.provider_slug().is_none() {
-            return Toasts::show(Outcome::Info, "toast-session-join-needs-provider", cx);
+            return self.deny(
+                Reason::Invalid,
+                None,
+                "toast-session-join-needs-provider",
+                cx,
+            );
         }
         if self.room.is_some() {
-            self.leave(cx);
+            let asked_by = self.asked_by.take();
+            self.leave_here(cx);
+            self.asked_by = asked_by;
         }
-        let request = self.join_request(code, cx);
-        self.connect(request, cx);
+        if self.new_ticket(cx).is_none() {
+            return;
+        }
+        if let Some(request) = self.join_request(code, cx) {
+            self.connect(request, cx);
+        }
     }
 
-    /// Leaves the session, which ends it for everyone when this app hosts it.
-    pub fn leave(&mut self, cx: &mut Context<Self>) {
+    /// Leaves the session this app is in, which ends it for everyone when it hosts it.
+    fn leave_here(&mut self, cx: &mut Context<Self>) {
         let Some(room) = self.room.as_ref() else {
             if self.asking {
-                self.reset(cx);
+                self.end_session(cx);
             }
             return;
         };
-        let key = match room.hosting() {
-            true => "toast-session-ended",
-            false => "toast-session-left",
-        };
+        let hosting = room.hosting();
         log::info!(
             "listening {}: {}",
             room.tag(),
-            match room.hosting() {
+            match hosting {
                 true => "ending the session",
                 false => "leaving the session",
             }
@@ -272,29 +311,13 @@ impl Listening {
         if let Some(link) = &self.link {
             link.send(Request::Leave);
         }
-        self.reset(cx);
-        Toasts::show(Outcome::Done, key, cx);
+        self.end_session(cx);
+        self.say_left(hosting, cx);
     }
 
-    /// Removes the member `id` from the session this app hosts. The server ignores it from anyone
-    /// who does not host.
-    pub fn kick(&self, id: &str) {
-        let hosting = self.room.as_ref().is_some_and(Room::hosting);
-        if let (true, Some(link)) = (hosting, &self.link) {
-            log::info!(
-                "listening {}: removing {} from the session",
-                self.tag(),
-                self.named(id)
-            );
-            link.send(Request::Kick {
-                member: id.to_owned(),
-            });
-        }
-    }
-
-    /// Whether the code of the session this app is in is on show.
+    /// Whether the code of the session the listener is in is on show.
     pub fn code_shown(&self) -> bool {
-        self.code_shown && self.room.is_some()
+        self.code_shown && self.room().is_some()
     }
 
     pub fn show_code(&mut self, shown: bool, cx: &mut Context<Self>) {
@@ -312,20 +335,31 @@ impl Listening {
         cx.notify();
     }
 
-    /// The listener's name and picture, as the others in the session see them. A self-hosted
-    /// server's picture url carries its credentials, so it is left out.
+    /// The listener's name and picture, as the others in the session see them. The picture is the
+    /// one of their Sonora account, or the provider's when the account has none that others can
+    /// load. A self-hosted server's picture url tells where that server is and may carry its
+    /// credentials, so it is left out.
     fn me(&self, cx: &App) -> (String, Option<String>) {
         let session = self.session.read(cx);
+        let own = self
+            .account
+            .read(cx)
+            .member()
+            .filter(|member| member.server == account::OFFICIAL)
+            .and_then(account::Member::picture)
+            .filter(|picture| music::picture::accepts(picture));
         match session.state() {
             SessionState::SignedIn(profile) => (
                 profile.display_name.clone(),
-                profile.avatar.clone().filter(|_| session.public_art()),
+                own.or_else(|| profile.avatar.clone().filter(|_| session.public_art())),
             ),
-            _ => (String::new(), None),
+            _ => (String::new(), own),
         }
     }
 
-    fn join_request(&self, code: String, cx: &App) -> Request {
+    /// Asks to be let into the session `code` names, in the place `ticket` stands for.
+    fn join_request(&self, code: String, cx: &App) -> Option<Request> {
+        let token = self.ticket.as_ref()?.token.clone();
         let session = self.session.read(cx);
         let mut providers: Vec<String> = session
             .connected()
@@ -344,7 +378,7 @@ impl Listening {
             .filter(|_| session.client().is_some())
             .map(str::to_owned);
         let (name, image) = self.me(cx);
-        Request::Join {
+        Some(Request::Join {
             version: VERSION,
             code,
             name,
@@ -352,7 +386,9 @@ impl Listening {
             providers,
             provider,
             features: Capability::supported(),
-        }
+            token,
+            was: self.was.clone(),
+        })
     }
 
     /// Whether the last save of the listener's own server was turned down, which lasts until
@@ -430,7 +466,10 @@ impl Listening {
     }
 
     fn connect(&mut self, first: Request, cx: &mut Context<Self>) {
-        let url = self.server(cx);
+        // the session stays on its server when the settings name another one by now
+        let Some(url) = self.ticket.as_ref().map(|ticket| ticket.server.clone()) else {
+            return;
+        };
         let (link, heard) = Link::open(&self.io.handle(), url, first);
         self.link = Some(link);
         self.asking = true;
@@ -473,8 +512,11 @@ impl Listening {
                 members,
                 state,
             } => {
-                let first = self.room.is_none();
+                let first = self.was.is_none();
+                let arrival = self.arrival.take();
                 self.asking = false;
+                self.asked_by = None;
+                self.was = Some(you.clone());
                 self.retries = 0;
                 self.retry = None;
                 self.room = Some(Room {
@@ -492,7 +534,15 @@ impl Listening {
                     (playback.seeks(), playback.ends(), playback.fails());
                 self.starting = false;
                 self.follow_provider(cx);
-                match state.filter(|state| state.track.is_some()) {
+                let follows = |state: &Shared| match &arrival {
+                    Some(arrival) => arrival.follows(
+                        state,
+                        self.playing_id(cx).as_ref(),
+                        self.playback.read(cx).wants_playing(),
+                    ),
+                    None => state.track.is_some(),
+                };
+                match state.filter(follows) {
                     Some(state) => {
                         self.waiting = Some(state);
                         self.catch_up(cx);
@@ -536,7 +586,7 @@ impl Listening {
             Reply::Pong { t, now } => self.sample(t, now),
             Reply::Ended => {
                 log::info!("listening {}: the host ended the session", self.tag());
-                self.reset(cx);
+                self.end_session(cx);
                 Toasts::show(Outcome::Info, "toast-session-ended", cx);
             }
             Reply::Kicked => {
@@ -544,7 +594,7 @@ impl Listening {
                     "listening {}: the host removed us from the session",
                     self.tag()
                 );
-                self.reset(cx);
+                self.end_session(cx);
                 Toasts::show(Outcome::Info, "toast-session-kicked", cx);
             }
             Reply::Error { reason, provider } => self.refused(reason, provider, cx),
@@ -555,6 +605,9 @@ impl Listening {
     /// Says why the server turned down a start or join. A refusal of anything else only goes to
     /// the log, since the session carries on.
     fn refused(&mut self, reason: Reason, provider: Option<String>, cx: &mut Context<Self>) {
+        if reason == Reason::Moved {
+            return self.pass_seat(cx);
+        }
         if !self.asking {
             log::warn!(
                 "listening {}: the server refused a request: {reason:?}",
@@ -563,9 +616,22 @@ impl Listening {
             return;
         }
         let rejoining = self.room.is_some();
-        self.reset(cx);
+        let asked_by = self.asked_by.take();
+        self.end_session(cx);
+        self.asked_by = asked_by;
+        match (reason, &self.asked_by) {
+            (Reason::NotFound, _) if rejoining => {
+                Toasts::show(Outcome::Failed, "toast-session-ended", cx);
+            }
+            (_, Some(_)) => self.deny(reason, provider, "toast-session-failed", cx),
+            (_, None) => self.say_denied(reason, provider, cx),
+        }
+    }
+
+    /// Tells the listener why the server turned down a start or join, made here or by another of their
+    /// devices.
+    fn say_denied(&self, reason: Reason, provider: Option<String>, cx: &mut Context<Self>) {
         let key = match reason {
-            Reason::NotFound if rejoining => "toast-session-ended",
             Reason::NotFound => "toast-session-not-found",
             Reason::Full => "toast-session-full",
             Reason::RateLimited => "toast-session-rate-limited",
@@ -580,7 +646,7 @@ impl Listening {
                 return Toasts::about(Outcome::Failed, "toast-session-provider", name, cx);
             }
             Reason::Unsupported => "toast-session-unsupported",
-            Reason::Busy | Reason::Version | Reason::Invalid | Reason::Unknown => {
+            Reason::Busy | Reason::Version | Reason::Moved | Reason::Invalid | Reason::Unknown => {
                 "toast-session-failed"
             }
         };
@@ -593,13 +659,15 @@ impl Listening {
         self.hearing = None;
         let Some(code) = self.room.as_ref().map(|room| room.code.clone()) else {
             if self.asking {
-                self.reset(cx);
-                Toasts::show(Outcome::Failed, "toast-session-unreachable", cx);
+                let asked_by = self.asked_by.take();
+                self.end_session(cx);
+                self.asked_by = asked_by;
+                self.deny(Reason::Busy, None, "toast-session-unreachable", cx);
             }
             return;
         };
         if self.retries >= RETRIES {
-            self.reset(cx);
+            self.end_session(cx);
             return Toasts::show(Outcome::Failed, "toast-session-lost", cx);
         }
         let wait = Duration::from_secs(1 << self.retries.min(4));
@@ -613,8 +681,9 @@ impl Listening {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
                 this.retry = None;
-                if this.room.is_some() {
-                    let request = this.join_request(code, cx);
+                if this.room.is_some()
+                    && let Some(request) = this.join_request(code, cx)
+                {
                     this.connect(request, cx);
                 }
             })
@@ -623,7 +692,7 @@ impl Listening {
         cx.notify();
     }
 
-    /// Drops the session and everything kept about it.
+    /// Drops the session here and everything kept about it.
     fn reset(&mut self, cx: &mut Context<Self>) {
         self.room = None;
         self.link = None;
@@ -647,12 +716,23 @@ impl Listening {
         self.cleaned = None;
         self.unplayable.clear();
         self.clocked = false;
+        self.ticket = None;
+        self.was = None;
+        self.arrival = None;
+        self.asked_by = None;
+        self.aside = false;
+        self.doubting = None;
         cx.notify();
     }
 
     /// Follows playback here: a state waiting for its track to come up, a change to share, and a
     /// track that just loaded, which is brought in step while a seek still costs nothing heard.
     fn on_playback(&mut self, cx: &mut Context<Self>) {
+        // the music goes on here after all
+        if self.doubting.is_some() && self.playback.read(cx).wants_playing() {
+            self.doubting = None;
+            self.aside = false;
+        }
         let loading = self.playback.read(cx).is_loading();
         let loaded = std::mem::replace(&mut self.loading, loading) && !loading;
         if self.waiting.is_some() {
@@ -667,7 +747,8 @@ impl Listening {
     /// Leaves the session when the listener signs out or moves to a provider the session cannot
     /// play from, and brings playback in step once one it can is signed in.
     fn on_session(&mut self, event: &SessionEvent, cx: &mut Context<Self>) {
-        let Some(room) = self.room.as_ref() else {
+        // the account is often switched for the music that comes here, before the place is
+        let Some(room) = self.room.as_ref().filter(|_| self.arrival.is_none()) else {
             return;
         };
         let mixed = room.cross_provider();
@@ -702,7 +783,7 @@ impl Listening {
                 self.catch_up(cx);
             }
             SessionEvent::Reconnected if ours => self.catch_up(cx),
-            _ if gone => self.leave(cx),
+            _ if gone => self.leave_here(cx),
             _ => {}
         }
     }
@@ -729,12 +810,15 @@ impl Listening {
             .update(cx, |session, cx| session.switch(&provider, cx));
     }
 
-    /// Whether the session can play on the provider signed in here: any provider when each
-    /// member plays from its own, else the session's.
+    /// Whether the session can play here: the listener's music is on this device, and the provider
+    /// signed in is any when each member plays from its own, else the session's.
     fn ready(&self, cx: &App) -> bool {
-        let Some(room) = &self.room else {
+        let Some(room) = self.room.as_ref().filter(|_| !self.aside) else {
             return false;
         };
+        if self.arrival.is_some() {
+            return false;
+        }
         let session = self.session.read(cx);
         (room.cross_provider() || session.provider_slug() == Some(room.provider.as_str()))
             && matches!(session.state(), SessionState::SignedIn(_))
@@ -1036,19 +1120,6 @@ impl Listening {
             }
         );
         self.tell_about(track, Outcome::Warning, "toast-session-lookup-failed", cx);
-    }
-
-    /// The session's song playback here is held for, and what the hold waits for. The controls
-    /// go dim and say as much.
-    pub fn held(&self) -> Option<(&SharedString, Held)> {
-        self.hold.as_ref().map(|hold| (&hold.song, hold.waiting))
-    }
-
-    /// Whether moving to another song here is held too. Only the listener hosting the session
-    /// can move it off a song this service does not have, so for everyone else the whole
-    /// transport waits.
-    pub fn held_from_moving_on(&self) -> bool {
-        self.hold.is_some() && !self.room.as_ref().is_some_and(Room::hosting)
     }
 
     /// Stops playback here as this app's own doing rather than the listener's, so the pause is

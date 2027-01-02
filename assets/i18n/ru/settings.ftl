@@ -4,7 +4,7 @@ settings-search-results = Результаты поиска
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Сервисы
+settings-page-providers = Аккаунт и библиотека
 settings-page-appearance = Внешний вид
 settings-page-player-bar = Панель плеера
 settings-player-bar-layout = Раскладка
@@ -230,14 +230,14 @@ settings-discord-show-album-detail = Указывать альбом строк�
 settings-discord-hide-on-connect = Скрывать при Spotify Connect
 settings-discord-hide-on-connect-detail = Оставлять статус самому Spotify, пока Sonora играет как устройство Spotify или играет другое устройство
 settings-discord-buttons = Кнопки
-settings-discord-buttons-detail = Ссылки под статусом, которые могут открыть ваши друзья: одна на трек в его сервисе, другая на Sonora
+settings-discord-buttons-detail = Ссылки под статусом, которые могут открыть ваши друзья: одна на трек на sono.rs, другая на Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Предпросмотр статуса Discord
 settings-discord-preview-listening = Слушает { $name }
 settings-discord-preview-music = Музыка
 settings-discord-preview-elapsed = Прошло { $time }
-settings-discord-preview-listen-on = Слушать в { $provider }
+settings-discord-preview-open-on = Открыть на sono.rs
 settings-discord-preview-hint = Нажмите на название, значок или кнопку, чтобы изменить их
 
 # the Discord status when the track is left out of it
@@ -453,11 +453,14 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Удалённое управление Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Сессии
-settings-sessions-button = Показывать кнопку сессий
 settings-sessions-official = Использовать официальный сервер Sonora Sessions
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Адаптивное контекстное меню
 settings-adaptive-menu-detail = Убирает пункты, которые уже видны в строке, — например альбом или исполнителя
+settings-account-browser = Продолжить в браузере
+settings-account-connecting = Подключение…
+settings-account-waiting-browser = Ожидание браузера…
+settings-account-custom = Свой сервер
 settings-accounts = Стриминговые сервисы
 settings-accounts-detail = Сервисы, из которых это устройство может слушать музыку
 settings-provider-current = Используется

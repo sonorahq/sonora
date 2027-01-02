@@ -6,9 +6,9 @@ use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, EntityId, FocusHandle,
-    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels,
-    Point, Render, ScrollEvent, SharedString, SpringConfig, SpringState, Stateful, StyleRefinement,
-    Task, TextShadow,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point,
+    Render, ScrollEvent, SharedString, SpringConfig, SpringState, Stateful, StyleRefinement, Task,
+    TextShadow,
 };
 use gpui::{Div, Window, anchored, canvas, div, phi, px, rems};
 use i18n::t;
@@ -20,8 +20,9 @@ use state::{
     AppSettings, Cover, FullscreenControlsAutohide, Playback, PlaybackState, Queue, SideTab, Sonora,
 };
 use ui::{
-    ActiveTheme as _, Artwork, Badge, Button, Flight, Motion, Motioned as _, Popup, Room,
-    Scrollbar, ScrubberState, Springs, Sprung, Swell, TabBar, Text, Veiled as _, Zoom, snapped,
+    ActiveTheme as _, Artwork, Badge, Button, Emphasis, Emphasized as _, Flight, Motion,
+    Motioned as _, Popup, Room, Scrollbar, ScrubberState, Springs, Sprung, Swell, TabBar, Text,
+    Veiled as _, Zoom, snapped,
 };
 
 use crate::chrome::{
@@ -878,7 +879,7 @@ impl FullscreenView {
                             })
                             .min_w_0()
                             .text_size(theme.text(Text::Title))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .emphasis(Emphasis::Title)
                             .when_some(page, |this, page| {
                                 this.cursor_pointer()
                                     .hover(|style| style.underline())

@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{
     AlignItems, AnyElement, App, Bounds, Display, Element, ElementId, GlobalElementId,
     InspectorElementId, JustifyContent, LayoutId, SharedString, Style, Window, div, point, px,
-    relative, svg,
+    relative,
 };
 use gpui::{
     Context, Entity, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -25,25 +25,17 @@ use crate::BuildBranch;
 use crate::chrome::SessionsButton;
 use crate::chrome::SidebarRight;
 use crate::chrome::downloads::DownloadsButton;
-use crate::chrome::jam;
-use crate::chrome::panels::{self, Look};
+use crate::chrome::panels::{self, Look, Rests as _};
 use crate::screens::search::SearchView;
 use crate::shared::account::own_page;
 use crate::shared::marks::ProviderMark;
 use i18n::t;
 use input::{Refresh, ToggleSidebar};
-use music::{Contributor, Identity};
+use music::Identity;
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{
-    AccountIcon, AppSettings, Item, ProviderInfo, Session, SessionState, Slot, Sonora, Source,
-};
+use state::{AppSettings, Item, ProviderInfo, Session, Slot, Sonora, Source};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
-/// How large a provider's logo draws on the account button. A logo fills its whole box where the
-/// icons beside it keep a margin, so it takes less than their 16 pixels.
-const ACCOUNT_LOGO: Pixels = px(14.);
-/// How wide the profile picture on the account button is.
-const ACCOUNT_PICTURE: Pixels = px(20.);
 /// The room between the back, forward and refresh buttons.
 const HISTORY_GAP: Rems = Rems(0.25);
 
@@ -139,6 +131,9 @@ impl TitleBar {
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.observe(&Sonora::global(cx).session.clone(), |_, _, cx| cx.notify())
             .detach();
+        // the account button can show the picture of the Sonora account
+        cx.observe(&Sonora::global(cx).account.clone(), |_, _, cx| cx.notify())
+            .detach();
         // Radio placed in the bar shows once there is a station.
         cx.observe(&Sonora::global(cx).radio_stations.clone(), |_, _, cx| {
             cx.notify()
@@ -146,6 +141,9 @@ impl TitleBar {
         .detach();
         // and Comments while a song can carry them
         cx.observe(&Sonora::global(cx).comments.clone(), |_, _, cx| cx.notify())
+            .detach();
+        // and Friends says when one waits for an answer
+        cx.observe(&Sonora::global(cx).friends.clone(), |_, _, cx| cx.notify())
             .detach();
         // and Sessions once there is something to connect to.
         cx.observe(&Sonora::global(cx).devices.clone(), |_, _, cx| cx.notify())
@@ -248,6 +246,7 @@ impl TitleBar {
                     Item::Sessions => {
                         SessionsButton::in_slot(&self.sessions, slot, slot.variant(), window, cx)
                     }
+                    Item::Account => Some(self.account(slot, cx)),
                     Item::Search if panels::look(item, slot) != Look::Button => {
                         let width = panels::field_width(cx);
                         Some(
@@ -333,47 +332,10 @@ impl TitleBar {
         }
     }
 
-    /// The account button with the icon chosen in the settings. The person icon also shows when
-    /// the chosen one has nothing to show: the logo while Offline is the source, and the picture
-    /// for a guest or before the account is signed in.
-    fn account_picker(&self, cx: &App) -> Picker {
-        let session = Sonora::global(cx).session.read(cx);
-        let picture = match self.settings.read(cx).account_icon() {
-            AccountIcon::Person => None,
-            AccountIcon::Provider => session
-                .provider_slug()
-                .filter(|_| !session.local_only())
-                .map(|slug| {
-                    let mark = ProviderMark::of(slug);
-                    svg()
-                        .path(icons::path(mark.logo()))
-                        .size(ACCOUNT_LOGO * mark.evened())
-                        .flex_none()
-                        .text_color(cx.theme().foreground)
-                        .into_any_element()
-                }),
-            AccountIcon::Profile => match session.state() {
-                SessionState::SignedIn(profile) if !session.local_only() && !session.guest() => {
-                    let who = Contributor {
-                        id: profile.page.clone().unwrap_or_else(|| profile.id.clone()),
-                        name: profile.display_name.clone(),
-                        avatar: profile.avatar.clone(),
-                    };
-                    Some(jam::adder_face(&who, ACCOUNT_PICTURE))
-                }
-                _ => None,
-            },
-        };
-        match picture {
-            Some(picture) => Picker::picture("account", &self.popovers, picture),
-            None => Picker::icon("account", &self.popovers, "icons/circle-user-round.svg"),
-        }
-    }
-
     /// The account button and the menu it opens: the connected services to switch between, a
     /// stored guest session, offline, a way to manage them, then Settings. Guest mode
     /// itself starts from its provider's sign-in.
-    fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn account(&self, slot: Slot, cx: &App) -> AnyElement {
         let session = Sonora::global(cx).session.clone();
         let mut infos: Vec<ProviderInfo> = Vec::new();
         let mut offline = None;
@@ -482,41 +444,37 @@ impl TitleBar {
             .as_ref()
             .map(|_| MenuItem::separator("account-view-rule"));
 
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                self.account_picker(cx)
-                    .barred()
-                    .tooltip("tool-account")
-                    .name(t!("tool-account"))
-                    // a row that opens a submenu carries a tick and a chevron beside the
-                    // provider's name, so the menu widens just enough for them
-                    .fit()
-                    .items(own)
-                    .items(own_rule)
-                    .items(services)
-                    .item(MenuItem::separator("account-services"))
-                    .item(
-                        MenuItem::new("account-manage", t!("account-manage"))
-                            .icon("icons/user-round.svg")
-                            .on_click(|_, _, cx| {
-                                navigate(Destination::Settings(SettingsPage::Accounts), cx)
-                            }),
-                    )
-                    .item(MenuItem::separator("account-pages"))
-                    .item(
-                        MenuItem::new("account-settings", t!("nav-settings"))
-                            .icon("icons/settings.svg")
-                            .on_click(|_, _, cx| open_settings(cx)),
-                    ),
+        let id = SharedString::from(format!("{}-account", slot.id()));
+        let face = panels::face(Item::Account, slot, slot.variant(), id, cx);
+        let button = panels::lit(Item::Account, slot, face, cx);
+        Picker::button("account", &self.popovers, button)
+            // the menu lines up with the side of the bar its slot is on
+            .when(slot != Slot::TitleEnd, Picker::left)
+            .name(t!("tool-account"))
+            // a row that opens a submenu carries a tick and a chevron beside the
+            // provider's name, so the menu widens just enough for them
+            .fit()
+            .items(own)
+            .items(own_rule)
+            .items(services)
+            .item(MenuItem::separator("account-services"))
+            .item(
+                MenuItem::new("account-manage", t!("account-manage"))
+                    .icon("icons/user-round.svg")
+                    .on_click(|_, _, cx| {
+                        navigate(Destination::Settings(SettingsPage::Accounts), cx)
+                    }),
             )
+            .item(MenuItem::separator("account-pages"))
+            .item(
+                MenuItem::new("account-settings", t!("nav-settings"))
+                    .icon("icons/settings.svg")
+                    .on_click(|_, _, cx| open_settings(cx)),
+            )
+            .into_any_element()
     }
 
-    fn toggle(&self) -> impl IntoElement {
+    fn toggle(&self, cx: &App) -> impl IntoElement + use<> {
         let icon = match self.options.sidebar_open {
             true => "icons/panel-left-close.svg",
             false => "icons/panel-left-open.svg",
@@ -538,6 +496,7 @@ impl TitleBar {
                     .aria_expanded(self.options.sidebar_open)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
             )
+            .rests(cx)
     }
 }
 
@@ -654,7 +613,7 @@ impl Render for TitleBar {
                     .when(leading, |this| {
                         this.child(window_controls(true, traffic_light))
                     })
-                    .when(navigation, |this| this.child(self.toggle())),
+                    .when(navigation, |this| this.child(self.toggle(cx))),
             )
             .child(
                 div()
@@ -678,7 +637,8 @@ impl Render for TitleBar {
                                 .flex_none()
                                 .occlude()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(self.downloads.clone()),
+                                .child(self.downloads.clone())
+                                .rests(cx),
                         )
                     })
                     .map(|this| match navigation {
@@ -687,16 +647,7 @@ impl Render for TitleBar {
                     }),
             )
             .when(navigation, |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .pr_3()
-                        .child(end)
-                        .child(self.account(cx)),
-                )
+                this.child(div().flex().flex_none().items_center().pr_3().child(end))
             })
             .when(decorated && !leading, |this| {
                 this.child(

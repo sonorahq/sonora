@@ -128,6 +128,7 @@ impl Shelves {
             .hold()
             .rows(heights)
             .gap(STACK_GAP)
+            .replayed()
             .draw(move |place, window, cx| {
                 let Some(view) = me.upgrade() else {
                     return div().into_any_element();
@@ -332,6 +333,7 @@ pub(crate) fn plates(
         .hold_items((0..rows).map(|row| row * columns))
         .rows((0..rows).map(|_| Card::plate_height(layout.card)))
         .gap(layout.gap)
+        .replayed()
         .draw(move |row, _, _| {
             let first = row * columns;
             let cells = (first..(first + columns).min(genres.len())).map(|index| {
@@ -778,6 +780,7 @@ impl RenderOnce for Strip {
                                 .hold()
                                 .rows(std::iter::repeat_n(wide, count))
                                 .gap(gap)
+                                .replayed()
                                 .draw(draw),
                         ),
                 )),

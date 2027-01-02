@@ -30,7 +30,12 @@ player-fullscreen-leave = Закрити «Зараз грає»
 player-time-left = -{ $time }
 player-time-left-spoken = Лишилося { $time }
 devices-this-computer = Цей комп'ютер
+devices-playing = Відтворюється з цього пристрою
 devices-connecting = Підключення…
+devices-sonora = Sonora
+devices-signed-out = Не виконано вхід у { $provider }
+devices-other-account = Інший акаунт { $provider }
+devices-fixed = Цей трек не можна перенести
 devices-jam-join = Приєднатися до Jam…
 devices-jam-join-title = Приєднатися до Jam
 devices-jam-join-detail = Вставте посилання, яким поділився друг
@@ -61,7 +66,7 @@ devices-jam-invite-detail = { $count ->
    *[other] У цьому Jam уже { $count } учасників.
 }
 devices-jam-invite-join = Приєднатися
-player-sessions = Сесії
+player-devices = Пристрої
 devices-spotify-jams = Spotify Jams
 devices-session-start = Почати сесію
 devices-session-join = Приєднатися до сесії…
@@ -92,6 +97,38 @@ play-resume = Продовжити
 signal-path-codec-alac = ALAC
 signal-path-codec-pcm = PCM
 signal-path-codec-other = Інший кодек
+
+# comments
+comments-age-minutes = { $count ->
+    [one] { $count } хвилину тому
+    [few] { $count } хвилини тому
+   *[other] { $count } хвилин тому
+}
+comments-age-hours = { $count ->
+    [one] { $count } годину тому
+    [few] { $count } години тому
+   *[other] { $count } годин тому
+}
+comments-age-days = { $count ->
+    [one] { $count } день тому
+    [few] { $count } дні тому
+   *[other] { $count } днів тому
+}
+comments-age-weeks = { $count ->
+    [one] { $count } тиждень тому
+    [few] { $count } тижні тому
+   *[other] { $count } тижнів тому
+}
+comments-age-months = { $count ->
+    [one] { $count } місяць тому
+    [few] { $count } місяці тому
+   *[other] { $count } місяців тому
+}
+comments-age-years = { $count ->
+    [one] { $count } рік тому
+    [few] { $count } роки тому
+   *[other] { $count } років тому
+}
 
 # lyrics
 lyrics-title = Текст

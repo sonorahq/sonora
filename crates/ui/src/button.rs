@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, DefiniteLength, Div, ElementId, FontWeight, HoverListenerMode,
-    Hsla, Interactivity, Length, MouseButton, Pixels, SharedString, Stateful, StyleRefinement, Svg,
+    AnyElement, App, ClickEvent, DefiniteLength, Div, ElementId, HoverListenerMode, Hsla,
+    Interactivity, Length, MouseButton, Pixels, SharedString, Stateful, StyleRefinement, Svg,
     TextStyleRefinement, Transformation, Window, canvas, div, point, px, radians, relative, size,
     svg,
 };
 
 use crate::clipped_text::ClippedText;
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::glass::{GLASS_BLUR, Glass as _, blurring};
 use crate::metrics::{Metrics, Text, text_width};
 use crate::motion::{Glow, PRESS_SCALE, Pressing as _, Springs, Sprung, glow_fill, solid_fill};
@@ -94,9 +95,9 @@ struct Build {
     /// The padding on either side, and the space between the button's parts.
     inset: Pixels,
     gap: Pixels,
-    /// The label's size and weight where they differ from the text around the button.
+    /// The label's size and emphasis where they differ from the text around the button.
     text: Option<Pixels>,
-    weight: Option<FontWeight>,
+    emphasis: Option<Emphasis>,
 }
 
 impl Build {
@@ -117,7 +118,7 @@ impl Build {
             inset: inset + further,
             gap,
             text: (scale == Scale::Small).then(|| theme.text(Text::Label)),
-            weight: (scale == Scale::Large).then_some(FontWeight::MEDIUM),
+            emphasis: (scale == Scale::Large).then_some(Emphasis::Tag),
         }
     }
 
@@ -125,7 +126,7 @@ impl Build {
     fn text_style(&self) -> TextStyleRefinement {
         TextStyleRefinement {
             font_size: self.text.map(Into::into),
-            font_weight: self.weight,
+            font_weight: self.emphasis.map(Emphasis::weight),
             ..Default::default()
         }
     }
@@ -1060,7 +1061,7 @@ impl RenderOnce for Button {
             })
             .text_color(foreground)
             .when_some(build.text, |this, size| this.text_size(size))
-            .when_some(build.weight, |this, weight| this.font_weight(weight))
+            .when_some(build.emphasis, |this, emphasis| this.emphasis(emphasis))
             .when_some(palette.background, |this, background| this.bg(background))
             .when(selected && !backgroundless, |this| {
                 this.bg(selected_background)

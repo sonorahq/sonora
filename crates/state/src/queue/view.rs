@@ -10,6 +10,8 @@ use crate::{Devices, Elsewhere, Origin, Queue, QueueKind, QueuePosition, QueueSe
 #[derive(Clone)]
 pub struct QueueView {
     source: Source,
+    /// Whether the other device lets this one change its queue.
+    editable: bool,
     pub sections: QueueSections,
     pub playing: bool,
 }
@@ -36,32 +38,81 @@ impl QueueView {
         playing: bool,
         cx: &App,
     ) -> Self {
-        let (source, sections, playing) = match remote {
+        let (source, editable, sections, playing) = match remote {
             Some((devices, remote)) => {
-                let sections = devices.read(cx).queue_sections();
-                (Source::Remote(devices), sections, remote.state.playing)
+                let there = devices.read(cx);
+                let (editable, sections) = (there.edits(), there.queue_sections());
+                let playing = remote.state.playing;
+                (Source::Remote(devices), editable, sections, playing)
             }
             None => {
                 let sections = queue.read(cx).sections.clone();
-                (Source::Local(queue), sections, playing)
+                (Source::Local(queue), true, sections, playing)
             }
         };
         Self {
             source,
+            editable,
             sections,
             playing,
         }
     }
 
+    /// Whether songs can be moved, added and removed. Another Sonora app allows it, while the devices of a
+    /// provider only play what they hold.
     pub fn editable(&self) -> bool {
+        self.editable
+    }
+
+    /// Whether the queue is the one of this app, with its history and its suggestions to change as well.
+    pub fn is_own(&self) -> bool {
         matches!(self.source, Source::Local(_))
     }
 
-    /// Remote queues are read-only; zero is never used to authorize an edit there.
+    /// Changes with the order of the songs. The numbers of this queue and of another device's never meet.
     pub fn revision(&self, cx: &App) -> u64 {
         match &self.source {
             Source::Local(queue) => queue.read(cx).revision(),
-            Source::Remote(_) => 0,
+            Source::Remote(devices) => devices.read(cx).queue_revision(),
+        }
+    }
+
+    /// Whether Clear has something to drop.
+    pub fn can_clear(&self, cx: &App) -> bool {
+        match &self.source {
+            Source::Local(queue) => queue.read(cx).can_clear(),
+            Source::Remote(_) => {
+                let mut upcoming = (0..self.sections.upcoming).map(QueuePosition::Upcoming);
+                self.editable
+                    && upcoming
+                        .any(|position| self.sections.kind(position) != Some(QueueKind::Suggested))
+            }
+        }
+    }
+
+    /// The occurrence ids of the upcoming songs, in their order.
+    pub fn upcoming_uids(&self, cx: &App) -> Vec<String> {
+        match &self.source {
+            Source::Local(queue) => {
+                let uids = queue.read(cx).upcoming_uids();
+                uids.map(str::to_owned).collect()
+            }
+            Source::Remote(_) => (0..self.sections.upcoming)
+                .map_while(|at| self.uid(QueuePosition::Upcoming(at), cx))
+                .collect(),
+        }
+    }
+
+    /// The occurrence ids of the songs played before, in their order.
+    pub fn past_uids(&self, cx: &App) -> Vec<String> {
+        match &self.source {
+            Source::Local(queue) => {
+                let uids = queue.read(cx).past_uids();
+                uids.map(str::to_owned).collect()
+            }
+            Source::Remote(_) => (0..self.sections.past)
+                .map_while(|at| self.uid(QueuePosition::Past(at), cx))
+                .collect(),
         }
     }
 

@@ -270,7 +270,7 @@ pub(crate) fn previous(
     let live = playback.read(cx).shown_listen_mode(cx).live();
     let enabled = match live {
         true => sections.past > 0 || sections.upcoming > 0,
-        false => !queue.editable() || sections.current || sections.past > 0,
+        false => !queue.is_own() || sections.current || sections.past > 0,
     };
     let playback = playback.clone();
 

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 /// A place in a bar that holds items. The slots of one bar sit at fixed spots, so the title bar
-/// keeps one run of items after the sidebar toggle, one in the center and one by the account.
+/// keeps one run of items after the sidebar toggle, one in the center and one at its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {
     /// The title bar's run after the sidebar toggle.
@@ -62,9 +62,13 @@ pub enum Item {
     Members,
     /// The right panel's comments on the song playing.
     Comments,
+    /// The right panel's friends of the listener's Sonora account.
+    Friends,
     Sessions,
     /// The quick search over pages, songs and actions.
     QuickSearch,
+    /// The account button, whose menu switches between the connected services.
+    Account,
     /// A thin rule between two items.
     Separator,
 }
@@ -77,6 +81,13 @@ pub struct Panels {
 
 /// [`Panels`] as `settings.toml` keeps it: item ids by slot id.
 pub(crate) type StoredPanels = BTreeMap<String, Vec<String>>;
+
+/// The items the default arrangement gained after Sonora began to store arrangements. One stored before
+/// an item existed gets it in its usual place once.
+const LATER: [Item; 1] = [Item::Friends];
+/// The key a stored arrangement lists the items of [`LATER`] under that it was made with, so one the
+/// listener took out stays out.
+const MET: &str = "met";
 
 impl Slot {
     pub const ALL: [Self; 7] = [
@@ -148,7 +159,7 @@ impl Slot {
 }
 
 impl Item {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::Home,
         Self::Search,
         Self::Picks,
@@ -165,12 +176,14 @@ impl Item {
         Self::Forward,
         Self::Refresh,
         Self::Fullscreen,
+        Self::Sessions,
         Self::Comments,
         Self::Lyrics,
         Self::Queue,
-        Self::Sessions,
+        Self::Friends,
         Self::Members,
         Self::MiniPlayer,
+        Self::Account,
         Self::QuickSearch,
         Self::Separator,
     ];
@@ -202,8 +215,10 @@ impl Item {
             Self::Queue => "queue",
             Self::Members => "members",
             Self::Comments => "comments",
+            Self::Friends => "friends",
             Self::Sessions => "sessions",
             Self::QuickSearch => "quick-search",
+            Self::Account => "account",
             Self::Separator => "separator",
         }
     }
@@ -212,11 +227,14 @@ impl Item {
         Self::ALL.into_iter().find(|item| item.id() == id)
     }
 
-    /// Whether `slot` can hold the item. Refresh turns with the title bar's own state, so it
-    /// keeps to that bar, and the player bar's rows of equal buttons have no room for a rule.
+    /// Whether `slot` can hold the item. Refresh turns with the title bar's own state and the
+    /// account menu opens from there, so both keep to that bar, and the player bar's rows of equal
+    /// buttons have no room for a rule.
     pub fn fits(self, slot: Slot) -> bool {
         match self {
-            Self::Refresh => matches!(slot, Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd),
+            Self::Refresh | Self::Account => {
+                matches!(slot, Slot::TitleStart | Slot::TitleCenter | Slot::TitleEnd)
+            }
             Self::Separator => !slot.in_player_bar(),
             _ => true,
         }
@@ -225,6 +243,12 @@ impl Item {
     /// Whether a slot can hold more than one of the item.
     pub fn repeats(self) -> bool {
         self == Self::Separator
+    }
+
+    /// Whether the item can be taken out of the bars. The account button only moves between the
+    /// slots it fits, since its menu is how a listener switches services.
+    pub fn removable(self) -> bool {
+        self != Self::Account
     }
 }
 
@@ -235,10 +259,10 @@ impl Default for Panels {
             slots: [
                 vec![Back, Forward, Refresh],
                 Vec::new(),
-                vec![Sessions, MiniPlayer],
+                vec![Friends, MiniPlayer, Account],
                 vec![Home, Search, History],
                 vec![Songs, Albums, Artists, Playlists, Radio],
-                vec![Comments, Lyrics, Queue],
+                vec![Sessions, Comments, Lyrics, Queue],
                 vec![Fullscreen],
             ],
         }
@@ -268,7 +292,8 @@ impl Panels {
     /// Reads a stored arrangement leniently. An unknown id, an item in a slot that cannot hold it
     /// and a second copy of an item that cannot repeat are all dropped. An arrangement stored
     /// before the player bar had an end slot kept a fullscreen button there that no slot named,
-    /// so the button moves into that slot.
+    /// so the button moves into that slot. One without the account button comes from before it was
+    /// an item, when it stood after the title bar's last slot, so it goes to that slot's end.
     pub(crate) fn read(stored: &StoredPanels) -> Self {
         let mut panels = Self {
             slots: Default::default(),
@@ -287,6 +312,15 @@ impl Panels {
             panels.hide(Item::Fullscreen);
             panels.slot_mut(Slot::PlayerEnd).push(Item::Fullscreen);
         }
+        let met = stored.get(MET).map(Vec::as_slice).unwrap_or_default();
+        for item in LATER {
+            if !met.iter().any(|id| id == item.id()) {
+                panels.show(item);
+            }
+        }
+        if !panels.holds(Item::Account) {
+            panels.slot_mut(Slot::TitleEnd).push(Item::Account);
+        }
         panels
     }
 
@@ -297,6 +331,10 @@ impl Panels {
                 let ids = self.slot(slot).iter().map(|item| item.id().to_owned());
                 (slot.id().to_owned(), ids.collect())
             })
+            .chain([(
+                MET.to_owned(),
+                LATER.iter().map(|item| item.id().to_owned()).collect(),
+            )])
             .collect()
     }
 
@@ -360,9 +398,13 @@ impl Panels {
         true
     }
 
-    /// Takes the item at `index` out of `slot`. Answers whether there was one.
+    /// Takes the item at `index` out of `slot`. Answers whether there was one that can leave.
     pub fn remove(&mut self, slot: Slot, index: usize) -> bool {
-        if index >= self.slot(slot).len() {
+        if !self
+            .slot(slot)
+            .get(index)
+            .is_some_and(|item| item.removable())
+        {
             return false;
         }
         self.slot_mut(slot).remove(index);
@@ -438,7 +480,35 @@ mod tests {
         ]);
         let panels = Panels::read(&older);
         assert_eq!(panels.slot(Slot::PlayerEnd), [Item::Fullscreen]);
-        assert!(panels.slot(Slot::TitleEnd).is_empty());
+        assert!(!panels.slot(Slot::TitleEnd).contains(&Item::Fullscreen));
+    }
+
+    #[test]
+    fn arrangement_without_the_account_button_keeps_it_last_in_the_title_bar() {
+        let older = stored(&[
+            (Slot::TitleEnd, &[Item::Sessions, Item::MiniPlayer]),
+            (Slot::PlayerEnd, &[Item::Fullscreen]),
+        ]);
+        assert_eq!(
+            Panels::read(&older).slot(Slot::TitleEnd),
+            [
+                Item::Sessions,
+                Item::Friends,
+                Item::MiniPlayer,
+                Item::Account
+            ]
+        );
+    }
+
+    #[test]
+    fn account_button_moves_only_within_the_title_bar() {
+        let mut panels = Panels::default();
+        assert!(!panels.place(Item::Account, None, Slot::Sidebar, 0));
+        assert!(!panels.place(Item::Account, None, Slot::Player, 0));
+        assert!(!panels.remove(Slot::TitleEnd, 2));
+        assert!(panels.place(Item::Account, None, Slot::TitleStart, 0));
+        assert_eq!(Panels::read(&panels.stored()), panels);
+        assert_eq!(panels.find(Item::Account), Some((Slot::TitleStart, 0)));
     }
 
     #[test]
@@ -450,6 +520,17 @@ mod tests {
         let panels = Panels::read(&released);
         assert!(!panels.holds(Item::MiniPlayer));
         assert_eq!(panels.slot(Slot::PlayerEnd), [Item::Fullscreen]);
+    }
+
+    #[test]
+    fn later_item_joins_an_older_arrangement_once() {
+        let mut panels = Panels::read(&stored(&[(Slot::TitleEnd, &[Item::Home])]));
+        assert_eq!(
+            panels.slot(Slot::TitleEnd),
+            [Item::Home, Item::Friends, Item::Account]
+        );
+        panels.hide(Item::Friends);
+        assert!(!Panels::read(&panels.stored()).holds(Item::Friends));
     }
 
     #[test]

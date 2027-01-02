@@ -164,11 +164,14 @@ struct Link {
 /// they take one last breath and breathe out to nothing, the last first, as the room closes under
 /// them.
 /// A song that leaves the break early, as a seek away from it does, sees the dots out the same way
-/// from wherever they stood.
+/// from wherever they stood. After the last line they stay until the song ends, since no line comes
+/// to take their place.
 #[derive(Clone, PartialEq)]
 pub(super) struct Interlude {
-    /// From the end of the line before to the start of the line after.
+    /// From the end of the line before to the start of the line after, or to the end of the song.
     pub(super) span: Range<Duration>,
+    /// Whether the break comes after the last line.
+    pub(super) outro: bool,
     /// Where the song is in the break, or where it last was in one it left early.
     pub(super) position: Duration,
     /// How long the dots have been on screen, which is less than the break has played after a
@@ -181,13 +184,14 @@ pub(super) struct Interlude {
     pub(super) cut: Option<Duration>,
 }
 
-/// An instrumental break as the sheet drew it playing: the line it comes before, the break from
-/// the end of the line before to that line's start, where the song was in it, how long its dots
+/// An instrumental break as the sheet drew it playing: the line it comes before, which is one past
+/// the last for an outro, the break from the end of the line before to that line's start, where the song was in it, how long its dots
 /// had shown and when the sheet drew it.
 #[derive(Clone)]
 pub(super) struct Stand {
     pub(super) line: usize,
     pub(super) span: Range<Duration>,
+    pub(super) outro: bool,
     pub(super) position: Duration,
     pub(super) shown: Duration,
     pub(super) drawn: Instant,
@@ -214,6 +218,7 @@ impl Stand {
     pub(super) fn cut(&self, since: Duration) -> Interlude {
         Interlude {
             span: self.span.clone(),
+            outro: self.outro,
             position: self.position,
             shown: self.shown,
             moving: true,
@@ -256,7 +261,10 @@ impl Interlude {
 
     /// When the dots start to leave, for a song that plays on through the break.
     fn leaving(&self) -> Duration {
-        self.span.end.saturating_sub(DOTS_GONE + DOTS_LEAVE)
+        match self.outro {
+            true => self.span.end,
+            false => self.span.end.saturating_sub(DOTS_GONE + DOTS_LEAVE),
+        }
     }
 
     /// How long, in seconds, the dots have been leaving, once they have started to.
@@ -712,6 +720,7 @@ mod tests {
     fn left(position: Duration, cut: Duration) -> Interlude {
         Interlude {
             span: Duration::from_secs(2)..Duration::from_secs(12),
+            outro: false,
             position,
             shown: Duration::from_secs(5),
             moving: true,
@@ -742,5 +751,21 @@ mod tests {
         let cut = left(position, Duration::ZERO);
         assert!((playing.open() - cut.open()).abs() < 1e-3);
         assert!(playing.open() < 1.);
+    }
+
+    #[test]
+    fn dots_after_the_last_line_stay_until_the_song_ends() {
+        let outro = |position: Duration, cut: Option<Duration>| Interlude {
+            outro: true,
+            cut,
+            ..left(position, Duration::ZERO)
+        };
+        let end = Duration::from_secs(12);
+        for position in [end - DOTS_GONE, end] {
+            let playing = outro(position, None);
+            assert!(playing.open() > 0.99 && !playing.over());
+        }
+        // a seek away from them still sees them out
+        assert!(outro(end, Some(DOTS_LEAVE + DOTS_GONE)).over());
     }
 }

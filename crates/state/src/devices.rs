@@ -2,11 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use account::MOST_NEXT;
+use account::connect::{Companion, Login, There};
+use account::place::Refused;
 use gpui::{App, Context, Entity, Task};
 use logic::connect::{
     HOLD, Held, RemoteWindow, Shift, Shifting, chosen, collection_of, current_id, hold_playing,
     jumped, lined_up, load, person, read_track, recent_queue, seeked, skipped_back,
-    skipped_forward, started,
+    skipped_forward, started, untold,
 };
 use music::connect::{
     Collection, Command, Connect, Device, Elsewhere, Event, Invite, Jam, JamMember, Mode, Naming,
@@ -14,13 +17,21 @@ use music::connect::{
     UPCOMING_QUEUE_LIMIT as UPCOMING,
 };
 use music::{Contributor, ItemId, Track, TrackId};
-use tokio::sync::mpsc::UnboundedReceiver;
+use rooms::seat::Seat;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use self::sonora::{Due, Source};
 use crate::queue::Reach;
+use crate::session::AccountRemoved;
 use crate::{
-    AppSettings, ConnectName, Io, Library, Origin, Outcome, Playback, Queue, QueueKind,
+    Account, AppSettings, ConnectName, Io, Library, Origin, Outcome, Playback, Queue, QueueKind,
     QueuePosition, QueueSections, Session, SessionEvent, Shelf, Toasts,
 };
+
+mod sonora;
+
+pub(crate) use self::sonora::{DeviceNews, Edit};
+pub use self::sonora::{DeviceNote, DevicePlace, DeviceRow};
 
 /// How far the clock may stray from the last report before a position report is passed on,
 /// the slack `Snapshot::change` allows.
@@ -38,6 +49,8 @@ const VOLUME_MATCH: f32 = 0.015;
 const SHIFT_HOLD: Duration = Duration::from_secs(10);
 /// How long a handoff to another device may take before the app stops showing it under way.
 const CONNECT_LIMIT: Duration = Duration::from_secs(20);
+/// Where the revisions of a queue on another device start, far from those of the queue here.
+const REMOTE_REVISIONS: u64 = 1 << 63;
 /// How often the views are told that another device's playback moved on while it plays.
 const TICK: Duration = Duration::from_millis(500);
 
@@ -54,6 +67,8 @@ struct Connecting {
     /// Whether the device has to report playing to have taken it, which it only does for
     /// playback that played when it was handed.
     playing: bool,
+    /// Where the music comes from.
+    source: Source,
     /// Gives up on the handoff after `CONNECT_LIMIT`.
     _limit: Task<()>,
 }
@@ -67,21 +82,56 @@ struct LateSeek {
     asked: Instant,
 }
 
-/// The provider's device network as the app sees it: this app listed as a device, playback
-/// reported to the account's other apps, their commands carried out, and the account's other
-/// devices to hand playback to. Only a provider that has such a network gives it anything to do.
+/// The listener's devices as the app sees them: this app listed as a device, playback reported to the
+/// other ones, their commands carried out, and the devices to hand playback to. They are those of the
+/// provider's own network, when it has one, together with the listener's other Sonora apps.
 pub struct Devices {
     playback: Entity<Playback>,
     queue: Entity<Queue>,
     library: Entity<Library>,
     settings: Entity<AppSettings>,
     session: Entity<Session>,
+    account: Entity<Account>,
     io: Io,
     link: Option<Arc<Connect>>,
     mode: Mode,
     /// The name last handed to the link.
     named: Option<Naming>,
+    /// The devices in both networks and the one that has playback.
     roster: Roster,
+    /// What the provider's own network last told.
+    native: Roster,
+    /// The listener's other connected Sonora apps.
+    companions: Vec<Companion>,
+    /// What one of them plays, or paused last.
+    there: Option<There>,
+    /// Takes the orders for them, each with the id of its app.
+    orders: UnboundedSender<(i64, account::Order)>,
+    /// The account in use and its slug.
+    login: Option<Login>,
+    slug: Option<&'static str>,
+    /// Every account this device is signed in to, by slug.
+    logins: Vec<(&'static str, Login)>,
+    /// Whether this app has the playback that the listener's Sonora apps share.
+    held: bool,
+    /// The song and the player the other apps were last told of.
+    told: Option<(TrackId, Arc<Snapshot>)>,
+    /// The place this app has in a Sonora Session, and the last request about sessions it could not carry
+    /// out, for the other apps.
+    seat: Option<Seat>,
+    refused: Option<Refused>,
+    /// Music that waits for its account to open.
+    due: Option<Due>,
+    /// The paused song last taken over from an app that is gone.
+    adopted: Option<(i64, String, Duration)>,
+    /// Songs that came with playback from another app, by id.
+    handed: HashMap<String, Track>,
+    /// The songs in `listed` that another app told of without a cover and that are still to be read.
+    sketched: HashSet<String>,
+    /// Counts the changes to the order of the queue that is shown of another device.
+    revision: u64,
+    /// Reads the songs another app queued here without a cover.
+    dressing: Option<Task<()>>,
     /// The group session the listener joined, if any.
     jam: Option<Jam>,
     /// The group session a link named, which the listener is being asked to join.
@@ -138,7 +188,7 @@ impl Devices {
         library: Entity<Library>,
         settings: Entity<AppSettings>,
         session: Entity<Session>,
-        io: Io,
+        account: Entity<Account>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(&session, |this, _, event, cx| match event {
@@ -146,7 +196,18 @@ impl Devices {
             SessionEvent::SignedIn
             | SessionEvent::SignedOut
             | SessionEvent::Reconnected
-            | SessionEvent::WentOffline => this.relink(cx),
+            | SessionEvent::WentOffline => {
+                this.relink(cx);
+                this.learn_logins(cx);
+                this.merge(cx);
+                this.start_due(cx);
+                this.adopt(cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&session, |this, _, _: &AccountRemoved, cx| {
+            this.learn_logins(cx);
+            cx.notify();
         })
         .detach();
         cx.observe(&playback, |this, _, cx| {
@@ -157,7 +218,7 @@ impl Devices {
         // the report to the other devices also follows the position as it moves
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| {
-            if this.mode == Mode::Publish && !this.steady(cx) {
+            if this.mode == Mode::Publish && !this.steady(cx) || !this.steady_there(cx) {
                 this.publish(cx);
             }
         })
@@ -167,17 +228,37 @@ impl Devices {
 
         let this = cx.weak_entity();
         playback.update(cx, |playback, _| playback.set_devices(this));
+        let orders = account.read(cx).orders();
+        let io = Io::global(cx);
         let mut devices = Self {
             playback,
             queue,
             library,
             settings,
             session,
+            account,
             io,
             link: None,
             mode: Mode::Off,
             named: None,
             roster: Roster::default(),
+            native: Roster::default(),
+            companions: Vec::new(),
+            there: None,
+            orders,
+            login: None,
+            slug: None,
+            logins: Vec::new(),
+            held: false,
+            told: None,
+            seat: None,
+            refused: None,
+            due: None,
+            adopted: None,
+            handed: HashMap::new(),
+            sketched: HashSet::new(),
+            revision: REMOTE_REVISIONS,
+            dressing: None,
             jam: None,
             invite: None,
             asked: None,
@@ -203,7 +284,9 @@ impl Devices {
             liking: HashMap::new(),
             ticking: None,
         };
+        devices.follow_account(cx);
         devices.relink(cx);
+        devices.learn_logins(cx);
         devices
     }
 
@@ -212,9 +295,10 @@ impl Devices {
         self.link.is_some()
     }
 
-    /// Whether the signed-in provider has a device network and the listener wants it.
+    /// Whether there is a network of devices: the one of the signed-in provider, if the listener wants it, or
+    /// other Sonora apps of theirs.
     pub fn available(&self) -> bool {
-        self.link.is_some() && self.mode != Mode::Off
+        self.link.is_some() && self.mode != Mode::Off || !self.companions.is_empty()
     }
 
     /// Whether the device network has group sessions to start and join.
@@ -227,7 +311,7 @@ impl Devices {
         self.mode == Mode::Publish && self.sent.is_some()
     }
 
-    /// The account's other devices.
+    /// The listener's other devices.
     pub fn devices(&self) -> &[Device] {
         &self.roster.devices
     }
@@ -392,10 +476,15 @@ impl Devices {
             QueuePosition::Upcoming(_) => true,
             QueuePosition::Current => return None,
         };
-        self.link.as_ref().filter(|link| link.queue_jump())?;
         let remote = self.steered()?;
         let track = self.queue_row(position)?;
-        if !forward && (track.queued || track.uid.is_empty() || remote.state.context.is_none()) {
+        // another Sonora app goes back to any row that it told the occurrence of
+        let sonora = self.steers_sonora(&remote.device.id).is_some();
+        if !sonora {
+            self.link.as_ref().filter(|link| link.queue_jump())?;
+        }
+        let unsure = !sonora && (track.queued || remote.state.context.is_none());
+        if !forward && (track.uid.is_empty() || unsure) {
             return None;
         }
         Some(crate::RemoteQueuePick {
@@ -408,14 +497,16 @@ impl Devices {
 
     /// Jumps to a row of another device's queue and shows it playing until the device reports it.
     pub(crate) fn jump_queue(&mut self, pick: &crate::RemoteQueuePick, cx: &mut Context<Self>) {
-        let Some(link) = self.link.clone().filter(|link| link.queue_jump()) else {
-            return;
-        };
-        link.send(Request::Jump {
-            device: pick.device.clone(),
-            track: pick.track.clone(),
-            forward: pick.forward,
-        });
+        if !self.order_jump(pick) {
+            let Some(link) = self.link.clone().filter(|link| link.queue_jump()) else {
+                return;
+            };
+            link.send(Request::Jump {
+                device: pick.device.clone(),
+                track: pick.track.clone(),
+                forward: pick.forward,
+            });
+        }
         self.predict(
             &pick.device,
             Shifting::Play,
@@ -427,6 +518,11 @@ impl Devices {
     pub(crate) fn queue_uid(&self, position: QueuePosition) -> Option<String> {
         let uid = &self.queue_row(position)?.uid;
         (!uid.is_empty()).then(|| uid.clone())
+    }
+
+    /// Changes whenever the queue on the other device has its songs in another order.
+    pub(crate) fn queue_revision(&self) -> u64 {
+        self.revision
     }
 
     /// Counts readable rows, stopping upcoming at the first gap so Next never names a later song.
@@ -576,20 +672,12 @@ impl Devices {
                 link.send(Request::Transfer(device.to_owned()));
             }
         }
-        let limit = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(CONNECT_LIMIT).await;
-            this.update(cx, |this, cx| {
-                this.connecting = None;
-                cx.notify();
-            })
-            .ok();
-        });
-        self.connecting = Some(Connecting {
-            device: device.to_owned(),
-            playing: self.sent.as_ref().is_some_and(|sent| sent.playing),
-            _limit: limit,
-        });
-        cx.notify();
+        let playing = self.sent.as_ref().is_some_and(|sent| sent.playing);
+        let source = match self.elsewhere() {
+            Some(elsewhere) => Source::Native(elsewhere.device.id.clone()),
+            None => Source::Here,
+        };
+        self.connect_to(device.to_owned(), playing, source, cx);
     }
 
     /// The device a handoff is under way to, until it has taken playback.
@@ -601,6 +689,9 @@ impl Devices {
 
     /// Sends a command to another device.
     pub fn control(&self, device: &str, command: Command) {
+        if self.order(device, &command) {
+            return;
+        }
         if let Some(link) = &self.link {
             link.send(Request::Control(device.to_owned(), command));
         }
@@ -700,7 +791,9 @@ impl Devices {
             }
         }
         let asked = start.state.clone();
-        self.control(device, Command::Start(start));
+        if !self.order_start(device, &start, tracks, cx) {
+            self.control(device, Command::Start(start));
+        }
         self.predict(device, Shifting::Play, |state| started(state, &asked), cx);
     }
 
@@ -757,6 +850,11 @@ impl Devices {
         }
         let state = Arc::new(state);
         elsewhere.state = state.clone();
+        self.revision += 1;
+        let before = self.held_shift.as_ref();
+        let before = before.filter(|shift| shift.held.holds_for(device, SHIFT_HOLD));
+        let before = before.map(|shift| &shift.held.value);
+        let shift = Shift::new(kind, state, reported, before);
         let expire = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHIFT_HOLD).await;
             this.update(cx, |this, cx| {
@@ -766,16 +864,7 @@ impl Devices {
             .ok();
         });
         self.held_shift = Some(Predicted {
-            held: Held::new(
-                device,
-                Shift {
-                    new_track: current_id(&state) != current_id(&reported),
-                    state,
-                    reported,
-                    kind,
-                    asked: SystemTime::now(),
-                },
-            ),
+            held: Held::new(device, shift),
             _expire: expire,
         });
         if shown_moved {
@@ -801,6 +890,7 @@ impl Devices {
             .filter(|elsewhere| elsewhere.device.id == held.device)
         {
             elsewhere.state = held.value.reported.clone();
+            self.revision += 1;
         }
         // the songs read for the prediction replaced those of the report, so read them again
         self.listing = None;
@@ -860,11 +950,10 @@ impl Devices {
                 .then_some((&mut held.value, elsewhere))
         });
         match shift {
-            Some((shift, elsewhere)) if shift.landed(&elsewhere.state) => self.held_shift = None,
-            Some((shift, elsewhere)) => {
-                shift.reported = elsewhere.state.clone();
-                elsewhere.state = shift.over(&elsewhere.state);
-            }
+            Some((shift, elsewhere)) => match shift.landed(&elsewhere.state) {
+                true => self.held_shift = None,
+                false => elsewhere.state = shift.over(&elsewhere.state),
+            },
             None => self.held_shift = None,
         }
         let playing = self.held_playing.as_ref().and_then(|held| {
@@ -954,7 +1043,8 @@ impl Devices {
             .and_then(|client| client.connect());
         let same = match (&self.link, &link) {
             (Some(old), Some(new)) => Arc::ptr_eq(old, new),
-            (None, None) => true,
+            // the next provider names other songs by the same ids
+            (None, None) => self.slug == self.session.read(cx).provider_slug(),
             _ => false,
         };
         if same {
@@ -980,6 +1070,10 @@ impl Devices {
         self.mode = Mode::Off;
         self.named = None;
         self.roster = Roster::default();
+        self.native = Roster::default();
+        self.handed.clear();
+        self.sketched.clear();
+        self.dressing = None;
         self.jam = None;
         self.invite = None;
         self.awaiting_code = false;
@@ -1052,6 +1146,8 @@ impl Devices {
         self.sent = None;
         self.mode = wanted;
         link.send(Request::Mode(wanted));
+        self.learn_logins(cx);
+        self.merge(cx);
         if wanted == Mode::Publish {
             self.publish(cx);
         }
@@ -1082,7 +1178,10 @@ impl Devices {
         let mut playlists = HashMap::new();
         for event in events {
             match event {
-                Event::Roster(roster) => self.set_roster(roster, cx),
+                Event::Roster(roster) => {
+                    self.native = roster;
+                    self.merge(cx);
+                }
                 Event::Command(command) => self.run(command, cx),
                 Event::Liked { track, liked } => self.liked(track, liked, cx),
                 Event::LibraryChanged => library_changed = true,
@@ -1129,6 +1228,9 @@ impl Devices {
                     }
                     if ended {
                         self.keep_jam(cx);
+                    }
+                    if began || ended {
+                        self.merge(cx);
                     }
                     cx.notify();
                 }
@@ -1183,7 +1285,8 @@ impl Devices {
         );
     }
 
-    fn set_roster(&mut self, mut roster: Roster, cx: &mut Context<Self>) {
+    /// Takes over the devices to show and the one that has playback.
+    fn show_roster(&mut self, mut roster: Roster, cx: &mut Context<Self>) {
         self.apply_held(&mut roster);
         // what an ended Jam left playing stays on show until this app's queue has loaded it
         if roster.elsewhere.is_none()
@@ -1228,16 +1331,20 @@ impl Devices {
                     .as_ref()
                     .is_none_or(|before| before.device.id != now.device.id)
             });
-        self.roster = roster;
-        let taken = match (&self.connecting, &self.roster.elsewhere) {
-            (Some(connecting), Some(elsewhere)) => {
-                elsewhere.device.id == connecting.device
-                    && (elsewhere.state.playing || !connecting.playing)
-            }
-            _ => false,
+        let rows = |roster: &Roster| -> Vec<String> {
+            let state = roster.elsewhere.as_ref().map(|elsewhere| &elsewhere.state);
+            let tracks = state.into_iter().flat_map(|state| state.tracks());
+            tracks
+                .map(|row| format!("{} {}", row.uid, row.id))
+                .collect()
         };
-        if taken {
-            self.connecting = None;
+        if rows(&self.roster) != rows(&roster) {
+            self.revision += 1;
+        }
+        self.roster = roster;
+        if let Some(elsewhere) = &self.roster.elsewhere {
+            let (device, playing) = (elsewhere.device.id.clone(), elsewhere.state.playing);
+            self.arrived(&device, playing, cx);
         }
         if let Some((device, level)) = reported_volume {
             self.playback.update(cx, |playback, _| {
@@ -1254,6 +1361,7 @@ impl Devices {
         let jamming = switched && self.roster.elsewhere.as_ref().is_some_and(|now| now.ours);
         if released || jamming {
             self.claimed = false;
+            cx.emit(DeviceNews::Released);
             self.here(cx, |playback, cx| playback.pause(cx));
         }
         // what failed to read is asked for again once the other device plays something else
@@ -1273,6 +1381,7 @@ impl Devices {
             .map(|track| track.id.as_str())
             .collect();
         self.listed.retain(|id, _| retained.contains(id.as_str()));
+        self.sketched.retain(|id| retained.contains(id.as_str()));
         // a Jam started here goes on with this app's queue, whose songs need no reading
         if switched {
             let held = self.queue.read(cx).tracks().filter_map(|track| {
@@ -1281,6 +1390,7 @@ impl Devices {
             });
             self.listed.extend(held);
         }
+        self.take_songs();
         self.list(cx);
         self.tick(cx);
         self.redraw(cx);
@@ -1348,7 +1458,8 @@ impl Devices {
         let mut seen = HashSet::new();
         let missing = window()
             .map(|listed| &listed.id)
-            .filter(|id| !self.readable(id) && !self.unreadable.contains(*id) && seen.insert(*id))
+            .filter(|id| !self.readable(id) || self.sketched.contains(*id))
+            .filter(|id| !self.unreadable.contains(*id) && seen.insert(*id))
             .take(QUEUE_READS)
             .cloned()
             .collect::<Vec<_>>();
@@ -1381,6 +1492,9 @@ impl Devices {
                 // a read that never finished counts as failed, so it is not asked for at once
                 let (read, people) = read.unwrap_or_default();
                 this.listed.extend(read);
+                for id in &asked {
+                    this.sketched.remove(id);
+                }
                 this.meet(people);
                 let unreadable: Vec<_> = asked
                     .into_iter()
@@ -1447,6 +1561,7 @@ impl Devices {
                 .queue
                 .update(cx, |queue, cx| queue.set_shuffle_mode(mode, cx)),
             Command::Repeat(mode) => self.here(cx, |playback, cx| playback.set_repeat(mode, cx)),
+            Command::Autoplay(on) => self.here(cx, |playback, cx| playback.set_autoplay(on, cx)),
             Command::Enqueue { id, added_by } => self.enqueue(id, added_by, cx),
             Command::Start(start) => self.start(start, cx),
             Command::SetQueue { upcoming } => self.set_queue(upcoming, cx),
@@ -1455,6 +1570,7 @@ impl Devices {
                 self.changing = None;
                 self.filling = None;
                 self.claimed = false;
+                cx.emit(DeviceNews::Released);
                 self.here(cx, |playback, cx| playback.pause(cx));
                 self.publish(cx);
             }
@@ -1564,6 +1680,7 @@ impl Devices {
                 past: PREVIOUS,
                 upcoming: upcoming_reach,
             },
+            true,
             cx,
         );
     }
@@ -1592,12 +1709,12 @@ impl Devices {
                 upcoming: UPCOMING,
             },
         };
-        self.change(start, reach, cx);
+        self.change(start, reach, true, cx);
     }
 
     /// Carries out [`Devices::start`], with `reach` saying how much of this queue the change
-    /// stands for.
-    fn change(&mut self, start: Start, reach: Reach, cx: &mut Context<Self>) {
+    /// stands for. Without `takes` a restarted song stays paused and no other device is told to stop.
+    fn change(&mut self, start: Start, reach: Reach, takes: bool, cx: &mut Context<Self>) {
         let Some(client) = self.session.read(cx).client() else {
             return;
         };
@@ -1608,8 +1725,13 @@ impl Devices {
         let revision = self.queue.read(cx).revision();
         let shown = self.snapshot(cx);
         let known = self.known_tracks(cx);
+        let (before, behind) = match restart {
+            true => untold(self.queue.read(cx), &state, MOST_NEXT, |_, _| true),
+            false => Default::default(),
+        };
+        let songs = self.library.read(cx).whole_songs(Shelf::Streaming);
         self.changing = Some(self.io.load(
-            load(client, features, start, known),
+            load(client, features, start, known, songs),
             move |this, loaded, cx| {
                 this.changing = None;
                 // this app's queue has what an ended Jam left playing now, or cannot have it
@@ -1630,7 +1752,10 @@ impl Devices {
                 match loaded {
                     Ok((tracks, index, origin, window, gaps)) => {
                         if restart {
-                            this.claimed = true;
+                            if takes {
+                                this.claimed = true;
+                                this.claim(true, cx);
+                            }
                             let queue = this.queue.clone();
                             this.here(cx, |playback, cx| {
                                 if let Some(shuffle) = state.shuffle {
@@ -1641,14 +1766,18 @@ impl Devices {
                                 if let Some(repeat) = state.repeat {
                                     playback.set_repeat(repeat, cx);
                                 }
-                                playback.start_at(tracks, index, origin, state.live_position(), cx);
-                                if !state.playing {
-                                    playback.pause(cx);
+                                let at = state.live_position();
+                                // a start that is paused at once would show where the song stood here before
+                                match takes && state.playing {
+                                    true => playback.start_at(tracks, index, origin, at, cx),
+                                    false => playback.keep_at(tracks, index, origin, at, cx),
                                 }
                             });
                         }
-                        if let Some(window) = window {
-                            this.apply_window(window, reach, cx);
+                        if let Some((mut past, current, mut next)) = window {
+                            past.splice(..0, before);
+                            next.extend(behind);
+                            this.apply_window((past, current, next), reach, cx);
                         }
                         if gaps {
                             this.fill(state.clone(), cx);
@@ -1680,8 +1809,9 @@ impl Devices {
             restart: false,
         };
         let known = self.known_tracks(cx);
+        let songs = self.library.read(cx).whole_songs(Shelf::Streaming);
         self.filling = Some(self.io.load(
-            load(client, features, start, known),
+            load(client, features, start, known, songs),
             move |this, loaded, cx| {
                 this.filling = None;
                 cx.notify();
@@ -1710,6 +1840,10 @@ impl Devices {
     /// The songs this app holds already, so a start does not read them from the provider again.
     fn known_tracks(&self, cx: &App) -> HashMap<String, Track> {
         let mut known = self.listed.clone();
+        known.retain(|id, _| !self.sketched.contains(id));
+        for (id, track) in &self.handed {
+            known.entry(id.clone()).or_insert_with(|| track.clone());
+        }
         known.extend(
             self.queue
                 .read(cx)
@@ -1721,6 +1855,7 @@ impl Devices {
 
     /// Tells the account's other apps what plays, when something does that this app took.
     fn publish(&mut self, cx: &mut Context<Self>) {
+        self.hold(cx);
         if self.mode == Mode::Observe {
             if !self.claimed
                 && self.playback.read(cx).local_active()
@@ -1790,6 +1925,7 @@ impl Devices {
             volume: playback.volume(),
             shuffle: Some(queue.shuffle_mode()),
             repeat: Some(playback.repeat(cx)),
+            autoplay: playback.autoplay(cx),
             stamp: Some(SystemTime::now()),
         })
     }

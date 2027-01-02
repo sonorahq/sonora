@@ -5,16 +5,18 @@ use ui::ActiveTheme as _;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, EventEmitter, Global, Pixels, Point, Render, SharedString, Task, TextRun,
-    Window, canvas, div,
+    App, Context, Entity, EventEmitter, Global, Pixels, Point, Render, SharedString,
+    StyleRefinement, Task, TextRun, TextStyle, ViewElement, Window, canvas, div,
 };
 use i18n::t;
 use state::{AppSettings, Playback, PlaybackState, SeekBarStyle, Sonora};
-use ui::{Label, Scrubber, ScrubberState, Swell, clock, snapped, tabular};
+use ui::{
+    Emphasis, Emphasized as _, Label, Scrubber, ScrubberState, Swell, clock, snapped, tabular,
+};
 
 use crate::chrome::player_bar::LINE_DROP;
 use crate::shared::seek::{
-    SeekLook as _, SeekTime, clock_ems, fraction, moved, scrubbed, seek_style, track_subject,
+    SeekLook as _, SeekTime, Stand, clock_ems, fraction, moved, scrubbed, seek_style, track_subject,
 };
 
 /// How thick the slim seek line draws at rest and wide open, as multiples of the usual track.
@@ -72,6 +74,8 @@ pub(crate) struct Timeline {
     scale: f32,
     /// What the last render drew, so a report that changes none of it draws nothing.
     drawn: Option<Drawn>,
+    /// Where the song stood at the last render, so a seek from anywhere else glides the bar.
+    stood: Option<Stand>,
     /// How far the slim seek line has opened, from 0 for a thin bare line to 1 for a thick one
     /// with both clocks above it. `None` for the full seek bar, with the clocks at either end.
     spread: Option<f32>,
@@ -165,6 +169,7 @@ impl Timeline {
             over: None,
             scale: 1.,
             drawn: None,
+            stood: None,
             spread: None,
             low: false,
             glide: None,
@@ -181,6 +186,7 @@ impl Timeline {
         if !shown {
             self.glide = None;
             self.over = None;
+            self.stood = None;
         } else {
             cx.notify();
         }
@@ -194,10 +200,9 @@ impl Timeline {
         }
     }
 
-    /// Draws the slim seek line opened as far as `spread` says, or the full seek bar for `None`.
-    /// `low` rests the bubble on the thumb, for a row with no room over the line. It redraws
-    /// only when either changes.
-    pub fn spread(&mut self, spread: Option<f32>, low: bool, cx: &mut Context<Self>) {
+    /// Sets how far the slim line has opened and whether the bubble rests on the thumb, redrawing
+    /// only on change.
+    fn set_spread(&mut self, spread: Option<f32>, low: bool, cx: &mut Context<Self>) {
         if self.spread != spread || self.low != low {
             self.spread = spread;
             self.low = low;
@@ -212,6 +217,43 @@ impl Timeline {
         if self.over.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// The seek row of the player bar: the slim line opened as far as `spread` says, or the full
+    /// seek bar for `None`. `low` rests the bubble on the thumb, for a row with no room over the
+    /// line. It draws alone when the position moves, and along with the bar whenever that draws.
+    pub fn in_bar(
+        timeline: &Entity<Self>,
+        spread: Option<f32>,
+        low: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> ViewElement<Entity<Self>> {
+        timeline.update(cx, |timeline, cx| timeline.set_spread(spread, low, cx));
+        // a view that draws alone needs its size told, so this is the one its contents have
+        let row = timeline.read(cx);
+        let bar = Scrubber::breadth(row.above(cx), cx);
+        let height = match spread {
+            Some(_) => bar,
+            None => {
+                let clocks = TextStyle {
+                    font_size: cx.theme().text(ui::Text::Tiny).into(),
+                    ..window.text_style()
+                };
+                bar.max(clocks.line_height_in_pixels(window.rem_size()))
+            }
+        };
+        timeline
+            .clone()
+            .cached(StyleRefinement::default().w_full().h(height))
+            .stale(true)
+            .island()
+    }
+
+    /// How far over the middle of the line its hit area reaches. The slim line stands just under
+    /// the title and artist, so it goes no higher than the gap between them.
+    fn above(&self, cx: &App) -> Option<Pixels> {
+        self.spread.map(|_| cx.theme().metrics.pad * LINE_DROP)
     }
 
     /// Whether the pointer rests over the seek bar, as of the last move the player bar handed on.
@@ -397,6 +439,12 @@ impl Render for Timeline {
         if fluid_playing {
             time.progress = fraction(live_elapsed, total);
         }
+        let playing = playback.shown_place(cx).flows;
+        let stand = Stand::new(subject, live_elapsed, playing);
+        let leapt = self
+            .stood
+            .replace(stand)
+            .is_some_and(|stood| stood.leapt(&stand, total));
         self.pace_glide(cx);
         let clock_width = clock_text * clock_ems(total, time_left);
 
@@ -414,6 +462,7 @@ impl Render for Timeline {
                 .flex_none()
                 .whitespace_nowrap()
                 .text_size(clock_text)
+                .emphasis(Emphasis::Tag)
                 .font_features(tabular())
                 .text_color(ink)
                 .when_else(align_end, |this| this.text_right(), |this| this.text_left())
@@ -463,9 +512,7 @@ impl Render for Timeline {
             }
             None => (1., theme.foreground, 1.),
         };
-        // The slim line stands just under the title and artist, so its hit area reaches no
-        // higher than the gap between them.
-        let above = self.spread.map(|_| theme.metrics.pad * LINE_DROP);
+        let above = self.above(cx);
 
         div()
             .id(group_id)
@@ -500,6 +547,7 @@ impl Render for Timeline {
                 div().flex_1().min_w_0().child(
                     Scrubber::new(&self.seek, time.progress)
                         .subject(subject)
+                        .leaps(leapt)
                         .name(t!("song-position"))
                         .value(time.elapsed.clone())
                         .look(self.swell, cx)
@@ -550,6 +598,7 @@ impl Render for Timeline {
 fn clock_width(text: SharedString, size: Pixels, window: &Window) -> Pixels {
     let mut font = window.text_style().font();
     font.features = tabular();
+    font.weight = Emphasis::Tag.weight();
     let run = TextRun {
         len: text.len(),
         font,

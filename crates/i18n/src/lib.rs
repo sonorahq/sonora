@@ -1,24 +1,22 @@
 mod language;
+mod locale;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use fluent_bundle::concurrent::FluentBundle;
-use fluent_bundle::{FluentResource, FluentValue};
+use fluent_bundle::FluentValue;
 use gpui::SharedString;
 
 pub use fluent_bundle::FluentArgs;
 pub use language::{AUTO, Language, resolve};
-
-/// A locale bundle that can be shared across threads.
-type Bundle = FluentBundle<FluentResource>;
+use locale::Locale;
 
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-/// One bundle per locale, each parsed the first time a lookup needs it. An ordinary run only
-/// ever parses the active language and the English fallback.
-static BUNDLES: [OnceLock<Bundle>; Language::ALL.len()] =
+/// The messages of each locale, indexed the first time a lookup needs them. An ordinary run only
+/// ever indexes the active language and the English fallback.
+static LOCALES: [OnceLock<Locale>; Language::ALL.len()] =
     [const { OnceLock::new() }; Language::ALL.len()];
 /// Keys already reported missing from English, so a key that renders every frame warns once.
 /// Keys with an English fallback bypass this lock.
@@ -144,51 +142,22 @@ fn warn_unknown(key: &str) {
 }
 
 fn format(language: Language, key: &str, args: Option<&FluentArgs>) -> Option<SharedString> {
-    let bundle = BUNDLES
-        .get(language as usize)?
-        .get_or_init(|| bundle(language));
-    let pattern = bundle.get_message(key)?.value()?;
-
-    let mut errors = Vec::new();
-    let text = bundle.format_pattern(pattern, args, &mut errors);
-    for error in &errors {
-        log::warn!("i18n: cannot format {key}: {error}");
-    }
-    // The bundles are never dropped, so a message with nothing to fill in is shared as is.
-    Some(match text {
-        Cow::Borrowed(text) => SharedString::new_static(text),
-        Cow::Owned(text) => SharedString::from(text),
-    })
+    locale(language).format(key, args)
 }
 
-fn bundle(language: Language) -> Bundle {
-    let mut bundle = FluentBundle::new_concurrent(vec![language.tag()]);
-    bundle.set_use_isolating(false);
-    // `PLATFORM()` in a message names the system, `linux`, `macos` or `windows`, for wording
-    // that differs between them.
-    if let Err(error) = bundle.add_function("PLATFORM", |_, _| std::env::consts::OS.into()) {
-        log::error!("i18n: cannot add the PLATFORM function: {error}");
-    }
+/// The messages of `language`, indexed at the first call.
+fn locale(language: Language) -> &'static Locale {
+    LOCALES[language as usize].get_or_init(|| open(language))
+}
 
-    for (name, source) in language.sources() {
-        match FluentResource::try_new((*source).to_owned()) {
-            Ok(resource) => {
-                if let Err(errors) = bundle.add_resource(resource) {
-                    for error in errors {
-                        log::error!("i18n: cannot load {}/{name}.ftl: {error}", language.id());
-                    }
-                }
-            }
-            Err((resource, errors)) => {
-                for error in errors {
-                    log::error!("i18n: cannot parse {}/{name}.ftl: {error}", language.id());
-                }
-                bundle.add_resource_overriding(resource);
-            }
-        }
-    }
-    if log::log_enabled!(log::Level::Warn) {
-        let untranslated = untranslated(language, &bundle);
+/// Indexes the messages of `language` and logs how many of them are drawn in English.
+fn open(language: Language) -> Locale {
+    let locale = Locale::new(language);
+    if language != Language::English && log::log_enabled!(log::Level::Warn) {
+        let untranslated: Vec<&str> = self::locale(Language::English)
+            .keys()
+            .filter(|key| !locale.contains(key))
+            .collect();
         if !untranslated.is_empty() {
             log::warn!(
                 "i18n: {} draws {} keys in English",
@@ -202,52 +171,12 @@ fn bundle(language: Language) -> Bundle {
             );
         }
     }
-    bundle
-}
-
-/// Finds the keys that fall back to English in this locale.
-fn untranslated(language: Language, bundle: &Bundle) -> Vec<&'static str> {
-    if language == Language::English {
-        return Vec::new();
-    }
-    ids(Language::English)
-        .filter(|key| {
-            bundle
-                .get_message(key)
-                .and_then(|message| message.value())
-                .is_none()
-        })
-        .collect()
-}
-
-/// Every message id the FTL files of `language` define.
-fn ids(language: Language) -> impl Iterator<Item = &'static str> {
-    language
-        .sources()
-        .iter()
-        .flat_map(|&(_, source)| messages(source))
-}
-
-/// Finds message ids in Fluent source. Each starts at the beginning of a line with an
-/// identifier followed by `=`.
-fn messages(source: &'static str) -> impl Iterator<Item = &'static str> {
-    source.lines().filter_map(|line| {
-        let end = line
-            .find(|letter: char| {
-                !(letter.is_ascii_alphanumeric() || letter == '-' || letter == '_')
-            })
-            .unwrap_or(line.len());
-        let (id, rest) = line.split_at(end);
-        let named = id.starts_with(|letter: char| letter.is_ascii_alphabetic());
-        (named && rest.trim_start_matches(' ').starts_with('=')).then_some(id)
-    })
+    locale
 }
 
 #[cfg(test)]
 fn keys(language: Language) -> Vec<&'static str> {
-    let mut keys: Vec<&str> = ids(language).collect();
-    keys.sort_unstable();
-    keys
+    Locale::new(language).keys().collect()
 }
 
 #[cfg(test)]

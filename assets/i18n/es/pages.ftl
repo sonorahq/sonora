@@ -4,10 +4,8 @@ members-picked = Añadió a la cola la canción que suena ahora
 members-listens-on = { $name }, escuchando en { $service }
 
 # login
-login-restoring = Comprobando tu sesión guardada…
 login-authorizing = Esperando la autorización en tu navegador…
 login-browser-confirmed = Inicio de sesión completado. Ya puedes volver a Sonora.
-login-signed-in = Sesión iniciada como { $name }
 login-failed-title = No se pudo iniciar sesión
 login-window-title = Iniciar sesión en { $provider }
 challenge-window-title = Demuéstrale a { $provider } que no eres un robot
@@ -65,10 +63,6 @@ login-library-title = Elige una biblioteca de música
 login-library-detail = Este servidor tiene más de una biblioteca de música. Elige la que debe mostrar Sonora.
 login-choose-title = Iniciar sesión en { $provider }
 login-choose-detail = Elige cómo iniciar sesión en { $provider }.
-login-providers = Servicios de música
-login-welcome-title = Te damos la bienvenida a Sonora
-login-welcome-detail = Puedes añadir más servicios más tarde en Ajustes.
-login-or = o
 login-offline-title = Sin conexión
 login-offline-use = Continuar sin conexión
 folder-empty = Esta carpeta está vacía

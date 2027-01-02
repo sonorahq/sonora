@@ -11,7 +11,7 @@ use music::{Album, AlbumDetail, Arrival, ItemId, Playlist, ReleaseType, Track};
 use router::navigate;
 use state::{
     AppSettings, Collection, Detail, DownloadsChanged, LibraryEvent, Origin, Outcome, Playback,
-    Progress, Reorder, Shelf, Sonora, Toasts,
+    PlaybackStatus, Progress, Reorder, Shelf, Sonora, Toasts,
 };
 use ui::{
     ActiveTheme as _, ArrowRing, Button, Card, InlineLink, InlineLinks, Label, Menu, Picker,
@@ -41,10 +41,7 @@ use crate::shared::shelved::Shelved;
 use crate::shared::shelves::CardRail;
 use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
-use crate::shared::tracks::{
-    PlaybackStatus, TrackField, TrackSource, TrackTable as _, Tracks, playback_status,
-    playlist_columns,
-};
+use crate::shared::tracks::{TrackField, TrackSource, TrackTable as _, Tracks, playlist_columns};
 
 enum Saveable {
     Album(Album),
@@ -131,8 +128,8 @@ pub(crate) struct DetailView {
     settings: Entity<AppSettings>,
     section: &'static str,
     sorted: Option<String>,
-    /// The first row of the run the listener last moved and the tracks on it, kept picked
-    /// across rebuilds.
+    /// The first row of the run the listener last moved, or of the song they came for, and the
+    /// tracks on it, kept picked across rebuilds.
     moved: Option<(usize, Vec<music::TrackId>)>,
     shown: Option<ItemId>,
     /// The favorites among the rows as the table last read them, see
@@ -221,9 +218,13 @@ impl DetailView {
             }
             this.retune(cx);
             this.rebuild(cx);
+            this.point_out(cx);
             cx.notify();
         })
         .detach();
+        let finder = Sonora::global(cx).song_finder.clone();
+        cx.observe(&finder, |this, _, cx| this.point_out(cx))
+            .detach();
 
         let library = Sonora::global(cx).library.clone();
         cx.observe(&library, move |this, _, cx| {
@@ -290,9 +291,9 @@ impl DetailView {
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
 
-        let current_playback = playback_status(&playback, cx);
+        let current_playback = PlaybackStatus::of(playback.read(cx), cx);
         cx.observe(&playback, |this, playback, cx| {
-            if !this.playback_status.changed(&playback, cx) {
+            if !this.playback_status.follow(playback.read(cx), cx) {
                 return;
             }
             this.table.update(cx, |table, cx| table.refresh(cx));
@@ -407,6 +408,31 @@ impl DetailView {
             table.rebuild(cx);
         });
         self.moved = moved;
+    }
+
+    /// Picks the song the listener came to the album for and scrolls to it, once its rows are here.
+    fn point_out(&mut self, cx: &mut Context<Self>) {
+        let finder = Sonora::global(cx).song_finder.clone();
+        let detail = self.detail.read(cx);
+        let Some((id, tracks)) = detail
+            .album()
+            .map(|album| (album.id.clone(), detail.tracks()))
+        else {
+            return;
+        };
+        let tracks = tracks.to_vec();
+        let row = finder.update(cx, |finder, _| finder.point_out(&id, &tracks));
+        let Some(row) = row else {
+            return;
+        };
+        let track = tracks[row].id.clone();
+        // the rows are built again as the rest of the page arrives
+        self.moved = track.map(|track| (row, vec![track]));
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().point_out(row);
+            cx.notify();
+        });
+        cx.notify();
     }
 
     /// Moves a playlist row, and picks it at its new place once the move has started.

@@ -60,7 +60,7 @@ pub(super) struct ScrollerLook {
 pub(super) enum Item {
     /// A row far off screen, which only takes its height.
     Spare(Pixels),
-    /// The melody break before a line, while its dots show.
+    /// The melody break before a line or after the last one, while its dots show.
     Break(BreakItem),
     /// A melody break that is not playing, which takes no room.
     Folded,
@@ -70,7 +70,8 @@ pub(super) enum Item {
     Credit(CreditItem),
 }
 
-/// The melody break before the line `index`, standing at `row` of the sheet while its dots show.
+/// The melody break before the line `index`, one past the last for an outro, standing at `row` of
+/// the sheet while its dots show.
 #[derive(Clone, PartialEq)]
 pub(super) struct BreakItem {
     pub(super) index: usize,
@@ -98,11 +99,19 @@ pub(super) struct VerseItem {
     pub(super) translation: Pixels,
     /// Whether the voice changed from the line before, which sets the line off by a margin.
     pub(super) traded: bool,
-    /// The height a row that stood still last frame was laid out at, which it replays at.
-    pub(super) height: Option<Pixels>,
-    /// Whether the row is sung, so it redraws alone as the song moves while the rest of the body
-    /// replays. Such a row has its height from last frame too.
-    pub(super) live: bool,
+    pub(super) standing: Standing,
+}
+
+/// How a synced line stands in the sheet, which decides how its row is drawn.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Standing {
+    /// It moves, changes its size or was not laid out yet, so it is built and measured anew.
+    Moving,
+    /// Nothing about it moves, so it replays what it drew last, as tall as it was laid out.
+    Still(Pixels),
+    /// Only the song moves in it, so it redraws alone, as tall as it was laid out, while the rest
+    /// of the body replays.
+    Sung(Pixels),
 }
 
 /// The credit under the lines of a sheet.
@@ -117,6 +126,17 @@ pub(super) struct CreditItem {
 }
 
 impl BodyPlan {
+    /// Whether the song moves nothing in the body but the sung rows, which redraw on their own.
+    pub(super) fn only_sings(&self) -> bool {
+        self.rows.iter().all(|item| match item {
+            Item::Verse(verse) => {
+                matches!(verse.standing, Standing::Sung(_)) || verse.look.position.is_none()
+            }
+            Item::Break(_) => false,
+            Item::Spare(_) | Item::Folded | Item::Credit(_) => true,
+        })
+    }
+
     /// Whether the body drawn from `self` can stand for one drawn from `next`, but for the sung
     /// rows of both, which redraw on their own.
     pub(super) fn alike(&self, next: &Self) -> bool {
@@ -125,13 +145,15 @@ impl BodyPlan {
             && self.scroll == next.scroll
             && self.rows.len() == next.rows.len()
             && self.rows.iter().zip(&next.rows).all(|pair| match pair {
-                (Item::Verse(was), Item::Verse(now)) if was.live && now.live => {
+                (Item::Verse(was), Item::Verse(now))
+                    if matches!(now.standing, Standing::Sung(_))
+                        && was.standing == now.standing =>
+                {
                     let mut moved = was.look;
                     moved.position = now.look.position;
                     moved == now.look
                         && was.translation == now.translation
                         && was.traded == now.traded
-                        && was.height == now.height
                 }
                 (was, now) => was == now,
             })

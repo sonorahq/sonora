@@ -4,7 +4,7 @@ settings-search-results = Arama sonuçları
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Servisler
+settings-page-providers = Hesap ve kitaplık
 settings-page-appearance = Görünüm
 settings-page-player-bar = Oynatıcı çubuğu
 settings-player-bar-layout = Düzen
@@ -248,14 +248,14 @@ settings-discord-show-album-detail = Sanatçının altındaki satırda albümün
 settings-discord-hide-on-connect = Spotify Connect sırasında gizle
 settings-discord-hide-on-connect-detail = Sonora Spotify cihazı olarak çalarken ya da başka bir cihaz çalarken durumu Spotify'ın kendisine bırak
 settings-discord-buttons = Düğmeler
-settings-discord-buttons-detail = Durumun altında arkadaşlarının açabileceği bağlantılar: biri parçanın kendi servisine, biri Sonora'ya
+settings-discord-buttons-detail = Durumun altında arkadaşlarının açabileceği bağlantılar: biri parçanın sono.rs sayfasına, biri Sonora'ya
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Discord durumunun önizlemesi
 settings-discord-preview-listening = { $name } dinliyor
 settings-discord-preview-music = Müzik
 settings-discord-preview-elapsed = { $time } geçti
-settings-discord-preview-listen-on = { $provider } üzerinde dinle
+settings-discord-preview-open-on = sono.rs üzerinde aç
 settings-discord-preview-hint = Değiştirmek için ada, rozete ya da bir düğmeye tıkla
 
 # the Discord status when the track is left out of it
@@ -474,7 +474,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin uzaktan denetimi
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Oturumlar
-settings-sessions-button = Oturumlar düğmesini göster
 settings-sessions-official = Resmî Sonora Sessions sunucusunu kullan
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Uyarlanabilir bağlam menüsü

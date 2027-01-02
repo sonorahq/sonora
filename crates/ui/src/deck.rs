@@ -1,28 +1,32 @@
+use std::collections::HashMap;
 use std::ops::Range;
 use std::panic::Location;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId,
-    LayoutId, Pixels, Style, StyleRefinement, Window, div, point, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, Context, ElementId, Entity, GlobalElementId,
+    InspectorElementId, LayoutId, Pixels, Render, Size, Style, StyleRefinement, Window, div, point,
+    relative, size,
 };
 
-use crate::artwork::{PREFETCH_REACH, artwork_epoch, prefetch};
+use crate::artwork::PREFETCH_REACH;
+use crate::fed::Fed as _;
 use crate::hold::{Run, mark_run, register_run};
 use crate::table::Viewport;
+use crate::unseen::{Reach, Unseen};
 
-type Draw = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
+type Draw = Rc<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 type Measure = Box<dyn Fn(Pixels, &mut Window, &mut App)>;
 
 /// A run of rows of known heights inside a scrolling region, of which only the ones in view are
 /// built. Rows within `PREFETCH_REACH` of the view are laid out unseen as well, one of them per
-/// frame in turn, so their covers are loading before they scroll in. A row whose covers were all
-/// ready is left out until the view or the cover cache changes. The element takes the extent
+/// frame in turn, so their covers are loading before they scroll in. The element takes the extent
 /// of the whole run, so the region scrolls and its scrollbar measures as if every row were there,
 /// and it finds the rows on screen from its own bounds and the region's clip while it is laid
 /// out, so it is never a frame behind the scroll and needs nothing measured by its caller.
-/// `across` turns the run sideways for a rail.
+/// `across` turns the run sideways for a rail. A rail its page has scrolled away builds none of its
+/// rows, and lays the ones it would show out unseen at once so their covers load.
 pub struct Deck {
     id: ElementId,
     style: StyleRefinement,
@@ -30,6 +34,8 @@ pub struct Deck {
     gap: Pixels,
     across: bool,
     held: bool,
+    replayed: bool,
+    stale: bool,
     keys: Option<Rc<[usize]>>,
     draw: Option<Draw>,
     measure: Option<Measure>,
@@ -45,6 +51,8 @@ impl Deck {
             gap: Pixels::ZERO,
             across: false,
             held: false,
+            replayed: false,
+            stale: false,
             keys: None,
             draw: None,
             measure: None,
@@ -53,6 +61,23 @@ impl Deck {
 
     pub fn across(mut self) -> Self {
         self.across = true;
+        self
+    }
+
+    /// Draws each row as a view of its own, which a scroll moves as it was drawn before. A row is
+    /// drawn again once something in it changes or its owner draws for more than a scroll, so
+    /// `draw` may only show what the owner is notified about. What the elements of a row keep
+    /// between frames belongs to the place of the row, so it is lost when an item moves to another.
+    pub fn replayed(mut self) -> Self {
+        self.replayed = true;
+        self
+    }
+
+    /// Draws every row of a [`replayed`](Self::replayed) deck again this frame, for an owner that
+    /// packs its rows anew inside its own `render`, as the library does once its page fits another
+    /// number of columns. Nothing notified it, so the frame passes for a scroll.
+    pub fn stale(mut self, stale: bool) -> Self {
+        self.stale = stale;
         self
     }
 
@@ -81,12 +106,13 @@ impl Deck {
         self
     }
 
-    /// Builds the row at an index. Asked only for the rows in view, every frame they are.
+    /// Builds the row at an index. Asked only for the rows in view, every frame they are unless
+    /// the deck is [`replayed`](Self::replayed).
     pub fn draw(
         mut self,
         draw: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
-        self.draw = Some(Box::new(draw));
+        self.draw = Some(Rc::new(draw));
         self
     }
 
@@ -111,6 +137,55 @@ impl Deck {
         let index = passed(&tops, rows, offset).min(rows.len() - 1);
         (index, (offset - tops[index]).max(Pixels::ZERO))
     }
+
+    /// The rows in view and near it, for a run whose leading edge is at `lead`.
+    fn reach(&self, tops: &[Pixels], lead: Pixels, window: &Window) -> Reach {
+        // The region clips to its own bounds, so the mask is the part of the run on screen.
+        let view = window.content_mask().bounds;
+        let (top, length, breadth) = match self.across {
+            true => (view.origin.x - lead, view.size.width, view.size.height),
+            false => (view.origin.y - lead, view.size.height, view.size.width),
+        };
+        let within = |top: Pixels, height: Pixels| {
+            let viewport = Viewport {
+                top,
+                height,
+                ..Viewport::default()
+            };
+            span(tops, &self.rows, viewport)
+        };
+        let ahead = length * PREFETCH_REACH;
+        let near = within(top - ahead, length + ahead * 2.);
+        let shown = within(top, length);
+        // Scrolled out the other way, as a rail below the end of its page is, nothing shows.
+        match breadth <= Pixels::ZERO {
+            true => Reach {
+                near,
+                drawn: shown.start..shown.start,
+                at_once: shown,
+            },
+            false => Reach {
+                near,
+                drawn: shown,
+                at_once: 0..0,
+            },
+        }
+    }
+
+    /// Where the row at `index` lands in the run laid out at `bounds`.
+    fn place(&self, index: usize, tops: &[Pixels], bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let (offset, size) = match self.across {
+            true => (
+                point(tops[index], Pixels::ZERO),
+                size(self.rows[index], bounds.size.height),
+            ),
+            false => (
+                point(Pixels::ZERO, tops[index]),
+                size(bounds.size.width, self.rows[index]),
+            ),
+        };
+        Bounds::new(bounds.origin + offset, size)
+    }
 }
 
 impl Styled for Deck {
@@ -119,8 +194,56 @@ impl Styled for Deck {
     }
 }
 
+/// A row of a [`Deck::replayed`] deck.
+struct Row {
+    index: usize,
+    draw: Draw,
+}
+
+impl Render for Row {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .overflow_hidden()
+            .child((self.draw)(self.index, window, cx))
+    }
+}
+
+/// The rows a deck showed in its last frame, by index.
+#[derive(Default)]
+struct Rows(HashMap<usize, Entity<Row>>);
+
+impl Rows {
+    /// The rows at `shown`, which build with `draw` from now on. The others are dropped.
+    fn show(&mut self, shown: Range<usize>, draw: &Draw, cx: &mut App) -> Vec<Entity<Row>> {
+        let mut before = std::mem::take(&mut self.0);
+        shown
+            .map(|index| {
+                let draw = draw.clone();
+                let row = match before.remove(&index) {
+                    Some(row) => {
+                        row.update(cx, |row, _| row.draw = draw);
+                        row
+                    }
+                    None => cx.new(|_| Row { index, draw }),
+                };
+                self.0.insert(index, row.clone());
+                row
+            })
+            .collect()
+    }
+}
+
+/// What a deck learns while it is laid out.
+pub struct Asked {
+    run: Option<Run>,
+    /// Whether the view around the deck draws for more than a scroll. Only its layout can tell,
+    /// since a view that is not cached is prepainted as a part of the one around it.
+    changed: bool,
+}
+
 impl Element for Deck {
-    type RequestLayoutState = Option<Run>;
+    type RequestLayoutState = Asked;
     type PrepaintState = Vec<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
@@ -162,7 +285,8 @@ impl Element for Deck {
         if let Some(run) = &run {
             register_run(&self.id, layout, run.clone(), self.across, cx);
         }
-        (layout, run)
+        let changed = self.stale || !window.only_scrolled();
+        (layout, Asked { run, changed })
     }
 
     fn prepaint(
@@ -170,7 +294,7 @@ impl Element for Deck {
         id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        run: &mut Self::RequestLayoutState,
+        asked: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
@@ -179,103 +303,57 @@ impl Element for Deck {
             true => bounds.origin.x,
             false => bounds.origin.y,
         };
-        if let Some(run) = run {
+        if let Some(run) = &asked.run {
             mark_run(&self.id, run, lead, across, cx);
         }
         if let Some(measure) = &self.measure {
             measure(lead, window, cx);
         }
-        let Some(draw) = &self.draw else {
+        let (Some(draw), Some(id)) = (self.draw.clone(), id) else {
             return Vec::new();
         };
 
-        // The region clips to its own bounds, so the mask is the part of the run on screen.
-        let view = window.content_mask().bounds;
-        let viewport = match across {
-            true => Viewport {
-                top: view.origin.x - lead,
-                height: view.size.width,
-                ..Viewport::default()
-            },
-            false => Viewport {
-                top: view.origin.y - lead,
-                height: view.size.height,
-                ..Viewport::default()
-            },
-        };
         let tops = tops(&self.rows, self.gap);
-        let shown = span(&tops, &self.rows, viewport);
-        let reach = viewport.height * PREFETCH_REACH;
-        let near = span(
-            &tops,
-            &self.rows,
-            Viewport {
-                top: viewport.top - reach,
-                height: viewport.height + reach * 2.,
-                ..Viewport::default()
-            },
-        );
-
-        let mut built = Vec::with_capacity(shown.len());
-        for index in shown.clone() {
-            let (width, height) = match across {
-                true => (self.rows[index], bounds.size.height),
-                false => (bounds.size.width, self.rows[index]),
-            };
-            let mut element = div()
-                .overflow_hidden()
-                .w(width)
-                .h(height)
-                .child(draw(index, window, cx))
-                .into_any_element();
-            element.layout_as_root(
-                size(
-                    AvailableSpace::Definite(width),
-                    AvailableSpace::Definite(height),
-                ),
-                window,
-                cx,
-            );
-            let origin = bounds.origin
-                + match across {
-                    true => point(tops[index], Pixels::ZERO),
-                    false => point(Pixels::ZERO, tops[index]),
-                };
-            element.prepaint_at(origin, window, cx);
-            built.push(element);
+        let reach = self.reach(&tops, lead, window);
+        let mut views = match self.replayed {
+            true => window.with_element_state::<Rows, _>(id, |rows, _| {
+                let mut rows = rows.unwrap_or_default();
+                (rows.show(reach.drawn.clone(), &draw, cx), rows)
+            }),
+            false => Vec::new(),
         }
-        let unseen: Vec<usize> = near
-            .clone()
-            .filter(|index| !shown.contains(index))
-            .collect();
-        if !unseen.is_empty()
-            && let Some(id) = id
-        {
-            let seen = Reach {
-                shown,
-                near,
-                rows: self.rows.len(),
-                epoch: artwork_epoch(),
+        .into_iter();
+
+        let mut built = Vec::with_capacity(reach.drawn.len() + 1);
+        for index in reach.drawn.clone() {
+            let place = self.place(index, &tops, bounds);
+            let row = match views.next() {
+                Some(row) => row
+                    .compared(
+                        StyleRefinement::default()
+                            .w(place.size.width)
+                            .h(place.size.height),
+                        asked.changed,
+                    )
+                    .movable()
+                    .into_any_element(),
+                None => div()
+                    .overflow_hidden()
+                    .w(place.size.width)
+                    .h(place.size.height)
+                    .child(draw(index, window, cx))
+                    .into_any_element(),
             };
-            window.with_element_state::<Prefetched, _>(id, |prefetched, window| {
-                let mut prefetched = prefetched.unwrap_or_default();
-                if prefetched.reach.as_ref() != Some(&seen) {
-                    prefetched.reach = Some(seen);
-                    prefetched.ready.clear();
-                }
-                let pending: Vec<usize> = unseen
-                    .into_iter()
-                    .filter(|index| !prefetched.ready.contains(index))
-                    .collect();
-                if !pending.is_empty() {
-                    let index = pending[prefetched.turn % pending.len()];
-                    prefetched.turn = prefetched.turn.wrapping_add(1);
-                    if prefetch(draw(index, window, cx), window, cx) {
-                        prefetched.ready.push(index);
-                    }
-                }
-                ((), prefetched)
+            built.push(prepainted(row, place, window, cx));
+        }
+        if reach.near != reach.drawn {
+            let unseen = window.with_element_state::<Entity<Unseen>, _>(id, |unseen, _| {
+                let unseen = unseen.unwrap_or_else(|| cx.new(|_| Unseen::new()));
+                (unseen.clone(), unseen)
             });
+            let unseen = Unseen::element(&unseen, reach, asked.changed, draw, cx);
+            let place = Bounds::new(bounds.origin, Size::default());
+            built.push(prepainted(unseen, place, window, cx));
         }
         built
     }
@@ -296,25 +374,16 @@ impl Element for Deck {
     }
 }
 
-/// What a deck prefetches across frames. Each frame picks the next unseen row in turn, since
-/// building every unseen row on every frame cost as much as the rows on screen, and the covers
-/// they ask for queue behind a handful of load slots anyway. A row whose covers were all ready
-/// is skipped until the reach it was prefetched in changes.
-#[derive(Default)]
-struct Prefetched {
-    turn: usize,
-    reach: Option<Reach>,
-    ready: Vec<usize>,
-}
-
-/// The rows a deck shows and reaches and the state of the cover cache, which together decide
-/// what a prefetched row loads.
-#[derive(PartialEq)]
-struct Reach {
-    shown: Range<usize>,
-    near: Range<usize>,
-    rows: usize,
-    epoch: u64,
+/// `element` laid out and prepainted at `place`, in window coordinates.
+fn prepainted(
+    mut element: AnyElement,
+    place: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    element.layout_as_root(place.size.map(AvailableSpace::Definite), window, cx);
+    element.prepaint_at(place.origin, window, cx);
+    element
 }
 
 fn tops(rows: &[Pixels], gap: Pixels) -> Vec<Pixels> {

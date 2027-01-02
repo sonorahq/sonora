@@ -1,8 +1,8 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Corners, Div, Element, ElementId, GlobalElementId, Hsla,
-    InspectorElementId, LayerFilter, LayoutId, Pixels, Position, Style, Window, div,
-    linear_color_stop, linear_gradient, px,
+    AnyElement, App, Bounds, ContentMask, Context, Corners, Div, Element, ElementId,
+    GlobalElementId, Hsla, InspectorElementId, LayerFilter, LayoutId, Pixels, Position, Render,
+    Style, StyleRefinement, Window, div, linear_color_stop, linear_gradient, px,
 };
 
 use crate::glass::blurring;
@@ -61,14 +61,24 @@ impl Shade {
         })
     }
 
+    /// Whether the veil blurs the page rather than only fading it.
+    fn blurs(cx: &App) -> bool {
+        blurring(cx) && effects()
+    }
+
+    /// How far down the veil reaches.
+    fn foot(self, cx: &App) -> Pixels {
+        match Self::blurs(cx) {
+            true => self.depth + self.tail.min(BLUR_TAIL),
+            false => self.depth + self.tail,
+        }
+    }
+
     /// The veil's blur and colour, `width` wide.
     fn lay(self, width: Pixels, corners: Corners<Pixels>, window: &Window, cx: &App) -> Div {
         let page = cx.theme().background;
-        let blurs = blurring(cx) && effects();
-        let foot = match blurs {
-            true => self.depth + self.tail.min(BLUR_TAIL),
-            false => self.depth + self.tail,
-        };
+        let blurs = Self::blurs(cx);
+        let foot = self.foot(cx);
         div()
             .relative()
             .w(width)
@@ -164,6 +174,24 @@ pub struct ShadeVeil {
     drawn: Option<AnyElement>,
 }
 
+/// What a [`ShadeVeil`] draws, kept from frame to frame. A veil is hundreds of strips that stay
+/// the same while the page scrolls under it, so they are laid out only once its shape changes. A
+/// change of the theme or of the blur setting draws the whole window anew, veil included.
+#[derive(PartialEq)]
+struct Veiled {
+    shade: Shade,
+    corners: Corners<Pixels>,
+    width: Pixels,
+}
+
+impl Render for Veiled {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        tests::LAID.with(|laid| laid.set(laid.get() + 1));
+        self.shade.lay(self.width, self.corners, window, cx)
+    }
+}
+
 impl Element for ShadeVeil {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -200,9 +228,22 @@ impl Element for ShadeVeil {
         cx: &mut App,
     ) {
         let view = window.content_mask().bounds;
-        let mut veil = self
-            .shade
-            .lay(view.size.width, self.corners, window, cx)
+        let wanted = || Veiled {
+            shade: self.shade,
+            corners: self.corners,
+            width: view.size.width,
+        };
+        let veiled = window.use_keyed_state("shade-veil", cx, |_, _| wanted());
+        let stale = veiled.update(cx, |veiled, _| {
+            let wanted = wanted();
+            let stale = *veiled != wanted;
+            *veiled = wanted;
+            stale
+        });
+        let foot = self.shade.foot(cx);
+        let mut veil = veiled
+            .cached(StyleRefinement::default().w(view.size.width).h(foot))
+            .stale(stale)
             .into_any_element();
         veil.prepaint_as_root(view.origin, view.size.into(), window, cx);
         self.drawn = Some(veil);
@@ -316,5 +357,71 @@ impl Element for Shaded {
             ),
             false => self.child.paint(window, cx),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui::{ScrollHandle, TestAppContext, VisualTestContext, point};
+
+    use super::*;
+    use crate::theme::Theme;
+
+    thread_local! {
+        /// How many times a veil laid itself out.
+        pub(super) static LAID: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// A tall page scrolled under a veil of `depth`.
+    struct Veil {
+        scroll: ScrollHandle,
+        depth: Pixels,
+    }
+
+    impl Render for Veil {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let shade = Shade {
+                depth: self.depth,
+                tail: SHADE_TAIL,
+                strength: 1.,
+            };
+            div()
+                .id("page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().h(px(5000.)))
+                .children(shade.veil(Corners::default(), cx))
+        }
+    }
+
+    #[gpui::test]
+    async fn a_scroll_draws_the_veil_it_already_laid_out(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (view, ref mut cx) = cx.add_window_view(|_, _| Veil {
+            scroll: ScrollHandle::new(),
+            depth: px(60.),
+        });
+        let laid = |change: fn(&mut Veil), cx: &mut VisualTestContext| {
+            let before = LAID.with(Cell::get);
+            view.update(cx, |veil, cx| {
+                change(veil);
+                cx.notify();
+            });
+            cx.run_until_parked_with_frame();
+            LAID.with(Cell::get) - before
+        };
+        laid(|_| {}, cx);
+
+        let scrolled = |veil: &mut Veil| {
+            let y = veil.scroll.offset().y - px(37.);
+            veil.scroll.set_offset(point(px(0.), y));
+        };
+        assert_eq!(laid(scrolled, cx), 0);
+        assert_eq!(laid(scrolled, cx), 0);
+        assert_eq!(laid(|veil| veil.depth = px(90.), cx), 1);
+        assert_eq!(laid(scrolled, cx), 0);
     }
 }

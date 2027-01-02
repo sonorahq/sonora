@@ -58,7 +58,7 @@ devices-jam-invite-detail = { $count ->
    *[other] { $count } persona janë tashmë në këtë Jam.
 }
 devices-jam-invite-join = Bashkohu
-player-sessions = Seancat
+player-devices = Pajisjet
 devices-spotify-jams = Spotify Jams
 devices-session-start = Nis një Seancë
 devices-session-join = Bashkohu në një Seancë…

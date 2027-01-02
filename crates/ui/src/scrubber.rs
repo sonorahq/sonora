@@ -1,3 +1,4 @@
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::metrics::{Text, snapped};
 use crate::motion::{Springs, Sprung};
 use crate::theme::ActiveTheme as _;
@@ -228,6 +229,7 @@ pub struct Scrubber {
     /// Identifies the track or state the scrubber shows so a change resets any glide in flight.
     subject: Option<u64>,
     glides: bool,
+    leaps: bool,
     fraction: f32,
     filled: Hsla,
     empty: Hsla,
@@ -259,6 +261,13 @@ pub struct Scrubber {
 }
 
 impl Scrubber {
+    /// How thick a bar lays out across its length, hit area included, for a view that has to say
+    /// its size before it draws. `above` is what the bar is given in [`Self::reach_above`].
+    pub fn breadth(above: Option<Pixels>, cx: &App) -> Pixels {
+        let reach = hit(cx.theme().metrics.pad);
+        above.map_or(reach, |above| above + reach / 2.)
+    }
+
     pub fn new(state: &ScrubberState, fraction: f32) -> Self {
         Self {
             base: div().id(ElementId::Name(state.id.clone())),
@@ -268,6 +277,7 @@ impl Scrubber {
             swell: None,
             subject: None,
             glides: false,
+            leaps: false,
             fraction: fraction.clamp(0., 1.),
             filled: gpui::white(),
             empty: gpui::black(),
@@ -310,6 +320,14 @@ impl Scrubber {
     /// or a key turns the volume.
     pub fn glides(mut self) -> Self {
         self.glides = true;
+        self
+    }
+
+    /// Glides the fill of a bar that swells to its new fraction from this draw on, as after a seek
+    /// made somewhere other than on the bar. It ends once the fill gets there, and the bar then
+    /// follows its owner directly again.
+    pub fn leaps(mut self, leaps: bool) -> Self {
+        self.leaps = leaps;
         self
     }
 
@@ -447,6 +465,7 @@ impl RenderOnce for Scrubber {
         let pad = cx.theme().metrics.pad;
         let view = window.current_view();
         let reach = hit(pad);
+        let breadth = Self::breadth(self.above, cx);
         let bubble_width = px((pad / px(1.) * BUBBLE).round());
         let popover = cx.theme().popover;
         let popover_border = cx.theme().border;
@@ -461,6 +480,7 @@ impl RenderOnce for Scrubber {
             swell,
             subject,
             glides,
+            leaps,
             fraction,
             filled,
             empty,
@@ -553,6 +573,9 @@ impl RenderOnce for Scrubber {
 
         let swollen = swell.zip(side).map(|(swell, side)| {
             grip.glides.set(glides);
+            if leaps && grip.follow.get() == Follow::Idle {
+                grip.follow.set(Follow::Gliding);
+            }
             let shown = grip.displayed(fraction, subject, length_dp, window, cx);
             Bar {
                 vertical,
@@ -742,6 +765,7 @@ impl RenderOnce for Scrubber {
                                             .border_color(popover_border)
                                             .text_color(popover_text)
                                             .text_size(text_size)
+                                            .emphasis(Emphasis::Tag)
                                             .whitespace_nowrap()
                                             .child(text),
                                     ),
@@ -819,6 +843,7 @@ impl RenderOnce for Scrubber {
                                             .border_color(popover_border)
                                             .text_color(popover_text)
                                             .text_size(text_size)
+                                            .emphasis(Emphasis::Tag)
                                             .child(text),
                                     ),
                             )
@@ -859,7 +884,7 @@ impl RenderOnce for Scrubber {
                     )
                 },
                 |this| match above {
-                    Some(above) => this.items_start().w_full().h(above + reach / 2.),
+                    Some(_) => this.items_start().w_full().h(breadth),
                     None if classic => this.items_center().w_full().h(reach),
                     None => this.items_start().w_full().h(reach).pt(middle),
                 },

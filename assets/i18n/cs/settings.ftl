@@ -4,7 +4,7 @@ settings-search-results = Výsledky hledání
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Poskytovatelé
+settings-page-providers = Účet a knihovna
 settings-page-appearance = Vzhled
 settings-page-player-bar = Panel přehrávače
 settings-player-bar-layout = Rozložení
@@ -236,14 +236,14 @@ settings-discord-show-album-detail = Uvést album na řádku pod interpretem
 settings-discord-hide-on-connect = Skrýt během Spotify Connect
 settings-discord-hide-on-connect-detail = Nech stav na samotném Spotify, když Sonora hraje jako zařízení Spotify nebo když hraje jiné zařízení
 settings-discord-buttons = Tlačítka
-settings-discord-buttons-detail = Odkazy pod stavem, které tvoji přátelé mohou otevřít, jeden na skladbu v její službě a jeden na Sonoru
+settings-discord-buttons-detail = Odkazy pod stavem, které tvoji přátelé mohou otevřít, jeden na skladbu na sono.rs a jeden na Sonoru
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Náhled stavu na Discordu
 settings-discord-preview-listening = Poslouchá { $name }
 settings-discord-preview-music = Hudba
 settings-discord-preview-elapsed = Uplynulo { $time }
-settings-discord-preview-listen-on = Poslouchat na { $provider }
+settings-discord-preview-open-on = Otevřít na sono.rs
 settings-discord-preview-hint = Kliknutím na název, odznak nebo tlačítko je změníš
 
 # the Discord status when the track is left out of it
@@ -463,7 +463,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Dálkové ovládání Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Relace
-settings-sessions-button = Zobrazit tlačítko Relací
 settings-sessions-official = Používat oficiální server Sonora Sessions
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Adaptivní kontextová nabídka

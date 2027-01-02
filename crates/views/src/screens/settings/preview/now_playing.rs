@@ -7,9 +7,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{Bounds, Context, EntityId, FontWeight, Pixels, Render, Window, canvas, div};
+use gpui::{Bounds, Context, EntityId, Pixels, Render, Window, canvas, div};
 use state::Sonora;
-use ui::{ActiveTheme as _, Artwork, Levels, Room, Text, Visualizer};
+use ui::{ActiveTheme as _, Artwork, Emphasis, Emphasized as _, Levels, Room, Text, Visualizer};
 
 use super::PreviewFrame;
 use super::Stage;
@@ -240,7 +240,7 @@ impl Render for NowPlayingPreview {
                                     div()
                                         .max_w(width * META)
                                         .text_size(theme.text(Text::Body))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .emphasis(Emphasis::Title)
                                         .child(ui::ClippedText::new("title", sample.title.clone())),
                                 )
                                 .child(
