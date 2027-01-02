@@ -22,8 +22,8 @@ use state::{
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
 use ui::{
-    ActiveTheme as _, Dismiss, Entrance, INPUT_CONTEXT, Look, Springs, Sprung, Stillness, Theme,
-    ThemeKind, Themed, clear_listing,
+    ActiveTheme as _, Dismiss, Entrance, INPUT_CONTEXT, Look, SideButtons as _, Springs, Sprung,
+    Stillness, Theme, ThemeKind, Themed, clear_listing,
 };
 
 use crate::chrome::{
@@ -1929,14 +1929,10 @@ impl Render for Root {
             .on_mouse_move(|event, window, cx| {
                 ui::MiddleScroll::follow(event.position, window, cx);
             })
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Back),
-                |_, _, cx| back(cx),
-            )
-            .on_mouse_down(
-                MouseButton::Navigate(NavigationDirection::Forward),
-                |_, _, cx| forward(cx),
-            )
+            .on_side_button(|direction, _, cx| match direction {
+                NavigationDirection::Back => back(cx),
+                NavigationDirection::Forward => forward(cx),
+            })
             // A held toggle key would open and close its screen on every repeat.
             .throttle_toggles()
             .on_action(cx.listener(|_, _: &NavigateBack, _, cx| back(cx)))
