@@ -43,6 +43,8 @@ pub enum Value {
     Providers(Vec<Provider>),
     /// The current provider's slug, `None` while none is chosen.
     Provider(Option<String>),
+    /// Quick picks and the shelves on Home, in display order.
+    Home(Vec<HomeSection>),
     /// What a search found, best first.
     Hits(Vec<Hit>),
     /// The Sonora Session Sonora is in, `None` while it is in none.
@@ -262,6 +264,13 @@ pub struct SessionInfo {
     pub hosting: bool,
     /// Everyone in the session by name, the host first.
     pub members: Vec<String>,
+}
+
+/// One nonempty shelf in `sonora home`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeSection {
+    pub title: String,
+    pub items: Vec<Hit>,
 }
 
 /// A search hit as `sonora search` lists it.
@@ -517,6 +526,24 @@ pub fn exchange<S: Read + Write>(stream: &mut S, request: &Request) -> Result<Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_reads_and_answers_on_the_socket() {
+        let mut line = Vec::new();
+        send(&mut line, &Request::Home).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&line).unwrap(),
+            serde_json::json!({"v": VERSION, "body": "home"})
+        );
+        let reply = Reply::Value(Value::Home(Vec::new()));
+        line.clear();
+        send(&mut line, &reply).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&line).unwrap(),
+            serde_json::json!({"v": VERSION, "body": {"value": {"home": []}}})
+        );
+        assert_eq!(receive::<Reply>(&mut line.as_slice()).unwrap(), reply);
+    }
 
     fn entry(title: &str, kind: QueueEntryKind) -> QueueEntry {
         QueueEntry {

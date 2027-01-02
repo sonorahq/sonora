@@ -43,6 +43,7 @@ pub struct Control {
     session: Entity<Session>,
     playback: Entity<Playback>,
     library: Entity<Library>,
+    home: Option<gpui::WeakEntity<crate::Home>>,
     /// Queue commands and searches still fetching, each removing itself once it answers.
     pending: HashMap<u64, Task<()>>,
     issued: u64,
@@ -121,6 +122,7 @@ impl Control {
             session,
             playback,
             library,
+            home: None,
             pending: HashMap::new(),
             issued: 0,
             switching: None,
@@ -130,6 +132,28 @@ impl Control {
             _session,
             _library,
         }
+    }
+
+    /// Read the same shelves the window draws without keeping the window's feed alive.
+    pub fn set_home(&mut self, home: gpui::WeakEntity<crate::Home>) {
+        self.home = Some(home);
+    }
+
+    fn home(&self, cx: &App) -> Vec<wire::HomeSection> {
+        let Some(page) = self.home.as_ref().and_then(|home| home.upgrade()) else {
+            return Vec::new();
+        };
+        let session = self.session.read(cx);
+        let home = page.read(cx);
+        let picks = home.quick_picks();
+        let sections = home.sections();
+        home_snapshot(
+            session.state(),
+            session.browsing_client().is_some(),
+            picks.as_slice(),
+            sections.as_slice(),
+            |shelf, media, id| session.client_of(shelf)?.share_url(media, id),
+        )
     }
 
     /// Follows what plays for a `sonora watch`: what plays now at once, then again on every
@@ -206,6 +230,7 @@ impl Control {
             Request::Playlists(command) => return self.playlists(command, reply, cx),
             Request::Provider(command) => return self.provider(command, reply, cx),
             Request::Output(command) => return self.output(command, reply, cx),
+            Request::Home => Reply::Value(Value::Home(self.home(cx))),
             Request::Search(query) => return self.search(query, reply, cx),
             Request::Session(command) => session(command, cx),
             Request::Lyrics => return lyrics(self.playback.read(cx), reply, cx),
@@ -1183,15 +1208,103 @@ fn typed(ids: Vec<String>) -> Vec<TrackId> {
     ids.into_iter().map(TrackId::from).collect()
 }
 
+/// A retained offline account can still expose local cards, even after the streaming
+/// client goes away. Signed-out and other unavailable sessions keep the empty reply.
+fn home_snapshot(
+    state: &SessionState,
+    has_browsing_client: bool,
+    picks: &[music::GenreItem],
+    sections: &[music::GenreSection],
+    share: impl Fn(Shelf, MediaKind, &str) -> Option<String>,
+) -> Vec<wire::HomeSection> {
+    if !has_browsing_client && !matches!(state, SessionState::Offline(_)) {
+        return Vec::new();
+    }
+    // Bound the work on the main thread even for a provider with very long shelves.
+    const SHELVES: usize = 24;
+    const CARDS: usize = 24;
+    std::iter::once(("home-quick-picks", picks))
+        .chain(
+            sections
+                .iter()
+                .map(|section| (section.title.as_str(), section.items.as_slice())),
+        )
+        .take(SHELVES)
+        .filter_map(|(title, cards)| {
+            let items = cards
+                .iter()
+                .take(CARDS)
+                .filter_map(|card| home_hit(card, &share))
+                .collect();
+            home_section(title, items)
+        })
+        .collect()
+}
+
+fn home_section(title: &str, items: Vec<wire::Hit>) -> Option<wire::HomeSection> {
+    (!items.is_empty()).then(|| wire::HomeSection {
+        title: i18n::translate(title).to_string(),
+        items,
+    })
+}
+
+/// Only cards with a link the queue commands understand belong in the snapshot.
+fn home_hit(
+    card: &music::GenreItem,
+    share: impl FnOnce(Shelf, MediaKind, &str) -> Option<String>,
+) -> Option<wire::Hit> {
+    use music::GenreItem;
+    let (shelf, kind, id, title, by, duration) = match card {
+        GenreItem::Genre(_) | GenreItem::Station(_) => return None,
+        GenreItem::Track(track) => {
+            let id = track.id.as_ref()?;
+            (
+                Shelf::of_track(id),
+                Kind::Song,
+                id.to_string(),
+                track.name.clone(),
+                track.artists.to_string(),
+                Some(track.duration.as_secs()),
+            )
+        }
+        GenreItem::Album(album) => (
+            Shelf::of(&album.id),
+            Kind::Album,
+            album.id.to_string(),
+            album.name.clone(),
+            album.artists.clone(),
+            None,
+        ),
+        GenreItem::Artist(artist) => (
+            Shelf::of(&artist.id),
+            Kind::Artist,
+            artist.id.to_string(),
+            artist.name.clone(),
+            String::new(),
+            None,
+        ),
+        GenreItem::Playlist(list) => (
+            Shelf::of(&list.id),
+            Kind::Playlist,
+            list.id.to_string(),
+            list.name.clone(),
+            list.owner.clone(),
+            None,
+        ),
+    };
+    linked_hit(kind, id, title, by, duration, |media, id| {
+        share(shelf, media, id)
+    })
+}
+
 /// A search hit as the command line lists it, or `None` for one with no link to act on, as an
 /// artist drawn from a track that names no id or a radio station. A provider's station has no
 /// list a command could queue.
 fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
-    let (kind, media, id, title, by, duration) = match hit {
+    let (kind, id, title, by, duration) = match hit {
         Hit::Radio(_) | Hit::Station(_) | Hit::Account(_) => return None,
         Hit::Song(track) => (
             Kind::Song,
-            MediaKind::Track,
             track.id?.to_string(),
             track.name,
             track.artists.to_string(),
@@ -1199,7 +1312,6 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
         ),
         Hit::Album(album) => (
             Kind::Album,
-            MediaKind::Album,
             album.id.to_string(),
             album.name,
             album.artists,
@@ -1207,7 +1319,6 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
         ),
         Hit::Artist(artist) => (
             Kind::Artist,
-            MediaKind::Artist,
             artist.id?.to_string(),
             artist.name,
             String::new(),
@@ -1215,14 +1326,32 @@ fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
         ),
         Hit::Playlist(playlist) => (
             Kind::Playlist,
-            MediaKind::Playlist,
             playlist.id.to_string(),
             playlist.name,
             playlist.owner,
             None,
         ),
     };
-    let link = client.share_url(media, &id)?;
+    linked_hit(kind, id, title, by, duration, |media, id| {
+        client.share_url(media, id)
+    })
+}
+
+fn linked_hit(
+    kind: Kind,
+    id: String,
+    title: String,
+    by: String,
+    duration: Option<u64>,
+    share: impl FnOnce(MediaKind, &str) -> Option<String>,
+) -> Option<wire::Hit> {
+    let media = match kind {
+        Kind::Song => MediaKind::Track,
+        Kind::Album => MediaKind::Album,
+        Kind::Artist => MediaKind::Artist,
+        Kind::Playlist => MediaKind::Playlist,
+    };
+    let link = share(media, &id)?;
     Some(wire::Hit {
         kind,
         id,
@@ -1676,6 +1805,149 @@ mod tests {
     use music::{LyricsLine, RomanizedText};
 
     use super::*;
+
+    #[test]
+    fn home_snapshot_translates_shelf_keys_and_keeps_provider_titles() {
+        let item = wire::Hit {
+            kind: Kind::Playlist,
+            id: "fixture".into(),
+            title: "Fixture".into(),
+            by: String::new(),
+            duration: None,
+            link: "https://example.com/playlist/fixture".into(),
+        };
+        assert_eq!(
+            home_section("home-newest-releases", vec![item.clone()])
+                .unwrap()
+                .title,
+            "Newest releases",
+        );
+        assert_eq!(
+            home_section("home-quick-picks", vec![item.clone()])
+                .unwrap()
+                .title,
+            "Quick picks",
+        );
+        let literal = "Mezclas para viajar";
+        assert_eq!(home_section(literal, vec![item]).unwrap().title, literal);
+    }
+
+    #[test]
+    fn home_links_use_the_shelf_that_owns_each_card() {
+        use music::{Album, GenreItem};
+
+        let local_id = TrackId::Local(PathBuf::from("/music/fixture.flac"));
+        let local_track = GenreItem::Track(Track {
+            id: Some(local_id.clone()),
+            ..Track::default()
+        });
+        let local_album_id = ItemId::local("fixture-album");
+        let local_album = GenreItem::Album(Album {
+            id: local_album_id.clone(),
+            ..Album::default()
+        });
+        let provider_track = GenreItem::Track(Track {
+            id: Some(TrackId::Provider("provider-track".into())),
+            ..Track::default()
+        });
+        let share = |shelf, media, id: &str| match (shelf, media) {
+            (Shelf::Local, MediaKind::Track) => {
+                assert_eq!(id, local_id.to_string());
+                Some("file:///music/fixture.flac".into())
+            }
+            (Shelf::Local, MediaKind::Album) => {
+                assert_eq!(id, local_album_id.as_str());
+                Some("file:///music".into())
+            }
+            (Shelf::Streaming, MediaKind::Track) => Some(format!("https://example.com/track/{id}")),
+            _ => None,
+        };
+
+        assert_eq!(
+            home_hit(&local_track, share).unwrap().link,
+            "file:///music/fixture.flac"
+        );
+        assert_eq!(home_hit(&local_album, share).unwrap().link, "file:///music");
+        assert_eq!(
+            home_hit(&provider_track, share).unwrap().link,
+            "https://example.com/track/provider-track"
+        );
+        assert!(
+            home_hit(&local_track, |shelf, media, id| {
+                (shelf == Shelf::Streaming)
+                    .then(|| share(shelf, media, id))
+                    .flatten()
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn offline_home_keeps_local_cards_but_not_unavailable_streaming_cards() {
+        use music::{GenreItem, GenreSection, UserProfile};
+
+        let local = GenreItem::Track(Track {
+            id: Some(TrackId::Local(PathBuf::from("/music/local.flac"))),
+            name: "Local".into(),
+            ..Track::default()
+        });
+        let streaming = GenreItem::Track(Track {
+            id: Some(TrackId::Provider("streaming".into())),
+            name: "Streaming".into(),
+            ..Track::default()
+        });
+        let picks = [streaming.clone(), local.clone()];
+        let sections = [
+            GenreSection {
+                title: "Mixed shelf".into(),
+                items: vec![local, streaming.clone()],
+                ..GenreSection::default()
+            },
+            GenreSection {
+                title: "Streaming shelf".into(),
+                items: vec![streaming],
+                ..GenreSection::default()
+            },
+        ];
+        let offline_share = |shelf, _, _: &str| {
+            (shelf == Shelf::Local).then(|| "file:///music/local.flac".to_owned())
+        };
+        let offline = SessionState::Offline(logic::session::offline_mode());
+        let snapshot = home_snapshot(&offline, false, &picks, &sections, offline_share);
+        assert_eq!(snapshot.len(), 2);
+        assert_eq!(snapshot[0].title, "Quick picks");
+        assert_eq!(snapshot[1].title, "Mixed shelf");
+        for section in &snapshot {
+            assert_eq!(section.items.len(), 1);
+            assert_eq!(section.items[0].title, "Local");
+            assert_eq!(section.items[0].link, "file:///music/local.flac");
+        }
+        assert!(home_snapshot(&offline, false, &picks, &sections, |_, _, _| None).is_empty());
+
+        // Local-only has a live browsing client and keeps the same behavior.
+        let signed_in = SessionState::SignedIn(UserProfile::default());
+        assert_eq!(
+            home_snapshot(&signed_in, true, &picks, &sections, offline_share),
+            snapshot
+        );
+
+        // Stale shelves must not become visible when the session has signed out or is
+        // otherwise unavailable. In particular these cases must not request any links.
+        for state in [
+            SessionState::SignedOut,
+            SessionState::Restoring,
+            SessionState::Authorizing(None),
+            SessionState::Failed(logic::session::offline_mode()),
+            signed_in,
+        ] {
+            assert!(
+                home_snapshot(&state, false, &picks, &sections, |_, _, _| {
+                    panic!("unavailable session must not read links")
+                })
+                .is_empty()
+            );
+        }
+    }
 
     #[test]
     fn queue_position_one_uses_the_next_placement() {

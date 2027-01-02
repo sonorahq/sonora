@@ -130,24 +130,12 @@ fn show(value: &Value) -> String {
         ),
         Value::Provider(slug) => slug.clone().unwrap_or_default(),
         Value::Hits(hits) if hits.is_empty() => String::new(),
-        Value::Hits(hits) => table(
-            HITS,
-            hits.iter().map(|hit| {
-                let kind = match hit.kind {
-                    Kind::Song => "song",
-                    Kind::Album => "album",
-                    Kind::Artist => "artist",
-                    Kind::Playlist => "playlist",
-                };
-                [
-                    kind.to_owned(),
-                    hit.title.clone(),
-                    hit.by.clone(),
-                    hit.duration.map(clock).unwrap_or_default(),
-                    hit.link.clone(),
-                ]
-            }),
-        ),
+        Value::Hits(hits) => show_hits(hits),
+        Value::Home(sections) => sections
+            .iter()
+            .map(|section| format!("{}\n{}", section.title, show_hits(&section.items)))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
         Value::Queue(queue) => show_queue(queue),
         Value::Playlists(playlists) if playlists.is_empty() => String::new(),
         Value::Playlists(playlists) => table(
@@ -211,6 +199,27 @@ fn show(value: &Value) -> String {
             session.members.join(", ")
         ),
     }
+}
+
+fn show_hits(hits: &[wire::Hit]) -> String {
+    table(
+        HITS,
+        hits.iter().map(|hit| {
+            let kind = match hit.kind {
+                Kind::Song => "song",
+                Kind::Album => "album",
+                Kind::Artist => "artist",
+                Kind::Playlist => "playlist",
+            };
+            [
+                kind.to_owned(),
+                hit.title.clone(),
+                hit.by.clone(),
+                hit.duration.map(clock).unwrap_or_default(),
+                hit.link.clone(),
+            ]
+        }),
+    )
 }
 
 /// The queue for a person: each section headed, one track per line in play order, with the
@@ -303,6 +312,7 @@ fn json(value: &Value) -> String {
         Value::Repeat(repeat) => serde_json::to_string(repeat),
         Value::Providers(providers) => serde_json::to_string(providers),
         Value::Provider(slug) => serde_json::to_string(slug),
+        Value::Home(sections) => serde_json::to_string(sections),
         Value::Hits(hits) => serde_json::to_string(hits),
         Value::Session(session) => serde_json::to_string(session),
         Value::Queue(queue) => serde_json::to_string(queue),
@@ -440,6 +450,27 @@ mod tests {
             kind,
             uid: None,
         }
+    }
+
+    #[test]
+    fn home_keeps_the_shelf_and_search_links_in_both_formats() {
+        let value = Value::Home(vec![wire::HomeSection {
+            title: "Heavy rotation".into(),
+            items: vec![wire::Hit {
+                kind: Kind::Song,
+                id: "42".into(),
+                title: "Song".into(),
+                by: "Artist".into(),
+                duration: Some(80),
+                link: "https://example.com/42".into(),
+            }],
+        }]);
+        let data: serde_json::Value = serde_json::from_str(&json(&value)).unwrap();
+        assert_eq!(data[0]["title"], "Heavy rotation");
+        assert_eq!(data[0]["items"][0]["link"], "https://example.com/42");
+        assert_eq!(data[0]["items"][0]["kind"], "song");
+        assert!(show(&value).starts_with("Heavy rotation\n"));
+        assert!(show(&value).ends_with("https://example.com/42"));
     }
 
     #[test]

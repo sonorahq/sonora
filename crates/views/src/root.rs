@@ -335,6 +335,10 @@ impl Root {
                 cx,
             )
         });
+        Sonora::global(cx)
+            .control
+            .clone()
+            .update(cx, |control, _| control.set_home(home_state.downgrade()));
         let home = cx.new(|cx| HomeView::new(home_state, playback.clone(), cx));
         let history = Sonora::global(cx).history.clone();
         let history = cx.new(|cx| HistoryView::new(history, playback.clone(), window, cx));
