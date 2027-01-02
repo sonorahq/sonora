@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, ElementId, FontWeight, ImageSource, ObjectFit, Pixels, RenderImage, SharedString,
-    SpringConfig, Stateful, Window, div, img, px, relative, white,
+    App, Div, ElementId, ImageSource, ObjectFit, Pixels, RenderImage, SharedString, SpringConfig,
+    Stateful, Window, div, img, px, relative, white,
 };
 
 use crate::artwork::{outline, plate_ground};
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::ground::ASPECT;
 use crate::metrics::Text;
 use crate::motion::{Glowing as _, PRESS_SCALE_CARD, Pressing as _, Sprung, mix, spring};
@@ -91,7 +92,7 @@ impl Plate {
                     .smooth(corner)
                     .opacity(shown)
             }))
-            .child(outline(corner, |_| true));
+            .child(outline(corner, |_, _| true));
         let (plate, lit) = match pressable {
             true => plate.glow_level(&id, false, 1., window, cx),
             false => (plate, 0.),
@@ -116,7 +117,7 @@ impl Plate {
                     .text_ellipsis()
                     .text_size(theme.text(Text::Heading))
                     .line_height(relative(LEADING))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .emphasis(Emphasis::Title)
                     .text_color(mix(theme.foreground, white().opacity(NAME), shown))
                     .child(name),
             );
@@ -191,6 +192,6 @@ pub(crate) fn plate_thumb(
                     .object_fit(ObjectFit::Cover)
                     .smooth(corner),
             )
-            .child(outline(corner, |_| true))
+            .child(outline(corner, |_, _| true))
         })
 }

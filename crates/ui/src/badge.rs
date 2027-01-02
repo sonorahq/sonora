@@ -1,10 +1,10 @@
 use crate::Text;
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
 use gpui::prelude::*;
 use gpui::{
-    App, Div, FontWeight, IntoElement, RenderOnce, SharedString, StyleRefinement, Window, div,
-    rems, svg,
+    App, Div, IntoElement, RenderOnce, SharedString, StyleRefinement, Window, div, rems, svg,
 };
 
 /// The badge's side, in rems.
@@ -94,7 +94,7 @@ impl RenderOnce for Badge {
                 .smooth(theme.capsule(window.rem_size() * SIDE))
                 .px(theme.metrics.pad * 0.75)
                 .text_size(theme.text(Text::Tiny))
-                .font_weight(FontWeight::SEMIBOLD)
+                .emphasis(Emphasis::Title)
                 .text_color(theme.muted_foreground)
                 .child(text),
         };

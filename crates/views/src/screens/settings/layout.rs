@@ -222,8 +222,7 @@ impl RenderOnce for SettingsFrame {
                 layout
                     .fade(
                         Scroller::new(self.id, &self.scrollbar)
-                            .bottom_inset(Chrome::track_bottom(cx))
-                            .foot_room(Chrome::foot_room(Pixels::ZERO, cx)),
+                            .bottom_inset(Chrome::track_bottom(cx)),
                     )
                     .flex()
                     .flex_col()

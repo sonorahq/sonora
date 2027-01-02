@@ -3,10 +3,8 @@ members-empty = Inicia una sessió o uneix-t'hi per veure qui escolta música am
 members-picked = S'ha afegit a la cua la cançó que sona ara
 
 # login
-login-restoring = S'està comprovant la sessió desada…
 login-authorizing = S'està esperant l'autorització al navegador…
 login-browser-confirmed = Ja has iniciat la sessió. Pots tornar a Sonora.
-login-signed-in = Has iniciat la sessió com a { $name }
 login-failed-title = No s'ha pogut iniciar la sessió
 login-window-title = Inicia la sessió a { $provider }
 login-problem-region = Spotify no pot obrir cap sessió des del país on ets. Inicia la sessió des del teu país o canvia el país del compte de Spotify.
@@ -62,10 +60,6 @@ login-library-title = Tria una biblioteca musical
 login-library-detail = Aquest servidor té més d'una biblioteca musical. Tria quina vols que mostri Sonora.
 login-choose-title = Inicia la sessió a { $provider }
 login-choose-detail = Tria com vols iniciar la sessió a { $provider }.
-login-providers = Serveis de música
-login-welcome-title = Et donem la benvinguda a Sonora
-login-welcome-detail = Pots afegir més serveis després a Configuració.
-login-or = o
 login-offline-title = Fora de línia
 login-offline-use = Continua fora de línia
 

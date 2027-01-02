@@ -139,6 +139,8 @@ impl Element for Linger {
         let here = window.window_handle().window_id();
         let lingers = cx.default_global::<Lingers>();
         if lingers.hosted.contains(&here) {
+            // The host has to be there on the frame that leaves the surface out.
+            window.keep_root_drawing();
             lingers
                 .watched
                 .entry((here, span))
@@ -154,7 +156,9 @@ impl Element for Linger {
 }
 
 /// Paints the surfaces of this window that are on their way out, over everything else. The
-/// root view draws one, anywhere in its tree. It takes no room and answers no input.
+/// root view draws one, anywhere in its tree. It takes no room and answers no input. While a
+/// surface is open or fades, it has the root view draw every frame, see
+/// [`Window::keep_root_drawing`].
 pub fn lingers() -> Deferred {
     deferred(Host).with_priority(usize::MAX)
 }
@@ -257,6 +261,100 @@ impl Element for Host {
             window.request_animation_frame();
             true
         });
+        // An open surface may sit in a view that is replayed and claims nothing itself, so the host
+        // does as long as it watches any.
+        if watched.keys().any(|(at, _)| *at == here) {
+            window.keep_root_drawing();
+        }
         cx.default_global::<Lingers>().watched = watched;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Entity, Render, StyleRefinement, TestAppContext, VisualTestContext, div};
+
+    use super::*;
+    use crate::theme::Theme;
+
+    /// A page that draws alone and may have a menu open.
+    struct Page {
+        open: bool,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let menu = div().size(px(40.)).bg(gpui::red());
+            div()
+                .size_full()
+                .children(self.open.then(|| Linger::new("menu", menu)))
+        }
+    }
+
+    struct Root {
+        page: Entity<Page>,
+        neighbour: Entity<Page>,
+        renders: usize,
+    }
+
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            let whole = StyleRefinement::default().size_full();
+            div()
+                .size_full()
+                .child(self.page.clone().cached(whole.clone()).island())
+                .child(self.neighbour.clone().cached(whole).island())
+                .child(lingers())
+        }
+    }
+
+    #[gpui::test]
+    async fn a_menu_closed_by_a_page_that_draws_alone_still_fades(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (root, ref mut cx) = cx.add_window_view(|window, cx| {
+            window.replay_root();
+            Root {
+                page: cx.new(|_| Page { open: false }),
+                neighbour: cx.new(|_| Page { open: false }),
+                renders: 0,
+            }
+        });
+        cx.run_until_parked_with_frame();
+        let page = root.read_with(cx, |root, _| root.page.clone());
+        let set = |open: bool, cx: &mut VisualTestContext| {
+            let before = root.read_with(cx, |root, _| root.renders);
+            page.update(cx, |page, cx| {
+                page.open = open;
+                cx.notify();
+            });
+            cx.run_until_parked_with_frame();
+            root.read_with(cx, |root, _| root.renders) - before
+        };
+        let fading = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let watched = &cx.global::<Lingers>().watched;
+                watched.values().any(|leaving| leaving.since.is_some())
+            })
+        };
+        set(false, cx);
+        assert_eq!(set(false, cx), 0, "the root replays around the page");
+
+        set(true, cx);
+        assert!(!fading(cx));
+        let neighbour = root.read_with(cx, |root, _| root.neighbour.clone());
+        for _ in 0..3 {
+            // the page with the menu is replayed meanwhile and paints none itself
+            neighbour.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked_with_frame();
+        }
+        assert!(set(false, cx) > 0, "the root draws with an open menu");
+        assert!(fading(cx), "the menu that closed is on its way out");
+
+        std::thread::sleep(entrance_span());
+        set(false, cx);
+        assert!(!fading(cx));
+        set(false, cx);
+        assert_eq!(set(false, cx), 0, "the root replays again");
     }
 }

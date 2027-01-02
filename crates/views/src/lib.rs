@@ -19,10 +19,15 @@ use screens::genre::GenreView;
 use screens::history::HistoryView;
 use screens::home::HomeView;
 pub use screens::library::LibraryView;
-pub use screens::login::LoginView;
+pub use screens::onboarding::OnboardingView;
 use screens::releases::ReleasesView;
 pub use screens::settings::SettingsView;
 use screens::song::SongView;
 use screens::user::{PeopleView, UserView};
 use shared::adaptive::Adaptive;
 use shells::fullscreen::FullscreenView;
+
+/// The binary supplies the debug badge's branch so a new checkout can reuse the compiled views.
+pub struct BuildBranch(pub &'static str);
+
+impl gpui::Global for BuildBranch {}

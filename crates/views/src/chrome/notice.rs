@@ -6,15 +6,15 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Render, SharedString,
-    SpringConfig, Window, div, point, px, relative, svg,
+    AnyElement, App, ClickEvent, Context, Entity, Hsla, Pixels, Render, SharedString, SpringConfig,
+    Window, div, point, px, relative, svg,
 };
 use i18n::t;
 use music::SoundServer;
 use state::{AppSettings, Requirement, Requirements, Sonora, UpdateState, Updates};
 use ui::{
-    ActiveTheme as _, ArrowRing, Button, Linger, Smooth as _, Springs, Sprung, Text, Unfold,
-    corners, spring,
+    ActiveTheme as _, ArrowRing, Button, Emphasis, Emphasized as _, Linger, Smooth as _, Springs,
+    Sprung, Text, Unfold, corners, spring,
 };
 
 const ICON: Pixels = px(18.);
@@ -433,7 +433,7 @@ fn card_element(card: Card, window: &mut Window, cx: &mut App) -> AnyElement {
                         .pr(theme.metrics.control_small)
                         .line_height(line)
                         .text_size(theme.text(Text::Body))
-                        .font_weight(FontWeight::MEDIUM)
+                        .emphasis(Emphasis::Name)
                         .text_color(theme.popover_foreground)
                         .child(ui::ClippedText::new("title", title.clone())),
                 )

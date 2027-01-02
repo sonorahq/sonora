@@ -20,6 +20,7 @@ pub(crate) mod equalizer;
 pub(crate) mod format;
 pub(crate) mod hero;
 pub(crate) mod hits;
+pub(crate) mod layout_card;
 pub(crate) mod likers;
 pub(crate) mod local;
 pub(crate) mod marks;
@@ -28,9 +29,11 @@ pub(crate) mod nav;
 pub(crate) mod now_playing;
 pub(crate) mod overlay;
 pub(crate) mod page;
+pub(crate) mod page_head;
 pub(crate) mod part;
 pub(crate) mod person_row;
 pub(crate) mod picks;
+pub(crate) mod pinned;
 pub(crate) mod pins;
 pub(crate) mod places;
 pub(crate) mod playlist_editor;
@@ -84,14 +87,9 @@ pub(crate) fn quiet(theme: &ui::Theme) -> gpui::Hsla {
     theme.foreground.opacity(QUIET)
 }
 
-/// Copies `text` to the clipboard and announces it with the Fluent `toast` key. A universal link
+/// Copies `text` to the clipboard and announces it with the Fluent `toast` key. A share link
 /// still on its way is dropped, so it cannot overwrite this copy when it arrives.
 pub(crate) fn copy_text(text: impl Into<String>, toast: &'static str, cx: &mut gpui::App) {
-    let links = state::Sonora::global(cx).links.clone();
-    links.update(cx, |links, _| links.supersede_copy());
-    cx.write_clipboard(
-        gpui::ClipboardKind::Standard,
-        gpui::ClipboardItem::new_string(text.into()),
-    );
+    ui::ClipboardCopy::write(text.into(), cx);
     state::Toasts::show(state::Outcome::Done, toast, cx);
 }

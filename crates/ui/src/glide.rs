@@ -333,7 +333,7 @@ impl Glide {
         match self.watched {
             Some(view) => {
                 mark_scrolling(cx);
-                cx.notify(view);
+                window.notify_scrolled(view, cx);
             }
             None => window.refresh(),
         }

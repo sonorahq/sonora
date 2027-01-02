@@ -116,10 +116,10 @@ MAP = {
     "undo-2": ("undo", "undo-left-round-linear", "arrow-go-back-line"),
     "user": ("user", "user-linear", "user-line"),
     "user-round": ("profile-circle", "user-rounded-linear", "user-3-line"),
+    "user-round-minus": (None, "user-minus-rounded-linear", "user-minus-line"),
+    "user-round-plus": ("user-plus", "user-plus-rounded-linear", "user-add-line"),
+    "users-round": ("community", "users-group-two-rounded-linear", "team-line"),
     "users-round-collaboration": ("group", "users-group-rounded-linear", "group-line"),
-    "volume": ("sound-min", "volume-small-linear", "volume-down-line"),
-    "volume-1": ("sound-low", "volume-linear", "volume-down-line"),
-    "volume-2": ("sound-high", "volume-loud-linear", "volume-up-line"),
     "volume-off": ("sound-off", "volume-cross-linear", "volume-mute-line"),
     "volume-x": ("sound-off", "volume-cross-linear", "volume-mute-line"),
     "wifi-off": ("wifi-off", None, "wifi-off-line"),
@@ -131,6 +131,11 @@ MIRROR = {
     "panel-right-open": "panel-left-open",
     "redo-2": "undo-2",
 }
+
+# The parts of the volume icon, which the app moves on its own. They are cut by hand from each pack's
+# volume icons so the speaker keeps one place in all of them, and a fetch leaves them alone.
+# volume-struck is for a pack whose cross runs over the speaker.
+CUT = {"volume", "volume-near", "volume-far", "volume-cross", "volume-struck"}
 
 # Lucide icons the pack has no counterpart for, redrawn at the pack's own stroke width.
 RESTROKE = {"guitar", "picture-in-picture-2"}
@@ -230,9 +235,10 @@ def main():
         folder = ICONS / pack
         folder.mkdir(parents=True, exist_ok=True)
         for path in folder.glob("*.svg"):
-            path.unlink()
+            if path.stem not in CUT:
+                path.unlink()
 
-        written = 0
+        written = sum((folder / f"{name}.svg").exists() for name in CUT & kept)
         for name, source in sorted(picked.items()):
             icon = icons.get(source)
             if icon is None:

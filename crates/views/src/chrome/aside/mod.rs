@@ -18,10 +18,12 @@ use crate::chrome::Chrome;
 mod body;
 mod interlude;
 mod lead;
+mod lettering;
 mod placed;
 mod queue;
 mod rows;
 mod sheet;
+mod stirs;
 mod verse;
 mod words;
 
@@ -142,8 +144,8 @@ impl Aside {
     pub(crate) fn scrollbar_active(&self, cx: &App) -> bool {
         match self.tab {
             SideTab::Lyrics => self.sheet.read(cx).scrollbar_active(cx),
-            // the members and comments are never drawn here, but by `Members` and `Comments`
-            SideTab::Members | SideTab::Comments => false,
+            // the others are never drawn here, but by `Members`, `Comments` and `Friends`
+            SideTab::Members | SideTab::Comments | SideTab::Friends => false,
             SideTab::Queue => self.queue.read(cx).scrollbar_active(cx),
         }
     }
@@ -169,7 +171,7 @@ impl Aside {
         match self.tab {
             SideTab::Queue => self.queue.read(cx).recall(window, cx),
             SideTab::Lyrics => self.sheet.update(cx, |sheet, cx| sheet.follow(cx)),
-            SideTab::Members | SideTab::Comments => None,
+            SideTab::Members | SideTab::Comments | SideTab::Friends => None,
         }
     }
 
@@ -352,6 +354,7 @@ impl Render for Aside {
                 SideTab::Lyrics => t!("lyrics-title"),
                 SideTab::Members => t!("members-title"),
                 SideTab::Comments => t!("comments-title"),
+                SideTab::Friends => t!("friends-title"),
             })
             .flex()
             .flex_col()
@@ -366,6 +369,9 @@ impl Render for Aside {
                 }),
                 SideTab::Comments => this.when(self.titled, |this| {
                     this.child(PanelHeader::new("comments-title"))
+                }),
+                SideTab::Friends => this.when(self.titled, |this| {
+                    this.child(PanelHeader::new("friends-title"))
                 }),
             })
     }

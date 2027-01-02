@@ -201,8 +201,20 @@ fn trim(path: &Path) {
     }
 }
 
+/// Opens the log at `path` to write at its end, making it when there is none. The log tells what
+/// was played and from where, so on unix both files are kept from the computer's other accounts.
 fn append(path: &Path) -> Option<File> {
-    OpenOptions::new().create(true).append(true).open(path).ok()
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        options.mode(0o600);
+        for file in [path, &path.with_file_name(PREVIOUS)] {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o600)).ok();
+        }
+    }
+    options.open(path).ok()
 }
 
 /// Moves the file to `PREVIOUS`, dropping what was there, so however much is written the
@@ -210,4 +222,34 @@ fn append(path: &Path) -> Option<File> {
 fn rotate(path: &Path) {
     let Some(folder) = path.parent() else { return };
     let _ = fs::rename(path, folder.join(PREVIOUS));
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    /// An earlier version left both files readable by every account of the computer.
+    #[test]
+    fn the_log_is_private() {
+        let folder = std::env::temp_dir().join(format!("sonora-log-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let log = folder.join("sonora.log");
+        let previous = folder.join(PREVIOUS);
+        for file in [&log, &previous] {
+            fs::write(file, "a line\n").unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        let _kept = append(&log).unwrap();
+        assert_eq!(mode(&log), 0o600);
+        assert_eq!(mode(&previous), 0o600);
+
+        fs::remove_file(&log).unwrap();
+        let _made = append(&log).unwrap();
+        assert_eq!(mode(&log), 0o600);
+        fs::remove_dir_all(folder).ok();
+    }
 }

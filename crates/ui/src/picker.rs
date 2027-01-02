@@ -13,7 +13,7 @@ enum Face {
     Label(SharedString),
     Plain(SharedString),
     Icon(&'static str),
-    Picture(AnyElement),
+    Button(Box<Button>),
 }
 
 #[derive(IntoElement)]
@@ -101,19 +101,20 @@ impl Picker {
         }
     }
 
-    /// An icon trigger that draws `picture` where the icon would be, such as an avatar.
-    pub fn picture(key: &'static str, group: &Popovers, picture: impl IntoElement) -> Self {
-        Self {
-            face: Face::Picture(picture.into_any_element()),
-            ..Self::new(key, group, "")
-        }
-    }
-
     /// A labelled trigger without the chevron, for a popover that holds a control rather than a
     /// list of choices.
     pub fn plain(key: &'static str, group: &Popovers, label: impl Into<SharedString>) -> Self {
         Self {
             face: Face::Plain(label.into()),
+            ..Self::new(key, group, "")
+        }
+    }
+
+    /// Opens from `button`, drawn as given at its own size, for a trigger that has to match the
+    /// buttons around it.
+    pub fn button(key: &'static str, group: &Popovers, button: Button) -> Self {
+        Self {
+            face: Face::Button(Box::new(button)),
             ..Self::new(key, group, "")
         }
     }
@@ -300,7 +301,9 @@ impl RenderOnce for Picker {
         let theme = *cx.theme();
         let drop = scale.height(&theme.metrics) + TRIGGER_GAP;
 
+        let given = matches!(face, Face::Button(_));
         let button = match face {
+            Face::Button(button) => *button,
             Face::Label(current) => Button::new(SharedString::from(format!("{key}-picker")))
                 .label(current)
                 .trailing("icons/chevron-down.svg")
@@ -311,12 +314,9 @@ impl RenderOnce for Picker {
             Face::Icon(icon) => Button::new(SharedString::from(format!("{key}-picker")))
                 .icon(icon)
                 .ghost(),
-            Face::Picture(picture) => Button::new(SharedString::from(format!("{key}-picker")))
-                .leading(picture)
-                .ghost(),
         };
         let button = button
-            .scaled(scale)
+            .when(!given, |button| button.scaled(scale))
             .when(barred, Button::barred)
             .when(filled, Button::secondary)
             .when(ghost, Button::ghost)

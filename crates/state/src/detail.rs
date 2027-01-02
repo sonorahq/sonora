@@ -293,6 +293,12 @@ impl Detail {
         self.playlist.as_ref()
     }
 
+    /// Whether the listener may change the tracks of the playlist on the page. Someone else's
+    /// playlist and one its provider fills by rules only play.
+    pub fn takes_tracks(&self) -> bool {
+        self.playlist.as_ref().is_some_and(Playlist::takes_tracks)
+    }
+
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
     }
@@ -477,12 +483,17 @@ impl Detail {
             log::warn!("detail: cannot remove a track without a playlist");
             return;
         };
-        if self
-            .playlist
-            .as_ref()
-            .is_some_and(|playlist| playlist.read_only)
-        {
-            Toasts::show(Outcome::Info, "toast-playlist-ruled", cx);
+        if !self.takes_tracks() {
+            // A server may mark someone else's playlist read-only too, so whose it is comes first.
+            let ruled = self
+                .playlist
+                .as_ref()
+                .is_some_and(|playlist| playlist.owned || playlist.collaborative);
+            let reason = match ruled {
+                true => "toast-playlist-ruled",
+                false => "toast-playlist-not-yours",
+            };
+            Toasts::show(Outcome::Info, reason, cx);
             return;
         }
         if !self.playlist_tracks_complete() {

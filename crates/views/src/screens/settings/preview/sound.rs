@@ -1,19 +1,19 @@
 //! The path the sound takes out of Sonora, drawn as a row of small steps from the source to the
 //! device. Only what Sonora really does and can report has a step: the track's source and rate,
-//! loudness normalization, the equalizer, resampling, and the device it plays on.
+//! loudness normalization, the equalizer, resampling, the sound server when it changes the rate
+//! again, and the device it plays on.
 
 use std::cell::RefCell;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, Pixels, SharedString, Stateful, Window, div, px,
-    relative, svg,
+    AnyElement, Context, Div, Hsla, Pixels, SharedString, Stateful, Window, div, px, relative, svg,
 };
 use i18n::t;
 use music::{Encoding, Normalisation};
 use state::{Following, SignalPath};
-use ui::{ActiveTheme as _, Label, Smooth as _, Text, tabular};
+use ui::{ActiveTheme as _, Emphasis, Emphasized as _, Label, Smooth as _, Text, tabular};
 
 use crate::screens::settings::SettingsView;
 use crate::shared::equalizer::sound_name;
@@ -70,7 +70,8 @@ impl SoundPreview {
 }
 
 /// The Sound page's preview: the source, then each thing Sonora does to the sound on its way,
-/// then the device, with a mark when what leaves Sonora is the decoded track bit for bit.
+/// then the sound server when it changes the rate again, then the device. A mark says when what
+/// leaves Sonora is the decoded track bit for bit and the server does not change its rate.
 pub(in crate::screens::settings) fn preview(
     state: &SoundPreview,
     view: &SettingsView,
@@ -159,16 +160,30 @@ pub(in crate::screens::settings) fn preview(
     }
     let outputs = view.outputs.read(cx);
     let device = outputs.current().filter(|_| !direct);
+    // the server converts what Sonora sends it when the sink runs at another rate
+    let served = path
+        .as_ref()
+        .filter(|_| !direct)
+        .and_then(|path| Some((path.stream.as_ref()?.format.rate, path.server_rate()?)));
+    if let Some((from, to)) = served {
+        steps.push(Step {
+            icon: "icons/audio-lines.svg",
+            tint: None,
+            label: t!("settings-signal-server"),
+            detail: Some(t!("equalizer-status-rate", from = khz(from), to = khz(to))),
+        });
+    }
     let label = outputs.label(direct);
     steps.push(Step {
         icon: "icons/speaker.svg",
         tint: None,
         label: label.map_or_else(|| t!("settings-output-device-system"), SharedString::from),
-        detail: device.map(|device| rate(device.format.rate)),
+        detail: device.map(|device| rate(served.map_or(device.format.rate, |(_, to)| to))),
     });
     let perfect = path
         .as_ref()
-        .is_some_and(|path| path.track.is_some() && path.changes().is_empty());
+        .is_some_and(|path| path.track.is_some() && path.changes().is_empty())
+        && served.is_none();
 
     let count = steps.len();
     let mut row = div()
@@ -269,7 +284,7 @@ fn node(step: Step, (index, count): (usize, usize), cx: &gpui::App) -> Stateful<
             div()
                 .max_w_full()
                 .text_size(theme.text(Text::Small))
-                .font_weight(FontWeight::MEDIUM)
+                .emphasis(Emphasis::Tag)
                 .child(ui::ClippedText::new("label", step.label)),
         )
         .when_some(step.detail, |tile, detail| {

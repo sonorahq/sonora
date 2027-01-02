@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::actions;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Focusable, Global,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString,
-    UTF16Selection, Window, point, px,
+    App, Bounds, Context, EntityInputHandler, FocusHandle, Focusable, Global, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, ShapedLine, SharedString, UTF16Selection, Window,
+    point, px,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -321,6 +321,8 @@ pub struct Input {
     name: Option<SharedString>,
     icon: Option<SharedString>,
     compact: bool,
+    /// Whether a compact field stands as tall as a regular button, see [`Self::beside_buttons`].
+    beside_buttons: bool,
     tucked: bool,
     blurred: bool,
     /// Whether the field draws no fill or border of its own, for one that is the whole surface
@@ -345,7 +347,8 @@ pub struct Input {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
-    last_layout: Option<ShapedLine>,
+    /// Boxed, since the app makes about a hundred fields and few of them are ever drawn.
+    last_layout: Option<Box<ShapedLine>>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled left under the field, so the caret stays in sight when the
     /// text is wider than the field.
@@ -369,6 +372,7 @@ impl Input {
             name: None,
             icon: None,
             compact: false,
+            beside_buttons: false,
             tucked: false,
             blurred: false,
             raised: 0.,
@@ -403,6 +407,13 @@ impl Input {
     pub fn compact(mut self) -> Self {
         self.compact = true;
         self
+    }
+
+    /// Makes the field compact but as tall as a regular button, for one that stands in a row of
+    /// them.
+    pub fn beside_buttons(mut self) -> Self {
+        self.beside_buttons = true;
+        self.compact()
     }
 
     /// Switches between the normal field height and the height of a compact control.
@@ -745,15 +756,14 @@ impl Input {
         self.erase(|text, _| text.len(), window, cx);
     }
 
+    /// Copies the selected text and says whether it did. A masked field never gives its text away,
+    /// so neither copying nor cutting takes anything from it.
     fn write_selection(&self, cx: &mut Context<Self>) -> bool {
         let range = clamp_range(&self.content, &self.selected_range);
-        if range.is_empty() {
+        if self.masked || range.is_empty() {
             return false;
         }
-        cx.write_clipboard(
-            gpui::ClipboardKind::Standard,
-            ClipboardItem::new_string(self.content[range].to_owned()),
-        );
+        crate::ClipboardCopy::write(self.content[range].to_owned(), cx);
         true
     }
 
@@ -984,7 +994,7 @@ impl Input {
         }
         cx.write_clipboard(
             gpui::ClipboardKind::Primary,
-            ClipboardItem::new_string(self.content[range].to_owned()),
+            gpui::ClipboardItem::new_string(self.content[range].to_owned()),
         );
     }
 
@@ -1101,7 +1111,15 @@ impl EntityInputHandler for Input {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let line = self.last_layout.as_ref()?;
+        // an empty field has no line of its own, and an input method opening its window there
+        // needs the caret all the same
+        let Some(line) = &self.last_layout else {
+            let caret = self.last_bounds.unwrap_or(bounds).left();
+            return Some(Bounds::from_corners(
+                point(caret, bounds.top()),
+                point(caret, bounds.bottom()),
+            ));
+        };
         let range = clamp_range(&self.content, &self.range_from_utf16(&range_utf16));
         let at = |offset: usize| match self.masked && !self.content.is_empty() {
             true => mask_map(&self.content)[offset],
@@ -1134,6 +1152,8 @@ impl EntityInputHandler for Input {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{AppContext as _, GlobalContext as _, TestAppContext};
+
     use super::*;
 
     const MULTI: &str = "héllo wörld";
@@ -1211,5 +1231,81 @@ mod tests {
         assert_eq!(offset_to_utf16("😀a", 99), 3);
         assert_eq!(offset_from_utf16("", 25), 0);
         assert_eq!(offset_to_utf16("", 25), 0);
+    }
+
+    #[gpui::test]
+    fn only_a_nonempty_standard_copy_notifies_the_app(cx: &mut TestAppContext) {
+        #[derive(Default)]
+        struct Copies(usize);
+        impl Global for Copies {}
+
+        cx.update(|cx| {
+            cx.set_global(Copies::default());
+            crate::ClipboardCopy::observe(
+                |cx| cx.update_global::<Copies, _>(|copies, _| copies.0 += 1),
+                cx,
+            );
+        });
+        let input = cx.new(|cx| Input::new("hint", cx));
+        input.update(cx, |input, cx| {
+            input.set_text("hello", cx);
+            input.selected_range = 0..0;
+            assert!(!input.write_selection(cx));
+            assert_eq!(cx.global::<Copies>().0, 0);
+
+            input.selected_range = 0..5;
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            {
+                input.publish_selection(cx);
+                assert_eq!(cx.global::<Copies>().0, 0);
+            }
+            assert!(input.write_selection(cx));
+            assert_eq!(cx.global::<Copies>().0, 1);
+            assert_eq!(
+                cx.read_clipboard(gpui::ClipboardKind::Standard)
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("hello"),
+            );
+        });
+    }
+
+    /// A dialog that edits a sign-in fills its masked field with the stored secret.
+    #[gpui::test]
+    fn a_masked_field_gives_nothing_to_the_clipboard(cx: &mut TestAppContext) {
+        let input = cx.new(|cx| Input::new("hint", cx).masked());
+        input.update(cx, |input, cx| {
+            input.set_text("secret", cx);
+            input.selected_range = 0..6;
+            assert!(!input.write_selection(cx));
+            assert!(cx.read_clipboard(gpui::ClipboardKind::Standard).is_none());
+        });
+    }
+
+    /// Windows asks where the caret is as a composition opens, before any text is there, and
+    /// puts the candidate window in a corner of the screen without an answer.
+    #[gpui::test]
+    fn an_empty_field_knows_where_its_caret_is(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::theme::Theme::dark()));
+        let (input, mut cx) = cx.add_window_view(|_, cx| Input::new("hint", cx));
+        cx.run_until_parked();
+
+        let painted = input.read_with(&cx, |input, _| input.last_bounds.unwrap());
+        let mut caret = || {
+            input.update_in(&mut cx, |input, window, cx| {
+                input.bounds_for_range(0..0, painted, window, cx).unwrap()
+            })
+        };
+        let empty = caret();
+        assert_eq!(empty.origin, painted.origin);
+        assert_eq!(empty.size.height, painted.size.height);
+
+        input.update_in(&mut cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            assert_eq!(
+                input.bounds_for_range(0..0, painted, window, cx),
+                Some(empty)
+            );
+        });
     }
 }

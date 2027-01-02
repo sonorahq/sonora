@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Pixels, Point, Render, ScrollEvent,
-    ScrollHandle, SharedString, Task, WeakEntity, Window, div, point, px,
+    AnyElement, App, ClickEvent, Context, Entity, Pixels, Point, Render, ScrollEvent, ScrollHandle,
+    SharedString, Task, WeakEntity, Window, div, point, px,
 };
 
 use crate::chrome::Chrome;
@@ -15,13 +15,13 @@ use i18n::t;
 use music::features::{ArtistBios, BannerShape, Playcounts};
 use music::{ItemId, ReleaseType, SavedArtist, Track};
 use router::{Destination, navigate};
-use state::{AppSettings, ArtistDetail, Origin, Playback, Shelf, Sonora};
+use state::{AppSettings, ArtistDetail, Origin, Playback, PlaybackStatus, Shelf, Sonora};
 use ui::ActiveTheme as _;
 use ui::Listing as _;
 use ui::{
-    Button, CELL_PADDING, Card, Deck, Label, MIN_CONTENT, Mode, Pending, Picker, Pin, PinKind,
-    Popovers, Popup, Scrollbar, Steady, TabBar, TableDelegate, TableEvent, TableState, Text,
-    scrolled, snapped,
+    Button, CELL_PADDING, Card, Deck, Emphasis, Emphasized as _, Label, MIN_CONTENT, Mode, Pending,
+    Picker, Pin, PinKind, Popovers, Popup, Scrollbar, Steady, TabBar, TableDelegate, TableEvent,
+    TableState, Text, scrolled, snapped,
 };
 
 use crate::chrome::tools;
@@ -38,9 +38,7 @@ use crate::shared::picks::Picks;
 use crate::shared::shelved::Shelved;
 use crate::shared::shelves::{CardRail, PagedHead};
 use crate::shared::stage::Stage;
-use crate::shared::tracks::{
-    PlaybackStatus, TrackSource, TrackTable as _, Tracks, playback_status,
-};
+use crate::shared::tracks::{TrackSource, TrackTable as _, Tracks};
 use crate::shared::trouble;
 use crate::shared::unfold::unfold;
 
@@ -207,10 +205,10 @@ impl ArtistView {
             cx.notify();
         })
         .detach();
-        let current_playback = playback_status(&playback, cx);
+        let current_playback = PlaybackStatus::of(playback.read(cx), cx);
         let artist_id = detail.read(cx).id().cloned();
         cx.observe(&playback, |this, playback, cx| {
-            if !this.playback_status.changed(&playback, cx) {
+            if !this.playback_status.follow(playback.read(cx), cx) {
                 return;
             }
             this.table.update(cx, |table, cx| table.refresh(cx));
@@ -346,18 +344,14 @@ impl ArtistView {
                 hero.meta(artist_meta(listeners, followers))
             })
             .when(!silent, |hero| {
-                hero.action(
-                    HeroPlayButton::new(
-                        "play-artist",
-                        self.popular.as_ref().clone(),
-                        self.playback.clone(),
-                    )
-                    .load_origin(self.playing_from(cx)),
+                hero.play(
+                    HeroPlayButton::new("play-artist", self.popular.clone(), self.playback.clone())
+                        .load_origin(self.playing_from(cx)),
                 )
                 .action(
                     HeroPlayButton::shuffle(
                         "shuffle-artist",
-                        self.popular.as_ref().clone(),
+                        self.popular.clone(),
                         self.playback.clone(),
                     )
                     .load_origin(self.playing_from(cx)),
@@ -365,6 +359,7 @@ impl ArtistView {
             })
             .actions(self.favorite_button(cx))
             .actions(overflow)
+            .tools(self.toolbar.clone())
             .circle()
     }
 
@@ -693,6 +688,7 @@ impl ArtistView {
                     .rows(std::iter::repeat_n(height, rows))
                     .gap(gap)
                     .on_measure(move |top, _, _| lead.set(Some(top)))
+                    .replayed()
                     .draw(move |row, _, cx| {
                         let Some(view) = opened.upgrade() else {
                             return div().into_any_element();
@@ -741,7 +737,7 @@ impl ArtistView {
                     Label::new(t!("artist-releases"))
                         .heading("artist-releases-heading", 2)
                         .text_size(theme.text(Text::Title))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .emphasis(Emphasis::Title)
                 })
                 .when(!filters.is_empty(), |this| {
                     let chosen = self.release_filter;
@@ -789,14 +785,16 @@ impl ArtistView {
         )
     }
 
-    /// The recommendation rail under the releases: what the artist guests on. A rail
-    /// still on its way reads as skeletons only while nothing of it is up.
+    /// The recommendation rails under the releases: what the artist guests on, and the artists
+    /// the provider lists as similar. A rail still on its way reads as skeletons only while
+    /// nothing of it is up.
     fn recommended(&self, cx: &mut App) -> Vec<AnyElement> {
         let inset = cx.theme().metrics.inset;
         let detail = self.detail.read(cx);
         let filling = detail.is_filling();
         let appears = detail.appears_on().len();
         let playlists = detail.playlists().len();
+        let similar = detail.similar().len();
         // the playlists the artist put together, where the provider keeps them apart
         let lists = (playlists > 0).then(|| {
             let opened = self.me.clone();
@@ -813,6 +811,25 @@ impl ArtistView {
                 let playlist = held.detail.read(cx).playlists().get(index)?;
                 let id = SharedString::from(format!("artist-playlist-{}", playlist.id));
                 Some(cards::playlist_card(id, playlist, &held.playback, cx))
+            })
+            .into_any_element()
+        });
+        // the artists the provider lists as similar, where it offers them
+        let artists = (similar > 0).then(|| {
+            let opened = self.me.clone();
+            CardRail::new(
+                "artist-similar",
+                2,
+                t!("album-similar-artists"),
+                self.width.get(),
+            )
+            .subject(&self.artist_id)
+            .cards(similar, move |index, _, cx| {
+                let view = opened.upgrade()?;
+                let held = view.read(cx);
+                let artist = held.detail.read(cx).similar().get(index)?;
+                let id = SharedString::from(format!("artist-similar-{}", artist.id));
+                Some(cards::artist_card(id, artist, &held.playback, cx))
             })
             .into_any_element()
         });
@@ -851,6 +868,7 @@ impl ArtistView {
                     )
                 }
             },
+            artists,
         ]
         .into_iter()
         .flatten()
@@ -1057,12 +1075,17 @@ impl Tooled for ArtistView {
         self.toolbar.clone()
     }
 
-    fn tools(&self, _cx: &App) -> Vec<Tool> {
+    fn tools(&self, cx: &App) -> Vec<Tool> {
         let viewed = self.me.clone();
 
-        vec![tools::views(&self.popovers, self.mode, move |mode, cx| {
-            viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
-        })]
+        vec![tools::views(
+            &self.popovers,
+            self.mode,
+            move |mode, cx| {
+                viewed.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+            },
+            cx,
+        )]
     }
 }
 

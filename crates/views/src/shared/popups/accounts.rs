@@ -2,10 +2,13 @@ use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{App, FontWeight, SharedString, Window, div, px};
+use gpui::{App, SharedString, Window, div, px};
 use i18n::t;
 use music::{AccountChoice, AccountChoices, AccountKind};
-use ui::{ActiveTheme as _, Button, Glowing as _, Initials, Modal, Smooth as _, Text};
+use ui::{
+    ActiveTheme as _, Avatar, Button, Emphasis, Emphasized as _, Glowing as _, Modal, Smooth as _,
+    Text,
+};
 
 const AVATAR: gpui::Pixels = px(32.);
 
@@ -101,7 +104,10 @@ impl RenderOnce for AccountPicker {
                             .focusable()
                             .tab_index(0)
                             .focus_visible(|style| style.border_color(theme.primary))
-                            .child(Initials::new(account.name.clone(), AVATAR))
+                            .child(
+                                Avatar::person(account.name.clone(), None::<SharedString>)
+                                    .size(AVATAR),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -110,7 +116,7 @@ impl RenderOnce for AccountPicker {
                                     .child(
                                         div()
                                             .min_w_0()
-                                            .font_weight(FontWeight::MEDIUM)
+                                            .emphasis(Emphasis::Name)
                                             .child(ui::ClippedText::new("name", account.name)),
                                     )
                                     .when_some(account.detail, |this, detail| {

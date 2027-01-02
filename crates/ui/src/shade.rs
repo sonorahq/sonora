@@ -1,35 +1,31 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Corners, Div, Element, ElementId, GlobalElementId, Hsla,
-    InspectorElementId, LayerFilter, LayoutId, Pixels, Position, Style, Window, div,
-    linear_color_stop, linear_gradient, px,
+    AnyElement, App, Bounds, ContentMask, Context, Corners, Div, Element, ElementId,
+    GlobalElementId, Hsla, InspectorElementId, LayerFilter, LayoutId, Pixels, Position, Render,
+    Style, StyleRefinement, Window, div, linear_color_stop, linear_gradient, px,
 };
 
 use crate::glass::blurring;
 use crate::metrics::snapped;
 use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
-use crate::veil::{VeilEdge, VeilRamp, effects, veil};
+use crate::veil::{VeilEdge, VeilRamp, deepening_veil, effects};
 
 /// How far below what is pinned the shade runs out.
 pub const SHADE_TAIL: Pixels = px(44.);
 /// How hard the shade blurs what passes under it, enough that no letter under the pinned text can
 /// still be read.
 const BLUR: Pixels = px(20.);
-/// How far below the pinned text the blur ends, so the text keeps as much room under it as over
-/// it.
-const BLUR_TAIL: Pixels = px(18.);
-/// How far up from its foot the blur takes to come in whole, long enough that no line shows where
-/// it begins.
-const BLUR_RISE: Pixels = px(44.);
+/// How far below the pinned text the blur ends. Only its lightest part lies there, so what stands
+/// under the text still reads.
+const BLUR_TAIL: Pixels = px(28.);
+/// How far up from its foot the blur takes to grow to its widest.
+const BLUR_RISE: Pixels = px(72.);
 /// How much of the page's colour lies over the blur at most, so the text on it keeps its contrast
 /// over a bright cover while the blur still shows through.
-const TINT: f32 = 0.65;
+const TINT: f32 = 0.82;
 /// How far up from the foot of the blur the colour takes to reach [`TINT`].
 const TINT_RISE: Pixels = px(76.);
-/// How early in its rise the colour gains most of its strength, as the exponent in
-/// `1 - (1 - t)^TINT_EASE`.
-const TINT_EASE: f32 = 2.2;
 /// How many straight pieces the haze runs out in, since a gradient only runs straight between
 /// two stops.
 const PIECES: usize = 8;
@@ -65,14 +61,24 @@ impl Shade {
         })
     }
 
+    /// Whether the veil blurs the page rather than only fading it.
+    fn blurs(cx: &App) -> bool {
+        blurring(cx) && effects()
+    }
+
+    /// How far down the veil reaches.
+    fn foot(self, cx: &App) -> Pixels {
+        match Self::blurs(cx) {
+            true => self.depth + self.tail.min(BLUR_TAIL),
+            false => self.depth + self.tail,
+        }
+    }
+
     /// The veil's blur and colour, `width` wide.
     fn lay(self, width: Pixels, corners: Corners<Pixels>, window: &Window, cx: &App) -> Div {
         let page = cx.theme().background;
-        let blurs = blurring(cx) && effects();
-        let foot = match blurs {
-            true => self.depth + self.tail.min(BLUR_TAIL),
-            false => self.depth + self.tail,
-        };
+        let blurs = Self::blurs(cx);
+        let foot = self.foot(cx);
         div()
             .relative()
             .w(width)
@@ -80,9 +86,9 @@ impl Shade {
             .when(self.strength < 1., |this| this.opacity(self.strength))
             .when(blurs && foot > Pixels::ZERO, |this| {
                 let whole = (foot - BLUR_RISE).max(Pixels::ZERO);
-                this.child(veil(
+                this.child(deepening_veil(
                     VeilEdge::Top,
-                    VeilRamp::Shelf(whole / foot),
+                    whole / foot,
                     foot,
                     BLUR,
                     page,
@@ -120,7 +126,7 @@ impl Shade {
                 false => 1.,
             };
             color.opacity(match blurs {
-                true => TINT * (1. - (1. - across).powf(TINT_EASE)),
+                true => TINT * VeilRamp::Gentle.at(across),
                 false => VeilRamp::Gentle.at(across),
             })
         };
@@ -160,12 +166,30 @@ impl Shade {
 /// pixel, which would show the seams between the strips it is made of.
 ///
 /// With blurs on it blurs the content and tints it with the page's colour, which costs a blur
-/// pass for each of the two columns of [`veil`]. Without them the page's colour covers it.
+/// pass for each blur [`deepening_veil`] stacks. Without them the page's colour covers it.
 pub struct ShadeVeil {
     shade: Shade,
     /// How round the top corners of the viewport are.
     corners: Corners<Pixels>,
     drawn: Option<AnyElement>,
+}
+
+/// What a [`ShadeVeil`] draws, kept from frame to frame. A veil is hundreds of strips that stay
+/// the same while the page scrolls under it, so they are laid out only once its shape changes. A
+/// change of the theme or of the blur setting draws the whole window anew, veil included.
+#[derive(PartialEq)]
+struct Veiled {
+    shade: Shade,
+    corners: Corners<Pixels>,
+    width: Pixels,
+}
+
+impl Render for Veiled {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        tests::LAID.with(|laid| laid.set(laid.get() + 1));
+        self.shade.lay(self.width, self.corners, window, cx)
+    }
 }
 
 impl Element for ShadeVeil {
@@ -204,9 +228,22 @@ impl Element for ShadeVeil {
         cx: &mut App,
     ) {
         let view = window.content_mask().bounds;
-        let mut veil = self
-            .shade
-            .lay(view.size.width, self.corners, window, cx)
+        let wanted = || Veiled {
+            shade: self.shade,
+            corners: self.corners,
+            width: view.size.width,
+        };
+        let veiled = window.use_keyed_state("shade-veil", cx, |_, _| wanted());
+        let stale = veiled.update(cx, |veiled, _| {
+            let wanted = wanted();
+            let stale = *veiled != wanted;
+            *veiled = wanted;
+            stale
+        });
+        let foot = self.shade.foot(cx);
+        let mut veil = veiled
+            .cached(StyleRefinement::default().w(view.size.width).h(foot))
+            .stale(stale)
             .into_any_element();
         veil.prepaint_as_root(view.origin, view.size.into(), window, cx);
         self.drawn = Some(veil);
@@ -320,5 +357,71 @@ impl Element for Shaded {
             ),
             false => self.child.paint(window, cx),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui::{ScrollHandle, TestAppContext, VisualTestContext, point};
+
+    use super::*;
+    use crate::theme::Theme;
+
+    thread_local! {
+        /// How many times a veil laid itself out.
+        pub(super) static LAID: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// A tall page scrolled under a veil of `depth`.
+    struct Veil {
+        scroll: ScrollHandle,
+        depth: Pixels,
+    }
+
+    impl Render for Veil {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let shade = Shade {
+                depth: self.depth,
+                tail: SHADE_TAIL,
+                strength: 1.,
+            };
+            div()
+                .id("page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().h(px(5000.)))
+                .children(shade.veil(Corners::default(), cx))
+        }
+    }
+
+    #[gpui::test]
+    async fn a_scroll_draws_the_veil_it_already_laid_out(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::dark()));
+        let (view, ref mut cx) = cx.add_window_view(|_, _| Veil {
+            scroll: ScrollHandle::new(),
+            depth: px(60.),
+        });
+        let laid = |change: fn(&mut Veil), cx: &mut VisualTestContext| {
+            let before = LAID.with(Cell::get);
+            view.update(cx, |veil, cx| {
+                change(veil);
+                cx.notify();
+            });
+            cx.run_until_parked_with_frame();
+            LAID.with(Cell::get) - before
+        };
+        laid(|_| {}, cx);
+
+        let scrolled = |veil: &mut Veil| {
+            let y = veil.scroll.offset().y - px(37.);
+            veil.scroll.set_offset(point(px(0.), y));
+        };
+        assert_eq!(laid(scrolled, cx), 0);
+        assert_eq!(laid(scrolled, cx), 0);
+        assert_eq!(laid(|veil| veil.depth = px(90.), cx), 1);
+        assert_eq!(laid(scrolled, cx), 0);
     }
 }

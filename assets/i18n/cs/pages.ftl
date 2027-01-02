@@ -3,10 +3,8 @@ members-empty = Spusť Relaci nebo se k nějaké připoj a uvidíš, kdo poslouc
 members-picked = Zařadil skladbu, která teď hraje
 
 # login
-login-restoring = Kontroluji uloženou relaci…
 login-authorizing = Čekám na autorizaci v prohlížeči…
 login-browser-confirmed = Přihlášení je dokončeno. Můžeš se vrátit do Sonory.
-login-signed-in = Přihlášeno jako { $name }
 login-failed-title = Přihlášení se nezdařilo
 login-window-title = Přihlásit se k { $provider }
 login-problem-region = Spotify neotevře relaci ze země, ve které právě jsi. Přihlas se ze své domovské země, nebo změň zemi na svém účtu Spotify.
@@ -62,10 +60,6 @@ login-library-title = Vyber hudební knihovnu
 login-library-detail = Tento server má víc než jednu hudební knihovnu. Vyber tu, kterou má Sonora zobrazovat.
 login-choose-title = Přihlásit se k { $provider }
 login-choose-detail = Vyber způsob přihlášení k { $provider }.
-login-providers = Hudební služby
-login-welcome-title = Vítej v Sonoře
-login-welcome-detail = Další služby můžeš přidat později v Nastavení.
-login-or = nebo
 login-offline-title = Offline
 login-offline-use = Pokračovat offline
 

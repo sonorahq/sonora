@@ -102,6 +102,11 @@ const SECTIONS: &[Section] = &[
         open: false,
     },
     Section {
+        table: "account",
+        comment: "The Sonora account",
+        open: false,
+    },
+    Section {
         table: "discord",
         comment: "The Discord status",
         open: false,

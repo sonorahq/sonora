@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use account::connect::Login;
 use anyhow::Error;
 use archive::catalog::CatalogSource;
-use gpui::{Context, Entity, EventEmitter, Task};
+use gpui::{App, Context, Entity, EventEmitter, Task};
 use i18n::t;
 use logic::session::{BACKOFF, Failure, HEARTBEAT, offline_mode};
+use music::cover::signed::Covers;
 use music::features::{Downloads, Qualities};
 use music::link::Linked;
 use music::{
@@ -19,6 +21,7 @@ use music::{
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
 
+use crate::queue::Owner;
 use crate::settings::AppSettings;
 use crate::{Io, Network, Outcome, Scan, Shelf, Target, Toast, Toasts, join};
 /// How often the sign-in window is asked whether the user is through.
@@ -56,6 +59,11 @@ pub enum SessionEvent {
     WentOffline,
     LocalChanged,
 }
+
+/// Sent with the slug of an account that was signed out, in use or not, so what was kept for it
+/// on disk goes with it. [`SessionEvent::SignedOut`] is heard once the session may already be on
+/// another account, so it cannot name the one that ended.
+pub struct AccountRemoved(pub &'static str);
 
 #[derive(Clone, Copy)]
 enum SecretInput {
@@ -120,6 +128,8 @@ pub struct Session {
     passed: Vec<usize>,
     error: Option<(usize, Failure)>,
     settings: Entity<AppSettings>,
+    /// What signs the covers of the listener's own servers, forgotten with the account.
+    covers: Arc<Covers>,
     client: Option<Arc<dyn MusicApi>>,
     catalog: Option<Arc<CatalogSource>>,
     playback: Option<Arc<dyn PlaybackFactory>>,
@@ -169,6 +179,7 @@ pub struct Session {
 }
 
 impl EventEmitter<SessionEvent> for Session {}
+impl EventEmitter<AccountRemoved> for Session {}
 
 impl Session {
     pub fn new(
@@ -187,9 +198,10 @@ impl Session {
             })
             .collect();
         let local_folders = settings.read(cx).local_folders().to_vec();
+        let local_only = remembered.as_deref() == Some(local_provider.slug());
         // a further account signed out since leaves its slug behind, and its provider's first
         // account takes over, handing on from there like any account that cannot be opened
-        let active = remembered.as_deref().and_then(|remembered| {
+        let known = remembered.as_deref().and_then(|remembered| {
             providers
                 .iter()
                 .position(|provider| provider.slug() == remembered)
@@ -204,6 +216,11 @@ impl Session {
                         .flatten()
                 })
         });
+        // with no provider to go back to, an account that is still stored opens
+        let active = match local_only {
+            true => None,
+            false => known.or_else(|| first_stored(&providers)),
+        };
         let local_playback = local_provider.playback_factory();
         let mut session = Self {
             state: SessionState::SignedOut,
@@ -214,6 +231,7 @@ impl Session {
             passed: Vec::new(),
             error: None,
             settings,
+            covers: Arc::default(),
             client: None,
             catalog: None,
             playback: None,
@@ -226,7 +244,7 @@ impl Session {
             input: None,
             window: None,
             window_task: None,
-            local_only: remembered.as_deref() == Some(local_provider.slug()),
+            local_only,
             local_provider,
             local_order: local_folders.clone(),
             local_folders,
@@ -255,6 +273,11 @@ impl Session {
 
     pub fn state(&self) -> &SessionState {
         &self.state
+    }
+
+    /// What signs the covers a list on disk keeps without their sign-in.
+    pub fn covers(&self) -> Arc<Covers> {
+        self.covers.clone()
     }
 
     /// The signed-in account that can use a matching Soloist pairing.
@@ -581,8 +604,19 @@ impl Session {
         if self.awaiting == Some(index) {
             self.cancel_sign_in(cx);
         }
-        self.providers[index].sign_out();
+        self.remove_account(index, cx);
         cx.notify();
+    }
+
+    /// Signs the account at `index` out and has everything kept for it dropped.
+    fn remove_account(&mut self, index: usize, cx: &mut Context<Self>) {
+        let provider = &self.providers[index];
+        provider.sign_out();
+        self.covers.forget(provider.slug());
+        self.settings.update(cx, |settings, cx| {
+            settings.set_account(provider.slug(), None, cx);
+        });
+        cx.emit(AccountRemoved(provider.slug()));
     }
 
     pub fn switch(&mut self, slug: &str, cx: &mut Context<Self>) {
@@ -648,17 +682,89 @@ impl Session {
         Some(provider.name())
     }
 
+    /// The provider in use.
+    pub(crate) fn provider(&self) -> Option<Arc<dyn MusicProvider>> {
+        Some(self.providers[self.active?].clone())
+    }
+
     pub fn provider_slug(&self) -> Option<&'static str> {
         let provider = &self.providers[self.active?];
         Some(provider.slug())
     }
 
-    /// The scope that owns the saved play queue, including a local-only run.
-    pub(crate) fn playback_slug(&self) -> Option<&'static str> {
-        match self.local_only {
-            true => Some(self.local_slug()),
-            false => self.provider_slug(),
+    /// Whose queue plays now: the account in use with its server, channel and chosen libraries,
+    /// or the music folders in an offline run. `None` while there is no account.
+    pub(crate) fn queue_owner(&self) -> Option<Owner> {
+        if self.local_only {
+            return Some(Owner {
+                provider: self.local_slug().to_owned(),
+                ..Owner::default()
+            });
         }
+        let provider = &self.providers[self.active?];
+        let account = match &self.state {
+            SessionState::SignedIn(profile) => Some(profile.id.clone()),
+            _ => None,
+        };
+        let identity = provider
+            .identities()
+            .into_iter()
+            .find(|identity| identity.active)
+            .map(|identity| identity.account.id);
+        let libraries = provider.has_libraries().then(|| {
+            let mut libraries: Vec<i64> = provider
+                .chosen_libraries()
+                .iter()
+                .map(|library| library.id)
+                .collect();
+            libraries.sort_unstable();
+            libraries
+        });
+        Some(Owner {
+            provider: provider.slug().to_owned(),
+            account,
+            identity,
+            server: provider.location(),
+            libraries,
+        })
+    }
+
+    /// The account in use, as other devices compare it. `None` in an offline run and while there is
+    /// no account.
+    pub(crate) fn login(&self, cx: &App) -> Option<Login> {
+        let index = self.active.filter(|_| !self.local_only)?;
+        match &self.state {
+            SessionState::SignedIn(_) | SessionState::Offline(_) => Some(self.login_at(index, cx)),
+            _ => None,
+        }
+    }
+
+    /// Every account this device is signed in to, with its slug.
+    pub(crate) fn logins(&self, cx: &App) -> Vec<(&'static str, Login)> {
+        (0..self.providers.len())
+            .filter(|&index| self.providers[index].stored())
+            .map(|index| (self.providers[index].slug(), self.login_at(index, cx)))
+            .collect()
+    }
+
+    fn login_at(&self, index: usize, cx: &App) -> Login {
+        let provider = &self.providers[index];
+        let account = match &self.state {
+            SessionState::SignedIn(profile) if self.active == Some(index) => {
+                Some(account_key(profile))
+            }
+            _ => self.settings.read(cx).account_of(provider.slug()),
+        };
+        Login::of(provider.as_ref(), account)
+    }
+
+    /// The name of the provider of this `kind`.
+    pub(crate) fn name_of(&self, kind: &str) -> Option<&'static str> {
+        let provider = self
+            .providers
+            .iter()
+            .find(|provider| provider.kind() == kind)?;
+        Some(provider.name())
     }
 
     /// Builds the active provider's reachability check for execution on tokio.
@@ -899,7 +1005,7 @@ impl Session {
         Ok(())
     }
 
-    /// Opens the active provider's stored sign-in. With no provider remembered the sign-in page
+    /// Opens the active provider's stored sign-in. With no provider active the sign-in page
     /// comes up. An account that cannot be opened hands over to the next provider with an
     /// account stored and then to a guest session.
     pub fn restore(&mut self, cx: &mut Context<Self>) {
@@ -1318,12 +1424,15 @@ impl Session {
         }
     }
 
+    /// Signs the account in use out and moves on to another stored one. An offline run has no
+    /// account to forget, so it only ends. The sign-in page comes up once nothing is stored.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         if self.local_only {
             self.settings
                 .update(cx, |settings, cx| settings.set_provider(None, cx));
             self.release(cx);
-            return;
+            self.active = first_stored(&self.providers);
+            return self.restore(cx);
         }
         let target = self.active.or(self.awaiting);
         let pending = self.awaiting;
@@ -1331,7 +1440,7 @@ impl Session {
             self.providers[awaiting].abandon();
         }
         if let Some(index) = target {
-            self.providers[index].sign_out();
+            self.remove_account(index, cx);
         }
         self.release(cx);
         let remaining = self.providers.iter().enumerate().find(|(index, provider)| {
@@ -1434,9 +1543,13 @@ impl Session {
         self.error = self.error.take().filter(|(failed, _)| *failed != index);
         self.passed.clear();
         let slug = self.providers[index].slug();
+        self.covers.open(slug);
         self.keep_spares();
         self.settings.update(cx, |settings, cx| {
             settings.set_provider(Some(slug), cx);
+        });
+        self.settings.update(cx, |settings, cx| {
+            settings.set_account(slug, Some(account_key(&session.profile)), cx);
         });
         self.catalog = Some(self.streaming_catalog(session.api.clone(), &session.features));
         self.client = Some(session.api);
@@ -1863,6 +1976,17 @@ impl Session {
         cx.notify();
         cx.emit(SessionEvent::LocalChanged);
     }
+}
+
+/// The first provider in the list with an account stored.
+fn first_stored(providers: &[Arc<dyn MusicProvider>]) -> Option<usize> {
+    providers.iter().position(|provider| provider.stored())
+}
+
+/// What tells the account of `profile` from others of its provider. The id its history is filed under can be
+/// the same for several accounts, and an account without a page has nothing else.
+fn account_key(profile: &UserProfile) -> &str {
+    profile.page.as_deref().unwrap_or(&profile.id)
 }
 
 /// The folder's own name for a toast, or the whole path when it has none, such as `/`.

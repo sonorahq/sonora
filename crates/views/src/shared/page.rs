@@ -14,7 +14,8 @@ use ui::{
 
 use crate::chrome::{Chrome, inner_corners};
 use crate::shared::hero::{FoldHeights, PageHero};
-use crate::shared::stage::{Fold, Passing, Stage, Stand, StickyHero};
+use crate::shared::pinned::{Pinned, Pose};
+use crate::shared::stage::{Fold, Passing, Stage, Stand};
 
 /// How long after the page last moved its glass still blurs the cheaper way, which outlasts
 /// the gap between two frames of a slow scroll.
@@ -53,6 +54,8 @@ pub(crate) struct Page {
     table: Option<(usize, Box<dyn Listing>)>,
     /// The hero pinned over the top of the page.
     sticky: Option<Sticky>,
+    /// The head pinned over the top of a page without a hero, and how tall it stands.
+    head: Option<(Pixels, AnyElement)>,
 }
 
 /// One child of a page, in order.
@@ -101,6 +104,7 @@ impl Page {
             parts: Vec::new(),
             table: None,
             sticky: None,
+            head: None,
         }
     }
 
@@ -144,6 +148,15 @@ impl Page {
             rise,
             heights,
         });
+        self
+    }
+
+    /// Pins `head` over the top of the page, `height` tall at every scroll, for a page with a
+    /// name and tools but no hero. The page keeps no padding of its own above it.
+    pub(crate) fn pinned_head(mut self, height: Pixels, head: impl IntoElement) -> Self {
+        self.parts
+            .push(Part::Element(div().h(height).into_any_element()));
+        self.head = Some((height, head.into_any_element()));
         self
     }
 
@@ -262,12 +275,13 @@ impl Page {
         let height = laid.map_or(Pixels::MAX, |table| table.size.height);
         let passed = scrolled(scroll) - lead - above + covered;
         let mut viewport = Viewport::measured(passed, scroll.bounds().size.height, window)
-            .covered(Chrome::foot_room(Pixels::ZERO, cx));
+            .covered(Chrome::bottom(cx));
         // Measured whole first, since a hero taller than a short window leaves the rows less
         // than nothing, which is no reason to take the window for not laid out yet. The height
         // stays below zero then: the table finds the window's bottom edge from it.
         viewport.height -= covered;
         viewport.covered_top = covered;
+        viewport.unplaced = laid.is_none();
         table.set_viewport(viewport, cx);
         Stand {
             gap: -passed,
@@ -312,7 +326,8 @@ impl RenderOnce for Page {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let lead = self.lead(window);
         let sticky = self.sticky.take();
-        if sticky.is_some() || self.table.is_some() {
+        let pinned = self.head.take();
+        if sticky.is_some() || pinned.is_some() || self.table.is_some() {
             self.coarsen_while_scrolling(window, cx);
         }
         // The table's rows land on whole pixels, and the hero has to follow the scroll they
@@ -320,7 +335,16 @@ impl RenderOnce for Page {
         if self.table.is_some() {
             self.bar.read(cx).quantize(window);
         }
-        let fold = sticky.as_ref().map(|sticky| self.fold(sticky, lead, cx));
+        let fold = match (&sticky, &pinned) {
+            (Some(sticky), _) => Some(self.fold(sticky, lead, cx)),
+            (None, Some((height, _))) => {
+                let bar = self.bar.read(cx);
+                let scroll = bar.offset() - bar.presentation().y;
+                let fold = Fold::at(scroll, Pixels::ZERO, *height, *height, false);
+                Some((fold, Pixels::ZERO))
+            }
+            (None, None) => None,
+        };
         let folding = sticky.as_ref().and_then(|sticky| sticky.folding(lead, cx));
         let room = folding
             .as_ref()
@@ -331,7 +355,8 @@ impl RenderOnce for Page {
         }
         // A glide springs the page between frames of its own, and the hero follows each.
         if fold.is_some() && self.bar.read(cx).presentation().y != Pixels::ZERO {
-            window.request_animation_frame();
+            let view = window.current_view();
+            window.on_next_frame(move |window, cx| window.notify_scrolled(view, cx));
         }
         let covered = fold.map_or(Pixels::ZERO, |(fold, _)| fold.covered);
         let stand = match &self.table {
@@ -351,9 +376,10 @@ impl RenderOnce for Page {
         let head = stand.map_or(Pixels::ZERO, |stand| stand.head);
         // Under a pinned hero the scrollbar starts below the compact header, and below the
         // table's head that sticks under it, the same at every step of the fold.
-        let top = match &sticky {
-            Some(sticky) => sticky.heights.compact + head,
-            None => head.max(Chrome::sheet_corners(cx).top_right),
+        let top = match (&sticky, &pinned) {
+            (Some(sticky), _) => sticky.heights.compact + head,
+            (None, Some((height, _))) => *height + head,
+            (None, None) => head.max(Chrome::sheet_corners(cx).top_right),
         };
         let sides = match self.snapped {
             true => Chrome::snapped_sides(self.side, window, cx),
@@ -425,19 +451,39 @@ impl RenderOnce for Page {
         let veil = fold
             .filter(|_| !passing.tabled)
             .and_then(|_| passing.shade.veil(corners, cx));
-        let hero = sticky.zip(fold).map(|(sticky, (fold, above))| {
-            div().size_full().children(veil).child(StickyHero::new(
-                sticky.hero,
-                fold,
-                above,
-                &self.bar,
-                sides,
-            ))
+        let hero = match (sticky, pinned, fold) {
+            (Some(sticky), _, Some((fold, above))) => {
+                let pose = Pose {
+                    top: fold.top,
+                    height: fold.height,
+                    progress: fold.progress,
+                    above,
+                    sides,
+                };
+                Some((
+                    sticky.hero.folded(fold.progress, above).into_any_element(),
+                    pose,
+                ))
+            }
+            (None, Some((height, head)), _) => {
+                let pose = Pose {
+                    top: Pixels::ZERO,
+                    height,
+                    progress: 0.,
+                    above: Pixels::ZERO,
+                    sides,
+                };
+                Some((head, pose))
+            }
+            _ => None,
+        }
+        .map(|(content, pose)| {
+            let pinned = Pinned::new(self.id.clone(), content, pose, &self.bar);
+            div().size_full().children(veil).child(pinned)
         });
         let scroller = self
             .scroller
             .bottom_inset(Chrome::track_bottom(cx))
-            .foot_room(Chrome::foot_room(Pixels::ZERO, cx))
             .top_inset(top)
             .children(parts)
             .when(tabled, Scroller::manual_presentation)

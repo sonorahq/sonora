@@ -1,9 +1,12 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, FontWeight, Render, SharedString, Window, div, svg};
+use gpui::{AnyElement, App, Context, Entity, Render, SharedString, Window, div, svg};
 use i18n::t;
 use state::{Change, Equalizer, FLOAT_BITS, OutputLevel, Signal};
-use ui::{ActiveTheme as _, Button, Label, LevelMeter, Perch, Text, Tipped as _};
+use ui::{
+    ActiveTheme as _, Button, Emphasis, Emphasized as _, Label, LevelMeter, Perch, Text,
+    Tipped as _,
+};
 
 use super::rows::figure;
 
@@ -217,7 +220,7 @@ impl Render for OutputMeter {
                     .spoken("equalizer-overload")
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::MEDIUM)
+                    .emphasis(Emphasis::Tag)
                     .text_color(theme.danger),
                 )
                 .when(warning.fixable, |this| {

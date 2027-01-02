@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+account.workspace = true
 gpui.workspace = true
 i18n.workspace = true
 icons.workspace = true
@@ -24,6 +25,7 @@ dirs.workspace = true
 unicode-bidi.workspace = true
 unicode-segmentation.workspace = true
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
 
 [lints]

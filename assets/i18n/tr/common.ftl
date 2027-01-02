@@ -76,7 +76,6 @@ nav-back = Geri
 nav-forward = İleri
 nav-trail = Gezinme geçmişi
 nav-sidebar = Kenar çubuğunu aç veya kapat
-nav-sidebar-right = Şarkı sözlerini ve sırayı göster veya gizle
 nav-pinned = Sabitlenenler
 nav-unpin = Sabitlemeyi kaldır
 nav-pin-hint = Sabitlemek için buraya bırak

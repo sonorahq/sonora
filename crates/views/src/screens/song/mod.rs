@@ -15,8 +15,8 @@ use std::time::Duration;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, MouseDownEvent, Pixels,
-    Point, Render, SharedString, WeakEntity, Window, div, relative, rems,
+    AnyElement, App, ClickEvent, Context, Div, Entity, MouseDownEvent, Pixels, Point, Render,
+    SharedString, WeakEntity, Window, div, relative, rems,
 };
 use i18n::t;
 use input::ToggleComments;
@@ -300,7 +300,11 @@ impl SongView {
         cx: &Context<Self>,
     ) -> (Div, Option<AnyElement>) {
         let gap = ACTION_GAP.to_pixels(window.rem_size());
-        let play = HeroPlayButton::new("play-song", vec![track.clone()], self.playback.clone());
+        let play = HeroPlayButton::new(
+            "play-song",
+            Rc::new(vec![track.clone()]),
+            self.playback.clone(),
+        );
         let like = self.like_button(track, cx);
 
         let taken = play.width(window, cx)
@@ -1076,9 +1080,5 @@ fn copy_lyrics(lyrics: Lyrics, cx: &mut App) {
         Toasts::show(Outcome::Info, "lyrics-missing", cx);
         return;
     }
-    cx.write_clipboard(
-        gpui::ClipboardKind::Standard,
-        ClipboardItem::new_string(text),
-    );
-    Toasts::show(Outcome::Done, "toast-lyrics-copied", cx);
+    crate::shared::copy_text(text, "toast-lyrics-copied", cx);
 }

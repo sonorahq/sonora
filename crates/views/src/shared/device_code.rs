@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, FontWeight, SharedString, div};
+use gpui::{App, SharedString, div};
 use ui::ActiveTheme as _;
-use ui::{Button, Label, Text};
+use ui::{Button, Emphasis, Emphasized as _, Label, Text};
 
 use crate::shared::copy_text;
 
@@ -20,7 +20,7 @@ pub(crate) fn device_code(code: String, cx: &App) -> impl IntoElement {
             Label::new(SharedString::from(code.clone()))
                 .spoken("device-code")
                 .text_size(theme.text(Text::Title))
-                .font_weight(FontWeight::BOLD),
+                .emphasis(Emphasis::Figures),
         )
         .child(
             Button::new("copy-code")

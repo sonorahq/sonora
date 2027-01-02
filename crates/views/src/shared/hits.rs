@@ -6,17 +6,16 @@ use gpui::{AnyElement, App, Entity, SharedString, div};
 use i18n::t;
 use music::TrackId;
 use router::{Destination, navigate};
-use state::{Hit, Kind, Origin, Peek, Picked as _, Playback, Shelf, Sonora, Spot};
+use state::{Hit, Kind, Origin, Peek, Picked as _, Playback, PlaybackStatus, Shelf, Sonora, Spot};
 use ui::{ActiveTheme as _, Card, InlineLink, InlineLinks, Pinnable, Text, Theme, clock, tabular};
 
-use crate::shared::account::{PERSON, account_page};
+use crate::shared::account::account_page;
 use crate::shared::ahead::{CardAhead as _, rest};
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelved::routed;
 use crate::shared::station_menu::tune_all;
-use crate::shared::tracks::playback_status;
 
 const BULLET: SharedString = SharedString::new_static("·");
 
@@ -111,8 +110,7 @@ impl HitCard for Hit {
                 .fallback(ui::PinKind::Station.icon()),
             Hit::Account(account) => Card::new(("account", place), account.name.clone())
                 .cover(account.avatar.clone())
-                .fallback(PERSON)
-                .circle()
+                .person()
                 .underline(),
         };
 
@@ -170,7 +168,7 @@ impl HitActions for Hit {
         self.remember(cx);
         let current = self
             .plays()
-            .is_some_and(|id| Some(id) == playback_status(playback, cx).0);
+            .is_some_and(|id| PlaybackStatus::of(playback.read(cx), cx).holds(&id));
         match self {
             Hit::Song(track) => playback.update(cx, |playback, cx| match current {
                 true => playback.toggle_play(cx),

@@ -4,7 +4,7 @@ settings-search-results = Результати пошуку
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Сервіси
+settings-page-providers = Акаунт і бібліотека
 settings-page-appearance = Вигляд
 settings-page-player-bar = Панель плеєра
 settings-player-bar-layout = Розташування
@@ -227,14 +227,14 @@ settings-discord-anonymous-detail = Повідомляє лише те, що г�
 settings-discord-hide-on-connect = Ховати під час Spotify Connect
 settings-discord-hide-on-connect-detail = Залишає статус самому Spotify, поки Sonora грає як пристрій Spotify або грає інший пристрій
 settings-discord-buttons = Кнопки
-settings-discord-buttons-detail = Посилання під статусом, які можуть відкрити друзі: на трек у його сервісі й на Sonora
+settings-discord-buttons-detail = Посилання під статусом, які можуть відкрити друзі: на трек на sono.rs і на Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Попередній перегляд статусу Discord
 settings-discord-preview-listening = Слухає { $name }
 settings-discord-preview-music = Музика
 settings-discord-preview-elapsed = Минуло { $time }
-settings-discord-preview-listen-on = Слухати в { $provider }
+settings-discord-preview-open-on = Відкрити на sono.rs
 settings-discord-preview-hint = Натисніть назву, значок або кнопку, щоб змінити їх
 
 # the Discord status when the track is left out of it
@@ -425,8 +425,6 @@ settings-romanized-lyrics-detail = Показувати локально зіб�
 settings-romanization-writing-systems = Системи письма
 settings-lyrics-priority = Пріоритет джерел
 settings-lyrics-priority-detail = Sonora показує синхронізований текст із найвищого джерела, яке його має
-settings-lyrics-word-synced-first = Спершу тексти з таймінгами слів
-settings-lyrics-word-synced-first-detail = Показувати текст із таймінгами слово за словом першим, навіть якщо його джерело нижче у списку
 settings-lyrics-providers-detail = Виберіть сервіси для пошуку текстів пісень
 settings-lyrics-providers-selected = { $count ->
     [one] Вибрано { $count } джерело
@@ -452,7 +450,25 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Віддалене керування Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Сесії
-settings-sessions-button = Показувати кнопку сесій
+settings-account = Акаунт Sonora
+settings-account-pitch = Уся ваша музика в одній історії
+settings-account-browser = Продовжити в браузері
+settings-account-connecting = З'єднання…
+settings-account-waiting-browser = Очікування браузера…
+settings-account-custom = Власний сервер
+settings-account-continue = Продовжити
+settings-account-syncing = Синхронізація…
+settings-account-synced = Історію синхронізовано
+settings-account-waiting = Немає з'єднання із сервером. Повторна спроба…
+settings-account-profile = Переглянути профіль
+settings-account-leave = Вийти з акаунта Sonora
+settings-account-no-server = Введіть адресу сервера
+settings-account-bad-address = Це не адреса сервера
+settings-account-bad-server = На цей сервер не можна увійти із Sonora
+settings-account-busy = Забагато спроб. Спробуйте пізніше
+settings-account-expired = Час на вхід минув. Спробуйте ще раз
+settings-account-unreachable = Не вдалося з'єднатися із сервером
+settings-account-unsaved = Не вдалося зберегти вхід на цьому пристрої
 settings-sessions-official = Використовувати офіційний сервер Sonora Sessions
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Адаптивне контекстне меню
@@ -476,6 +492,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Вкажіть адресу вашого сервера Maloja та вставте один з його API-ключів.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Увійдіть із хендлом Bluesky або іншого сервера ATProto і паролем застосунку, а не паролем від акаунта. Кожне прослуховування публічно зберігається у вашому акаунті, звідки його забирає teal.fm.
+settings-scrobble-favorites = Надсилати улюблене до { $service }
+settings-scrobble-favorites-detail = Надсилається кожен трек, який ви додаєте до улюбленого або прибираєте з нього. Після ввімкнення треки, які вже в улюбленому, не надсилаються.
 settings-scrobble-provider = Скроблити прослуховування { $provider }
 settings-scrobble-provider-detail = Вимкніть, якщо { $provider } уже скроблить у Last.fm, щоб прослуховування не враховувалися двічі
 settings-scrobble-on = Підключено

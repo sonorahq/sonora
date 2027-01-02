@@ -1,18 +1,17 @@
 use gpui::prelude::*;
-use gpui::{App, ElementId, Entity, FontWeight, SharedString, div};
+use gpui::{App, ElementId, Entity, SharedString, div};
 use i18n::t;
 use music::{
     Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Station, Track,
 };
 use router::{Destination, navigate};
-use state::{Folder, Origin, Peek, Playback, Sonora};
-use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
+use state::{Folder, Origin, Peek, Playback, PlaybackStatus, Sonora};
+use ui::{ActiveTheme as _, Card, Emphasis, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
 use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
 use crate::shared::pins::Pinned as _;
-use crate::shared::tracks::track_playback;
 
 const BULLET: SharedString = SharedString::new_static("·");
 /// How many of a release's credits a card lists. Anything past this is clipped by the card's
@@ -32,7 +31,7 @@ pub(crate) fn album_card(
 
 /// Whether `album` is the one playing, as its card shows it.
 pub(crate) fn album_playing(album: &Album, playback: &Entity<Playback>, cx: &App) -> bool {
-    playback.read(cx).engaged(&album_origin(album), cx)
+    PlaybackStatus::of(playback.read(cx), cx).engaged(&album_origin(album))
 }
 
 /// The card `album_card` builds, told whether the album is playing rather than reading
@@ -55,7 +54,7 @@ pub(crate) fn told_album_card(
             SharedString::from(album.artists.clone()),
         ]))
         .cover(cover)
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .underline()
         .bare_meta(released(album, cx.theme()))
         .map(|card| playable(card, origin, playing, playback))
@@ -75,7 +74,7 @@ pub(crate) fn playlist_card(
     cx: &App,
 ) -> Card {
     let origin = Origin::playlist(playlist.id.clone()).named(playlist.name.clone());
-    let playing = playback.read(cx).engaged(&origin, cx);
+    let playing = PlaybackStatus::of(playback.read(cx), cx).engaged(&origin);
     let pin = playlist.pin();
     let opened = SharedString::from(playlist.id.text());
 
@@ -87,7 +86,7 @@ pub(crate) fn playlist_card(
                 .clone()
                 .or_else(|| library_cover(&playlist.id, cx)),
         )
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .underline()
         .meta(ui::ClippedText::new("meta", playlist.owner.clone()))
         .map(|card| playable(card, origin, playing, playback))
@@ -109,7 +108,7 @@ pub(crate) fn station_card(
     cx: &App,
 ) -> Card {
     let origin = Origin::station(station.id.clone()).named(station.name.clone());
-    let playing = playback.read(cx).engaged(&origin, cx);
+    let playing = PlaybackStatus::of(playback.read(cx), cx).engaged(&origin);
     let (pressed, toggled) = (origin.clone(), playback.clone());
     let kind = t!("kind-provider-station");
 
@@ -117,7 +116,7 @@ pub(crate) fn station_card(
         .aria_description(kind.clone())
         .cover(station.cover.clone())
         .fallback(PinKind::Station.icon())
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .meta(ui::ClippedText::new("meta", kind))
         .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| {
@@ -147,7 +146,7 @@ pub(crate) fn folder_card(
         .cover(pin.cover.clone())
         .fallback(PinKind::Folder.icon())
         .when(covered, |card| card.glyph(PinKind::Folder.icon()))
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .underline()
         .meta(ui::ClippedText::new("meta", holding(folder)))
         .press(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
@@ -217,10 +216,13 @@ pub(crate) fn track_card(
 
 /// Whether the track is the one in the player, and whether its play button shows pause.
 pub(crate) fn track_status(track: &Track, playback: &Entity<Playback>, cx: &App) -> (bool, bool) {
-    let (playing, control) = track_playback(playback.read(cx), cx);
-    let current = track.id.is_some() && playing == track.id;
+    let status = PlaybackStatus::of(playback.read(cx), cx);
+    let id = track.id.as_ref();
 
-    (current, current && control == Some(true))
+    (
+        id.is_some_and(|id| status.holds(id)),
+        id.is_some_and(|id| status.plays(id)),
+    )
 }
 
 /// The artists of a track as the small muted links under its name.
@@ -265,7 +267,7 @@ pub(crate) fn item_card(
             let restarted = track.clone();
 
             track_card(id, track, playback, cx)
-                .weight(FontWeight::MEDIUM)
+                .emphasis(Emphasis::Name)
                 .bare_meta(track_artists(
                     SharedString::new_static("item-card-artist"),
                     track,
@@ -290,7 +292,7 @@ pub(crate) fn genre_card(id: impl Into<ElementId>, genre: &Genre) -> Card {
     Card::new(id, SharedString::from(genre.name.clone()))
         .cover(genre.cover.clone())
         .plate()
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .press(move |_, _, cx| navigate(Destination::Genre(opened.clone()), cx))
 }
 
@@ -356,7 +358,7 @@ pub(crate) fn listed(
     cx: &App,
 ) -> Card {
     let theme = *cx.theme();
-    let card = item_card(id, item, playback, cx).weight(FontWeight::NORMAL);
+    let card = item_card(id, item, playback, cx).emphasis(Emphasis::Plain);
 
     match item {
         GenreItem::Track(track) => card
@@ -549,7 +551,7 @@ pub(crate) fn artist_card(
     cx: &App,
 ) -> Card {
     let origin = Origin::artist(artist.id.clone()).named(artist.name.clone());
-    let playing = playback.read(cx).engaged(&origin, cx);
+    let playing = PlaybackStatus::of(playback.read(cx), cx).engaged(&origin);
     let pin = artist.pin();
     let opened = SharedString::from(artist.id.text());
 
@@ -558,7 +560,7 @@ pub(crate) fn artist_card(
         .fallback(ui::PinKind::Artist.icon())
         .aria_description(i18n::lookup("artist-eyebrow", None))
         .circle()
-        .weight(FontWeight::MEDIUM)
+        .emphasis(Emphasis::Name)
         .underline()
         .meta(ui::ClippedText::new(
             "meta",

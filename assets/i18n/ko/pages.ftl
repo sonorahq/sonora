@@ -4,10 +4,8 @@ members-picked = 현재 재생 중인 곡을 대기열에 추가함
 members-listens-on = { $name } ({ $service }에서 듣는 중)
 
 # login
-login-restoring = 저장된 세션 확인 중…
 login-authorizing = 브라우저에서 인증을 기다리는 중…
 login-browser-confirmed = 로그인이 완료되었습니다. Sonora로 돌아가도 됩니다.
-login-signed-in = { $name }(으)로 로그인됨
 login-failed-title = 로그인 실패
 login-window-title = { $provider }에 로그인
 challenge-window-title = { $provider }에 로봇이 아님을 증명
@@ -69,10 +67,6 @@ login-library-title = 음악 라이브러리 선택
 login-library-detail = 이 서버에 두 개 이상의 음악 라이브러리가 있습니다. Sonora에 표시할 라이브러리를 선택하세요.
 login-choose-title = { $provider }에 로그인
 login-choose-detail = { $provider }에 로그인할 방법을 선택하세요.
-login-providers = 음악 서비스
-login-welcome-title = Sonora에 오신 것을 환영합니다!
-login-welcome-detail = 나중에 설정에서 음악 서비스를 더 추가할 수 있습니다.
-login-or = 또는
 login-offline-title = 오프라인
 login-offline-use = 오프라인으로 계속하기
 
@@ -123,6 +117,7 @@ artist-filter-singles = 싱글
 artist-filter-eps = EP
 artist-playlists = 플레이리스트
 artist-appears-on = 참여 앨범
+album-versions = 다른 버전
 album-also-like = 추천 앨범
 album-more-by = { $artist }의 다른 발매작
 album-similar-artists = 비슷한 아티스트
@@ -211,6 +206,7 @@ search-saved =
 song-eyebrow = 곡
 song-view-album = 앨범 보기
 song-on-album = { $album } 수록곡
+song-show-full-album = 전체 앨범 보기
 song-similar = 비슷한 곡
 song-waveform = 파형
 song-yours = 내 활동

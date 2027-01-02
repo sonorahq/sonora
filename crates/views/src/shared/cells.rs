@@ -19,7 +19,7 @@ use ui::{
     STACKED_LEADING, Text, Theme, clock,
 };
 
-use crate::shared::account::{PERSON, contributor_page};
+use crate::shared::account::contributor_page;
 use crate::shared::ahead::LinkAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
@@ -765,12 +765,7 @@ fn portrait(added: &Contributor, row: usize, cx: &App) -> Stateful<Div> {
         .aria_label(SharedString::from(added.name.clone()))
         .flex_none()
         .when_some(contributor_page(added, cx), Link::link)
-        .child(
-            Artwork::new(added.avatar.clone())
-                .circle()
-                .size(FACE)
-                .fallback(PERSON),
-        )
+        .child(Avatar::person(added.name.clone(), added.avatar.clone()).size(FACE))
 }
 
 /// Puts `value` in `frame` and exposes it to screen readers as a label. Empty text stays out of

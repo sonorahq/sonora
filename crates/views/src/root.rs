@@ -1,20 +1,23 @@
+use std::time::Duration;
+
 use gpui::{AnyView, Context, Entity, MouseButton, NavigationDirection, Render, Task};
 use gpui::{App, Font, FontFallbacks, SharedString, StyleRefinement, font, prelude::*};
 use gpui::{Pixels, Window, deferred, div};
 use input::{
     CloseWindow, MinimizeWindow, NavigateBack, NavigateForward, OpenAlbums, OpenArtists,
-    OpenFilter, OpenHistory, OpenHome, OpenPlaylists, OpenRadio, OpenSearch, OpenSettings,
-    OpenSongs, Refresh, ShowMembers, Throttle as _, ToggleComments, ToggleFullscreen, ToggleLyrics,
-    TogglePowerbar, ToggleQueue, ToggleSidebar, ToggleWindowFullscreen, ZoomWindow,
+    OpenFilter, OpenHistory, OpenHome, OpenMiniPlayer, OpenPlaylists, OpenRadio, OpenSearch,
+    OpenSettings, OpenSongs, Refresh, ShowFriends, ShowMembers, Throttle as _, ToggleComments,
+    ToggleFriends, ToggleFullscreen, ToggleLyrics, ToggleMiniPlayer, TogglePowerbar, ToggleQueue,
+    ToggleSidebar, ToggleWindowFullscreen, ZoomWindow,
 };
 use music::features::Playcounts;
 use music::{Circle, TrackId};
 use router::{Destination, LibraryTab, NavigationEvent, back, forward, navigate};
 use state::{
-    ArtistDetail, ArtistSongs, BrowsePage, Detail, FolderShuffle, GenreDetails, Genres,
-    HistoryState, Home, Io, Library, LibraryState, Network, People, Playback, Profile, Queue,
-    Reconnected, SYSTEM_FONT, Scan, Search, Session, SessionState, Shelf, SideTab, SongDetail,
-    Sonora,
+    AppSettings, ArtistDetail, ArtistSongs, BrowsePage, Detail, FolderShuffle, GenreDetails,
+    Genres, HistoryState, Home, Io, Library, LibraryState, Network, People, Playback, Profile,
+    Queue, Reconnected, SYSTEM_FONT, Scan, Search, Session, SessionState, Shelf, SideTab,
+    SongDetail, Sonora,
 };
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use ui::WindowFrame;
@@ -24,8 +27,8 @@ use ui::{
 };
 
 use crate::chrome::{
-    Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionJoin, ThemeInvite, TitleBar,
-    TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled, Wallpaper,
+    Busy, JamCode, JamInvite, JamJoin, PlayerBar, SessionCode, SessionInvite, SessionJoin,
+    ThemeInvite, TitleBar, TitleBarEvent, TitleBarOptions, ToastStack, Toolbar, Tooled, Wallpaper,
 };
 use crate::screens::customize::{self, CustomizeView};
 use crate::screens::radio::RadioView;
@@ -43,16 +46,18 @@ use crate::shared::smart_playlist::SmartPlaylistEditor;
 use crate::shared::soloist::SoloistSetup;
 use crate::shared::station_editor::StationEditor;
 use crate::shared::tag_editor::TagEditor;
-use crate::shared::tracks::{LIBRARY_COLUMNS, album_columns};
+use crate::shared::tracks::{PLAYLIST_COLUMNS, album_columns};
 use crate::shared::widevine::WidevinePrompt;
 use crate::shells::Shell;
 use crate::shells::workspace::Workspace;
 use crate::{
     Adaptive, ArtistSongsView, ArtistView, DetailView, EqualizerView, FolderView, FullscreenView,
-    GenreView, HistoryView, HomeView, LibraryView, LoginView, PeopleView, ReleasesView,
+    GenreView, HistoryView, HomeView, LibraryView, OnboardingView, PeopleView, ReleasesView,
     SettingsView, SongView, UserView,
 };
 
+/// How long a page has to be up before what starting or the page before it left behind is freed.
+const SETTLE: Duration = Duration::from_secs(4);
 /// How much smaller than its size the fullscreen player starts as it opens, zooming up to fill
 /// the window.
 const SHELL_ZOOM: f32 = 0.03;
@@ -119,6 +124,7 @@ struct Dialogs {
     jam_code: Entity<JamCode>,
     session_join: Entity<SessionJoin>,
     session_code: Entity<SessionCode>,
+    session_invite: Entity<SessionInvite>,
 }
 
 impl Dialogs {
@@ -135,6 +141,7 @@ impl Dialogs {
             jam_code: cx.new(JamCode::new),
             session_join: cx.new(SessionJoin::new),
             session_code: cx.new(SessionCode::new),
+            session_invite: cx.new(SessionInvite::new),
         }
     }
 
@@ -152,6 +159,7 @@ impl Dialogs {
             overlays.mount(&self.jam_code, window, cx),
             overlays.mount(&self.session_join, window, cx),
             overlays.mount(&self.session_code, window, cx),
+            overlays.mount(&self.session_invite, window, cx),
         ]
         .into_iter()
         .flatten()
@@ -197,7 +205,7 @@ pub struct Root {
     session: Entity<Session>,
     playback: Entity<Playback>,
     io: Io,
-    login: Entity<LoginView>,
+    onboarding: Entity<OnboardingView>,
     title_bar: Entity<TitleBar>,
     ambient: Entity<Ambient>,
     /// The question before a Jam link is joined, drawn over whichever shell is up so a link
@@ -218,6 +226,8 @@ pub struct Root {
     toolbar: Option<Entity<Toolbar>>,
     pending: Option<Focus>,
     navigation_transition: Option<Task<()>>,
+    /// Frees what starting or the last page left behind, once the page now up has been for a while.
+    settling: Option<Task<()>>,
     /// The entrance the shell plays as the window moves from one shell to another.
     shell_entrance: Option<Entrance>,
     /// How much of the fullscreen player its opening still hides, springing from 1 as it opens
@@ -265,6 +275,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        window.replay_root();
         cx.observe(&session, |this, session, cx| {
             if matches!(session.read(cx).state(), SessionState::SignedOut) {
                 this.navigation_transition = None;
@@ -287,15 +298,19 @@ impl Root {
         })
         .detach();
 
-        let login = cx.new(|cx| LoginView::new(session.clone(), cx));
+        let onboarding = cx.new(|cx| OnboardingView::new(session.clone(), cx));
+        cx.observe(&onboarding, |_, _, cx| cx.notify()).detach();
 
         let navigation = router::trail(cx);
 
         cx.subscribe(&navigation, |this, _, event, cx| {
             let NavigationEvent::Moved(destination) = event;
             this.transition_to(destination.clone(), cx);
+            this.settling = Some(settle(cx));
         })
         .detach();
+
+        ui::on_covers_freed(cx, |cx| Io::global(cx).trim_heap_after_burst());
 
         cx.subscribe(&Network::global(cx), |this, _, _: &Reconnected, cx| {
             this.reload(cx)
@@ -410,12 +425,6 @@ impl Root {
             if !window.is_window_active() {
                 return;
             }
-            // Pick up plays made on other devices while Sonora was in the background, off the
-            // window coming back to the foreground rather than a poll.
-            Sonora::global(cx)
-                .history
-                .clone()
-                .update(cx, |history, cx| history.refresh(cx));
             ui::refresh_primary_paste(cx);
             let settings = Sonora::global(cx).settings.clone();
             let (stillness, pace) = {
@@ -472,7 +481,7 @@ impl Root {
             session,
             playback,
             io,
-            login,
+            onboarding,
             title_bar,
             shells: Shells {
                 workspace,
@@ -483,6 +492,7 @@ impl Root {
             toolbar: None,
             pending: None,
             navigation_transition: None,
+            settling: Some(settle(cx)),
             shell_entrance: None,
             shell_zoom: None,
             shell_leave: None,
@@ -676,7 +686,7 @@ impl Root {
             DetailView::new(
                 detail.clone(),
                 self.playback.clone(),
-                LIBRARY_COLUMNS,
+                PLAYLIST_COLUMNS,
                 true,
                 "playlist",
                 cx,
@@ -842,11 +852,9 @@ impl Root {
     }
 
     fn options(&self, cx: &Context<Self>) -> TitleBarOptions {
-        let content = self.toolbar.clone().map(Into::into);
-
         match self.view {
-            RootView::Workspace => self.shells.workspace.read(cx).title_bar(content, cx),
-            RootView::Fullscreen => self.shells.fullscreen.read(cx).title_bar(content, cx),
+            RootView::Workspace => self.shells.workspace.read(cx).title_bar(cx),
+            RootView::Fullscreen => self.shells.fullscreen.read(cx).title_bar(cx),
         }
     }
 
@@ -976,6 +984,9 @@ impl Root {
                 if let Some(detail) = self.screens.album_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
                 }
+                if let Some(view) = self.screens.album.clone() {
+                    view.update(cx, |view, cx| view.reshuffle(cx));
+                }
                 library.update(cx, |library, cx| {
                     library.refresh(Shelf::of(&routed(&id)), cx)
                 });
@@ -983,6 +994,9 @@ impl Root {
             Destination::Playlist(id) => {
                 if let Some(detail) = self.screens.playlist_detail.clone() {
                     detail.update(cx, |detail, cx| detail.refresh(cx));
+                }
+                if let Some(view) = self.screens.playlist.clone() {
+                    view.update(cx, |view, cx| view.reshuffle(cx));
                 }
                 library.update(cx, |library, cx| {
                     library.refresh(Shelf::of(&routed(&id)), cx)
@@ -1358,10 +1372,8 @@ impl Root {
             Destination::Customize => self.screens.customize.clone().into(),
         };
 
-        if let Some(toolbar) = toolbar
-            .as_ref()
-            .filter(|toolbar| self.toolbar.as_ref() != Some(toolbar))
-        {
+        // Library sections share a toolbar, so it rests on every move rather than on a new one.
+        if let Some(toolbar) = &toolbar {
             toolbar.update(cx, |toolbar, cx| toolbar.rest(cx));
         }
         self.toolbar = toolbar;
@@ -1371,6 +1383,18 @@ impl Root {
         });
         cx.notify();
     }
+}
+
+/// Waits out `SETTLE`, then frees the memory only starting or the last pages needed.
+fn settle(cx: &mut Context<Root>) -> Task<()> {
+    cx.spawn(async move |_, cx| {
+        cx.background_executor().timer(SETTLE).await;
+        cx.update(|cx| {
+            ui::settle_artwork_cache(cx);
+            cx.compact_windows();
+            Io::global(cx).trim_heap_after_burst();
+        });
+    })
 }
 
 const UI_FONT: &str = "Inter";
@@ -1419,6 +1443,15 @@ pub(crate) fn ui_font(chosen: &str, persian: bool) -> Font {
             ..font(SharedString::from(chosen.to_owned()))
         },
     }
+}
+
+/// The font lyrics are set in, which is the interface's until one is picked for them.
+pub(crate) fn lyrics_font(settings: &AppSettings) -> Font {
+    let chosen = match settings.lyrics_font() {
+        SYSTEM_FONT => settings.font(),
+        chosen => chosen,
+    };
+    ui_font(chosen, i18n::language() == i18n::Language::Persian)
 }
 
 fn scripts(custom: bool) -> &'static FontFallbacks {
@@ -1503,8 +1536,12 @@ impl Render for Root {
             SessionState::SignedOut | SessionState::Failed(_) => true,
             SessionState::Restoring | SessionState::SignedIn(_) | SessionState::Offline(_) => false,
             SessionState::Authorizing(_) => self.signing_in,
-        };
+        } || self.onboarding.read(cx).open(cx);
         self.signing_in = show_sign_in;
+        // The setup and the app give way to each other, so for a moment both are drawn.
+        let lift = self.onboarding.update(cx, |onboarding, cx| {
+            onboarding.lift(show_sign_in, window, cx)
+        });
         self.follow_focus_fallback(cx);
 
         match self.pending.take() {
@@ -1524,9 +1561,11 @@ impl Render for Root {
         }
         self.follow_os_fullscreen(window, cx);
 
-        let options = match show_sign_in {
+        let covered = lift == 1. || (show_sign_in && OnboardingView::cover(lift) == 1.);
+        let options = match covered {
             // The sign-in screen runs under the bar, so the bar keeps only the window controls
-            // and its drag area over it.
+            // and its drag area over it. Until it covers the app the bar is still the app's, and it
+            // changes while it is covered itself, a frame before it is drawn over the setup.
             true => TitleBarOptions {
                 border: false,
                 transparent: true,
@@ -1650,6 +1689,9 @@ impl Render for Root {
         // bar under the fade moves along with the player's. The player is read only while it is
         // drawn, so a closed one redraws nothing when it changes.
         let drawn = matches!(self.view, RootView::Fullscreen) || left.is_some();
+        // Everything the player shows ends with the window, so a blur that read past the right or
+        // the bottom edge would find nothing there and darken towards it.
+        window.keep_backdrops_within_edges(drawn);
         let room = match drawn && self.shells.fullscreen.read(cx).tucks_cover(window) {
             false => 1.,
             true => match self.view {
@@ -1935,8 +1977,20 @@ impl Render for Root {
                     Powerbar::toggle(window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ToggleMiniPlayer, window, cx| {
+                // Signing in needs the main window, which the mini player would close.
+                if !this.signing_in {
+                    window.dispatch_action(Box::new(OpenMiniPlayer), cx);
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &ShowMembers, _, cx| this.reveal_side(SideTab::Members, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ShowFriends, _, cx| this.reveal_side(SideTab::Friends, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleFriends, _, cx| this.show_side(SideTab::Friends, cx)),
             )
             // The background image lies under all of it and takes the page colour over itself.
             .when(backed, |this| {
@@ -1955,8 +2009,8 @@ impl Render for Root {
             .children(leaving)
             .children(arriving)
             // The sign-in screen fills the whole window, under the bar.
-            .when(show_sign_in, |this| {
-                this.child(div().absolute().inset_0().child(self.login.clone()))
+            .when(lift == 1., |this| {
+                this.child(div().absolute().inset_0().child(self.onboarding.clone()))
             })
             // The bar only changes when it is told to, so a frame drawn for the lyrics or the
             // progress bar replays it rather than building it again.
@@ -1979,7 +2033,17 @@ impl Render for Root {
                         ),
                     ),
             )
-            .when(!show_sign_in, |this| this.child(shell));
+            .when(lift < 1., |this| this.child(shell))
+            // On its way in or out it lies over the app, bar included, which changes under it.
+            .when(lift > 0. && lift < 1., |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .opacity(OnboardingView::cover(lift))
+                        .child(self.onboarding.clone()),
+                )
+            });
         // A closed menu or dialog fades out here, over everything else in the window.
         let root = root.child(ui::lingers());
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]

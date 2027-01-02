@@ -48,10 +48,10 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
           - target: aarch64-apple-darwin
-            os: macos-15
+            os: macos-26
           # Apple silicon cross-compiles for Intel faster than GitHub's Intel runners build natively.
           - target: x86_64-apple-darwin
-            os: macos-15
+            os: macos-26
           - target: x86_64-pc-windows-msvc
             os: windows-latest
           - target: aarch64-pc-windows-msvc
@@ -298,7 +298,7 @@ jobs:
   bundle:
     name: macos app bundle
     needs: build
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
         with:
@@ -609,7 +609,7 @@ jobs:
           if [ -n "$NIGHTLY" ]; then
             version=nightly
             number="$NIGHTLY"
-            update="$zsync|nightly|sonora-*-$ARCH.AppImage.zsync"
+            update="$zsync|nightly-build|sonora-*-$ARCH.AppImage.zsync"
           fi
 
           {
@@ -825,8 +825,10 @@ jobs:
           # Actions cache.
           cache: false
 
+  # Pushes to the branch Flatpak users update from, so it waits for every build the release needs.
+  # It cannot run after the release, which publishes the signed bundles this job exports.
   flatpak-repo:
-    needs: flatpak
+    needs: [build, windows, bundle, appimage, flatpak]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -1028,6 +1030,7 @@ jobs:
               printf 'Report what breaks in the issues and mention that it is the nightly.\n'
             fi
             printf '\nFor a portable executable, keep sonora-build.json beside it to preserve its nightly version and update channel.\n'
+            printf '\n[Code signing policy](https://github.com/%s#code-signing-policy)\n' "$GITHUB_REPOSITORY"
           } > notes.md
           if gh release view nightly-build > /dev/null 2>&1; then
             gh release upload nightly-build dist/* --clobber

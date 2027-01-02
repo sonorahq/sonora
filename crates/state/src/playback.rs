@@ -16,6 +16,7 @@ use logic::playback::{
 use logic::queue::{Fetched, Landing, Onward, Request, Want, opener};
 use logic::station::{self, Station};
 use music::connect::{self, Command, Repeat, Shuffle};
+use music::features::Radio;
 use music::vault::Vault;
 use music::{
     Analyzer, Ask, Contributor, Features, Meter, MusicApi, PlaybackConfig,
@@ -69,12 +70,13 @@ enum Intent {
     Pause,
 }
 
+use crate::devices::Edit;
 use crate::on_air::OnAir;
 use crate::queue::{Queue, QueuePlacement};
 use crate::seeking::{Grasp, Place, Scrub, Sought};
 use crate::{
-    AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, QueueKind, QueuePosition,
-    Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
+    AppSettings, Devices, Elsewhere, Equalizer, Io, Network, Outcome, PlaybackStatus, QueueKind,
+    QueuePosition, Session, SessionEvent, SessionState, Shelf, Sonora, Target, Toast, Toasts,
 };
 const POSITION_INTERVAL: Duration = Duration::from_millis(500);
 /// Position reports that can still arrive from before a seek: one already in the channel and
@@ -465,6 +467,10 @@ impl Playback {
         .detach();
         cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::SignedIn => {
+                if this.queue.read(cx).is_foreign(cx) {
+                    this.leave_queue(cx);
+                    this.teardown(cx);
+                }
                 let Some(playback) = session.read(cx).playback() else {
                     if session.read(cx).local_only() {
                         this.adopt(cx);
@@ -484,7 +490,12 @@ impl Playback {
                 };
                 this.rebind(playback, cx);
             }
-            SessionEvent::SignedOut => this.teardown(cx),
+            SessionEvent::SignedOut => {
+                this.leave_queue(cx);
+                this.teardown(cx);
+                // the session may already be on another account that is out of reach
+                this.play_kept(cx);
+            }
             // The online engine gives way to the one that plays downloads, picking the current
             // track up where it was. A provider with none stops streaming altogether.
             SessionEvent::WentOffline => match session.read(cx).playback() {
@@ -504,14 +515,8 @@ impl Playback {
         .detach();
         // An account out of reach still plays its downloads, through an engine the session builds
         // from the stored sign-in alone.
-        cx.observe(&session, |this, session, cx| {
-            let session = session.read(cx);
-            if this.engine.is_none()
-                && matches!(session.state(), SessionState::Offline(_))
-                && let Some(playback) = session.playback()
-            {
-                this.start_engine(playback, cx);
-            }
+        cx.observe(&session, |this, _, cx| {
+            this.play_kept(cx);
             this.keep_going(cx);
         })
         .detach();
@@ -1167,6 +1172,34 @@ impl Playback {
         self.load_from(&track, at, Start::Pick, cx);
     }
 
+    /// Replaces the queue with `tracks` and keeps the one at `index` paused at `at`, as a device that is
+    /// gone left it. The next press of play starts it here.
+    pub(crate) fn keep_at(
+        &mut self,
+        tracks: Vec<Track>,
+        index: usize,
+        origin: Option<Origin>,
+        at: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        self.fetch = None;
+        if self.track.is_some() {
+            if let Some(engine) = self.active_engine() {
+                engine.stop();
+            }
+            self.unload();
+        }
+        self.track = self
+            .queue
+            .update(cx, |queue, cx| queue.start(tracks, index, origin, cx));
+        if self.track.is_none() {
+            return cx.notify();
+        }
+        self.hold(at, cx);
+        self.remember(true, cx);
+        self.prepare_resume(cx);
+    }
+
     /// Replaces the queue with `tracks` and plays the first playable one, or a random one when
     /// shuffle is on.
     pub fn start_any(
@@ -1271,11 +1304,15 @@ impl Playback {
         }
     }
 
-    /// The occurrence id of a queue row, for callers that address edits by id. A queue shown by
-    /// another device has no local ids to give out.
+    /// The occurrence id of a queue row, for callers that address edits by id. A device whose queue
+    /// cannot be edited from here has none to give out.
     pub fn queue_uid(&self, position: QueuePosition, cx: &App) -> Option<String> {
-        if self.steered(cx).is_some() {
-            return None;
+        if let Some((devices, _)) = self.steering(cx) {
+            let devices = devices.read(cx);
+            return devices
+                .edits()
+                .then(|| devices.queue_uid(position))
+                .flatten();
         }
         self.queue.read(cx).uid(position).map(str::to_owned)
     }
@@ -1283,8 +1320,8 @@ impl Playback {
     /// Removes the upcoming queue row with `uid`, saying whether it was there. The current and
     /// past rows cannot be removed.
     pub fn remove_queued(&mut self, uid: &str, cx: &mut Context<Self>) -> bool {
-        if self.steered(cx).is_some() {
-            return false;
+        if let Some(edited) = self.edit_elsewhere(|| Edit::Remove(uid.to_owned()), cx) {
+            return edited;
         }
         let Some(index) = self
             .queue
@@ -1302,8 +1339,8 @@ impl Playback {
 
     /// Moves the upcoming row with `uid` to `gap`, saying whether it could be moved.
     pub fn move_queued(&mut self, uid: &str, gap: usize, cx: &mut Context<Self>) -> bool {
-        if self.steered(cx).is_some() {
-            return false;
+        if let Some(edited) = self.edit_elsewhere(|| Edit::Move(vec![uid.to_owned()], gap), cx) {
+            return edited;
         }
         let Some(from) = self
             .queue
@@ -1318,20 +1355,43 @@ impl Playback {
         true
     }
 
+    /// Moves the upcoming rows at the indices `rows` together to `gap`, in the order they have.
+    pub fn move_upcoming(&mut self, rows: &[usize], gap: usize, cx: &mut Context<Self>) {
+        if let Some((devices, _)) = self.steering(cx) {
+            let there = devices.read(cx);
+            let uid = |&row| there.queue_uid(QueuePosition::Upcoming(row));
+            let uids = rows.iter().filter_map(uid).collect();
+            self.edit_elsewhere(|| Edit::Move(uids, gap), cx);
+            return;
+        }
+        self.queue.update(cx, |queue, cx| match rows {
+            [row] => queue.move_upcoming_to_gap(*row, gap, cx),
+            rows => queue.move_upcoming_to_gap_many(rows, gap, cx),
+        });
+    }
+
     /// Drops everything queued after the current track, the same as the queue's Clear button.
-    /// Does nothing while another device has playback.
+    /// Does nothing while a device has playback whose queue cannot be edited from here.
     pub fn clear_queued(&mut self, cx: &mut Context<Self>) {
-        if self.steered(cx).is_some() {
+        if self.edit_elsewhere(|| Edit::Clear, cx).is_some() {
             return;
         }
         self.queue.update(cx, |queue, cx| queue.clear_upcoming(cx));
     }
 
+    /// Makes an edit in the queue of the other device that has playback, if one does, and says whether it
+    /// could be made there.
+    fn edit_elsewhere(&self, edit: impl FnOnce() -> Edit, cx: &mut Context<Self>) -> Option<bool> {
+        let (devices, _) = self.steering(cx)?;
+        let edited = devices.update(cx, |devices, cx| devices.edit(edit(), cx));
+        cx.notify();
+        Some(edited)
+    }
+
     /// Puts tracks into the queue at `placement` without a word, or starts playing them when
-    /// nothing is queued. While another device has playback they go to the end of its queue
-    /// instead. Returns where they went, for the toast, or `None` when they started playback or
+    /// nothing is queued. While another device has playback they go to its queue instead. Returns where they went, for the toast, or `None` when they started playback or
     /// went nowhere.
-    fn place(
+    pub(crate) fn place(
         &mut self,
         tracks: Vec<Track>,
         origin: Option<Origin>,
@@ -1343,12 +1403,8 @@ impl Playback {
             return playing.then_some(placement);
         }
         // the device that plays keeps its own queue, whatever this one holds
-        if let Some(sent) = self.queue_elsewhere(&tracks, cx) {
-            let placed = match placement {
-                QueuePlacement::Gap(gap) => QueuePlacement::Gap(gap),
-                _ => QueuePlacement::End,
-            };
-            return sent.then_some(placed);
+        if let Some(sent) = self.queue_elsewhere(&tracks, placement, cx) {
+            return sent;
         }
         if self.mixes(&tracks, cx) {
             return None;
@@ -1379,29 +1435,41 @@ impl Playback {
         Some(placement)
     }
 
-    /// Adds tracks to the end of the queue of the other device that has playback, and says
-    /// whether all of them went. `None` while no other device is steered. Local files have no
-    /// place there, so they stay behind with a toast saying so.
-    fn queue_elsewhere(&self, tracks: &[Track], cx: &mut Context<Self>) -> Option<bool> {
+    /// Adds tracks to the queue of the other device that has playback, and says where they went unless some
+    /// stayed behind. `None` while no other device is steered. Only another Sonora app takes them at
+    /// `placement`, while a device of the provider queues them at the end. Local files have no place there,
+    /// so they stay behind with a toast saying so.
+    fn queue_elsewhere(
+        &self,
+        tracks: &[Track],
+        placement: QueuePlacement,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<QueuePlacement>> {
         let (devices, steered) = self.steering(cx)?;
-        let mut kept = false;
-        for track in tracks {
-            match &track.id {
-                Some(TrackId::Provider(id)) => devices.read(cx).control(
-                    &steered.device.id,
-                    Command::Enqueue {
-                        id: id.clone(),
-                        added_by: None,
-                    },
-                ),
-                Some(TrackId::Local(_) | TrackId::Station(_)) => kept = true,
-                None => {}
+        let local = |track: &Track| track.id.as_ref().is_some_and(TrackId::plays_locally);
+        let kept = tracks.iter().any(local);
+        let placed = match devices.read(cx).queue_there(tracks, placement) {
+            true => placement,
+            false => {
+                for id in tracks.iter().filter_map(Track::provider_id) {
+                    devices.read(cx).control(
+                        &steered.device.id,
+                        Command::Enqueue {
+                            id: id.to_owned(),
+                            added_by: None,
+                        },
+                    );
+                }
+                match placement {
+                    QueuePlacement::Gap(gap) => QueuePlacement::Gap(gap),
+                    _ => QueuePlacement::End,
+                }
             }
-        }
+        };
         if kept {
             Toasts::show(Outcome::Info, "toast-queue-local-elsewhere", cx);
         }
-        Some(!kept)
+        Some((!kept).then_some(placed))
     }
 
     /// Opens paths handed in from the OS (a file-association launch or hand-off). They join the
@@ -1662,36 +1730,20 @@ impl Playback {
         }
     }
 
-    /// What a play button for `origin` shows, read like `control`. `None` when the current track
-    /// came from somewhere else, so pressing it starts `origin` afresh.
+    /// See [`PlaybackStatus::playing_from`].
     pub fn playing_from(&self, origin: &Origin, cx: &App) -> Option<bool> {
-        if let Some((devices, remote)) = self.steering(cx) {
-            return (devices.read(cx).origin(cx).as_ref() == Some(origin))
-                .then_some(remote.state.playing);
-        }
-        match self.origin(cx) == Some(origin) {
-            true => self.control(),
-            false => None,
-        }
+        PlaybackStatus::of(self, cx).playing_from(origin)
     }
 
-    /// Whether a play button for `origin` shows pause: a press on it is still fetching its
-    /// tracks, or its tracks play and no press on another collection is pending. Both answer
-    /// the press in the frame it lands, before anything new plays.
-    pub fn engaged(&self, origin: &Origin, cx: &App) -> bool {
-        match self.sought.as_ref().filter(|_| self.fetch.is_some()) {
-            Some((sought, _)) => sought == origin,
-            None => self.playing_from(origin, cx) == Some(true),
-        }
+    /// The collection a press is waiting for the tracks of.
+    pub fn awaited(&self) -> Option<&Origin> {
+        let (sought, _) = self.sought.as_ref().filter(|_| self.fetch.is_some())?;
+        Some(sought)
     }
 
     /// Whether a press on `origin` is waiting for its tracks.
     fn awaits(&self, origin: &Origin) -> bool {
-        self.fetch.is_some()
-            && self
-                .sought
-                .as_ref()
-                .is_some_and(|(sought, _)| sought == origin)
+        self.awaited() == Some(origin)
     }
 
     /// Fetches `origin` ahead of a press, as when the pointer rests on its play button, so the
@@ -2066,10 +2118,37 @@ impl Playback {
         self.preload_internal(next, segue);
     }
 
-    /// Switches the similar tracks behind the queue. Only here a failure to find any is shown, since
-    /// the listener just asked for them.
+    /// Whether similar tracks follow the queue of this app. `None` without a provider that finds any,
+    /// and under an internet radio station, which has no end for them to follow.
+    pub(crate) fn autoplay(&self, cx: &App) -> Option<bool> {
+        let session = self.session.read(cx);
+        let finds = session.features_of(Shelf::Streaming).has::<dyn Radio>();
+        (finds && !self.listen_mode().live()).then(|| self.queue.read(cx).autoplay())
+    }
+
+    /// Whether similar tracks follow the queue of the device that has playback. `None` where they
+    /// cannot be switched from here, as on a device of a provider.
+    pub fn shown_autoplay(&self, cx: &App) -> Option<bool> {
+        match self.steered(cx) {
+            Some(remote) => remote.state.autoplay,
+            None => self.autoplay(cx),
+        }
+    }
+
+    /// Flips the similar tracks from what the player shows, which is the other device's when it has
+    /// playback.
     pub fn toggle_autoplay(&mut self, cx: &mut Context<Self>) {
-        let on = !self.queue.read(cx).autoplay();
+        if let Some(on) = self.shown_autoplay(cx) {
+            self.set_autoplay(!on, cx);
+        }
+    }
+
+    /// Switches the similar tracks behind the queue, on the other device when one has playback. Only
+    /// here a failure to find any is shown, since the listener just asked for them.
+    pub(crate) fn set_autoplay(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.steer(|_| Command::Autoplay(on), cx) {
+            return;
+        }
         self.queue
             .update(cx, |queue, cx| queue.set_autoplay(on, cx));
         self.refill(on, cx);
@@ -2556,36 +2635,53 @@ impl Playback {
         cx.notify();
     }
 
-    /// Restores the last session's track and queue from settings, paused where it stopped.
-    /// Only when nothing is playing or queued, and only for the provider that saved it.
-    fn adopt(&mut self, cx: &mut Context<Self>) {
-        if self.track.is_some() || !self.queue.read(cx).is_empty() {
+    /// Brings back the queue of an account out of reach, on the engine that plays its downloads
+    /// if its provider has one. It does nothing while an engine already runs.
+    fn play_kept(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        if self.engine.is_some() || !matches!(session.state(), SessionState::Offline(_)) {
             return;
         }
-        let session = self.session.read(cx);
-        let Some(slug) = session.playback_slug() else {
-            return;
-        };
-        let Some(resume) = self
-            .settings
-            .read(cx)
-            .resume()
-            .filter(|resume| resume.provider == slug)
-            .cloned()
-        else {
-            return;
-        };
+        if let Some(playback) = session.playback() {
+            self.start_engine(playback, cx);
+        }
+        self.adopt(cx);
+    }
 
-        let at = Duration::from_secs_f32(resume.position.max(0.));
-        let Some(track) = self.queue.update(cx, |queue, cx| queue.revive(resume, cx)) else {
+    /// Saves where the current song stands and sets the queue aside for its account.
+    fn leave_queue(&mut self, cx: &mut Context<Self>) {
+        let id = |track: &Track| track.id.clone();
+        let queued = self.queue.read(cx).current().and_then(id);
+        if queued.is_some() && queued == self.track.as_ref().and_then(id) {
+            self.remember(true, cx);
+        }
+        self.queue.update(cx, |queue, cx| queue.leave(cx));
+    }
+
+    /// Brings back the queue the account now in use was left with, paused where it stopped. A
+    /// song of this computer that plays meanwhile is not interrupted.
+    fn adopt(&mut self, cx: &mut Context<Self>) {
+        let playing = self.wants_playing();
+        let replaced = self.queue.update(cx, |queue, cx| queue.enter(playing, cx));
+        if playing && self.local_active() {
+            return self.remember(true, cx);
+        }
+        if playing || !replaced {
             return;
-        };
-        self.track = Some(track);
-        self.state = PlaybackState::Paused;
-        self.position = at;
-        self.clock.reset(at, false);
+        }
+        if self.track.is_some() {
+            if let Some(engine) = self.active_engine() {
+                engine.stop();
+            }
+            self.unload();
+        }
+        self.track = self.queue.read(cx).current().cloned();
+        if self.track.is_none() {
+            return cx.notify();
+        }
+        let at = Duration::from_secs_f32(self.settings.read(cx).resume_position().max(0.));
+        self.hold(at, cx);
         self.stored = at;
-        self.resume_at = Some(at);
         self.prepare_resume(cx);
     }
 
@@ -2723,6 +2819,15 @@ impl Playback {
         self.has_active_playback().then(|| self.wants_playing())
     }
 
+    /// What a play button for the shown track shows, read like [`Self::control`]. Another device
+    /// can always be told to resume.
+    pub fn shown_control(&self, cx: &App) -> Option<bool> {
+        match self.steered(cx) {
+            Some(remote) => Some(remote.state.playing),
+            None => self.control(),
+        }
+    }
+
     /// Whether a play press with no track loaded starts the finished queue over instead of
     /// doing nothing.
     pub fn can_restart_queue(&self, cx: &App) -> bool {
@@ -2750,12 +2855,7 @@ impl Playback {
     /// starts it otherwise. A press while another collection is still fetching drops that
     /// press, and leaves this one playing when it already was.
     pub fn toggle_origin(&mut self, origin: &Origin, cx: &mut Context<Self>) {
-        if self.fetch.is_some()
-            && self
-                .sought
-                .as_ref()
-                .is_some_and(|(sought, _)| sought != origin)
-        {
+        if self.awaited().is_some_and(|sought| sought != origin) {
             self.fetch = None;
             self.sought = None;
             cx.notify();
@@ -2930,7 +3030,7 @@ impl Playback {
     }
 
     /// The id of [`Self::shown_track`], without copying the track.
-    fn shown_id(&self, cx: &App) -> Option<TrackId> {
+    pub fn shown_id(&self, cx: &App) -> Option<TrackId> {
         match self.steering(cx) {
             Some((_, remote)) => remote
                 .state
@@ -4011,38 +4111,45 @@ impl Playback {
                 self.position = Duration::ZERO;
                 self.clock.reset(Duration::ZERO, false);
                 let exhausted = self.failures >= FAILURE_LIMIT;
-                match exhausted {
-                    true => {
-                        log::warn!("playback: {FAILURE_LIMIT} tracks failed in a row, stopping");
-                        let stopped = match cause {
-                            Unplayable::TimedOut => Some("toast-playback-timed-out"),
-                            Unplayable::Unverified => Some("toast-playback-unverified"),
-                            Unplayable::Failed if self.module_suspect(cx) => None,
-                            Unplayable::Failed => Some("toast-playback-stopped"),
-                        };
-                        match stopped {
-                            Some(key) => Toasts::show(Outcome::Failed, key, cx),
-                            None => {
-                                let toast = Toast::new(Outcome::Failed, "toast-widevine-failed")
-                                    .note("toast-widevine-borrowed")
-                                    .open("nav-settings", Target::PlaybackSettings)
-                                    .lasting();
-                                Toasts::post(toast, cx);
-                            }
-                        }
-                    }
-                    false => Toasts::linked(
-                        Outcome::Failed,
-                        match cause {
-                            Unplayable::TimedOut => "toast-track-timed-out",
-                            Unplayable::Unverified => "toast-track-unverified",
-                            Unplayable::Failed => "toast-track-unplayable",
-                        },
-                        name,
-                        target,
-                        cx,
-                    ),
+                if exhausted {
+                    log::warn!("playback: {FAILURE_LIMIT} tracks failed in a row, stopping");
                 }
+                let failure = |key: &'static str| Toast::new(Outcome::Failed, key);
+                let toast = match (cause, exhausted) {
+                    (Unplayable::ExplicitBlocked { settings }, _) => {
+                        let provider = self
+                            .session
+                            .read(cx)
+                            .provider_name()
+                            .unwrap_or("this provider")
+                            .to_owned();
+                        failure(match exhausted {
+                            true => "toast-playback-explicit-blocked",
+                            false => "toast-explicit-blocked",
+                        })
+                        .name(provider)
+                        .visit("toast-explicit-settings", settings)
+                    }
+                    (Unplayable::TimedOut, true) => failure("toast-playback-timed-out"),
+                    (Unplayable::Unverified, true) => failure("toast-playback-unverified"),
+                    (Unplayable::Failed, true) if self.module_suspect(cx) => {
+                        failure("toast-widevine-failed")
+                            .note("toast-widevine-borrowed")
+                            .open("nav-settings", Target::PlaybackSettings)
+                            .lasting()
+                    }
+                    (Unplayable::Failed, true) => failure("toast-playback-stopped"),
+                    (Unplayable::TimedOut, false) => {
+                        failure("toast-track-timed-out").name(name).target(target)
+                    }
+                    (Unplayable::Unverified, false) => {
+                        failure("toast-track-unverified").name(name).target(target)
+                    }
+                    (Unplayable::Failed, false) => {
+                        failure("toast-track-unplayable").name(name).target(target)
+                    }
+                };
+                Toasts::post(toast, cx);
                 cx.emit(PlaybackEvent::EndedPlayback);
                 match (exhausted || self.intent == Intent::Pause, self.repeat(cx)) {
                     (true, _) => self.hold_next(cx),
@@ -4091,34 +4198,39 @@ impl Playback {
         self.on_air.forget_covers();
 
         if !self.local_active() {
-            self.load = None;
-            self.fetch = None;
-            self.sought = None;
-            self.warm = None;
-            self.enqueue = None;
-            self.refill = None;
-            self.preloaded = None;
-            self.skipped = None;
-            self.blocked_until = None;
-            self.failures = 0;
-            self.throttles = 0;
-            self.paused_at = None;
-            self.refused = None;
-            self.track = None;
-            self.state = PlaybackState::Idle;
-            self.position = Duration::ZERO;
-            self.clock.reset(Duration::ZERO, false);
-            self.resume_at = None;
-            self.seek_in_flight = None;
-            self.seek_next = None;
-            self.seek_target = None;
-            self.resume_ready = false;
-            self.awaiting_reconnect = false;
-            self.stored = Duration::ZERO;
-            self.sleep = None;
-            self.sleep_task = None;
+            self.unload();
         }
         cx.notify();
+    }
+
+    /// Lets go of the current track and everything asked of an engine for it.
+    fn unload(&mut self) {
+        self.load = None;
+        self.fetch = None;
+        self.sought = None;
+        self.warm = None;
+        self.enqueue = None;
+        self.refill = None;
+        self.preloaded = None;
+        self.skipped = None;
+        self.blocked_until = None;
+        self.failures = 0;
+        self.throttles = 0;
+        self.paused_at = None;
+        self.refused = None;
+        self.track = None;
+        self.state = PlaybackState::Idle;
+        self.position = Duration::ZERO;
+        self.clock.reset(Duration::ZERO, false);
+        self.resume_at = None;
+        self.seek_in_flight = None;
+        self.seek_next = None;
+        self.seek_target = None;
+        self.resume_ready = false;
+        self.awaiting_reconnect = false;
+        self.stored = Duration::ZERO;
+        self.sleep = None;
+        self.sleep_task = None;
     }
 
     /// Stops with a reason the UI can show.

@@ -8,7 +8,7 @@ use gpui::{
 };
 use i18n::t;
 use router::{Destination, navigate};
-use state::{AccountIcon, Outcome, SYSTEM_FONT, Toasts};
+use state::{AccountIcon, AppSettings, Outcome, SYSTEM_FONT, Toasts};
 use ui::{
     ActiveTheme as _, Button, Label, Look, MAX_FONT, MAX_SCALE, MAX_TRANSPARENCY, MIN_FONT,
     MIN_SCALE, MenuItem, OptionCard, Pace, Picker, Rounding, RowSize, SCALE_STEP, Scrubber,
@@ -17,7 +17,7 @@ use ui::{
 
 use super::Row;
 use super::rows::{Announced as _, Stepper, grid};
-use super::{Group, SettingsView, Slot, TYPEFACES};
+use super::{Group, SettingsView, Slot};
 use crate::shared::popups::matches_query;
 use crate::shared::row_button::RowButton as _;
 
@@ -36,14 +36,64 @@ const TYPEFACE_BATCH: usize = 3;
 const SEPARATOR: f32 = 0.7;
 const ROW_SIZE: &str = "row-size";
 
+/// The text a font picker sets, each with a setting of its own.
+#[derive(Clone, Copy)]
+pub(super) enum Typeface {
+    Interface,
+    Lyrics,
+}
+
+impl Typeface {
+    const ALL: [Self; 2] = [Self::Interface, Self::Lyrics];
+
+    /// The key its picker opens under.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Interface => "typefaces",
+            Self::Lyrics => "lyrics-typefaces",
+        }
+    }
+
+    pub(super) fn title(self) -> SharedString {
+        match self {
+            Self::Interface => t!("settings-typeface"),
+            Self::Lyrics => t!("settings-lyrics-font"),
+        }
+    }
+
+    /// What the picker calls [`SYSTEM_FONT`], the choice of no font in particular.
+    fn unset(self) -> SharedString {
+        match self {
+            Self::Interface => t!("settings-typeface-system"),
+            Self::Lyrics => t!("settings-lyrics-font-interface"),
+        }
+    }
+
+    fn chosen(self, settings: &AppSettings) -> &str {
+        match self {
+            Self::Interface => settings.font(),
+            Self::Lyrics => settings.lyrics_font(),
+        }
+    }
+
+    fn choose(self, name: &str, settings: &mut AppSettings, cx: &mut Context<AppSettings>) {
+        match self {
+            Self::Interface => settings.set_font(name, cx),
+            Self::Lyrics => settings.set_lyrics_font(name, cx),
+        }
+    }
+}
+
 impl SettingsView {
     /// The Appearance page: the theme, the icons and corners as cards, then how the interface
     /// reads and moves, and how the window looks on the desktop.
     pub(super) fn appearance_groups(&self) -> Vec<Group> {
         vec![
-            Group::new("settings-theme")
-                .cards(Slot::Theme)
-                .rows([Slot::Adaptive, Slot::CommunityThemes]),
+            Group::new("settings-theme").cards(Slot::Theme).rows([
+                Slot::Adaptive,
+                Slot::SystemAccent,
+                Slot::CommunityThemes,
+            ]),
             Group::new("settings-icons").cards(Slot::Icons),
             Group::new("settings-corners").cards(Slot::Corners),
             Group::new("settings-group-interface").rows([
@@ -72,50 +122,48 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn typeface_entries(&self) -> Vec<SharedString> {
+    /// The text whose font picker is open, if one is.
+    pub(super) fn picking_typeface(&self) -> Option<Typeface> {
+        Typeface::ALL
+            .into_iter()
+            .find(|typeface| self.popovers.shows(typeface.key()))
+    }
+
+    /// Where the font in effect stands in the open picker's list.
+    pub(super) fn typeface_place(&self, typeface: Typeface, cx: &App) -> Option<usize> {
+        let chosen = typeface.chosen(self.settings.read(cx));
+        self.typeface_entries(typeface)
+            .iter()
+            .position(|(name, _)| name.as_ref() == chosen)
+    }
+
+    /// The fonts the search leaves in the picker, each by its name and the label it goes by.
+    fn typeface_entries(&self, typeface: Typeface) -> Vec<(SharedString, SharedString)> {
         let asked = self.typefaces.query();
         let installed = self.installed.as_deref().unwrap_or_default();
 
-        std::iter::once(SharedString::from(SYSTEM_FONT))
-            .chain(installed.iter().cloned())
-            .filter(|name| {
-                let label = match name.as_ref() == SYSTEM_FONT {
-                    true => t!("settings-typeface-system"),
-                    false => name.clone(),
-                };
-                matches_query(name, &label, &asked)
-            })
+        std::iter::once((SharedString::from(SYSTEM_FONT), typeface.unset()))
+            .chain(installed.iter().map(|name| (name.clone(), name.clone())))
+            .filter(|(name, label)| matches_query(name, label, &asked))
             .take(TYPEFACE_LIMIT)
             .collect()
     }
 
-    /// The picker of the typeface, which searches the installed faces and draws each one it
-    /// lists in its own face.
-    fn typeface_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chosen = self.settings.read(cx).font().to_owned();
+    /// The picker of the font `typeface` is set in, which searches the installed faces and draws
+    /// each one it lists in its own face.
+    pub(super) fn typeface_picker(&self, typeface: Typeface, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = typeface.chosen(self.settings.read(cx)).to_owned();
         let bundled = chosen == SYSTEM_FONT;
         let current = match bundled {
-            true => t!("settings-typeface-system"),
+            true => typeface.unset(),
             false => SharedString::from(chosen.clone()),
         };
 
-        let picking = self.popovers.shows(TYPEFACES);
-        let asked = self.typefaces.query();
-        let installed = self.installed.as_deref().unwrap_or_default();
-
-        let mut entries = Vec::new();
-        if picking {
-            entries.push((
-                SharedString::from(SYSTEM_FONT),
-                t!("settings-typeface-system"),
-            ));
-            entries.extend(installed.iter().map(|name| (name.clone(), name.clone())));
-            entries = entries
-                .into_iter()
-                .filter(|(id, label)| matches_query(id, label, &asked))
-                .take(TYPEFACE_LIMIT)
-                .collect();
-        }
+        let picking = self.popovers.shows(typeface.key());
+        let entries = match picking {
+            true => self.typeface_entries(typeface),
+            false => Vec::new(),
+        };
 
         let barren = picking && entries.is_empty();
         let count = entries.len();
@@ -181,9 +229,8 @@ impl SettingsView {
                         .checked(chosen == name.as_ref())
                         .when(shows, |item| item.face(preview))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            let name = name.to_string();
                             this.settings
-                                .update(cx, |settings, cx| settings.set_font(name, cx));
+                                .update(cx, |settings, cx| typeface.choose(&name, settings, cx));
                             this.popovers.close();
                             cx.notify();
                         }))
@@ -202,8 +249,8 @@ impl SettingsView {
             .detach();
         }
 
-        let picker = Picker::new(TYPEFACES, &self.popovers, current)
-            .name(t!("settings-typeface"))
+        let picker = Picker::new(typeface.key(), &self.popovers, current)
+            .name(typeface.title())
             .width(Picker::WIDE)
             .menu(self.typefaces.menu("typefaces-menu", Picker::WIDE))
             .items(items)
@@ -225,7 +272,7 @@ impl SettingsView {
                     return;
                 };
                 this.settings
-                    .update(cx, |settings, cx| settings.set_font(name.to_string(), cx));
+                    .update(cx, |settings, cx| typeface.choose(name, settings, cx));
                 this.popovers.close();
                 cx.notify();
             },
@@ -344,7 +391,7 @@ impl SettingsView {
         let theme = *cx.theme();
         let look = self.look(cx);
         let overrides = self.settings.read(cx).theme_overrides();
-        let typeface = self.typeface_picker(cx);
+        let typeface = self.typeface_picker(Typeface::Interface, cx);
 
         let step = |delta: f32| {
             let wanted = (look.font + delta).clamp(MIN_FONT, MAX_FONT);
@@ -648,6 +695,19 @@ impl SettingsView {
         .into_any_element()
     }
 
+    pub(super) fn system_accent_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).system_accent();
+
+        Row::switch(
+            t!("settings-system-accent"),
+            Switch::new("system-accent", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_system_accent(!on, cx));
+            })),
+        )
+        .into_any_element()
+    }
+
     /// The rows about the window's own frame, which differ by platform.
     fn decoration_slots() -> Vec<Slot> {
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -681,26 +741,28 @@ impl SettingsView {
         Row::tabs(t!("settings-row-size"), choices).into_any_element()
     }
 
-    /// What the account button in the title bar shows, as one segmented control.
+    /// What the account button in the title bar shows.
     pub(super) fn account_icon_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.settings.read(cx).account_icon();
-        let choices = ui::TabBar::segmented(
+        let picker = Picker::new(
             "account-icon",
-            AccountIcon::ALL.map(|icon| (icon, i18n::lookup(icon.key(), None))),
-            chosen,
-            cx.listener(|this, icon: &AccountIcon, _, cx| {
-                let icon = *icon;
-                this.settings
-                    .update(cx, |settings, cx| settings.set_account_icon(icon, cx));
-            }),
+            &self.popovers,
+            i18n::lookup(chosen.key(), None),
         )
-        .flex_none();
-        Row::new(
-            t!("settings-account-icon"),
-            choices.name(t!("settings-account-icon")).into_any_element(),
-        )
-        .detail(t!("settings-account-icon-detail"))
-        .into_any_element()
+        .width(Picker::NARROW)
+        .items(AccountIcon::ALL.map(|icon| {
+            MenuItem::new(icon.id(), i18n::lookup(icon.key(), None))
+                .selected(icon == chosen)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings
+                        .update(cx, |settings, cx| settings.set_account_icon(icon, cx));
+                    cx.notify();
+                }))
+        }));
+
+        Row::picker(t!("settings-account-icon"), picker)
+            .detail(t!("settings-account-icon-detail"))
+            .into_any_element()
     }
 
     /// The way into the customize page, where the bars are arranged.

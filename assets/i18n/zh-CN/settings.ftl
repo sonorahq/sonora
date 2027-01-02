@@ -4,7 +4,7 @@ settings-search-results = 搜索结果
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = 服务提供商
+settings-page-providers = 账号与音乐库
 settings-page-appearance = 外观
 settings-page-player-bar = 播放栏
 settings-player-bar-layout = 布局
@@ -226,14 +226,14 @@ settings-discord-anonymous-detail = 仅显示正在播放音乐，不显示标�
 settings-discord-hide-on-connect = Spotify Connect 期间隐藏
 settings-discord-hide-on-connect-detail = 当 Sonora 作为 Spotify 设备播放或其他设备正在播放时，交由 Spotify 自己显示状态
 settings-discord-buttons = 按钮
-settings-discord-buttons-detail = 状态下方供好友打开的链接，一个指向歌曲所在的服务，一个指向 Sonora
+settings-discord-buttons-detail = 状态下方供好友打开的链接，一个指向 sono.rs 上的歌曲，一个指向 Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Discord 状态预览
 settings-discord-preview-listening = 正在收听 { $name }
 settings-discord-preview-music = 音乐
 settings-discord-preview-elapsed = 已播放 { $time }
-settings-discord-preview-listen-on = 在 { $provider } 上收听
+settings-discord-preview-open-on = 在 sono.rs 上打开
 settings-discord-preview-hint = 点击名称、徽章或按钮即可更改
 
 # the Discord status when the track is left out of it
@@ -421,8 +421,6 @@ settings-romanized-lyrics-detail = 为选定的书写系统显示本地生成的
 settings-romanization-writing-systems = 书写系统
 settings-lyrics-priority = 来源优先级
 settings-lyrics-priority-detail = Sonora 会从排序最高且有同步歌词的来源显示同步歌词
-settings-lyrics-word-synced-first = 优先显示逐字歌词
-settings-lyrics-word-synced-first-detail = 优先显示逐字计时的歌词，即使其来源在列表中排序更低
 settings-lyrics-providers-detail = 选择要搜索歌词的服务
 settings-lyrics-providers-selected = { $count ->
     [one] 已选择 { $count } 个
@@ -447,7 +445,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin 远程控制
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = 一起听
-settings-sessions-button = 显示一起听按钮
 settings-sessions-official = 使用 Sonora 官方一起听服务器
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = 自适应上下文菜单
@@ -471,6 +468,8 @@ settings-maloja = Maloja
 settings-maloja-detail = 将 Sonora 指向你的 Maloja 服务器，并粘贴它的一个 API 密钥。
 settings-tealfm = teal.fm
 settings-tealfm-detail = 使用你的 Bluesky 用户名或其他任意 ATProto 服务器上的用户名登录，并使用应用密码而非账户密码。每次收听都会公开保存到你的账户，由 teal.fm 读取。
+settings-scrobble-favorites = 将收藏发送到 { $service }
+settings-scrobble-favorites-detail = 发送你添加到收藏或从收藏中移除的每首歌曲。开启时不会发送已在收藏中的歌曲。
 settings-scrobble-provider = 记录 { $provider } 的播放
 settings-scrobble-provider-detail = 如果 { $provider } 已经在向 Last.fm 记录听歌，请关闭此项，以免每次收听被计算两次
 settings-scrobble-on = 已连接

@@ -5,15 +5,14 @@ use std::rc::Rc;
 
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, FontWeight, MouseButton, Pixels, SharedString, Window, div};
+use gpui::{AnyElement, App, Context, MouseButton, Pixels, SharedString, Window, div};
 use i18n::t;
 use state::{Hit, Kind};
-use ui::{ActiveTheme as _, Card, InlineLinks, Pinnable, Smooth as _, Text, Vacancy};
+use ui::{ActiveTheme as _, Card, Emphasis, InlineLinks, Pinnable, Smooth as _, Text, Vacancy};
 
 use super::walk::{Part, Way};
 use super::{HitMenu, ListSeat, SearchView, cover, menu, on_search_page, pressed, search_in_bar};
 use crate::chrome::Chrome;
-use crate::shared::account::PERSON;
 use crate::shared::ahead::CardAhead as _;
 use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cards;
@@ -190,7 +189,7 @@ impl SearchView {
                 }
             }
         };
-        let covered = self.head(cx) + Chrome::foot_room(cx.theme().metrics.inset, cx);
+        let covered = self.head(cx) + Chrome::bottom(cx) + cx.theme().metrics.inset;
         let least = to + covered - scroll.bounds().size.height;
         let aim = goal.max(least).min(from).max(Pixels::ZERO);
         if aim != goal {
@@ -280,7 +279,7 @@ impl SearchView {
                 Part::Artists => card
                     // An artist nothing is saved of has only its kind to say, as all of them do.
                     .when(hit.meta(false) == hit.kind().noun(), |card| card.meta("")),
-                Part::Albums | Part::Playlists => card.weight(FontWeight::MEDIUM),
+                Part::Albums | Part::Playlists => card.emphasis(Emphasis::Name),
                 Part::Best | Part::Songs | Part::Stations => card,
             })
         };
@@ -366,7 +365,7 @@ impl SearchView {
                     .circle()
                     .fallback(ui::PinKind::Artist.icon())
                     .smooth(round),
-                Kind::Account => card.circle().fallback(PERSON).smooth(round),
+                Kind::Account => card.person().smooth(round),
                 Kind::Radio => card.fallback("icons/radio.svg").stops(),
                 Kind::Station => card.fallback(ui::PinKind::Station.icon()),
                 Kind::Song | Kind::Album | Kind::Playlist => card,
@@ -378,7 +377,7 @@ impl SearchView {
                     .aria_selected(true)
                     .aria_active_descendant()
             })
-            .when_some(self.transport(hit, &me, cx), |card, (playing, play)| {
+            .when_some(self.transport(hit, &me), |card, (playing, play)| {
                 card.play(playing, play)
             })
             .when_some(hit.pin(), Pinnable::pin)
@@ -411,7 +410,7 @@ fn dressed(card: Card, cx: &App) -> Card {
     let theme = cx.theme();
     card.art(BEST_ART)
         .size(Text::Large)
-        .weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Title)
         .flat()
         .gap_4()
         .p(BEST_PAD)

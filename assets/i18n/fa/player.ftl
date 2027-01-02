@@ -64,7 +64,7 @@ devices-jam-invite-detail =
        *[other] { $count } نفر هم‌اکنون در این Jam هستند.
     }
 devices-jam-invite-join = پیوستن
-player-sessions = نشست‌ها
+player-devices = دستگاه‌ها
 devices-spotify-jams = Jamهای Spotify
 devices-session-start = شروع جلسه
 devices-session-join = پیوستن به جلسه…

@@ -290,10 +290,16 @@ impl Element for Text {
             }
         });
 
-        self.input.update(cx, |input, _| {
-            input.last_layout = (!input.content.is_empty()).then_some(line);
-            input.last_bounds = Some(Bounds::from_corners(origin, bounds.bottom_right()));
+        let slid = self.input.update(cx, |input, _| {
+            input.last_layout = (!input.content.is_empty()).then(|| Box::new(line));
+            let painted = Bounds::from_corners(origin, bounds.bottom_right());
+            let before = input.last_bounds.replace(painted);
+            input.marked_range.is_some() && before != Some(painted)
         });
+        // text that scrolls while it is composed carries the input method's window along
+        if focused && slid {
+            window.invalidate_character_coordinates();
+        }
     }
 }
 
@@ -302,6 +308,7 @@ impl Render for Input {
         let theme = *cx.theme();
         let height = match (self.bare, self.compact) {
             (true, _) => theme.metrics.list_row,
+            (false, true) if self.beside_buttons => theme.metrics.control,
             (false, true) => theme.metrics.control_small,
             (false, false) => theme.metrics.field,
         };
@@ -352,7 +359,8 @@ impl Render for Input {
             spread_radius: RING_WIDTH * shown,
             inset: false,
         });
-        let empty = self.selected_range.is_empty();
+        // a masked field never gives its text away
+        let kept = self.masked || self.selected_range.is_empty();
         let context_menu = self.context_menu.map(|position| {
             let paste = cx
                 .read_clipboard(gpui::ClipboardKind::Standard)
@@ -364,7 +372,7 @@ impl Render for Input {
                     .item(
                         MenuItem::new("cut", t!("common-cut"))
                             .icon("icons/scissors.svg")
-                            .when(empty, MenuItem::disabled)
+                            .when(kept, MenuItem::disabled)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.cut(&Cut, window, cx);
                                 this.context_menu = None;
@@ -374,7 +382,7 @@ impl Render for Input {
                     .item(
                         MenuItem::new("copy", t!("common-copy"))
                             .icon("icons/copy.svg")
-                            .when(empty, MenuItem::disabled)
+                            .when(kept, MenuItem::disabled)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.copy(&Copy, window, cx);
                                 this.context_menu = None;

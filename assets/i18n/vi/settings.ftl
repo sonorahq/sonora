@@ -4,7 +4,7 @@ settings-search-results = Kết quả tìm kiếm
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Dịch vụ
+settings-page-providers = Tài khoản và thư viện
 settings-page-appearance = Diện mạo
 settings-page-player-bar = Thanh phát nhạc
 settings-player-bar-layout = Bố cục
@@ -225,14 +225,14 @@ settings-discord-anonymous-detail = Chỉ cho biết đang phát nhạc, không 
 settings-discord-hide-on-connect = Ẩn khi dùng Spotify Connect
 settings-discord-hide-on-connect-detail = Nhường trạng thái cho Spotify khi Sonora phát như một thiết bị Spotify hoặc khi thiết bị khác đang phát
 settings-discord-buttons = Nút
-settings-discord-buttons-detail = Liên kết bên dưới trạng thái để bạn bè mở, một dẫn đến bài hát trên dịch vụ của nó và một dẫn đến Sonora
+settings-discord-buttons-detail = Liên kết bên dưới trạng thái để bạn bè mở, một dẫn đến bài hát trên sono.rs và một dẫn đến Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Xem trước trạng thái Discord
 settings-discord-preview-listening = Đang nghe { $name }
 settings-discord-preview-music = Nhạc
 settings-discord-preview-elapsed = Đã phát { $time }
-settings-discord-preview-listen-on = Nghe trên { $provider }
+settings-discord-preview-open-on = Mở trên sono.rs
 settings-discord-preview-hint = Nhấp vào tên, huy hiệu hoặc một nút để thay đổi
 
 # the Discord status when the track is left out of it
@@ -420,8 +420,6 @@ settings-romanized-lyrics-detail = Hiện cách phát âm được tạo cục b
 settings-romanization-writing-systems = Hệ chữ viết
 settings-lyrics-priority = Thứ tự ưu tiên dịch vụ
 settings-lyrics-priority-detail = Sonora hiển thị lời bài hát đồng bộ từ nguồn cao nhất có lời
-settings-lyrics-word-synced-first = Ưu tiên lời bài hát đồng bộ theo từng từ
-settings-lyrics-word-synced-first-detail = Hiện trước lời bài hát được căn thời gian theo từng từ, kể cả từ nguồn thấp hơn trong danh sách
 settings-lyrics-providers-detail =Chọn các dịch vụ dùng để tìm lời bài hát
 settings-lyrics-providers-selected = { $count ->
    *[other] Đã chọn { $count }
@@ -445,7 +443,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Điều khiển từ xa Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Sessions
-settings-sessions-button = Hiện nút Sessions
 settings-sessions-official = Dùng máy chủ Sonora Sessions chính thức
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Menu ngữ cảnh thích ứng
@@ -469,6 +466,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Trỏ Sonora tới máy chủ Maloja của bạn và dán một trong các khóa API của máy chủ đó.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Đăng nhập bằng handle Bluesky hoặc handle từ bất kỳ máy chủ ATProto nào khác, cùng mật khẩu ứng dụng thay vì mật khẩu tài khoản. Mỗi lượt nghe được lưu công khai vào tài khoản của bạn, nơi teal.fm sẽ lấy về.
+settings-scrobble-favorites = Gửi bài hát yêu thích đến { $service }
+settings-scrobble-favorites-detail = Gửi từng bài hát bạn thêm vào hoặc xóa khỏi Yêu thích. Khi bật, những bài đã có trong Yêu thích sẽ không được gửi.
 settings-scrobble-provider = Scrobble lượt phát trên { $provider }
 settings-scrobble-provider-detail = Tắt tùy chọn này nếu { $provider } đã scrobble lên Last.fm, để mỗi lượt nghe không bị tính hai lần
 settings-scrobble-on = Đã kết nối

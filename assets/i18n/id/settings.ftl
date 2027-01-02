@@ -4,7 +4,7 @@ settings-search-results = Hasil pencarian
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Layanan
+settings-page-providers = Akun dan koleksi
 settings-page-appearance = Tampilan
 settings-page-player-bar = Bilah pemutar
 settings-player-bar-layout = Tata letak
@@ -225,14 +225,14 @@ settings-discord-anonymous-detail = Hanya tampilkan bahwa musik sedang diputar, 
 settings-discord-hide-on-connect = Sembunyikan saat Spotify Connect
 settings-discord-hide-on-connect-detail = Serahkan status ke Spotify saat Sonora diputar sebagai perangkat Spotify atau saat perangkat lain sedang memutar
 settings-discord-buttons = Tombol
-settings-discord-buttons-detail = Tautan di bawah status yang bisa dibuka teman Anda, satu ke lagu di layanan asalnya dan satu lagi ke Sonora
+settings-discord-buttons-detail = Tautan di bawah status yang bisa dibuka teman Anda, satu ke lagu di sono.rs dan satu lagi ke Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Pratinjau status Discord
 settings-discord-preview-listening = Mendengarkan { $name }
 settings-discord-preview-music = Musik
 settings-discord-preview-elapsed = { $time } berlalu
-settings-discord-preview-listen-on = Dengarkan di { $provider }
+settings-discord-preview-open-on = Buka di sono.rs
 settings-discord-preview-hint = Klik nama, lencana, atau tombol untuk mengubahnya
 
 # the Discord status when the track is left out of it
@@ -420,8 +420,6 @@ settings-romanized-lyrics-detail = Tampilkan panduan pelafalan latin untuk siste
 settings-romanization-writing-systems = Sistem aksara
 settings-lyrics-priority = Prioritas sumber
 settings-lyrics-priority-detail = Sonora menampilkan lirik yang disinkronkan dari sumber dengan prioritas tertinggi yang memilikinya
-settings-lyrics-word-synced-first = Prioritaskan lirik yang disinkronkan per kata
-settings-lyrics-word-synced-first-detail = Tampilkan lirik yang disinkronkan per kata terlebih dahulu, bahkan dari sumber yang berada di urutan bawah dalam daftar
 settings-lyrics-providers-detail = Pilih layanan yang dicari untuk lirik
 settings-lyrics-providers-selected = { $count ->
    *[other] { $count } dipilih
@@ -445,7 +443,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Remote control Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Sessions
-settings-sessions-button = Tampilkan tombol Sessions
 settings-sessions-official = Gunakan server Sessions resmi Sonora
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Menu konteks adaptif
@@ -469,6 +466,8 @@ settings-maloja = Maloja
 settings-maloja-detail = Arahkan Sonora ke server Maloja Anda dan tempel salah satu API key-nya.
 settings-tealfm = teal.fm
 settings-tealfm-detail = Masuk dengan handle Bluesky Anda, atau handle dari server ATProto lain, dan sandi aplikasi, bukan kata sandi akun Anda. Setiap pemutaran disimpan secara publik di akun Anda, lalu diambil oleh teal.fm.
+settings-scrobble-favorites = Kirim favorit ke { $service }
+settings-scrobble-favorites-detail = Mengirim setiap lagu yang Anda tambahkan ke Favorit atau hapus dari Favorit. Mengaktifkan ini tidak mengirim lagu yang sudah ada di Favorit.
 settings-scrobble-provider = Scrobble pemutaran { $provider }
 settings-scrobble-provider-detail = Nonaktifkan ini jika { $provider } sudah mengirim data pemutaran ke Last.fm, agar setiap pemutaran tidak dihitung dua kali
 settings-scrobble-on = Terhubung

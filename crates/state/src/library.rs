@@ -26,7 +26,7 @@ use music::{
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::AbortHandle;
 
-use crate::session::folder_name;
+use crate::session::{AccountRemoved, folder_name};
 use crate::{
     Io, Network, Outcome, Session, SessionEvent, SessionState, Target, Toast, Toasts, join, mosaic,
 };
@@ -72,11 +72,15 @@ struct Held {
     /// provider. The part's real rows replace them once they have all arrived.
     stale: HashSet<LibraryPart>,
     starred: Starred,
+    /// The favorite artists put on the list of a `Shape::Catalog` shelf, see `list_guests`.
+    guests: HashSet<ItemId>,
     /// Keeps the latest pending favorite edit per track in request order, with `None` for removal.
     /// A load reapplies these edits and takes over once it can read the confirmed changes.
     edits: Vec<(TrackId, Option<Track>)>,
     /// Whether the favorite songs of a `Shape::Catalog` shelf are still being read.
     starring: bool,
+    /// Whether the last load of a `Shape::Catalog` shelf brought the favorite songs.
+    starred_arrived: bool,
     tasks: Vec<Task<()>>,
     /// When the last load started, so a refresh can tell a load worth waiting for from one
     /// that has stalled.
@@ -112,8 +116,10 @@ impl Held {
             expected: HashMap::new(),
             stale: HashSet::new(),
             starred: Starred::default(),
+            guests: HashSet::new(),
             edits: Vec::new(),
             starring: false,
+            starred_arrived: false,
             tasks: Vec::new(),
             started: None,
             again: None,
@@ -157,6 +163,38 @@ impl Held {
         // them, so nothing is taken when there is nothing to change.
         if !edits.is_empty() {
             lay_over(&mut *favorites.tracks, edits, undated);
+        }
+    }
+
+    /// Lists the favorite artists the provider's own list leaves out, such as a guest on one song,
+    /// and takes off those that are no favorite anymore. Nothing happens while the list is still
+    /// coming in, since an artist missing from it may only be further down.
+    fn list_guests(&mut self) {
+        let part = LibraryPart::Artists;
+        if !self.shape.is_catalog() || (self.awaited.contains(&part) && !self.stale.contains(&part))
+        {
+            return;
+        }
+        let LibraryState::Ready(ready) = &mut self.state else {
+            return;
+        };
+        let favorites = &self.starred.artists;
+        // Taking the rows for writing may copy them, so they are left alone without a change.
+        if self.guests.iter().any(|id| !favorites.holds(id)) {
+            let guests = &mut self.guests;
+            ready
+                .artists
+                .retain(|artist| favorites.holds(&artist.id) || !guests.remove(&artist.id));
+        }
+        let missing: Vec<SavedArtist> = favorites
+            .iter()
+            .filter(|artist| !ready.artists.holds(&artist.id))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            self.guests
+                .extend(missing.iter().map(|artist| artist.id.clone()));
+            ready.artists.extend(missing);
         }
     }
 
@@ -578,6 +616,13 @@ fn stamp() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+/// What a caller waiting for a change hears when there was nothing to ask the provider.
+fn settled(succeeded: bool) -> oneshot::Receiver<bool> {
+    let (completion, result) = oneshot::channel();
+    completion.send(succeeded).ok();
+    result
 }
 
 /// Reports whether a provider accepted a favorite update when a caller is waiting for it.
@@ -1008,6 +1053,13 @@ impl Savable for Track {
         arrival.admit(&mut ready.tracks, track);
     }
 
+    fn confirmed(&self, saved: bool, cx: &mut Context<Library>) {
+        cx.emit(LibraryEvent::TrackFavoriteChanged(
+            Box::new(self.clone()),
+            saved,
+        ));
+    }
+
     async fn ask(client: Arc<dyn MusicApi>, id: TrackId, saved: bool) -> anyhow::Result<()> {
         client.set_track_saved(&id.to_string(), saved).await
     }
@@ -1155,6 +1207,8 @@ pub enum LibraryEvent {
     TracksHidden(Vec<TrackId>),
     /// The provider agreed to favorite a track the listener liked in Sonora.
     TrackSaved,
+    /// The provider confirmed that a track joined or left the listener's favorites.
+    TrackFavoriteChanged(Box<Track>, bool),
     /// The provider confirmed a change to the listener's followed artists.
     ArtistFollowed(SavedArtist, bool),
     /// A playlist a failed change may have altered in part, or whose cover changed, so a page
@@ -1259,6 +1313,11 @@ impl Library {
         cache: storage::Cache,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.subscribe(&session, |this, _, AccountRemoved(slug), _| {
+            let (snapshots, slug) = (this.snapshots.clone(), *slug);
+            drop(this.io.spawn_blocking(move || snapshots.forget(slug)));
+        })
+        .detach();
         cx.subscribe(&session, |this, session, event, cx| match event {
             SessionEvent::SignedIn => {
                 this.epochs[Shelf::Streaming.slot()] += 1;
@@ -1321,6 +1380,10 @@ impl Library {
                 this.pending_artists.clear();
                 this.pending_library.clear();
                 this.held_mut(Shelf::Streaming).clear(Shape::Saved);
+                // the next account may have settled offline before this was heard
+                if matches!(session.read(cx).state(), SessionState::Offline(_)) {
+                    this.prime(Shelf::Streaming, cx);
+                }
                 // once every entity has let go of the account's rows, the heap is handed back
                 let io = this.io.clone();
                 cx.defer(move |_| io.trim_heap_after_burst());
@@ -1530,13 +1593,18 @@ impl Library {
         }));
     }
 
-    /// Drops what a shelf remembered, so signing out of a provider takes its library with it.
+    /// Drops what a shelf remembered once its account is gone. The session may already be on
+    /// another account that is still stored, and that one keeps its library.
     fn forget(&mut self, shelf: Shelf, cx: &App) {
         let Some(provider) = self.provider_of(shelf, cx) else {
             return;
         };
         self.priming[shelf.slot()] = None;
         self.primed[shelf.slot()] = true;
+        let account = self.session.read(cx).account(provider);
+        if account.is_some_and(|(_, stored)| stored) {
+            return;
+        }
         let snapshots = self.snapshots.clone();
         drop(self.io.spawn_blocking(move || snapshots.forget(provider)));
     }
@@ -1942,6 +2010,42 @@ impl Library {
         (!tracks.is_empty()).then(|| tracks.share())
     }
 
+    /// Every song the library of `shelf` lists, which on a catalog shelf is more than the favorites. `None`
+    /// while it does not hold all of them.
+    pub(crate) fn whole_songs(&self, shelf: Shelf) -> Option<Arc<Vec<Track>>> {
+        let held = self.held(shelf);
+        if !held.shape.is_catalog() {
+            return self.whole_favorites(shelf);
+        }
+        let ready = held.ready()?;
+        (!held.awaited.contains(&LibraryPart::Tracks) && !ready.tracks.is_empty())
+            .then(|| ready.tracks.share())
+    }
+
+    /// The favorite songs of `shelf`, empty when there are none, once the provider has listed all of
+    /// them in this run and has answered every change made to them here. A removal its toast still
+    /// holds back counts as unanswered.
+    pub fn confirmed_favorites(&self, shelf: Shelf) -> Option<Arc<Vec<Track>>> {
+        let held = self.held(shelf);
+        let arrived = match held.shape {
+            Shape::Saved => {
+                let ready = held.ready()?;
+                !held.awaited.contains(&LibraryPart::Tracks)
+                    && !held.stale.contains(&LibraryPart::Tracks)
+                    && !ready
+                        .problems
+                        .iter()
+                        .any(|problem| problem.part == LibraryPart::Tracks)
+            }
+            Shape::Catalog(_) => held.starred_arrived,
+        };
+        let changing = self.pending.keys().any(|id| Shelf::of_track(id) == shelf);
+        match arrived && !changing {
+            true => Some(held.favorites()?.tracks.share()),
+            false => None,
+        }
+    }
+
     /// When the listener favorited an item of `part`, on a catalog shelf whose rows carry the day
     /// each item joined the catalog instead. `None` for an item that is not a favorite and on a
     /// shelf whose rows are the favorites, since their `added_at` already holds that day.
@@ -1951,16 +2055,6 @@ impl Library {
             return None;
         }
         held.starred.dates().of(part)?.get(id).copied()
-    }
-
-    /// The day the favorite track `id` was made, as [`Library::liked_at`] gives it for an album
-    /// or an artist.
-    pub fn track_liked_at(&self, id: &TrackId) -> Option<i64> {
-        let held = self.held(Shelf::of_track(id));
-        if !held.shape.is_catalog() {
-            return None;
-        }
-        held.starred.dates().tracks.get(id).copied()
     }
 
     /// When the listener favorited the track `id`, on whichever kind of shelf it is kept.
@@ -2239,18 +2333,27 @@ impl Library {
             .and_then(|id| self.held(Shelf::of_track(id)).arrival)
             .unwrap_or(Arrival::NewestFirst);
         track.stamp_added();
-        self.set_in_library(MediaKind::Track, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.tracks.retain(|known| known.id != track.id);
-                if present {
-                    arrival.admit(&mut ready.tracks, track);
-                    return;
+        self.set_in_library(
+            MediaKind::Track,
+            present,
+            gone,
+            cx,
+            move |this, shelf, cx| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.tracks.retain(|known| known.id != track.id);
+                    if present {
+                        arrival.admit(&mut ready.tracks, track);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_saved(track, false);
-            }
-        });
+                if !present {
+                    if track.id.as_ref().is_some_and(|id| this.saved(id)) {
+                        track.confirmed(false, cx);
+                    }
+                    this.set_saved(track, false);
+                }
+            },
+        );
     }
 
     pub fn set_album_in_library(
@@ -2261,18 +2364,24 @@ impl Library {
     ) {
         let gone = Gone::LibraryAlbum(album.clone());
         album.stamp_added();
-        self.set_in_library(MediaKind::Album, present, gone, cx, move |this, shelf| {
-            if let Some(ready) = this.held_mut(shelf).ready_mut() {
-                ready.albums.retain(|known| known.id != album.id);
-                if present {
-                    ready.albums.insert(0, album);
-                    return;
+        self.set_in_library(
+            MediaKind::Album,
+            present,
+            gone,
+            cx,
+            move |this, shelf, _| {
+                if let Some(ready) = this.held_mut(shelf).ready_mut() {
+                    ready.albums.retain(|known| known.id != album.id);
+                    if present {
+                        ready.albums.insert(0, album);
+                        return;
+                    }
                 }
-            }
-            if !present {
-                this.set_album_saved(album, false);
-            }
-        });
+                if !present {
+                    this.set_album_saved(album, false);
+                }
+            },
+        );
     }
 
     /// Asks the provider to put one item into its library or take it out, and applies
@@ -2287,7 +2396,7 @@ impl Library {
         present: bool,
         gone: Gone,
         cx: &mut Context<Self>,
-        place: impl FnOnce(&mut Self, Shelf) + 'static,
+        place: impl FnOnce(&mut Self, Shelf, &mut Context<Self>) + 'static,
     ) {
         let Some(id) = gone.id() else {
             return;
@@ -2315,7 +2424,7 @@ impl Library {
                 this.pending_library.remove(&answered);
                 match result {
                     Ok(()) => {
-                        place(this, shelf);
+                        place(this, shelf, cx);
                         match sweep {
                             Some(sweep) => this.answer(sweep, Some(gone), cx),
                             None => Toasts::show(Outcome::Done, "toast-library-added", cx),
@@ -2427,7 +2536,8 @@ impl Library {
     }
 
     fn set_artist_saved(&mut self, artist: SavedArtist, saved: bool) {
-        let Some(favorites) = self.held_mut(Shelf::of(&artist.id)).favorites_mut() else {
+        let shelf = Shelf::of(&artist.id);
+        let Some(favorites) = self.held_mut(shelf).favorites_mut() else {
             return;
         };
         let artists = favorites.artists;
@@ -2436,17 +2546,19 @@ impl Library {
             false => artists.retain(|known| known.id != artist.id),
             _ => {}
         }
+        self.held_mut(shelf).list_guests();
     }
 
-    /// Creates a playlist called `name` and fills it with `addition`, which may be empty.
+    /// Creates a playlist called `name` and fills it with `addition`, which may be empty. The
+    /// receiver hears whether the provider made it.
     pub fn create_playlist(
         &mut self,
         name: String,
         addition: Addition,
         shelf: Shelf,
         cx: &mut Context<Self>,
-    ) {
-        self.mutate_playlist(
+    ) -> oneshot::Receiver<bool> {
+        self.change_playlist(
             PlaylistMutation {
                 action: "create playlist",
                 done: Some("toast-playlist-created"),
@@ -2514,7 +2626,7 @@ impl Library {
                 }
             },
             cx,
-        );
+        )
     }
 
     /// Opens a playlist in the rules editor: the provider's smart view lands in
@@ -2617,6 +2729,7 @@ impl Library {
                             public: created.public,
                             track_count: created.track_count,
                             read_only: true,
+                            smart: true,
                             ..Default::default()
                         },
                         cx,
@@ -2676,14 +2789,15 @@ impl Library {
                     let name = saved.name.clone();
                     let public = saved.public;
                     let track_count = saved.track_count;
-                    let read_only = saved.rules.is_some();
+                    let smart = saved.rules.is_some();
                     this.amend_playlist(
                         &changed,
                         |playlist| {
                             playlist.name = name;
                             playlist.public = public;
                             playlist.track_count = track_count;
-                            playlist.read_only = read_only;
+                            playlist.read_only = smart;
+                            playlist.smart = smart;
                         },
                         cx,
                     );
@@ -2791,9 +2905,15 @@ impl Library {
         );
     }
 
-    pub fn rename_playlist(&mut self, id: ItemId, name: String, cx: &mut Context<Self>) {
+    /// Renames a playlist. The receiver hears whether the provider did.
+    pub fn rename_playlist(
+        &mut self,
+        id: ItemId,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
         let renamed = (id.clone(), name.clone());
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "rename playlist",
                 done: Some("toast-playlist-renamed"),
@@ -2808,13 +2928,20 @@ impl Library {
                 this.amend_playlist(&id, |playlist| playlist.name = name, cx);
             },
             cx,
-        );
+        )
     }
 
-    pub fn set_playlist_public(&mut self, id: ItemId, public: bool, cx: &mut Context<Self>) {
+    /// Shows a playlist to everyone or to the listener alone. The receiver hears whether the
+    /// provider changed it.
+    pub fn set_playlist_public(
+        &mut self,
+        id: ItemId,
+        public: bool,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
         let changed = id.clone();
         let visibility = self.feature::<dyn PlaylistVisibility>(Shelf::of(&id), cx);
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "change playlist visibility",
                 done: Some("toast-playlist-visibility"),
@@ -2833,7 +2960,7 @@ impl Library {
                 this.amend_playlist(&changed, |playlist| playlist.public = public, cx);
             },
             cx,
-        );
+        )
     }
 
     /// Saves what the edit dialog changed about a playlist: a new name, a new cover or both, in
@@ -2955,21 +3082,21 @@ impl Library {
         playlist_id: ItemId,
         mut addition: Addition,
         cx: &mut Context<Self>,
-    ) {
+    ) -> oneshot::Receiver<bool> {
         // a track whose removal from the playlist still waits on its toast is only taken back
         if let Addition::Tracks(ids) = &mut addition {
             let back = self.take_back_tracks(&playlist_id, ids, cx);
             ids.retain(|id| !back.contains(id));
         }
         if addition.is_empty() {
-            return;
+            return settled(true);
         }
         if self
             .playlist(&playlist_id)
             .is_some_and(|playlist| playlist.read_only)
         {
             Toasts::show(Outcome::Info, "toast-playlist-ruled", cx);
-            return;
+            return settled(false);
         }
         let added = playlist_id.clone();
         let shelf = Shelf::of(&playlist_id);
@@ -2986,7 +3113,7 @@ impl Library {
             .playlist(&playlist_id)
             .map(|playlist| playlist.name.clone());
         let target = Some(Target::Playlist(SharedString::from(playlist_id.text())));
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "add track to playlist",
                 done: Some("toast-track-added"),
@@ -3026,7 +3153,7 @@ impl Library {
                 }
             },
             cx,
-        );
+        )
     }
 
     /// Adds a track to a playlist and takes it out of `leaving`, reported in one toast whose
@@ -3087,6 +3214,7 @@ impl Library {
                     }
                     (None, Some(track)) => {
                         this.set_saved(track.clone(), false);
+                        track.confirmed(false, cx);
                         cx.notify();
                         Some(Left::Liked(Box::new(track)))
                     }
@@ -3212,7 +3340,9 @@ impl Library {
                 if let Some(origin) = origin {
                     this.note_added(&origin, vec![track_id.clone()], cx);
                 }
-                if let Some(track) = liked {
+                if let Some(mut track) = liked {
+                    track.stamp_added();
+                    track.confirmed(true, cx);
                     this.set_saved(track, true);
                     cx.notify();
                 }
@@ -3827,9 +3957,14 @@ impl Library {
         }
     }
 
-    pub fn delete_playlist(&mut self, id: ItemId, cx: &mut Context<Self>) {
+    /// Deletes a playlist. The receiver hears whether the provider did.
+    pub fn delete_playlist(
+        &mut self,
+        id: ItemId,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
         let deleted = id.clone();
-        self.mutate_playlist(
+        self.change_playlist(
             PlaylistMutation {
                 action: "delete playlist",
                 done: Some("toast-playlist-deleted"),
@@ -3841,7 +3976,7 @@ impl Library {
             move |client| async move { client.delete_playlist(id.as_str()).await },
             move |this, _, cx| this.forget_playlist(&deleted, cx),
             cx,
-        );
+        )
     }
 
     pub fn add_playlist_to_library(&mut self, playlist: Playlist, cx: &mut Context<Self>) {
@@ -3966,6 +4101,11 @@ impl Library {
         held.ready()
             .and_then(|ready| ready.albums.find(id))
             .or_else(|| held.starred.albums.find(id))
+    }
+
+    /// The ids of a playlist's tracks once they have been read, with every edit made here since.
+    pub(crate) fn contents(&self, playlist_id: &ItemId) -> Option<&HashSet<TrackId>> {
+        Some(&self.contents.get(playlist_id)?.tracks)
     }
 
     pub fn holds(&self, playlist_id: &ItemId, track_id: &TrackId) -> Option<bool> {
@@ -4214,6 +4354,38 @@ impl Library {
         self.held_mut(Shelf::of(id))
             .ready_mut()
             .map(|ready| &mut ready.playlists)
+    }
+
+    /// Runs one playlist change as [`Self::mutate_playlist`] does, for a caller that waits for its
+    /// end. The receiver hears whether the provider made the change, and `false` at once for one
+    /// that was turned away.
+    fn change_playlist<F, R, T, A>(
+        &mut self,
+        mutation_info: PlaylistMutation,
+        mutation: F,
+        on_done: A,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool>
+    where
+        F: FnOnce(Arc<dyn MusicApi>) -> R + Send + 'static,
+        R: Future<Output = anyhow::Result<T>> + Send + 'static,
+        T: Send + 'static,
+        A: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        let (completion, changed) = oneshot::channel();
+        self.mutate_playlist_result(
+            mutation_info,
+            mutation,
+            |this, result, cx| {
+                let done = result.is_ok();
+                if let Ok(outcome) = result {
+                    on_done(this, outcome, cx);
+                }
+                completion.send(done).ok();
+            },
+            cx,
+        );
+        changed
     }
 
     /// Runs one playlist change on the provider, and answers whether it started. Another change
@@ -4501,7 +4673,7 @@ impl Library {
             return;
         };
         let tracks = favorites.tracks;
-        let same = |held: &Track| held.id.as_ref() == Some(&id);
+        let same = |held: &Track| held.goes_by(&id);
         match saved {
             true if !tracks.iter().any(same) => arrival.admit(tracks, track),
             false => tracks.retain(|held| !same(held)),
@@ -4529,7 +4701,10 @@ impl Library {
             return;
         };
         let tracks = favorites.tracks;
-        tracks.retain(|track| !track.id.as_ref().is_some_and(|id| changed.contains(id)));
+        tracks.retain(|track| {
+            let mut ids = track.id.iter().chain(&track.meta.aliases);
+            !ids.any(|id| changed.contains(id))
+        });
         let adds = changes
             .iter()
             .filter(|(_, previous)| previous.is_none())
@@ -4809,6 +4984,7 @@ impl Library {
         held.edits.retain(|(id, _)| asked.contains(id));
         held.awaited = LibraryPart::ALL.to_vec();
         held.starring = shape.is_catalog();
+        held.starred_arrived = false;
         match held.stale.is_empty() {
             true => {
                 held.state = LibraryState::Loading;
@@ -4981,6 +5157,10 @@ impl Library {
                     held.reapply_edits();
                 }
                 settle(&mut held.state, &mut held.awaited, part, shelf.fatal());
+                if part == LibraryPart::Artists {
+                    held.guests.clear();
+                    held.list_guests();
+                }
                 this.keep(shelf, Kind::Listed, part, cx);
                 cx.notify();
             })
@@ -5062,7 +5242,11 @@ impl Library {
         }
         if star(held, landed) {
             if part == LibraryPart::Tracks && held.shape.is_catalog() {
+                held.starred_arrived = true;
                 held.reapply_edits();
+            }
+            if part == LibraryPart::Artists {
+                held.list_guests();
             }
             self.keep(shelf, Kind::Starred, part, cx);
         }
@@ -5124,8 +5308,41 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use gpui::{AppContext as _, TestBackgroundExecutorExt as _};
+    use music::{InputSource, MusicProvider, PromptSink, ProviderSession, SignIn};
 
     use super::*;
+
+    #[test]
+    fn a_favorite_the_catalog_leaves_out_is_listed_while_it_is_one() {
+        let artist = |name: &str| SavedArtist {
+            id: ItemId::local(name),
+            name: name.to_owned(),
+            ..SavedArtist::default()
+        };
+        let names = |held: &Held| -> Vec<String> {
+            let artists = held.state.artists().iter();
+            artists.map(|artist| artist.name.clone()).collect()
+        };
+        let mut held = Held::empty(Shape::Catalog(Catalog::Fixed));
+        held.awaited = vec![LibraryPart::Artists];
+        held.starred.artists = vec![artist("Lead"), artist("Guest")].into();
+        extend(&mut held.state, Landed::Artists(Ok(vec![artist("Other")])));
+        held.list_guests();
+        assert_eq!(names(&held), ["Other"], "the list is still coming in");
+
+        extend(&mut held.state, Landed::Artists(Ok(vec![artist("Lead")])));
+        held.awaited.clear();
+        held.list_guests();
+        held.list_guests();
+        assert_eq!(names(&held), ["Other", "Lead", "Guest"]);
+
+        held.starred.artists = Vec::new().into();
+        held.list_guests();
+        assert_eq!(names(&held), ["Other", "Lead"]);
+    }
 
     #[tokio::test]
     async fn local_add_uses_the_snapshot_after_the_write() {
@@ -5174,5 +5391,134 @@ mod tests {
         let failed_read =
             read_after_local_add(async { Ok(()) }, || async { anyhow::bail!("read failed") }).await;
         assert!(matches!(failed_read, Ok(Err(_))));
+    }
+
+    /// An account that is stored until it is signed out and never opens.
+    struct Account {
+        slug: &'static str,
+        stored: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl MusicProvider for Account {
+        fn name(&self) -> &'static str {
+            self.slug
+        }
+
+        fn slug(&self) -> &'static str {
+            self.slug
+        }
+
+        fn sign_in_options(&self) -> Vec<SignIn> {
+            Vec::new()
+        }
+
+        fn stored(&self) -> bool {
+            self.stored.load(Ordering::Relaxed)
+        }
+
+        async fn restore(&self) -> anyhow::Result<Option<ProviderSession>> {
+            std::future::pending().await
+        }
+
+        async fn sign_in(
+            &self,
+            _: SignIn,
+            _: PromptSink,
+            _: InputSource,
+        ) -> anyhow::Result<ProviderSession> {
+            anyhow::bail!("this account never signs in")
+        }
+
+        fn sign_out(&self) {
+            self.stored.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn account(slug: &'static str) -> Arc<dyn MusicProvider> {
+        Arc::new(Account {
+            slug,
+            stored: AtomicBool::new(true),
+        })
+    }
+
+    fn keep_a_song(snapshots: &Snapshots, slug: &'static str) {
+        let songs = [Track::default()];
+        snapshots.keep(
+            slug,
+            Kind::Listed,
+            LibraryPart::Tracks,
+            Shape::Saved,
+            &songs,
+        );
+        assert!(snapshots.restore(slug).is_some());
+    }
+
+    /// Whether the library of `slug` goes from the disk within three seconds.
+    fn leaves(snapshots: &Snapshots, slug: &'static str) -> bool {
+        (0..300).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            snapshots.restore(slug).is_none()
+        })
+    }
+
+    #[gpui::test]
+    fn a_signed_out_account_leaves_no_library_behind(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let snapshots = Snapshots::new(cache.clone());
+        let accounts = ["used", "next", "spare"].map(account).to_vec();
+        keep_a_song(&snapshots, "used");
+        keep_a_song(&snapshots, "spare");
+
+        let io = Io::new().unwrap();
+        let settings = cx.new(|cx| {
+            let mut settings = crate::AppSettings::kept_in(root.path());
+            settings.set_provider(Some("used"), cx);
+            settings
+        });
+        let session =
+            cx.new(|cx| Session::new(accounts, account("local"), settings, io.clone(), cx));
+        let _library = cx.new(|cx| Library::new(session.clone(), io, cache, cx));
+
+        session.update(cx, |session, cx| session.sign_out(cx));
+        session.update(cx, |session, cx| {
+            assert_eq!(session.provider_slug(), Some("next"));
+            session.forget("spare", cx);
+        });
+        for slug in ["used", "spare"] {
+            assert!(
+                leaves(&snapshots, slug),
+                "the library of {slug} is still on disk"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn leaving_offline_keeps_the_library_of_the_account_it_opens(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let snapshots = Snapshots::new(cache.clone());
+        keep_a_song(&snapshots, "next");
+
+        let io = Io::new().unwrap();
+        let settings = cx.new(|cx| {
+            let mut settings = crate::AppSettings::kept_in(root.path());
+            settings.set_provider(Some("local"), cx);
+            settings
+        });
+        let accounts = vec![account("next")];
+        let session =
+            cx.new(|cx| Session::new(accounts, account("local"), settings, io.clone(), cx));
+        let _library = cx.new(|cx| Library::new(session.clone(), io, cache, cx));
+
+        session.update(cx, |session, cx| {
+            assert!(session.local_only());
+            session.sign_out(cx);
+            assert_eq!(session.provider_slug(), Some("next"));
+        });
+        assert!(!leaves(&snapshots, "next"));
     }
 }

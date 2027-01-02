@@ -61,7 +61,7 @@ devices-jam-invite-detail = { $count ->
    *[other] В этом Jam уже { $count } человек.
 }
 devices-jam-invite-join = Присоединиться
-player-sessions = Сессии
+player-devices = Устройства
 devices-spotify-jams = Spotify Jams
 devices-session-start = Начать сессию
 devices-session-join = Присоединиться к сессии…
