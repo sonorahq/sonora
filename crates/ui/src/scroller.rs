@@ -293,6 +293,7 @@ impl RenderOnce for Scroller {
             bar.snap_past(snap_past);
         });
         let scroll = bar.read(cx).scroll().clone();
+        let glide = bar.read(cx).glide();
         // Read from the bar, which follows a self-scrolling `list` as well as a scrolled area.
         // Half a pixel of slack keeps a rounded offset from fading an end.
         let (above, below, scrolled, remaining) = {
@@ -363,7 +364,8 @@ impl RenderOnce for Scroller {
                 let hold = Hold::new(held_id, Axis::Vertical, &scroll, surface)
                     .active(active)
                     .reflowed(reflowed)
-                    .keep(keep.map(child_key));
+                    .keep(keep.map(child_key))
+                    .glide(glide);
                 match pin {
                     Some(share) => hold.pin(share),
                     None => hold,

@@ -22,7 +22,7 @@ use state::{
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Emphasis, Emphasized as _, Flight, Motion,
     Motioned as _, Popup, Room, Scrollbar, ScrubberState, Springs, Sprung, Swell, TabBar, Text,
-    Veiled as _, Zoom, snapped,
+    Theme, Veiled as _, Zoom, snapped,
 };
 
 use crate::chrome::{
@@ -553,8 +553,7 @@ impl FullscreenView {
         }
         let theme = cx.theme();
         let rem = window.rem_size();
-        let line = |step: Text| phi().to_pixels(theme.text(step).into(), rem).round();
-        let meta = line(Text::Title) + rem * META_GAP + line(Text::Body);
+        let meta = meta_block_height(theme, rem, members::picked_by(cx).is_some());
         let reserve = theme.metrics.title_bar
             + rem * (COLUMN_GAP * 3. + STACK_PAD)
             + meta
@@ -1705,8 +1704,7 @@ impl Render for FullscreenView {
         // GPUI's own leading. A window too short for all of it has to shrink the cover, since
         // the column centres what it cannot fit and the top edge is what goes.
         let rem = window.rem_size();
-        let line = |step: Text| phi().to_pixels(theme.text(step).into(), rem).round();
-        let meta_height = line(Text::Title) + rem * META_GAP + line(Text::Body);
+        let meta_height = meta_block_height(&theme, rem, members::picked_by(cx).is_some());
         // In the compact strip below `Room::Wide` the title lives in the bar along the bottom
         // instead.
         let meta = match narrow && !stacked {
@@ -2266,6 +2264,19 @@ fn fit_stacked(panel: Pixels, height: Pixels, reserve: Pixels) -> Option<Pixels>
     (side >= px(COVER_MIN)).then_some(side)
 }
 
+/// The height of the metadata block under the cover: title, artist and, when someone else
+/// queued the song, the attribution row with its spacing.
+fn meta_block_height(theme: &Theme, rem: Pixels, attribution: bool) -> Pixels {
+    let line = |step: Text| phi().to_pixels(theme.text(step).into(), rem).round();
+    line(Text::Title)
+        + rem * META_GAP
+        + line(Text::Body)
+        + match attribution {
+            true => rem * META_GAP * 2. + theme.metrics.control_small,
+            false => Pixels::ZERO,
+        }
+}
+
 /// Wraps a control that a panel moves to another part of the layout, so it slides there from
 /// where the one it replaces just stood rather than jumping. It keeps its size as it goes and
 /// draws above the layers it crosses while the player is `on_show`. It flies only while
@@ -2376,6 +2387,21 @@ mod tests {
             side(400., 500., 250.),
             None,
             "too short falls back to the strip"
+        );
+
+        let theme = ui::Theme::dark();
+        let rem = px(16.);
+        let attribution =
+            (meta_block_height(&theme, rem, true) - meta_block_height(&theme, rem, false)).as_f32();
+        assert!(
+            (attribution - (theme.metrics.control_small + rem * META_GAP * 2.).as_f32()).abs()
+                < 0.01,
+            "the attribution row includes its own height and spacing"
+        );
+        let reduced = side(500., 900., 400. + attribution).expect("a tall portrait window stacks");
+        assert!(
+            (reduced - (320. - attribution)).abs() < 0.01,
+            "the attribution row comes out of the panel's room"
         );
     }
 }

@@ -7,6 +7,8 @@ use gpui::{
     IntoElement, LayoutId, Pixels, Point, ScrollHandle, Size, Window, px,
 };
 
+use crate::glide::Glide;
+
 /// How much a scrolling region's width has to change before its content is held in place.
 const RESIZED: Pixels = px(0.5);
 
@@ -27,6 +29,8 @@ pub struct Hold {
     /// Where along the region the kept anchor stands when the region resizes or moves,
     /// as a share of its height.
     pin: Option<f32>,
+    /// The glide that moves the scroll, settled when a pin places the scroll itself.
+    glide: Option<Glide>,
     child: AnyElement,
     frame: Option<Rc<RefCell<Frame>>>,
 }
@@ -113,6 +117,7 @@ impl Hold {
             reflowed: false,
             keep: None,
             pin: None,
+            glide: None,
             child: child.into_any_element(),
             frame: None,
         }
@@ -137,6 +142,13 @@ impl Hold {
     /// it changes.
     pub fn pin(mut self, share: f32) -> Self {
         self.pin = Some(share);
+        self
+    }
+
+    /// Stops `glide` when a pin places the scroll itself, so a glide under way settles at the
+    /// pin instead of carrying its remaining travel past it.
+    pub fn glide(mut self, glide: Glide) -> Self {
+        self.glide = Some(glide);
         self
     }
 
@@ -273,41 +285,53 @@ impl gpui::Element for Hold {
             let resized = memory
                 .width
                 .is_some_and(|width| self.reflowed || (width - bounds.size.width).abs() >= RESIZED);
-            let pinned = match (self.keep.as_ref(), self.pin) {
+            let (pinned, absolute) = match (self.keep.as_ref(), self.pin) {
                 (Some(keep), Some(share)) if resized || view_moved => {
-                    pin_depth(&frame.borrow(), keep, bounds, axis, share, window).or_else(|| {
-                        resized
-                            .then(|| {
-                                depth(
-                                    &frame.borrow(),
-                                    &memory,
-                                    self.keep.as_ref(),
-                                    bounds,
-                                    &self.scroll,
-                                    window,
-                                )
-                            })
-                            .flatten()
-                    })
+                    match pin_depth(&frame.borrow(), keep, bounds, axis, share, window) {
+                        Some(depth) => (Some(depth), true),
+                        None => (
+                            resized
+                                .then(|| {
+                                    depth(
+                                        &frame.borrow(),
+                                        &memory,
+                                        self.keep.as_ref(),
+                                        bounds,
+                                        &self.scroll,
+                                        window,
+                                    )
+                                })
+                                .flatten(),
+                            false,
+                        ),
+                    }
                 }
-                _ if resized => depth(
-                    &frame.borrow(),
-                    &memory,
-                    self.keep.as_ref(),
-                    bounds,
-                    &self.scroll,
-                    window,
+                _ if resized => (
+                    depth(
+                        &frame.borrow(),
+                        &memory,
+                        self.keep.as_ref(),
+                        bounds,
+                        &self.scroll,
+                        window,
+                    ),
+                    false,
                 ),
-                _ => None,
+                _ => (None, false),
             };
             if self.active
                 && let Some(depth) = pinned
             {
-                let offset = self.scroll.offset();
-                self.scroll.set_offset(match axis {
-                    Axis::Horizontal => Point::new(-depth, offset.y),
-                    Axis::Vertical => Point::new(offset.x, -depth),
-                });
+                match (absolute, &self.glide) {
+                    (true, Some(glide)) => glide.pin(&self.scroll, axis, depth),
+                    _ => {
+                        let offset = self.scroll.offset();
+                        self.scroll.set_offset(match axis {
+                            Axis::Horizontal => Point::new(-depth, offset.y),
+                            Axis::Vertical => Point::new(offset.x, -depth),
+                        });
+                    }
+                }
             }
 
             {

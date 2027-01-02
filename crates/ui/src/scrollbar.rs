@@ -606,6 +606,12 @@ impl Scrollbar {
         &self.scroll
     }
 
+    /// The glide that moves this bar's scroll, for a hold that has to settle it when a pin
+    /// places the scroll itself.
+    pub(crate) fn glide(&self) -> Glide {
+        self.glide.clone()
+    }
+
     /// Starts middle-button auto-scrolling at the pointer's current vertical position.
     pub fn middle_scroll_start(
         &mut self,
