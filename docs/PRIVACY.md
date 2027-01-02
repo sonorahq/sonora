@@ -1,8 +1,8 @@
 # Privacy Policy
 
-Sonora does not require a Sonora account. It does not collect or store users' music libraries, listening history, streaming credentials or personal profiles on any server of its own.
+Sonora does not require a Sonora account. Without one, it does not collect or store users' music libraries, listening history or personal profiles on any server of its own. With one, the account keeps the listening history, the favorite songs and a profile, as described under [Sonora account](#sonora-account). Streaming credentials never go to a server of Sonora's own.
 
-Sonora does reach the network on its own in a few cases: the installation count, update checks and lyrics lookups. Everything else on this page happens only after the user does something that needs it, such as signing in to a service, turning a feature on, opening a shared link or opening the About page. This page lists every place Sonora sends data and what it sends.
+Sonora does reach the network on its own in a few cases: the installation count, update checks, lyrics lookups and the covers behind the sign-in to a Sonora account. Everything else on this page happens only after the user does something that needs it, such as signing in to a service, turning a feature on, opening a shared link or opening the About page. This page lists every place Sonora sends data and what it sends.
 
 ## Installation count
 
@@ -40,6 +40,39 @@ The sources on by default are:
 Kugou, NetEase and Genius are off by default. When turned on, they receive the title and artist. Subsonic, Jellyfin and Plex servers are asked only for lyrics of their own tracks.
 
 Lyrics can be turned off entirely with "Show lyrics", per source with "Lyrics sources", or for local files alone with "Look up lyrics for local files". Offline mode stops all online lookups.
+
+## Covers behind the account sign-in
+
+While no Sonora account is signed in, Settings > Account & library shows a wall of album covers from the listening history on the device. If the history has too few, Sonora adds covers from the public charts of YouTube Music. It reads the charts at most once a week and loads their pictures from Google's servers, whether or not the user is signed in to a music service. The requests carry no account information.
+
+## Sonora account
+
+A Sonora account is optional and is used only once the user signs in, which happens in the web browser. It keeps one listening history for every service and device, on a server run by Sonora or on another one the user chose under "Custom server". The policy on the account server's website says what it keeps and for how long.
+
+When the user signs in, Sonora sends the account server:
+
+- the name of the computer, so the user can tell their devices apart
+- the listening history already on the device, from every service and from local files, including what was played before the account existed
+
+While the user is signed in, Sonora also sends:
+
+- every song played or skipped, with its title, artists, album, length, ISRC and ID on the service, when it was played and for how long. The cover link is included when the cover is stored by a public music service. A local file is sent with a digest in place of its path
+- the favorite songs of the connected services and of local files
+- songs removed from the history, and that the history was cleared
+- the playing track, the position in it, the volume, shuffle and repeat, the previous and upcoming tracks, the album or playlist they are played from and the source of the lyrics, for the user's other devices. A local file is left out while it plays, and upcoming local files are sent without their path
+- the Sonora Session the device is in: its code and server, the names and pictures of its members, and the key to the user's place in it, so another of the user's devices can go on there
+- which services the device is signed in to, and a digest of each account, so the devices can tell whether they use the same one. The names of those accounts are not sent
+- the name the user types to add a friend, while it is being typed, and the profiles the user opens
+- friend requests, the answers to them and removed friends
+- invitations to a Sonora Session, with the code of the session
+
+Friends see the song the user is listening to, even when the user's profile is private. Everybody can see the history and the current song of a public profile. A new profile is private.
+
+While the Friends panel is open, Sonora looks for the songs that friends play on the music service the user is signed in to, so that a click can open them there. It asks api.sono.rs first when that is a public service, as described under [Universal links](#universal-links), and searches the service itself by title, artists and ISRC. A song played earlier is looked up when the user points at it or opens it. Profile pictures are loaded from the account server, and covers from the servers their links point to.
+
+The user's other devices with the same account can see what plays on this one and control it, unless Sonora Remote is turned off in the playback settings. The account still receives what plays then, and friends see it.
+
+Signing out in the settings stops all of this and removes the plays of other devices from this one. What the account holds stays there until the user deletes it on the website, where the account can also be exported or deleted. Everybody who uses the same Sonora installation shares its local history, so signing in to another account sends that account the plays made here before.
 
 ## Streaming and third-party services
 
@@ -91,7 +124,7 @@ Sonora Sessions lets people listen together. It runs at sessions.sonorahq.org an
 
 While in a session, Sonora sends the server and every other member:
 
-- the display name of the signed-in account, and its profile picture link when the service's pictures are public
+- the display name of the signed-in account, and the link to the picture of the user's Sonora account, or to that of the service when its pictures are public
 - which service the user is listening on
 - the playing track and up to 100 upcoming tracks, with their title, artists, album, length, ISRC and ID on the service, and their cover link when the service's covers are public
 - whether playback is paused and where it is in the track
@@ -108,11 +141,12 @@ When a station names the song and artist it is playing, Sonora searches Deezer, 
 
 ## Universal links
 
-A link on sono.rs, Sonora's own link service, opens a song, album or artist on any streaming service. Sonora contacts api.sono.rs only for the "Copy link" menu:
+A link on sono.rs, Sonora's own link service, opens a song, album or artist on any streaming service. Sonora contacts api.sono.rs for the "Copy link" menu and for the songs of friends:
 
 - For an item from a public streaming service, opening the "Copy link" submenu sends the item's link on that service.
 - For an item from local files or the user's own server, nothing is sent until the user chooses "Sonora" in that menu. The request then carries the ISRC of a song, or the title and artist when it has none, the title and artist of an album, or the name of an artist.
 - When a sono.rs link is copied, Sonora also requests that link from api.sono.rs, so that its page is ready for whoever opens it.
+- For a song in the Friends panel, Sonora sends its ISRC, or the title and artist when it has none, and the name of the music service the user is signed in to. Nothing is sent when that is the user's own server.
 
 The requests carry no account information. The service looks the item up on Apple Music, Deezer, SoundCloud, Spotify, Tidal, YouTube Music and MusicBrainz.
 
@@ -130,7 +164,7 @@ SponsorBlock is off by default. When it is on, Sonora asks SponsorBlock (sponsor
 
 ## Discord rich presence
 
-Discord rich presence is off by default. When it is turned on and Discord is running on the same computer, Sonora sends Discord the title, artist and album of the playing track, a link to its cover, links to their pages on the service, and when the track started and will end. Discord shows this on the user's profile. By default the status also carries a button linking to the track on its provider. The settings can hide the track details, so the status only says that music is playing.
+Discord rich presence is off by default. When it is turned on and Discord is running on the same computer, Sonora sends Discord the title, artist and album of the playing track, a link to its cover, links to their pages on the service, and when the track started and will end. Discord shows this on the user's profile. By default the status also carries a button that opens the track on sono.rs, Sonora's own link service. Sonora sends nothing to sono.rs for this button. When someone clicks it, their browser sends sono.rs the track's link on the music service. The settings can hide the track details, so the status only says that music is playing.
 
 Discord can only show a cover it can download. When the track's own cover is not public, as for local files and Subsonic, Jellyfin or Plex tracks, Sonora by default uploads a copy of the cover, at most 512 pixels wide, to Sonora's cover server at covers.sonorahq.org. The server keeps the picture in memory, serves it to anyone who has its link and deletes it after three hours. Sonora uploads it again every two and a half hours while the status stays up. The settings take the address of another cover server, such as one the user runs, and uploading can be turned off there too.
 
@@ -173,6 +207,24 @@ Sonora may write diagnostic logs locally on the user's device.
 These logs are not uploaded to Sonora-operated servers.
 
 Users may choose to share logs manually when reporting bugs or requesting support.
+
+## Sonora for Android
+
+This policy also covers Sonora for Android, which differs from the desktop app in these points:
+
+- It sends no installation report and does not check for updates. Its About page loads nothing from GitHub.
+- Signing in to a Sonora account happens in the app. Sonora sends the email address the user enters to the account server, which mails a code to it. The account server also receives the name of the phone, or its manufacturer and model when it has no name.
+- When Android's backup is turned on, it includes Sonora's settings and listening history. Android stores the backup in the user's Google account and copies the same data when the user sets up a new phone. While the user is signed in to a Sonora account, that history includes plays from their other devices. The backup does not include sign-ins and downloads.
+
+## Sonora for iPhone
+
+This policy also covers Sonora for iPhone, which differs from the desktop app in these points:
+
+- It sends no installation report and does not check for updates.
+- Signing in to a Sonora account happens in the app. Sonora sends the email address the user enters to the account server, which mails a code to it. The account server also receives the device name that iOS gives to apps.
+- Sonora tells iOS which albums, playlists, artists and stations the user starts, with their names and covers, so that iOS can suggest them on the lock screen and in its search. Clearing the history in Sonora takes these suggestions back.
+- The widgets show the current song, the songs played last and, when the music plays on another device of the user, the name of that device. Widgets on the lock screen show this while the phone is locked.
+- When iCloud Backup or a backup to a computer is turned on, it includes Sonora's settings and listening history. While the user is signed in to a Sonora account, that history includes plays from their other devices. The backup does not include sign-ins and downloads.
 
 ## Privacy policies of third-party services
 

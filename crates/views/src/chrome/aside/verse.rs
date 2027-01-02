@@ -15,16 +15,17 @@ use gpui::{
 };
 use lyrics::romanize::{Reading, Stacked, Wording};
 use music::{LyricsLane, LyricsLine, LyricsWord, RomanizedText, Voice};
-use ui::{Motion, Springs, Text, Vacancy, ease_out_expo};
+use ui::{Emphasis, Emphasized as _, Motion, Springs, Text, Vacancy, ease_out_expo};
 use unicode_bidi::{BidiClass, Direction};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::shared::{effects, quiet};
 
+use super::lettering::{LetterLook, Lettering};
 use super::sheet::{
     AHEAD, BLUR, INSTRUMENTAL_BREAK, PAST, PIN, Sung, VERSE_PADDING, VERSE_SIDE_PADDING, VerseLook,
 };
-use super::words::{LetterLook, Lettering, Words};
+use super::words::Words;
 
 const HAZE: f32 = 0.45;
 const VEIL: f32 = 0.3;
@@ -115,6 +116,9 @@ const PACE_LEAST: f32 = 10.;
 /// The furthest the fill may fall behind the singing while it keeps to the pace limit. A word
 /// that would need more runs faster instead.
 const PACE_LAG: Duration = Duration::from_millis(400);
+/// How close to the end of the song a line may be closed to count as closed along with it, since
+/// services round the length of a song to a second.
+const CLOSED_WITH_SONG: Duration = Duration::from_secs(1);
 /// How far past the ends of a karaoke row its outer slices reach, relative to the verse size, so
 /// a glyph hanging over the start or end of the row is never clipped.
 const SLICE_BLEED: f32 = 0.5;
@@ -125,7 +129,7 @@ const LANE_SLACK: f32 = 0.25;
 const PLAIN_LYRICS_GROWTH: f32 = 1.15;
 
 /// When something is sung, from its start to its end.
-type Span = (Duration, Duration);
+pub(super) type Span = (Duration, Duration);
 
 /// Puts an element of the lyrics sheet out of focus.
 pub(super) trait Haze: Styled + Sized {
@@ -234,7 +238,7 @@ pub(crate) fn verse(
         })
         .line_height(active_size * ui::LEADING)
         .text_color(tint)
-        .font_weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Lyric)
         .child(
             div()
                 .flex()
@@ -300,7 +304,7 @@ pub(super) fn plain_lyrics(
         .flex_col()
         .gap_1()
         .text_size(size)
-        .font_weight(FontWeight::SEMIBOLD)
+        .emphasis(Emphasis::Lyric)
         .text_color(sung.theme.foreground)
         .when(sung.mirrored, |this| this.text_right())
         .map(|this| match rtl || stacked {
@@ -309,13 +313,13 @@ pub(super) fn plain_lyrics(
                 div()
                     .flex()
                     .flex_col()
-                    .child(lane(line.main.text, size, FontWeight::SEMIBOLD))
+                    .child(lane(line.main.text, size, Emphasis::Lyric.weight()))
                     .when_some(line.under, |this, under| {
                         this.child(
-                            lane(under.text, sung.lane, FontWeight::NORMAL)
+                            lane(under.text, sung.lane, Emphasis::Plain.weight())
                                 .text_size(sung.lane)
                                 .text_color(quiet(&sung.theme))
-                                .font_weight(FontWeight::NORMAL),
+                                .emphasis(Emphasis::Plain),
                         )
                     })
             })),
@@ -705,10 +709,8 @@ fn risen_row(
             text: text.clone(),
             // the letter moves away from its anchor by its exact growth rather than by the
             // stepped size it is drawn at, since one size step moves a letter far from its anchor
-            // by a whole pixel or more, and the box reaches `bleed` past the letter on every
-            // side, so nothing it paints is cut
-            near: mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown) - bleed * drawn,
-            span: (width + bleed * 2.) * drawn,
+            // by a whole pixel or more
+            near: mark.anchor + (mark.start - mark.anchor) * (1. + mark.grown),
             drawn,
             size: (drawn != 1.).then(|| sung.size * drawn),
             lift: sung.rise * mark.share + sung.size * BASELINE * (drawn - 1.),
@@ -720,7 +722,7 @@ fn risen_row(
             // a glowing letter lets some of its glow through
             lit: tint.opacity(1. - GLOW_SEE * (glow / GLOW_MOST).min(1.)),
             full,
-            sweep: partly.then(|| ((reached + bleed) * drawn, reveal.soft * drawn)),
+            sweep: partly.then(|| (reached * drawn, reveal.soft * drawn)),
         };
         (mark.word, look)
     });
@@ -839,10 +841,13 @@ fn spoken_units(plan: &Wrapped, windows: &[Span]) -> (Vec<usize>, Vec<Span>) {
 /// least `RISE_LEAST` from the moment the sweep reaches it. It depends only on the position, so a
 /// seek lands every word where it belongs.
 fn rising(start: Duration, end: Duration, position: Duration) -> f32 {
-    let held = end.saturating_sub(start);
-    let span = held.max(Duration::from_secs_f32(RISE_LEAST));
-    let progress = progress_between(start, start + span, position);
+    let progress = progress_between(start, rise_end((start, end)), position);
     1. - (1. - progress) * (1. - progress)
+}
+
+/// When a syllable sung over `sung` has risen all the way.
+fn rise_end((start, end): Span) -> Duration {
+    end.max(start + Duration::from_secs_f32(RISE_LEAST))
 }
 
 /// The opacity at `position` of the glow over a word sung from `start` to `end` whose longest
@@ -854,11 +859,26 @@ pub(super) fn glowing(start: Duration, end: Duration, held: Duration, position: 
         return 0.;
     }
     let sung = end.saturating_sub(start);
-    let fade = sung.div_f32(3.).min(Duration::from_secs_f32(GLOW_FADE));
-    let gone = ease_in_out(progress_between(end, end + fade, position));
+    let gone = ease_in_out(progress_between(
+        end,
+        glow_end((start, end), held),
+        position,
+    ));
     let longer = ease_in_out(((secs - GLOW_LONG) / (GLOW_LONGEST - GLOW_LONG)).clamp(0., 1.));
     let swell = ease_in_out(progress_between(start, start + sung / 2, position));
     (GLOW * weight + (GLOW_MOST - GLOW) * longer * swell) * (1. - gone)
+}
+
+/// When the glow over a word sung over `sung` with a longest syllable of `held` is gone, which is
+/// the word's own end for one too short to glow.
+fn glow_end((start, end): Span, held: Duration) -> Duration {
+    match held.as_secs_f32() > GLOW_SHORT {
+        true => {
+            let sung = end.saturating_sub(start);
+            end + sung.div_f32(3.).min(Duration::from_secs_f32(GLOW_FADE))
+        }
+        false => end,
+    }
 }
 
 /// How much larger the `letter`th of the `letters` of a word sung from `start` to `end` is drawn
@@ -884,13 +904,62 @@ fn swelling(
         from + sung.mul_f32(SWELL_GROW),
         position,
     ));
-    let settle_from = end + Duration::from_secs_f32(SWELL_WAVE * along);
+    let settled = swell_end(end, held, along);
     let settle = ease_in_out(progress_between(
-        settle_from,
-        settle_from + Duration::from_secs_f32(SWELL_SETTLE),
+        settled - Duration::from_secs_f32(SWELL_SETTLE),
+        settled,
         position,
     ));
     SWELL * weight * grow * (1. - settle)
+}
+
+/// When a letter standing `along` a word that ends at `end`, from 0 at its start to 1 at its end,
+/// is back at its own size. A word whose longest syllable `held` is too short never leaves it.
+fn swell_end(end: Duration, held: Duration, along: f32) -> Duration {
+    match held.as_secs_f32() > SWELL_SHORT {
+        true => {
+            end + Duration::from_secs_f32(SWELL_WAVE * along)
+                + Duration::from_secs_f32(SWELL_SETTLE)
+        }
+        false => end,
+    }
+}
+
+/// When the words of a karaoke text move: from the start of each word until its fill has crossed
+/// it, its letters have risen and its glow and swell are gone. The words are told apart as
+/// [`karaoke_lane`] draws them.
+pub(super) fn sung_stretches(
+    parts: &[(String, usize)],
+    line_start: Duration,
+    words: &[LyricsWord],
+    pace: f32,
+) -> Vec<Span> {
+    let windows = (0..words.len())
+        .map(|word| karaoke_window(line_start, words, word))
+        .collect::<Vec<_>>();
+    let windows = paced(windows, words, pace);
+    let (units, moments) = spoken_units(&Wrapped::unmeasured(parts, false), &windows);
+    let fragments = parts
+        .iter()
+        .zip(units)
+        .map(|((text, _), unit)| (text.as_str(), unit))
+        .collect::<Vec<_>>();
+    fragments
+        .chunk_by(|(left, was), (right, now)| was == now || !separable(left, right))
+        .filter_map(|word| {
+            let units = moments.get(word.first()?.1..=word.last()?.1)?;
+            let (&(start, _), &last) = (units.first()?, units.last()?);
+            let held = units
+                .iter()
+                .map(|&(start, end)| end.saturating_sub(start))
+                .max()?;
+            // a word broken over two rows rises in each of them, the last part latest
+            let end = rise_end(last)
+                .max(glow_end((start, last.1), held))
+                .max(swell_end(last.1, held, 1.));
+            Some((start, end))
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1372,7 +1441,7 @@ pub(super) fn lyrics_wrap_rows(
     width: Pixels,
     window: &mut Window,
 ) -> Option<Wrapped> {
-    weighted_wrap_rows(parts, font_size, FontWeight::SEMIBOLD, width, window)
+    weighted_wrap_rows(parts, font_size, Emphasis::Lyric.weight(), width, window)
 }
 
 fn weighted_wrap_rows(
@@ -1738,51 +1807,85 @@ pub(super) fn progress_between(start: Duration, end: Duration, position: Duratio
     ((position - start).as_secs_f32() / span).clamp(0., 1.)
 }
 
-pub(super) fn instrumental_gap_before(lines: &[LyricsLine], index: usize) -> Duration {
-    let start = lines[index].start;
-    match index {
-        0 => start,
-        _ => {
-            let previous = &lines[index - 1];
-            start.saturating_sub(previous.sung_end().unwrap_or(previous.start))
-        }
-    }
+/// The instrumental break before line `index`, or after the last line when `index` is one past it,
+/// in a song `total` long. A pause shorter than `INSTRUMENTAL_BREAK` is none.
+pub(super) fn instrumental_break(
+    lines: &[LyricsLine],
+    index: usize,
+    total: Duration,
+) -> Option<Range<Duration>> {
+    let end = lines.get(index).map_or(total, |line| line.start);
+    let start = match index.checked_sub(1).map(|before| &lines[before]) {
+        None => Duration::ZERO,
+        Some(last) if index == lines.len() => vocals_end(last, total)?,
+        Some(before) => before.sung_end().unwrap_or(before.start),
+    };
+    (!lines.is_empty() && end.saturating_sub(start) >= INSTRUMENTAL_BREAK).then_some(start..end)
 }
 
-pub(super) fn active_instrumental(lines: &[LyricsLine], position: Duration) -> Option<usize> {
-    let next_line = lines.iter().position(|line| line.start > position)?;
-    let gap = instrumental_gap_before(lines, next_line);
-    let start = lines[next_line].start.saturating_sub(gap);
-    (gap >= INSTRUMENTAL_BREAK && position >= start).then_some(next_line)
+/// When the singing of a sheet's `last` line ends in a song `total` long, or `None` when the sheet
+/// does not say, as one that only times where its lines and words start does not.
+fn vocals_end(last: &LyricsLine, total: Duration) -> Option<Duration> {
+    // A line closed along with the song says nothing of when its last word ends.
+    let closed = last.end.filter(|end| *end + CLOSED_WITH_SONG < total);
+    let unended = last
+        .words
+        .iter()
+        .flatten()
+        .rfind(|word| !word.text.trim().is_empty())
+        .is_some_and(|word| word.end <= word.start);
+    last.sung_end()
+        .filter(|_| !unended)
+        .max(closed)
+        .filter(|end| *end > last.start)
 }
 
-pub(super) fn lyric_row_count(lines: &[LyricsLine]) -> usize {
-    lines.len()
-        + (0..lines.len())
-            .filter(|index| instrumental_gap_before(lines, *index) >= INSTRUMENTAL_BREAK)
-            .count()
+/// The line the instrumental break playing at `position` comes before, one past the last line for
+/// the break that ends a song `total` long.
+pub(super) fn active_instrumental(
+    lines: &[LyricsLine],
+    position: Duration,
+    total: Duration,
+) -> Option<usize> {
+    let next = (lines.iter().position(|line| line.start > position)).unwrap_or(lines.len());
+    instrumental_break(lines, next, total)
+        .is_some_and(|span| position >= span.start)
+        .then_some(next)
 }
 
-fn line_row(lines: &[LyricsLine], index: usize) -> usize {
+pub(super) fn lyric_row_count(lines: &[LyricsLine], total: Duration) -> usize {
+    line_row(lines, lines.len(), total)
+}
+
+/// The row line `index` stands at, counting the breaks up to it.
+fn line_row(lines: &[LyricsLine], index: usize, total: Duration) -> usize {
     index
         + (0..=index)
-            .filter(|line| instrumental_gap_before(lines, *line) >= INSTRUMENTAL_BREAK)
+            .filter(|line| instrumental_break(lines, *line, total).is_some())
             .count()
 }
 
-pub(super) fn active_lyrics_row(lines: &[LyricsLine], position: Duration) -> Option<usize> {
-    if let Some(index) = sung_line(lines, position) {
-        return Some(line_row(lines, index));
+pub(super) fn active_lyrics_row(
+    lines: &[LyricsLine],
+    position: Duration,
+    total: Duration,
+) -> Option<usize> {
+    if let Some(index) = sung_line(lines, position, total) {
+        return Some(line_row(lines, index, total));
     }
-    match active_instrumental(lines, position) {
-        Some(index) => line_row(lines, index).checked_sub(1),
+    match active_instrumental(lines, position, total) {
+        Some(index) => line_row(lines, index, total).checked_sub(1),
         // nothing is sung yet, and the sheet stands at its first line
         None => (!lines.is_empty()).then_some(0),
     }
 }
 
-pub(super) fn sung_line(lines: &[LyricsLine], position: Duration) -> Option<usize> {
-    match active_instrumental(lines, position) {
+pub(super) fn sung_line(
+    lines: &[LyricsLine],
+    position: Duration,
+    total: Duration,
+) -> Option<usize> {
+    match active_instrumental(lines, position, total) {
         Some(_) => None,
         None => lyrics::active(lines, position),
     }
@@ -1850,7 +1953,7 @@ pub(super) struct LaidRows<'a> {
 }
 
 /// Where a row of the sheet stood among the scroller's children: the child it was drawn in, how
-/// far down that child it began, and its own height when the child stood for more rows than it.
+/// far down that child it began, and its height when it was given one rather than measured.
 #[derive(Clone, Copy)]
 pub(super) struct RowSlot {
     pub(super) child: usize,
@@ -1986,7 +2089,7 @@ pub(super) fn own_sung_end(line: &LyricsLine) -> Option<Duration> {
 
 /// How long a line keeps its karaoke after its own words end: a paced fill may finish up to
 /// `PACE_LAG` late, and a swollen letter settles after that, before the line is drawn plain.
-fn karaoke_tail() -> Duration {
+pub(super) fn karaoke_tail() -> Duration {
     (PACE_LAG + Duration::from_secs_f32(SWELL_SETTLE + SWELL_WAVE)).max(Motion::Control.span())
 }
 
@@ -1996,7 +2099,8 @@ pub(super) fn primary_karaoke_visible(line: &LyricsLine, active: bool, position:
             && own_sung_end(line).is_some_and(|end| position < end + karaoke_tail()))
 }
 
-fn primary_karaoke_fade(line: &LyricsLine, active: bool, position: Duration) -> f32 {
+/// How far the sung letters of a line have faded, from 0 while it is sung to 1.
+pub(super) fn primary_karaoke_fade(line: &LyricsLine, active: bool, position: Duration) -> f32 {
     if active {
         return 0.;
     }
@@ -2127,10 +2231,13 @@ mod tests {
         spoken_units, word_pieces, wrap_rows,
     };
     use super::{
+        Span, glowing, paced, revealed, rising, separable, sung_stretches, swelling, word_spans,
+    };
+    use super::{
         active_lyrics_row, anchored_lyrics_offset, background_line_singing, glyph_start,
-        karaoke_parts, karaoke_tail, karaoke_window, lag_spring, line_has_passed, line_row,
-        lyric_row_count, plain_lyrics_fragments, primary_karaoke_fade, primary_karaoke_visible,
-        wrap_fragment_widths,
+        instrumental_break, karaoke_parts, karaoke_tail, karaoke_window, lag_spring,
+        line_has_passed, line_row, lyric_row_count, plain_lyrics_fragments, primary_karaoke_fade,
+        primary_karaoke_visible, sung_line, wrap_fragment_widths,
     };
 
     fn secs(at: u64) -> Duration {
@@ -2158,23 +2265,121 @@ mod tests {
         }
     }
 
+    /// Everything about a sung row that moves with the song, for a line of `words` 10 px wide each.
+    fn pose(parts: &[(String, usize)], words: &[LyricsWord], position: Duration) -> Vec<f32> {
+        let mut plan = Wrapped::unmeasured(parts, false);
+        plan.widths = vec![px(10.); parts.len()];
+        plan.spans = word_spans(&plan.spoken, &plan.widths);
+        plan.rows = std::iter::once(0..parts.len()).collect();
+        let windows: Vec<Span> = (0..words.len())
+            .map(|word| karaoke_window(Duration::ZERO, words, word))
+            .collect();
+        let windows = paced(windows, words, 10.);
+        let reveal = revealed(&plan, 0, &windows, position, px(20.), 1.);
+        let mut pose = vec![reveal.width.unwrap_or_default().as_f32()];
+        for group in parts.chunk_by(|a, b| a.1 == b.1 || !separable(&a.0, &b.0)) {
+            let (first, last) = (group[0].1, group[group.len() - 1].1);
+            let (start, end) = (windows[first].0, windows[last].1);
+            let held = windows[first..=last]
+                .iter()
+                .map(|&(start, end)| end - start)
+                .max()
+                .unwrap();
+            pose.push(rising(start, end, position));
+            pose.push(glowing(start, end, held, position));
+            pose.extend((0..4).map(|at| swelling(start, end, held, position, at, 4)));
+        }
+        pose
+    }
+
+    #[test]
+    fn a_sheet_only_sleeps_while_nothing_of_a_sung_line_moves() {
+        let timed = |text: &str, start: u64, end: u64| LyricsWord {
+            text: text.into(),
+            start: Duration::from_millis(start),
+            end: Duration::from_millis(end),
+        };
+        // a quick word, a rest, a held one, two syllables written together and a rushed end
+        let words = [
+            timed("so ", 500, 700),
+            timed("long ", 3000, 5600),
+            timed("ev", 8000, 8900),
+            timed("er ", 9000, 9100),
+            timed("gone", 12000, 12050),
+        ];
+        let parts = lyrics_parts("so long ever gone", Some(&words));
+        let stretches = sung_stretches(&parts, Duration::ZERO, &words, 10.);
+        let moves = |at: Duration| (stretches.iter()).any(|&(start, end)| start <= at && at <= end);
+        let at = |step: u64| Duration::from_millis(step * 5);
+        let mut slept = 0;
+        for step in 0..3000 {
+            if moves(at(step)) || moves(at(step + 1)) {
+                continue;
+            }
+            slept += 1;
+            let (now, next) = (
+                pose(&parts, &words, at(step)),
+                pose(&parts, &words, at(step + 1)),
+            );
+            // a held fill still rounds a millionth of a pixel apart
+            let moved = now.iter().zip(&next).any(|(a, b)| (a - b).abs() > 1e-3);
+            assert!(!moved, "{now:?} moved to {next:?} at {:?}", at(step));
+        }
+        assert!(slept > 800, "only slept through {slept} of 3000 steps");
+    }
+
     #[test]
     fn a_long_instrumental_pause_gets_its_own_lyrics_row() {
         let lines = [line(2, 5, "first"), line(12, 15, "second")];
+        let total = secs(16);
 
-        assert_eq!(lyric_row_count(&lines), 3);
-        assert_eq!(line_row(&lines, 0), 0);
-        assert_eq!(line_row(&lines, 1), 2);
-        assert_eq!(active_lyrics_row(&lines, secs(8)), Some(1));
-        assert_eq!(active_lyrics_row(&lines, secs(13)), Some(2));
+        assert_eq!(lyric_row_count(&lines, total), 3);
+        assert_eq!(line_row(&lines, 0, total), 0);
+        assert_eq!(line_row(&lines, 1, total), 2);
+        assert_eq!(active_lyrics_row(&lines, secs(8), total), Some(1));
+        assert_eq!(active_lyrics_row(&lines, secs(13), total), Some(2));
+    }
+
+    #[test]
+    fn a_long_outro_gets_its_own_lyrics_row_until_the_song_ends() {
+        let lines = [line(2, 5, "first"), line(6, 9, "second")];
+        let total = secs(20);
+
+        assert_eq!(lyric_row_count(&lines, total), 3);
+        assert_eq!(active_lyrics_row(&lines, secs(8), total), Some(1));
+        for at in [9, 15, 20, 21] {
+            assert_eq!(active_lyrics_row(&lines, secs(at), total), Some(2));
+            assert_eq!(sung_line(&lines, secs(at), total), None);
+        }
+        // a short outro and a song of no known length have none
+        for total in [secs(13), Duration::ZERO] {
+            assert_eq!(lyric_row_count(&lines, total), 2);
+            assert_eq!(sung_line(&lines, secs(12), total), Some(1));
+        }
+    }
+
+    #[test]
+    fn an_outro_starts_once_the_last_word_is_known_to_have_ended() {
+        let total = secs(60);
+        let outro = |last: LyricsLine| instrumental_break(&[last], 1, total);
+
+        // closed along with the song, so the word says when the voice ends
+        assert_eq!(outro(worded(2, 60, 9, "held")), Some(secs(9)..total));
+        assert_eq!(outro(worded(2, 59, 9, "held")), Some(secs(9)..total));
+        // closed earlier, so the line does
+        assert_eq!(outro(worded(2, 12, 9, "held")), Some(secs(12)..total));
+        // a last word or line without an end may be held for any time
+        let open = |last: LyricsLine| LyricsLine { end: None, ..last };
+        assert_eq!(outro(open(worded(2, 2, 2, "held"))), None);
+        assert_eq!(outro(open(line(2, 2, "held"))), None);
     }
 
     #[test]
     fn word_timing_exposes_a_pause_hidden_by_the_line_end() {
         let lines = [worded(2, 12, 5, "first"), line(12, 15, "second")];
 
-        assert_eq!(lyric_row_count(&lines), 3);
-        assert_eq!(active_lyrics_row(&lines, secs(8)), Some(1));
+        assert_eq!(lyric_row_count(&lines, secs(16)), 3);
+        assert_eq!(active_lyrics_row(&lines, secs(8), secs(16)), Some(1));
         assert!(line_has_passed(&lines[0], secs(8)));
     }
 

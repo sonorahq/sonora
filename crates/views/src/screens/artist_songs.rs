@@ -7,7 +7,9 @@ use i18n::t;
 use music::features::Playcounts;
 use music::{ArtistRef, Track, TrackId};
 use router::{Destination, amend};
-use state::{AppSettings, ArtistSongs, DownloadsChanged, Origin, Playback, Shelf, Sonora};
+use state::{
+    AppSettings, ArtistSongs, DownloadsChanged, Origin, Playback, PlaybackStatus, Shelf, Sonora,
+};
 use ui::{
     ActiveTheme as _, FilterChange, InlineLinks, Label, Listing as _, MIN_CONTENT, Pending,
     Popovers, Scrollbar, Skeleton, Smooth as _, TableDelegate, TableEvent, TableState, runtime,
@@ -23,9 +25,7 @@ use crate::shared::page::Page;
 use crate::shared::shelved::routed;
 use crate::shared::stage::Stage;
 use crate::shared::table_memory::TableMemory;
-use crate::shared::tracks::{
-    PlaybackStatus, TrackSource, TrackTable as _, Tracks, artist_columns, playback_status,
-};
+use crate::shared::tracks::{TrackSource, TrackTable as _, Tracks, artist_columns};
 use crate::shared::trouble;
 
 /// The settings key the table keeps its columns and its order under.
@@ -142,9 +142,9 @@ impl ArtistSongsView {
         .detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
-        let current_playback = playback_status(&playback, cx);
+        let current_playback = PlaybackStatus::of(playback.read(cx), cx);
         cx.observe(&playback, |this, playback, cx| {
-            if this.playback_status.changed(&playback, cx) {
+            if this.playback_status.follow(playback.read(cx), cx) {
                 this.table.refresh(cx);
                 cx.notify();
             }

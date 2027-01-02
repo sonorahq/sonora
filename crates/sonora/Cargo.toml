@@ -51,6 +51,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 interprocess.workspace = true
 image.workspace = true
+blocking.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

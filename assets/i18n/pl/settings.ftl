@@ -4,7 +4,7 @@ settings-search-results = Wyniki wyszukiwania
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Serwisy
+settings-page-providers = Konto i biblioteka
 settings-page-appearance = Wygląd
 settings-page-player-bar = Pasek odtwarzacza
 settings-player-bar-layout = Układ
@@ -227,14 +227,14 @@ settings-discord-anonymous-detail = Informuje tylko, że muzyka gra, bez tytułu
 settings-discord-hide-on-connect = Ukryj podczas Spotify Connect
 settings-discord-hide-on-connect-detail = Zostaw status samemu Spotify, gdy Sonora gra jako urządzenie Spotify albo gra inne urządzenie
 settings-discord-buttons = Przyciski
-settings-discord-buttons-detail = Odnośniki pod statusem, które znajomi mogą otworzyć: do utworu w jego serwisie i do Sonory
+settings-discord-buttons-detail = Odnośniki pod statusem, które znajomi mogą otworzyć: do utworu w sono.rs i do Sonory
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Podgląd statusu Discord
 settings-discord-preview-listening = Słucha { $name }
 settings-discord-preview-music = Muzyka
 settings-discord-preview-elapsed = upłynęło { $time }
-settings-discord-preview-listen-on = Słuchaj w { $provider }
+settings-discord-preview-open-on = Otwórz w sono.rs
 settings-discord-preview-hint = Kliknij nazwę, ikonę lub przycisk, aby to zmienić
 
 # the Discord status when the track is left out of it
@@ -450,7 +450,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Zdalne sterowanie Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Sesje
-settings-sessions-button = Pokazuj przycisk Sesji
 settings-sessions-official = Używaj oficjalnego serwera Sonora Sessions
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Adaptacyjne menu kontekstowe

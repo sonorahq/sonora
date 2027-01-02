@@ -300,7 +300,11 @@ impl SongView {
         cx: &Context<Self>,
     ) -> (Div, Option<AnyElement>) {
         let gap = ACTION_GAP.to_pixels(window.rem_size());
-        let play = HeroPlayButton::new("play-song", vec![track.clone()], self.playback.clone());
+        let play = HeroPlayButton::new(
+            "play-song",
+            Rc::new(vec![track.clone()]),
+            self.playback.clone(),
+        );
         let like = self.like_button(track, cx);
 
         let taken = play.width(window, cx)

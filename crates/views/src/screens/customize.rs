@@ -14,7 +14,7 @@ use ui::{ActiveTheme as _, Button, Flight, Springs};
 
 use crate::chrome::Chrome;
 use crate::chrome::panels::{
-    self, Shape, figure, flying, held, landing, landing_spot, lifted, offered, tile_size,
+    self, Shape, Trial, figure, flying, held, landing, landing_spot, lifted, offered, tile_size,
 };
 
 /// How many tiles a row of the page holds at most.
@@ -126,7 +126,7 @@ impl Render for CustomizeView {
             .items_center()
             .p(theme.metrics.inset)
             .pt(theme.metrics.inset * TOP)
-            .pb(Chrome::foot_room(theme.metrics.inset, cx))
+            .pb(Chrome::bottom(cx) + theme.metrics.inset)
             .child(
                 div()
                     .flex()
@@ -175,8 +175,18 @@ impl Render for CustomizeView {
     }
 }
 
-/// Leaves the customize page for the page it was opened from, or Home when it was the first.
+/// Ends the arranging. The page closes at once, unless the setup offered it to try. Then the
+/// setup covers it first and closes it after that.
 pub(crate) fn done(cx: &mut App) {
+    match Trial::of(cx) {
+        Trial::Off => leave(cx),
+        Trial::On => Trial::Over.begin(cx),
+        Trial::Over => {}
+    }
+}
+
+/// Leaves the customize page for the page it was opened from, or Home when it was the first.
+pub(crate) fn leave(cx: &mut App) {
     match router::trail(cx).read(cx).can_go_back() {
         true => router::back(cx),
         false => navigate(Destination::Home, cx),

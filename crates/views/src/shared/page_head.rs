@@ -1,6 +1,6 @@
 use gpui::prelude::*;
-use gpui::{App, ElementId, Entity, FontWeight, Pixels, SharedString, Window, div};
-use ui::{ActiveTheme as _, Label, Text};
+use gpui::{App, ElementId, Entity, Pixels, SharedString, Window, div};
+use ui::{ActiveTheme as _, Emphasis, Emphasized as _, Label, Text};
 
 use crate::chrome::Toolbar;
 use crate::shared::hero::tools_overhang;
@@ -62,12 +62,13 @@ impl RenderOnce for PageHead {
                     .child(
                         div()
                             .text_size(theme.text(Text::Title))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .emphasis(Emphasis::Title)
                             .child(Label::new(self.title).heading((self.id.clone(), "title"), 1)),
                     )
                     .children(self.count.map(|(count, said)| {
                         div()
                             .text_size(theme.text(Text::Label))
+                            .emphasis(Emphasis::Tag)
                             .text_color(theme.muted_foreground)
                             .child(
                                 Label::new(count.to_string())

@@ -2,8 +2,7 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, SharedString, Window, div};
 use i18n::t;
 use state::Outputs;
-use ui::ActiveTheme as _;
-use ui::{MenuItem, Picker, Popovers, Spinner, Text};
+use ui::{MenuItem, Picker, Popovers, Spinner};
 
 use crate::shared::device_menu::{DeviceMenu, device_rows};
 
@@ -37,10 +36,6 @@ impl OutputPicker {
 
 impl Render for OutputPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *cx.theme();
-        let muted = theme.muted_foreground;
-        let small = theme.text(Text::Small);
-
         let rows = device_rows(self.outputs.read(cx).devices(), |_| true);
         let open = self.popovers.shows(OUTPUT_DEVICES);
         self.menu.prepare(&rows, open, cx);
@@ -69,9 +64,7 @@ impl Render for OutputPicker {
             .map(|device| device.name.clone());
         let default = MenuItem::new("output-system", t!("settings-output-device-system"))
             .selected(chosen.is_none())
-            .when_some(current, |item, current| {
-                item.detail(div().text_color(muted).text_size(small).child(current))
-            })
+            .when_some(current, MenuItem::detail)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.outputs
                     .update(cx, |outputs, cx| outputs.choose(None, cx));
@@ -81,9 +74,7 @@ impl Render for OutputPicker {
             let id = device.id.clone();
             let item = MenuItem::new(SharedString::from(format!("output-device-{id}")), label)
                 .selected(chosen == Some(id.as_str()))
-                .when_some(device.detail.clone(), |item, detail| {
-                    item.detail(div().text_color(muted).text_size(small).child(detail))
-                })
+                .when_some(device.detail.clone(), MenuItem::detail)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let id = id.clone();
                     this.outputs

@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, FontWeight, Global, MouseButton,
-    Pixels, Point, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, WindowId,
-    anchored, deferred, div, point, px,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Global, MouseButton, Pixels,
+    Point, ScrollEvent, SharedString, StyleRefinement, Subscription, Window, WindowId, anchored,
+    deferred, div, point, px,
 };
 
 use crate::button::Button;
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::form::{FORM_CONTEXT, Submit};
 use crate::input::FocusAfterFrame as _;
 use crate::linger::Linger;
@@ -414,7 +415,7 @@ impl RenderOnce for Modal {
                                         div()
                                             .text_size(heading)
                                             .line_height(heading)
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .emphasis(Emphasis::Title)
                                             .child(title),
                                     )
                                     .when_some(detail, |this, detail| {

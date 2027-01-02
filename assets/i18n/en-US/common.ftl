@@ -183,6 +183,7 @@ stations-empty = Add a station by its stream address, or import a playlist of st
 stations-not-loaded = Radio stations could not be loaded.
 history-clear = Clear history
 history-clear-title = Clear listening history
+history-clear-confirm-account = This removes everything you played on every device and service. It cannot be undone.
 history-clear-confirm = Every play is removed from this device. This cannot be undone.
 filter-library = Filter your library
 filter-album = Filter album tracks

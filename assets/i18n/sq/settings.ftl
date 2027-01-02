@@ -4,7 +4,7 @@ settings-search-results = Rezultatet e kërkimit
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = Ofruesit
+settings-page-providers = Llogaria dhe biblioteka
 settings-page-appearance = Pamja
 settings-page-player-bar = Shiriti i luajtësit
 settings-player-bar-layout = Paraqitja
@@ -226,14 +226,14 @@ settings-discord-anonymous-detail = Thuaj vetëm se po luhet muzikë, pa titull,
 settings-discord-hide-on-connect = Fshih gjatë Spotify Connect
 settings-discord-hide-on-connect-detail = Lëre statusin te vetë Spotify ndërsa Sonora luan si pajisje Spotify ose luan një pajisje tjetër
 settings-discord-buttons = Butonat
-settings-discord-buttons-detail = Lidhje nën status që miqtë mund t'i hapin, një te kënga në shërbimin e saj dhe një te Sonora
+settings-discord-buttons-detail = Lidhje nën status që miqtë mund t'i hapin, një te kënga në sono.rs dhe një te Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Pamja paraprake e statusit Discord
 settings-discord-preview-listening = Duke dëgjuar { $name }
 settings-discord-preview-music = Muzikë
 settings-discord-preview-elapsed = { $time } kaluar
-settings-discord-preview-listen-on = Dëgjo në { $provider }
+settings-discord-preview-open-on = Hap në sono.rs
 settings-discord-preview-hint = Kliko emrin, emblemën ose një buton për ta ndryshuar
 
 # the Discord status when the track is left out of it
@@ -446,7 +446,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Kontrolli në distancë i Jellyfin
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = Seancat
-settings-sessions-button = Shfaq butonin e Seancave
 settings-sessions-official = Përdor serverin zyrtar Sonora Sessions
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = Menu kontekstuale adaptive

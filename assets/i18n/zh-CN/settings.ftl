@@ -4,7 +4,7 @@ settings-search-results = 搜索结果
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = 服务提供商
+settings-page-providers = 账号与音乐库
 settings-page-appearance = 外观
 settings-page-player-bar = 播放栏
 settings-player-bar-layout = 布局
@@ -226,14 +226,14 @@ settings-discord-anonymous-detail = 仅显示正在播放音乐，不显示标�
 settings-discord-hide-on-connect = Spotify Connect 期间隐藏
 settings-discord-hide-on-connect-detail = 当 Sonora 作为 Spotify 设备播放或其他设备正在播放时，交由 Spotify 自己显示状态
 settings-discord-buttons = 按钮
-settings-discord-buttons-detail = 状态下方供好友打开的链接，一个指向歌曲所在的服务，一个指向 Sonora
+settings-discord-buttons-detail = 状态下方供好友打开的链接，一个指向 sono.rs 上的歌曲，一个指向 Sonora
 
 # what screen readers call the preview of the Discord status
 settings-discord-preview = Discord 状态预览
 settings-discord-preview-listening = 正在收听 { $name }
 settings-discord-preview-music = 音乐
 settings-discord-preview-elapsed = 已播放 { $time }
-settings-discord-preview-listen-on = 在 { $provider } 上收听
+settings-discord-preview-open-on = 在 sono.rs 上打开
 settings-discord-preview-hint = 点击名称、徽章或按钮即可更改
 
 # the Discord status when the track is left out of it
@@ -445,7 +445,6 @@ settings-group-spotify-connect = Spotify Connect
 settings-group-jellyfin-remote = Jellyfin 远程控制
 settings-group-youtube-cast = Google Cast
 settings-group-sessions = 一起听
-settings-sessions-button = 显示一起听按钮
 settings-sessions-official = 使用 Sonora 官方一起听服务器
 settings-sessions-server-hint = wss://sessions.example.com
 settings-adaptive-menu = 自适应上下文菜单

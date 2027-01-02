@@ -12,7 +12,7 @@ use music::Contributor;
 use music::connect::JamMember;
 use router::Link as _;
 use state::{Devices, Listening, Shelf, Sonora, member_account};
-use ui::{ActiveTheme as _, Button, Glowing as _, Label, Smooth as _, Text, snapped};
+use ui::{ActiveTheme as _, Button, Glowing as _, Label, Text, snapped};
 
 use crate::chrome::{jam, session};
 use crate::shared::account::account_page;
@@ -212,19 +212,12 @@ impl Render for Members {
             };
             let devices = devices.clone();
             let listening = listening.clone();
-            div()
-                .id(SharedString::from(format!("member-{}", member.id)))
+            jam::panel_row(SharedString::from(format!("member-{}", member.id)), cx)
                 .role(Role::ListItem)
                 .aria_label(spoken)
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(count)
                 .when(picked, |this| this.aria_description(t!("members-picked")))
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(theme.metrics.row)
-                .px_2()
-                .smooth(theme.radius)
                 .child(
                     div()
                         .flex_none()
@@ -286,7 +279,9 @@ impl Render for Members {
                             .name(t!("devices-jam-remove-member", name = jam::name(member)))
                             .label(t!("devices-jam-remove"))
                             .on_click(move |_, _, cx| match session {
-                                true => listening.read(cx).kick(&id),
+                                true => {
+                                    listening.update(cx, |listening, cx| listening.kick(&id, cx))
+                                }
                                 false => devices.read(cx).kick(&id),
                             }),
                     )

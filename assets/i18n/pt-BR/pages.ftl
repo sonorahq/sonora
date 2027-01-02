@@ -3,10 +3,8 @@ members-empty = Inicie uma sessão ou entre em uma para ver quem está ouvindo c
 members-picked = Adicionou à fila a música que está tocando
 
 # login
-login-restoring = Verificando sua sessão salva…
 login-authorizing = Aguardando autorização no seu navegador…
 login-browser-confirmed = Login concluído. Você já pode voltar ao Sonora.
-login-signed-in = Conectado como { $name }
 login-failed-title = Falha no login
 login-window-title = Entrar no { $provider }
 login-problem-region = O Spotify não abrirá uma sessão do país onde você está. Faça login do seu país de origem ou altere o país na sua conta do Spotify.
@@ -62,10 +60,6 @@ login-library-title = Escolha uma biblioteca de música
 login-library-detail = Este servidor tem mais de uma biblioteca de música. Escolha qual o Sonora deve mostrar.
 login-choose-title = Entrar no { $provider }
 login-choose-detail = Escolha como entrar no { $provider }.
-login-providers = Serviços de música
-login-welcome-title = Boas-vindas ao Sonora
-login-welcome-detail = Você pode adicionar mais serviços depois nas configurações.
-login-or = ou
 login-offline-title = Offline
 login-offline-use = Continuar offline
 

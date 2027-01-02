@@ -1,9 +1,8 @@
 use gpui::accesskit::Role;
 use gpui::prelude::*;
-use gpui::{
-    App, Div, ElementId, FontWeight, Pixels, SharedString, StyleRefinement, Window, div, px,
-};
+use gpui::{App, Div, ElementId, Pixels, SharedString, StyleRefinement, Window, div, px};
 
+use crate::emphasis::{Emphasis, Emphasized as _};
 use crate::metrics::{Text, tucked};
 use crate::smooth::Smooth as _;
 use crate::theme::ActiveTheme as _;
@@ -44,6 +43,16 @@ impl Kbd {
             spoken: None,
             large: false,
         }
+    }
+
+    /// The keys of `keystroke` as one word joined with plus signs, for a sentence that names them.
+    pub fn spelled(keystroke: &str) -> SharedString {
+        parts(keystroke)
+            .into_iter()
+            .map(|part| label(part).to_string())
+            .collect::<Vec<_>>()
+            .join("+")
+            .into()
     }
 
     /// Exposes the shortcut to screen readers as one line naming its keys, under the element id
@@ -105,7 +114,7 @@ impl RenderOnce for Kbd {
                         .smooth((radius - EDGE).max(Pixels::ZERO))
                         .bg(theme.secondary)
                         .text_size(theme.text(text))
-                        .font_weight(FontWeight::MEDIUM)
+                        .emphasis(Emphasis::Tag)
                         .text_color(ink)
                         .child(label(part)),
                 )
@@ -120,11 +129,7 @@ impl RenderOnce for Kbd {
         kbd.style().refine(&overrides);
         match spoken {
             Some(id) => {
-                let spelled = parts(&keystroke)
-                    .into_iter()
-                    .map(|part| label(part).to_string())
-                    .collect::<Vec<_>>()
-                    .join("+");
+                let spelled = Self::spelled(&keystroke);
                 kbd.id(id)
                     .role(Role::Label)
                     .aria_value(spelled)

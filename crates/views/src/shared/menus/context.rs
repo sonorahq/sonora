@@ -1932,7 +1932,7 @@ fn copy_link_menu(
         }
     };
     let universal = MenuItem::new("copy-universal-link", t!("menu-copy-link-universal"))
-        .icon("icons/sonora-logo.svg")
+        .icon("icons/sono-rs.svg")
         .trailing(
             Hint::new("universal-link-hint", t!("menu-copy-link-universal-hint"))
                 .perch(Perch::Above),

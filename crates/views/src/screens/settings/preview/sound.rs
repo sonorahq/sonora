@@ -8,13 +8,12 @@ use std::cell::RefCell;
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, Pixels, SharedString, Stateful, Window, div, px,
-    relative, svg,
+    AnyElement, Context, Div, Hsla, Pixels, SharedString, Stateful, Window, div, px, relative, svg,
 };
 use i18n::t;
 use music::{Encoding, Normalisation};
 use state::{Following, SignalPath};
-use ui::{ActiveTheme as _, Label, Smooth as _, Text, tabular};
+use ui::{ActiveTheme as _, Emphasis, Emphasized as _, Label, Smooth as _, Text, tabular};
 
 use crate::screens::settings::SettingsView;
 use crate::shared::equalizer::sound_name;
@@ -285,7 +284,7 @@ fn node(step: Step, (index, count): (usize, usize), cx: &gpui::App) -> Stateful<
             div()
                 .max_w_full()
                 .text_size(theme.text(Text::Small))
-                .font_weight(FontWeight::MEDIUM)
+                .emphasis(Emphasis::Tag)
                 .child(ui::ClippedText::new("label", step.label)),
         )
         .when_some(step.detail, |tile, detail| {

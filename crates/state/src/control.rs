@@ -751,10 +751,10 @@ impl Control {
         self.pending.insert(key, task);
     }
 
-    /// Applies a remove, move or clear to the local queue and says how it went. While another
-    /// device has playback the queue on show is its own and read-only, so every edit is refused.
+    /// Applies a remove, move or clear to the queue on show and says how it went. Only another Sonora app lets
+    /// its queue be changed from here, so an edit is refused while any other device has playback.
     fn edit_queue(&mut self, edit: QueueCommand, cx: &mut Context<Self>) -> Reply {
-        if self.playback.read(cx).steered(cx).is_some() {
+        if !self.playback.read(cx).shown_queue(cx).editable() {
             return Reply::Failed(Failure::SteeredReadOnly);
         }
         self.playback.update(cx, |playback, cx| {

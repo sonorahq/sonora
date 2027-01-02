@@ -14,6 +14,7 @@ use lyrics::romanize::{Romanizer, Scripts};
 use lyrics::{LOCAL, Preference};
 use music::{LyricsHit, LyricsProvider, LyricsQuery, Track, TrackId, TrackKey};
 
+use crate::account::{Account, AccountNews};
 use crate::{AppSettings, Io, Playback, Queue, QueuePosition, Session, SessionEvent, join};
 
 const SAVE_DELAY: Duration = Duration::from_millis(800);
@@ -54,10 +55,13 @@ pub struct Lyrics {
     /// The writing systems the listener reads romanized. Sheets are romanized in these when they
     /// are ranked for the screen, and turning one on romanizes the sheets on screen again.
     scripts: Scripts,
+    /// The source another device shows for this song while the music plays there.
+    there: Option<String>,
     playback: Entity<Playback>,
     queue: Entity<Queue>,
     session: Entity<Session>,
     settings: Entity<AppSettings>,
+    account: Entity<Account>,
     io: Io,
     task: Option<Task<()>>,
     ahead: Option<Task<()>>,
@@ -79,12 +83,13 @@ impl Lyrics {
         queue: Entity<Queue>,
         session: Entity<Session>,
         settings: Entity<AppSettings>,
+        account: Entity<Account>,
         providers: Vec<Arc<dyn LyricsProvider>>,
-        io: Io,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&playback, |this, _, cx| {
             this.follow(cx);
+            this.match_there(cx);
             this.prefetch(cx);
         })
         .detach();
@@ -92,10 +97,18 @@ impl Lyrics {
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| {
             this.follow(cx);
+            this.match_there(cx);
             this.prefetch(cx);
         })
         .detach();
         cx.observe(&queue, |this, _, cx| this.prefetch(cx)).detach();
+        cx.subscribe(&account, |this, _, news, cx| {
+            if matches!(news, AccountNews::Devices) {
+                this.match_there(cx);
+            }
+        })
+        .detach();
+        cx.observe_self(|this, cx| this.tell(cx)).detach();
         cx.subscribe(&session, |this, _, event, cx| {
             if !matches!(event, SessionEvent::LocalChanged) {
                 return;
@@ -177,11 +190,13 @@ impl Lyrics {
             priority,
             preference,
             scripts,
+            there: None,
             playback,
             queue,
             session,
             settings,
-            io,
+            account,
+            io: Io::global(cx),
             task: None,
             ahead: None,
             ahead_of: None,
@@ -342,6 +357,7 @@ impl Lyrics {
             self.song = self.song.wrapping_add(1);
         }
         self.following = Some(id.clone());
+        self.there = self.source_there(cx);
         self.chosen = 0;
         self.picked = false;
         self.settled = false;
@@ -778,6 +794,7 @@ impl Lyrics {
         self.task = None;
         self.following = None;
         self.following_query = None;
+        self.there = None;
         self.song = self.song.wrapping_add(1);
         self.hits.clear();
         self.chosen = 0;
@@ -1028,13 +1045,14 @@ impl Lyrics {
         romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
-        if self.settled {
+        let awaited = self.awaited(&ranked);
+        if self.settled && !awaited {
             return;
         }
         let synced = self
             .prospect(&ranked, displayed)
             .is_some_and(|hit| hit.lyrics.synced());
-        if !synced || (waiting && !self.hits.is_empty()) {
+        if !synced || (waiting && !self.hits.is_empty() && !awaited) {
             return;
         }
         match waiting {
@@ -1061,15 +1079,74 @@ impl Lyrics {
         cx.notify();
     }
 
+    /// The best hit of the source another device shows, while the music plays there.
+    fn of_there<'a>(&self, ranked: &'a [LyricsHit]) -> Option<&'a LyricsHit> {
+        let source = self.there.as_deref()?;
+        ranked.iter().find(|hit| hit.source == source)
+    }
+
+    /// Reads which source the device that plays shows this song's lyrics of.
+    fn source_there(&self, cx: &App) -> Option<String> {
+        let source = self
+            .account
+            .read(cx)
+            .lyrics_there(self.following.as_ref()?)?;
+        self.playback.read(cx).steered(cx)?;
+        Some(source.to_owned())
+    }
+
+    /// Whether `ranked` brings the source another device shows, which is not on screen here yet.
+    fn awaited(&self, ranked: &[LyricsHit]) -> bool {
+        !self.picked
+            && self.of_there(ranked).is_some_and(|there| {
+                self.current()
+                    .is_none_or(|shown| shown.source != there.source)
+            })
+    }
+
+    /// Goes over to the source the device that plays shows, unless the listener picked one here.
+    fn match_there(&mut self, cx: &mut Context<Self>) {
+        let there = self.source_there(cx);
+        if self.there == there {
+            return;
+        }
+        self.there = there;
+        if self.awaited(&self.hits) {
+            let hits = self.hits.clone();
+            self.pin(hits, None);
+            return cx.notify();
+        }
+        // a source that answered after the sheet settled is only in the answer held
+        let held = self
+            .recent
+            .iter()
+            .find(|(id, _)| self.following.as_ref() == Some(id));
+        if self.task.is_none()
+            && let Some(shown) = held.and_then(|(_, found)| found.shown.clone())
+            && self.awaited(&shown.hits)
+        {
+            self.put(&shown, cx);
+        }
+    }
+
+    /// Tells the account which source the settled lyrics are from, for the other devices to show the same.
+    fn tell(&self, cx: &mut Context<Self>) {
+        let shown = self.current().filter(|_| self.settled || self.picked);
+        let lyrics = self.following.clone().zip(shown.map(|hit| hit.source));
+        self.account
+            .update(cx, |account, cx| account.shows_lyrics(lyrics, cx));
+    }
+
     /// The hit a ranking would put on screen.
     fn prospect<'a>(
         &'a self,
         ranked: &'a [LyricsHit],
         displayed: Option<&'a LyricsHit>,
     ) -> Option<&'a LyricsHit> {
+        let there = self.of_there(ranked);
         let anchor = match self.picked {
             true => self.hits.get(self.chosen),
-            false => displayed,
+            false => there.or(displayed),
         };
         anchor
             .and_then(|anchor| ranked.iter().find(|hit| same(hit, anchor)))
@@ -1125,7 +1202,7 @@ impl Lyrics {
         romanized: Scripts,
         cx: &mut Context<Self>,
     ) {
-        if !self.settled {
+        if !self.settled || self.awaited(&ranked) {
             log::debug!("lyrics: settling on the best answer");
             self.settled = true;
             self.pin(ranked, displayed);
@@ -1139,7 +1216,7 @@ impl Lyrics {
     fn pin(&mut self, ranked: Vec<LyricsHit>, displayed: Option<&LyricsHit>) {
         let anchor = match self.picked {
             true => self.hits.get(self.chosen).cloned(),
-            false => displayed.cloned(),
+            false => self.of_there(&ranked).or(displayed).cloned(),
         };
         let before = self.current().map(|hit| hit.lyrics.clone());
         let mut hits = ranked;

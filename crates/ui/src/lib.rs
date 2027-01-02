@@ -10,6 +10,9 @@ mod controls;
 mod deck;
 mod drag;
 mod dropdown;
+mod emphasis;
+mod fed;
+mod film;
 mod filters;
 mod flight;
 mod form;
@@ -40,6 +43,7 @@ mod otp;
 mod page_dots;
 mod palette;
 mod panel;
+mod panorama;
 mod picker;
 mod pin;
 mod plate;
@@ -60,6 +64,7 @@ mod shader;
 mod shield;
 mod skeleton;
 mod slots;
+mod smiley;
 mod smooth;
 mod soft;
 mod sparkle;
@@ -70,6 +75,7 @@ mod swipe;
 mod switch;
 mod table;
 mod tabs;
+mod terraces;
 mod theme;
 mod themed;
 mod time;
@@ -77,6 +83,7 @@ mod toast;
 mod tooltip;
 mod traffic_light_controls;
 mod unfold;
+mod unseen;
 mod vacancy;
 mod veil;
 mod view;
@@ -86,8 +93,9 @@ mod waves;
 
 pub use arrow_ring::ArrowRing;
 pub use artwork::{
-    Artwork, Avatar, PREFETCH_REACH, Prefetch, artwork_usage, clear_artwork_cache, cover_palette,
-    marked, picture_format, prefetch, prefetching, read_picture, set_artwork_variants,
+    Artwork, Avatar, PREFETCH_REACH, artwork_usage, clear_artwork_cache, cover_palette, marked,
+    on_covers_freed, picture_format, prefetch, prefetching, read_picture, set_artwork_variants,
+    settle_artwork_cache,
 };
 pub use badge::Badge;
 pub use button::{Button, SMALL_INSET};
@@ -102,6 +110,9 @@ pub use controls::WindowFrame;
 pub use deck::Deck;
 pub use drag::{Edge, Ghost, drop_gap, drop_into, drop_marker, grip, picked_gap_sits};
 pub use dropdown::Dropdown;
+pub use emphasis::{Emphasis, Emphasized};
+pub use fed::Fed;
+pub use film::Film;
 pub use filters::{
     Filter, FilterChange, FlagAxis, Offer, RangeAxis, RangeScrubber, RangeState, SortAxis, Unit,
 };
@@ -146,6 +157,7 @@ pub use otp::{OtpInput, OtpSlots};
 pub use page_dots::PageDots;
 pub use palette::{CoverPalette, palette};
 pub use panel::{Panel, Side};
+pub use panorama::{Panorama, ReededGlass};
 pub use picker::Picker;
 pub use pin::{DragOrigin, DraggedPin, Pin, PinKind, Pinnable, Spot};
 pub use popover::{Popover, Popovers};
@@ -162,8 +174,9 @@ pub use scroller::{MiddleScrolling, Scroller, perch_room, perched, return_to, re
 pub use scrubber::{Scrubber, ScrubberState, Swell};
 pub use separator::Separator;
 pub use shade::{SHADE_TAIL, Shade, ShadeVeil, Shaded};
+pub use shader::prepare_effects;
 pub use shield::Shield;
-pub use skeleton::{Initials, Skeleton};
+pub use skeleton::Skeleton;
 pub use slots::Slots;
 pub use smooth::{Smooth, smooth_curve};
 pub use sparkle::Sparkle;
@@ -180,6 +193,7 @@ pub use table::{
     Width, clear_listing, rank, show_listing, shown_listing, table,
 };
 pub use tabs::{TabBar, Tabs};
+pub use terraces::Terraces;
 pub use theme::{
     ActiveTheme, BACKDROP_TRANSPARENCY, COMPOSITOR_OPACITY, CoverFill, Look, MAX_FONT,
     MAX_LYRICS_SCALE, MAX_TRANSPARENCY, MIN_FONT, MIN_LYRICS_SCALE, Theme, ThemeKind,
@@ -190,7 +204,7 @@ pub use time::{clock, runtime, tabular, total};
 pub use toast::Toast;
 pub use tooltip::{Perch, Tipped, Tooltip};
 pub use traffic_light_controls::TrafficLightControls;
-pub use unfold::{Cascade, Unfold};
+pub use unfold::{Cascade, Folds, Unfold, Unroll};
 pub use vacancy::Vacancy;
 pub use veil::{VeilEdge, VeilRamp, effects, veil};
 pub use view::Mode;

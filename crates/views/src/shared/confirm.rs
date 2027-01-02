@@ -24,6 +24,8 @@ pub(crate) enum Kind {
     Website(SharedString),
     /// A comment the listener wrote, which goes for everyone.
     Comment,
+    /// A friend, by their name.
+    Friend(SharedString),
 }
 
 impl Kind {
@@ -36,6 +38,7 @@ impl Kind {
             Self::EqualizerProfile(_) => t!("equalizer-delete"),
             Self::Website(_) => t!("confirm-open-website-title"),
             Self::Comment => t!("confirm-delete-comment-title"),
+            Self::Friend(name) => t!("confirm-remove-friend-title", name = name.as_ref()),
         }
     }
 
@@ -51,6 +54,7 @@ impl Kind {
             }
             Self::Website(ref url) => t!("confirm-open-website", url = url.as_ref()),
             Self::Comment => t!("confirm-delete-comment"),
+            Self::Friend(ref name) => t!("confirm-remove-friend", name = name.as_ref()),
         }
     }
 
@@ -68,6 +72,7 @@ impl Kind {
                 t!("common-delete")
             }
             Self::Website(_) => t!("confirm-continue"),
+            Self::Friend(_) => t!("friends-remove"),
         }
     }
 }

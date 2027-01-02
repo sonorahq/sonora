@@ -13,7 +13,6 @@ enum Face {
     Label(SharedString),
     Plain(SharedString),
     Icon(&'static str),
-    Picture(AnyElement),
     Button(Box<Button>),
 }
 
@@ -98,14 +97,6 @@ impl Picker {
     pub fn icon(key: &'static str, group: &Popovers, icon: &'static str) -> Self {
         Self {
             face: Face::Icon(icon),
-            ..Self::new(key, group, "")
-        }
-    }
-
-    /// An icon trigger that draws `picture` where the icon would be, such as an avatar.
-    pub fn picture(key: &'static str, group: &Popovers, picture: impl IntoElement) -> Self {
-        Self {
-            face: Face::Picture(picture.into_any_element()),
             ..Self::new(key, group, "")
         }
     }
@@ -322,9 +313,6 @@ impl RenderOnce for Picker {
                 .secondary(),
             Face::Icon(icon) => Button::new(SharedString::from(format!("{key}-picker")))
                 .icon(icon)
-                .ghost(),
-            Face::Picture(picture) => Button::new(SharedString::from(format!("{key}-picker")))
-                .leading(picture)
                 .ghost(),
         };
         let button = button

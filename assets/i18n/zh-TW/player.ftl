@@ -57,7 +57,7 @@ devices-jam-invite-detail = { $count ->
    *[other] 已有 { $count } 人在此 Jam 中。
 }
 devices-jam-invite-join = 加入
-player-sessions = 一起聽
+player-devices = 裝置
 devices-spotify-jams = Spotify Jam
 devices-session-start = 發起一起聽
 devices-session-join = 加入一起聽…

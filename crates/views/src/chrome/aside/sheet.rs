@@ -10,35 +10,38 @@ use gpui::prelude::*;
 
 use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, Font, FontWeight, HitboxBehavior, MouseUpEvent,
-    Pixels, Render, ScrollHandle, SharedString, Size, SpringState, Stateful, StyleRefinement, Task,
-    Window, canvas, div, ease_in_out, px,
+    AnyElement, App, Bounds, Context, Div, Entity, Font, HitboxBehavior, MouseUpEvent, Pixels,
+    Render, ScrollHandle, SharedString, Size, SpringState, Stateful, StyleRefinement, Task, Window,
+    canvas, div, ease_in_out, px,
 };
 use i18n::t;
 use lyrics::romanize::{Reading, Wording};
 use music::{LyricsAttribution, LyricsHit, LyricsLine};
 use state::{AppSettings, Lyrics, LyricsState, Network, Place, Playback, Queue, Sonora};
 use ui::{
-    ActiveTheme as _, Button, Label, Motion, Scrollbar, Scroller, Smooth as _, Springs, Sprung,
-    Text, ease_out_cubic, mix, snapped,
+    ActiveTheme as _, Button, Emphasis, Emphasized as _, Label, Motion, Scrollbar, Scroller,
+    Smooth as _, Springs, Sprung, Text, mix, snapped,
 };
 
 use crate::chrome::{Chrome, PlayerBar};
 use crate::root::lyrics_font;
+use crate::shared::animation::on_song_frame;
 use crate::shared::{effects, quiet};
 
-use super::body::{BodyPlan, BreakItem, CreditItem, Item, ScrollerLook, SheetBody, VerseItem};
+use super::body::{
+    BodyPlan, BreakItem, CreditItem, Item, ScrollerLook, SheetBody, Standing, VerseItem,
+};
 use super::interlude::{DOTS_OPENING, Interlude, Stand};
 use super::lead::Leads;
 use super::placed::Placed;
 use super::rows::{RowLook, VerseRow, VerseRows};
+use super::stirs::{LineState, Stir, Tempo};
 use super::verse::{
     Drag, Haze as _, LANE_GAP_REM, LaidRows, RowSlot, Wrapped, active_instrumental,
-    active_lyrics_row, active_verse_size, adrift, anchored_lyrics_offset, background_line_singing,
-    elapsed, fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_gap_before,
-    karaoke_lane, karaoke_tint, lag_spring, lanes_room, letter_rise, line_has_passed,
-    lyric_row_count, lyrics_frame_scale, lyrics_parts, lyrics_wrap_rows, own_sung_end, pace_limit,
-    plain_lyrics, primary_karaoke_visible, progress_between, ramp, reads_right_to_left,
+    active_lyrics_row, active_verse_size, adrift, anchored_lyrics_offset, elapsed,
+    fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_break, karaoke_lane,
+    lag_spring, lanes_room, letter_rise, lyric_row_count, lyrics_frame_scale, lyrics_parts,
+    lyrics_wrap_rows, plain_lyrics, primary_karaoke_visible, ramp, reads_right_to_left,
     secondary_lyrics_lane, stepped, stepped_size, sung_line, under_lyrics_lane, verse_gap,
     verse_sizes, wordless,
 };
@@ -263,9 +266,8 @@ pub(crate) struct LyricsSheet {
     lyrics_wraps: HashMap<usize, Wrapped>,
     /// The rows of the text under each line that has one, measured once it is drawn.
     under_wraps: HashMap<usize, Option<Wrapped>>,
-    /// The fastest the karaoke fill may run through the shown lyrics and through the texts under
-    /// them, kept with the revision of the sheet and the reading it was worked out for.
-    pace: Option<((u64, Reading), (f32, f32))>,
+    /// What [`Self::tempo`] worked out last.
+    tempo: Option<Tempo>,
     lane_rooms: HashMap<usize, Pixels>,
     seen: Pixels,
     /// Whether the rows took new heights last frame, when the hold moved the scroll to keep the
@@ -281,7 +283,14 @@ pub(crate) struct LyricsSheet {
     sank: Instant,
     sinking: Option<Task<()>>,
     swept_frame: Instant,
-    sweeping: Option<Task<()>>,
+    /// Draws the sheet again at the moment kept with it, for a karaoke that moves on a timer or
+    /// does not move until then.
+    waking: Option<(Instant, Task<()>)>,
+    /// Where the song stood as the sung rows last drew, while nothing but their sweep moves. The
+    /// rows then follow the song by themselves, and the sheet is left out of the frame.
+    alone: Option<Duration>,
+    /// Whether [`Self::sing`] runs at the start of the next frame of the song.
+    singing: bool,
     showed: bool,
     /// The sheet's lines with only their letters kept, to tell which lines a better sheet rewrites.
     readings: Vec<String>,
@@ -454,7 +463,7 @@ impl LyricsSheet {
             wrapped_at: None,
             lyrics_wraps: HashMap::new(),
             under_wraps: HashMap::new(),
-            pace: None,
+            tempo: None,
             lane_rooms: HashMap::new(),
             seen: px(0.),
             reflowed: false,
@@ -468,7 +477,9 @@ impl LyricsSheet {
             sank: Instant::now(),
             sinking: None,
             swept_frame: Instant::now(),
-            sweeping: None,
+            waking: None,
+            alone: None,
+            singing: false,
             showed: false,
             readings: Vec::new(),
             rewritten: HashSet::new(),
@@ -660,30 +671,107 @@ impl LyricsSheet {
     /// Asks for the next frame of something that moves on its own, the karaoke sweep or a plain
     /// sheet scrolling with the song.
     fn keep_moving(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.sweeping.is_some() {
-            return;
-        }
-        let saved = match window.is_window_active() {
-            true => None,
-            false => self.settings.read(cx).battery_saver(),
-        };
         // Rising letters and a plain sheet move a pixel or two over a second, which only reads as
         // smooth on every frame the display draws. A timer of its own beats against the display and stutters.
-        if saved.is_none() && ui::motion::animates(cx) {
+        if self.in_step(window, cx) {
             window.request_animation_frame();
             return;
         }
-        let interval = KARAOKE_FRAME.max(saved.unwrap_or_default());
-        let wait = interval.saturating_sub(self.swept_frame.elapsed());
-        self.sweeping = Some(cx.spawn(async move |this, cx| {
+        let saved = self.saved(window, cx).unwrap_or_default();
+        let interval = KARAOKE_FRAME.max(saved);
+        self.wake_in(interval.saturating_sub(self.swept_frame.elapsed()), cx);
+    }
+
+    /// How long the battery saver has a frame of the sheet wait, `None` where it does not.
+    fn saved(&self, window: &Window, cx: &App) -> Option<Duration> {
+        match window.is_window_active() {
+            true => None,
+            false => self.settings.read(cx).battery_saver(),
+        }
+    }
+
+    /// Whether what moves on its own is drawn on the frames of the display rather than on a timer.
+    fn in_step(&self, window: &Window, cx: &App) -> bool {
+        self.saved(window, cx).is_none() && ui::motion::animates(cx)
+    }
+
+    /// Whether the karaoke moves at `position`. Where it does not, the sheet draws again once it
+    /// does. A seek or a pause draws the sheet by itself, which decides anew.
+    fn sweeps(
+        &mut self,
+        lines: &[LyricsLine],
+        reading: Reading,
+        position: Duration,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let stir = self.tempo(lines, reading, cx).stirs.at(position);
+        if let Stir::In(wait) = stir {
+            self.wake_in(wait, cx);
+        }
+        stir == Stir::Now
+    }
+
+    /// Has the sung rows move on in the next frame of the song while they follow it alone. A sung
+    /// row calls it as it draws.
+    pub(super) fn sing_on(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.alone.is_none() || std::mem::replace(&mut self.singing, true) {
+            return;
+        }
+        let sheet = cx.weak_entity();
+        on_song_frame(window, move |window, cx| {
+            sheet.update(cx, |sheet, cx| sheet.sing(window, cx)).ok();
+        });
+    }
+
+    /// Moves the sung rows on to where the song stands now and has only those draw. Once anything
+    /// else moves with the song the sheet draws instead, which works out its rows anew.
+    fn sing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.singing = false;
+        // a sheet that drew since asks for its own frames
+        let Some(from) = self.alone.take() else {
+            return;
+        };
+        let place = self.playback.read(cx).shown_place(cx);
+        let sweeps = self.tempo.as_ref().is_some_and(|Tempo { stirs, .. }| {
+            stirs.only_sweeps(from, place.at) && stirs.at(place.at) == Stir::Now
+        });
+        if !place.flows || !sweeps || !self.follows_alone(window, cx) {
+            self.panel.redraw(cx);
+            return;
+        }
+        self.alone = Some(place.at);
+        self.drawn = Instant::now();
+        self.word_views.turn();
+        for row in self.live_rows.values() {
+            row.update(cx, |row, cx| {
+                row.sing(place.at);
+                cx.notify();
+            });
+        }
+    }
+
+    /// Whether the sheet stands still around its sung rows and draws them in step with the display,
+    /// so they may follow the song without it.
+    fn follows_alone(&self, window: &Window, cx: &App) -> bool {
+        self.pinned && self.pinning.is_none() && self.in_step(window, cx)
+    }
+
+    /// Draws the sheet again after `wait`, unless it is going to sooner.
+    fn wake_in(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        let due = Instant::now() + wait;
+        if self.waking.as_ref().is_some_and(|(at, _)| *at <= due) {
+            return;
+        }
+        let wake = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
                 this.swept_frame = Instant::now();
-                this.sweeping = None;
-                cx.notify();
+                this.waking = None;
+                this.panel.redraw(cx);
             })
             .ok();
-        }));
+        });
+        self.waking = Some((due, wake));
     }
 
     fn forget_verse(&mut self) {
@@ -714,21 +802,12 @@ impl LyricsSheet {
         self.was_settled.clear();
     }
 
-    /// The fastest the karaoke fill may run through `lines` and through the texts under them, in
-    /// letters a second, worked out once for each sheet.
-    fn song_pace(&mut self, lines: &[LyricsLine], reading: Reading, cx: &App) -> (f32, f32) {
-        let key = (self.lyrics.read(cx).revision(), reading);
-        if let Some((known, pace)) = self.pace
-            && known == key
-        {
-            return pace;
-        }
-        let pace = (
-            pace_limit(lines, |line| Some(reading.line(line).main)),
-            pace_limit(lines, |line| reading.line(line).under),
-        );
-        self.pace = Some((key, pace));
-        pace
+    /// How the karaoke of `lines` runs in `reading`, worked out once for each sheet.
+    fn tempo(&mut self, lines: &[LyricsLine], reading: Reading, cx: &App) -> &Tempo {
+        let of = (self.lyrics.read(cx).revision(), reading);
+        let known = self.tempo.take().filter(|tempo| tempo.of == of);
+        self.tempo
+            .insert(known.unwrap_or_else(|| Tempo::new(of, lines)))
     }
 
     // only automatic scrolls
@@ -837,6 +916,8 @@ impl LyricsSheet {
     }
 
     fn verses(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.alone = None;
+        self.word_views.turn();
         let theme = *cx.theme();
         let place = self.playback.read(cx).shown_place(cx);
         let Place {
@@ -852,6 +933,8 @@ impl LyricsSheet {
         let mirrored = lyrics
             .current()
             .is_some_and(|hit| reads_right_to_left(&hit.lyrics, reading));
+        // how long the song is, which is where the break after the last line ends
+        let (_, total) = self.playback.read(cx).shown_time(cx);
         let lines = match (&state, lyrics.current().map(|hit| &hit.lyrics)) {
             (LyricsState::Ready, Some(music::Lyrics::Synced { lines })) => Some(lines.clone()),
             _ => None,
@@ -880,7 +963,10 @@ impl LyricsSheet {
         };
         let (verse, lane_size) = verse_sizes(self.panel.titled, scale, &theme);
         let (pace, under_pace) = match &lines {
-            Some(lines) => self.song_pace(lines, reading, cx),
+            Some(lines) => {
+                let tempo = self.tempo(lines, reading, cx);
+                (tempo.pace, tempo.under)
+            }
             None => (f32::INFINITY, f32::INFINITY),
         };
         // Every row stands on whole device pixels, or it would shift by a part of one as the sheet
@@ -937,9 +1023,9 @@ impl LyricsSheet {
             let cuts = std::mem::take(&mut self.break_cuts);
             let cuts = cuts.into_iter().filter_map(|(mut stand, at)| {
                 let lines = lines.as_deref().unwrap_or_default();
-                stand.line = (0..lines.len()).find(|&index| {
-                    lines[index].start.abs_diff(stand.span.end) <= BREAK_SAME
-                        && instrumental_gap_before(lines, index) >= INSTRUMENTAL_BREAK
+                stand.line = (0..=lines.len()).find(|&index| {
+                    instrumental_break(lines, index, total)
+                        .is_some_and(|span| span.end.abs_diff(stand.span.end) <= BREAK_SAME)
                 })?;
                 Some((stand, at))
             });
@@ -974,7 +1060,7 @@ impl LyricsSheet {
                 }
             }
             self.scrubbed = held;
-            let live = active_lyrics_row(lines, position);
+            let live = active_lyrics_row(lines, position, total);
             let focus = match self.pinning {
                 Some(row) if Some(row) != live => Some(row),
                 _ => {
@@ -991,7 +1077,7 @@ impl LyricsSheet {
                 self.lyrics.read(cx).current().map(|hit| &hit.lyrics),
                 Some(music::Lyrics::Plain { .. })
             )
-            && !self.playback.read(cx).shown_time(cx).1.is_zero();
+            && !total.is_zero();
         match plain && self.settings.read(cx).scroll_plain_lyrics() {
             true => self.scroll_plain(place, window, cx),
             false if lines.is_none() => {
@@ -1058,26 +1144,26 @@ impl LyricsSheet {
         self.settled.clear();
 
         let mut drifting = false;
+        let mut sweeps = false;
         // The rows of a synced sheet, which its body builds.
         let mut items: Vec<Item> = Vec::new();
         let mut body = match (&lines, &state) {
             (Some(lines), _) => {
-                let active_line = sung_line(lines, position);
-                if singing
+                let active_line = sung_line(lines, position, total);
+                sweeps = singing
                     && karaoke_effects
                     && lines.iter().enumerate().any(|(index, line)| {
                         line.worded()
                             && primary_karaoke_visible(line, Some(index) == active_line, position)
                     })
-                {
-                    self.keep_moving(window, cx);
-                }
+                    && self.sweeps(lines, reading, position, cx);
                 match std::mem::take(&mut self.adopting) || !animations {
                     true => self.leads.settle(active_line),
                     false => self.leads.follow(active_line),
                 }
-                let instrumental_line = active_instrumental(lines, position);
-                let break_end = instrumental_line.map(|line| lines[line].start);
+                let instrumental_line = active_instrumental(lines, position, total);
+                let break_end =
+                    instrumental_line.map(|line| lines.get(line).map_or(total, |line| line.start));
                 let same_break =
                     |end: Duration| break_end.is_some_and(|now| now.abs_diff(end) <= BREAK_SAME);
                 // A break that stops playing takes its room with it and moves the lines after it,
@@ -1142,16 +1228,14 @@ impl LyricsSheet {
                     self.rewritten.clear();
                 }
 
-                for (index, line) in lines.iter().enumerate() {
-                    let gap = instrumental_gap_before(lines, index);
-                    let instrumental_start = line.start.saturating_sub(gap);
+                for index in 0..=lines.len() {
                     // whatever the pointer rests on comes back into focus
                     let clearing = |touch: Touch, depth: f32| match (touch.waking, touch.settling) {
                         (true, _) => 0.,
                         (false, true) => depth * sharpen,
                         (false, false) => depth,
                     };
-                    if gap >= INSTRUMENTAL_BREAK {
+                    if let Some(span) = instrumental_break(lines, index, total) {
                         let notes_touch = self.touch(Warm::Break(index), sharpen, sink);
                         let notes_row = items.len();
                         self.settled.push(false);
@@ -1159,13 +1243,17 @@ impl LyricsSheet {
                             .break_seen
                             .filter(|_| instrumental_line == Some(index))
                             .map(|(_, at)| at.elapsed());
-                        let span = instrumental_start..line.start;
+                        let instrumental_start = span.start;
+                        let outro = index == lines.len();
+                        // a song may run on a little past the length it gives
+                        let position = position.min(span.end);
                         let interlude = match seen {
                             Some(seen) => {
                                 let shown = seen.min(position.saturating_sub(instrumental_start));
                                 self.break_stand = Some(Stand {
                                     line: index,
                                     span: span.clone(),
+                                    outro,
                                     position,
                                     shown,
                                     drawn: Instant::now(),
@@ -1178,6 +1266,7 @@ impl LyricsSheet {
                                 }
                                 Some(Interlude {
                                     span,
+                                    outro,
                                     position,
                                     shown,
                                     moving: animations,
@@ -1246,17 +1335,20 @@ impl LyricsSheet {
                         }
                     }
 
+                    // past the last line there is only the break that runs on to the song's end
+                    let Some(line) = lines.get(index) else {
+                        break;
+                    };
                     let row = items.len();
                     let along = laid_rows.along(row, view, drag.downward);
                     let drift = self.dragged(row, along, drag);
                     drifting |= drift.is_some();
                     let translation = presentation + drift.unwrap_or_default();
-                    let active = Some(index) == active_line;
+                    let state = LineState::of(line, index, active_line, position);
+                    let active = state.active;
                     let lead = self.leads.of(index, window);
                     let (growing, shrinking) = (lead.moving && active, lead.moving && !active);
-                    let karaoke = karaoke_effects
-                        && line.worded()
-                        && primary_karaoke_visible(line, active, position);
+                    let karaoke = karaoke_effects && state.karaoke;
                     let main = reading.line(line).main;
                     let primary_karaoke = karaoke && main.words.is_some();
                     if let std::collections::hash_map::Entry::Vacant(slot) =
@@ -1286,16 +1378,14 @@ impl LyricsSheet {
                         continue;
                     }
                     let verse_touch = self.touch(Warm::Verse(index), sharpen, sink);
-                    let line_has_ended = active_line.is_some_and(|active| index < active)
-                        || line_has_passed(line, position);
                     let worded = karaoke_effects && line.worded() && main.words.is_some();
-                    let shade = |singing: bool| match (singing, line_has_ended) {
+                    let shade = |singing: bool| match (singing, state.ended) {
                         (true, _) if worded => quiet(&theme),
                         (true, _) => theme.foreground,
                         (false, true) => quiet(&theme).opacity(PAST),
                         (false, false) => quiet(&theme).opacity(AHEAD),
                     };
-                    let tint = shade(Some(index) == active_line);
+                    let tint = shade(active);
 
                     let active_size = active_verse_size(verse);
                     // A verse growing into the lead or shrinking out of it is drawn as text at
@@ -1309,19 +1399,12 @@ impl LyricsSheet {
                     };
                     // A risen letter keeps its height until the verse is left behind or its last
                     // word has rung out, whichever comes later, and then settles with the line.
-                    let rung_out = own_sung_end(line).map_or(1., |end| {
-                        progress_between(end, end + Motion::Control.span(), position)
-                    });
                     let leaving = match shrinking {
                         true => lead.share,
                         false => 0.,
                     };
-                    let settle = match active {
-                        true => 1.,
-                        false => (1. - ease_out_cubic(rung_out)).max(leaving),
-                    };
-                    let sung_through = own_sung_end(line).is_some_and(|end| position >= end);
-                    let rise = match animations && worded && (primary_karaoke || sung_through) {
+                    let settle = state.risen.max(leaving);
+                    let rise = match animations && worded && (primary_karaoke || state.sung) {
                         true => letter_rise(verse, window.scale_factor()) * settle,
                         false => px(0.),
                     };
@@ -1330,7 +1413,7 @@ impl LyricsSheet {
                         false => tint,
                     };
                     let sung = Sung {
-                        karaoke_tint: karaoke_tint(line, active, position, &theme),
+                        karaoke_tint: theme.foreground.opacity(state.lit),
                         rise,
                         swell: animations && worded,
                         off_grid: animations && worded,
@@ -1356,7 +1439,7 @@ impl LyricsSheet {
                         ),
                         false => 0.,
                     };
-                    let row_blur = match background_line_singing(line, active, position) {
+                    let row_blur = match state.behind {
                         true => BACKGROUND_SINGING_BLUR,
                         false => blur,
                     };
@@ -1375,7 +1458,7 @@ impl LyricsSheet {
                         active,
                         growing,
                         shrinking,
-                        line_has_ended,
+                        line_has_ended: state.ended,
                         primary_karaoke,
                         size,
                         tint,
@@ -1394,50 +1477,16 @@ impl LyricsSheet {
                         verse_pad,
                         reading,
                     };
-                    // A settled row that stood still last frame replays what it drew then, at
-                    // the height it was laid out at.
-                    let still = settled
-                        && measured
-                        && !traded
-                        && translation == px(0.)
-                        && self.was_settled.get(row) == Some(&true)
-                        && look.position.is_none()
-                        && verse_touch == Touch::default();
-                    let height = still
+                    let laid = (measured && !traded && translation == px(0.))
                         .then(|| laid_rows.row(row))
                         .flatten()
-                        .map(|bounds| bounds.size.height);
-                    // A sung row standing still, laid out last frame at the size it has now, with
-                    // the same lanes and with nothing of it animating then, redraws alone as the
-                    // song moves while the body around it replays.
-                    let laid_alike = self.body.as_ref().is_some_and(|body| {
-                        matches!(
-                            body.rows.get(row),
-                            Some(Item::Verse(was))
-                                if was.look.index == index
-                                    && was.look.size == look.size
-                                    && !was.look.growing
-                                    && !was.look.shrinking
-                                    && was.look.lanes == look.lanes
-                        )
-                    });
-                    let live_height = (look.position.is_some()
-                        && measured
-                        && laid_alike
-                        && !traded
-                        && translation == px(0.)
-                        && !look.growing
-                        && !look.shrinking
-                        && verse_touch == Touch::default())
-                    .then(|| laid_rows.row(row))
-                    .flatten()
-                    .map(|bounds| bounds.size.height);
+                        .map(|bounds| snapped(bounds.size.height, window));
+                    let standing = self.standing(&look, settled, laid);
                     items.push(Item::Verse(Box::new(VerseItem {
                         look,
                         translation,
                         traded,
-                        height: live_height.or(height),
-                        live: live_height.is_some(),
+                        standing,
                     })));
                 }
 
@@ -1510,10 +1559,9 @@ impl LyricsSheet {
         if drifting {
             window.request_animation_frame();
         }
-        self.word_views.finish();
 
         let (over, under) = match &lines {
-            Some(lines) => self.verse_slack(lyric_row_count(lines), &slots, window, cx),
+            Some(lines) => self.verse_slack(lyric_row_count(lines, total), &slots, window, cx),
             None => (px(REST), px(REST)),
         };
         // A sheet following the sung line holds that line in place when it reflows, in the same
@@ -1538,8 +1586,13 @@ impl LyricsSheet {
             self.row_slots = slots;
             let bar = self.verse_bar.read(cx);
             let moving = drifting || rewrapped || self.aiming || bar.gliding();
-            let scroll = (scroll.offset(), scroll.max_offset().y, bar.presentation());
-            return self.plan_body(items, look, scroll, moving, window, cx);
+            let plan = BodyPlan {
+                rows: items,
+                scroller: look,
+                scroll: (scroll.offset(), scroll.max_offset().y, bar.presentation()),
+                moving,
+            };
+            return self.plan_body(plan, sweeps.then_some(position), window, cx);
         }
         self.body = None;
         self.live_rows.clear();
@@ -1550,30 +1603,24 @@ impl LyricsSheet {
     }
 
     /// Settles what the body of a synced sheet holds this frame and answers the body. It replays
-    /// when nothing but its sung rows changed since it last drew, and those redraw alone.
+    /// when nothing but its sung rows changed since it last drew, and those redraw alone. While
+    /// the karaoke `sweeps` over them they go on so without the sheet, or the sheet draws again.
     fn plan_body(
         &mut self,
-        rows: Vec<Item>,
-        scroller: ScrollerLook,
-        scroll: (gpui::Point<Pixels>, Pixels, gpui::Point<Pixels>),
-        moving: bool,
+        plan: BodyPlan,
+        sweeps: Option<Duration>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let plan = BodyPlan {
-            rows,
-            scroller,
-            scroll,
-            moving,
-        };
         let mut stale = self.body.as_ref().is_none_or(|was| !was.alike(&plan));
         let sheet = cx.entity().downgrade();
         let mut live = HashMap::new();
+        let mut sung = false;
         for item in &plan.rows {
             let Item::Verse(verse) = item else {
                 continue;
             };
-            if !verse.live {
+            if !matches!(verse.standing, Standing::Sung(_)) {
                 continue;
             }
             let index = verse.look.index;
@@ -1582,18 +1629,56 @@ impl LyricsSheet {
                 .remove(&index)
                 .unwrap_or_else(|| cx.new(|_| VerseRow::new(sheet.clone(), &verse.look)));
             let changed = view.update(cx, |row, _| row.set_look(&verse.look));
+            sung |= changed;
             if changed && !stale && !window.redraw_island_now(view.entity_id()) {
                 stale = true;
             }
             live.insert(index, view);
         }
         self.live_rows = live;
+        // A body that replays comes out the same until something but the sweep moves, and a row
+        // that draws now asks for the frames after this one.
+        let alone = !stale && sung && plan.only_sings() && self.follows_alone(window, cx);
+        match sweeps {
+            Some(position) if alone => self.alone = Some(position),
+            Some(_) => self.keep_moving(window, cx),
+            None => {}
+        }
         self.body = Some(plan);
         self.body_view
             .clone()
             .cached(StyleRefinement::default().relative().size_full().min_h_0())
             .stale(stale)
             .into_any_element()
+    }
+
+    /// How the line of `look` stands this frame. `laid` is how tall its row was laid out last
+    /// frame, when that still holds for where and how the row stands now.
+    fn standing(&self, look: &RowLook, settled: bool, laid: Option<Pixels>) -> Standing {
+        let Some(height) = laid.filter(|_| look.touch == Touch::default()) else {
+            return Standing::Moving;
+        };
+        let was_settled = self.was_settled.get(look.row) == Some(&true);
+        let steady = !look.growing && !look.shrinking && self.laid_alike(look);
+        match look.position {
+            None if settled && was_settled => Standing::Still(height),
+            Some(_) if steady => Standing::Sung(height),
+            _ => Standing::Moving,
+        }
+    }
+
+    /// Whether the body drawn last held the line of `look` at the size it has now, with the same
+    /// lanes and without it growing or shrinking.
+    fn laid_alike(&self, look: &RowLook) -> bool {
+        let row = self.body.as_ref().and_then(|body| body.rows.get(look.row));
+        let Some(Item::Verse(was)) = row else {
+            return false;
+        };
+        was.look.index == look.index
+            && was.look.size == look.size
+            && was.look.lanes == look.lanes
+            && !was.look.growing
+            && !was.look.shrinking
     }
 
     /// Builds the scroller of a synced sheet from what the sheet settled for it this frame.
@@ -1617,30 +1702,28 @@ impl LyricsSheet {
                     placed.push(notes);
                 }
                 Item::Verse(row) => {
-                    let replayed = match (row.live, row.height) {
-                        (true, Some(height)) => self.live_rows.get(&row.look.index).map(|view| {
+                    let kept = match row.standing {
+                        Standing::Moving => None,
+                        Standing::Still(height) => self
+                            .verse_rows
+                            .place(&row.look, height, sheet.clone(), cx)
+                            .map(|element| (element, height)),
+                        Standing::Sung(height) => self.live_rows.get(&row.look.index).map(|view| {
                             let fresh = view.read(cx).fresh();
-                            view.clone()
-                                .cached(StyleRefinement::default().flex_none().w_full().h(height))
-                                .island()
-                                .stale(fresh)
-                                .into_any_element()
+                            let place = StyleRefinement::default().flex_none().w_full().h(height);
+                            let row = view.clone().cached(place).island().stale(fresh);
+                            (row.into_any_element(), height)
                         }),
-                        (false, Some(height)) => {
-                            self.verse_rows.place(&row.look, height, sheet.clone(), cx)
-                        }
-                        _ => None,
                     };
-                    let element = match replayed {
-                        Some(element) => element,
+                    match kept {
+                        Some((element, height)) => placed.push_tall(element, height),
                         None => {
                             let verse_line = self
                                 .verse_line(&row.look, window, cx)
                                 .when(row.traded, |this| this.mt(snapped(look.gap * 0.5, window)));
-                            adrift(verse_line, row.translation, row.traded)
+                            placed.push(adrift(verse_line, row.translation, row.traded));
                         }
-                    };
-                    placed.push(element);
+                    }
                 }
                 Item::Credit(credit) => placed.push(Self::credit_note(credit, verse_pad, &theme)),
             }
@@ -1984,7 +2067,7 @@ impl LyricsSheet {
             .text_size(verse)
             .line_height(line_height)
             .text_color(tint)
-            .font_weight(FontWeight::SEMIBOLD)
+            .emphasis(Emphasis::Lyric)
             .child(content)
             .haze(
                 softness,
