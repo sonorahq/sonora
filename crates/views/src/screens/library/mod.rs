@@ -174,15 +174,22 @@ impl Section {
     }
 }
 
-/// Songs keeps its usual origin even when it blends local files with streaming tracks.
-fn origin(section: Section, streaming: &[Track]) -> Origin {
+/// When Songs presents the same list as the Liked Songs pin, they share playback controls.
+fn favorites_only(shape: Shape, local: &[Track]) -> bool {
+    shape == Shape::Saved && local.is_empty()
+}
+
+fn origin(section: Section, shape: Shape, streaming: &[Track], local: &[Track]) -> Origin {
     if section == Section::LikedSongs {
-        return state::Origin::favorites();
+        return Origin::favorites();
     }
-    match streaming.is_empty() {
-        true => Origin::local(),
-        false => Origin::saved(),
+    if streaming.is_empty() {
+        return Origin::local();
     }
+    if favorites_only(shape, local) {
+        return Origin::favorites();
+    }
+    Origin::saved()
 }
 
 /// The ordinary songs table blends both shelves. The pinned view reads the account's favorites.
@@ -331,9 +338,12 @@ impl LibraryView {
                 .from({
                     let library = library.clone();
                     move |cx| {
+                        let library = library.read(cx);
                         Some(origin(
                             section,
-                            library.read(cx).state(Shelf::Streaming).tracks(),
+                            library.shape(Shelf::Streaming),
+                            library.state(Shelf::Streaming).tracks(),
+                            library.state(Shelf::Local).tracks(),
                         ))
                     }
                 })
@@ -571,9 +581,10 @@ impl LibraryView {
     fn liked_only(&self, cx: &App) -> bool {
         let library = self.library.read(cx);
         self.section == Section::LikedSongs
-            || (library.shape(Shelf::Streaming) == Shape::Saved
-                && library.state(Shelf::Local).tracks().is_empty()
-                && self.lead(cx) == Shelf::Streaming)
+            || (favorites_only(
+                library.shape(Shelf::Streaming),
+                library.state(Shelf::Local).tracks(),
+            ) && self.lead(cx) == Shelf::Streaming)
     }
 
     fn persist(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -1737,6 +1748,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn songs_and_the_pin_share_controls_only_for_a_favorites_only_list() {
+        use state::PinOrigin as _;
+        let pin = Pin::liked().plays().unwrap();
+        let streaming = [Track::default()];
+        let local = [Track::default()];
+        let catalog = Shape::Catalog(music::Catalog::Fixed);
+        for (shape, count, shared) in [
+            (Shape::Saved, 0, true),
+            (Shape::Saved, 1, false),
+            (catalog, 0, false),
+            (catalog, 1, false),
+        ] {
+            let local = &local[..count];
+            let songs = origin(Section::Songs, shape, &streaming, local);
+            assert_eq!(origin(Section::LikedSongs, shape, &streaming, local), pin);
+            assert_eq!(
+                songs,
+                if shared {
+                    Origin::favorites()
+                } else {
+                    Origin::saved()
+                }
+            );
+            for (playing, button) in [(&songs, &pin), (&pin, &songs)] {
+                for active in [true, false] {
+                    let status = PlaybackStatus {
+                        track: None,
+                        control: Some(active),
+                        origin: Some(playing.clone()),
+                        awaited: None,
+                    };
+                    assert_eq!(status.playing_from(button), shared.then_some(active));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn favorites_start_instead_of_toggling_a_mixed_songs_queue() {
         use logic::queue::Order;
         use state::{PinOrigin as _, PlaybackStatus};
@@ -1746,17 +1795,17 @@ mod tests {
             playable: true,
             ..Track::default()
         };
-        let local = Track {
+        let local = [Track {
             id: Some(TrackId::Local("/music/local.flac".into())),
             playable: true,
             ..Track::default()
-        };
+        }];
         let streaming = [favorite];
-        let songs = origin(Section::Songs, &streaming);
-        let liked = origin(Section::LikedSongs, &streaming);
+        let songs = origin(Section::Songs, Shape::Saved, &streaming, &local);
+        let liked = origin(Section::LikedSongs, Shape::Saved, &streaming, &local);
         let mut queue = Order::new(false);
         queue.start(
-            Joined::new(&streaming, &[local]).to_vec(),
+            Joined::new(&streaming, &local).to_vec(),
             0,
             Some(songs.clone()),
         );
@@ -1783,7 +1832,10 @@ mod tests {
             Some(false)
         );
         assert_eq!(paused.playing_from(&songs), None);
-        assert_eq!(origin(Section::Songs, &[]), Origin::local());
+        assert_eq!(
+            origin(Section::Songs, Shape::Saved, &[], &local),
+            Origin::local()
+        );
     }
 
     #[test]
