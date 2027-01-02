@@ -46,11 +46,13 @@ export type CoreEvent =
 
 const native = isTauri();
 const mock = import.meta.env.DEV && !native ? import("./dev/mock") : null;
+/** The page may load before the core has started, and a call made by then would fail. */
+const started = native ? tauriInvoke<void>("started") : null;
 const hearers = new Set<(event: CoreEvent) => void>();
 
 export function invoke<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
   if (mock) return mock.then((mock) => mock.answer(name, args)) as Promise<T>;
-  return tauriInvoke<T>(name, args);
+  return started!.then(() => tauriInvoke<T>(name, args));
 }
 
 /** What a command reports to while it runs. */

@@ -30,6 +30,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(handler![
+            host::started,
             phone::sign_in_page,
             phone::open_url,
             phone::share_text,

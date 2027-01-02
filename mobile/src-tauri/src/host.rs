@@ -64,7 +64,20 @@ pub(crate) fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     ));
     phone.listen(app.clone());
     pages::serve(core, phone);
+    app.manage(Started);
     Ok(())
+}
+
+/// Managed once everything the commands reach is there.
+struct Started;
+
+/// Answers once the core has started. The page often loads before that, above all on the first launch,
+/// and a command that finds no core fails for good, so the page calls this before any other.
+#[tauri::command]
+pub(crate) async fn started(app: AppHandle) {
+    while app.try_state::<Started>().is_none() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// What hears the core. Its calls come from the core's own threads and must not wait.
