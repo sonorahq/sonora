@@ -183,6 +183,7 @@ stations-empty = 스트림 주소를 입력해 방송국을 추가하거나 방�
 stations-not-loaded = 라디오 방송국을 불러올 수 없습니다.
 history-clear = 기록 지우기
 history-clear-title = 재생 기록 지우기
+history-clear-confirm-account = 모든 기기와 서비스에서 재생한 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.
 history-clear-confirm = 이 기기에서 모든 재생 기록이 삭제됩니다. 이 작업은 되돌릴 수 없습니다.
 filter-library = 라이브러리 필터링
 filter-album = 앨범 트랙 필터링
