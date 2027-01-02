@@ -1571,6 +1571,7 @@ impl LyricsSheet {
         // frame, and a sheet the listener scrolled holds its top.
         let kept = self.followed.filter(|_| self.pinned && lines.is_some());
         let slack = slack_reflow(&mut self.top_slack, over, kept.is_some());
+        self.reflowed |= slack;
         let reflowed = rewrapped || slack;
         let look = ScrollerLook {
             synced: lines.is_some(),
