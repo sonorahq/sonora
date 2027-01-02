@@ -48,6 +48,37 @@ Stream from your favorite services and play local files — all in one **native*
     </sub>
 </div>
 
+### On Android
+
+<div align="center">
+    <table>
+      <tr>
+        <td width="33%">
+          <img width="720" height="1600" alt="The Four Year Strong artist page on Android" src="./.github/screenshots/android-artist.png" />
+        </td>
+        <td width="33%">
+          <img width="720" height="1600" alt="The full screen player on Android in the colors of the cover" src="./.github/screenshots/android-player.png" />
+        </td>
+        <td width="33%">
+          <img width="720" height="1600" alt="Lyrics on Android that follow the song word by word" src="./.github/screenshots/android-lyrics.png" />
+        </td>
+      </tr>
+      <tr>
+        <td width="33%">
+          <img width="720" height="1600" alt="The home page on Android with quick picks" src="./.github/screenshots/android-home.png" />
+        </td>
+        <td width="33%">
+          <img width="720" height="1600" alt="The Enemy Of The World album on Android" src="./.github/screenshots/android-album.png" />
+        </td>
+        <td width="33%">
+          <img width="720" height="1600" alt="The downloads page on Android with an album under way" src="./.github/screenshots/android-downloads.png" />
+        </td>
+      </tr>
+    </table>
+</div>
+
+The Android app lives in [`mobile/`](./mobile/README.md), which says how to build it.
+
 > [!IMPORTANT]
 > **Sonora is not a piracy tool.**
 >
