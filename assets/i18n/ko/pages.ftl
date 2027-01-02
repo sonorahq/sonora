@@ -3,6 +3,49 @@ members-empty = 함께 듣는 사람을 보려면 세션을 시작하거나 참�
 members-picked = 현재 재생 중인 곡을 대기열에 추가함
 members-listens-on = { $name } ({ $service }에서 듣는 중)
 
+# friends
+friends-title = 친구
+friends-signed-out = 친구들이 듣는 음악을 확인하고 세션에 초대하려면 Sonora 계정에 로그인하세요.
+friends-empty = 친구들이 듣는 음악을 확인하고 세션에 초대하세요.
+friends-failed = 친구 목록을 불러올 수 없습니다.
+friends-add = 친구 추가
+friends-add-hint = 이름 또는 프로필 링크
+friends-send = 요청 보내기
+friends-suggestions = 추천
+friends-already = 이미 친구입니다.
+friends-unknown = 사용자를 찾을 수 없습니다.
+friends-add-self = 본인의 이름입니다.
+friends-add-failed = 요청을 보낼 수 없습니다. 나중에 다시 시도하세요.
+friends-own-name = 내 이름: { $name }
+friends-copy-name = 내 이름 복사
+friends-listens = { $name }님이 { $artist }의 { $song }을(를) 듣는 중
+friends-invitation = 세션 초대
+friends-invites-you =님이 세션에 초대했습니다.
+friends-join = 참여
+friends-not-now = 나중에
+friends-asks =님이 친구가 되고 싶어합니다.
+friends-asking = 친구 요청
+friends-accept = 수락
+friends-decline = 거절
+friends-asked = 보낸 요청
+friends-take-back = 요청 취소
+friends-invite = 세션에 초대
+friends-invite-menu = 친구 초대
+friends-invite-send = 초대
+friends-invite-person = { $name }님을 세션에 초대
+friends-invited = 초대됨
+friends-invite-nobody = Sonora 앱을 사용하는 친구가 없습니다.
+friends-page = 전체 프로필 보기
+friends-profile = 프로필 보기
+friends-private = 비공개 프로필
+friends-page-failed = 프로필을 불러올 수 없습니다.
+friends-past = 최근 재생한 항목
+friends-age-minutes = { $count }분 전
+friends-age-hours = { $count }시간 전
+friends-age-days = { $count }일 전
+friends-age-weeks = { $count }주 전
+friends-remove = 친구 삭제
+
 # login
 login-authorizing = 브라우저에서 인증을 기다리는 중…
 login-browser-confirmed = 로그인이 완료되었습니다. Sonora로 돌아가도 됩니다.
@@ -343,3 +386,44 @@ song-fan-plays = { $count ->
     [one] { $shown }회 재생
    *[other] { $shown }회 재생
 }
+
+# onboarding
+onboarding-service-title = 음악 서비스 선택
+onboarding-service-detail = 나중에 설정에서 음악 서비스를 더 추가할 수 있습니다.
+onboarding-account-title = Sonora 계정에 로그인
+onboarding-account-detail = 모든 서비스와 기기에서 하나의 재생 기록을 유지하세요.
+onboarding-account-friends = 친구들이 듣는 음악 확인
+onboarding-account-devices = 다른 기기에서 Sonora 제어
+onboarding-account-profile = sono.rs 프로필 만들기
+onboarding-account-in = { $name }(으)로 로그인됨
+onboarding-bar-title = 플레이어 바 선택
+onboarding-bar-detail = 나중에 설정에서 변경할 수 있습니다.
+onboarding-panels-title = 패널 사용자 지정
+onboarding-panels-detail = 모든 패널의 버튼을 추가, 제거하고 이동할 수 있습니다.
+onboarding-panels-step-1 = 제목 표시줄을 마우스 오른쪽 버튼으로 클릭
+onboarding-panels-step-2 = 패널 사용자 지정 선택
+onboarding-panels-step-3 = 버튼을 원하는 위치로 드래그
+onboarding-panels-try = 지금 사용해 보기
+onboarding-sessions-title = 세션에서 함께 듣기
+onboarding-sessions-detail = 각자의 음악 서비스로 모두가 같은 곡을 함께 듣습니다.
+onboarding-sessions-step-1 = 플레이어 바에서 기기 선택
+onboarding-sessions-step-2 = 세션 시작
+onboarding-sessions-step-3 = 친구들에게 코드 공유
+onboarding-more-title = 더 많은 기능
+onboarding-more-detail = 언제든지 열어 사용할 수 있습니다.
+onboarding-search-title = 빠른 검색
+onboarding-search-detail = { $keys }을(를) 눌러 곡, 페이지, 설정을 찾으세요.
+onboarding-mini-title = 미니 플레이어
+onboarding-mini-detail = 다른 창 위에 항상 표시되는 작은 플레이어입니다.
+onboarding-themes-title = 테마
+onboarding-themes-detail = 설정에서 색상, 모서리, 아이콘을 변경할 수 있습니다.
+onboarding-back = 뒤로
+onboarding-next = 다음
+onboarding-skip = 건너뛰기
+onboarding-skip-guide = 안내 건너뛰기
+onboarding-finish = 듣기 시작
+onboarding-step = { $total }단계 중 { $step }단계
+onboarding-picture-friends = 친구들과 그들이 재생 중인 곡
+onboarding-picture-bar = 선택한 플레이어 바가 적용된 Sonora
+onboarding-picture-panels = 포인터가 검색을 제목 표시줄로, 다른 버튼을 새 위치로 이동합니다.
+onboarding-picture-session = 포인터가 플레이어 바에서 기기를 선택하고 세션을 시작하여 코드를 공유합니다. 친구 세 명이 참여합니다.
