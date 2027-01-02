@@ -180,6 +180,7 @@ stations-empty = ストリームのアドレスでステーションを追加す
 stations-not-loaded = ステーションを読み込めませんでした
 history-clear = 履歴をクリア
 history-clear-title = 再生履歴をクリア
+history-clear-confirm-account = すべてのデバイスとサービスで再生した記録がすべて削除されます。この操作は取り消せません。
 history-clear-confirm = このデバイスからすべての再生記録が削除されます。この操作は取り消せません。
 filter-library = ライブラリを絞り込む
 filter-album = アルバムの曲を絞り込む
