@@ -42,6 +42,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Select several songs in the queue, with Ctrl and Shift, and move them together.
 - Drag several songs at once to a new place in a playlist or the queue.
 - Deezer tracks show their bit depth or bit rate in the signal path.
+- Play your music from a browser and install it as a web app.
+- Web library shows real covers, tags and album and artist pages.
+- Web pins, recent plays and playlists are saved on the server.
+- Create, rename and delete web playlists while listening.
+- Edit the web queue: play next, add, move, remove and clear songs.
+- Sign in to YouTube Music from the server CLI or environment.
+- Play YouTube Music tracks and browse their albums and artists.
+- Show your YouTube Music playlists in the web library.
+- Pick which connected web device plays from the Sessions sheet.
+- Set web language, theme, font, corners and row size.
+- Add a background image, opacity and blur to web settings.
+- Switch Now playing between artwork and queue layouts.
+- Show synced and word-timed lyrics with romanization in Now playing.
+- Start and join Sonora Sessions from the web player.
+- Choose the browser audio output where the browser supports it.
+- Save web songs for offline listening.
+- Scrobble web plays to five services.
+- Adjust crossfade, loudness and gapless playback in the web player.
+- Connect Subsonic, Jellyfin, Plex, SoundCloud, Deezer, Tidal, Spotify and Apple Music.
+- Show Discord Rich Presence from the web server.
+- Send web playback to YouTube Cast devices.
+- Open web lyrics full screen with independent scrolling.
+- Transfer web playback between connected devices.
 
 ### Changed
 
@@ -66,6 +89,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Web section changes no longer reload and stop the song.
+- The web player only plays in the tab or device that started playback.
+- Shuffle on the web starts right away from a phone tap.
+- Web playback asks for a tap when the browser blocks autoplay.
+- Web lyrics no longer scroll the whole page.
 - A first launch opens the sign-in page again instead of starting YouTube Music as a guest.
 - Apple Music shows every album in your library and favorites, including ones Apple lists with only a name.
 - On Linux, Sonora names its audio stream, so volume mixers list it as Sonora and remember its volume, and Discord screen share can find it.

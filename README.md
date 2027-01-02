@@ -156,6 +156,23 @@ Configuration with NixOS or Home Manager is provided by the module under `progra
 }
 ```
 
+### Web
+
+Sonora can also run as a small local server and serve its player as an installable web app for
+phones, tablets and other computers on your network. From a checkout with the pinned toolchain:
+
+```sh
+cargo run --locked --package server -- \
+  --root /path/to/your/music \
+  --token "replace-with-a-long-random-token" \
+  --bind 0.0.0.0
+```
+
+Open `http://localhost:8080`, or `http://<your-computer-ip>:8080` from another device, then use
+your browser's **Add to Home Screen** or **Install app** action. See
+[crates/server/README.md](crates/server/README.md) for source sign-in, HTTPS and security notes,
+state paths, and web limitations.
+
 ### Windows
 
 #### WinGet
@@ -197,27 +214,27 @@ Discord is the primary one, but we do have a Matrix bridge.
 
 | Language | Translated | Coverage |
 | --- | --- | --- |
-| English (`en-US`) | 1688/1688 | 100% |
-| Deutsch (`de`) | 1428/1688 | 85% |
-| Español (`es`) | 1674/1688 | 99% |
-| Català (`ca`) | 1435/1688 | 85% |
-| Français (`fr`) | 1402/1688 | 83% |
-| Italiano (`it`) | 1402/1688 | 83% |
-| Bahasa Indonesia (`id`) | 1688/1688 | 100% |
-| 日本語 (`ja`) | 1402/1688 | 83% |
-| 한국어 (`ko`) | 1688/1688 | 100% |
-| Русский (`ru`) | 1474/1688 | 87% |
-| Українська (`uk`) | 1421/1688 | 84% |
-| Polski (`pl`) | 1402/1688 | 83% |
-| Čeština (`cs`) | 1503/1688 | 89% |
-| Português (Brasil) (`pt-BR`) | 1402/1688 | 83% |
-| Português (Portugal) (`pt-PT`) | 1402/1688 | 83% |
-| 简体中文 (`zh-CN`) | 1402/1688 | 83% |
-| 繁體中文 (`zh-TW`) | 1673/1688 | 99% |
-| Türkçe (`tr`) | 1652/1688 | 98% |
-| Shqip (`sq`) | 1402/1688 | 83% |
-| Tiếng Việt (`vi`) | 1402/1688 | 83% |
-| فارسی (`fa`) | 1688/1688 | 100% |
+| English (`en-US`) | 2149/2149 | 100% |
+| Deutsch (`de`) | 1428/2149 | 66% |
+| Español (`es`) | 2135/2149 | 99% |
+| Català (`ca`) | 1435/2149 | 67% |
+| Français (`fr`) | 1402/2149 | 65% |
+| Italiano (`it`) | 1402/2149 | 65% |
+| Bahasa Indonesia (`id`) | 1688/2149 | 79% |
+| 日本語 (`ja`) | 1402/2149 | 65% |
+| 한국어 (`ko`) | 1688/2149 | 79% |
+| Русский (`ru`) | 1474/2149 | 69% |
+| Українська (`uk`) | 1421/2149 | 66% |
+| Polski (`pl`) | 1402/2149 | 65% |
+| Čeština (`cs`) | 1503/2149 | 70% |
+| Português (Brasil) (`pt-BR`) | 1402/2149 | 65% |
+| Português (Portugal) (`pt-PT`) | 1402/2149 | 65% |
+| 简体中文 (`zh-CN`) | 1402/2149 | 65% |
+| 繁體中文 (`zh-TW`) | 1673/2149 | 78% |
+| Türkçe (`tr`) | 1652/2149 | 77% |
+| Shqip (`sq`) | 1402/2149 | 65% |
+| Tiếng Việt (`vi`) | 1402/2149 | 65% |
+| فارسی (`fa`) | 1688/2149 | 79% |
 
 <!-- i18n:end -->
 
