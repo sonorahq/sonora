@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, EntityId, Global, ListState, Pixels, Point, ScrollHandle, SpringConfig, SpringState,
+    App, Axis, EntityId, Global, ListState, Pixels, Point, ScrollHandle, SpringConfig, SpringState,
     Window, point, px,
 };
 
@@ -215,6 +215,26 @@ impl Glide {
         drift.beat = None;
         drift.eased = None;
         true
+    }
+
+    /// Places the scroll at `depth` along `axis` for a pin that owns the position. An active
+    /// glide settles on the pinned offset instead of carrying its remaining travel past it.
+    pub fn pin(&self, scroll: &impl ScrollPosition, axis: Axis, depth: Pixels) {
+        let offset = scroll.offset();
+        scroll.set_offset(match axis {
+            Axis::Horizontal => Point::new(-depth, offset.y),
+            Axis::Vertical => Point::new(offset.x, -depth),
+        });
+        let mut drift = self.drift.borrow_mut();
+        drift.shown = scroll.offset();
+        drift.target = drift.shown;
+        drift.velocity = Point::default();
+        drift.gliding = false;
+        drift.springing = false;
+        drift.beat = None;
+        drift.eased = None;
+        drift.rest = None;
+        drift.placed = Some(drift.shown);
     }
 
     /// Whether a glide is still under way. It stays true until the spring or ease has landed
@@ -442,5 +462,29 @@ mod tests {
         assert_eq!(pixel_within(px(-70.4), px(500.), 1.25), px(-70.4));
         assert_eq!(pixel_within(px(-10.6), px(10.6), 1.), px(-10.));
         assert_eq!(pixel_within(px(0.), px(0.), 2.), px(0.));
+    }
+
+    #[test]
+    fn a_pin_settles_an_active_glide_at_the_pinned_offset() {
+        let scroll = ScrollHandle::new();
+        scroll.set_offset(point(px(0.), px(-200.)));
+        let glide = Glide::default();
+        {
+            let mut drift = glide.drift.borrow_mut();
+            drift.shown = point(px(0.), px(-200.));
+            drift.target = point(px(0.), px(-300.));
+            drift.gliding = true;
+            drift.placed = Some(scroll.offset());
+        }
+
+        // A hold pins the scroll while the verse glide is still heading for -300.
+        glide.pin(&scroll, Axis::Vertical, px(250.));
+
+        assert_eq!(scroll.offset().y, px(-250.));
+        assert_eq!(glide.goal(&scroll).y, px(-250.));
+        assert!(!glide.gliding());
+        let drift = glide.drift.borrow();
+        assert_eq!(drift.shown.y, px(-250.));
+        assert_eq!(drift.target.y, px(-250.));
     }
 }

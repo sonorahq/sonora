@@ -22,7 +22,7 @@ use state::{
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Emphasis, Emphasized as _, Flight, Motion,
     Motioned as _, Popup, Room, Scrollbar, ScrubberState, Springs, Sprung, Swell, TabBar, Text,
-    Veiled as _, Zoom, snapped,
+    Theme, Veiled as _, Zoom, snapped,
 };
 
 use crate::chrome::{
@@ -50,6 +50,8 @@ const COVER_WIDE_TIGHT: f32 = 0.86;
 const COVER_TALL_REST: f32 = 0.56;
 const COVER_WIDE_REST: f32 = 0.4;
 const COVER_TALL_TIGHT_REST: f32 = 0.72;
+/// The most of the window's height the cover takes when it stands over the panel.
+const COVER_STACKED: f32 = 0.42;
 const COVER_MIN: f32 = 96.;
 const COVER_MAX: f32 = 520.;
 const COVER_MAX_REST: f32 = 560.;
@@ -62,6 +64,11 @@ const META_GAP: f32 = 0.25;
 /// The page's side padding and the gap between the cover column and a panel from `Room::Wide`
 /// up, in rems, which set how wide the split column is.
 const PAGE_SIDE: f32 = 2.;
+/// The narrow page's `px_5` side padding and the stacked page's bottom padding, in rems.
+const STACK_PAD: f32 = 1.25;
+/// The least height a stacked panel keeps under the cover, so the queue or the lyrics show a few
+/// rows rather than a sliver.
+const PANEL_MIN: f32 = 180.;
 const ROW_GAP: f32 = 2.;
 const DOCK: f32 = 1.15;
 const DOCK_FULL: f32 = 1.7;
@@ -519,17 +526,43 @@ impl FullscreenView {
     }
 
     /// Whether the player bar's cover flies to or from this player as it opens or closes, for the
-    /// bar to leave its own undrawn meanwhile. Below `Room::Wide` a panel leaves the cover in the
-    /// bar along the bottom where the player bar has it, so there the bar's only flies to and
-    /// from the artwork tab.
-    pub(crate) fn cover_flies(&self, window: &Window) -> bool {
-        Room::of(window.viewport_size().width).fits(Room::Wide) || self.panel.is_none()
+    /// bar to leave its own undrawn meanwhile. Below `Room::Wide` the strip layout leaves the
+    /// cover in the bar along the bottom where the player bar has it, so there the bar's only
+    /// flies to and from the artwork tab; a stacked portrait player flies it like the wide one.
+    pub(crate) fn cover_flies(&self, window: &Window, cx: &App) -> bool {
+        Room::of(window.viewport_size().width).fits(Room::Wide)
+            || self.panel.is_none()
+            || self.stacked_cover(window, cx).is_some()
     }
 
     /// Whether the bar along the bottom gives its cover's place to the title, which it does
     /// below `Room::Wide` on the artwork tab, where the big cover shows the same art.
     pub(crate) fn tucks_cover(&self, window: &Window) -> bool {
         !Room::of(window.viewport_size().width).fits(Room::Wide) && self.panel.is_none()
+    }
+
+    /// The side of the cover when a narrow portrait window stands it, the meta and the controls
+    /// over the open panel, or `None` when the window keeps the compact strip.
+    fn stacked_cover(&self, window: &Window, cx: &App) -> Option<Pixels> {
+        let viewport = window.viewport_size();
+        if Room::of(viewport.width).fits(Room::Wide)
+            || self.panel.is_none()
+            || viewport.height <= viewport.width
+        {
+            return None;
+        }
+        let theme = cx.theme();
+        let rem = window.rem_size();
+        let meta = meta_block_height(theme, rem, members::picked_by(cx).is_some());
+        let reserve = theme.metrics.title_bar
+            + rem * (COLUMN_GAP * 3. + STACK_PAD)
+            + meta
+            + theme.metrics.player_bar * DOCK;
+        fit_stacked(
+            viewport.width - rem * STACK_PAD * 2.,
+            viewport.height,
+            reserve,
+        )
     }
 
     /// How much of its place beside the title the bar's cover keeps, given how much of the tab
@@ -633,21 +666,21 @@ impl FullscreenView {
         layout_side: Pixels,
         raster_side: Pixels,
         presented_side: Pixels,
-        narrow: bool,
+        strip: bool,
         bar_side: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         // The cover leaves the player bar with that cover's tight corners, which round out to
         // its own as it lands, and tighten again on the way back. A panel coming or going only
         // scales it between two sizes of its own, so it keeps its own corners the whole way.
-        // Below `Room::Wide` a panel shrinks it into the corner of the bar, so there it comes
+        // In the compact strip a panel shrinks it into the corner of the bar, so there it comes
         // back from that cover's tight corners too.
         let theme = cx.theme();
         let tight = theme.cover_radius(bar_side);
         let round = Self::cover_round(presented_side, theme);
         let zoom = self.cover_zoom.get();
         let radius = match (self.on_show, self.switch.is_some()) {
-            (true, true) if !narrow => zoom.radius(round, round),
+            (true, true) if !strip => zoom.radius(round, round),
             (true, _) => zoom.radius(tight, round),
             (false, _) => zoom.radius(round, tight),
         };
@@ -687,10 +720,10 @@ impl FullscreenView {
         // The thumbnail animates only when no larger copy will cover it.
         let alone = large.is_none() && full.is_none();
 
-        // As the player opens, its cover comes into view with the rest of it while it flies. Below
-        // `Room::Wide` it is the bar's own cover rising whole out of the bar beside controls that
-        // stay put.
-        let fade = match narrow {
+        // As the player opens, its cover comes into view with the rest of it while it flies. In
+        // the compact strip below `Room::Wide` it is the bar's own cover rising whole out of the
+        // bar beside controls that stay put.
+        let fade = match strip {
             true => 1.,
             false => ShellSwap::global(cx).fade,
         };
@@ -761,11 +794,12 @@ impl FullscreenView {
         // sends it flying while a panel is coming or going. The raster is drawn at its resting
         // size through the flight's own layer, which keeps room for how far it reaches past
         // its layout, so a flying cover takes one layer and not two.
-        // Below `Room::Wide` the cover that a closing panel brings back grows out of the one the
-        // bar along the bottom held, and a panel opening shrinks it back in there.
+        // In the compact strip below `Room::Wide` the cover that a closing panel brings back
+        // grows out of the one the bar along the bottom held, and a panel opening shrinks it back
+        // in there.
         Flight::new("fullscreen-cover", cover)
             .transfer_spring(Springs::ARTWORK_FLIGHT)
-            .lands_from(match narrow && self.switch.is_some() {
+            .lands_from(match strip && self.switch.is_some() {
                 true => STRIP_FLIGHT,
                 false => COVER_FLIGHT,
             })
@@ -1573,14 +1607,19 @@ impl Shell for FullscreenView {
         }
     }
 
-    /// Below `Room::Wide`, the pill floating over the bar along the bottom. From there up, the
-    /// controls along the bottom, or with a panel open, where the controls stand in the cover's
-    /// column, the corner under the panel, whose column the toasts then centre on. None of these
-    /// spans the toasts with a surface of its own.
+    /// Below `Room::Wide`, the pill floating over the bar along the bottom, or with a stacked
+    /// portrait panel, the corner under the panel. From there up, the controls along the bottom,
+    /// or with a panel open, where the controls stand in the cover's column, the corner under the
+    /// panel, whose column the toasts then centre on. None of these spans the toasts with a
+    /// surface of its own.
     fn footing(&self, window: &Window, cx: &App) -> Footing {
         let metrics = cx.theme().metrics;
         let viewport = window.viewport_size().width;
+        let corner = snapped(metrics.player_bar, window) - PlayerBar::fullscreen_drop(window, cx);
         if !Room::of(viewport).fits(Room::Wide) {
+            if self.stacked_cover(window, cx).is_some() {
+                return Footing::open(corner);
+            }
             return Footing::open(
                 PlayerBar::strip_height(window, cx) + px(PILL_LIFT) + Self::pill_height(cx),
             );
@@ -1597,7 +1636,6 @@ impl Shell for FullscreenView {
         }
         let rem = window.rem_size();
         let column = (viewport - rem * (PAGE_SIDE * 2. + ROW_GAP)) / 2.;
-        let corner = snapped(metrics.player_bar, window) - PlayerBar::fullscreen_drop(window, cx);
         Footing::open(corner).across(viewport - rem * PAGE_SIDE - column, column)
     }
 }
@@ -1612,9 +1650,16 @@ impl Render for FullscreenView {
         let room = Room::of(viewport.width);
         let narrow = !room.fits(Room::Wide);
         let split = !narrow && self.panel.is_some();
+        // A window too narrow to set the panel beside the cover but taller than it is wide, the
+        // shape of a phone, stands the cover, the meta and the controls over the panel instead
+        // of cutting the cover down to the strip.
+        let stacked_side = self.stacked_cover(window, cx);
+        let stacked = stacked_side.is_some();
+        let docked = split || stacked;
         self.watch(window, cx);
-        // The zone along the bottom is gone from `Room::Wide` up and never says the pointer left.
-        if !narrow {
+        // The zone along the bottom is gone from `Room::Wide` up or when the cover stands over
+        // the panel, and never says the pointer left.
+        if !narrow || stacked {
             self.over_dock = false;
         }
         let idle = self.hidden(window, cx);
@@ -1659,33 +1704,41 @@ impl Render for FullscreenView {
         // GPUI's own leading. A window too short for all of it has to shrink the cover, since
         // the column centres what it cannot fit and the top edge is what goes.
         let rem = window.rem_size();
-        let line = |step: Text| phi().to_pixels(theme.text(step).into(), rem).round();
-        // Below `Room::Wide` the title lives in the bar along the bottom instead.
-        let meta = match narrow {
+        let meta_height = meta_block_height(&theme, rem, members::picked_by(cx).is_some());
+        // In the compact strip below `Room::Wide` the title lives in the bar along the bottom
+        // instead.
+        let meta = match narrow && !stacked {
             true => Pixels::ZERO,
-            false => line(Text::Title) + rem * META_GAP + line(Text::Body),
+            false => meta_height,
         };
         // The controls fill the split column, so beside no panel they stop at the column's width
-        // too and a panel coming or going never stretches them while they fly.
+        // too and a panel coming or going never stretches them while they fly. A stacked cover
+        // spans the panel, so its controls may use that width up to the seek bar's limit.
         let column = (viewport.width - rem * (PAGE_SIDE * 2. + ROW_GAP)) / 2.;
-        let deck = px(SEEK_MAX).min(column).max(Pixels::ZERO);
+        let deck = px(SEEK_MAX)
+            .min(match stacked {
+                true => viewport.width - rem * STACK_PAD * 2.,
+                false => column,
+            })
+            .max(Pixels::ZERO);
         // The page ends as much nearer the window's bottom edge as the corner sits lower, so
         // the transport along the bottom stays level with the corner. Below `Room::Wide` it ends
         // where the bar along the bottom starts, and over the pill floating on it while the
-        // cover is on show.
+        // cover is on show. A stacked page has no bar, so it ends at its own padding.
         let pill = Self::pill_height(cx);
-        let foot = match (narrow, self.panel.is_some()) {
-            (false, _) => Self::deck_foot(window, cx),
-            (true, true) => PlayerBar::strip_height(window, cx),
-            (true, false) => PlayerBar::strip_height(window, cx) + pill + px(PILL_LIFT * 2.),
+        let foot = match (narrow, self.panel.is_some(), stacked) {
+            (false, _, _) => Self::deck_foot(window, cx),
+            (true, _, true) => rem * STACK_PAD,
+            (true, true, false) => PlayerBar::strip_height(window, cx),
+            (true, false, false) => PlayerBar::strip_height(window, cx) + pill + px(PILL_LIFT * 2.),
         };
         let stack = theme.metrics.title_bar + rem * (COLUMN_GAP * 2.) + foot + meta;
         // The dock reserves the cap it clamps itself to while fading, and nothing at all once
         // it is hidden, which is the whole difference between the awake and the resting fit.
-        let dock = match (narrow, split) {
-            (true, _) => Pixels::ZERO,
-            (false, true) => theme.metrics.player_bar * DOCK,
+        let dock = match (narrow, docked) {
+            (true, false) => Pixels::ZERO,
             (false, false) => theme.metrics.player_bar * DOCK_FULL,
+            (_, true) => theme.metrics.player_bar * DOCK,
         };
         let fit = |tall: f32, wide: f32, reserve: Pixels, ceiling: Pixels| {
             (viewport.height * tall)
@@ -1710,13 +1763,19 @@ impl Render for FullscreenView {
                 .min(near + above * 2.)
                 .max(near),
         };
+        // A stacked cover keeps its size while the controls rest, since growing it would push
+        // the panel under it about.
+        let (near, far) = match stacked_side {
+            Some(side) => (side, side),
+            None => (near, far),
+        };
         let presented_side = near + (far - near) * hide;
         // The flex item must never change size when the idle state flips: even a one-frame
         // near/far swap makes the centred column relayout. Keep its awake footprint forever and
         // animate only the fixed large raster surface in the compositor.
         let side = snapped(near, window);
         let raster_side = snapped(far, window);
-        let staged = self.panel.is_none() || split;
+        let staged = self.panel.is_none() || docked;
         // The column settles by half of what the dock gives up and the meta by half of what the
         // cover grows, both straight along `hide` to a rest that sits on the device grid.
         let settle = |rest: Pixels| snapped(rest, window) * hide;
@@ -1860,7 +1919,7 @@ impl Render for FullscreenView {
         // The panel's scrollbar runs down its right edge, which the corner's leave button
         // stands over from `Room::Wide` up, so the bar stops at the corner's top. A closed panel
         // keeps the clearance while it fades out where it stood.
-        let clearance = match narrow || (self.panel.is_none() && leaving.is_none()) {
+        let clearance = match (narrow && !stacked) || (self.panel.is_none() && leaving.is_none()) {
             true => Pixels::ZERO,
             false => {
                 let corner = self.root_origin.get().y
@@ -1982,33 +2041,43 @@ impl Render for FullscreenView {
                         .items_center()
                         .justify_center()
                         .gap_5()
+                        // A stacked page folds the gap above the dock into its collapse, so the
+                        // panel can come right up under the meta when the controls sleep.
+                        .when(stacked, |this| this.gap_0())
                         .min_w_0()
                         .when_else(split, |this| this.flex_1().h_full(), |this| this.w_full())
+                        .when(stacked, |this| this.flex_none())
                         .top(shift)
-                        // A split column carries the pill in its dock, and its cover
-                        // holds still while the panel beside it enters.
-                        .when(!split, |this| this.entering(switching))
+                        // A split or stacked column carries the controls in its dock, and its
+                        // cover holds still while the panel beside or below it enters.
+                        .when(!docked, |this| this.entering(switching))
                         .child(self.artwork(
                             side,
                             raster_side,
                             presented_side,
-                            narrow,
+                            narrow && !stacked,
                             PlayerBar::cover_side(window, cx),
                             cx,
                         ))
                         // The title and artist travel with the cover when a panel
-                        // comes or goes. Below `Room::Wide` the bar along the bottom carries
-                        // them, and an empty line under the cover only marks where the
-                        // visualizer stops.
-                        .map(|this| match narrow {
-                            false => this.child(lifted(
-                                Flight::new("fullscreen-meta", self.meta(hide, lift, cx))
-                                    .unscaled()
-                                    .follows(self.switch.is_some()),
-                                // The column's own layer would clip the line while it
-                                // is still outside the column's new bounds.
-                                self.on_show,
-                            )),
+                        // comes or goes. In the compact strip below `Room::Wide` the bar along
+                        // the bottom carries them, and an empty line under the cover only marks
+                        // where the visualizer stops.
+                        .map(|this| match narrow && !stacked {
+                            false => this.child(
+                                div()
+                                    .flex_none()
+                                    .w_full()
+                                    .when(stacked, |this| this.pt(rem * COLUMN_GAP))
+                                    .child(lifted(
+                                        Flight::new("fullscreen-meta", self.meta(hide, lift, cx))
+                                            .unscaled()
+                                            .follows(self.switch.is_some()),
+                                        // The column's own layer would clip the line while it
+                                        // is still outside the column's new bounds.
+                                        self.on_show,
+                                    )),
+                            ),
                             true => this.child({
                                 let meta_bounds = self.meta_bounds.clone();
                                 div().relative().w_full().child(
@@ -2023,15 +2092,23 @@ impl Render for FullscreenView {
                                 )
                             }),
                         })
-                        .when(split, |this| {
-                            this.child(self.dock(
-                                theme.metrics.player_bar * DOCK,
-                                hide,
-                                false,
-                                deck,
-                                window,
-                                cx,
-                            ))
+                        .when(docked, |this| {
+                            this.child(
+                                div()
+                                    .flex_none()
+                                    .w_full()
+                                    .when(stacked, |this| {
+                                        this.pt(rem * COLUMN_GAP * (1. - hide).max(0.))
+                                    })
+                                    .child(self.dock(
+                                        theme.metrics.player_bar * DOCK,
+                                        hide,
+                                        stacked,
+                                        deck,
+                                        window,
+                                        cx,
+                                    )),
+                            )
                         })
                         .into_any_element()
                 });
@@ -2044,7 +2121,7 @@ impl Render for FullscreenView {
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
-                        .h_full()
+                        .when_else(stacked, |this| this.w_full(), |this| this.h_full())
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child({
                             let panel_bounds = self.panel_bounds.clone();
@@ -2084,12 +2161,18 @@ impl Render for FullscreenView {
                     .w_full()
                     .items_center()
                     .justify_between()
-                    .gap_8();
+                    .gap_8()
+                    .when(stacked, |this| this.flex_col().gap_5());
                 // Children paint in order, so the reversed row lists the panel first and still
-                // stands the column on the left.
-                match over {
-                    false => row.children(column).children(panel),
-                    true => row
+                // stands the column on the left; a stacked row reverses the same way up.
+                match (over, stacked) {
+                    (false, _) => row.children(column).children(panel),
+                    (true, true) => row
+                        .flex_col_reverse()
+                        .children(panel)
+                        .children(between)
+                        .children(column),
+                    (true, false) => row
                         .flex_row_reverse()
                         .children(panel)
                         .children(between)
@@ -2116,23 +2199,28 @@ impl Render for FullscreenView {
                 // The bar along the bottom spans the window edge to edge the way the player
                 // bar does, over the page's side padding.
                 true => this
-                    .child(
-                        self.bar(hide, idle, self.cover_room(switching, cx), window, cx)
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0(),
-                    )
-                    .when(hide < 1., |this| {
-                        this.child(self.floating(hide, window, cx))
+                    .when(!stacked, |this| {
+                        this.child(
+                            self.bar(hide, idle, self.cover_room(switching, cx), window, cx)
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0(),
+                        )
+                        .when(hide < 1., |this| {
+                            this.child(self.floating(hide, window, cx))
+                        })
+                        .child(self.dock_zone(pill, window, cx))
+                        // After the bar, so the cover it flies down onto has been seen this frame.
+                        .when(self.landing, |this| {
+                            this.children(self.landing(PlayerBar::cover_side(window, cx), cx))
+                        })
                     })
-                    .child(self.dock_zone(pill, window, cx))
-                    // After the bar, so the cover it flies down onto has been seen this frame.
-                    .when(self.landing, |this| {
-                        this.children(self.landing(PlayerBar::cover_side(window, cx), cx))
+                    .when(stacked && (idle < 1. || hide < 1.), |this| {
+                        this.child(self.corner(hide, idle, window, cx))
                     }),
                 false => this
-                    .when(!split, |this| {
+                    .when(!docked, |this| {
                         this.child(self.dock(
                             theme.metrics.player_bar * DOCK_FULL,
                             hide,
@@ -2163,6 +2251,30 @@ impl Render for FullscreenView {
                 .absolute()
             })
     }
+}
+
+/// The side of a cover that stands over the panel: the panel's width, no more than
+/// `COVER_STACKED` of the window's height, and small enough to leave `PANEL_MIN` for the panel
+/// under it. `reserve` is everything else in the window's height: title bar, gaps, meta, dock
+/// and page padding.
+fn fit_stacked(panel: Pixels, height: Pixels, reserve: Pixels) -> Option<Pixels> {
+    let side = panel
+        .min(height * COVER_STACKED)
+        .min(height - reserve - px(PANEL_MIN));
+    (side >= px(COVER_MIN)).then_some(side)
+}
+
+/// The height of the metadata block under the cover: title, artist and, when someone else
+/// queued the song, the attribution row with its spacing.
+fn meta_block_height(theme: &Theme, rem: Pixels, attribution: bool) -> Pixels {
+    let line = |step: Text| phi().to_pixels(theme.text(step).into(), rem).round();
+    line(Text::Title)
+        + rem * META_GAP
+        + line(Text::Body)
+        + match attribution {
+            true => rem * META_GAP * 2. + theme.metrics.control_small,
+            false => Pixels::ZERO,
+        }
 }
 
 /// Wraps a control that a panel moves to another part of the layout, so it slides there from
@@ -2244,4 +2356,52 @@ fn keep<T: Copy + PartialEq + 'static>(
 /// event alone tells.
 fn hovered(window: &Window) -> bool {
     cfg!(target_os = "macos") || window.is_window_hovered()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn side(panel: f32, height: f32, reserve: f32) -> Option<f32> {
+        fit_stacked(px(panel), px(height), px(reserve)).map(|side| side.as_f32())
+    }
+
+    #[test]
+    fn stacked_cover_fits_the_panel_and_keeps_its_rows() {
+        let capped = side(400., 800., 250.).expect("a tall portrait window stacks");
+        assert!(
+            (capped - 336.).abs() < 0.01,
+            "42% of the window caps the cover"
+        );
+        assert_eq!(
+            side(300., 800., 250.),
+            Some(300.),
+            "the panel width caps it too"
+        );
+        assert_eq!(
+            side(500., 900., 400.),
+            Some(320.),
+            "the panel's rows win over the cap"
+        );
+        assert_eq!(
+            side(400., 500., 250.),
+            None,
+            "too short falls back to the strip"
+        );
+
+        let theme = ui::Theme::dark();
+        let rem = px(16.);
+        let attribution =
+            (meta_block_height(&theme, rem, true) - meta_block_height(&theme, rem, false)).as_f32();
+        assert!(
+            (attribution - (theme.metrics.control_small + rem * META_GAP * 2.).as_f32()).abs()
+                < 0.01,
+            "the attribution row includes its own height and spacing"
+        );
+        let reduced = side(500., 900., 400. + attribution).expect("a tall portrait window stacks");
+        assert!(
+            (reduced - (320. - attribution)).abs() < 0.01,
+            "the attribution row comes out of the panel's room"
+        );
+    }
 }

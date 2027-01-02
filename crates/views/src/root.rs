@@ -1683,7 +1683,7 @@ impl Render for Root {
         let zooming = self.fullscreen_hidden(window, cx);
         let left = self.fullscreen_left(window, cx);
         let away = (zooming > 0. || left.is_some_and(|left| left > 0.))
-            && self.shells.fullscreen.read(cx).cover_flies(window);
+            && self.shells.fullscreen.read(cx).cover_flies(window, cx);
         // A player opening on its artwork tab below `Room::Wide` tucks the bar's cover away as
         // it fades in, and one closing from there brings it back as it fades out, so the player
         // bar under the fade moves along with the player's. The player is read only while it is

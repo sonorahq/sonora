@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The fullscreen player stacks its cover above queue or lyrics in portrait windows.
 - Local artists list only album artists and favorites, without guests on songs.
 
 ## [1.0.0] - 2027-01-01
