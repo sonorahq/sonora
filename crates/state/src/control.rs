@@ -1062,11 +1062,13 @@ impl Control {
         if tracks.is_empty() {
             return;
         }
-        // with nothing playing the tracks start by themselves, so only a queue that already
-        // plays is skipped forward into them
-        let playing = self.playback.read(cx).steered(cx).is_some()
-            || Sonora::global(cx).queue.read(cx).current().is_some();
+        // A steered device only accepts append-to-queue one track at a time, which hits
+        // rate limits on collections; start it in one command instead. Locally, with nothing
+        // playing the tracks start by themselves, so only an active queue is skipped forward.
+        let steered = self.playback.read(cx).steered(cx).is_some();
+        let playing = Sonora::global(cx).queue.read(cx).current().is_some();
         self.playback.update(cx, |playback, cx| match placement {
+            Place::Now if steered => playback.start_any(tracks, origin, cx),
             Place::Now => {
                 playback.insert_all(tracks, 0, origin, cx);
                 if playing {
