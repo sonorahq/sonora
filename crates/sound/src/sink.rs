@@ -14,6 +14,7 @@ use rodio::{ChannelCount, SampleRate, Source};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::audio::{Chain, PublishedFormat};
+use crate::capture::{Capture, CaptureHandle};
 use crate::output::{self, Output};
 
 /// How many packets stay queued before a write blocks. This is what paces the decoder to real
@@ -330,11 +331,86 @@ impl Drop for Chunk {
     }
 }
 
+/// The output behind a [`Paced`] queue: either the shared cpal device every desktop engine plays
+/// on, or a device-free [`Capture`] whose consumer pulls samples through its [`CaptureHandle`].
+enum Backend {
+    Device(Output),
+    Capture(Capture),
+}
+
+impl Backend {
+    fn sink(&self) -> &Arc<rodio::Player> {
+        match self {
+            Self::Device(output) => output.sink(),
+            Self::Capture(capture) => capture.sink(),
+        }
+    }
+
+    fn format(&self) -> &PublishedFormat {
+        match self {
+            Self::Device(output) => output.format(),
+            Self::Capture(capture) => capture.format(),
+        }
+    }
+
+    fn play(&self) {
+        match self {
+            Self::Device(output) => output.play(),
+            Self::Capture(capture) => capture.play(),
+        }
+    }
+
+    fn pause(&self) {
+        match self {
+            Self::Device(output) => output.pause(),
+            Self::Capture(capture) => capture.pause(),
+        }
+    }
+
+    fn rest(&self) {
+        match self {
+            Self::Device(output) => output.rest(),
+            Self::Capture(capture) => capture.rest(),
+        }
+    }
+
+    fn rate(&self) -> u32 {
+        match self {
+            Self::Device(output) => output.rate(),
+            Self::Capture(capture) => capture.rate(),
+        }
+    }
+
+    fn set_volume(&self, gain: f32) {
+        match self {
+            Self::Device(output) => output.set_volume(gain),
+            Self::Capture(capture) => capture.set_volume(gain),
+        }
+    }
+
+    fn failed(&self) -> bool {
+        match self {
+            Self::Device(output) => output.failed(),
+            Self::Capture(capture) => capture.failed(),
+        }
+    }
+
+    /// Tells a capture consumer that new audio was queued, so a waiting read can pull it.
+    fn queued(&self) {
+        if let Self::Capture(capture) = self {
+            capture.queued();
+        }
+    }
+}
+
 /// The shared rodio output with a paced queue in front of it. A write blocks once enough is
 /// queued, which keeps a decoder in step with playback. A write on an output that has to reopen
 /// reports it gone; the output also says so on `changed` itself, playing or not.
+///
+/// It can also run device-free through [`Paced::open_capture`], feeding interleaved 48 kHz stereo
+/// samples to whoever holds the [`CaptureHandle`].
 pub struct Paced {
-    output: Output,
+    output: Backend,
     queue: Queue,
     changed: UnboundedSender<()>,
 }
@@ -363,7 +439,7 @@ struct Queue {
 impl Paced {
     /// Claims the output device, paused until the caller starts it.
     pub fn open(cue: Cue, chain: Chain, changed: UnboundedSender<()>) -> Result<Self> {
-        let output = Output::open(chain, changed.clone())?;
+        let output = Backend::Device(Output::open(chain, changed.clone())?);
         output.sink().pause();
         let queue = Queue::new(
             output.sink().clone(),
@@ -376,6 +452,39 @@ impl Paced {
             queue,
             changed,
         })
+    }
+
+    /// Opens a [capture](crate::capture) output instead of a cpal device, paused until the
+    /// caller starts it. Nothing here touches or acquires an audio device: every sample the chain
+    /// produces is pulled through the returned [`CaptureHandle`] at the fixed 48 kHz stereo `f32`
+    /// format, paced by the engine's bounded queue.
+    ///
+    /// `wake` is called when a read frees a place in the queue, so the engine's audio thread can
+    /// wake from a full queue and decode the next packet.
+    pub fn open_capture(
+        cue: Cue,
+        chain: Chain,
+        changed: UnboundedSender<()>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> (Self, CaptureHandle) {
+        let (capture, handle) = Capture::open(chain, wake);
+        capture.sink().pause();
+        let queue = Queue::new(
+            capture.sink().clone(),
+            capture.format().clone(),
+            capture.rate(),
+            cue,
+        );
+        capture.attach_live(queue.live.clone());
+        let output = Backend::Capture(capture);
+        (
+            Self {
+                output,
+                queue,
+                changed,
+            },
+            handle,
+        )
     }
 
     pub fn play(&mut self) -> Result<(), Gone> {
@@ -427,7 +536,11 @@ impl Paced {
         if self.output.failed() {
             return Err(self.disconnected());
         }
-        Ok(self.queue.write(packet))
+        let queued = self.queue.write(packet);
+        if queued > 0 {
+            self.output.queued();
+        }
+        Ok(queued)
     }
 
     /// Whether the queue holds all it should, so the next packet can wait.
@@ -439,7 +552,11 @@ impl Paced {
     /// the queue, or a writer that stops.
     pub fn flush(&mut self) -> usize {
         let born = self.queue.cue.generation();
-        self.queue.flush(born)
+        let queued = self.queue.flush(born);
+        if queued > 0 {
+            self.output.queued();
+        }
+        queued
     }
 
     /// Samples already written that the resampler has yet to queue, at the device's rate. Added

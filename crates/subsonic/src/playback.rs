@@ -39,8 +39,8 @@ pub struct Loaded {
 /// Starts the playback engine for a session, signed in or offline.
 pub fn factory(client: SubsonicClient) -> Arc<dyn PlaybackFactory> {
     engine::factory(move |config| Subsonic {
+        media: client.media.clone(),
         client: client.clone(),
-        media: ranged::media("subsonic", || client.http.clone()),
         shelf: config
             .vault
             .as_ref()

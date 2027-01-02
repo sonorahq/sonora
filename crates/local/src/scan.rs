@@ -400,7 +400,7 @@ fn read_tags(
 }
 
 /// One file's tags, with the folders above it standing in for whatever the tag does not say.
-fn read_one(path: &Path, roots: &[PathBuf], cache_dir: &Path) -> Option<Tagged> {
+pub(super) fn read_one(path: &Path, roots: &[PathBuf], cache_dir: &Path) -> Option<Tagged> {
     let artist_hint = path
         .parent()
         .and_then(Path::parent)
@@ -584,7 +584,7 @@ fn name_artist_art(
 /// the first album artist its tags name, or to the artists all of its tracks share, and takes the
 /// first release type and label any of its tracks names. Its art is the album folder's own cover
 /// when there is one, so a single with different art in the first track does not replace it.
-fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
+pub(super) fn group_albums(parsed: &[Tagged], looks: &[Look]) -> Vec<Album> {
     let art = folder_art(looks);
     let mut order: Vec<&str> = Vec::new();
     let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -665,7 +665,7 @@ fn album_date(indices: &[usize], parsed: &[Tagged]) -> Option<ReleaseDate> {
 }
 
 /// Groups track credits by artist id, keeping the first spelling and best available cover.
-fn group_artists(
+pub(super) fn group_artists(
     parsed: &[Tagged],
     portraits: &HashMap<String, String>,
     albums: &[Album],
@@ -989,7 +989,7 @@ fn trailing_plain_year(name: &str) -> Option<(String, Option<i32>)> {
     }
 }
 
-fn folder_name(dir: &Path) -> String {
+pub(super) fn folder_name(dir: &Path) -> String {
     dir.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| dir.display().to_string())

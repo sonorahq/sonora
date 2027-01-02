@@ -130,6 +130,23 @@ pub fn probed() -> Option<i32> {
     None
 }
 
+/// Opens a sign-in window and pumps the platform event loop until the user finishes or closes it.
+/// Returns the `Cookie` header once the proof cookies are there, or `None` when the window closed.
+/// This is for a command-line sign-in; GUI apps poll [`Page::poll`] from their own event loop.
+#[cfg(target_os = "macos")]
+pub fn sign_in_blocking(target: Target) -> Result<Option<String>> {
+    macos::sign_in(target)
+}
+
+/// Interactive sign-in needs a desktop event loop and is available on macOS for now; other
+/// systems can pass the cookie header through `--cookies-file` or the environment.
+#[cfg(not(target_os = "macos"))]
+pub fn sign_in_blocking(_target: Target) -> Result<Option<String>> {
+    anyhow::bail!(
+        "interactive sign-in is not available on this system; use --cookies-file or SONORA_YOUTUBE_COOKIES"
+    )
+}
+
 impl Page {
     /// Opens the window and starts loading the target url. Must run on the main thread.
     pub fn open(target: Target) -> Result<Self> {

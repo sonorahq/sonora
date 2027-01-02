@@ -1078,11 +1078,43 @@ impl Fraction {
     }
 }
 
+/// One pull from a device-free capture of a provider's engine output.
+#[derive(Debug)]
+pub enum CaptureRead {
+    /// Up to the requested frames, interleaved stereo `f32` at 48 kHz.
+    Samples(Vec<f32>),
+    /// The engine is paused; nothing was pulled.
+    Paused,
+    /// The engine is gone; no more samples will follow.
+    Ended,
+}
+
+/// The sample end of a device-free capture: a server pulls a track's decoded PCM instead of an
+/// output device.
+#[async_trait]
+pub trait SampleSource: Send + Sync {
+    async fn read(&mut self, max_frames: usize) -> CaptureRead;
+}
+
+/// A running capture of a provider's engine: the same player commands and events as desktop
+/// playback, with rendered samples handed to the caller instead of an audio device.
+pub struct CaptureStart {
+    pub player: Box<dyn Player>,
+    pub events: Box<dyn PlaybackEvents>,
+    pub samples: Box<dyn SampleSource>,
+}
+
 /// Builds a provider's player from the app's playback settings. The app builds a fresh one when
 /// the session changes, when the output device changes, and when a setting reaches a player that
 /// cannot take it while running.
 pub trait PlaybackFactory: Send + Sync {
     fn start(&self, config: PlaybackConfig) -> (Box<dyn Player>, Box<dyn PlaybackEvents>);
+
+    /// Starts the provider's engine with no audio device, rendering to captured PCM. `None` for
+    /// a provider whose engine cannot be captured.
+    fn start_capture(&self, _config: PlaybackConfig) -> Option<CaptureStart> {
+        None
+    }
 
     /// The stream levels the next engine serves, when they differ from the ones the provider
     /// signed in with. A provider with a second way to play answers here, since which one is in

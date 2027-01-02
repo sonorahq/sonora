@@ -9,6 +9,7 @@
 
 pub mod aac;
 pub mod audio;
+pub mod capture;
 pub mod decode;
 pub mod equalizer;
 pub mod mp4;

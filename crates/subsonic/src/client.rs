@@ -11,13 +11,13 @@ use music::Library;
 use music::cover::{self, CoverLimits};
 use music::escape;
 use music::features::{
-    CollectionRadio, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio, RadioStations,
-    ServerShares, SmartPlaylists,
+    ByteRange, CollectionRadio, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio,
+    RadioStations, ServerShares, SmartPlaylists, StreamResponse, Streams,
 };
 use music::order;
 use music::smart::SmartPlaylistUpdate;
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, Codec, CoverSize, Genre,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistProfile, Ask, Codec, CoverSize, Genre,
     GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi, Playlist,
     PlaylistDetail, RadioSeed, RadioStation, Report, SUGGESTIONS, SavedArtist, SmartPlaylist,
     SmartRules, StationDraft, Track, Transcode, UserProfile, distinct_covers, iso_8601_to_epoch,
@@ -108,6 +108,9 @@ pub struct SubsonicClient {
     /// The server address with no trailing slash.
     server: String,
     pub(super) http: reqwest::Client,
+    /// The client audio and seeks are fetched with, which gives up on a stalled request sooner
+    /// than the api client does. It answers [`Streams`] for the browser server.
+    pub(super) media: reqwest::Client,
     /// The cover art endpoint with the fixed signature already on it. The library client signs
     /// every url afresh, which would give one cover a new url on every conversion and defeat
     /// every image cache between here and the screen.
@@ -223,13 +226,16 @@ impl SubsonicClient {
             escape::component(&signature.salt),
         );
         let covers = format!("{server}/rest/getCoverArt?{signed}");
+        let http = reqwest::Client::new();
+        let media = sound::ranged::media("subsonic", || http.clone());
         Ok(Self {
             client,
             username,
             password,
             signed,
             server,
-            http: reqwest::Client::new(),
+            http,
+            media,
             covers,
             extensions: Arc::default(),
             folders: libraries.iter().map(i64::to_string).collect(),
@@ -2021,6 +2027,28 @@ impl ServerShares for SubsonicClient {
 }
 
 #[async_trait]
+impl Streams for SubsonicClient {
+    /// Opens the track through the media client, which gives up on a stalled server sooner than
+    /// the api client. Range requests reach the server as they come, so the server's `206` or
+    /// `416` answer is passed through for the caller to forward.
+    async fn open_stream(
+        &self,
+        track_id: &str,
+        ask: Ask,
+        range: Option<ByteRange>,
+    ) -> Result<StreamResponse> {
+        let response = self
+            .open_stream_range(&self.media, track_id, ask.transcode, range)
+            .await?;
+        Ok(StreamResponse::from_response(response))
+    }
+
+    fn supports_ranges(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait]
 impl RadioStations for SubsonicClient {
     async fn radio_stations(&self) -> Result<Vec<RadioStation>> {
         let stations = self
@@ -2227,14 +2255,14 @@ impl SubsonicClient {
         format!("{}@{}", self.username, self.server)
     }
 
-    /// Opens the audio of a track through `http`, converted as `transcode` asks, and answers
-    /// once the response headers are in. The body is still on its way.
-    pub async fn open_stream(
+    /// The request that opens the audio of `track_id` through `http`, converted as `transcode`
+    /// asks, with the stream url already set.
+    fn stream_request(
         &self,
         http: &reqwest::Client,
         track_id: &str,
         transcode: Transcode,
-    ) -> Result<reqwest::Response> {
+    ) -> Result<reqwest::RequestBuilder> {
         let bitrate = transcode.bitrate.and_then(|kbps| i32::try_from(kbps).ok());
         let format = transcode.codec.map(Codec::id);
         let mut options = StreamOptions::new();
@@ -2248,11 +2276,51 @@ impl SubsonicClient {
             .client
             .stream_url(track_id, &options)
             .context("cannot build the stream url")?;
-        http.get(url)
+        Ok(http.get(url))
+    }
+
+    /// Opens the audio of a track through `http`, converted as `transcode` asks, and answers
+    /// once the response headers are in. The body is still on its way.
+    pub async fn open_stream(
+        &self,
+        http: &reqwest::Client,
+        track_id: &str,
+        transcode: Transcode,
+    ) -> Result<reqwest::Response> {
+        self.stream_request(http, track_id, transcode)?
             .send()
             .await
             .map_err(reqwest::Error::without_url)
             .context("cannot stream the track")?
+            .error_for_status()
+            .map_err(reqwest::Error::without_url)
+            .context("the server refused the stream")
+    }
+
+    /// Opens the audio of a track through `http`, converted as `transcode` asks, sending
+    /// `range` as a `Range` header when given and answering once the headers are in. A `200`,
+    /// `206`, or `416` answer is returned for the caller to map; any other refused status is an
+    /// error.
+    pub async fn open_stream_range(
+        &self,
+        http: &reqwest::Client,
+        track_id: &str,
+        transcode: Transcode,
+        range: Option<ByteRange>,
+    ) -> Result<reqwest::Response> {
+        let mut request = self.stream_request(http, track_id, transcode)?;
+        if let Some(range) = range {
+            request = request.header(reqwest::header::RANGE, range.header_value());
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(reqwest::Error::without_url)
+            .context("cannot stream the track")?;
+        if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+            return Ok(response);
+        }
+        response
             .error_for_status()
             .map_err(reqwest::Error::without_url)
             .context("the server refused the stream")
@@ -3023,6 +3091,219 @@ mod tests {
     #[test]
     fn genre_artists_of_no_albums_and_no_songs_is_empty() {
         assert!(genre_artists(&[], &[]).is_empty());
+    }
+
+    /// One request a [`StreamStub`] saw: its target and its `Range` header, when sent.
+    type Seen = (String, Option<String>);
+
+    /// A stand-in Subsonic server for the stream endpoint. A closed range `bytes=2-4` answers
+    /// `206` with `bcd`, `bytes=20-` answers `416`, `bytes=7-8` answers `404`, and no range
+    /// answers the whole ten-byte track as `200`.
+    struct StreamStub {
+        server: String,
+        seen: Arc<Mutex<Vec<Seen>>>,
+        _task: DropGuard<tokio::task::JoinHandle<()>, fn(tokio::task::JoinHandle<()>)>,
+    }
+
+    impl StreamStub {
+        async fn start() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let recording = seen.clone();
+            let task = tokio::spawn(async move {
+                loop {
+                    let Ok((socket, _)) = listener.accept().await else {
+                        return;
+                    };
+                    let recording = recording.clone();
+                    tokio::spawn(stream_answer(socket, recording));
+                }
+            });
+            Self {
+                server: format!("http://127.0.0.1:{port}"),
+                seen,
+                _task: DropGuard::new(task, |task| task.abort()),
+            }
+        }
+
+        fn client(&self) -> Arc<SubsonicClient> {
+            crypto();
+            Arc::new(
+                SubsonicClient::new(
+                    self.server.clone(),
+                    "ada".to_owned(),
+                    "secret".to_owned(),
+                    &Signature::default(),
+                    Vec::new(),
+                )
+                .unwrap(),
+            )
+        }
+
+        fn seen(&self) -> Vec<Seen> {
+            self.seen.lock().unwrap().clone()
+        }
+    }
+
+    async fn stream_answer(mut socket: tokio::net::TcpStream, seen: Arc<Mutex<Vec<Seen>>>) {
+        let mut received = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let request = loop {
+            match socket.read(&mut chunk).await {
+                Ok(0) => return,
+                Ok(read) => {
+                    received.extend_from_slice(&chunk[..read]);
+                    if received.windows(4).any(|end| end == b"\r\n\r\n") {
+                        break String::from_utf8_lossy(&received).into_owned();
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => continue,
+                Err(_) => return,
+            }
+        };
+        let mut lines = request.lines();
+        let target = lines
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .unwrap_or("/")
+            .to_owned();
+        let range = lines.find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.trim()
+                .eq_ignore_ascii_case("range")
+                .then(|| value.trim().to_owned())
+        });
+        seen.lock().unwrap().push((target, range.clone()));
+        let (status, headers, body) = match range.as_deref() {
+            Some("bytes=2-4") => (
+                "206 Partial Content",
+                "Content-Type: audio/flac\r\nContent-Range: bytes 2-4/10\r\nContent-Length: 3\r\n",
+                "bcd",
+            ),
+            Some("bytes=20-") => (
+                "416 Range Not Satisfiable",
+                "Content-Range: bytes */10\r\nContent-Length: 0\r\n",
+                "",
+            ),
+            Some("bytes=7-8") => ("404 Not Found", "Content-Length: 0\r\n", ""),
+            None => (
+                "200 OK",
+                "Content-Type: audio/flac\r\nContent-Length: 10\r\n",
+                "0123456789",
+            ),
+            Some(_) => ("400 Bad Request", "Content-Length: 0\r\n", ""),
+        };
+        let response = format!("HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n{body}");
+        socket.write_all(response.as_bytes()).await.ok();
+    }
+
+    #[tokio::test]
+    async fn the_streams_feature_forwards_a_byte_range() {
+        let server = StreamStub::start().await;
+        let api = server.client();
+        let features = crate::features(&api, false, false, false);
+        let streams = features
+            .get::<dyn Streams>()
+            .expect("the session offers streams");
+        assert!(streams.supports_ranges());
+        let ask = Ask {
+            transcode: Transcode {
+                codec: Some(Codec::Opus),
+                bitrate: Some(128),
+            },
+            ..Ask::default()
+        };
+        let mut opened = streams
+            .open_stream(
+                "song-1",
+                ask,
+                Some(ByteRange {
+                    start: 2,
+                    end: Some(4),
+                }),
+            )
+            .await
+            .expect("the opened range");
+        assert_eq!(opened.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(opened.content_type(), Some("audio/flac"));
+        assert_eq!(opened.content_range(), Some("bytes 2-4/10"));
+        assert_eq!(opened.content_length(), Some(3));
+        let mut body = Vec::new();
+        while let Some(chunk) = opened.chunk().await.expect("a body chunk") {
+            body.extend_from_slice(&chunk);
+        }
+        assert_eq!(&body[..], b"bcd");
+        let seen = server.seen();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].1.as_deref(), Some("bytes=2-4"));
+        let target = &seen[0].0;
+        assert!(target.starts_with("/rest/stream?"));
+        assert!(target.contains("id=song-1"));
+        assert!(target.contains("format=opus"));
+        assert!(target.contains("maxBitRate=128"));
+    }
+
+    #[tokio::test]
+    async fn a_range_past_the_end_is_passed_through_as_416() {
+        let server = StreamStub::start().await;
+        let api = server.client();
+        let features = crate::features(&api, false, false, false);
+        let streams = features.get::<dyn Streams>().unwrap();
+        let mut opened = streams
+            .open_stream(
+                "song-1",
+                Ask::default(),
+                Some(ByteRange {
+                    start: 20,
+                    end: None,
+                }),
+            )
+            .await
+            .expect("the unsatisfiable range answer");
+        assert_eq!(opened.status(), reqwest::StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(opened.content_range(), Some("bytes */10"));
+        assert_eq!(opened.content_length(), Some(0));
+        assert_eq!(opened.chunk().await.unwrap(), None);
+        assert_eq!(server.seen()[0].1.as_deref(), Some("bytes=20-"));
+    }
+
+    #[tokio::test]
+    async fn a_stream_without_a_range_is_whole_and_refusals_are_errors() {
+        let server = StreamStub::start().await;
+        let api = server.client();
+        let features = crate::features(&api, false, false, false);
+        let streams = features.get::<dyn Streams>().unwrap();
+        let mut whole = streams
+            .open_stream("song-1", Ask::default(), None)
+            .await
+            .expect("the whole track");
+        assert_eq!(whole.status(), reqwest::StatusCode::OK);
+        assert_eq!(whole.content_length(), Some(10));
+        let mut body = Vec::new();
+        while let Some(chunk) = whole.chunk().await.expect("a body chunk") {
+            body.extend_from_slice(&chunk);
+        }
+        assert_eq!(&body[..], b"0123456789");
+        let error = streams
+            .open_stream(
+                "song-1",
+                Ask::default(),
+                Some(ByteRange {
+                    start: 7,
+                    end: Some(8),
+                }),
+            )
+            .await
+            .expect_err("the refused stream");
+        assert!(format!("{error:#}").contains("the server refused the stream"));
+        let seen = server.seen();
+        assert_eq!(seen[0].1, None);
+        let target = &seen[0].0;
+        assert!(target.starts_with("/rest/stream?"));
+        assert!(target.contains("id=song-1"));
+        assert!(!target.contains("format="));
+        assert!(!target.contains("maxBitRate="));
     }
 }
 

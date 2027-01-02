@@ -1285,6 +1285,22 @@ impl<O: Clone + PartialEq> Order<O> {
             .map_or(0, |at| at + 1)
     }
 
+    /// Moves the upcoming occurrence at `from` to final index `to`, keeping the rest in order.
+    /// Answers whether the queue moved.
+    pub fn move_upcoming(&mut self, from: usize, to: usize) -> bool {
+        let len = self.upcoming.len();
+        if from >= len || to >= len || from == to {
+            return false;
+        }
+        let gap = match to > from {
+            true => to + 1,
+            false => to,
+        };
+        let before = self.revision();
+        self.move_upcoming_to_gap(from, gap);
+        self.revision() != before
+    }
+
     /// Moves a song to `gap`. Landing inside or right after the hand-queued run joins it and
     /// leaving that run leaves it, and a suggestion dragged ahead of the queue's end becomes part
     /// of the queue, so the next radio refill keeps it.
@@ -1748,6 +1764,24 @@ mod tests {
         assert!(!move_item(&mut items, 3, 0));
         assert!(!move_item(&mut items, 0, 3));
         assert_eq!(items, [1, 2, 3]);
+    }
+
+    #[test]
+    fn moves_an_upcoming_song_to_an_absolute_index() {
+        let mut order = Order::<()>::new(false);
+        order.start(
+            (0..6).map(|index| track(&index.to_string())).collect(),
+            0,
+            None,
+        );
+        assert!(order.move_upcoming(0, 2));
+        let names: Vec<_> = order.upcoming().map(|track| track.name.clone()).collect();
+        assert_eq!(names, ["2", "3", "1", "4", "5"]);
+        assert!(order.move_upcoming(3, 1));
+        let names: Vec<_> = order.upcoming().map(|track| track.name.clone()).collect();
+        assert_eq!(names, ["2", "4", "3", "1", "5"]);
+        assert!(!order.move_upcoming(2, 2));
+        assert!(!order.move_upcoming(9, 0));
     }
 
     #[test]

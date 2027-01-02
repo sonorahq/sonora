@@ -2,6 +2,7 @@
 //! playlists, and playback straight from disk. `README.md` beside this file says how a file's
 //! metadata is read.
 
+pub mod catalog;
 mod client;
 mod index;
 mod lyrics;
@@ -23,11 +24,32 @@ use music::features::{
 };
 use music::{
     Arrival, Catalog, Features, InputSource, MusicProvider, PlaybackFactory, PromptSink,
-    ProviderSession, ScanDepth, Shape, SignIn, Track, UserProfile,
+    ProviderSession, ScanDepth, Shape, SignIn, Track, TrackTags, UserProfile,
 };
 use storage::{Cache, Database};
 
 pub use lyrics::LocalLyrics;
+
+/// Reads the tags of one local audio file for an editor.
+pub fn read_tags(path: &Path) -> Result<TrackTags> {
+    tags::read(path)
+}
+
+/// Writes the editor's track tags into one local audio file, keeping its dates when asked.
+pub fn write_tags(path: &Path, tags: &TrackTags, keep_dates: bool) -> Result<()> {
+    tags::rewrite(path, keep_dates, |path| tags::write(path, tags))
+}
+
+/// Writes only the release date into one local audio file, for the other tracks of its album.
+pub fn write_tag_date(path: &Path, date: &str, keep_dates: bool) -> Result<()> {
+    tags::rewrite(path, keep_dates, |path| tags::write_date(path, date))
+}
+
+/// The local engine factory: plays files and radio stations, for desktop playback or a server
+/// capture. Other providers expose the same through their own `playback::factory`.
+pub fn playback_factory() -> Arc<dyn PlaybackFactory> {
+    playback::factory()
+}
 
 pub struct LocalProvider {
     cache_dir: PathBuf,

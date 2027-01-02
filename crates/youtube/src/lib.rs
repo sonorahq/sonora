@@ -123,6 +123,13 @@ impl YouTubeProvider {
     pub fn new() -> Self {
         let account = credentials::dir("youtube");
         let cache = credentials::root().join("youtube");
+        Self::at(account, cache)
+    }
+
+    /// A provider that keeps its credentials and caches under the given folders instead of the
+    /// desktop app's shared account directory. The server uses this so connecting from the web
+    /// cannot overwrite the desktop sign-in, while the same cookie and cache rules still apply.
+    pub fn at(account: std::path::PathBuf, cache: std::path::PathBuf) -> Self {
         Self {
             credentials: account.join(credentials::FILE),
             cookies: account.join("cookies.json"),

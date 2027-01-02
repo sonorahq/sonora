@@ -88,6 +88,12 @@ impl PublishedFormat {
     pub(crate) fn clear(&self) {
         self.0.store(0, Ordering::Relaxed);
     }
+
+    /// Whether a chunk has published a playing format, so a pulled sample came from queued
+    /// audio rather than the silence a keep-alive queue emits while empty.
+    pub(crate) fn published(&self) -> bool {
+        self.0.load(Ordering::Relaxed) != 0
+    }
 }
 
 /// Which channel of its frame each sample a chain stage pulls belongs to, counted from the

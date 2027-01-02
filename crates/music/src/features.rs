@@ -14,10 +14,11 @@ use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
+use bytes::Bytes;
 use jiff::civil::Date;
 
 use crate::{
-    Arrival, ArtistCatalogue, Comment, Filed, GenreDetail, ImportedPlaylist, Isrc, ItemId,
+    Arrival, ArtistCatalogue, Ask, Comment, Filed, GenreDetail, ImportedPlaylist, Isrc, ItemId,
     MediaKind, MusicApi, Offer, OutlineEntry, Pages, PinOutcome, PinTarget, PinTargetKind,
     RadioSeed, RadioStation, RuleVocabulary, SkipSegment, SmartPlaylist, SmartPlaylistUpdate,
     SmartRules, StationDraft, Track, TrackId, TrackTags,
@@ -403,6 +404,119 @@ pub trait SongPages: Send + Sync {
     async fn song_track(&self, track_id: &str) -> Result<Track>;
 }
 
+/// A byte range of a track's audio, counted from zero, with `end` inclusive as HTTP's `Range`
+/// header counts bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteRange {
+    /// The first byte to send.
+    pub start: u64,
+    /// The last byte to send, inclusive; `None` sends through the end of the track.
+    pub end: Option<u64>,
+}
+
+impl ByteRange {
+    /// The value an HTTP `Range` header carries for this range: `bytes=start-end`, or
+    /// `bytes=start-` through the end.
+    pub fn header_value(self) -> String {
+        match self.end {
+            Some(end) => format!("bytes={}-{end}", self.start),
+            None => format!("bytes={}-", self.start),
+        }
+    }
+}
+
+/// The answer to opening a track's audio through [`Streams`], with the response body still
+/// streaming.
+#[derive(Debug)]
+pub struct StreamResponse {
+    response: reqwest::Response,
+}
+
+impl StreamResponse {
+    /// Wraps the HTTP answer a provider received for a track.
+    pub fn from_response(response: reqwest::Response) -> Self {
+        Self { response }
+    }
+
+    /// The HTTP status the provider's server answered: usually `200 OK`, `206 Partial Content`,
+    /// or `416 Range Not Satisfiable`.
+    pub fn status(&self) -> reqwest::StatusCode {
+        self.response.status()
+    }
+
+    /// The media type the provider's server gave the audio, such as `audio/flac`.
+    pub fn content_type(&self) -> Option<&str> {
+        self.response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)?
+            .to_str()
+            .ok()
+    }
+
+    /// The server's `Content-Range` header, naming the byte range and, often, the whole length
+    /// of a `206` or `416` answer.
+    pub fn content_range(&self) -> Option<&str> {
+        self.response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)?
+            .to_str()
+            .ok()
+    }
+
+    /// How many bytes the body holds, when the server gave a `Content-Length`.
+    pub fn content_length(&self) -> Option<u64> {
+        self.response.content_length()
+    }
+
+    /// Reads the next chunk of the body, or `None` once it has all arrived. The caller forwards
+    /// the bytes as it reads them; dropping this handle closes the provider's connection.
+    pub async fn chunk(&mut self) -> reqwest::Result<Option<Bytes>> {
+        self.response.chunk().await
+    }
+
+    /// Takes the underlying HTTP response, for a caller that needs a header or method this
+    /// handle does not name.
+    pub fn into_response(self) -> reqwest::Response {
+        self.response
+    }
+}
+
+/// The provider can open a track's audio bytes for an external HTTP player, such as a browser
+/// that decodes on the client side.
+///
+/// The provider signs in and converts the track as it does for its own player, so the caller
+/// never sees the provider's url or credentials. The method answers once the response headers
+/// arrive; the body streams as the caller reads it, and reading, forwarding, or dropping it is
+/// the caller's work.
+///
+/// Statuses carry HTTP's meaning for media files:
+///
+/// - `200 OK` is the whole track, from the start or because the provider ignored the range.
+/// - `206 Partial Content` is the requested range and carries `Content-Range`.
+/// - `416 Range Not Satisfiable` says the range lies past the track; its `Content-Range`, when
+///   present, names the track's length.
+///
+/// A provider that sends range requests upstream says so in [`Streams::supports_ranges`]. A
+/// range is best-effort: a server may still answer `200` with the whole track or `206` with a
+/// different range. Transport failures, sign-in failures, and other HTTP statuses are errors.
+#[async_trait]
+pub trait Streams: Send + Sync {
+    /// Opens the bytes of `track_id`, a provider id of this provider. `ask` names the quality
+    /// and conversion the provider should send, and [`Ask::default()`] asks for the original
+    /// bytes; the provider uses what it has and ignores the rest. `range` asks for that slice
+    /// when `Some` and the whole track when `None`.
+    async fn open_stream(
+        &self,
+        track_id: &str,
+        ask: Ask,
+        range: Option<ByteRange>,
+    ) -> Result<StreamResponse>;
+
+    /// Whether a [`ByteRange`] reaches the provider's server and may be answered with `206` or
+    /// `416`; `false` means the provider always asks for the whole track and answers `200`.
+    fn supports_ranges(&self) -> bool;
+}
+
 /// Tracks carry a play count worth a column of its own.
 pub struct Playcounts;
 
@@ -524,6 +638,7 @@ impl Feature for dyn CommentWriting {}
 impl Feature for dyn Reposts {}
 impl Feature for dyn Waveforms {}
 impl Feature for dyn SongPages {}
+impl Feature for dyn Streams {}
 impl Feature for Playcounts {}
 impl Feature for Transcodes {}
 impl Feature for Keeps {}
@@ -539,3 +654,117 @@ impl Feature for AccountPages {}
 impl Feature for BannerShape {}
 impl Feature for TrackOpensDetails {}
 impl Feature for ArtistBios {}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use anyhow::Context as _;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// A provider that opens its tracks from a local test server and records what it was asked.
+    struct Stub {
+        url: String,
+        asked: Mutex<Vec<(String, Ask, Option<ByteRange>)>>,
+    }
+
+    #[async_trait]
+    impl Streams for Stub {
+        async fn open_stream(
+            &self,
+            track_id: &str,
+            ask: Ask,
+            range: Option<ByteRange>,
+        ) -> Result<StreamResponse> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((track_id.to_owned(), ask, range));
+            let response = reqwest::Client::new()
+                .get(&self.url)
+                .send()
+                .await
+                .context("cannot reach the test server")?;
+            Ok(StreamResponse::from_response(response))
+        }
+
+        fn supports_ranges(&self) -> bool {
+            true
+        }
+    }
+
+    /// A one-request HTTP server that answers a fixed `206` with a three-byte body.
+    async fn partial_server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let answer = "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/flac\r\nContent-Range: bytes 2-4/9\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbcd";
+            let _ = socket.write_all(answer.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        });
+        format!("http://{address}/audio")
+    }
+
+    #[test]
+    fn range_header_counts_the_last_byte_inclusively() {
+        assert_eq!(
+            ByteRange {
+                start: 5,
+                end: Some(7)
+            }
+            .header_value(),
+            "bytes=5-7"
+        );
+        assert_eq!(
+            ByteRange {
+                start: 5,
+                end: None
+            }
+            .header_value(),
+            "bytes=5-"
+        );
+    }
+
+    #[tokio::test]
+    async fn streams_round_trips_through_features() {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .ok();
+        let url = partial_server().await;
+        let features = Features::default().with::<dyn Streams>(Arc::new(Stub {
+            url,
+            asked: Mutex::new(Vec::new()),
+        }));
+        assert!(features.has::<dyn Streams>());
+        let streams = features.get::<dyn Streams>().expect("the streams feature");
+        assert!(streams.supports_ranges());
+        let mut opened = streams
+            .open_stream(
+                "track-1",
+                Ask::default(),
+                Some(ByteRange {
+                    start: 2,
+                    end: Some(4),
+                }),
+            )
+            .await
+            .expect("the opened stream");
+        assert_eq!(opened.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(opened.content_type(), Some("audio/flac"));
+        assert_eq!(opened.content_range(), Some("bytes 2-4/9"));
+        assert_eq!(opened.content_length(), Some(3));
+        let mut body = Vec::new();
+        while let Some(chunk) = opened.chunk().await.expect("a body chunk") {
+            body.extend_from_slice(&chunk);
+        }
+        assert_eq!(body, b"bcd");
+    }
+}

@@ -3309,6 +3309,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3332,6 +3338,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -7101,6 +7108,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "server"
+version = "0.53.0"
+dependencies = [
+ "anyhow",
+ "apple",
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "clap",
+ "deezer",
+ "dirs 7.0.0",
+ "discord-rich-presence",
+ "embed",
+ "env_logger",
+ "futures",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jellyfin",
+ "jiff 1.1.1",
+ "local",
+ "log",
+ "lyric-sources",
+ "lyrics",
+ "music",
+ "percent-encoding",
+ "plex",
+ "reqwest 0.13.5",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "scrobble",
+ "serde",
+ "serde_json",
+ "sonora-core",
+ "sound",
+ "soundcloud",
+ "spotify",
+ "storage",
+ "subsonic",
+ "tempfile",
+ "tidal",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "webview",
+ "youtube",
+]
+
+[[package]]
 name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7375,6 +7433,22 @@ dependencies = [
  "x11rb 0.14.0",
  "youtube",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "sonora-core"
+version = "0.53.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "logic",
+ "music",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "storage",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

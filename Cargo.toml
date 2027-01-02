@@ -12,7 +12,7 @@ repository = "https://github.com/sonorahq/sonora"
 [workspace.dependencies]
 num-bigint = "0.5"
 shannon = "0.2"
-tokio-util = { version = "0.7", features = ["codec"] }
+tokio-util = { version = "0.7", features = ["codec", "io"] }
 aes = "0.9"
 ctr = "0.10"
 apple = { path = "crates/apple" }
@@ -33,6 +33,7 @@ music = { path = "crates/music" }
 plex = { path = "crates/plex" }
 router = { path = "crates/router" }
 scrobble = { path = "crates/scrobble" }
+sonora-core = { path = "crates/core" }
 soloist = { path = "crates/soloist" }
 soundcloud = { path = "crates/soundcloud" }
 sound = { path = "crates/sound" }
@@ -82,6 +83,9 @@ gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "469cee3ae1d5b
     "x11",
 ] }
 http = "1.5"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 winresource = "0.1"
 x11rb = { version = "0.14", features = ["allow-unsafe-code"] }
 windows = { version = "0.62", features = [

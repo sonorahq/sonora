@@ -129,7 +129,35 @@ async fn tune_in(address: &str) -> Result<Tuned> {
     bail!("the station's playlists point at each other")
 }
 
+/// The tuned station's audio as a raw byte stream, with any ICY notes already cut out.
+pub struct AudioStream {
+    reader: crate::stream::Reader<Icy>,
+    kind: Option<String>,
+}
+
+impl AudioStream {
+    /// The media type the station labelled its stream with, when it sent one.
+    pub fn media_type(&self) -> Option<&str> {
+        self.kind.as_deref()
+    }
+}
+
+impl std::io::Read for AudioStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(&mut self.reader, buf)
+    }
+}
+
 impl Tuned {
+    /// A byte stream of the audio the station sends, from the oldest bytes it keeps, so a
+    /// browser or another player can read the station without ICY metadata in the audio.
+    pub fn audio(&self) -> AudioStream {
+        AudioStream {
+            reader: self.stream.reader(),
+            kind: self.kind.clone(),
+        }
+    }
+
     /// A decoder over the stream from the oldest audio it keeps. It cannot seek, since what it
     /// would seek into has not been broadcast yet.
     pub fn decode(&self) -> Result<Decoded> {
