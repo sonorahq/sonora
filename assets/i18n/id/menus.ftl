@@ -188,3 +188,13 @@ menu-play-playlist = Putar daftar putar
 confirm-delete-comment-title = Hapus komentar ini?
 
 confirm-delete-comment = Komentar ini akan dihapus dari lagu untuk semua orang, dan tindakan ini tidak dapat dibatalkan.
+
+menu-new-playlist-more = Lainnya untuk dibuat
+
+menu-copy-link-universal = Sonora
+
+menu-copy-link-universal-hint = Terbuka di layanan mana pun melalui sono.rs
+
+menu-copy-local-path = Jalur lokal
+
+menu-play-station = Putar stasiun

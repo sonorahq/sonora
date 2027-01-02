@@ -129,3 +129,7 @@ response-graph-readout = { $frequency } · { $direction ->
         [down] -{ $gain }
        *[flat] { $gain }
     } dB
+
+equalizer-limiter = Limiter
+
+equalizer-limiter-detail = Menurunkan puncak di atas skala penuh alih-alih membiarkannya terpotong, sehingga peningkatan suara tetap terdengar tanpa menurunkan preamp. Berfungsi saat ekualiser aktif.

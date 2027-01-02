@@ -646,3 +646,57 @@ settings-background-image-change = Ubah
 settings-background-image-remove = Hapus gambar latar
 
 settings-lyrics-provider-unison = Unison
+
+settings-seek-bar-style = Gaya bilah pencarian
+
+settings-seek-bar-style-detail = Pilih tampilan progres lagu dan penggeser volume
+
+settings-seek-bar-style-fluid = Cair
+
+settings-seek-bar-style-classic = Klasik
+
+settings-system-accent = Warna aksen sistem
+
+settings-system-accent-detail = Gunakan warna aksen yang diatur di sistem Anda, jika tersedia
+
+settings-scale = Skala antarmuka
+
+settings-scale-detail = Perbesar atau perkecil semua elemen, termasuk ikon dan jarak, seperti penskalaan layar sistem
+
+settings-scale-smaller = Antarmuka lebih kecil
+
+settings-scale-larger = Antarmuka lebih besar
+
+settings-account-icon = Ikon akun
+
+settings-account-icon-detail = Yang ditampilkan tombol akun di bilah judul
+
+settings-account-icon-default = Bawaan
+
+settings-account-icon-provider = Logo penyedia
+
+settings-account-icon-profile = Foto profil
+
+settings-spotify-connect-soloist = Selalu aktif dengan Soloist
+
+settings-discord-display = Daftar anggota
+
+settings-discord-display-detail = Yang dilihat teman di bawah nama Anda pada daftar anggota: nama status, artis, atau judul
+
+settings-discord-provider-button-warning = Hanya muncul untuk lagu dengan halaman publik, bukan file lokal atau lagu dari server Anda sendiri
+
+settings-discord-preview-member-list = Pratinjau daftar anggota Discord
+
+settings-romanized-first = Romanisasi di atas teks asli
+
+settings-romanized-first-detail = Jadikan teks romanisasi sebagai baris utama dan tampilkan teks asli di bawahnya
+
+settings-lyrics-provider-genius = Genius
+
+settings-provider-edit = Edit server
+
+settings-lastfm-detail = Koneksi dapat dilakukan tanpa kunci API Anda sendiri. Jika ingin menggunakannya, perlu diketahui bahwa Last.fm hanya memberikan kunci baru untuk akun Last.fm Pro.
+
+settings-scrobble-key-refused = Kunci API ditolak
+
+settings-scrobble-own-key = Gunakan kunci API Anda sendiri
