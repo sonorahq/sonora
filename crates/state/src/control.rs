@@ -210,10 +210,62 @@ impl Control {
             Request::Session(command) => session(command, cx),
             Request::Lyrics => return lyrics(self.playback.read(cx), reply, cx),
             Request::Like(switch) => return self.like(switch, reply, cx),
+            Request::Likes { local } => return self.likes(local, reply, cx),
             // a watch is answered as a stream, by `watch`, and never reaches here
             Request::Watch(_) => Reply::Failed(Failure::Malformed),
         };
         reply.send(answer).ok();
+    }
+
+    /// Lists the provider's complete set of liked songs for a metadata export.
+    fn likes(&mut self, local: bool, reply: oneshot::Sender<Reply>, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let shelf = if local {
+            Shelf::Local
+        } else {
+            session.primary_shelf()
+        };
+        let Some(client) = session.client_of(shelf) else {
+            reply.send(Reply::Failed(Failure::SignedOut)).ok();
+            return;
+        };
+        let epoch = self.library.read(cx).shelf_epoch(shelf);
+        let read = Io::global(cx).spawn(async move {
+            let tracks = client.saved_tracks().await?;
+            // Artwork can carry account credentials. Export only the track metadata.
+            let tracks = tracks
+                .iter()
+                .map(|track| wire::Track {
+                    cover: None,
+                    ..wire_track(track, None)
+                })
+                .collect();
+            anyhow::Ok(tracks)
+        });
+        let key = self.issued;
+        self.issued += 1;
+        let task = cx.spawn(async move |this, cx| {
+            let read = join(read).await;
+            this.update(cx, |this, cx| {
+                let answer = if this.library.read(cx).shelf_epoch(shelf) != epoch {
+                    Reply::Failed(Failure::AccountChanged)
+                } else {
+                    match read {
+                        Ok(tracks) => Reply::Value(Value::Tracks(tracks)),
+                        Err(error) => {
+                            log::warn!("control: cannot list liked songs: {error:#}");
+                            Reply::Failed(Failure::Unfetched(
+                                i18n::t!("library-liked-songs").to_string(),
+                            ))
+                        }
+                    }
+                };
+                reply.send(answer).ok();
+                this.pending.remove(&key);
+            })
+            .ok();
+        });
+        self.pending.insert(key, task);
     }
 
     /// Reads or changes the favorite state of the track shown by the active playback device.
