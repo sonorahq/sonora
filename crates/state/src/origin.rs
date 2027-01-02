@@ -14,8 +14,7 @@ enum Source {
     #[default]
     Standard,
     Favorites,
-    #[serde(skip)]
-    RemoteSaved,
+    ConnectSaved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,7 +27,7 @@ pub struct Origin {
 
 impl Source {
     fn implicit(&self) -> bool {
-        *self != Self::Favorites
+        *self == Self::Standard
     }
 }
 
@@ -71,12 +70,19 @@ impl Origin {
         self.source == Source::Favorites
     }
 
+    pub(crate) fn handed_over(collection: Collection) -> Self {
+        // Taking back playback changes the device, but Connect still supplied
+        // the context and did not distinguish Songs from Favorites.
+        let source = match collection.whence {
+            Whence::Saved => Source::ConnectSaved,
+            _ => Source::Standard,
+        };
+        Self { collection, source }
+    }
+
     pub(crate) fn remote(context: &connect::Collection) -> Self {
         match context {
-            connect::Collection::Saved => Self {
-                collection: Collection::saved(),
-                source: Source::RemoteSaved,
-            },
+            connect::Collection::Saved => Self::handed_over(Collection::saved()),
             connect::Collection::Album(id) => Self::album(ItemId::provider(id)),
             connect::Collection::Playlist(id) => Self::playlist(ItemId::provider(id)),
             connect::Collection::Radio(id) => Self::radio(&TrackId::Provider(id.clone())),
@@ -89,7 +95,7 @@ impl Origin {
     /// Connect reports a single saved context. Either library button can control it.
     pub(crate) fn controls(&self, requested: &Self) -> bool {
         self == requested
-            || (self.source == Source::RemoteSaved && requested.whence == Whence::Saved)
+            || (self.source == Source::ConnectSaved && requested.whence == Whence::Saved)
     }
 
     pub fn named(mut self, name: impl Into<Arc<str>>) -> Self {

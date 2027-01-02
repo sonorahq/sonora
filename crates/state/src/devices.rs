@@ -1758,7 +1758,7 @@ impl Devices {
                                 }
                                 let at = state.live_position();
                                 // a start that is paused at once would show where the song stood here before
-                                let origin = origin.map(Origin::from);
+                                let origin = origin.map(Origin::handed_over);
                                 match takes && state.playing {
                                     true => playback.start_at(tracks, index, origin, at, cx),
                                     false => playback.keep_at(tracks, index, origin, at, cx),

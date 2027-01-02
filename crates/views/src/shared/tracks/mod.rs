@@ -421,7 +421,7 @@ impl TrackSource {
         let origin = self.whence(cx)?;
         let once = origin.whence != state::Whence::Playlist
             || tracks.iter().filter(|other| other.id == track.id).count() == 1;
-        once.then(|| origin_tag(&origin)).flatten()
+        once.then(|| origin_tag(&origin, track)).flatten()
     }
 
     pub(crate) fn table(mut self, table: WeakEntity<TableState<TrackSource>>) -> Self {

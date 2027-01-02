@@ -109,6 +109,35 @@ mod tests {
     }
 
     #[test]
+    fn taking_back_saved_playback_preserves_both_controls() {
+        use crate::PinOrigin as _;
+        use logic::queue::Order;
+
+        let pin = ui::Pin::liked().plays().unwrap();
+        let mut queue = Order::new(false);
+        let track = music::Track {
+            id: Some(music::TrackId::Provider("song".into())),
+            playable: true,
+            ..music::Track::default()
+        };
+        let received = Origin::handed_over(logic::origin::Origin::saved());
+        queue.start(vec![track], 0, Some(received));
+        let mut status = playing(queue.origin().unwrap().clone());
+        for active in [true, false] {
+            status.control = Some(active);
+            for button in [&pin, &Origin::saved()] {
+                assert_eq!(status.playing_from(button), Some(active));
+                assert_eq!(status.engaged(button), active);
+            }
+        }
+        let mut restored = Order::<Origin>::new(false);
+        let saved = serde_json::to_vec(&queue.record("fixture").unwrap()).unwrap();
+        restored.revive(serde_json::from_slice(&saved).unwrap());
+        assert!(restored.origin().unwrap().controls(&pin));
+        assert!(!Origin::saved().controls(&pin));
+    }
+
+    #[test]
     fn a_pending_press_wins_over_what_plays() {
         let mut status = playing(album("one"));
         assert!(status.engaged(&album("one")));

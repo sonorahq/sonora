@@ -89,9 +89,14 @@ impl Pinned for Hit {
 
 /// The drag tag for a song picked up from `origin`: what a move takes it out of, the favorites
 /// or a playlist, else `None`.
-pub(crate) fn origin_tag(origin: &Origin) -> Option<DragOrigin> {
-    matches!(origin.whence, Whence::Saved | Whence::Playlist)
-        .then(|| DragOrigin::new(origin.clone()))
+pub(crate) fn origin_tag(origin: &Origin, track: &Track) -> Option<DragOrigin> {
+    // Mixed Songs includes every local file, whether starred or not.
+    let movable = match origin.whence {
+        Whence::Saved => origin.is_favorites() || track.provider_id().is_some(),
+        Whence::Playlist => true,
+        _ => false,
+    };
+    movable.then(|| DragOrigin::new(origin.clone()))
 }
 
 /// What a song dragged with `tag` leaves when it moves, as `origin_tag` put it.
@@ -109,19 +114,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shift_drop_from_mixed_songs_keeps_a_local_favorite() {
+        let local = Track {
+            id: Some(music::TrackId::Local("/music/local.flac".into())),
+            ..Track::default()
+        };
+        let departure = |origin: Origin| {
+            origin_tag(&origin, &local).and_then(|tag| leaving(&tag, Shape::Saved))
+        };
+        assert!(departure(Origin::saved()).is_none());
+        assert!(matches!(
+            departure(Origin::favorites()),
+            Some(Leaving::Liked)
+        ));
+        let list = music::ItemId::local("list");
+        assert!(
+            matches!(departure(Origin::playlist(list.clone())), Some(Leaving::Playlist(id)) if id == list)
+        );
+    }
+
+    #[test]
     fn shift_drop_moves_catalog_favorites_but_copies_catalog_songs() {
         let catalog = Shape::Catalog(music::Catalog::Fixed);
-        let favorites = origin_tag(&state::Origin::favorites()).unwrap();
-        let songs = origin_tag(&Origin::saved()).unwrap();
+        let track = Track {
+            id: Some(music::TrackId::Provider("song".into())),
+            ..Track::default()
+        };
+        let favorites = origin_tag(&state::Origin::favorites(), &track).unwrap();
+        let songs = origin_tag(&Origin::saved(), &track).unwrap();
         assert!(matches!(leaving(&favorites, catalog), Some(Leaving::Liked)));
         assert!(leaving(&songs, catalog).is_none());
         assert!(matches!(
             leaving(&songs, Shape::Saved),
             Some(Leaving::Liked)
         ));
-        assert!(origin_tag(&Origin::local()).is_none());
+        assert!(origin_tag(&Origin::local(), &track).is_none());
         let playlist = Origin::playlist(music::ItemId::provider("list"));
-        let tag = origin_tag(&playlist).unwrap();
+        let tag = origin_tag(&playlist, &track).unwrap();
         assert!(matches!(leaving(&tag, catalog), Some(Leaving::Playlist(id)) if id == playlist.id));
     }
 }
