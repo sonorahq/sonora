@@ -7,7 +7,7 @@
 //! songs are files already. A song is saved as it lies on the server or not at all: nothing is
 //! decrypted or converted.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -258,7 +258,7 @@ pub(crate) fn serve(app: &AppHandle, core: Arc<Sonora>, phone: Phone, caches: &P
 /// Saves everything in line.
 async fn work(saver: &Saver, core: &Sonora, phone: &Phone, bench: &Path) {
     let mut source: Option<Source> = None;
-    let mut there: HashMap<(String, Option<String>), Vec<String>> = HashMap::new();
+    let mut there: HashMap<(String, Option<String>), HashSet<String>> = HashMap::new();
     let mut note = String::new();
     loop {
         let (next, done) = {
@@ -344,7 +344,7 @@ async fn save(
     phone: &Phone,
     bench: &Path,
     source: &mut Option<Source>,
-    there: &mut HashMap<(String, Option<String>), Vec<String>>,
+    there: &mut HashMap<(String, Option<String>), HashSet<String>>,
     song: &Song,
     arrived: &Fraction,
 ) -> Result<bool> {
@@ -358,17 +358,18 @@ async fn save(
     if !there.contains_key(&place) {
         let names = phone.names(tree, folder.as_deref()).await;
         let names = names.context("the folder is out of reach")?;
-        there.insert(place.clone(), names);
+        let stems = names.iter().map(|name| stem(name).to_owned());
+        there.insert(place.clone(), stems.collect());
     }
-    let names = there.get_mut(&place).expect("was just put there");
+    let stems = there.get_mut(&place).expect("was just put there");
     // An album and a playlist number their songs. A song on its own may share its name with another
     // recording, which then gets a name of its own.
     let owner = folder
         .is_none()
         .then(|| format!("{provider} {}", song.track.id));
     let free = match &owner {
-        Some(owner) => saver.owners.free(tree, &song.stem, owner, names),
-        None => (!names.iter().any(|name| stem(name) == song.stem)).then(|| song.stem.clone()),
+        Some(owner) => saver.owners.free(tree, &song.stem, owner, stems),
+        None => (!stems.contains(&song.stem)).then(|| song.stem.clone()),
     };
     let Some(free) = free else {
         return Ok(false);
@@ -408,10 +409,10 @@ async fn save(
     let saved = phone.save_file(tree, folder.as_deref(), &name, &file).await;
     std::fs::remove_file(&file).ok();
     ensure!(saved, "the folder did not take the file");
-    names.push(name);
     if let Some(owner) = owner {
         saver.owners.keep(tree, &free, owner);
     }
+    stems.insert(free);
     Ok(true)
 }
 
@@ -439,31 +440,31 @@ impl Owners {
         format!("{tree}\n{stem}")
     }
 
-    /// The name for the song `owner` in `tree` among the files `names`, or nothing when it is there. A
-    /// file nobody is known to own counts as the song, as one saved before this was kept.
-    fn free(&self, tree: &str, wanted: &str, owner: &str, names: &[String]) -> Option<String> {
+    /// The name for the song `owner` in `tree` among the files there, whose names without an extension
+    /// are `stems`, or nothing when it is there. A file nobody is known to own counts as the song, as
+    /// one saved before this was kept.
+    fn free(
+        &self,
+        tree: &str,
+        wanted: &str,
+        owner: &str,
+        stems: &HashSet<String>,
+    ) -> Option<String> {
         let songs = self.songs();
-        let mut free = None;
-        for at in 1.. {
-            let name = match at {
-                1 => wanted.to_owned(),
-                at => format!("{wanted} ({at})"),
-            };
-            if !names.iter().any(|there| stem(there) == name) {
-                free.get_or_insert(name);
-                // A file deleted from the middle leaves a gap, and the song may lie behind it.
-                if at > names.len() {
-                    break;
-                }
-                continue;
-            }
-            match songs.get(&Self::key(tree, &name)) {
-                Some(other) if other != owner => {}
-                None if at > 1 => {}
-                _ => return None,
-            }
+        let owned = |(key, by): (&String, &String)| {
+            by == owner
+                && key
+                    .split_once('\n')
+                    .is_some_and(|(at, stem)| at == tree && stems.contains(stem))
+        };
+        let unknown = stems.contains(wanted) && !songs.contains_key(&Self::key(tree, wanted));
+        if unknown || songs.iter().any(owned) {
+            return None;
         }
-        free
+        let numbered = (2..).map(|at| format!("{wanted} ({at})"));
+        std::iter::once(wanted.to_owned())
+            .chain(numbered)
+            .find(|name| !stems.contains(name))
     }
 
     fn keep(&self, tree: &str, stem: &str, owner: String) {
@@ -754,8 +755,8 @@ mod tests {
             songs: Mutex::default(),
         };
         let free = |owner: &str, names: &[&str]| {
-            let names: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
-            owners.free("tree", "A - B", owner, &names)
+            let stems = names.iter().map(|name| stem(name).to_owned()).collect();
+            owners.free("tree", "A - B", owner, &stems)
         };
         assert_eq!(free("studio", &[]).as_deref(), Some("A - B"));
         // Saved before it was noted whose it is.
@@ -772,6 +773,11 @@ mod tests {
         assert_eq!(free("live", &["A - B (2).m4a"]), None);
         let name = free("studio", &["A - B (2).m4a"]);
         assert_eq!(name.as_deref(), Some("A - B"));
+        // However many before it were deleted.
+        owners
+            .songs()
+            .insert(Owners::key("tree", "A - B (3)"), "demo".into());
+        assert_eq!(free("demo", &["A - B (3).m4a"]), None);
     }
 
     #[test]

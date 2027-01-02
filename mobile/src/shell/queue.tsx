@@ -1,21 +1,22 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { core, type Queued } from "../core";
 import { t } from "../i18n";
 import { playback, player, queue } from "../state/player";
-import { Empty } from "../ui/controls";
+import { Button, Empty } from "../ui/controls";
 import { Icon } from "../ui/icon";
 import { reorder } from "../ui/reorder";
 import { TrackRow } from "../ui/rows";
 
 const ROW = 60;
-/** More than anybody scrolls through by hand, so a long queue does not draw thousands of rows. */
-const SHOWN = 120;
+/** How many songs are drawn at first and with each tap for more, so a long queue does not draw thousands. */
+const PART = 120;
 
 /** The songs to come. They are moved by their handle and taken out by their menu. */
 export function Queue() {
-  const coming = createMemo(() => queue().upcoming.slice(0, SHOWN));
+  const [drawn, setDrawn] = createSignal(PART);
+  const coming = createMemo(() => queue().upcoming.slice(0, drawn()));
   const places = reorder({
-    row: ROW, count: () => coming().length, at: (index) => coming()[index]?.uid,
+    row: ROW, count: () => coming().length, whole: () => queue().upcoming.length, at: (index) => queue().upcoming[index]?.uid,
     // The core counts the gaps between the songs, and one below the row's own is a place further.
     move: (from, to) => void core.moveUpcoming(from, to > from ? to + 1 : to),
   });
@@ -47,6 +48,9 @@ export function Queue() {
           </div>
         )}
       </For>
+      <Show when={queue().upcoming.length > drawn()}>
+        <div class="middle"><Button label={t("releases-load-more")} onClick={() => setDrawn((now) => now + PART)} /></div>
+      </Show>
     </div>
   );
 }

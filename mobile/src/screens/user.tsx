@@ -18,13 +18,16 @@ export function User(props: Opened) {
   void core.keptProfile(props.provider, props.id).then((kept) => !detail() && kept && setDetail(kept)).catch(() => {});
   const [read, { refetch }] = createResource(() => core.profile(props.provider, props.id, ({ value }) => setDetail(value)));
   createEffect(on(read, (found) => found && setDetail(found)));
+  const [following, setFollowing] = createSignal(false);
   const follow = async () => {
+    setFollowing(true);
     const followed = !detail()!.followed;
     setDetail({ ...detail()!, followed });
     await core.setProfileFollowed(props.provider, props.id, followed).catch(() => {
       setDetail({ ...detail()!, followed: !followed });
       toast(t("trouble-failed-detail"), { failed: true });
     });
+    setFollowing(false);
   };
   const people = (circle: ProfileCircle, title: string) => raise((sheet) => {
     const [page, setPage] = createSignal<PeoplePage | null>(null);
@@ -62,7 +65,7 @@ export function User(props: Opened) {
       } actions={
         <div class="actions">
           <Show when={detail() && !detail()!.own && detail()!.followed !== null && account()?.authenticated}>
-            <Button label={t(detail()!.followed ? "user-followed" : "user-follow")} kind={detail()!.followed ? undefined : "primary"} onClick={() => void follow()} />
+            <Button label={t(detail()!.followed ? "user-followed" : "user-follow")} kind={detail()!.followed ? undefined : "primary"} disabled={following()} onClick={() => void follow()} />
           </Show>
           <Show when={detail()?.artistId}><Button label={t("user-artist")} onClick={() => open({ at: "artist", provider: props.provider, id: detail()!.artistId!, name: detail()!.account.name })} /></Show>
         </div>

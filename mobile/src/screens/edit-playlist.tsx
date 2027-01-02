@@ -29,8 +29,13 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
   const [read, { refetch }] = createResource(async () => {
     const tracks = rights.songs || rights.order ? await core.playlistTracks(props.provider, props.id) : [];
     setLines(tracks.map((track) => ({ track })));
+    setSeen(tracks.map((track) => track.id));
     return tracks;
   });
+  /** The songs as the service has them, which what is sent is measured against. */
+  const [seen, setSeen] = createSignal<string[]>([]);
+  /** Whether a change broke off, so the service may have taken a part of it. */
+  let unsure = false;
   const [lines, setLines] = createSignal<Line[]>([]);
   const [named, setNamed] = createSignal(props.seed.name);
   const [name, setName] = createSignal(props.seed.name);
@@ -38,7 +43,6 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
   const [preview, setPreview] = createSignal(props.seed.cover);
   const [busy, setBusy] = createSignal(false);
 
-  const seen = createMemo(() => (read.error ? [] : read.latest ?? []).map((track) => track.id));
   const wanted = createMemo(() => lines().map((line) => line.track.id));
   const rearranged = () => wanted().length !== seen().length || wanted().some((id, at) => id !== seen()[at]);
   const renamed = () => name().trim() !== named() && name().trim() !== "";
@@ -49,6 +53,18 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
     confirm(t("mobile-edit-discard-title"), t("mobile-edit-discard-detail"), t("mobile-edit-discard"), leave);
   });
 
+  /** Reads the songs again and keeps the draft, without what is gone and with what came in meanwhile. */
+  const catchUp = async () => {
+    const tracks = await core.playlistTracks(props.provider, props.id);
+    const [before, now] = [new Set(seen()), new Set(tracks.map((track) => track.id))];
+    setLines((lines) => [
+      ...lines.filter((line) => now.has(line.track.id)),
+      ...tracks.filter((track) => !before.has(track.id)).map((track) => ({ track })),
+    ]);
+    setSeen(tracks.map((track) => track.id));
+    unsure = false;
+  };
+
   const save = async () => {
     setBusy(true);
     try {
@@ -58,16 +74,20 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
         // What is through is not sent again when the songs fail after it.
         if (sent) setNamed(sent);
         setCover("Keep");
+        edited();
       }
+      if (unsure) await catchUp();
       if (rearranged()) {
         const left = new Set(wanted());
         const removed = [...new Set(seen())].filter((id) => !left.has(id));
+        unsure = true;
         await core.arrangePlaylist(props.provider, props.id, seen(), removed, wanted());
       }
       toast(t("toast-playlist-updated"));
       edited();
       leave();
     } catch (error) {
+      if (unsure) edited();
       toast(playlistTrouble(error), { failed: true });
       setBusy(false);
     }

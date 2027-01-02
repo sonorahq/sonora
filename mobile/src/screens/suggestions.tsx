@@ -29,7 +29,8 @@ export function Suggestions(props: { provider: string; id: string; name: string;
     if (busy()) return;
     setBusy(true);
     try {
-      const held = [...props.held(), ...Object.keys(taken())];
+      // Once everything was shown the songs start over, and those still on screen must not come twice.
+      const held = [...props.held(), ...Object.keys(taken()), ...(keep ? songs() ?? [] : []).map((song) => song.id)];
       const found = await phone.suggestSongs(props.provider, props.id, held, count);
       setSongs((now) => [...(keep ? now ?? [] : []), ...found]);
     } catch (error) {

@@ -12,7 +12,7 @@ Darwin) sdk="$HOME/Library/Android/sdk" host=darwin-x86_64 ;;
 esac
 export ANDROID_HOME="${ANDROID_HOME:-$sdk}"
 if [ -z "${NDK_HOME:-}" ]; then
-  NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1)"
+  NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1 || true)"
   [ -n "$NDK_HOME" ] || { echo "no NDK in $ANDROID_HOME/ndk, install one in Android Studio" >&2; exit 1; }
 fi
 export NDK_HOME ANDROID_NDK_HOME="$NDK_HOME" ANDROID_NDK="$NDK_HOME"

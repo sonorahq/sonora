@@ -12,8 +12,9 @@ const SPEED = 15;
 const LANDING = 200;
 
 /** Follows a row in hand. `row` is the height of each, `at` answers with what tells the one at a place
- *  from the others, and `move` puts one in another's place. */
-export function reorder(list: { row: number; count: () => number; at: (index: number) => unknown; move: (from: number, to: number) => void }) {
+ *  from the others, and `move` puts one in another's place. `whole` is how many there are when only
+ *  `count` of them are drawn. */
+export function reorder(list: { row: number; count: () => number; whole?: () => number; at: (index: number) => unknown; move: (from: number, to: number) => void }) {
   /** The row in hand, how far it was moved and the place it would land in. */
   const [carried, setCarried] = createSignal<{ from: number; dy: number; to: number; landing?: boolean } | null>(null);
   const shift = (index: number) => {
@@ -37,7 +38,7 @@ export function reorder(list: { row: number; count: () => number; at: (index: nu
   };
 
   const places = (index: number) => raise((sheet) => {
-    const last = list.count() - 1;
+    const last = (list.whole ?? list.count)() - 1;
     // Read as the sheet opens. By the time one is tapped the list may have moved on under it.
     const moves = new Map([0, index - 1, index + 1, last].map((place) => [place, later(index, place)]));
     const to = (place: number) => () => { sheet.close(); moves.get(place)!(); };

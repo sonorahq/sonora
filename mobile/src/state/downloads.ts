@@ -41,7 +41,11 @@ export function saveProgress(provider: string, kind: SaveKind, id: string): Prog
 const foremost = (downloaded: Progress | null, saved: Progress | null) =>
   saved && (saved.state === "Running" || saved.state === "Waiting") ? saved : downloaded ?? saved;
 
-interface Watched { provider: string; id: string; users: number; now: Accessor<Progress | null>; set: (now: Progress | null) => void }
+interface Watched {
+  provider: string; id: string; users: number; now: Accessor<Progress | null>; set: (now: Progress | null) => void;
+  /** Counts the questions about it, of which only the last one's answer is taken. */
+  asks: number;
+}
 /** The songs that rows show, and those shown a moment ago, so scrolling back does not blink. */
 const watched = new Map<string, Watched>();
 const REMEMBERED = 600;
@@ -53,7 +57,9 @@ function ask(songs: Iterable<Watched>) {
     due.clear();
     for (const provider of new Set(asked.map((one) => one.provider))) {
       const songs = asked.filter((one) => one.provider === provider);
+      const turns = songs.map((song) => ++song.asks);
       phone.trackDownloads(provider, songs.map((song) => song.id)).then((found) => songs.forEach((song, at) => {
+        if (song.asks !== turns[at]) return;
         const now = found?.[at];
         song.set(now ? { state: now[0], share: now[0] === "Done" ? 1 : now[1] } : null);
       })).catch(() => {});
@@ -68,7 +74,7 @@ export function songProgress(provider: string, id: string): Accessor<Progress | 
   let song = watched.get(key);
   if (!song) {
     const [now, set] = createSignal<Progress | null>(null, { equals: alike });
-    watched.set(key, (song = { provider, id, users: 0, now, set }));
+    watched.set(key, (song = { provider, id, users: 0, now, set, asks: 0 }));
     ask([song]);
   }
   const mine = song;
@@ -138,6 +144,7 @@ async function readLine() {
   ]);
   const now = new Map(all.flatMap((one) => one?.active ?? []).map((one) => [keyOf(one), one]));
   const shown: Underway[] = [];
+  const landed: string[] = [];
   for (const before of line.active) {
     const still = now.get(before.key);
     now.delete(before.key);
@@ -145,13 +152,15 @@ async function readLine() {
     else if (before.state === "Done") shown.push({ ...before });
     else if (await cameIn(before)) {
       shown.push({ ...before, state: "Done", done: before.total, share: 1 });
-      setTimeout(() => setLine("active", (active) => active.filter((one) => one.key !== before.key || one.state !== "Done")), LINGER);
+      landed.push(before.key);
     }
   }
   for (const [key, one] of now) shown.push({ ...one, key });
   // What has had its time in the line may have left it while the others were asked about.
   const there = new Set(line.active.map((one) => one.key));
   setLine("active", reconcile(shown.filter((one) => one.state !== "Done" || there.has(one.key)), { key: "key" }));
+  // Their time starts once they are in the line, since asking about the others may take longer than that.
+  if (landed.length) setTimeout(() => setLine("active", (active) => active.filter((one) => !landed.includes(one.key) || one.state !== "Done")), LINGER);
   setLeft(left);
   reading = false;
   if (again) {

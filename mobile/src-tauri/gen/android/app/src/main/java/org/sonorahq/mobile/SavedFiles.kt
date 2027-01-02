@@ -11,6 +11,8 @@ import java.io.FileNotFoundException
 import java.io.IOException
 
 private const val TREE = "savingTree"
+/** The file that is being written. It is still noted after the app was stopped in the middle of it. */
+private const val UNFINISHED = "savingFile"
 /** How much is copied at a time. */
 private const val PIECE = 1 shl 20
 
@@ -47,6 +49,7 @@ class SavedFiles(private val context: Context) {
 
   /** The names of the files in `folder`, of which there are none before it is made. */
   fun names(tree: Uri, folder: String?): List<String> {
+    dropUnfinished()
     val parent = when (folder) {
       null -> rootOf(tree)
       else -> child(tree, rootOf(tree), folder) ?: return emptyList()
@@ -68,16 +71,27 @@ class SavedFiles(private val context: Context) {
     val file = DocumentsContract.createDocument(
       resolver, parent, type ?: "application/octet-stream", name,
     ) ?: throw IOException("the file was not made")
+    // Written at once, since the app may be stopped before the copy is through.
+    kept.edit().putString(UNFINISHED, file.toString()).commit()
     try {
       val out = resolver.openOutputStream(file) ?: throw IOException("the file does not open")
       out.use { File(path).inputStream().use { from -> from.copyTo(it, PIECE) } }
+      kept.edit().remove(UNFINISHED).commit()
     } catch (error: Exception) {
-      // Half a song would pass for a whole one the next time.
-      try {
-        DocumentsContract.deleteDocument(resolver, file)
-      } catch (_: Exception) {}
+      dropUnfinished()
       throw error
     }
+  }
+
+  /** Deletes a file whose copy broke off. Half a song would pass for a whole one the next time. */
+  private fun dropUnfinished() {
+    val file = kept.getString(UNFINISHED, null)?.let(Uri::parse) ?: return
+    try {
+      DocumentsContract.deleteDocument(resolver, file)
+    } catch (_: Exception) {
+      // It is gone already, or its folder is out of reach.
+    }
+    kept.edit().remove(UNFINISHED).commit()
   }
 
   private fun rootOf(tree: Uri): Uri = DocumentsContract.buildDocumentUriUsingTree(

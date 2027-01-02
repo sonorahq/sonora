@@ -125,7 +125,7 @@ impl Player {
                             id: APPLE,
                             url: page.url,
                             script: page.script,
-                            cookie: Some(page.cookie),
+                            cookie: Some(format!("{}={}", page.cookie, page.token)),
                             cookie_domain: Some(page.cookie_domain),
                         };
                         phone.open_page(page).await;

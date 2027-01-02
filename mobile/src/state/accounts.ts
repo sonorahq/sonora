@@ -40,6 +40,9 @@ export function abilitiesOf(provider: string) {
 /** The account the core was told is on show, which its preferences are about. */
 export const [shown, setShown] = createSignal("");
 
+/** The core is told of one account after the other, or an earlier one could reach it last. */
+let telling: Promise<unknown> = Promise.resolve();
+
 export function followAccounts() {
   void readAccounts();
   hear((event) => {
@@ -51,7 +54,12 @@ export function followAccounts() {
   });
   createEffect(on(slug, (slug) => {
     if (!slug) return void setShown("");
-    void core.showAccount(slug).catch(() => {}).then(() => slug === account()?.slug && setShown(slug));
+    const current = () => slug === account()?.slug;
+    telling = telling.then(async () => {
+      if (!current()) return;
+      await core.showAccount(slug).catch(() => {});
+      if (current()) setShown(slug);
+    });
     void core.openLibrary(slug, false).catch(() => {});
   }));
 }
