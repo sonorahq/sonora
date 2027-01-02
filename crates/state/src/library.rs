@@ -3270,12 +3270,8 @@ impl Library {
     /// The favorite a moved track leaves, kept whole so the Undo can favorite it again. Only a
     /// favorite the shelf lists and no request is changing can leave.
     fn favorite(&self, track_id: &TrackId) -> Option<Track> {
-        let track = self
-            .held(Shelf::Streaming)
-            .ready()
-            .and_then(|ready| ready.tracks.find(track_id))
-            .filter(|_| self.saved(track_id) && !self.pending(track_id))
-            .cloned();
+        let track =
+            <Track as Savable>::saved_now(self, track_id).filter(|_| !self.pending(track_id));
         if track.is_none() {
             log::warn!("library: cannot unlike a moved track the favorites do not list");
         }
@@ -5479,6 +5475,43 @@ mod tests {
             slug,
             stored: AtomicBool::new(true),
         })
+    }
+
+    #[gpui::test]
+    fn a_catalog_move_finds_the_favorite_before_the_catalog_arrives(cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let io = Io::new().unwrap();
+        let settings = cx.new(|_| crate::AppSettings::kept_in(root.path()));
+        let session =
+            cx.new(|cx| Session::new(Vec::new(), account("local"), settings, io.clone(), cx));
+        let library = cx.new(|cx| Library::new(session, io, cache, cx));
+        library.update(cx, |library, cx| {
+            let shelf = Shelf::Streaming;
+            let held = library.held_mut(shelf);
+            held.clear(Shape::Catalog(music::Catalog::Fixed));
+            held.state = LibraryState::Loading;
+            let id = TrackId::Provider("favorite".into());
+            let track = Track {
+                id: Some(id.clone()),
+                name: "From favorites".into(),
+                ..Track::default()
+            };
+            star(held, Landed::Tracks(Ok(vec![track])));
+            assert!(library.state(shelf).tracks().is_empty());
+            let moved = library.favorite(&id).unwrap();
+            assert_eq!(moved.name, "From favorites");
+            library.pending.insert(
+                id.clone(),
+                cx.spawn(async |_, _| std::future::pending().await),
+            );
+            assert!(library.favorite(&id).is_none());
+            library.pending.remove(&id);
+            library.set_saved(moved.clone(), false);
+            assert!(library.favorite(&id).is_none());
+            library.set_saved(moved, true);
+            assert_eq!(library.liked_tracks(shelf).len(), 1);
+        });
     }
 
     #[gpui::test]

@@ -862,7 +862,7 @@ impl QueuePanel {
         origin: &state::Origin,
         shape: impl FnOnce() -> Shape,
     ) -> Option<(SharedString, Destination)> {
-        if origin.whence == Whence::Saved && origin.id.as_str() == Pin::LIKED_ID {
+        if origin.is_favorites() {
             return Some((
                 t!("library-liked-songs"),
                 Destination::Library(LibraryTab::LikedSongs),
@@ -1248,7 +1248,7 @@ mod tests {
     fn catalog_favorites_link_back_to_the_pin_while_songs_keep_their_source() {
         let shape = Shape::Catalog(music::Catalog::Fixed);
         assert_eq!(
-            QueuePanel::playing_from(&state::liked_origin(), || shape).unwrap(),
+            QueuePanel::playing_from(&state::Origin::favorites(), || shape).unwrap(),
             (t!("library-liked-songs"), Destination::from(&Pin::liked()))
         );
         assert_eq!(

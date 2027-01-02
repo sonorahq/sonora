@@ -2,9 +2,9 @@ use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
+use crate::Origin;
 use anyhow::Result;
 use gpui::{App, Context, Entity};
-use logic::origin::Origin;
 use logic::queue::{Fetched, Landing, Onward, Order, Request};
 use logic::station::Station;
 use music::connect::{QueuedTrack, Repeat, Shuffle};
@@ -249,6 +249,42 @@ impl Queue {
         let playing = here.current.take()?;
         let origin = playing.from.map(|index| here.origins.swap_remove(index));
         kept::board(saved, playing, origin)
+    }
+
+    // The Connect helpers in core take Order<logic::origin::Origin>. This order
+    // carries desktop page information, so project the same windows from its iterators.
+    pub(crate) fn lined_up(&self) -> usize {
+        self.upcoming()
+            .take(music::connect::UPCOMING_QUEUE_LIMIT)
+            .take_while(|track| track.provider_id().is_some())
+            .count()
+    }
+
+    pub(crate) fn recent_queue(&self) -> Vec<QueuedTrack> {
+        let mut recent: Vec<_> = self
+            .connect_previous()
+            .rev()
+            .take(music::connect::RECENT_QUEUE_LIMIT)
+            .collect();
+        recent.reverse();
+        recent
+    }
+
+    pub(crate) fn chosen(&self) -> logic::connect::Chosen {
+        let upcoming = self
+            .upcoming_uids()
+            .enumerate()
+            .filter_map(|(index, uid)| {
+                let kind = self.kind(QueuePosition::Upcoming(index))?;
+                (kind != QueueKind::Suggested).then(|| (uid.to_owned(), kind))
+            })
+            .collect();
+        (
+            self.past_uids().map(str::to_owned).collect(),
+            self.current_uid().map(str::to_owned),
+            upcoming,
+            self.shuffle_mode(),
+        )
     }
 
     /// Turns shuffle on or off. A queue that already shuffles keeps the way it does.
@@ -604,6 +640,58 @@ mod tests {
         }
 
         fn sign_out(&self) {}
+    }
+
+    #[gpui::test]
+    fn connect_keeps_the_queue_window_and_stops_at_local_files(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let settings = cx.new(|_| AppSettings::kept_in(root.path()));
+        let local = Arc::new(Channels {
+            slug: "local",
+            chosen: AtomicUsize::new(0),
+        });
+        let session =
+            cx.new(|cx| Session::new(Vec::new(), local, settings.clone(), Io::new().unwrap(), cx));
+        let queue = cx.new(|cx| Queue::new(session, settings, cx));
+        queue.update(cx, |queue, _| {
+            let provider = |id: &str| Track {
+                id: Some(TrackId::Provider(id.to_owned())),
+                playable: true,
+                ..Track::default()
+            };
+            let local = Track {
+                id: Some(TrackId::Local("/music/fixture.flac".into())),
+                playable: true,
+                ..Track::default()
+            };
+            let rows = vec![
+                provider("a"),
+                provider("b"),
+                provider("c"),
+                provider("d"),
+                local,
+                provider("e"),
+            ];
+            let mut core = Order::new(false);
+            core.start(rows.clone(), 2, Some(logic::origin::Origin::saved()));
+            queue.order.start(rows, 2, Some(Origin::saved()));
+            assert_eq!(queue.lined_up(), logic::connect::lined_up(&core));
+            assert_eq!(queue.lined_up(), 1);
+            let ids =
+                |songs: Vec<QueuedTrack>| songs.into_iter().map(|song| song.id).collect::<Vec<_>>();
+            assert_eq!(
+                ids(queue.recent_queue()),
+                ids(logic::connect::recent_queue(&core))
+            );
+            let (past, current, upcoming, shuffle) = queue.chosen();
+            assert_eq!(past.len(), 2);
+            assert_eq!(current.as_deref(), queue.current_uid());
+            assert_eq!(upcoming.len(), 3);
+            assert_eq!(shuffle, core.shuffle_mode());
+            let before = queue.chosen();
+            queue.order.select(QueuePosition::Upcoming(0));
+            assert_ne!(queue.chosen(), before);
+        });
     }
 
     #[gpui::test]

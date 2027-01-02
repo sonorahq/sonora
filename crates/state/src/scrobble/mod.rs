@@ -711,7 +711,7 @@ impl Scrobbling {
                 self.stream(Cause::Skipped, cx);
             }
             let playback = self.playback.read(cx);
-            self.context = playback.origin(cx).and_then(collection_of);
+            self.context = playback.origin(cx).and_then(|origin| collection_of(origin));
             self.shuffle = playback.shown_shuffle(cx);
             self.began = self.left;
             self.length = track.duration;

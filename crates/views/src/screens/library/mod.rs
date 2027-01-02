@@ -177,7 +177,7 @@ impl Section {
 /// Songs keeps its usual origin even when it blends local files with streaming tracks.
 fn origin(section: Section, streaming: &[Track]) -> Origin {
     if section == Section::LikedSongs {
-        return state::liked_origin();
+        return state::Origin::favorites();
     }
     match streaming.is_empty() {
         true => Origin::local(),
@@ -1778,7 +1778,10 @@ mod tests {
         );
         let mut paused = status(&queue);
         paused.control = Some(false);
-        assert_eq!(paused.playing_from(&state::liked_origin()), Some(false));
+        assert_eq!(
+            paused.playing_from(&state::Origin::favorites()),
+            Some(false)
+        );
         assert_eq!(paused.playing_from(&songs), None);
         assert_eq!(origin(Section::Songs, &[]), Origin::local());
     }

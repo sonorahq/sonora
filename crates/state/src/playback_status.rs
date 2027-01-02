@@ -1,5 +1,5 @@
+use crate::Origin;
 use gpui::App;
-use logic::origin::Origin;
 use music::TrackId;
 
 use crate::Playback;
@@ -50,8 +50,11 @@ impl PlaybackStatus {
     /// What a play button for `origin` shows, read like [`Playback::control`]. `None` when the song
     /// came from somewhere else, so pressing it starts `origin` afresh.
     pub fn playing_from(&self, origin: &Origin) -> Option<bool> {
-        self.control
-            .filter(|_| self.origin.as_ref() == Some(origin))
+        self.control.filter(|_| {
+            self.origin
+                .as_ref()
+                .is_some_and(|shown| shown.controls(origin))
+        })
     }
 
     /// Whether a play button for `origin` shows pause: a press on it is still fetching its
@@ -67,7 +70,7 @@ impl PlaybackStatus {
 
 #[cfg(test)]
 mod tests {
-    use logic::origin::Origin;
+    use crate::Origin;
     use music::ItemId;
 
     use super::PlaybackStatus;
@@ -83,6 +86,26 @@ mod tests {
             origin: Some(origin),
             awaited: None,
         }
+    }
+
+    #[test]
+    fn remote_saved_controls_toggle_both_library_buttons_without_restarting() {
+        use crate::PinOrigin as _;
+        use music::connect::Collection;
+
+        let pin = ui::Pin::liked().plays().unwrap();
+        let songs = Origin::saved();
+        let mut status = playing(Origin::remote(&Collection::Saved));
+        for active in [true, false] {
+            status.control = Some(active);
+            for button in [&pin, &songs] {
+                assert_eq!(status.playing_from(button), Some(active));
+                assert_eq!(status.engaged(button), active);
+            }
+            assert_eq!(status.playing_from(&album("one")), None);
+        }
+        assert_eq!(playing(songs.clone()).playing_from(&pin), None);
+        assert_eq!(playing(pin).playing_from(&songs), None);
     }
 
     #[test]

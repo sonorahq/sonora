@@ -98,9 +98,7 @@ pub(crate) fn origin_tag(origin: &Origin) -> Option<DragOrigin> {
 pub(crate) fn leaving(tag: &DragOrigin, shape: Shape) -> Option<Leaving> {
     let origin = tag.get::<Origin>()?;
     match origin.whence {
-        Whence::Saved if origin.id.as_str() == Pin::LIKED_ID || shape == Shape::Saved => {
-            Some(Leaving::Liked)
-        }
+        Whence::Saved if origin.is_favorites() || shape == Shape::Saved => Some(Leaving::Liked),
         Whence::Playlist => Some(Leaving::Playlist(origin.id.clone())),
         _ => None,
     }
@@ -113,7 +111,7 @@ mod tests {
     #[test]
     fn shift_drop_moves_catalog_favorites_but_copies_catalog_songs() {
         let catalog = Shape::Catalog(music::Catalog::Fixed);
-        let favorites = origin_tag(&state::liked_origin()).unwrap();
+        let favorites = origin_tag(&state::Origin::favorites()).unwrap();
         let songs = origin_tag(&Origin::saved()).unwrap();
         assert!(matches!(leaving(&favorites, catalog), Some(Leaving::Liked)));
         assert!(leaving(&songs, catalog).is_none());
