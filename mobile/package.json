@@ -1,0 +1,30 @@
+{
+  "name": "sonora-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "core": "python3 scripts/core.py",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "check": "tsc && python3 scripts/core.py --check",
+    "tauri": "tauri",
+    "android": "scripts/android.sh dev",
+    "apk": "scripts/android.sh build --apk --target aarch64"
+  },
+  "dependencies": {
+    "@fluent/bundle": "^0.19.1",
+    "@tauri-apps/api": "^2.13.0",
+    "solid-js": "^1.9.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vite-plugin-solid": "^2.11.0"
+  },
+  "overrides": {
+    "parse5": "^8.1.1"
+  }
+}

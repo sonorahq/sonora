@@ -1,0 +1,125 @@
+# Sonora for the phone, a workspace of its own: it links sonora-core's `mobile` crate, whose patches and
+# features the desktop does not share. Run mobile/scripts/core.py before the first build.
+[workspace]
+
+[package]
+name = "sonora-mobile"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/sonorahq/sonora"
+
+[lib]
+name = "sonora_mobile"
+crate-type = ["cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1.0"
+lofty = "0.26"
+log = "0.4"
+logic = { path = "../../vendor/sonora-core-mobile/crates/logic" }
+music = { path = "../../vendor/sonora-core-mobile/crates/music" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sonora_core = { package = "mobile", path = "../../vendor/sonora-core-mobile/crates/mobile" }
+tauri = { version = "2.13", features = [] }
+tokio = { version = "1.54", features = ["sync", "time"] }
+
+[lints.clippy]
+redundant_clone = "warn"
+needless_collect = "warn"
+dbg_macro = "warn"
+empty_drop = "warn"
+cloned_instead_of_copied = "warn"
+flat_map_option = "warn"
+inefficient_to_string = "warn"
+set_contains_or_insert = "warn"
+branches_sharing_code = "warn"
+collection_is_never_read = "warn"
+large_stack_frames = "warn"
+or_fun_call = "warn"
+large_types_passed_by_value = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = false
+strip = true
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+# The audio path runs in real time, decoding, resampling and mixing every sample, so it is built
+# fully optimised even in debug builds.
+[profile.dev.package.sound]
+opt-level = 3
+
+[profile.dev.package.engine]
+opt-level = 3
+
+[profile.dev.package.rodio]
+opt-level = 3
+
+[profile.dev.package.cpal]
+opt-level = 3
+
+[profile.dev.package.ardftsrc]
+opt-level = 3
+
+[profile.dev.package.realfft]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3
+
+[profile.dev.package.rusty_aac]
+opt-level = 3
+
+# Copied from sonora-core, since a patch table reaches only the workspace it is written in.
+[patch.crates-io]
+# The Android verifier rejects certificates that name no OCSP responder, so Android uses the same
+# webpki and system roots path as Linux. Other systems get the code of the release unchanged, which is
+# why the desktop app does without this line.
+rustls-platform-verifier = { path = "../../vendor/sonora-core-mobile/vendor/rustls-platform-verifier" }
+# Symphonia 0.6.1 plus a fix that decodes the 33-bit side channel of 32-bit stereo FLAC. Every
+# Symphonia crate comes from the fork, so the codec traits rodio and Sonora share stay one type.
+symphonia = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-core = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-common = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-metadata = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-bundle-flac = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-bundle-mp3 = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-codec-aac = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-codec-alac = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-codec-pcm = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-codec-vorbis = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-format-isomp4 = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-format-mkv = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-format-ogg = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "6e60503b6484994a980b9af21f087bf054e76669" }
+# RustAudio/rodio#920, which moves rodio to Symphonia 0.6, with its seeks fixed to keep the channel
+# order and to end the track when a seek lands past what the demuxer can reach, the cpal stream
+# under a device sink handed out so the PulseAudio stream can be renamed, and a decoder's codec
+# parameters handed out so the signal path can name the codec.
+rodio = { git = "https://github.com/sonorahq/rodio", rev = "45a3b55a4269a51f0636e14f35c14aeac8027ec2" }
+# cpal 0.18.2 plus RustAudio/cpal#1409, which lets the PulseAudio host name the application and
+# its streams instead of `cpal-pulseaudio-<pid>`, so Discord's screen share and volume mixers see
+# Sonora, a rename of a PulseAudio stream while it plays, and an AVFoundation output on macOS,
+# which Spatialize Stereo needs.
+cpal = { git = "https://github.com/sonorahq/cpal", rev = "82285d3098bb826d32c04477ddd8c9169428e334" }
+# pulseaudio 0.3.2 renaming a stream by its channel, which is how servers look it up, rather than
+# its sink-input index, so volume mixers can show the playing song. It also reads the negative
+# sink states pipewire-pulse sends for a sink in error, which otherwise fail the whole device list.
+# A closed stream is deleted once, since a second delete could remove the next stream on its channel
+# and leave the output waiting forever.
+# It wakes only for data and for room a stuck write waits for, and ends a stream the server killed.
+pulseaudio = { git = "https://github.com/sonorahq/pulseaudio-rs", rev = "6da17c385c86989a8302eaca1c457bb89d5a6701" }
+opensubsonic = { git = "https://github.com/sonorahq/opensubsonic-rs", rev = "cde9bfc9af236aadf88cc65dceb50b6dab743209" }

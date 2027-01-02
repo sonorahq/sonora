@@ -37,6 +37,18 @@ The providers, playback, lyrics and everything else without an interface live in
 [sonora-core](https://github.com/sonorahq/sonora-core), which the phone apps use too. A change there
 goes to that repository first. `AGENTS.md` says how to try it in the app before it lands.
 
+### The Android app in `mobile/`
+
+It is a Tauri app with its own workspace, so the commands above do not reach it. `mobile/README.md` says
+how to set it up. Before you open a pull request that touches it, run there:
+
+```sh
+npm run check
+cd src-tauri && cargo fmt --check && cargo clippy --all-targets && cargo test
+```
+
+CI does not build it yet.
+
 ## Pull requests
 
 Open them against `main`. Commits follow [Conventional Commits](https://www.conventionalcommits.org/)

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "main",
+  "description": "What the page may ask of Tauri itself. The commands of the core need no entry.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

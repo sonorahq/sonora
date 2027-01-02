@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark of assets/icon.svg. Launchers cut the outer third of an adaptive icon away, so the mark
+     takes a little over a third of the canvas and half of what is left to see. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="116" android:viewportHeight="116">
+    <group android:translateX="26" android:translateY="26">
+        <path android:strokeColor="#FF000000" android:strokeWidth="4" android:strokeLineCap="round"
+            android:pathData="M13.3333,27.3333V36.6667M22.6667,20.3333V43.6667M32,13.3333V50.6667M41.3333,20.3333V43.6667M50.6667,27.3333V36.6667" />
+    </group>
+</vector>

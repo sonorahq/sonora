@@ -10,6 +10,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Switch between the mini player and the main window with a shortcut, M by default.
+- Listen on Android with a phone interface built from this repository.
+- Save YouTube Music, Plex and Jellyfin songs to a folder on Android.
+- Follow every download and its progress on Android.
+- Colour the Android app after the cover that plays or the artist on show.
+- Reorder and edit your playlists on Android, with recommended songs to add.
+- Pick from a row of quick picks on the Android home page.
+
+### Changed
+
+- The three-dot icon of the Solar pack is filled, as in the others.
 
 ## [1.0.0] - 2027-01-01
 

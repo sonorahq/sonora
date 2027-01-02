@@ -1,0 +1,94 @@
+/* The desktop's fonts, and its sizes one step up: a phone is held closer but touched with a thumb. */
+@font-face { font-family: Inter; font-weight: 400; src: url("../../assets/fonts/Inter-Regular.ttf"); }
+@font-face { font-family: Inter; font-weight: 500; src: url("../../assets/fonts/Inter-Medium.ttf"); }
+@font-face { font-family: Inter; font-weight: 600; src: url("../../assets/fonts/Inter-SemiBold.ttf"); }
+@font-face { font-family: Inter; font-weight: 700; src: url("../../assets/fonts/Inter-Bold.ttf"); }
+@font-face {
+  font-family: Vazirmatn; font-weight: 400; src: url("../../assets/fonts/Vazirmatn-Regular.ttf");
+  unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF;
+}
+@font-face {
+  font-family: Vazirmatn; font-weight: 600; src: url("../../assets/fonts/Vazirmatn-SemiBold.ttf");
+  unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+:root {
+  --inset-top: env(safe-area-inset-top, 0px);
+  --inset-bottom: env(safe-area-inset-bottom, 0px);
+  --keyboard: 0px;
+
+  /* `Text` of crates/ui/src/metrics.rs, at a body of 15. */
+  --text-tiny: 11px;
+  --text-small: 12.5px;
+  --text-label: 13.5px;
+  --text-body: 15px;
+  --text-heading: 17px;
+  --text-large: 21px;
+  --text-title: 26px;
+  --text-display: 34px;
+
+  --control: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --control-active: color-mix(in srgb, var(--foreground) 20%, transparent);
+  --cover-outline: color-mix(in srgb, var(--foreground) 8%, transparent);
+
+  --pad: 16px;
+  --row: 60px;
+  --tabs: 68px;
+  --mini: 60px;
+  --bar: 52px;
+  /* What the tab bar, and the mini player while there is one, cover of every page. */
+  --dock: calc(var(--tabs) + var(--inset-bottom) + var(--mini-shown, 0px));
+
+  /* How an iPhone moves its pages and sheets. */
+  --glide: cubic-bezier(0.32, 0.72, 0, 1);
+  --glide-time: 520ms;
+  /* What moves by itself after a tap. Nothing pushed it, so it gathers speed before it settles. */
+  --page: cubic-bezier(0.35, 0.25, 0.15, 1);
+  /* Every change of page takes this long, between tabs as well as within one. */
+  --page-time: 380ms;
+}
+
+/* The colours of a theme are known as such, so one glides into the next. */
+@property --background { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --border { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --muted { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --muted-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --secondary { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --primary { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --primary-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --popover { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --popover-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --progress-bar { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --sidebar { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --sidebar-border { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --table-active { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --download { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --download-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+:root { --color-glide: --background 600ms, --foreground 600ms, --border 600ms, --muted 600ms, --muted-foreground 600ms, --secondary 600ms, --primary 600ms, --primary-foreground 600ms, --popover 600ms, --popover-foreground 600ms, --progress-bar 600ms, --sidebar 600ms, --sidebar-border 600ms, --table-active 600ms, --download 600ms, --download-foreground 600ms; transition: var(--color-glide); }
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body, #app { height: 100%; overflow: hidden; overscroll-behavior: none; }
+/* Nothing may scroll the app itself, as a field that gets the focus in a rising sheet would. */
+#app { position: relative; overflow: clip; }
+body {
+  background: var(--background); color: var(--foreground);
+  font: 400 var(--text-body) / 1.3 Inter, Vazirmatn, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; user-select: none; -webkit-touch-callout: none;
+}
+button, input { font: inherit; color: inherit; background: none; border: 0; outline: 0; }
+button { text-align: inherit; touch-action: manipulation; }
+img { display: block; -webkit-user-drag: none; pointer-events: none; }
+ul { list-style: none; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dim { color: var(--muted-foreground); }
+.press { transition: transform 250ms var(--glide), opacity 200ms; }
+.press:active { transform: scale(0.96); transition-duration: 100ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --glide-time: 1ms; --page-time: 1ms; }
+  :root { --color-glide: --background 0s; }
+  *, *::before, *::after { animation-duration: 1ms !important; }
+}

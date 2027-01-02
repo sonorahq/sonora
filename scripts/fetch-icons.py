@@ -31,6 +31,7 @@ MAP = {
     "chevrons-up-down": ("expand-lines", "sort-vertical-linear", "expand-up-down-line"),
     "circle-alert": ("warning-circle", "danger-circle-linear", "error-warning-line"),
     "circle-check": ("check-circle", "check-circle-linear", "checkbox-circle-line"),
+    "circle-check-filled": ("check-circle-solid", "check-circle-bold", "checkbox-circle-fill"),
     "circle-user-round": ("profile-circle", "user-circle-linear", "account-circle-line"),
     "clipboard-paste": ("paste-clipboard", "clipboard-linear", "clipboard-line"),
     "clock": ("clock", "clock-circle-linear", "time-line"),
@@ -38,7 +39,7 @@ MAP = {
     "copy": ("copy", "copy-linear", "file-copy-line"),
     "disc-3": ("compact-disc", "vinyl-record-linear", "disc-line"),
     "download": ("download", "download-minimalistic-linear", "download-2-line"),
-    "ellipsis": ("more-horiz", "menu-dots-linear", "more-line"),
+    "ellipsis": ("more-horiz", "menu-dots-bold", "more-line"),
     "external-link": ("open-new-window", "square-top-down-linear", "external-link-line"),
     "file-music": (None, "music-library-2-linear", "file-music-line"),
     "folder-open": ("folder", "folder-open-linear", "folder-open-line"),
@@ -53,10 +54,12 @@ MAP = {
     "heart-filled": ("heart-solid", "heart-bold", "heart-3-fill"),
     "heart-off": (None, None, None),
     "house": ("home-simple", "home-linear", "home-4-line"),
+    "house-filled": (None, "home-bold", "home-4-fill"),
     "info": ("info-circle", "info-circle-linear", "information-line"),
     "key": ("key", "key-linear", "key-2-line"),
     "layout-grid": ("view-grid", "widget-linear", "layout-grid-line"),
     "library-big": ("book-stack", "library-linear", "book-shelf-line"),
+    "library-big-filled": ("book-solid", "library-bold", "book-shelf-fill"),
     "link": ("link", "link-linear", "link"),
     "list": ("list", "list-linear", "list-unordered"),
     "list-end": (None, "list-arrow-down-linear", None),
@@ -71,6 +74,7 @@ MAP = {
     "minimize": ("collapse", "minimize-square-3-linear", "fullscreen-exit-line"),
     "mic-off": ("microphone-mute", None, "mic-off-line"),
     "mic-vocal": ("microphone", "microphone-linear", "mic-2-line"),
+    "mic-vocal-filled": ("microphone-solid", "microphone-bold", "mic-2-fill"),
     "monitor": ("computer", "monitor-linear", "computer-line"),
     "monitor-speaker": (None, "devices-linear", "device-line"),
     "moon": ("half-moon", "moon-linear", "moon-line"),
@@ -96,17 +100,22 @@ MAP = {
     "repeat": ("repeat", "repeat-linear", "repeat-2-line"),
     "repeat-one": ("repeat-once", "repeat-one-linear", "repeat-one-line"),
     "rotate-ccw-clock": ("clock-rotate-right", "history-linear", "history-line"),
+    "rotate-ccw-clock-filled": ("clock-solid", "clock-circle-bold", "time-fill"),
     "scissors": ("scissor", "scissors-linear", "scissors-line"),
     "search": ("search", "magnifier-linear", "search-line"),
+    "search-filled": (None, "magnifier-bold", "search-fill"),
     "send": ("send", "plain-linear", "send-plane-line"),
     "settings": ("settings", "settings-linear", "settings-3-line"),
     "shuffle": ("shuffle", "shuffle-linear", "shuffle-line"),
     "skip-back": ("skip-prev", "skip-previous-linear", "skip-back-line"),
+    "skip-back-filled": ("skip-prev-solid", "skip-previous-bold", "skip-back-fill"),
     "skip-forward": ("skip-next", "skip-next-linear", "skip-forward-line"),
+    "skip-forward-filled": ("skip-next-solid", "skip-next-bold", "skip-forward-fill"),
     "sliders-horizontal": ("control-slider", "slider-horizontal-linear", "equalizer-line"),
     "smartphone": ("smartphone-device", "smartphone-linear", "smartphone-line"),
     "speaker": (None, "speaker-linear", "speaker-line"),
     "sparkles": ("sparks", "stars-minimalistic-linear", "sparkling-line"),
+    "sparkles-filled": ("sparks-solid", "stars-minimalistic-bold", "sparkling-fill"),
     "square-plus": ("plus-square", "add-square-linear", "add-box-line"),
     "tablet": (None, "tablet-linear", "tablet-line"),
     "text-select": (None, "text-selection-linear", None),
@@ -150,6 +159,12 @@ SLASH = {
     "mic-off": "mic-vocal",
 }
 
+# Solid icons the pack does not draw, made by filling the shape of its own outline.
+FILL = {
+    "house-filled": "house",
+    "search-filled": "search",
+}
+
 GAP = 1.6
 
 TEMPLATE = (
@@ -190,6 +205,10 @@ def crossed(sheet, icon):
         f'<path d="{line}" stroke="currentColor" stroke-width="{stroke}" stroke-linecap="round"/>'
     )
     return render(sheet, {**icon, "body": body})
+
+
+def filled(sheet, icon):
+    return render(sheet, {**icon, "body": icon["body"].replace('fill="none"', 'fill="currentColor"')})
 
 
 def flipped(sheet, icon):
@@ -253,6 +272,15 @@ def main():
             if icon is None:
                 continue
             (folder / f"{name}.svg").write_text(crossed(answer, icon), encoding="utf-8")
+            written += 1
+
+        for name, source in FILL.items():
+            if name in picked:
+                continue
+            icon = icons.get(picked.get(source, ""))
+            if icon is None:
+                continue
+            (folder / f"{name}.svg").write_text(filled(answer, icon), encoding="utf-8")
             written += 1
 
         for name, source in MIRROR.items():

@@ -22,6 +22,11 @@ crates/
   webview/    a native browser window over a throwaway session, for cookie sign-ins and PO tokens
 ```
 
+`mobile/` is an Android app in Tauri, a Cargo workspace of its own over the same core. It draws in a
+web view, so the rules about gpui do not reach it, while the ones about strings, tokens, accessibility
+and generated files do. Read `mobile/AGENTS.md` before changing it; `mobile/README.md` says how it is
+built. Icons and `.ftl` files under `assets/` serve both apps, so check both when one changes.
+
 Everything without a UI toolkit lives in [sonora-core](https://github.com/sonorahq/sonora-core),
 which Sonora for iOS and Android uses too: the providers, `music`, `sound`, `engine`, `lyrics`,
 `scrobble`, `storage`, the rules of listening in `logic`, what is kept on disk in `archive` and
