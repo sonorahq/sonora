@@ -467,12 +467,9 @@ impl ArtistDetail {
         let request = self.io.spawn({
             let id = id.clone();
             async move {
+                // The last scan answers here, so only an artist no file credits has no profile.
                 if let Some(client) = local
-                    && !client
-                        .all_artists()
-                        .await?
-                        .iter()
-                        .any(|artist| artist.id == id)
+                    && client.artist_profile(id.as_str()).await.is_err()
                 {
                     return Ok(None);
                 }

@@ -72,6 +72,8 @@ struct Held {
     /// provider. The part's real rows replace them once they have all arrived.
     stale: HashSet<LibraryPart>,
     starred: Starred,
+    /// The favorite artists put on the list of a `Shape::Catalog` shelf, see `list_guests`.
+    guests: HashSet<ItemId>,
     /// Keeps the latest pending favorite edit per track in request order, with `None` for removal.
     /// A load reapplies these edits and takes over once it can read the confirmed changes.
     edits: Vec<(TrackId, Option<Track>)>,
@@ -114,6 +116,7 @@ impl Held {
             expected: HashMap::new(),
             stale: HashSet::new(),
             starred: Starred::default(),
+            guests: HashSet::new(),
             edits: Vec::new(),
             starring: false,
             starred_arrived: false,
@@ -160,6 +163,38 @@ impl Held {
         // them, so nothing is taken when there is nothing to change.
         if !edits.is_empty() {
             lay_over(&mut *favorites.tracks, edits, undated);
+        }
+    }
+
+    /// Lists the favorite artists the provider's own list leaves out, such as a guest on one song,
+    /// and takes off those that are no favorite anymore. Nothing happens while the list is still
+    /// coming in, since an artist missing from it may only be further down.
+    fn list_guests(&mut self) {
+        let part = LibraryPart::Artists;
+        if !self.shape.is_catalog() || (self.awaited.contains(&part) && !self.stale.contains(&part))
+        {
+            return;
+        }
+        let LibraryState::Ready(ready) = &mut self.state else {
+            return;
+        };
+        let favorites = &self.starred.artists;
+        // Taking the rows for writing may copy them, so they are left alone without a change.
+        if self.guests.iter().any(|id| !favorites.holds(id)) {
+            let guests = &mut self.guests;
+            ready
+                .artists
+                .retain(|artist| favorites.holds(&artist.id) || !guests.remove(&artist.id));
+        }
+        let missing: Vec<SavedArtist> = favorites
+            .iter()
+            .filter(|artist| !ready.artists.holds(&artist.id))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            self.guests
+                .extend(missing.iter().map(|artist| artist.id.clone()));
+            ready.artists.extend(missing);
         }
     }
 
@@ -2501,7 +2536,8 @@ impl Library {
     }
 
     fn set_artist_saved(&mut self, artist: SavedArtist, saved: bool) {
-        let Some(favorites) = self.held_mut(Shelf::of(&artist.id)).favorites_mut() else {
+        let shelf = Shelf::of(&artist.id);
+        let Some(favorites) = self.held_mut(shelf).favorites_mut() else {
             return;
         };
         let artists = favorites.artists;
@@ -2510,6 +2546,7 @@ impl Library {
             false => artists.retain(|known| known.id != artist.id),
             _ => {}
         }
+        self.held_mut(shelf).list_guests();
     }
 
     /// Creates a playlist called `name` and fills it with `addition`, which may be empty. The
@@ -5120,6 +5157,10 @@ impl Library {
                     held.reapply_edits();
                 }
                 settle(&mut held.state, &mut held.awaited, part, shelf.fatal());
+                if part == LibraryPart::Artists {
+                    held.guests.clear();
+                    held.list_guests();
+                }
                 this.keep(shelf, Kind::Listed, part, cx);
                 cx.notify();
             })
@@ -5204,6 +5245,9 @@ impl Library {
                 held.starred_arrived = true;
                 held.reapply_edits();
             }
+            if part == LibraryPart::Artists {
+                held.list_guests();
+            }
             self.keep(shelf, Kind::Starred, part, cx);
         }
         cx.notify();
@@ -5270,6 +5314,35 @@ mod tests {
     use music::{InputSource, MusicProvider, PromptSink, ProviderSession, SignIn};
 
     use super::*;
+
+    #[test]
+    fn a_favorite_the_catalog_leaves_out_is_listed_while_it_is_one() {
+        let artist = |name: &str| SavedArtist {
+            id: ItemId::local(name),
+            name: name.to_owned(),
+            ..SavedArtist::default()
+        };
+        let names = |held: &Held| -> Vec<String> {
+            let artists = held.state.artists().iter();
+            artists.map(|artist| artist.name.clone()).collect()
+        };
+        let mut held = Held::empty(Shape::Catalog(Catalog::Fixed));
+        held.awaited = vec![LibraryPart::Artists];
+        held.starred.artists = vec![artist("Lead"), artist("Guest")].into();
+        extend(&mut held.state, Landed::Artists(Ok(vec![artist("Other")])));
+        held.list_guests();
+        assert_eq!(names(&held), ["Other"], "the list is still coming in");
+
+        extend(&mut held.state, Landed::Artists(Ok(vec![artist("Lead")])));
+        held.awaited.clear();
+        held.list_guests();
+        held.list_guests();
+        assert_eq!(names(&held), ["Other", "Lead", "Guest"]);
+
+        held.starred.artists = Vec::new().into();
+        held.list_guests();
+        assert_eq!(names(&held), ["Other", "Lead"]);
+    }
 
     #[tokio::test]
     async fn local_add_uses_the_snapshot_after_the_write() {

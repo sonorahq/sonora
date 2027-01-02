@@ -13,6 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lyrics show the instrumental break dots after the last line too.
 - Find Japanese and Chinese music in your library by typing romaji or pinyin.
 
+### Changed
+
+- Local artists list only album artists and favorites, without guests on songs.
+
 ## [1.0.0] - 2027-01-01
 
 ### Added
