@@ -49,6 +49,8 @@ pub struct Scroller {
     reflowed: bool,
     /// The child held where it stands on screen in place of what is at the top.
     keep: Option<usize>,
+    /// Where along the region the kept child stands when the region resizes or moves.
+    pin: Option<f32>,
     /// The key each direct child anchors its hold by, when it is not the child's position.
     keys: Option<Vec<usize>>,
     /// Chrome laid over the region where it stands rather than scrolled with the content.
@@ -78,6 +80,7 @@ impl Scroller {
             hold: None,
             reflowed: false,
             keep: None,
+            pin: None,
             keys: None,
             overlay: None,
             snap_past: None,
@@ -109,6 +112,13 @@ impl Scroller {
     /// top, when a held region reflows. Lyrics keep the line being sung in view this way.
     pub fn keep(mut self, place: Option<usize>) -> Self {
         self.keep = place;
+        self
+    }
+
+    /// Holds the kept child at `share` of the region's height when the region resizes or moves,
+    /// as the lyrics sheet keeps the verse being sung on its pin while the panel changes.
+    pub fn pin(mut self, share: f32) -> Self {
+        self.pin = Some(share);
         self
     }
 
@@ -255,6 +265,7 @@ impl RenderOnce for Scroller {
             hold,
             reflowed,
             keep,
+            pin,
             keys,
             overlay,
             snap_past,
@@ -348,11 +359,17 @@ impl RenderOnce for Scroller {
             surface = surface.layer_translate(presentation);
         }
         let surface = match hold {
-            Some(active) => Hold::new(held_id, Axis::Vertical, &scroll, surface)
-                .active(active)
-                .reflowed(reflowed)
-                .keep(keep.map(child_key))
-                .into_any_element(),
+            Some(active) => {
+                let hold = Hold::new(held_id, Axis::Vertical, &scroll, surface)
+                    .active(active)
+                    .reflowed(reflowed)
+                    .keep(keep.map(child_key));
+                match pin {
+                    Some(share) => hold.pin(share),
+                    None => hold,
+                }
+                .into_any_element()
+            }
             None => surface.into_any_element(),
         };
 

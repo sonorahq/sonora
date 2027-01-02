@@ -1861,6 +1861,9 @@ impl LyricsSheet {
         let sheet = Scroller::new("lyrics", &self.verse_bar)
             .hold_while(hold)
             .keep(kept)
+            // The fullscreen sheet pins the sung line itself, so keep it on that pin while the
+            // panel resizes or its top moves as the controls sleep or wake.
+            .when(!self.panel.titled, |this| this.pin(PIN))
             .keys(keys)
             .reflowed(rewrapped)
             .bottom_inset(bottom_inset)

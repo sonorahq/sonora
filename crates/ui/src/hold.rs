@@ -24,6 +24,9 @@ pub struct Hold {
     reflowed: bool,
     /// The anchor held in place of the spot at the edge.
     keep: Option<ElementId>,
+    /// Where along the region the kept anchor stands when the region resizes or moves,
+    /// as a share of its height.
+    pin: Option<f32>,
     child: AnyElement,
     frame: Option<Rc<RefCell<Frame>>>,
 }
@@ -50,6 +53,8 @@ pub struct Run {
 #[derive(Default)]
 struct Memory {
     width: Option<Pixels>,
+    /// The origin and length of the scrolling region along its axis last frame.
+    view: Option<(Pixels, Pixels)>,
     marks: Vec<Mark>,
     kept: Option<Kept>,
 }
@@ -107,6 +112,7 @@ impl Hold {
             active: true,
             reflowed: false,
             keep: None,
+            pin: None,
             child: child.into_any_element(),
             frame: None,
         }
@@ -123,6 +129,14 @@ impl Hold {
     /// the region resized, such as text the caller wraps to the width it measured last frame.
     pub fn reflowed(mut self, reflowed: bool) -> Self {
         self.reflowed = reflowed;
+        self
+    }
+
+    /// Keeps the kept anchor at `share` of the region's height when the region resizes or moves.
+    /// The lyrics sheet uses this to hold the verse being sung on its pin while the panel around
+    /// it changes.
+    pub fn pin(mut self, share: f32) -> Self {
+        self.pin = Some(share);
         self
     }
 
@@ -250,19 +264,44 @@ impl gpui::Element for Hold {
         let global = window.with_global_id(self.id.clone(), |global, _| global.clone());
         window.with_element_state::<Memory, _>(&global, |memory, window| {
             let mut memory = memory.unwrap_or_default();
+            let view_origin = along(bounds.origin, axis);
+            let view_length = length(bounds.size, axis);
+            let view_moved = memory
+                .view
+                .replace((view_origin, view_length))
+                .is_some_and(|(origin, length)| origin != view_origin || length != view_length);
             let resized = memory
                 .width
                 .is_some_and(|width| self.reflowed || (width - bounds.size.width).abs() >= RESIZED);
-            if resized
-                && self.active
-                && let Some(depth) = depth(
+            let pinned = match (self.keep.as_ref(), self.pin) {
+                (Some(keep), Some(share)) if resized || view_moved => {
+                    pin_depth(&frame.borrow(), keep, bounds, axis, share, window).or_else(|| {
+                        resized
+                            .then(|| {
+                                depth(
+                                    &frame.borrow(),
+                                    &memory,
+                                    self.keep.as_ref(),
+                                    bounds,
+                                    &self.scroll,
+                                    window,
+                                )
+                            })
+                            .flatten()
+                    })
+                }
+                _ if resized => depth(
                     &frame.borrow(),
                     &memory,
                     self.keep.as_ref(),
                     bounds,
                     &self.scroll,
                     window,
-                )
+                ),
+                _ => None,
+            };
+            if self.active
+                && let Some(depth) = pinned
             {
                 let offset = self.scroll.offset();
                 self.scroll.set_offset(match axis {
@@ -375,6 +414,30 @@ impl gpui::Element for Held {
     }
 }
 
+/// How far into the content the kept anchor must scroll to stand at `share` of the viewport's
+/// height from its origin, with the content above the top clamped as the scroll itself would.
+fn pin_depth(
+    frame: &Frame,
+    keep: &ElementId,
+    bounds: Bounds<Pixels>,
+    axis: Axis,
+    share: f32,
+    window: &mut Window,
+) -> Option<Pixels> {
+    let anchor = frame.anchors.iter().find(|anchor| &anchor.id == keep)?;
+    let laid = window.layout_bounds(anchor.layout);
+    Some(pinned_depth(
+        along(bounds.origin, axis),
+        length(bounds.size, axis),
+        along(laid.origin, axis),
+        share,
+    ))
+}
+
+fn pinned_depth(view: Pixels, length: Pixels, anchor: Pixels, share: f32) -> Pixels {
+    (anchor - view - length * share).max(Pixels::ZERO)
+}
+
 /// How far into the content the edge has to be scrolled to stand where the last frame's marks
 /// say it stood, using this frame's layout. The innermost mark whose anchor is laid out under
 /// this hold again wins, and `None` means none is.
@@ -471,5 +534,20 @@ fn share(into: Pixels, length: Pixels) -> f32 {
     match length > Pixels::ZERO {
         true => (into / length).clamp(0., 1.),
         false => 0.,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_depth_keeps_the_anchor_at_its_share_of_the_view() {
+        let before = pinned_depth(px(100.), px(400.), px(500.), 0.3);
+        assert_eq!(before, px(280.));
+
+        let after = pinned_depth(px(0.), px(500.), px(500.), 0.3);
+        assert_eq!(after, px(350.), "an expanding panel re-pins the line");
+        assert_eq!(pinned_depth(px(0.), px(500.), px(100.), 0.3), px(0.));
     }
 }
