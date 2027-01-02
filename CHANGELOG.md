@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Choose a music note as the system tray icon.
 - Switch between the mini player and the main window with a shortcut, M by default.
 - Lyrics show the instrumental break dots after the last line too.
 - Find Japanese and Chinese music in your library by typing romaji or pinyin.

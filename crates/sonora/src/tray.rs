@@ -2,6 +2,8 @@
 mod native;
 #[cfg(target_os = "linux")]
 mod sni;
+#[cfg(any(windows, test))]
+mod windows_note;
 
 use std::sync::Arc;
 
@@ -18,6 +20,19 @@ use tokio::sync::mpsc::{self, UnboundedReceiver};
 use native::Icon;
 #[cfg(target_os = "linux")]
 use sni::Icon;
+
+const MUSIC_NOTE: [&[u8]; 2] = [
+    artwork!("tray/music-note-18.png"),
+    artwork!("tray/music-note-36.png"),
+];
+
+/// Larger pixmaps for Windows and Linux, kept out of the macOS 18-point image.
+#[cfg(any(windows, target_os = "linux", test))]
+const MUSIC_NOTE_LARGE: [&[u8]; 3] = [
+    artwork!("tray/music-note-48.png"),
+    artwork!("tray/music-note-64.png"),
+    artwork!("tray/music-note-96.png"),
+];
 
 const CAPTION_LIMIT: usize = 26;
 
@@ -186,10 +201,14 @@ impl Tray {
         tray
     }
 
-    /// Puts the icon in the tray, or takes it out, following `tray_icon` alone. An icon that cannot
-    /// be placed turns `tray_icon` off and says so.
+    /// Updates the tray artwork and visibility from settings. A failed placement turns the
+    /// visibility setting off and says so.
     fn place(&mut self, cx: &mut Context<Self>) {
-        let placed = Sonora::global(cx).settings.read(cx).tray_icon();
+        let settings = Sonora::global(cx).settings.read(cx);
+        let placed = settings.tray_icon();
+        if let Err(error) = self.icon.set_style(settings.tray_icon_style()) {
+            log::warn!("tray: cannot change the tray icon style: {error:#}");
+        }
         if placed == self.placed {
             return;
         }

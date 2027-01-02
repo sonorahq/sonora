@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString};
 use i18n::{Language, t};
 use router::Screen;
-use state::Source;
+use state::{Source, TrayIconStyle};
 use ui::{MenuItem, Picker, Switch};
 
 use super::Row;
@@ -24,7 +24,12 @@ impl SettingsView {
                 Slot::Language,
             ]),
             Group::new("settings-group-window")
-                .rows([Slot::Tray, Slot::TrayIcon, Slot::NowPlayingOnFileOpen])
+                .rows([
+                    Slot::Tray,
+                    Slot::TrayIcon,
+                    Slot::TrayIconStyle,
+                    Slot::NowPlayingOnFileOpen,
+                ])
                 .rows(taskbar_slots()),
             Group::new("settings-group-context-menus").rows([Slot::AdaptiveMenu]),
         ]
@@ -239,6 +244,34 @@ impl SettingsView {
             })),
         )
         .into_any_element()
+    }
+
+    /// Chooses the tray artwork independently of whether the item is currently visible.
+    pub(super) fn tray_icon_style_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = self.settings.read(cx).tray_icon_style();
+        let label = |style| match style {
+            TrayIconStyle::Sonora => t!("settings-tray-icon-sonora"),
+            TrayIconStyle::MusicNote => t!("settings-tray-icon-music-note"),
+        };
+        let picker = Picker::new("tray-icon-style", &self.popovers, label(chosen))
+            .width(Picker::NARROW)
+            .items(
+                [
+                    ("sonora", TrayIconStyle::Sonora),
+                    ("music-note", TrayIconStyle::MusicNote),
+                ]
+                .map(|(id, style)| {
+                    MenuItem::new(id, label(style))
+                        .selected(chosen == style)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.settings
+                                .update(cx, |settings, cx| settings.set_tray_icon_style(style, cx));
+                            this.popovers.close();
+                            cx.notify();
+                        }))
+                }),
+            );
+        Row::picker(t!("settings-tray-icon-style"), picker).into_any_element()
     }
 
     pub(super) fn now_playing_on_file_open_row(&self, cx: &mut Context<Self>) -> AnyElement {
