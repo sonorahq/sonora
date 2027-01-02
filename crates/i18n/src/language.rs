@@ -16,6 +16,7 @@ pub enum Language {
     French,
     Italian,
     Indonesian,
+    Malay,
     Japanese,
     Korean,
     Russian,
@@ -33,7 +34,7 @@ pub enum Language {
 }
 
 impl Language {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::English,
         Self::German,
         Self::Spanish,
@@ -41,6 +42,7 @@ impl Language {
         Self::French,
         Self::Italian,
         Self::Indonesian,
+        Self::Malay,
         Self::Japanese,
         Self::Korean,
         Self::Russian,
@@ -59,13 +61,15 @@ impl Language {
 
     pub fn id(self) -> &'static str {
         match self {
-            Self::English => "en-US",
+            Self::English
+            | Self::Malay => "en-US",
             Self::German => "de",
             Self::Spanish => "es",
             Self::Catalan => "ca",
             Self::French => "fr",
             Self::Italian => "it",
             Self::Indonesian => "id",
+            Self::Malay => "ms",
             Self::Japanese => "ja",
             Self::Korean => "ko",
             Self::Russian => "ru",
@@ -85,13 +89,15 @@ impl Language {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::English => "English",
+            Self::English
+            | Self::Malay => "English",
             Self::German => "Deutsch",
             Self::Spanish => "Español",
             Self::Catalan => "Català",
             Self::French => "Français",
             Self::Italian => "Italiano",
             Self::Indonesian => "Bahasa Indonesia",
+            Self::Malay => "Bahasa Melayu",
             Self::Japanese => "日本語",
             Self::Korean => "한국어",
             Self::Russian => "Русский",
@@ -119,6 +125,7 @@ impl Language {
     pub fn decimal_separator(self) -> char {
         match self {
             Self::English
+            | Self::Malay
             | Self::Japanese
             | Self::Korean
             | Self::ChineseSimplified
@@ -167,13 +174,15 @@ impl Language {
 
     pub(crate) fn tag(self) -> LanguageIdentifier {
         match self {
-            Self::English => langid!("en-US"),
+            Self::English
+            | Self::Malay => langid!("en-US"),
             Self::German => langid!("de"),
             Self::Spanish => langid!("es"),
             Self::Catalan => langid!("ca"),
             Self::French => langid!("fr"),
             Self::Italian => langid!("it"),
             Self::Indonesian => langid!("id"),
+            Self::Malay => langid!("ms"),
             Self::Japanese => langid!("ja"),
             Self::Korean => langid!("ko"),
             Self::Russian => langid!("ru"),
