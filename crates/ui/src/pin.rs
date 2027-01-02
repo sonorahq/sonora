@@ -10,9 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::drag::Ghost;
 
-/// The id every liked songs pin carries.
-const LIKED_ID: &str = "liked";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PinKind {
@@ -111,6 +108,9 @@ pub struct Pin {
 }
 
 impl Pin {
+    /// The id every liked songs pin carries.
+    pub const LIKED_ID: &str = "liked";
+
     pub fn new(kind: PinKind, id: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
             kind,
@@ -126,7 +126,7 @@ impl Pin {
     pub fn liked() -> Self {
         Self::new(
             PinKind::Liked,
-            LIKED_ID,
+            Self::LIKED_ID,
             i18n::lookup("library-liked-songs", None).to_string(),
         )
     }

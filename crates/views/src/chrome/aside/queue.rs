@@ -859,10 +859,15 @@ impl QueuePanel {
     /// The name and page of the collection the current track was queued from. `None` for a track
     /// added on its own or an origin without a name, so the header shows no source.
     fn playing_from(
-        &self,
         origin: &state::Origin,
-        cx: &App,
+        shape: impl FnOnce() -> Shape,
     ) -> Option<(SharedString, Destination)> {
+        if origin.whence == Whence::Saved && origin.id.as_str() == Pin::LIKED_ID {
+            return Some((
+                t!("library-liked-songs"),
+                Destination::Library(LibraryTab::LikedSongs),
+            ));
+        }
         let id = SharedString::from(origin.id.text());
         let place = match origin.whence {
             Whence::Album => Destination::Album(id),
@@ -877,7 +882,7 @@ impl QueuePanel {
             Whence::Station => Destination::Home,
         };
         let name = match origin.whence {
-            Whence::Saved => match Sonora::global(cx).library.read(cx).shape(Shelf::Streaming) {
+            Whence::Saved => match shape() {
                 Shape::Saved => t!("library-liked-songs"),
                 Shape::Catalog(_) => t!("nav-songs"),
             },
@@ -900,9 +905,11 @@ impl QueuePanel {
         cx: &mut Context<Self>,
     ) -> gpui::UniformList {
         let (editable, own) = (listing.editable(), listing.is_own());
-        let from = listing
-            .origin(cx)
-            .and_then(|origin| self.playing_from(&origin, cx));
+        let from = listing.origin(cx).and_then(|origin| {
+            Self::playing_from(&origin, || {
+                Sonora::global(cx).library.read(cx).shape(Shelf::Streaming)
+            })
+        });
         let drop_gap = self.drop_gap;
         let upcoming = sections.upcoming;
         let audible = listing.playing;
@@ -1235,7 +1242,20 @@ fn source_link(name: SharedString, to: Destination, cx: &App) -> impl IntoElemen
 
 #[cfg(test)]
 mod tests {
-    use super::Picked;
+    use super::*;
+
+    #[test]
+    fn catalog_favorites_link_back_to_the_pin_while_songs_keep_their_source() {
+        let shape = Shape::Catalog(music::Catalog::Fixed);
+        assert_eq!(
+            QueuePanel::playing_from(&state::liked_origin(), || shape).unwrap(),
+            (t!("library-liked-songs"), Destination::from(&Pin::liked()))
+        );
+        assert_eq!(
+            QueuePanel::playing_from(&state::Origin::saved(), || shape).unwrap(),
+            (t!("nav-songs"), Destination::Library(LibraryTab::Songs))
+        );
+    }
 
     fn listing(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| (*id).to_owned()).collect()

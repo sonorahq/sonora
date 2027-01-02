@@ -14,7 +14,7 @@ use gpui::{
     Point, Render, ScrollHandle, SharedString, Stateful, svg,
 };
 use gpui::{Window, div, px};
-use music::{ItemId, Shape, Track};
+use music::{ItemId, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
     Addition, AppSettings, Item, Leaving, Library, PinOrigin as _, PinSort, Pins, Playback,
@@ -833,14 +833,11 @@ impl SidebarLeft {
         }
     }
 
-    /// What a moved song leaves. The favorites count only on a `Shape::Saved` shelf, since a
-    /// catalog page lists every song.
+    /// What a moved song leaves, excluding the target itself and read-only playlists.
     fn leaves(&self, song: &Pin, target: &ItemId, cx: &App) -> Option<Leaving> {
         let library = self.library.read(cx);
-        match leaving(song.origin.as_ref()?)? {
-            Leaving::Liked => {
-                (library.shape(Shelf::Streaming) == Shape::Saved).then_some(Leaving::Liked)
-            }
+        match leaving(song.origin.as_ref()?, library.shape(Shelf::Streaming))? {
+            Leaving::Liked => Some(Leaving::Liked),
             Leaving::Playlist(id) => {
                 (id != *target && library.is_editable(&id)).then_some(Leaving::Playlist(id))
             }

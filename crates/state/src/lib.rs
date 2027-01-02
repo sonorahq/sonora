@@ -120,7 +120,9 @@ pub use outputs::Outputs;
 pub use panels::{Item, Panels, Slot, Variant};
 pub use people::People;
 pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
-pub use playback::{PinOrigin, Playback, PlaybackState, PositionTick, ScrubTick, Unreachable};
+pub use playback::{
+    PinOrigin, Playback, PlaybackState, PositionTick, ScrubTick, Unreachable, liked_origin,
+};
 pub use playback_status::PlaybackStatus;
 pub use portraits::Portraits;
 pub use profile::{Followed, Profile};

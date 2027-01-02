@@ -174,10 +174,12 @@ impl Section {
     }
 }
 
-/// The queue origin of a song played from the library: the streaming favorites while the
-/// streaming shelf has songs, and the local files once it is only those.
-fn origin(library: &Library) -> Origin {
-    match library.state(Shelf::Streaming).tracks().is_empty() {
+/// Songs keeps its usual origin even when it blends local files with streaming tracks.
+fn origin(section: Section, streaming: &[Track]) -> Origin {
+    if section == Section::LikedSongs {
+        return state::liked_origin();
+    }
+    match streaming.is_empty() {
         true => Origin::local(),
         false => Origin::saved(),
     }
@@ -329,11 +331,10 @@ impl LibraryView {
                 .from({
                     let library = library.clone();
                     move |cx| {
-                        Some(if liked {
-                            Origin::saved()
-                        } else {
-                            origin(library.read(cx))
-                        })
+                        Some(origin(
+                            section,
+                            library.read(cx).state(Shelf::Streaming).tracks(),
+                        ))
                     }
                 })
                 .with_liked(library.clone())
@@ -1734,6 +1735,53 @@ fn deck_heights(rows: &[DeckRow], tile: Pixels, heading: Pixels) -> Vec<Pixels> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn favorites_start_instead_of_toggling_a_mixed_songs_queue() {
+        use logic::queue::Order;
+        use state::{PinOrigin as _, PlaybackStatus};
+
+        let favorite = Track {
+            id: Some(TrackId::Provider("favorite".into())),
+            playable: true,
+            ..Track::default()
+        };
+        let local = Track {
+            id: Some(TrackId::Local("/music/local.flac".into())),
+            playable: true,
+            ..Track::default()
+        };
+        let streaming = [favorite];
+        let songs = origin(Section::Songs, &streaming);
+        let liked = origin(Section::LikedSongs, &streaming);
+        let mut queue = Order::new(false);
+        queue.start(
+            Joined::new(&streaming, &[local]).to_vec(),
+            0,
+            Some(songs.clone()),
+        );
+        assert_eq!(queue.upcoming().len(), 1);
+        let status = |queue: &Order<Origin>| PlaybackStatus {
+            track: queue.current().and_then(|track| track.id.clone()),
+            control: Some(true),
+            origin: queue.origin().cloned(),
+            awaited: None,
+        };
+        assert_eq!(status(&queue).playing_from(&songs), Some(true));
+        assert_eq!(status(&queue).playing_from(&liked), None);
+        queue.start(streaming.to_vec(), 0, Some(liked));
+        assert_eq!(queue.upcoming().len(), 0);
+        assert_eq!(status(&queue).playing_from(&songs), None);
+        assert_eq!(
+            status(&queue).playing_from(&Pin::liked().plays().unwrap()),
+            Some(true)
+        );
+        let mut paused = status(&queue);
+        paused.control = Some(false);
+        assert_eq!(paused.playing_from(&state::liked_origin()), Some(false));
+        assert_eq!(paused.playing_from(&songs), None);
+        assert_eq!(origin(Section::Songs, &[]), Origin::local());
+    }
 
     #[test]
     fn card_anchor_follows_a_repacked_row() {

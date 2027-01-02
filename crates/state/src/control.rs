@@ -1473,7 +1473,11 @@ fn wire_origin(origin: &Origin) -> wire::Origin {
     };
     wire::Origin {
         kind,
-        id: origin.id.to_string(),
+        // The Favorites pin has a desktop queue identity, not a provider id.
+        id: match origin.whence {
+            Whence::Saved => String::new(),
+            _ => origin.id.to_string(),
+        },
         name: origin.name.as_ref().map(ToString::to_string),
     }
 }
@@ -1676,6 +1680,14 @@ mod tests {
     use music::{LyricsLine, RomanizedText};
 
     use super::*;
+
+    #[test]
+    fn favorites_keep_the_same_cli_origin_as_saved_songs() {
+        assert_eq!(
+            wire_origin(&crate::liked_origin()),
+            wire_origin(&Origin::saved())
+        );
+    }
 
     #[test]
     fn queue_position_one_uses_the_next_placement() {

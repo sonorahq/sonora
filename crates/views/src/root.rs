@@ -911,7 +911,7 @@ impl Root {
                 Box::new(move |cx| {
                     library
                         .read(cx)
-                        .waiting_for_liked_tracks(Shelf::Streaming, cx)
+                        .refreshing_liked_tracks(Shelf::Streaming, cx)
                 })
             }
             Destination::Library(_) => {

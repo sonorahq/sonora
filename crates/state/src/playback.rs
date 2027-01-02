@@ -221,6 +221,12 @@ struct Slide {
     sent: Option<Instant>,
 }
 
+/// The Favorites pin and its page share a saved collection. The combined Songs table
+/// keeps the empty saved id so the two play buttons never toggle one another.
+pub fn liked_origin() -> Origin {
+    Origin::of(Whence::Saved, music::ItemId::provider(Pin::LIKED_ID))
+}
+
 /// What a pin plays.
 pub trait PinOrigin {
     /// The origin the pin plays as, or `None` for a folder, which holds playlists rather than
@@ -236,7 +242,7 @@ impl PinOrigin for Pin {
             PinKind::Playlist => Origin::playlist(stored()),
             PinKind::Artist => Origin::artist(stored()),
             PinKind::Song => Origin::radio(&crate::pinned_track(self)),
-            PinKind::Liked => Origin::saved(),
+            PinKind::Liked => liked_origin(),
             // A station is tuned in rather than fetched, so its origin is one nothing loads, and
             // its address serves only to tell two stations apart
             PinKind::Radio => Origin::of(Whence::Local, stored()),

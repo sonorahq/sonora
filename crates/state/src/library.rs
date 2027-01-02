@@ -2007,6 +2007,12 @@ impl Library {
         }
     }
 
+    /// A stalled read still has no rows to show, but must allow a manual reload.
+    pub fn refreshing_liked_tracks(&self, shelf: Shelf, cx: &App) -> bool {
+        self.waiting_for_liked_tracks(shelf, cx)
+            && (Network::downloads_only(shelf, cx) || self.held(shelf).loading())
+    }
+
     /// Why the favorite songs could not load, independent of a catalog's full song list.
     pub fn liked_tracks_problem(&self, shelf: Shelf) -> Option<&str> {
         let held = self.held(shelf);
@@ -5473,6 +5479,30 @@ mod tests {
             slug,
             stored: AtomicBool::new(true),
         })
+    }
+
+    #[gpui::test]
+    fn a_stalled_favorites_read_allows_manual_refresh(cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let cache = storage::Cache::at(root.path().join("cache.sqlite"));
+        let io = Io::new().unwrap();
+        let settings = cx.new(|_| crate::AppSettings::kept_in(root.path()));
+        let session =
+            cx.new(|cx| Session::new(Vec::new(), account("local"), settings, io.clone(), cx));
+        let library = cx.new(|cx| Library::new(session, io, cache, cx));
+        library.update(cx, |library, cx| {
+            let shelf = Shelf::Streaming;
+            let held = library.held_mut(shelf);
+            held.clear(Shape::Catalog(music::Catalog::Fixed));
+            held.starring = true;
+            held.started = Some(Instant::now());
+            held.tasks
+                .push(cx.spawn(async |_, _| std::future::pending().await));
+            assert!(library.refreshing_liked_tracks(shelf, cx));
+            library.held_mut(shelf).started = Some(Instant::now() - LOAD_PATIENCE);
+            assert!(library.waiting_for_liked_tracks(shelf, cx));
+            assert!(!library.refreshing_liked_tracks(shelf, cx));
+        });
     }
 
     #[gpui::test]
