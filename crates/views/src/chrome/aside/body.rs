@@ -60,7 +60,7 @@ pub(super) struct ScrollerLook {
 pub(super) enum Item {
     /// A row far off screen, which only takes its height.
     Spare(Pixels),
-    /// The melody break before a line, while its dots show.
+    /// The melody break before a line or after the last one, while its dots show.
     Break(BreakItem),
     /// A melody break that is not playing, which takes no room.
     Folded,
@@ -70,7 +70,8 @@ pub(super) enum Item {
     Credit(CreditItem),
 }
 
-/// The melody break before the line `index`, standing at `row` of the sheet while its dots show.
+/// The melody break before the line `index`, one past the last for an outro, standing at `row` of
+/// the sheet while its dots show.
 #[derive(Clone, PartialEq)]
 pub(super) struct BreakItem {
     pub(super) index: usize,

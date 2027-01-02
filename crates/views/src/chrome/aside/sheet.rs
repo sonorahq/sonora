@@ -39,11 +39,11 @@ use super::stirs::{LineState, Stir, Tempo};
 use super::verse::{
     Drag, Haze as _, LANE_GAP_REM, LaidRows, RowSlot, Wrapped, active_instrumental,
     active_lyrics_row, active_verse_size, adrift, anchored_lyrics_offset, elapsed,
-    fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_gap_before,
-    karaoke_lane, lag_spring, lanes_room, letter_rise, lyric_row_count, lyrics_frame_scale,
-    lyrics_parts, lyrics_wrap_rows, plain_lyrics, primary_karaoke_visible, ramp,
-    reads_right_to_left, secondary_lyrics_lane, stepped, stepped_size, sung_line,
-    under_lyrics_lane, verse_gap, verse_sizes, wordless,
+    fixed_lyrics_lane, font_key, has_right_to_left, hugs_end, instrumental_break, karaoke_lane,
+    lag_spring, lanes_room, letter_rise, lyric_row_count, lyrics_frame_scale, lyrics_parts,
+    lyrics_wrap_rows, plain_lyrics, primary_karaoke_visible, ramp, reads_right_to_left,
+    secondary_lyrics_lane, stepped, stepped_size, sung_line, under_lyrics_lane, verse_gap,
+    verse_sizes, wordless,
 };
 use super::words::{WordViews, Words};
 use super::{PanelFrame, PanelHeader};
@@ -933,6 +933,8 @@ impl LyricsSheet {
         let mirrored = lyrics
             .current()
             .is_some_and(|hit| reads_right_to_left(&hit.lyrics, reading));
+        // how long the song is, which is where the break after the last line ends
+        let (_, total) = self.playback.read(cx).shown_time(cx);
         let lines = match (&state, lyrics.current().map(|hit| &hit.lyrics)) {
             (LyricsState::Ready, Some(music::Lyrics::Synced { lines })) => Some(lines.clone()),
             _ => None,
@@ -1021,9 +1023,9 @@ impl LyricsSheet {
             let cuts = std::mem::take(&mut self.break_cuts);
             let cuts = cuts.into_iter().filter_map(|(mut stand, at)| {
                 let lines = lines.as_deref().unwrap_or_default();
-                stand.line = (0..lines.len()).find(|&index| {
-                    lines[index].start.abs_diff(stand.span.end) <= BREAK_SAME
-                        && instrumental_gap_before(lines, index) >= INSTRUMENTAL_BREAK
+                stand.line = (0..=lines.len()).find(|&index| {
+                    instrumental_break(lines, index, total)
+                        .is_some_and(|span| span.end.abs_diff(stand.span.end) <= BREAK_SAME)
                 })?;
                 Some((stand, at))
             });
@@ -1058,7 +1060,7 @@ impl LyricsSheet {
                 }
             }
             self.scrubbed = held;
-            let live = active_lyrics_row(lines, position);
+            let live = active_lyrics_row(lines, position, total);
             let focus = match self.pinning {
                 Some(row) if Some(row) != live => Some(row),
                 _ => {
@@ -1075,7 +1077,7 @@ impl LyricsSheet {
                 self.lyrics.read(cx).current().map(|hit| &hit.lyrics),
                 Some(music::Lyrics::Plain { .. })
             )
-            && !self.playback.read(cx).shown_time(cx).1.is_zero();
+            && !total.is_zero();
         match plain && self.settings.read(cx).scroll_plain_lyrics() {
             true => self.scroll_plain(place, window, cx),
             false if lines.is_none() => {
@@ -1147,7 +1149,7 @@ impl LyricsSheet {
         let mut items: Vec<Item> = Vec::new();
         let mut body = match (&lines, &state) {
             (Some(lines), _) => {
-                let active_line = sung_line(lines, position);
+                let active_line = sung_line(lines, position, total);
                 sweeps = singing
                     && karaoke_effects
                     && lines.iter().enumerate().any(|(index, line)| {
@@ -1159,8 +1161,9 @@ impl LyricsSheet {
                     true => self.leads.settle(active_line),
                     false => self.leads.follow(active_line),
                 }
-                let instrumental_line = active_instrumental(lines, position);
-                let break_end = instrumental_line.map(|line| lines[line].start);
+                let instrumental_line = active_instrumental(lines, position, total);
+                let break_end =
+                    instrumental_line.map(|line| lines.get(line).map_or(total, |line| line.start));
                 let same_break =
                     |end: Duration| break_end.is_some_and(|now| now.abs_diff(end) <= BREAK_SAME);
                 // A break that stops playing takes its room with it and moves the lines after it,
@@ -1225,16 +1228,14 @@ impl LyricsSheet {
                     self.rewritten.clear();
                 }
 
-                for (index, line) in lines.iter().enumerate() {
-                    let gap = instrumental_gap_before(lines, index);
-                    let instrumental_start = line.start.saturating_sub(gap);
+                for index in 0..=lines.len() {
                     // whatever the pointer rests on comes back into focus
                     let clearing = |touch: Touch, depth: f32| match (touch.waking, touch.settling) {
                         (true, _) => 0.,
                         (false, true) => depth * sharpen,
                         (false, false) => depth,
                     };
-                    if gap >= INSTRUMENTAL_BREAK {
+                    if let Some(span) = instrumental_break(lines, index, total) {
                         let notes_touch = self.touch(Warm::Break(index), sharpen, sink);
                         let notes_row = items.len();
                         self.settled.push(false);
@@ -1242,13 +1243,17 @@ impl LyricsSheet {
                             .break_seen
                             .filter(|_| instrumental_line == Some(index))
                             .map(|(_, at)| at.elapsed());
-                        let span = instrumental_start..line.start;
+                        let instrumental_start = span.start;
+                        let outro = index == lines.len();
+                        // a song may run on a little past the length it gives
+                        let position = position.min(span.end);
                         let interlude = match seen {
                             Some(seen) => {
                                 let shown = seen.min(position.saturating_sub(instrumental_start));
                                 self.break_stand = Some(Stand {
                                     line: index,
                                     span: span.clone(),
+                                    outro,
                                     position,
                                     shown,
                                     drawn: Instant::now(),
@@ -1261,6 +1266,7 @@ impl LyricsSheet {
                                 }
                                 Some(Interlude {
                                     span,
+                                    outro,
                                     position,
                                     shown,
                                     moving: animations,
@@ -1329,6 +1335,10 @@ impl LyricsSheet {
                         }
                     }
 
+                    // past the last line there is only the break that runs on to the song's end
+                    let Some(line) = lines.get(index) else {
+                        break;
+                    };
                     let row = items.len();
                     let along = laid_rows.along(row, view, drag.downward);
                     let drift = self.dragged(row, along, drag);
@@ -1551,7 +1561,7 @@ impl LyricsSheet {
         }
 
         let (over, under) = match &lines {
-            Some(lines) => self.verse_slack(lyric_row_count(lines), &slots, window, cx),
+            Some(lines) => self.verse_slack(lyric_row_count(lines, total), &slots, window, cx),
             None => (px(REST), px(REST)),
         };
         // A sheet following the sung line holds that line in place when it reflows, in the same

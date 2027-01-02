@@ -116,6 +116,9 @@ const PACE_LEAST: f32 = 10.;
 /// The furthest the fill may fall behind the singing while it keeps to the pace limit. A word
 /// that would need more runs faster instead.
 const PACE_LAG: Duration = Duration::from_millis(400);
+/// How close to the end of the song a line may be closed to count as closed along with it, since
+/// services round the length of a song to a second.
+const CLOSED_WITH_SONG: Duration = Duration::from_secs(1);
 /// How far past the ends of a karaoke row its outer slices reach, relative to the verse size, so
 /// a glyph hanging over the start or end of the row is never clipped.
 const SLICE_BLEED: f32 = 0.5;
@@ -1804,51 +1807,85 @@ pub(super) fn progress_between(start: Duration, end: Duration, position: Duratio
     ((position - start).as_secs_f32() / span).clamp(0., 1.)
 }
 
-pub(super) fn instrumental_gap_before(lines: &[LyricsLine], index: usize) -> Duration {
-    let start = lines[index].start;
-    match index {
-        0 => start,
-        _ => {
-            let previous = &lines[index - 1];
-            start.saturating_sub(previous.sung_end().unwrap_or(previous.start))
-        }
-    }
+/// The instrumental break before line `index`, or after the last line when `index` is one past it,
+/// in a song `total` long. A pause shorter than `INSTRUMENTAL_BREAK` is none.
+pub(super) fn instrumental_break(
+    lines: &[LyricsLine],
+    index: usize,
+    total: Duration,
+) -> Option<Range<Duration>> {
+    let end = lines.get(index).map_or(total, |line| line.start);
+    let start = match index.checked_sub(1).map(|before| &lines[before]) {
+        None => Duration::ZERO,
+        Some(last) if index == lines.len() => vocals_end(last, total)?,
+        Some(before) => before.sung_end().unwrap_or(before.start),
+    };
+    (!lines.is_empty() && end.saturating_sub(start) >= INSTRUMENTAL_BREAK).then_some(start..end)
 }
 
-pub(super) fn active_instrumental(lines: &[LyricsLine], position: Duration) -> Option<usize> {
-    let next_line = lines.iter().position(|line| line.start > position)?;
-    let gap = instrumental_gap_before(lines, next_line);
-    let start = lines[next_line].start.saturating_sub(gap);
-    (gap >= INSTRUMENTAL_BREAK && position >= start).then_some(next_line)
+/// When the singing of a sheet's `last` line ends in a song `total` long, or `None` when the sheet
+/// does not say, as one that only times where its lines and words start does not.
+fn vocals_end(last: &LyricsLine, total: Duration) -> Option<Duration> {
+    // A line closed along with the song says nothing of when its last word ends.
+    let closed = last.end.filter(|end| *end + CLOSED_WITH_SONG < total);
+    let unended = last
+        .words
+        .iter()
+        .flatten()
+        .rfind(|word| !word.text.trim().is_empty())
+        .is_some_and(|word| word.end <= word.start);
+    last.sung_end()
+        .filter(|_| !unended)
+        .max(closed)
+        .filter(|end| *end > last.start)
 }
 
-pub(super) fn lyric_row_count(lines: &[LyricsLine]) -> usize {
-    lines.len()
-        + (0..lines.len())
-            .filter(|index| instrumental_gap_before(lines, *index) >= INSTRUMENTAL_BREAK)
-            .count()
+/// The line the instrumental break playing at `position` comes before, one past the last line for
+/// the break that ends a song `total` long.
+pub(super) fn active_instrumental(
+    lines: &[LyricsLine],
+    position: Duration,
+    total: Duration,
+) -> Option<usize> {
+    let next = (lines.iter().position(|line| line.start > position)).unwrap_or(lines.len());
+    instrumental_break(lines, next, total)
+        .is_some_and(|span| position >= span.start)
+        .then_some(next)
 }
 
-fn line_row(lines: &[LyricsLine], index: usize) -> usize {
+pub(super) fn lyric_row_count(lines: &[LyricsLine], total: Duration) -> usize {
+    line_row(lines, lines.len(), total)
+}
+
+/// The row line `index` stands at, counting the breaks up to it.
+fn line_row(lines: &[LyricsLine], index: usize, total: Duration) -> usize {
     index
         + (0..=index)
-            .filter(|line| instrumental_gap_before(lines, *line) >= INSTRUMENTAL_BREAK)
+            .filter(|line| instrumental_break(lines, *line, total).is_some())
             .count()
 }
 
-pub(super) fn active_lyrics_row(lines: &[LyricsLine], position: Duration) -> Option<usize> {
-    if let Some(index) = sung_line(lines, position) {
-        return Some(line_row(lines, index));
+pub(super) fn active_lyrics_row(
+    lines: &[LyricsLine],
+    position: Duration,
+    total: Duration,
+) -> Option<usize> {
+    if let Some(index) = sung_line(lines, position, total) {
+        return Some(line_row(lines, index, total));
     }
-    match active_instrumental(lines, position) {
-        Some(index) => line_row(lines, index).checked_sub(1),
+    match active_instrumental(lines, position, total) {
+        Some(index) => line_row(lines, index, total).checked_sub(1),
         // nothing is sung yet, and the sheet stands at its first line
         None => (!lines.is_empty()).then_some(0),
     }
 }
 
-pub(super) fn sung_line(lines: &[LyricsLine], position: Duration) -> Option<usize> {
-    match active_instrumental(lines, position) {
+pub(super) fn sung_line(
+    lines: &[LyricsLine],
+    position: Duration,
+    total: Duration,
+) -> Option<usize> {
+    match active_instrumental(lines, position, total) {
         Some(_) => None,
         None => lyrics::active(lines, position),
     }
@@ -2198,9 +2235,9 @@ mod tests {
     };
     use super::{
         active_lyrics_row, anchored_lyrics_offset, background_line_singing, glyph_start,
-        karaoke_parts, karaoke_tail, karaoke_window, lag_spring, line_has_passed, line_row,
-        lyric_row_count, plain_lyrics_fragments, primary_karaoke_fade, primary_karaoke_visible,
-        wrap_fragment_widths,
+        instrumental_break, karaoke_parts, karaoke_tail, karaoke_window, lag_spring,
+        line_has_passed, line_row, lyric_row_count, plain_lyrics_fragments, primary_karaoke_fade,
+        primary_karaoke_visible, sung_line, wrap_fragment_widths,
     };
 
     fn secs(at: u64) -> Duration {
@@ -2294,20 +2331,55 @@ mod tests {
     #[test]
     fn a_long_instrumental_pause_gets_its_own_lyrics_row() {
         let lines = [line(2, 5, "first"), line(12, 15, "second")];
+        let total = secs(16);
 
-        assert_eq!(lyric_row_count(&lines), 3);
-        assert_eq!(line_row(&lines, 0), 0);
-        assert_eq!(line_row(&lines, 1), 2);
-        assert_eq!(active_lyrics_row(&lines, secs(8)), Some(1));
-        assert_eq!(active_lyrics_row(&lines, secs(13)), Some(2));
+        assert_eq!(lyric_row_count(&lines, total), 3);
+        assert_eq!(line_row(&lines, 0, total), 0);
+        assert_eq!(line_row(&lines, 1, total), 2);
+        assert_eq!(active_lyrics_row(&lines, secs(8), total), Some(1));
+        assert_eq!(active_lyrics_row(&lines, secs(13), total), Some(2));
+    }
+
+    #[test]
+    fn a_long_outro_gets_its_own_lyrics_row_until_the_song_ends() {
+        let lines = [line(2, 5, "first"), line(6, 9, "second")];
+        let total = secs(20);
+
+        assert_eq!(lyric_row_count(&lines, total), 3);
+        assert_eq!(active_lyrics_row(&lines, secs(8), total), Some(1));
+        for at in [9, 15, 20, 21] {
+            assert_eq!(active_lyrics_row(&lines, secs(at), total), Some(2));
+            assert_eq!(sung_line(&lines, secs(at), total), None);
+        }
+        // a short outro and a song of no known length have none
+        for total in [secs(13), Duration::ZERO] {
+            assert_eq!(lyric_row_count(&lines, total), 2);
+            assert_eq!(sung_line(&lines, secs(12), total), Some(1));
+        }
+    }
+
+    #[test]
+    fn an_outro_starts_once_the_last_word_is_known_to_have_ended() {
+        let total = secs(60);
+        let outro = |last: LyricsLine| instrumental_break(&[last], 1, total);
+
+        // closed along with the song, so the word says when the voice ends
+        assert_eq!(outro(worded(2, 60, 9, "held")), Some(secs(9)..total));
+        assert_eq!(outro(worded(2, 59, 9, "held")), Some(secs(9)..total));
+        // closed earlier, so the line does
+        assert_eq!(outro(worded(2, 12, 9, "held")), Some(secs(12)..total));
+        // a last word or line without an end may be held for any time
+        let open = |last: LyricsLine| LyricsLine { end: None, ..last };
+        assert_eq!(outro(open(worded(2, 2, 2, "held"))), None);
+        assert_eq!(outro(open(line(2, 2, "held"))), None);
     }
 
     #[test]
     fn word_timing_exposes_a_pause_hidden_by_the_line_end() {
         let lines = [worded(2, 12, 5, "first"), line(12, 15, "second")];
 
-        assert_eq!(lyric_row_count(&lines), 3);
-        assert_eq!(active_lyrics_row(&lines, secs(8)), Some(1));
+        assert_eq!(lyric_row_count(&lines, secs(16)), 3);
+        assert_eq!(active_lyrics_row(&lines, secs(8), secs(16)), Some(1));
         assert!(line_has_passed(&lines[0], secs(8)));
     }
 
