@@ -273,6 +273,8 @@ pub(crate) struct LyricsSheet {
     /// Whether the rows took new heights last frame, when the hold moved the scroll to keep the
     /// sheet in place. The rows do not lag behind that move, since the sheet did not slide.
     reflowed: bool,
+    /// The room above the sheet's rows as last drawn, which tells when its top padding moved.
+    top_slack: Option<Pixels>,
     flying: bool,
     flew: bool,
     slid: Instant,
@@ -467,6 +469,7 @@ impl LyricsSheet {
             lane_rooms: HashMap::new(),
             seen: px(0.),
             reflowed: false,
+            top_slack: None,
             flying: false,
             flew: true,
             slid: Instant::now(),
@@ -1567,6 +1570,8 @@ impl LyricsSheet {
         // A sheet following the sung line holds that line in place when it reflows, in the same
         // frame, and a sheet the listener scrolled holds its top.
         let kept = self.followed.filter(|_| self.pinned && lines.is_some());
+        let slack = slack_reflow(&mut self.top_slack, over, kept.is_some());
+        let reflowed = rewrapped || slack;
         let look = ScrollerLook {
             synced: lines.is_some(),
             shown,
@@ -1574,7 +1579,7 @@ impl LyricsSheet {
             under,
             kept,
             hold: !self.pinned || kept.is_some(),
-            rewrapped,
+            reflowed,
             bottom_inset: self.panel.bottom(cx),
             bar_clearance: self.panel.bar_clearance,
             gap: phrase_gap,
@@ -1585,7 +1590,7 @@ impl LyricsSheet {
             // The body builds the rows, and puts in the slots it built them in.
             self.row_slots = slots;
             let bar = self.verse_bar.read(cx);
-            let moving = drifting || rewrapped || self.aiming || bar.gliding();
+            let moving = drifting || reflowed || self.aiming || bar.gliding();
             let plan = BodyPlan {
                 rows: items,
                 scroller: look,
@@ -1851,7 +1856,7 @@ impl LyricsSheet {
             under,
             kept,
             hold,
-            rewrapped,
+            reflowed,
             bottom_inset,
             bar_clearance,
             gap,
@@ -1865,7 +1870,7 @@ impl LyricsSheet {
             // panel resizes or its top moves as the controls sleep or wake.
             .when(!self.panel.titled, |this| this.pin(PIN))
             .keys(keys)
-            .reflowed(rewrapped)
+            .reflowed(reflowed)
             .bottom_inset(bottom_inset)
             .bar_bottom(bar_clearance)
             .when(synced, Scroller::manual_presentation)
@@ -2412,6 +2417,11 @@ fn rewritten(old: &[String], new: &[String]) -> HashSet<usize> {
     changed
 }
 
+/// Whether the top padding moved enough to reflow the sheet, which should only move a kept line.
+fn slack_reflow(previous: &mut Option<Pixels>, over: Pixels, kept: bool) -> bool {
+    previous.replace(over).is_some_and(|was| was != over) && kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2448,5 +2458,15 @@ mod tests {
         let old = sheet(&["one", "two", "three", "four"]);
         let new = sheet(&["one", "added", "two", "four"]);
         assert_eq!(rewritten(&old, &new), HashSet::from([1]));
+    }
+
+    #[test]
+    fn top_padding_shift_reflows_only_a_kept_line() {
+        let mut previous = None;
+        assert!(!slack_reflow(&mut previous, px(100.), true));
+        assert!(!slack_reflow(&mut previous, px(100.), true));
+        assert!(!slack_reflow(&mut previous, px(150.), false));
+        assert!(!slack_reflow(&mut previous, px(150.), true));
+        assert!(slack_reflow(&mut previous, px(120.), true));
     }
 }

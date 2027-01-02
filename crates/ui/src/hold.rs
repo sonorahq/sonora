@@ -564,6 +564,36 @@ fn share(into: Pixels, length: Pixels) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::prelude::*;
+    use gpui::{Context, TestAppContext, div, point, size};
+
+    struct Pinned {
+        pad: Pixels,
+        reflowed: bool,
+        scroll: ScrollHandle,
+        glide: Glide,
+        anchor: ElementId,
+    }
+
+    impl Render for Pinned {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let surface = div()
+                .id("lyrics")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .pt(self.pad)
+                .child(div().h(px(300.)))
+                .child(held(self.anchor.clone(), div().w_full().h(px(100.))))
+                .child(div().h(px(1000.)));
+            let hold = Hold::new("lyrics-hold", Axis::Vertical, &self.scroll, surface)
+                .reflowed(self.reflowed)
+                .keep(Some(self.anchor.clone()))
+                .pin(0.3)
+                .glide(self.glide.clone());
+            div().size_full().child(hold)
+        }
+    }
 
     #[test]
     fn pinned_depth_keeps_the_anchor_at_its_share_of_the_view() {
@@ -573,5 +603,47 @@ mod tests {
         let after = pinned_depth(px(0.), px(500.), px(500.), 0.3);
         assert_eq!(after, px(350.), "an expanding panel re-pins the line");
         assert_eq!(pinned_depth(px(0.), px(500.), px(100.), 0.3), px(0.));
+    }
+
+    #[gpui::test]
+    fn top_padding_reflow_pins_the_kept_line_when_the_view_holds_still(cx: &mut TestAppContext) {
+        let (page, mut cx) = cx.add_window_view(|_, _| Pinned {
+            pad: px(120.),
+            reflowed: false,
+            scroll: ScrollHandle::new(),
+            glide: Glide::default(),
+            anchor: ElementId::from("line"),
+        });
+        cx.update(|window, _| window.set_scale_factor(1.));
+        let (scroll, glide) =
+            page.read_with(&cx, |page, _| (page.scroll.clone(), page.glide.clone()));
+
+        // A 400px view with 120px of slack; the held line starts 420px down the content.
+        cx.simulate_resize(size(px(400.), px(400.)));
+        cx.run_until_parked_with_frame();
+
+        // The view grows to 500px while the old top padding is still laid out.
+        cx.simulate_resize(size(px(400.), px(500.)));
+        cx.run_until_parked_with_frame();
+        assert_eq!(scroll.offset().y, px(-270.));
+
+        // The next frame moves the top padding to 150px with the viewport unchanged, while a
+        // glide is heading elsewhere.
+        cx.update(|window, _| {
+            scroll.set_offset(point(px(0.), px(-270.)));
+            glide.sync(&scroll);
+            glide.aim(&scroll, point(px(0.), px(-600.)), window);
+        });
+        assert!(glide.gliding());
+        page.update(&mut cx, |page, cx| {
+            page.pad = px(150.);
+            page.reflowed = true;
+            cx.notify();
+        });
+        cx.run_until_parked_with_frame();
+
+        assert_eq!(scroll.offset().y, px(-300.));
+        assert_eq!(glide.goal(&scroll).y, px(-300.));
+        assert!(!glide.gliding(), "the reflow settles the glide on the pin");
     }
 }

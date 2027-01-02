@@ -45,8 +45,9 @@ pub(super) struct ScrollerLook {
     pub(super) kept: Option<usize>,
     /// Whether the scroller holds its place at all as the rows reflow.
     pub(super) hold: bool,
-    /// Whether the rows were wrapped again this frame.
-    pub(super) rewrapped: bool,
+    /// Whether the scroller has to re-pin its kept line, as when rows wrapped or the top padding
+    /// moved.
+    pub(super) reflowed: bool,
     pub(super) bottom_inset: Pixels,
     pub(super) bar_clearance: Pixels,
     pub(super) gap: Pixels,
