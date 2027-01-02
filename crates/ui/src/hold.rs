@@ -17,7 +17,8 @@ const RESIZED: Pixels = px(0.5);
 /// far into it, and on the frame the width changes it scrolls that spot back to the edge, in the
 /// same frame and from the new layout. It wraps the element that scrolls and adds no layout of its
 /// own. Only `held` items and `Deck`s built with `hold` under it are anchors, and the innermost
-/// one under the edge wins. While inactive it keeps taking notes but leaves the scroll alone.
+/// one under the edge wins, or the first one after it when the edge falls in a gap or padding.
+/// While inactive it keeps taking notes but leaves the scroll alone.
 pub struct Hold {
     id: ElementId,
     axis: Axis,
@@ -61,6 +62,8 @@ struct Memory {
     view: Option<(Pixels, Pixels)>,
     marks: Vec<Mark>,
     kept: Option<Kept>,
+    /// The first anchor after the edge on a frame with no mark, for gaps and padding.
+    next: Option<Kept>,
 }
 
 /// Where the kept anchor was laid out: how far into the content its leading edge sat, leaving
@@ -345,10 +348,15 @@ impl gpui::Element for Hold {
 
             memory.width = Some(bounds.size.width);
             memory.marks = std::mem::take(&mut frame.borrow_mut().marks);
+            let frame = frame.borrow();
             memory.kept = self.keep.clone().and_then(|id| {
-                let start = laid_start(&frame.borrow(), &id, bounds, window)?;
+                let start = laid_start(&frame, &id, bounds, window)?;
                 Some(Kept { id, start })
             });
+            memory.next = match memory.marks.is_empty() {
+                true => next_anchor(&frame, bounds, &self.scroll, window),
+                false => None,
+            };
             ((), memory)
         });
     }
@@ -501,13 +509,44 @@ fn depth(
     scroll: &ScrollHandle,
     window: &mut Window,
 ) -> Option<Pixels> {
+    let depth = -along(scroll.offset(), frame.axis);
     let kept = memory.kept.as_ref().filter(|kept| Some(&kept.id) == keep);
     let kept = kept.and_then(|kept| {
         let start = laid_start(frame, &kept.id, bounds, window)?;
-        let depth = -along(scroll.offset(), frame.axis);
         Some((depth + start - kept.start).max(Pixels::ZERO))
     });
     kept.or_else(|| place(frame, &memory.marks, bounds, window))
+        .or_else(|| {
+            let next = memory.next.as_ref()?;
+            let start = laid_start(frame, &next.id, bounds, window)?;
+            Some((depth + start - next.start).max(Pixels::ZERO))
+        })
+}
+
+/// The first anchor standing after the leading edge of `scroll` this frame.
+fn next_anchor(
+    frame: &Frame,
+    bounds: Bounds<Pixels>,
+    scroll: &ScrollHandle,
+    window: &mut Window,
+) -> Option<Kept> {
+    let axis = frame.axis;
+    let depth = -along(scroll.offset(), axis);
+    let origin = along(bounds.origin, axis);
+    frame.anchors.iter().fold(None, |next, anchor| {
+        let laid = window.layout_bounds(anchor.layout);
+        let start = along(laid.origin, axis) - origin;
+        if start < depth || length(laid.size, axis) <= Pixels::ZERO {
+            return next;
+        }
+        match next {
+            Some(best) if best.start <= start => Some(best),
+            _ => Some(Kept {
+                id: anchor.id.clone(),
+                start,
+            }),
+        }
+    })
 }
 
 /// How far into the content the anchor `id` is laid out this frame, leaving the scroll out, or
@@ -595,6 +634,71 @@ mod tests {
         }
     }
 
+    struct Manual {
+        pad: Pixels,
+        reflowed: bool,
+        scroll: ScrollHandle,
+        tail: Pixels,
+    }
+
+    impl Manual {
+        fn new(pad: Pixels) -> Self {
+            Self {
+                pad,
+                reflowed: false,
+                scroll: ScrollHandle::new(),
+                tail: px(1000.),
+            }
+        }
+    }
+
+    impl Render for Manual {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let surface = div()
+                .id("manual")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .pt(self.pad)
+                .flex()
+                .flex_col()
+                .gap(px(20.))
+                .child(held("first", div().w_full().h(px(100.)).flex_none()))
+                .child(held("second", div().w_full().h(px(100.)).flex_none()))
+                .child(held("third", div().w_full().h(px(100.)).flex_none()))
+                .child(div().h(self.tail).flex_none());
+            div().size_full().child(
+                Hold::new("manual-hold", Axis::Vertical, &self.scroll, surface)
+                    .reflowed(self.reflowed),
+            )
+        }
+    }
+
+    fn scrolled(cx: &mut TestAppContext, at: Pixels) -> Pixels {
+        let (page, mut cx) = cx.add_window_view(|_, _| Manual::new(px(120.)));
+        cx.update(|window, _| window.set_scale_factor(1.));
+        let scroll = page.read_with(&cx, |page, _| page.scroll.clone());
+        cx.simulate_resize(size(px(400.), px(400.)));
+        cx.run_until_parked_with_frame();
+
+        page.update(&mut cx, |page, cx| {
+            page.scroll.set_offset(point(px(0.), -at));
+            cx.notify();
+        });
+        cx.run_until_parked_with_frame();
+        assert_eq!(scroll.offset().y, -at);
+
+        page.update(&mut cx, |page, cx| {
+            page.pad = px(170.);
+            page.reflowed = true;
+            cx.notify();
+        });
+        cx.run_until_parked_with_frame();
+        let moved = -scroll.offset().y;
+        assert!(moved >= Pixels::ZERO && moved <= scroll.max_offset().y);
+        moved
+    }
+
     #[test]
     fn pinned_depth_keeps_the_anchor_at_its_share_of_the_view() {
         let before = pinned_depth(px(100.), px(400.), px(500.), 0.3);
@@ -645,5 +749,42 @@ mod tests {
         assert_eq!(scroll.offset().y, px(-300.));
         assert_eq!(glide.goal(&scroll).y, px(-300.));
         assert!(!glide.gliding(), "the reflow settles the glide on the pin");
+    }
+
+    #[gpui::test]
+    fn manual_hold_keeps_the_edge_inside_a_row(cx: &mut TestAppContext) {
+        assert_eq!(scrolled(cx, px(150.)), px(200.));
+    }
+
+    #[gpui::test]
+    fn manual_hold_keeps_the_edge_in_a_row_gap(cx: &mut TestAppContext) {
+        assert_eq!(scrolled(cx, px(230.)), px(280.));
+    }
+
+    #[gpui::test]
+    fn manual_hold_keeps_the_edge_in_leading_padding(cx: &mut TestAppContext) {
+        assert_eq!(scrolled(cx, px(60.)), px(110.));
+        assert_eq!(scrolled(cx, px(0.)), px(50.));
+    }
+
+    #[gpui::test]
+    fn manual_hold_stays_in_bounds_when_the_content_cannot_scroll(cx: &mut TestAppContext) {
+        let (page, mut cx) = cx.add_window_view(|_, _| Manual {
+            tail: px(0.),
+            ..Manual::new(px(120.))
+        });
+        cx.update(|window, _| window.set_scale_factor(1.));
+        let scroll = page.read_with(&cx, |page, _| page.scroll.clone());
+        cx.simulate_resize(size(px(400.), px(800.)));
+        cx.run_until_parked_with_frame();
+
+        page.update(&mut cx, |page, cx| {
+            page.pad = px(170.);
+            page.reflowed = true;
+            cx.notify();
+        });
+        cx.run_until_parked_with_frame();
+        assert_eq!(scroll.max_offset().y, px(0.));
+        assert_eq!(scroll.offset().y, px(0.));
     }
 }
