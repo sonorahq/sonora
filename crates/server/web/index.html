@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Sonora">
+  <title>Sonora</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="stylesheet" href="/app.css?v=__BUILD_VERSION__">
+  <script src="/app.js?v=__BUILD_VERSION__" defer></script>
+</head>
+<body>
+  <div class="wallpaper" id="wallpaper" aria-hidden="true"></div>
+  <div class="app" id="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <img src="/icon.svg" alt="" width="22" height="22">
+        <span class="label" data-i18n="web-brand">Sonora</span>
+      </div>
+      <nav class="nav" aria-label="Sonora">
+        <a class="nav-row" href="#/home" data-route="home" data-i18n-aria="web-home" aria-label="Home" title="Home"><span class="icon icon-house"></span><span class="label" data-i18n="web-home">Home</span></a>
+        <a class="nav-row" href="#/search" data-route="search" data-i18n-aria="web-search" aria-label="Search" title="Search"><span class="icon icon-search"></span><span class="label" data-i18n="web-search">Search</span></a>
+        <a class="nav-row" href="#/recents" data-route="recents" data-i18n-aria="web-recents" aria-label="Recents" title="Recents"><span class="icon icon-clock"></span><span class="label" data-i18n="web-recents">Recents</span></a>
+        <a class="nav-row" href="#/radio" data-route="radio" data-i18n-aria="web-radio" aria-label="Radio" title="Radio"><span class="icon icon-radio"></span><span class="label" data-i18n="web-radio">Radio</span></a>
+        <a class="nav-row" id="nav-picks" href="#/picks" data-route="picks" hidden data-i18n-aria="web-editors-picks" aria-label="Editors' Picks" title="Editors' Picks"><span class="icon icon-sparkles"></span><span class="label" data-i18n="web-editors-picks">Editors' Picks</span></a>
+        <a class="nav-row" id="nav-releases" href="#/releases" data-route="releases" hidden data-i18n-aria="web-releases" aria-label="New Releases" title="New Releases"><span class="icon icon-bell"></span><span class="label" data-i18n="web-releases">New Releases</span></a>
+        <a class="nav-row" href="#/sources" data-route="sources" data-i18n-aria="web-sources" aria-label="Sources" title="Sources"><span class="icon icon-plug"></span><span class="label" data-i18n="web-sources">Sources</span></a>
+        <h2 class="nav-heading label" id="nav-heading-library" data-i18n="web-library-heading">Library</h2>
+        <a class="nav-row" href="#/songs" data-route="songs" data-i18n-aria="web-songs" aria-label="Songs" title="Songs"><span class="icon icon-music"></span><span class="label" data-i18n="web-songs">Songs</span></a>
+        <a class="nav-row" href="#/folders" data-route="folders" data-i18n-aria="web-folders" aria-label="Folders" title="Folders"><span class="icon icon-folder"></span><span class="label" data-i18n="web-folders">Folders</span></a>
+        <a class="nav-row" href="#/albums" data-route="albums" data-i18n-aria="web-albums" aria-label="Albums" title="Albums"><span class="icon icon-disc-3"></span><span class="label" data-i18n="web-albums">Albums</span></a>
+        <a class="nav-row" href="#/artists" data-route="artists" data-i18n-aria="web-artists" aria-label="Artists" title="Artists"><span class="icon icon-user"></span><span class="label" data-i18n="web-artists">Artists</span></a>
+        <a class="nav-row" href="#/playlists" data-route="playlists" data-i18n-aria="web-playlists" aria-label="Playlists" title="Playlists"><span class="icon icon-list"></span><span class="label" data-i18n="web-playlists">Playlists</span></a>
+        <a class="nav-row" id="nav-pins" href="#/pins" data-route="pins" data-i18n-aria="web-pinned" aria-label="Pinned" title="Pinned"><span class="icon icon-pin"></span><span class="label" data-i18n="web-pinned">Pinned</span></a>
+        <h2 class="nav-heading label" id="nav-heading-app" data-i18n="web-app-heading">App</h2>
+        <a class="nav-row" id="nav-account" href="#/account" data-route="account" hidden data-i18n-aria="web-account" aria-label="Account" title="Account"><span class="icon icon-user"></span><span class="label" data-i18n="web-account">Account</span></a>
+        <a class="nav-row" href="#/settings" data-route="settings" data-i18n-aria="web-settings" aria-label="Settings" title="Settings"><span class="icon icon-settings"></span><span class="label" data-i18n="web-settings">Settings</span></a>
+      </nav>
+      <section class="pins">
+        <h2 class="nav-heading label" data-i18n="web-pinned">Pinned</h2>
+        <p class="pins-empty label" id="pins-empty" data-i18n="web-pinned-empty">Pin tracks to find them here</p>
+        <ul class="pin-list" id="pins-list"></ul>
+      </section>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
+    <div class="workspace">
+      <header class="titlebar">
+        <div class="titlebar-group">
+          <button class="icon-button menu-toggle" id="menu-toggle" type="button" data-i18n-aria="web-menu" aria-label="Open navigation"><span class="icon icon-panel-left-open"></span></button>
+          <button class="icon-button" id="nav-back" type="button" data-i18n-aria="web-back" aria-label="Back"><span class="icon icon-chevron-left"></span></button>
+          <button class="icon-button" id="nav-forward" type="button" data-i18n-aria="web-forward" aria-label="Forward"><span class="icon icon-chevron-right"></span></button>
+          <button class="icon-button" id="refresh" type="button" data-i18n-aria="web-refresh" aria-label="Refresh"><span class="icon icon-refresh-cw"></span></button>
+        </div>
+        <div class="titlebar-group">
+          <button class="icon-button" id="sessions-button" type="button" data-i18n-aria="web-sessions" aria-label="Sessions"><span class="icon icon-user"></span></button>
+          <button class="icon-button" id="toggle-queue" type="button" data-i18n-aria="web-queue-toggle" aria-label="Queue"><span class="icon icon-list-music"></span></button>
+          <button class="icon-button" id="toggle-now-playing" type="button" data-i18n-aria="web-expand" aria-label="Expand player"><span class="icon icon-maximize"></span></button>
+        </div>
+      </header>
+      <main class="view" id="view" tabindex="-1"></main>
+    </div>
+    <aside class="queue-panel" id="queue-panel" hidden aria-labelledby="queue-heading">
+      <header class="panel-header">
+        <h2 id="queue-heading" data-i18n="web-queue">Up next</h2>
+        <div class="panel-actions">
+          <button class="text-button" id="queue-clear" type="button" data-i18n="web-clear-queue">Clear</button>
+          <button class="icon-button" id="queue-close" type="button" data-i18n-aria="web-close" aria-label="Close"><span class="icon icon-x"></span></button>
+        </div>
+      </header>
+      <div class="queue-scroll" id="queue-content"></div>
+    </aside>
+    <section class="player-bar" id="player-bar" data-i18n-aria="web-brand" aria-label="Sonora">
+      <div class="player-left">
+        <button class="player-now" id="now-button" type="button" data-i18n-aria="web-expand" aria-label="Expand player">
+          <span class="cover cover-thumb" id="now-cover"><span class="cover-letter" id="now-cover-letter"></span></span>
+          <span class="player-meta">
+            <span class="player-title" id="now-title" data-i18n="web-nothing-playing">Nothing playing</span>
+            <span class="player-artist" id="now-artist"></span>
+          </span>
+        </button>
+        <button class="icon-button like" id="like-button" type="button" data-i18n-aria="web-pin" aria-label="Pin"><span class="icon icon-heart" id="like-icon"></span></button>
+      </div>
+      <div class="player-center">
+        <div class="transport">
+          <button class="icon-button" data-action="shuffle" type="button" aria-pressed="false" data-i18n-aria="web-shuffle-off" aria-label="Shuffle off"><span class="icon icon-shuffle"></span></button>
+          <button class="icon-button" data-action="previous" type="button" data-i18n-aria="web-previous" aria-label="Previous"><span class="icon icon-skip-back"></span></button>
+          <button class="play-button" data-action="toggle" type="button" aria-pressed="false" data-i18n-aria="web-play" aria-label="Play"><span class="icon icon-play"></span></button>
+          <button class="icon-button" data-action="next" type="button" data-i18n-aria="web-next" aria-label="Next"><span class="icon icon-skip-forward"></span></button>
+          <button class="icon-button" data-action="repeat" type="button" data-i18n-aria="web-repeat-off" aria-label="Repeat off"><span class="icon icon-repeat"></span></button>
+        </div>
+        <div class="progress-row">
+          <span class="time" data-position>0:00</span>
+          <input class="seek" data-seek type="range" min="0" max="1000" value="0" step="1" data-i18n-aria="web-seek" aria-label="Seek">
+          <span class="time" data-duration>0:00</span>
+        </div>
+      </div>
+      <div class="player-tools">
+        <button class="icon-button" id="open-queue" type="button" data-i18n-aria="web-queue-toggle" aria-label="Queue"><span class="icon icon-list-music"></span></button>
+        <div class="volume-group">
+          <button class="icon-button" id="mute" type="button" data-i18n-aria="web-mute" aria-label="Mute"><span class="icon icon-volume" id="mute-icon"></span></button>
+          <input class="volume" id="volume" type="range" min="0" max="100" value="100" step="1" data-i18n-aria="web-volume" aria-label="Volume">
+        </div>
+        <button class="icon-button" id="expand" type="button" data-i18n-aria="web-expand" aria-label="Expand player"><span class="icon icon-maximize"></span></button>
+      </div>
+    </section>
+    <section class="now-view" id="now-view" hidden data-i18n-aria="web-now-playing" aria-label="Now playing">
+      <div class="now-ambient" aria-hidden="true"></div>
+      <header class="now-top">
+        <button class="icon-button" id="now-close" type="button" data-i18n-aria="web-close" aria-label="Close"><span class="icon icon-chevron-down"></span></button>
+        <div class="now-tabs" role="tablist" data-i18n-aria="web-now-views" aria-label="Now playing views">
+          <button class="now-tab" type="button" role="tab" data-now-panel="artwork" aria-selected="true" data-i18n-aria="web-now-artwork" aria-label="Artwork" title="Artwork"><span class="icon icon-disc-3"></span><span class="now-tab-label" data-i18n="web-now-artwork">Artwork</span></button>
+          <button class="now-tab" type="button" role="tab" data-now-panel="queue" aria-selected="false" data-i18n-aria="web-now-queue" aria-label="Queue" title="Queue"><span class="icon icon-list-music"></span><span class="now-tab-label" data-i18n="web-now-queue">Queue</span></button>
+          <button class="now-tab" type="button" role="tab" data-now-panel="lyrics" aria-selected="false" data-i18n-aria="web-now-lyrics" aria-label="Lyrics" title="Lyrics"><span class="icon icon-music"></span><span class="now-tab-label" data-i18n="web-now-lyrics">Lyrics</span></button>
+        </div>
+        <span class="now-top-spacer"></span>
+      </header>
+      <div class="now-layout">
+        <div class="now-art">
+          <span class="cover cover-hero" id="hero-cover"><span class="cover-letter" id="hero-letter"></span></span>
+          <h2 class="now-hero-title" id="hero-title">—</h2>
+          <p class="now-artist" id="hero-artist"></p>
+          <div class="now-controls">
+            <div class="transport">
+              <button class="icon-button" data-action="shuffle" type="button" aria-pressed="false" data-i18n-aria="web-shuffle-off" aria-label="Shuffle off"><span class="icon icon-shuffle"></span></button>
+              <button class="icon-button" data-action="previous" type="button" data-i18n-aria="web-previous" aria-label="Previous"><span class="icon icon-skip-back"></span></button>
+              <button class="play-button" data-action="toggle" type="button" aria-pressed="false" data-i18n-aria="web-play" aria-label="Play"><span class="icon icon-play"></span></button>
+              <button class="icon-button" data-action="next" type="button" data-i18n-aria="web-next" aria-label="Next"><span class="icon icon-skip-forward"></span></button>
+              <button class="icon-button" data-action="repeat" type="button" data-i18n-aria="web-repeat-off" aria-label="Repeat off"><span class="icon icon-repeat"></span></button>
+            </div>
+            <div class="progress-row">
+              <span class="time" data-position>0:00</span>
+              <input class="seek" data-seek type="range" min="0" max="1000" value="0" step="1" data-i18n-aria="web-seek" aria-label="Seek">
+              <span class="time" data-duration>0:00</span>
+            </div>
+          </div>
+        </div>
+        <div class="now-side now-queue">
+          <h3 class="now-side-heading" data-i18n="web-queue">Up next</h3>
+          <ul class="plain-list" id="now-queue"></ul>
+        </div>
+        <div class="now-side now-lyrics">
+          <div class="lyrics-head">
+            <h3 class="now-side-heading" data-i18n="web-now-lyrics">Lyrics</h3>
+            <select class="lyrics-source" id="lyrics-source" data-i18n-aria="web-lyrics-source" aria-label="Lyrics source"></select>
+          </div>
+          <div class="lyrics-scroll" id="lyrics-content"></div>
+        </div>
+      </div>
+    </section>
+    <div class="selection-bar" id="selection-bar" hidden></div>
+    <form class="token-dialog" id="token-form" hidden>
+      <div class="token-card">
+        <h2 data-i18n="web-connect-heading">Connect to your Sonora server</h2>
+        <p class="hint" data-i18n="web-connect-hint">Enter the access token of the computer running the server.</p>
+        <label for="token" data-i18n="web-token-label">Server access token</label>
+        <input id="token" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button class="primary" type="submit" data-i18n="web-token-save">Connect</button>
+      </div>
+    </form>
+    <div class="sheet-layer" id="sheet-layer" hidden>
+      <div class="sheet-scrim" id="sheet-scrim"></div>
+      <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+        <h2 class="sheet-title" id="sheet-title"></h2>
+        <div class="sheet-body" id="sheet-body"></div>
+      </div>
+    </div>
+    <div class="dialog-layer" id="dialog-layer" hidden>
+      <div class="dialog-scrim" id="dialog-scrim"></div>
+      <form class="dialog-card" id="dialog-form" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <h2 class="dialog-title" id="dialog-title"></h2>
+        <p class="dialog-message" id="dialog-message"></p>
+        <label class="dialog-label" id="dialog-label" for="dialog-input"></label>
+        <input id="dialog-input" type="text" autocomplete="off" maxlength="120">
+        <div class="dialog-extra" id="dialog-extra" hidden></div>
+        <div class="dialog-actions">
+          <button class="dialog-button" id="dialog-cancel" type="button"></button>
+          <button class="dialog-button primary" id="dialog-confirm" type="submit"></button>
+        </div>
+      </form>
+    </div>
+    <div class="toast" id="toast" role="status" hidden></div>
+  </div>
+  <audio id="player" preload="metadata" playsinline></audio>
+</body>
+</html>
