@@ -1570,7 +1570,13 @@ impl LyricsSheet {
         // A sheet following the sung line holds that line in place when it reflows, in the same
         // frame, and a sheet the listener scrolled holds its top.
         let kept = self.followed.filter(|_| self.pinned && lines.is_some());
-        let slack = slack_reflow(&mut self.top_slack, over, kept.is_some());
+        let slack = slack_reflow(
+            &mut self.top_slack,
+            over,
+            lines.is_some(),
+            kept.is_some(),
+            self.pinned,
+        );
         self.reflowed |= slack;
         let reflowed = rewrapped || slack;
         let look = ScrollerLook {
@@ -2418,9 +2424,16 @@ fn rewritten(old: &[String], new: &[String]) -> HashSet<usize> {
     changed
 }
 
-/// Whether the top padding moved enough to reflow the sheet, which should only move a kept line.
-fn slack_reflow(previous: &mut Option<Pixels>, over: Pixels, kept: bool) -> bool {
-    previous.replace(over).is_some_and(|was| was != over) && kept
+/// Whether the top padding moved enough to reflow the sheet, which keeps a followed line or the
+/// top of a sheet the listener has scrolled.
+fn slack_reflow(
+    previous: &mut Option<Pixels>,
+    over: Pixels,
+    lyrics: bool,
+    kept: bool,
+    pinned: bool,
+) -> bool {
+    previous.replace(over).is_some_and(|was| was != over) && lyrics && (kept || !pinned)
 }
 
 #[cfg(test)]
@@ -2462,12 +2475,16 @@ mod tests {
     }
 
     #[test]
-    fn top_padding_shift_reflows_only_a_kept_line() {
+    fn top_padding_shift_reflows_a_kept_line_or_manually_scrolled_lyrics() {
         let mut previous = None;
-        assert!(!slack_reflow(&mut previous, px(100.), true));
-        assert!(!slack_reflow(&mut previous, px(100.), true));
-        assert!(!slack_reflow(&mut previous, px(150.), false));
-        assert!(!slack_reflow(&mut previous, px(150.), true));
-        assert!(slack_reflow(&mut previous, px(120.), true));
+        assert!(!slack_reflow(&mut previous, px(100.), true, true, true));
+        assert!(!slack_reflow(&mut previous, px(100.), true, true, true));
+        assert!(!slack_reflow(&mut previous, px(150.), true, false, true));
+        assert!(!slack_reflow(&mut previous, px(150.), true, false, true));
+        assert!(slack_reflow(&mut previous, px(130.), true, false, false));
+        assert!(!slack_reflow(&mut previous, px(130.), true, false, false));
+        assert!(!slack_reflow(&mut previous, px(110.), false, false, false));
+        assert!(!slack_reflow(&mut previous, px(110.), true, true, true));
+        assert!(slack_reflow(&mut previous, px(90.), true, true, true));
     }
 }
