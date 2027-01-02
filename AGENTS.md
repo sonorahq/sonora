@@ -10,6 +10,8 @@ Cargo workspace, edition 2024, resolver 3.
 ```
 crates/
   sonora/     binary: main, window, actions, asset registry, HTTP client shim, tray, dock
+  server/     binary: Sonora Web server, HTTP API and embedded installable web app
+  server-core/ what the web server decides: the headless queue session and playback authority
   views/      screens, shells (Workspace, FullscreenView) and app chrome
   state/      GPUI entities holding app state, and all async orchestration
   cli/        the command line: what it asks the running app and how the answers look
@@ -34,12 +36,15 @@ Dependency direction is strict. Do not create a back edge:
 sonora → views → state → sonora-core
          sonora → providers
          state → webview, cli
+         server → server-core → sonora-core
+         server → providers, webview
          all ui-side crates → ui, router, input → ui → gpui
          every ui-side crate → i18n, icons → gpui
 ```
 
 - `state` and `views` see only the traits and models of `music`, never a provider crate. Only
-  `sonora/src/main.rs` names a concrete provider. Soloist, scrobbling, lyrics and cover lookup are
+  `sonora/src/main.rs` and `server/src/main.rs` name concrete providers. Soloist, scrobbling,
+  lyrics and cover lookup are
   not providers, so `state` and `views` reach them as the `soloist`, `scrobble`, `lyrics` and
   `artwork` crates.
 - `ui` never knows about `music`, `state` or playback. Widgets that need app state live in

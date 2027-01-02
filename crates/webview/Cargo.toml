@@ -12,6 +12,10 @@ log.workspace = true
 block2.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = [
+    "NSApplication",
+    "NSEvent",
+    "NSResponder",
+    "NSRunningApplication",
     "NSWindow",
     "NSView",
     "NSGraphics",
@@ -23,6 +27,7 @@ objc2-foundation = { workspace = true, features = [
     "NSEnumerator",
     "NSGeometry",
     "NSHTTPCookie",
+    "NSRunLoop",
     "NSString",
     "NSURL",
     "NSURLRequest",

@@ -1,5 +1,6 @@
 /target
 /result
+/.env
 /.claude
 /.direnv
 /vendor
