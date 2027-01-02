@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Switch between the mini player and the main window with a shortcut, M by default.
 - Lyrics show the instrumental break dots after the last line too.
+- Find Japanese and Chinese music in your library by typing romaji or pinyin.
 
 ## [1.0.0] - 2027-01-01
 
