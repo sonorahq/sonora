@@ -15,8 +15,13 @@ export const account = createMemo<Account | undefined>(
 );
 export const slug = createMemo(() => account()?.slug ?? "");
 
+let reads = 0;
 export async function readAccounts() {
-  setList(await core.accounts());
+  const mine = ++reads;
+  const found = await core.accounts();
+  // A later read knows more, and may have answered first.
+  if (mine !== reads) return;
+  setList(found);
   setKnown(true);
 }
 
@@ -27,6 +32,13 @@ export const [abilities] = createResource(
   () => account() && [account()!.slug, account()!.away] as const,
   ([slug]) => core.abilities(slug),
 );
+/** What the account `provider` can do, which need not be the one on show. */
+export function abilitiesOf(provider: string) {
+  const [own] = createResource(() => (provider === slug() ? undefined : provider), (provider) => core.abilities(provider));
+  return () => (provider === slug() ? abilities() : own());
+}
+/** The account the core was told is on show, which its preferences are about. */
+export const [shown, setShown] = createSignal("");
 
 export function followAccounts() {
   void readAccounts();
@@ -38,8 +50,8 @@ export function followAccounts() {
     if (!document.hidden) void core.checkAccounts();
   });
   createEffect(on(slug, (slug) => {
-    if (!slug) return;
-    void core.showAccount(slug);
+    if (!slug) return void setShown("");
+    void core.showAccount(slug).catch(() => {}).then(() => slug === account()?.slug && setShown(slug));
     void core.openLibrary(slug, false).catch(() => {});
   }));
 }

@@ -88,10 +88,10 @@ export function Library() {
   const [sought, setSought] = createSignal("");
   const [list, { refetch }] = createResource(
     () => slug() ? [slug(), part(), wanted(), changes(), account()?.away] as const : undefined,
-    ([slug, part, wanted]) => read(slug, part, wanted).then((list) => ({ ...list, part })),
+    ([slug, part, wanted]) => read(slug, part, wanted).then((list) => ({ ...list, part, of: slug })),
   );
-  // Another part never shows the rows of the last one while its own are read.
-  const shown = () => list.error ? undefined : list.latest?.part === part() ? list.latest : undefined;
+  // Another part or account never shows the rows of the last one while its own are read.
+  const shown = () => list.error ? undefined : list.latest?.part === part() && list.latest.of === slug() ? list.latest : undefined;
   createEffect(on(part, () => setSought(""), { defer: true }));
 
   const match = (...texts: string[]) => {

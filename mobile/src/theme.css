@@ -66,6 +66,8 @@
 @property --download { syntax: "<color>"; inherits: true; initial-value: transparent; }
 @property --download-foreground { syntax: "<color>"; inherits: true; initial-value: transparent; }
 :root { --color-glide: --background 600ms, --foreground 600ms, --border 600ms, --muted 600ms, --muted-foreground 600ms, --secondary 600ms, --primary 600ms, --primary-foreground 600ms, --popover 600ms, --popover-foreground 600ms, --progress-bar 600ms, --sidebar 600ms, --sidebar-border 600ms, --table-active 600ms, --download 600ms, --download-foreground 600ms; transition: var(--color-glide); }
+/* The player covers the page and glides its colours by itself. */
+:root.unseen { transition: none; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 html, body, #app { height: 100%; overflow: hidden; overscroll-behavior: none; }
@@ -90,5 +92,8 @@ ul { list-style: none; }
 @media (prefers-reduced-motion: reduce) {
   :root { --glide-time: 1ms; --page-time: 1ms; }
   :root { --color-glide: --background 0s; }
-  *, *::before, *::after { animation-duration: 1ms !important; }
+  *, *::before, *::after {
+    animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important; transition-delay: 0s !important;
+  }
 }

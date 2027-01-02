@@ -5,12 +5,10 @@ import { phone } from "../bridge";
 import { core, type Service, type SignInPrompt, type SignInRequest } from "../core";
 import { t } from "../i18n";
 import { accounts, choose, readAccounts } from "../state/accounts";
-import { needsNotice } from "../state/saves";
 import { signInTrouble } from "../state/trouble";
 import { Button, Loading } from "../ui/controls";
 import { Icon, ServiceIcon } from "../ui/icon";
 import { raise, SheetRow } from "../ui/sheet";
-import { savingNotice } from "./saving";
 
 /** Every service there is, each with whether it is signed in to. */
 export function ServiceRows() {
@@ -68,7 +66,6 @@ export function signIn(service: Service) {
         await readAccounts();
         choose(account.slug);
         sheet.close();
-        if (needsNotice(service.kind)) savingNotice();
       } catch (error) {
         setProblem(signInTrouble(error));
       }

@@ -9,6 +9,9 @@ export interface Drag {
   move: (dx: number, dy: number) => void;
   /** The way at the end and how fast it went there, in pixels per millisecond. */
   end: (dx: number, dy: number, vx: number, vy: number) => void;
+  /** The system or a second finger broke it off, and nothing it was about to do may happen. Without
+   *  this it ends where it began. */
+  cancel?: () => void;
 }
 
 /** How far a finger moves before its touch counts as a drag. */
@@ -74,8 +77,14 @@ export function drag(element: HTMLElement, on: Drag): () => void {
     taken = false;
   };
 
+  const breakOff = () => {
+    if (from && taken) on.cancel ? on.cancel() : on.end(0, 0, 0, 0);
+    from = null;
+    taken = false;
+  };
+
   const touchStart = (event: TouchEvent) => {
-    if (event.touches.length > 1) return finish(event);
+    if (event.touches.length > 1) return breakOff();
     begin(event.touches[0].clientX, event.touches[0].clientY, event.timeStamp);
   };
   const touchMove = (event: TouchEvent) => {
@@ -85,14 +94,19 @@ export function drag(element: HTMLElement, on: Drag): () => void {
       event.stopPropagation();
     }
   };
+  let letGo = () => {};
   const mouseDown = (event: MouseEvent) => {
     if (event.button !== 0) return;
+    letGo();
     begin(event.clientX, event.clientY, event.timeStamp);
     const move = (moved: MouseEvent) => go(moved.clientX, moved.clientY, moved.timeStamp, event.target as Element);
     const up = (left: MouseEvent) => {
+      letGo();
+      finish(left);
+    };
+    letGo = () => {
       removeEventListener("mousemove", move);
       removeEventListener("mouseup", up);
-      finish(left);
     };
     addEventListener("mousemove", move);
     addEventListener("mouseup", up);
@@ -101,13 +115,15 @@ export function drag(element: HTMLElement, on: Drag): () => void {
   element.addEventListener("touchstart", touchStart, { passive: true });
   element.addEventListener("touchmove", touchMove, { passive: false });
   element.addEventListener("touchend", finish);
-  element.addEventListener("touchcancel", finish);
+  element.addEventListener("touchcancel", breakOff);
   element.addEventListener("mousedown", mouseDown);
   return () => {
+    letGo();
+    from = null;
     element.removeEventListener("touchstart", touchStart);
     element.removeEventListener("touchmove", touchMove);
     element.removeEventListener("touchend", finish);
-    element.removeEventListener("touchcancel", finish);
+    element.removeEventListener("touchcancel", breakOff);
     element.removeEventListener("mousedown", mouseDown);
   };
 }

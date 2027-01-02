@@ -3,8 +3,9 @@
 //!
 //! The core's downloads stay as they are: they play inside Sonora and lie where only it reads them.
 //! This fetches each song once more with an engine of its own into a vault that is thrown away, and
-//! hands the file to the system. The services are those whose songs are plain files, the listener's
-//! own Plex and Jellyfin servers, and YouTube Music.
+//! hands the file to the system. Only the listener's own Plex and Jellyfin servers are saved from, whose
+//! songs are files already. A song is saved as it lies on the server or not at all: nothing is
+//! decrypted or converted.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -13,11 +14,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
-use lofty::config::WriteOptions;
-use lofty::file::TaggedFileExt as _;
-use lofty::picture::{Picture, PictureType};
-use lofty::prelude::*;
-use lofty::tag::Tag;
 use music::equalizer::{Curve, EqualizerWriter};
 use music::vault::Vault;
 use music::{Fraction, PlaybackConfig, Player, TrackId, Tuning};
@@ -28,12 +24,11 @@ use tauri::{AppHandle, Emitter as _, Manager as _, State};
 use tokio::sync::Notify;
 use tokio::time::sleep;
 
+use crate::Core;
 use crate::phone::{Folder, Phone};
-use crate::{Core, covers};
 
-const YOUTUBE: &str = "youtube";
 /// The services songs are saved from.
-const SERVICES: [&str; 3] = [YOUTUBE, "plex", "jellyfin"];
+const SERVICES: [&str; 2] = ["plex", "jellyfin"];
 /// How long a song that did not arrive waits before each further try.
 const RESTS: [Duration; 3] = [
     Duration::from_secs(4),
@@ -65,7 +60,6 @@ pub(crate) struct Job {
     name: String,
     /// Whose album it is.
     artists: Option<String>,
-    year: Option<i32>,
     tracks: Vec<Track>,
     /// What the notification says meanwhile, in the listener's language.
     note: String,
@@ -137,13 +131,13 @@ enum Waiting {
 
 /// What the songs of one job share.
 struct Batch {
+    /// The round it was asked for in.
+    round: u64,
     /// Its place among the jobs of the progress.
     job: usize,
     provider: String,
     tree: String,
     folder: Option<String>,
-    artists: Option<String>,
-    year: Option<i32>,
     note: String,
 }
 
@@ -158,6 +152,9 @@ struct Song {
 struct Line {
     songs: VecDeque<Song>,
     progress: Progress,
+    /// Counts how often everything was called off. What is still at work for an earlier round changes
+    /// nothing of this one.
+    round: u64,
 }
 
 /// The songs still to save. The app keeps one.
@@ -170,6 +167,7 @@ pub(crate) struct Saver {
     stopped: Notify,
     reachable: AtomicBool,
     metered: AtomicBool,
+    owners: Owners,
 }
 
 impl Saver {
@@ -196,11 +194,11 @@ impl Saver {
             .ok();
     }
 
-    /// Changes the progress and tells the page. What a cancelled song still reports is dropped.
-    fn mark(&self, change: impl FnOnce(&mut Progress)) {
+    /// Changes the progress and tells the page. What a song of an earlier `round` reports is dropped.
+    fn mark(&self, round: u64, change: impl FnOnce(&mut Progress)) {
         {
             let mut line = self.line();
-            if line.progress.total == 0 {
+            if line.round != round {
                 return;
             }
             change(&mut line.progress);
@@ -209,7 +207,7 @@ impl Saver {
     }
 
     /// Waits for a network the listener lets songs come over.
-    async fn online(&self, core: &Sonora) {
+    async fn online(&self, core: &Sonora, round: u64) {
         loop {
             let waiting = if !self.reachable.load(Ordering::Relaxed) {
                 Some(Waiting::Offline)
@@ -219,7 +217,7 @@ impl Saver {
                 None
             };
             if self.line().progress.waiting != waiting {
-                self.mark(|progress| progress.waiting = waiting);
+                self.mark(round, |progress| progress.waiting = waiting);
             }
             if waiting.is_none() {
                 return;
@@ -235,6 +233,7 @@ impl Saver {
 
 /// Starts saving whatever is asked for, for as long as the app runs.
 pub(crate) fn serve(app: &AppHandle, core: Arc<Sonora>, phone: Phone, caches: &Path) {
+    let data = app.path().app_data_dir().unwrap_or_default();
     app.manage(Saver {
         app: app.clone(),
         line: Mutex::default(),
@@ -242,6 +241,7 @@ pub(crate) fn serve(app: &AppHandle, core: Arc<Sonora>, phone: Phone, caches: &P
         stopped: Notify::new(),
         reachable: AtomicBool::new(true),
         metered: AtomicBool::new(false),
+        owners: Owners::read(data.join("saved.json")),
     });
     let (app, bench) = (app.clone(), caches.join("saving"));
     tauri::async_runtime::spawn(async move {
@@ -276,13 +276,18 @@ async fn work(saver: &Saver, core: &Sonora, phone: &Phone, bench: &Path) {
             break;
         };
         note.clone_from(&song.batch.note);
-        saver.mark(|progress| progress.name = Some(song.track.name.clone()));
+        let round = song.batch.round;
+        // Heard from here on, so a song called off while the notification is drawn is not saved.
+        let stopped = saver.stopped.notified();
+        saver.mark(round, |progress| {
+            progress.name = Some(song.track.name.clone())
+        });
         let (through, total) = {
             let progress = &saver.line().progress;
             (progress.through(), progress.total)
         };
         phone.saving(&note, through, total).await;
-        if saver.line().progress.total == 0 {
+        if saver.line().round != round {
             // Called off in between.
             continue;
         }
@@ -292,21 +297,23 @@ async fn work(saver: &Saver, core: &Sonora, phone: &Phone, bench: &Path) {
             loop {
                 sleep(TICK).await;
                 if let Some(part) = arrived.get() {
-                    saver.mark(|progress| progress.job(song.batch.job, |job| job.reach(part)));
+                    saver.mark(round, |progress| {
+                        progress.job(song.batch.job, |job| job.reach(part))
+                    });
                 }
             }
         };
         let ended = tokio::select! {
             ended = save(saver, core, phone, bench, &mut source, &mut there, &song, &arrived) => ended,
             () = watch => continue,
-            () = saver.stopped.notified() => {
+            () = stopped => {
                 source = None;
                 continue;
             }
         };
         let job = song.batch.job;
         match ended {
-            Ok(saved) => saver.mark(|progress| {
+            Ok(saved) => saver.mark(round, |progress| {
                 match saved {
                     true => progress.saved += 1,
                     false => progress.kept += 1,
@@ -315,7 +322,7 @@ async fn work(saver: &Saver, core: &Sonora, phone: &Phone, bench: &Path) {
             }),
             Err(error) => {
                 log::warn!("saves: {} was not saved: {error:#}", song.track.id);
-                saver.mark(|progress| {
+                saver.mark(round, |progress| {
                     progress.failed += 1;
                     progress.job(job, |job| job.pass(true));
                 });
@@ -354,13 +361,22 @@ async fn save(
         there.insert(place.clone(), names);
     }
     let names = there.get_mut(&place).expect("was just put there");
-    if names.iter().any(|name| stem(name) == song.stem) {
+    // An album and a playlist number their songs. A song on its own may share its name with another
+    // recording, which then gets a name of its own.
+    let owner = folder
+        .is_none()
+        .then(|| format!("{provider} {}", song.track.id));
+    let free = match &owner {
+        Some(owner) => saver.owners.free(tree, &song.stem, owner, names),
+        None => (!names.iter().any(|name| stem(name) == song.stem)).then(|| song.stem.clone()),
+    };
+    let Some(free) = free else {
         return Ok(false);
-    }
+    };
 
     let mut rests = RESTS.iter();
     let file = loop {
-        saver.online(core).await;
+        saver.online(core, song.batch.round).await;
         let fetched = async {
             if source
                 .as_ref()
@@ -386,92 +402,80 @@ async fn save(
         }
     };
 
-    let file = match kind(provider) {
-        YOUTUBE => dress(core, phone, song, file).await?,
-        // A file of the listener's own server is theirs as it is.
-        _ => file,
-    };
     let extension = file.extension().and_then(|found| found.to_str());
-    let name = format!("{}.{}", song.stem, extension.unwrap_or("m4a"));
+    let extension = extension.context("the file is of no known kind")?;
+    let name = format!("{free}.{extension}");
     let saved = phone.save_file(tree, folder.as_deref(), &name, &file).await;
     std::fs::remove_file(&file).ok();
     ensure!(saved, "the folder did not take the file");
     names.push(name);
+    if let Some(owner) = owner {
+        saver.owners.keep(tree, &free, owner);
+    }
     Ok(true)
 }
 
-/// Makes a file other players read well out of what YouTube sends, and writes into it what the song
-/// is.
-async fn dress(core: &Sonora, phone: &Phone, song: &Song, raw: PathBuf) -> Result<PathBuf> {
-    if raw.extension().is_none_or(|extension| extension != "m4a") {
-        return Ok(raw);
-    }
-    let whole = raw.with_file_name("whole.m4a");
-    let file = match phone.repack(&raw, &whole).await {
-        true => {
-            std::fs::remove_file(&raw).ok();
-            whole
-        }
-        // It plays nearly everywhere as it came, so it is better than nothing.
-        false => raw,
-    };
-    let Track {
-        provider,
-        cover,
-        album_id,
-        ..
-    } = &song.track;
-    let picture = match cover {
-        Some(cover) => {
-            let large = core
-                .song_cover(provider.clone(), cover.clone(), album_id.clone())
-                .await;
-            let address = large.ok().flatten().unwrap_or_else(|| cover.clone());
-            covers::picture(core, address).await
-        }
-        None => None,
-    };
-    let (track, batch, path) = (song.track.clone(), song.batch.clone(), file.clone());
-    let written =
-        tauri::async_runtime::spawn_blocking(move || label(&path, &track, &batch, picture)).await;
-    if let Err(error) = written.context("the work broke off").and_then(|done| done) {
-        log::warn!("saves: {} goes without tags: {error:#}", song.track.id);
-    }
-    Ok(file)
+/// Which song each file that was saved on its own is, by the folder and the name without an extension.
+struct Owners {
+    path: PathBuf,
+    songs: Mutex<HashMap<String, String>>,
 }
 
-/// Writes what is known of a song into its file.
-fn label(path: &Path, track: &Track, batch: &Batch, picture: Option<Vec<u8>>) -> Result<()> {
-    let mut file = lofty::read_from_path(path).context("cannot read the file")?;
-    if file.primary_tag().is_none() {
-        file.insert_tag(Tag::new(file.primary_tag_type()));
+impl Owners {
+    fn read(path: PathBuf) -> Self {
+        let kept = std::fs::read(&path).ok();
+        let songs = kept.and_then(|kept| serde_json::from_slice(&kept).ok());
+        Self {
+            path,
+            songs: Mutex::new(songs.unwrap_or_default()),
+        }
     }
-    let tag = file.primary_tag_mut().context("the file takes no tags")?;
-    tag.set_title(track.name.clone());
-    tag.set_artist(track.artists.clone());
-    if !track.album.is_empty() {
-        tag.set_album(track.album.clone());
+
+    fn songs(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.songs.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    if track.track_number > 0 {
-        tag.set_track(track.track_number);
+
+    fn key(tree: &str, stem: &str) -> String {
+        format!("{tree}\n{stem}")
     }
-    if track.disc_number > 0 {
-        tag.set_disk(track.disc_number);
+
+    /// The name for the song `owner` in `tree` among the files `names`, or nothing when it is there. A
+    /// file nobody is known to own counts as the song, as one saved before this was kept.
+    fn free(&self, tree: &str, wanted: &str, owner: &str, names: &[String]) -> Option<String> {
+        let songs = self.songs();
+        let mut free = None;
+        for at in 1.. {
+            let name = match at {
+                1 => wanted.to_owned(),
+                at => format!("{wanted} ({at})"),
+            };
+            if !names.iter().any(|there| stem(there) == name) {
+                free.get_or_insert(name);
+                // A file deleted from the middle leaves a gap, and the song may lie behind it.
+                if at > names.len() {
+                    break;
+                }
+                continue;
+            }
+            match songs.get(&Self::key(tree, &name)) {
+                Some(other) if other != owner => {}
+                None if at > 1 => {}
+                _ => return None,
+            }
+        }
+        free
     }
-    if let Some(artists) = &batch.artists {
-        tag.insert_text(ItemKey::AlbumArtist, artists.clone());
+
+    fn keep(&self, tree: &str, stem: &str, owner: String) {
+        let mut songs = self.songs();
+        songs.insert(Self::key(tree, stem), owner);
+        let written = serde_json::to_vec(&*songs)
+            .map_err(std::io::Error::from)
+            .and_then(|text| std::fs::write(&self.path, text));
+        if let Err(error) = written {
+            log::warn!("saves: cannot note which song a file is: {error}");
+        }
     }
-    if let Some(year) = batch.year.filter(|year| *year > 0) {
-        tag.insert_text(ItemKey::RecordingDate, year.to_string());
-    }
-    if let Some(mut picture) =
-        picture.and_then(|bytes| Picture::from_reader(&mut bytes.as_slice()).ok())
-    {
-        picture.set_pic_type(PictureType::CoverFront);
-        tag.push_picture(picture);
-    }
-    file.save_to_path(path, WriteOptions::default())
-        .context("cannot write the tags")
 }
 
 /// An engine of one account that fetches into a vault of its own.
@@ -479,7 +483,6 @@ struct Source {
     provider: String,
     player: Option<Box<dyn Player>>,
     vault: Arc<Vault>,
-    bench: PathBuf,
 }
 
 impl Source {
@@ -503,7 +506,6 @@ impl Source {
             provider: provider.to_owned(),
             player: Some(player),
             vault,
-            bench: bench.to_owned(),
         })
     }
 
@@ -511,28 +513,20 @@ impl Source {
     async fn fetch(&self, id: &str, arrived: &Fraction) -> Result<PathBuf> {
         let player = self.player.as_ref().expect("only the drop takes it");
         player.download(&TrackId::from(id), arrived.clone()).await?;
-        let (vault, bench, id) = (self.vault.clone(), self.bench.clone(), id.to_owned());
+        let vault = self.vault.clone();
         let service = SERVICES
             .into_iter()
             .find(|service| *service == kind(&self.provider))
             .context("songs of this service are not saved")?;
         let found = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf> {
-            // A service that sends plain files has them kept as such. Nothing else lies here, since
-            // every song leaves the folder before the next one comes.
+            // Nothing else lies here, since every song leaves the folder before the next one comes.
             for item in std::fs::read_dir(vault.downloads_of(service)?)? {
                 let path = item?.path();
                 if path.is_file() && path.extension().is_some() {
                     return Ok(path);
                 }
             }
-            let shelf = vault.shelf(service);
-            let (_, mut sealed) = shelf.open_pinned(&id).context("the song did not stay")?;
-            let raw = bench.join("raw");
-            std::io::copy(&mut sealed, &mut std::fs::File::create(&raw)?)?;
-            shelf.discard(&id);
-            let named = raw.with_extension(container(&raw)?);
-            std::fs::rename(&raw, &named)?;
-            Ok(named)
+            bail!("the server sent no file")
         });
         found.await.context("the work broke off")?
     }
@@ -543,18 +537,6 @@ impl Drop for Source {
     fn drop(&mut self) {
         let player = self.player.take();
         std::thread::spawn(move || drop(player));
-    }
-}
-
-/// The extension of a stream by how it starts.
-fn container(path: &Path) -> Result<&'static str> {
-    use std::io::Read as _;
-    let mut head = [0; 12];
-    std::fs::File::open(path)?.read_exact(&mut head)?;
-    match &head {
-        [_, _, _, _, b'f', b't', b'y', b'p', ..] => Ok("m4a"),
-        [0x1A, 0x45, 0xDF, 0xA3, ..] => Ok("webm"),
-        _ => bail!("the file is of no known kind"),
     }
 }
 
@@ -679,12 +661,11 @@ pub(crate) async fn save_songs(
         // The place among the jobs is only known while nobody else adds one.
         let mut line = saver.line();
         let batch = Arc::new(Batch {
+            round: line.round,
             job: line.progress.jobs.len(),
             folder,
             provider: job.provider.clone(),
             tree,
-            artists: job.artists.filter(|_| job.kind == Kind::Album),
-            year: job.year,
             note: job.note,
         });
         line.progress.total += count;
@@ -725,7 +706,10 @@ pub(crate) fn cancel_saves(saver: State<'_, Saver>) {
         if line.progress.total == 0 {
             return;
         }
-        *line = Line::default();
+        *line = Line {
+            round: line.round + 1,
+            ..Line::default()
+        };
     }
     saver.stopped.notify_waiters();
     saver.tell();
@@ -761,6 +745,33 @@ mod tests {
         let two = [track("A", 1, 1), track("B", 2, 1)];
         assert_eq!(stems(Kind::Album, &two), ["1-01 A", "2-01 B"]);
         assert_eq!(stems(Kind::Playlist, &two)[1], "02 AC_DC - B");
+    }
+
+    #[test]
+    fn two_recordings_of_one_name_both_get_a_file() {
+        let owners = Owners {
+            path: std::env::temp_dir().join("sonora-test-owners.json"),
+            songs: Mutex::default(),
+        };
+        let free = |owner: &str, names: &[&str]| {
+            let names: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
+            owners.free("tree", "A - B", owner, &names)
+        };
+        assert_eq!(free("studio", &[]).as_deref(), Some("A - B"));
+        // Saved before it was noted whose it is.
+        assert_eq!(free("studio", &["A - B.m4a"]), None);
+        owners
+            .songs()
+            .insert(Owners::key("tree", "A - B"), "studio".into());
+        assert_eq!(free("studio", &["A - B.m4a"]), None);
+        assert_eq!(free("live", &["A - B.m4a"]).as_deref(), Some("A - B (2)"));
+        owners
+            .songs()
+            .insert(Owners::key("tree", "A - B (2)"), "live".into());
+        // Found behind the gap the other one left, and the other goes back into it.
+        assert_eq!(free("live", &["A - B (2).m4a"]), None);
+        let name = free("studio", &["A - B (2).m4a"]);
+        assert_eq!(name.as_deref(), Some("A - B"));
     }
 
     #[test]

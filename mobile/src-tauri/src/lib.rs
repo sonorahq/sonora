@@ -31,6 +31,7 @@ pub fn run() {
         })
         .invoke_handler(handler![
             host::started,
+            host::queue_now,
             phone::sign_in_page,
             phone::open_url,
             phone::share_text,

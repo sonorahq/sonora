@@ -188,8 +188,10 @@ const answers: Record<string, (args: Args) => unknown> = {
     const artist = artists.find((one) => one.id === id)!;
     return { ...artist, ...(query.has("faceless") && { cover: "/src/none.png" }), biography: `${artist.name} writes songs in a converted boathouse, mostly after midnight. The records move between tape loops, close harmony and drums that sound like they are in the next room.\n\nA new album follows this spring.`, monthlyListeners: 2481094, topTracks: tracksOf({ kind: "Artist", id }), albums: albums.filter((one) => one.artistRefs[0].id === id) };
   },
-  artist_more: ({ id }) => ({ topTracks: [], albums: [], appearsOn: albums.slice(2, 6), playlists: playlists.slice(3), similar: artists.filter((one) => one.id !== id), releases: {
-    albums, lists: [{ kind: "All", seats: albums.map((_, n) => n), whole: true }, { kind: "Albums", seats: [0, 3, 6, 9], whole: true }, { kind: "Singles", seats: [1, 4, 7], whole: true }], settled: 12, more: false } }),
+  artist_more: ({ id, sink }) => { const more = { topTracks: [], albums: [], appearsOn: albums.slice(2, 6), playlists: playlists.slice(3), similar: artists.filter((one) => one.id !== id), releases: {
+    albums, lists: [{ kind: "All", seats: albums.map((_, n) => n), whole: true }, { kind: "Albums", seats: [0, 3, 6, 9], whole: true }, { kind: "Singles", seats: [1, 4], whole: false }], settled: 12, more: true } }; sink({ kind: "more", value: more }); return more; },
+  grow_releases: () => ({ albums, lists: [{ kind: "All", seats: albums.map((_, n) => n), whole: true }, { kind: "Albums", seats: [0, 3, 6, 9], whole: true }, { kind: "Singles", seats: [1, 4, 7], whole: true }], settled: 12, more: false }),
+  finish_artist_songs: () => wait(300), queue_now: () => null,
   artist_songs: ({ id }) => listed(tracksOf({ kind: "Artist", id })),
   song: ({ trackId }) => ({ track: find(trackId), cover: null, album: null, place: null, released: { year: 2026, month: 3, day: 14 }, plays: 1204311, kinds: ["Indie", "Dream pop"], label: "Demo Records", albumArtist: null, tempo: 118, languages: ["English"], isrc: null, copyright: "2026 Demo Records" }),
   song_people: () => ({ artist: null, credits: [{ roles: ["Composer", "Lyricist"], people: [{ name: PEOPLE[0], artistId: "artist0", cover: PORTRAIT }] }, { roles: ["Producer"], people: [{ name: PEOPLE[3], artistId: "artist3", cover: null }] }] }),
@@ -217,8 +219,9 @@ const answers: Record<string, (args: Args) => unknown> = {
   arrange_playlist: ({ id, wanted }) => { lists.set(id, wanted.map(find)); return wait(400); },
   edit_playlist: ({ id, name }) => { const list = playlists.find((one) => one.id === id)!; if (name) list.name = name; return wait(300); },
   downloads_underway: ({ provider }) => ({ active: provider === PROVIDER ? moving().map((one) => structuredClone(one)) : [], left: null }),
+  open_link: () => "Nowhere",
   share_ways: () => ({ page: "https://example.com", onRequest: false, universal: true }), share_link: () => "https://example.com/song",
-  create_playlist: ({ name }) => { const made = { ...playlists[1], id: `playlist${playlists.length}`, name, trackCount: 0, cover: null }; playlists.unshift(made); return made; },
+  create_playlist: ({ name, trackIds }) => { const made = { ...playlists[1], id: `playlist${playlists.length}`, name, trackCount: trackIds.length, cover: null }; lists.set(made.id, trackIds.map(find)); playlists.unshift(made); return made; },
   queue_tracks: ({ trackIds, place }) => { const added = trackIds.map((id: string) => queued(find(id), "Asked")); place === "Next" ? coming.unshift(...added) : coming.push(...added); said(); return { count: 1, started: false }; },
   remove_queued: ({ uid }) => { coming = coming.filter((one) => one.uid !== uid); said(); }, clear_upcoming: () => { coming = []; said(); },
   move_upcoming: ({ from, gap }) => { const [moved] = coming.splice(from, 1); coming.splice(gap > from ? gap - 1 : gap, 0, moved); said(); },

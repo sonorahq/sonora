@@ -4,20 +4,13 @@ import { createStore, reconcile } from "solid-js/store";
 import { hear, phone, type Folder, type SaveKind, type Saves, type SaveStanding } from "../bridge";
 import { t } from "../i18n";
 import { accounts } from "./accounts";
-import { remembered } from "./remembered";
 import { toast } from "./toasts";
 
-const YOUTUBE = "youtube";
 /** The services whose songs are saved, as `saves.rs` lists them. */
-const SERVICES = [YOUTUBE, "plex", "jellyfin"];
+const SERVICES = ["plex", "jellyfin"];
 
 const kindOf = (provider: string) => accounts().find((one) => one.slug === provider)?.kind ?? "";
 export const savable = (provider: string) => SERVICES.includes(kindOf(provider));
-
-/** Whether the listener has read what YouTube Music songs may be saved for. */
-export const [noticed, setNoticed] = remembered("savingNotice", false);
-export const needsNotice = (kind: string) => kind === YOUTUBE && !noticed();
-export const needsNoticeFor = (provider: string) => needsNotice(kindOf(provider));
 
 /** How far saving is, or nothing while nothing is saved. */
 export const [saves, setSaves] = createSignal<Saves | null>(null);

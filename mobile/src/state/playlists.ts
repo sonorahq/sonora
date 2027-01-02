@@ -12,7 +12,7 @@ export const editable = ({ rights }: Playlist) => rights.edit || rights.songs ||
 let line: Promise<unknown> = Promise.resolve();
 /** Adds songs to a playlist. The core makes one change at a time, so quick taps wait in line. */
 export function addSongs(provider: string, id: string, ids: string[]): Promise<void> {
-  const added = line.then(() => core.addToPlaylist(provider, id, ids));
+  const added = line.then(() => core.addToPlaylist(provider, id, ids)).then(() => void edited());
   line = added.catch(() => {});
   return added;
 }

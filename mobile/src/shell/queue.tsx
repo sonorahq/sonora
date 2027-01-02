@@ -15,7 +15,7 @@ const SHOWN = 120;
 export function Queue() {
   const coming = createMemo(() => queue().upcoming.slice(0, SHOWN));
   const places = reorder({
-    row: ROW, count: () => coming().length,
+    row: ROW, count: () => coming().length, at: (index) => coming()[index]?.uid,
     // The core counts the gaps between the songs, and one below the row's own is a place further.
     move: (from, to) => void core.moveUpcoming(from, to > from ? to + 1 : to),
   });

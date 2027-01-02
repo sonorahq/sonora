@@ -53,10 +53,14 @@ export function Stack(props: { tab: Tab; page: (entry: Entry) => JSX.Element }) 
     setMoving(false);
   };
   let going = false;
+  /** Whether a finger has the page. One that is sent away from under it is not the finger's any more. */
+  let held = false;
   const leave = (glide: "page" | "glide" = "page") => {
     if (going || entries().length < 2) return;
     going = true;
-    void settle(1, glide, () => {
+    const from = held ? "glide" : glide;
+    held = false;
+    void settle(1, from, () => {
       dropTop(props.tab);
       going = false;
     });
@@ -65,7 +69,7 @@ export function Stack(props: { tab: Tab; page: (entry: Entry) => JSX.Element }) 
 
   createEffect(on(() => entries().length, (now, before) => {
     if (before === undefined || now <= before) return;
-    going = false;
+    going = held = false;
     void settle(0, "page");
   }));
 
@@ -82,10 +86,13 @@ export function Stack(props: { tab: Tab; page: (entry: Entry) => JSX.Element }) 
         direction === (sides() > 0 ? "right" : "left") && startX < EDGE && entries().length > 1 && !going && !playerOpen() && !wantsToStay(props.tab),
       start: () => {
         slide++;
+        held = true;
         setMoving(true);
       },
-      move: (dx) => place(Math.min(1, Math.max(0, (dx * sides()) / innerWidth))),
+      move: (dx) => held && place(Math.min(1, Math.max(0, (dx * sides()) / innerWidth))),
       end: (dx, _, vx) => {
+        if (!held) return;
+        held = false;
         const speed = vx * sides();
         if (speed > 0.35 || (speed > -0.2 && (dx * sides()) / innerWidth > 0.42)) return leave("glide");
         void settle(0, "glide");

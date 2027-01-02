@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from "solid-js";
 import { t } from "../i18n";
+import { smoothly } from "../motion";
 import { trouble } from "../state/trouble";
 import { Icon } from "./icon";
 
@@ -81,7 +82,7 @@ export function Chips<T extends string>(props: {
             role="tab"
             aria-selected={props.chosen === option.id}
             onClick={(event) => {
-              event.currentTarget.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+              event.currentTarget.scrollIntoView({ inline: "center", block: "nearest", behavior: smoothly() });
               props.onChoose(option.id);
             }}
           >

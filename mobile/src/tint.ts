@@ -134,17 +134,22 @@ function labelOn(fill: string, dark: boolean): string {
 /** How much of a cover shows through behind the player, at its controls and at its top, each with the
  *  contrast that what is drawn there keeps. */
 const BEHIND = [[0.3, READABLE], [0.55, LEGIBLE]] as const;
+/** How much of the cover is taken away at a time where no accent reads on it. */
+const FADE = 0.05;
 /** `colors` for what is drawn over the wash of a cover of the average colour `cover`. The accent is
- *  moved away from it just far enough to be read. */
-export function overCover(colors: Palette, cover: Rgb | null | undefined): Palette {
+ *  moved away from it just far enough to be read. Where no lightness does, `behind` says how much of
+ *  the wash may stay. */
+export function overCover(colors: Palette, cover: Rgb | null | undefined): { colors: Palette; behind: number } {
   const ground = rgb(colors.background);
   const dark = toHue(...ground).l < 0.5;
   const ink = toHue(...rgb(colors.primary));
-  const grounds = BEHIND.map(([share, wanted]) => [over([...(cover ?? ground), share], ground), wanted] as const);
-  const reads = () => grounds.every(([behind, wanted]) => contrast(rgb(toHex(ink)), behind) >= wanted);
+  let behind = 1;
+  const reads = () => BEHIND.every(([share, wanted]) =>
+    contrast(rgb(toHex(ink)), over([...(cover ?? ground), share * behind], ground)) >= wanted);
   while (ink.l > LIFT && ink.l < 1 - LIFT && !reads()) ink.l += dark ? LIFT : -LIFT;
+  while (behind > 0 && !reads()) behind = Math.max(0, behind - FADE);
   const primary = toHex(ink);
-  return { ...colors, primary, progress_bar: primary, primary_foreground: labelOn(primary, dark) };
+  return { colors: { ...colors, primary, progress_bar: primary, primary_foreground: labelOn(primary, dark) }, behind };
 }
 
 type Rgb = [number, number, number];

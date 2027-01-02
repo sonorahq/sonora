@@ -4,10 +4,10 @@ import { createResource, createSignal, For, onMount, Show } from "solid-js";
 import { phone } from "../bridge";
 import { core, type ArtistRef, type Item, type ItemKind, type Origin, type Playlist, type QueuePlace, type Track } from "../core";
 import { t } from "../i18n";
-import { abilities } from "../state/accounts";
+import { abilitiesOf } from "../state/accounts";
 import { downloadChanges, downloadCollection, downloadTicks, downloadTrack, songProgress } from "../state/downloads";
 import { clock } from "../state/format";
-import { isLiked, isSaved, like, playlists, save } from "../state/library";
+import { isLiked, isSaved, like, playlistsOf, save } from "../state/library";
 import { playback, player } from "../state/player";
 import { addSongs, editable } from "../state/playlists";
 import { open } from "../state/router";
@@ -48,8 +48,10 @@ const row = (icon: string) => <Icon name={icon} size={21} />;
 const QUEUED: Record<QueuePlace, string> = { Next: "next", End: "queued", Last: "last" };
 
 async function queueTrack(track: Track, place: QueuePlace) {
-  await core.queueTracks(track.provider, [track.id], place);
-  toast(t(`toast-${QUEUED[place]}-track`, { name: track.name }));
+  const { count, started } = await core.queueTracks(track.provider, [track.id], place);
+  if (!count) return toast(t("toast-nothing-available"), { failed: true });
+  // With an empty queue it plays right away, which says enough.
+  if (!started) toast(t(`toast-${QUEUED[place]}-track`, { name: track.name }));
 }
 
 function goToArtist(provider: string, artists: ArtistRef[]) {
@@ -103,6 +105,7 @@ export function trackMenu(track: Track, place: TrackPlace = {}) {
     const [inside] = createResource(downloadChanges, () => core.trackDownload(track.provider, track.id));
     const [offers] = createResource(() => core.offersDownloads(track.provider));
     const list = place.playlist;
+    const abilities = abilitiesOf(track.provider);
     return (
       <>
         <Head cover={track.cover} name={track.name} line={track.artists} icon="music" />
@@ -192,16 +195,20 @@ export function itemMenu(item: Item, changed?: () => void) {
     const [download] = createResource(downloadTicks, () =>
       kind === "Artist" ? null : core.collectionDownload(provider, kind, id));
     const [offers] = createResource(() => core.offersDownloads(provider));
+    const abilities = abilitiesOf(provider);
     const play = (shuffled: boolean) =>
       core.playCollection(provider, origin, shuffled).catch(() => toast(t("toast-nothing-available"), { failed: true }));
     const queue = (place: QueuePlace) => core.queueCollection(provider, origin, place)
-      .then(() => toast(t(`toast-${QUEUED[place]}-${lower}`)))
+      .then(({ count, started }) => {
+        if (!count) toast(t("toast-nothing-available"), { failed: true });
+        else if (!started) toast(t(`toast-${QUEUED[place]}-${lower}`));
+      })
       .catch(() => toast(t("toast-queue-failed"), { failed: true }));
     const listed = "Playlist" in item ? item.Playlist.playlist : null;
     const own = listed?.owned ? listed : null;
     const savedLabel = () => kind === "Playlist"
-      ? t(isSaved(kind, id) ? "menu-remove-playlist-from-library" : "menu-add-playlist-to-library")
-      : t(isSaved(kind, id) ? "menu-remove-from-library" : "menu-add-to-library");
+      ? t(isSaved(provider, kind, id) ? "menu-remove-playlist-from-library" : "menu-add-playlist-to-library")
+      : t(isSaved(provider, kind, id) ? "menu-remove-from-library" : "menu-add-to-library");
     return (
       <>
         <Head cover={shown.cover} name={name} line={shown.line} icon={shown.icon} round={shown.round} />
@@ -210,7 +217,7 @@ export function itemMenu(item: Item, changed?: () => void) {
         <SheetRow icon={row("list-start")} label={t("menu-play-next", { count: 1 })} onClick={then(() => queue("Next"))} />
         <SheetRow icon={row("list-end")} label={t("menu-add-to-queue", { count: 1 })} onClick={then(() => queue("End"))} />
         <Show when={!own}>
-          <SheetRow icon={<Icon name={isSaved(kind, id) ? "heart-filled" : "heart"} size={21} class={isSaved(kind, id) ? "liked" : ""} />}
+          <SheetRow icon={<Icon name={isSaved(provider, kind, id) ? "heart-filled" : "heart"} size={21} class={isSaved(provider, kind, id) ? "liked" : ""} />}
             label={savedLabel()} onClick={then(() => save(provider, kind, id, name))} />
         </Show>
         <Show when={kind !== "Artist" && abilities()?.playlists}>
@@ -284,7 +291,7 @@ function addToPlaylist(tracks: Track[]) {
         <h2 class="sheet-title">{t("menu-add-to-playlist", { count: tracks.length })}</h2>
         <SheetRow icon={<span class="sheet-tile"><Icon name="plus" size={22} /></span>} label={t("menu-new-playlist")}
           onClick={() => { sheet.close(); newPlaylist(provider, ids); }} />
-        <For each={playlists().filter((playlist) => playlist.rights.songs)}>
+        <For each={playlistsOf(provider).filter((playlist) => playlist.provider === provider && playlist.rights.songs)}>
           {(playlist) => (
             <SheetRow icon={<span class="sheet-tile"><Cover address={playlist.cover} icon="list-music" /></span>} label={playlist.name}
               detail={t("count-tracks", { count: playlist.trackCount })} onClick={() => void choose(playlist)} />

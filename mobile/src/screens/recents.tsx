@@ -40,8 +40,9 @@ export function Recents() {
 
   const more = async () => {
     if (older() || !log()?.more) return;
+    const provider = slug();
     setOlder(true);
-    await core.olderPlays(slug()).then(setLog).catch(() => {});
+    await core.olderPlays(provider).then((found) => provider === slug() && setLog(found)).catch(() => {});
     setOlder(false);
   };
   onMount(() => {
@@ -50,8 +51,11 @@ export function Recents() {
     onCleanup(() => watch.disconnect());
   });
   const tracks = createMemo(() => log()?.plays.map((played) => played.track) ?? []);
-  const clear = () => confirm(t("history-clear-title"), t(log()?.everywhere ? "history-clear-confirm-account" : "history-clear-confirm"), t("history-clear"), () =>
-    void core.clearHistory(slug()).then(() => setLog({ plays: [], more: false, everywhere: false })).catch(() => toast(t("toast-history-clear-failed"), { failed: true })));
+  const clear = () => confirm(t("history-clear-title"), t(log()?.everywhere ? "history-clear-confirm-account" : "history-clear-confirm"), t("history-clear"), () => {
+    const provider = slug();
+    void core.clearHistory(provider).then(() => provider === slug() && setLog({ plays: [], more: false, everywhere: false }))
+      .catch(() => toast(t("toast-history-clear-failed"), { failed: true }));
+  });
 
   return (
     <Page root title={t("nav-history")} refresh={read} end={

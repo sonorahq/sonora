@@ -1,6 +1,7 @@
 // Where the listener is. Every tab keeps a stack of pages of its own, as the apps of a phone do.
 import { createSignal, onCleanup } from "solid-js";
 import { createStore, produce } from "solid-js/store";
+import { smoothly } from "../motion";
 import type { BrowsePage, Playlist } from "../core";
 
 export type Tab = "home" | "search" | "library" | "releases" | "recents";
@@ -52,21 +53,31 @@ const leaving = new Map<Tab, Leaving>();
 /** Names how a tab slides its top page away. */
 export const slidesWith = (of: Tab, leave: Leaving) => leaving.set(of, leave);
 
-/** The page that asks before it is left, and whether it has reason to now. */
-let keeper: { key: number; wants: () => boolean; ask: () => void } | null = null;
-/** Has the page on top call `ask` in place of leaving while it `wants` to stay. */
-export function asksFirst(wants: () => boolean, ask: () => void) {
-  const mine = (keeper = { key: stacks[tab()].at(-1)!.key, wants, ask });
-  onCleanup(() => keeper === mine && (keeper = null));
+/** The pages that ask before they are left, by their key, and whether they have reason to now. */
+const keepers = new Map<number, { wants: () => boolean; ask: () => void }>();
+/** Has the page on top call `ask` in place of leaving while it `wants` to stay. What this answers with
+ *  takes that very page away without asking, wherever the listener is by then. */
+export function asksFirst(wants: () => boolean, ask: () => void): () => void {
+  const { key } = stacks[tab()].at(-1)!;
+  keepers.set(key, { wants, ask });
+  onCleanup(() => keepers.delete(key));
+  return () => {
+    const of = TABS.find((tab) => stacks[tab].some((one) => one.key === key));
+    if (!of) return;
+    if (of === tab() && stacks[of].at(-1)!.key === key) return void leave();
+    // Nobody sees it, so it goes without a slide.
+    setStacks(of, (stack) => stack.filter((one) => one.key !== key));
+  };
 }
+const stays = (one: Entry) => !!keepers.get(one.key)?.wants();
 /** Whether the page on top of a tab would rather stay. */
-export const wantsToStay = (of: Tab) => keeper?.key === stacks[of].at(-1)!.key && keeper.wants();
+export const wantsToStay = (of: Tab) => stays(stacks[of].at(-1)!);
 
 /** Goes back one page, or answers false on the first one. A page may ask first. */
 export function back(): boolean {
   if (stacks[tab()].length < 2) return false;
   if (!wantsToStay(tab())) return leave();
-  keeper!.ask();
+  keepers.get(stacks[tab()].at(-1)!.key)!.ask();
   return true;
 }
 
@@ -86,10 +97,11 @@ export function show(next: Tab) {
     return;
   }
   if (stacks[next].length > 1) {
-    // Only the page on top is seen leaving, so the ones between go without a word.
-    setStacks(next, (stack) => [stack[0], stack.at(-1)!]);
+    // Only the page on top is seen leaving, so the ones between go without a word. One with unsaved
+    // changes keeps them all, and the way back is a page at a time.
+    if (!stacks[next].some(stays)) setStacks(next, (stack) => [stack[0], stack.at(-1)!]);
     back();
   } else {
-    document.querySelector(`[data-tab="${next}"] [data-scroller]`)?.scrollTo({ top: 0, behavior: "smooth" });
+    document.querySelector(`[data-tab="${next}"] [data-scroller]`)?.scrollTo({ top: 0, behavior: smoothly() });
   }
 }

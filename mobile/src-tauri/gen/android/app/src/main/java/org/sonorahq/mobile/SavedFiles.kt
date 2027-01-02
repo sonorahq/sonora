@@ -2,10 +2,6 @@ package org.sonorahq.mobile
 
 import android.content.Context
 import android.content.Intent
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import android.media.MediaMuxer
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -13,10 +9,9 @@ import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
-import java.nio.ByteBuffer
 
 private const val TREE = "savingTree"
-/** More than one piece of compressed sound ever takes. */
+/** How much is copied at a time. */
 private const val PIECE = 1 shl 20
 
 /** The folder the listener chose for saved songs, and the files in it. All but `chosen` may take long. */
@@ -105,39 +100,6 @@ class SavedFiles(private val context: Context) {
           val uri = DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
           add(uri to (it.getString(1) ?: ""))
         }
-      }
-    }
-  }
-
-  companion object {
-    /** Copies the sound of an MP4 file made for streaming into an ordinary one, bit for bit. */
-    fun repack(from: String, to: String) {
-      val source = MediaExtractor()
-      try {
-        source.setDataSource(from)
-        val track = (0 until source.trackCount).first {
-          source.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-        }
-        source.selectTrack(track)
-        val muxer = MediaMuxer(to, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        try {
-          val out = muxer.addTrack(source.getTrackFormat(track))
-          muxer.start()
-          val piece = ByteBuffer.allocate(PIECE)
-          val about = MediaCodec.BufferInfo()
-          while (true) {
-            val size = source.readSampleData(piece, 0)
-            if (size < 0) break
-            about.set(0, size, source.sampleTime, MediaCodec.BUFFER_FLAG_KEY_FRAME)
-            muxer.writeSampleData(out, piece, about)
-            source.advance()
-          }
-          muxer.stop()
-        } finally {
-          muxer.release()
-        }
-      } finally {
-        source.release()
       }
     }
   }

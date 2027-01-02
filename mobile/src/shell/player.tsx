@@ -1,13 +1,13 @@
 // The player: a bar above the tabs that is pulled up into a page of its own.
-import { createComputed, createEffect, createMemo, createResource, createRoot, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createComputed, createEffect, createMemo, createResource, createRoot, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
 import { core, type Track } from "../core";
 import { t } from "../i18n";
 import { clock } from "../state/format";
 import { isLiked, like } from "../state/library";
-import { neighbours, playback, player, playing, position, track } from "../state/player";
+import { neighbours, playback, player, playing, position, queue, track } from "../state/player";
 import { open, playerOpen, setPlayerOpen } from "../state/router";
 import { coverColor, css, toned } from "../ui/color";
-import { Cover } from "../ui/cover";
+import { Cover, readAhead } from "../ui/cover";
 import { wash } from "../ui/wash";
 import { IconButton } from "../ui/controls";
 import { drag, rubber } from "../ui/gesture";
@@ -18,61 +18,117 @@ import { Lyrics } from "./lyrics";
 import { Queue } from "./queue";
 
 const FLICK = 0.4;
+/** How many of the next covers are read ahead, for who swipes on faster than they load. */
+const AHEAD = 4;
+
+interface Seat { key: string; track: Track; seat: number }
 
 /** The songs around the one that plays, each keyed so its element stays when the queue moves on. */
 function useStrip() {
-  return createMemo<{ key: string; track: Track; seat: number }[]>((before) => {
-    const { before: last, after } = neighbours();
-    const seats = [[last, -1], [track(), 0], [after, 1]] as const;
+  return createMemo<Seat[]>((before = []) => {
+    const now = track();
+    let [last, after]: (Track | null)[] = [neighbours().before, neighbours().after];
+    // The song changes a moment before the queue does. Until that has caught up the strip only moves
+    // along by what it has, or the covers would be taken down and put up again within a blink.
+    if (queue().current?.id !== now?.id) {
+      const middle = before.find((one) => one.seat === 0)?.track ?? null;
+      const from = before.find((one) => one.track.id === now?.id)?.seat;
+      last = from === 1 ? middle : null;
+      after = from === -1 ? middle : null;
+    }
     const used = new Set<string>();
-    return seats.flatMap(([one, seat]) => {
+    return ([[last, -1], [now, 0], [after, 1]] as const).flatMap(([one, seat]) => {
       if (!one) return [];
       let key = `${one.provider} ${one.id}`;
       // The same song twice in a row still needs two covers.
       while (used.has(key)) key += "'";
       used.add(key);
-      const kept = before?.find((old) => old.key === key && old.seat === seat && old.track.cover === one.cover);
-      return [kept ?? { key, track: one, seat }];
+      return [{ key, track: one, seat }];
     });
   });
 }
 
 /** Three neighbours side by side that are swiped through. A swipe past a third, or a flick, changes
  *  the song, and the strip stays where the finger left it until the queue has caught up. */
-function Swiper(props: { class: string; gap: number; children: (track: Track) => any }) {
+function Swiper(props: { class: string; gap: number; children: (track: () => Track) => any }) {
   let root!: HTMLDivElement;
   let band!: HTMLDivElement;
   const strip = useStrip();
   const keys = createMemo(() => strip().map((one) => one.key), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
   let waiting = 0;
+  let changing = 0;
+  /** Which way the strip was swiped while the song it shows is not the one that plays yet. */
+  let moved = 0;
+  /** How far the finger has the strip, or nothing when none does. */
+  let pulled: number | null = null;
+  /** Whether the song that was swiped to is the same once more, so its id does not tell when it is on. */
+  let twin = false;
   const width = () => root.clientWidth + props.gap;
   const place = (x: number, glide: boolean) => {
     band.style.transition = glide ? "transform 380ms var(--glide)" : "none";
     band.style.transform = `translate3d(${x}px, 0, 0)`;
   };
-  // Once the next song is the one that plays, its seat is the middle and the strip jumps back unseen.
-  createEffect(on(() => track()?.id, () => {
+  // Once the next song is the one that plays, its seat is the middle. The strip jumps back by that one
+  // seat unseen and goes on from there, be it in a glide or under a finger.
+  const centre = () => {
     clearTimeout(waiting);
-    place(0, false);
+    const at = new DOMMatrix(getComputedStyle(band).transform).m41 - moved * width();
+    const swiped = moved !== 0;
+    moved = 0;
+    twin = false;
+    if (pulled !== null) return place(pulled, false);
+    if (!swiped || Math.abs(at) < 1) return place(0, false);
+    place(at, false);
+    band.getBoundingClientRect();
+    place(0, true);
+  };
+  createEffect(on(() => track()?.id, () => {
+    // A song that ended by itself was changed already, and the swipe would skip the next one.
+    clearTimeout(changing);
+    change = null;
+    centre();
   }, { defer: true }));
+  createEffect(on(queue, () => twin && centre(), { defer: true }));
+  onCleanup(() => { clearTimeout(waiting); clearTimeout(changing); });
+  /** Changes the song a swipe went to, which waits for the cover to land. */
+  let change: (() => void) | null = null;
+  const changeNow = () => {
+    clearTimeout(changing);
+    const due = change;
+    change = null;
+    due?.();
+  };
 
   onMount(() => onCleanup(drag(root, {
     claims: (direction) => direction === "left" || direction === "right",
-    start: () => clearTimeout(waiting),
+    start: () => {
+      clearTimeout(waiting);
+      pulled = 0;
+      // The next swipe starts from the song the last one went to.
+      changeNow();
+    },
     move: (dx) => {
       const { before, after } = neighbours();
-      const free = dx > 0 ? before : after;
-      place(free ? dx : rubber(dx, root.clientWidth * 0.5), false);
+      pulled = moved || (dx > 0 ? before : after) ? dx : rubber(dx, root.clientWidth * 0.5);
+      place(moved * width() + pulled, false);
     },
     end: (dx, _, vx) => {
+      pulled = null;
       const { before, after } = neighbours();
       const far = Math.abs(dx) > root.clientWidth * 0.34 || Math.abs(vx) > FLICK;
       const way = Math.abs(vx) > FLICK ? Math.sign(vx) : Math.sign(dx);
-      if (!far || way !== Math.sign(dx) || !(way > 0 ? before : after)) return place(0, true);
-      place(way * width(), true);
-      // The song changes when the cover has landed, so nothing jumps under it.
-      setTimeout(() => void (way > 0 ? player.stepBack() : player.next()), 260);
-      waiting = window.setTimeout(() => place(0, true), 2500);
+      const aim = way > 0 ? before : after;
+      if (!moved && far && way === Math.sign(dx) && aim) {
+        moved = way;
+        change = () => {
+          twin = aim.id === track()?.id && aim.provider === track()?.provider;
+          void (way > 0 ? player.stepBack() : player.next());
+        };
+        // The song changes when the cover has landed, so nothing stutters under it.
+        changing = window.setTimeout(changeNow, 260);
+      }
+      place(moved * width(), true);
+      if (moved) waiting = window.setTimeout(() => { moved = 0; place(0, true); }, 2500);
     },
   })));
 
@@ -81,10 +137,13 @@ function Swiper(props: { class: string; gap: number; children: (track: Track) =>
       <div class="swiper-band" ref={band}>
         <For each={keys()}>
           {(key) => {
-            const one = createMemo((kept: { track: Track; seat: number } | undefined) => strip().find((one) => one.key === key) ?? kept);
+            const one = createMemo((kept: Seat | undefined) => strip().find((one) => one.key === key) ?? kept);
+            // The queue and the player each bring an object of their own for the same song.
+            const song = createMemo(() => one()!.track, undefined, { equals: (a, b) => a.cover === b.cover && a.name === b.name && a.artists === b.artists });
             return (
               <div class="swiper-seat" aria-hidden={one()!.seat !== 0} style={{ transform: `translateX(calc(${one()!.seat * 100}% + ${one()!.seat * props.gap}px))` }}>
-                {props.children(one()!.track)}
+                {/* Built once, or the cover on show would be replaced as the song changes. */}
+                {untrack(() => props.children(song))}
               </div>
             );
           }}
@@ -141,11 +200,11 @@ export function MiniPlayer() {
       <i class="mini-line" ref={line} />
       <Swiper class="mini-swiper" gap={0}>
         {(one) => (
-          <button class="mini-song" aria-label={`${t("mobile-player-open")}: ${t("track-row-name", { title: one.name, artists: one.artists })}`}>
-            <Cover address={one.cover} eager />
+          <button class="mini-song" aria-label={`${t("mobile-player-open")}: ${t("track-row-name", { title: one().name, artists: one().artists })}`}>
+            <Cover address={one().cover} eager />
             <span class="grow">
-              <span class="name clip block">{one.name}</span>
-              <span class="line dim clip block">{playback.away ? playback.away.name : one.artists}</span>
+              <span class="name clip block">{one().name}</span>
+              <span class="line dim clip block">{playback.away ? playback.away.name : one().artists}</span>
             </span>
           </button>
         )}
@@ -206,6 +265,9 @@ export function FullPlayer() {
     pullTo(open ? 1 : 0, true);
   }, { defer: true }));
 
+  createEffect(() => playerOpen() && readAhead(queue().upcoming.slice(0, AHEAD).flatMap(({ track }) => track.cover ?? [])));
+  // Nobody sees the page under the player, and gliding its colours as well costs every frame twice.
+  createEffect(() => document.documentElement.classList.toggle("unseen", covering()));
   const pull = (element: HTMLElement, claims: () => boolean) => onCleanup(drag(element, {
     claims: (direction) => direction === "down" && claims(),
     move: (_, dy) => pullTo(1 - Math.max(0, dy) / innerHeight, false),
@@ -219,12 +281,13 @@ export function FullPlayer() {
     const found = color.latest;
     return found ? css(isDark() ? toned(found, 0.16, 0.34) : toned(found, 0.66, 0.84)) : "var(--secondary)";
   };
+  const colors = createMemo(() => songColors(color.latest));
   const flip = (to: Face) => setFace(face() === to ? "cover" : to);
 
   return (
     <>
     <div class="player-veil" ref={veil} />
-    <div class="player" ref={root} classList={{ awake: awake() }} inert={!playerOpen()} role="dialog" aria-label={t("player-fullscreen")} style={{ ...worn(songColors(color.latest)), "--tint": tint() }}>
+    <div class="player" ref={root} classList={{ awake: awake() }} inert={!playerOpen()} role="dialog" aria-label={t("player-fullscreen")} style={{ ...worn(colors().colors), "--behind": colors().behind, "--tint": tint() }}>
       <Show when={track()}>
         <Ambient address={awake() ? track()!.cover : null} />
         <div class="player-top" ref={(element) => pull(element, () => true)}>
@@ -283,7 +346,9 @@ function Ambient(props: { address: string | null }) {
     void wash(address).then((canvas) => {
       if (!canvas || props.address !== address) return;
       shown = address;
-      setWashes((before) => [...before.slice(-1), canvas]);
+      // Those below stay until this one covers them, or a quick change would show through.
+      canvas.onanimationend = () => setWashes((now) => now.slice(Math.max(0, now.indexOf(canvas))));
+      setWashes((before) => [...before.slice(-3), canvas]);
     });
   }));
   return (
@@ -333,7 +398,7 @@ function LargeCovers() {
   };
   return (
     <div class="stage" classList={{ resting: !playing() }}>
-      <Swiper class="covers" gap={28}>{(one) => <Large track={one} />}</Swiper>
+      <Swiper class="covers" gap={28}>{(one) => <Large track={one()} />}</Swiper>
     </div>
   );
 }
@@ -387,6 +452,8 @@ function Scrubber(props: { awake: () => boolean }) {
   };
   everyFrame(() => props.awake() && held() === null, draw);
   createEffect(() => held() !== null && draw(held()!));
+  // A place in one song means nothing in the next, so a thumb still down lets go of it.
+  createEffect(on(() => `${track()?.provider} ${track()?.id}`, () => setHeld(null), { defer: true }));
 
   const at = (x: number) => {
     const box = root.getBoundingClientRect();

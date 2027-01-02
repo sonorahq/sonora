@@ -1,40 +1,21 @@
-// Saving songs as files: where they go, and what the listener should know first.
+// Saving songs as files, and where they go.
 import { createResource, createSignal, Show } from "solid-js";
 import { phone, type SaveJob } from "../bridge";
 import { core, type Track } from "../core";
 import { t } from "../i18n";
 import { downloadCollection, downloadTicks, type Progress } from "../state/downloads";
 import { open } from "../state/router";
-import { chooseFolder, folder, needsNoticeFor, readFolder, setNoticed } from "../state/saves";
+import { chooseFolder, folder, readFolder } from "../state/saves";
 import { toast } from "../state/toasts";
 import { Button } from "../ui/controls";
 import { DownloadMark } from "../ui/download";
 import { Icon } from "../ui/icon";
 import { raise, SheetRow } from "../ui/sheet";
 
-/** Says once what songs of YouTube Music may be saved for. Only the button counts as read, so a sheet
- *  that was swiped away comes back before the first song is saved. */
-export function savingNotice(then?: () => void) {
-  raise((sheet) => (
-    <div class="sheet-form">
-      <Icon name="info" size={34} />
-      <h2>{t("mobile-save-notice-title")}</h2>
-      <p class="dim">{t("mobile-save-notice-detail")}</p>
-      <ul class="reading">
-        <li>{t("mobile-save-notice-premium")}</li>
-        <li>{t("mobile-save-notice-bought")}</li>
-      </ul>
-      <p class="dim small">{t("mobile-save-notice-terms")}</p>
-      <Button kind="primary" label={t("mobile-save-notice-accept")} onClick={() => { setNoticed(true); sheet.close(); then?.(); }} />
-    </div>
-  ));
-}
-
-type Wanted = Pick<SaveJob, "provider" | "kind" | "id" | "cover" | "name"> & { read: () => Promise<Pick<SaveJob, "tracks" | "artists" | "year">> };
+type Wanted = Pick<SaveJob, "provider" | "kind" | "id" | "cover" | "name"> & { read: () => Promise<Pick<SaveJob, "tracks" | "artists">> };
 
 /** Asks where to and saves. */
 function save(wanted: Wanted): void {
-  if (needsNoticeFor(wanted.provider)) return savingNotice(() => save(wanted));
   void readFolder();
   raise((sheet) => {
     const [busy, setBusy] = createSignal(false);
@@ -65,13 +46,13 @@ function save(wanted: Wanted): void {
 }
 
 export const saveTrack = (track: Track) =>
-  save({ provider: track.provider, kind: "Song", id: track.id, cover: track.cover, name: track.name, read: async () => ({ tracks: [track], artists: null, year: null }) });
+  save({ provider: track.provider, kind: "Song", id: track.id, cover: track.cover, name: track.name, read: async () => ({ tracks: [track], artists: null }) });
 
 export const saveCollection = (provider: string, kind: "Album" | "Playlist", id: string, name: string, cover: string | null) =>
   save({ provider, kind, id, cover, name, read: async () => {
-    if (kind === "Playlist") return { tracks: await core.playlistTracks(provider, id), artists: null, year: null };
+    if (kind === "Playlist") return { tracks: await core.playlistTracks(provider, id), artists: null };
     const { album, tracks } = await core.album(provider, id);
-    return { tracks, artists: album.artists, year: album.year || null };
+    return { tracks, artists: album.artists };
   } });
 
 /** The two ways to keep a collection: inside Sonora, or as files anything plays. */

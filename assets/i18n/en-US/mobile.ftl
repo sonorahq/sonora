@@ -58,12 +58,6 @@ mobile-save-failed =
        *[other] { $count } songs could not be saved
     }
 mobile-save-nothing-new = These songs are already on your phone
-mobile-save-notice-title = Save songs with care
-mobile-save-notice-detail = Sonora can save songs from YouTube Music to your phone. Only save a song if at least one of these is true:
-mobile-save-notice-premium = You have an active YouTube Premium subscription
-mobile-save-notice-bought = You bought the song, for example on Bandcamp or iTunes
-mobile-save-notice-terms = You are responsible for what you save. YouTube’s terms and the law where you live still apply.
-mobile-save-notice-accept = I understand
 mobile-save-jobs = Saved to your phone
 mobile-save-there = In your folder
 mobile-download-waiting = Waiting

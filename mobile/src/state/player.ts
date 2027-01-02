@@ -1,6 +1,6 @@
 import { createMemo, createSignal } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { hear } from "../bridge";
+import { hear, phone } from "../bridge";
 import { core, type Origin, type Playback, type Problem, type Queue, type SessionNotice, type Together, type Track } from "../core";
 import { t } from "../i18n";
 import { account } from "./accounts";
@@ -34,16 +34,22 @@ export function position(): number {
 const DRIFT = 250;
 
 let tap = 0;
-function take(next: Playback | null) {
+/** The last tap the player itself has reported on. */
+let heard = -1;
+/** Takes in what plays: what the player reports, or what a call answers a tap with. */
+function take(next: Playback | null, from: "player" | "call" = "call") {
   // An answer from before the last tap would show a state the listener already left.
   if (!next || next.tap < tap) return;
+  // A call only foretells what its tap leads to. Once the player has said so itself, that counts.
+  if (from === "call" && next.tap <= heard) return;
+  if (from === "player") heard = next.tap;
   tap = next.tap;
   // Keyed by id, so another song is another object. Whatever asks the core about the song that plays
   // watches that object and would keep the last answer if it were only filled in anew.
   setNow(reconcile(next, { key: "id" }));
   setMark({ position: next.positionMs, at: performance.now() });
 }
-const taken = (answer: Promise<Playback | null>) => answer.then(take).catch(() => {});
+const taken = (answer: Promise<Playback | null>) => answer.then((next) => take(next)).catch(() => {});
 
 /** Every way to drive the player. Each shows what it does at once and lets the core correct it. */
 export const player = {
@@ -74,7 +80,10 @@ export const player = {
     return taken(core.setRepeat(now.repeat));
   },
   play(tracks: Track[], index: number, origin: Origin | null = null) {
-    return taken(core.play(tracks[index].provider, tracks.map((one) => one.id), index, origin));
+    // A list may hold songs of several accounts, and the queue of one takes only its own.
+    const { provider } = tracks[index];
+    const own = (one: Track) => one.provider === provider;
+    return taken(core.play(provider, tracks.filter(own).map((one) => one.id), tracks.slice(0, index).filter(own).length, origin));
   },
   playAll(tracks: Track[], shuffled: boolean, origin: Origin | null = null) {
     return taken(core.playAll(tracks[0].provider, tracks.map((one) => one.id), shuffled, origin));
@@ -134,9 +143,10 @@ function sessionNotice(notice: SessionNotice) {
 }
 
 export function followPlayer() {
+  let told = false;
   hear((event) => {
     switch (event.kind) {
-      case "playback": return take(event.value);
+      case "playback": return take(event.value, "player");
       case "progress": {
         // The reports arrive a little early or late. Following each would make the line twitch, so
         // only one that is really off moves it.
@@ -146,7 +156,7 @@ export function followPlayer() {
         if (event.value.durationMs !== now.durationMs) setNow("durationMs", event.value.durationMs);
         return;
       }
-      case "queue": return setQueue(event.value);
+      case "queue": told = true; return setQueue(event.value);
       case "problem": return problem(event.value);
       case "session": return setTogether(event.value);
       case "sessionNotice": return sessionNotice(event.value);
@@ -164,5 +174,7 @@ export function followPlayer() {
       }
     }
   });
-  void core.playback().then(take);
+  void core.playback().then((now) => take(now));
+  // One that was restored before the page listened is asked for.
+  void phone.queue().then((queue) => queue && !told && setQueue(queue)).catch(() => {});
 }

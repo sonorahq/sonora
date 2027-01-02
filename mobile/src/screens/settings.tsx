@@ -1,10 +1,10 @@
 // The settings. Every subject has a page of its own, opened from the list this starts with.
-import { createMemo, createResource, createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
+import { createMemo, createResource, createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { hear, phone } from "../bridge";
 import { core, type EqualizerPreset, type LinkForm, type Preferences, type Scrobbler, type SonoraEntry, type StreamAsk, type StreamNetwork, type WritingSystem } from "../core";
 import { language, languageName, LANGUAGES, number, speak, t } from "../i18n";
 import { ServiceRows } from "../shell/signin";
-import { account, accounts } from "../state/accounts";
+import { account, accounts, shown, slug } from "../state/accounts";
 import { megabytes } from "../state/format";
 import { together } from "../state/player";
 import { open, type SettingsPage } from "../state/router";
@@ -76,11 +76,22 @@ const Field = (props: { value: string; hint: string; onInput: (value: string) =>
   <label class="field"><input type={props.kind ?? "text"} autocapitalize="off" autocorrect="off" value={props.value} placeholder={props.hint} aria-label={props.hint} onInput={(event) => props.onInput(event.currentTarget.value)} /></label>
 );
 
-/** The core's preferences, read again after each change so the page shows what was kept. */
+/** Makes changes one after the other. A change that sends several settings together reads them in its
+ *  turn, so it never takes back the one before it. */
+function inTurn() {
+  let line: Promise<unknown> = Promise.resolve();
+  return (change: () => Promise<unknown>) =>
+    (line = line.then(change).catch(() => toast(t("trouble-failed-detail"), { failed: true })));
+}
+
+/** The core's preferences, read again after each change so the page shows what was kept. They are about
+ *  the account on show, and those of another are never drawn for it. */
 function usePreferences() {
-  const [read, { refetch }] = createResource(() => core.preferences());
-  const change = (made: Promise<unknown>) => void made.catch(() => toast(t("trouble-failed-detail"), { failed: true })).then(() => refetch());
-  return { now: () => read.latest, change };
+  const [read, { refetch }] = createResource(() => [shown(), account()?.away] as const, async ([of]) => ({ of, now: await core.preferences() }));
+  const turn = inTurn();
+  const then = (change: () => Promise<unknown>) => turn(change).then(() => refetch());
+  const change = (made: Promise<unknown>) => { made.catch(() => {}); void then(() => made); };
+  return { now: () => (read.latest?.of === slug() ? read.latest!.now : undefined), change, then };
 }
 type Kept = ReturnType<typeof usePreferences>;
 
@@ -121,7 +132,9 @@ const Index = () => (
 function Accounts() {
   const [kept, { refetch }] = createResource(accounts, () => core.keptAccounts());
   const manage = (slug: string) => raise((sheet) => {
-    const one = () => kept.latest!.find((one) => one.slug === slug)!;
+    // One that was signed out is gone before its sheet is.
+    const before = kept.latest!.find((one) => one.slug === slug)!;
+    const one = () => kept.latest?.find((one) => one.slug === slug) ?? before;
     const [libraries, { refetch: again }] = createResource(() => one().hasLibraries, () => core.serverLibraries(slug).catch(() => null));
     return (
       <>
@@ -223,7 +236,14 @@ function Quality() {
           <For each={[["Wifi", "mobile-quality-wifi"], ["Mobile", "mobile-quality-mobile"]] as [StreamNetwork, string][]}>
             {([network, title]) => {
               const ask = () => (network === "Wifi" ? now().stream!.wifi : now().stream!.mobile);
-              const set = (part: Partial<StreamAsk>) => kept.change(core.setStream(now().stream!.kind, network, { ...ask(), ...part }));
+              const set = (part: Partial<StreamAsk>) => {
+                const { kind } = now().stream!;
+                void kept.then(async () => {
+                  const { stream } = await core.preferences();
+                  // The listener may have gone on to another service meanwhile.
+                  if (stream?.kind === kind) await core.setStream(kind, network, { ...(network === "Wifi" ? stream.wifi : stream.mobile), ...part });
+                });
+              };
               return (
                 <Group title={t(title)}>
                   <For each={now().stream!.offers}>
@@ -253,6 +273,15 @@ const PRESETS: EqualizerPreset[] = ["Flat", "BassBoost", "BassReducer", "TrebleB
 function Sound() {
   const kept = usePreferences();
   const [reach] = createResource(() => core.toneReach());
+  /** What was set and is not read back yet, since bass and treble are sent together. */
+  let tone: { bass?: number; treble?: number } = {};
+  const tune = (part: typeof tone, settled: boolean) => {
+    const mine = (tone = { ...tone, ...part });
+    const { bass, treble } = { ...kept.now()!.equalizer!, ...mine };
+    const made = core.setTone(bass, treble, settled);
+    if (settled) void kept.then(() => made).then(() => { if (tone === mine) tone = {}; });
+    else made.catch(() => {});
+  };
   const dash = (name: string) => name.replace(/(?!^)([A-Z])/g, "-$1").toLowerCase();
   const decibels = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(1)} ${t("equalizer-decibels")}`;
   const Slider = (props: { label: string; value: number; onInput: (value: number, settled: boolean) => void }) => {
@@ -280,8 +309,8 @@ function Sound() {
               <path class="zero" d="M0 20H100" /><path class="area" d={`${curve(now().equalizer!.response)}L100 40L0 40Z`} /><path class="line" d={curve(now().equalizer!.response)} />
             </svg>
             <Group title={t("equalizer-sound")}>
-              <Slider label={t("equalizer-bass")} value={now().equalizer!.bass} onInput={(bass, settled) => { const made = core.setTone(bass, now().equalizer!.treble, settled); if (settled) kept.change(made); }} />
-              <Slider label={t("equalizer-treble")} value={now().equalizer!.treble} onInput={(treble, settled) => { const made = core.setTone(now().equalizer!.bass, treble, settled); if (settled) kept.change(made); }} />
+              <Slider label={t("equalizer-bass")} value={now().equalizer!.bass} onInput={(bass, settled) => tune({ bass }, settled)} />
+              <Slider label={t("equalizer-treble")} value={now().equalizer!.treble} onInput={(treble, settled) => tune({ treble }, settled)} />
               <Toggle label={t("equalizer-limiter")} detail={t("equalizer-limiter-detail")} on={now().equalizer!.limiter} onToggle={(on) => kept.change(core.setLimiter(on))} />
             </Group>
             <Group>
@@ -359,7 +388,8 @@ const SIZES = [1, 2, 5, 10, 20];
 function Storage() {
   const [kept, { refetch }] = createResource(() => core.downloadSettings());
   const [usage, { refetch: measure }] = createResource(() => core.downloadUsage());
-  const set = (part: object) => void core.setDownloadSettings({ ...kept.latest!, ...part }).then(() => refetch());
+  const turn = inTurn();
+  const set = (part: object) => void turn(async () => core.setDownloadSettings({ ...(await core.downloadSettings()), ...part })).then(() => refetch());
   return (
     <Show when={kept.latest} fallback={<Loading />}>
       <Group title={t("settings-group-downloads")}>
@@ -461,7 +491,7 @@ const ENTRY: Partial<Record<SonoraEntry, string>> = {
 };
 function SonoraAccount() {
   const [read, { refetch }] = createResource(() => core.sonoraAccount());
-  hear((event) => event.kind === "sonoraAccount" && void refetch());
+  onCleanup(hear((event) => event.kind === "sonoraAccount" && void refetch()));
   const [email, setEmail] = createSignal("");
   const [code, setCode] = createSignal("");
   const [sent, setSent] = createSignal(false);

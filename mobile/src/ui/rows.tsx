@@ -41,7 +41,7 @@ export function TrackRow(props: {
       aria-current={current() || undefined}
       ref={(element) => hold(element, menu)}
       onClick={() => props.track.playable && props.onPlay()}
-      onKeyDown={(event) => event.key === "Enter" && props.onPlay()}
+      onKeyDown={(event) => event.key === "Enter" && event.target === event.currentTarget && props.track.playable && props.onPlay()}
     >
       <Show when={props.number !== undefined} fallback={
         <div class="thumb">

@@ -18,7 +18,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1.0"
-lofty = "0.26"
 log = "0.4"
 logic = { path = "../../vendor/sonora-core-mobile/crates/logic" }
 music = { path = "../../vendor/sonora-core-mobile/crates/music" }

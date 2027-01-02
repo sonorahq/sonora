@@ -1,5 +1,5 @@
 import { createEffect, createResource, createSignal, For, on, Show } from "solid-js";
-import { core, type ProfileCircle, type ProfileDetail } from "../core";
+import { core, type PeoplePage, type ProfileCircle, type ProfileDetail } from "../core";
 import { t, titled } from "../i18n";
 import { account } from "../state/accounts";
 import { counted } from "../state/format";
@@ -27,14 +27,23 @@ export function User(props: Opened) {
     });
   };
   const people = (circle: ProfileCircle, title: string) => raise((sheet) => {
-    const [page] = createResource(() => core.profilePeople(props.provider, props.id, circle, 0).catch(() => null));
+    const [page, setPage] = createSignal<PeoplePage | null>(null);
+    const [busy, setBusy] = createSignal(false);
+    const more = async () => {
+      setBusy(true);
+      const next = await core.profilePeople(props.provider, props.id, circle, page()?.people.length ?? 0).catch(() => null);
+      if (next) setPage((before) => ({ people: [...(before?.people ?? []), ...next.people], more: next.more && next.people.length > 0 }));
+      setBusy(false);
+    };
+    void more();
     return (
       <>
         <h2 class="sheet-title">{title}</h2>
-        <Show when={!page.loading} fallback={<Loading />}>
+        <Show when={page() || !busy()} fallback={<Loading />}>
           <For each={page()?.people} fallback={<Empty text={t("trouble-not-loaded")} />}>
             {(item) => <div onClick={sheet.close}><ItemRow item={item} /></div>}
           </For>
+          <Show when={page()?.more}><div class="middle"><Button label={t("releases-load-more")} busy={busy()} onClick={() => void more()} /></div></Show>
         </Show>
       </>
     );

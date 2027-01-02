@@ -1,7 +1,7 @@
 import { createMemo, createResource, createSignal, Show } from "solid-js";
 import { core, type CoverChange, type Playlist, type Track } from "../core";
 import { t } from "../i18n";
-import { asksFirst, leave } from "../state/router";
+import { asksFirst } from "../state/router";
 import { edited } from "../state/playlists";
 import { toast } from "../state/toasts";
 import { playlistTrouble } from "../state/trouble";
@@ -38,24 +38,25 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
   const [preview, setPreview] = createSignal(props.seed.cover);
   const [busy, setBusy] = createSignal(false);
 
-  const seen = () => (read.error ? [] : read.latest ?? []).map((track) => track.id);
+  const seen = createMemo(() => (read.error ? [] : read.latest ?? []).map((track) => track.id));
   const wanted = createMemo(() => lines().map((line) => line.track.id));
   const rearranged = () => wanted().length !== seen().length || wanted().some((id, at) => id !== seen()[at]);
   const renamed = () => name().trim() !== named() && name().trim() !== "";
   const changed = () => renamed() || cover() !== "Keep" || rearranged();
 
-  asksFirst(() => changed() || busy(), () => {
+  const leave = asksFirst(() => changed() || busy(), () => {
     if (busy()) return;
-    confirm(t("mobile-edit-discard-title"), t("mobile-edit-discard-detail"), t("mobile-edit-discard"), () => void leave());
+    confirm(t("mobile-edit-discard-title"), t("mobile-edit-discard-detail"), t("mobile-edit-discard"), leave);
   });
 
   const save = async () => {
     setBusy(true);
     try {
       if (renamed() || cover() !== "Keep") {
-        await core.editPlaylist(props.provider, props.id, renamed() ? name().trim() : null, cover());
+        const sent = name().trim();
+        await core.editPlaylist(props.provider, props.id, renamed() ? sent : null, cover());
         // What is through is not sent again when the songs fail after it.
-        setNamed(name().trim());
+        if (sent) setNamed(sent);
         setCover("Keep");
       }
       if (rearranged()) {
@@ -73,7 +74,7 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
   };
 
   const places = reorder({
-    row: ROW, count: () => lines().length,
+    row: ROW, count: () => lines().length, at: (index) => lines()[index],
     move: (from, to) => setLines((lines) => {
       const moved = [...lines];
       moved.splice(to, 0, ...moved.splice(from, 1));
@@ -91,6 +92,8 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
       setLeaving(null);
     }, LEAVING);
   };
+  /** Whether a row is still on its way to where it was put, or out. */
+  const settling = () => leaving() !== null || places.carried() !== null;
   const moved = (index: number) => {
     const before = gone().filter((at) => at < index).length;
     return before ? `translateY(${-before * ROW}px)` : places.row(index).moved;
@@ -100,9 +103,10 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
   const pick = async () => {
     const file = picker.files?.[0];
     picker.value = "";
-    if (!file) return;
+    if (!file || busy()) return;
     try {
       const { bytes, address } = await picture(file);
+      if (busy()) return;
       setCover({ Replace: { image: bytes } });
       setPreview(address);
     } catch {
@@ -112,8 +116,10 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
 
   return (
     <Page title={t("playlist-edit-title")} end={
-      <button class="bar-button press" disabled={!changed() || busy() || !name().trim()} onClick={() => void save()}>{t("common-save")}</button>
+      <button class="bar-button press" disabled={!changed() || busy() || settling() || !name().trim()} onClick={() => void save()}>{t("common-save")}</button>
     }>
+      {/* What is being sent does not change under way. */}
+      <div inert={busy()}>
       <div class="edit-head">
         <button class="edit-cover press" disabled={!rights.cover} aria-label={t("playlist-cover-choose")} onClick={() => picker.click()}>
           <Show when={preview()?.startsWith("data:")} fallback={<Cover address={preview()} icon="list-music" eager />}>
@@ -135,7 +141,7 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
           <Show when={read.latest} fallback={<Loading />}>
             <p class="dim small edit-hint">{t(rights.order ? "mobile-edit-hint" : "toast-playlist-reorder-unsupported")}</p>
             <Show when={lines().length} fallback={<Empty icon="list-music" text={t("mobile-edit-empty")} />}>
-              <div classList={{ parting: places.carried() !== null || leaving() !== null }} class="editing">
+              <div classList={{ parting: settling() }} class="editing">
                 <Rows each={lines()} height={ROW} held={places.carried()?.from}>
                   {(line, index) => (
                     <div class="row" classList={{ carried: places.row(index).carried, landing: places.row(index).landing, gone: gone().includes(index) }} style={{ transform: moved(index) }}>
@@ -156,6 +162,7 @@ export function EditPlaylist(props: { provider: string; id: string; seed: Playli
           </Show>
         </Show>
       </Show>
+      </div>
     </Page>
   );
 }

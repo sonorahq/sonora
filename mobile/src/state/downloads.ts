@@ -149,7 +149,9 @@ async function readLine() {
     }
   }
   for (const [key, one] of now) shown.push({ ...one, key });
-  setLine("active", reconcile(shown, { key: "key" }));
+  // What has had its time in the line may have left it while the others were asked about.
+  const there = new Set(line.active.map((one) => one.key));
+  setLine("active", reconcile(shown.filter((one) => one.state !== "Done" || there.has(one.key)), { key: "key" }));
   setLeft(left);
   reading = false;
   if (again) {

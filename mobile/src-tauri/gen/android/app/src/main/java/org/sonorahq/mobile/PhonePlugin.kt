@@ -61,6 +61,8 @@ class SignInArgs {
   var agent: String? = null
   var style: String? = null
   var script: String? = null
+  /** Whether the page must not know an account that was signed in before. */
+  var fresh: Boolean = false
 }
 
 @InvokeArg
@@ -86,7 +88,6 @@ class FileArgs {
   var folder: String? = null
   var name = ""
   var path = ""
-  var to = ""
 }
 
 @InvokeArg
@@ -177,7 +178,16 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun signIn(invoke: Invoke) {
     val ask = invoke.parseArgs(SignInArgs::class.java)
-    startActivityForResult(invoke, SignInActivity.intent(activity, ask), "signedIn")
+    val show = { startActivityForResult(invoke, SignInActivity.intent(activity, ask), "signedIn") }
+    if (!ask.fresh) return show()
+    // The pages share one store of cookies, and those of the last account would end the sign-in at
+    // once. The pages behind the app keep the ones they were opened with.
+    activity.runOnUiThread {
+      CookieManager.getInstance().removeAllCookies {
+        pages.giveCookies()
+        show()
+      }
+    }
   }
 
   @ActivityCallback
@@ -260,15 +270,6 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     val ask = invoke.parseArgs(FileArgs::class.java)
     onDisk(invoke) {
       JSObject().apply { put("names", JSONArray(files.names(Uri.parse(ask.tree), ask.folder))) }
-    }
-  }
-
-  @Command
-  fun repack(invoke: Invoke) {
-    val ask = invoke.parseArgs(FileArgs::class.java)
-    onDisk(invoke) {
-      SavedFiles.repack(ask.path, ask.to)
-      JSObject()
     }
   }
 

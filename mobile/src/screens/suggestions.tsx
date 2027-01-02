@@ -17,20 +17,21 @@ const SHOWN = 700;
 
 /** Songs that go with a playlist, under its own. Each can be heard and added, and the button brings
  *  others. Where the service recommends nothing, nothing is drawn. */
-export function Suggestions(props: { provider: string; id: string; name: string; held: () => string[]; added: () => void }) {
+export function Suggestions(props: { provider: string; id: string; name: string; held: () => string[] }) {
   let root!: HTMLElement;
   const [songs, setSongs] = createSignal<Track[] | null>(null);
   const [busy, setBusy] = createSignal(false);
   /** The songs that were added and are about to leave the list. */
   const [taken, setTaken] = createSignal<Record<string, "adding" | "added">>({});
 
-  const deal = async (count = DEALT, keep: Track[] = []) => {
+  /** Brings `count` songs in place of those there, or after them. */
+  const deal = async (count = DEALT, keep = false) => {
     if (busy()) return;
     setBusy(true);
     try {
       const held = [...props.held(), ...Object.keys(taken())];
       const found = await phone.suggestSongs(props.provider, props.id, held, count);
-      setSongs([...keep, ...found]);
+      setSongs((now) => [...(keep ? now ?? [] : []), ...found]);
     } catch (error) {
       // The first time nobody asked for them, so a service that has none is not worth a word.
       if (songs()) toast(t("trouble-not-loaded"), { failed: true });
@@ -55,11 +56,10 @@ export function Suggestions(props: { provider: string; id: string; name: string;
     try {
       await addSongs(props.provider, props.id, [song.id]);
       setTaken((now) => ({ ...now, [song.id]: "added" }));
-      props.added();
       setTimeout(() => {
         const rest = songs()!.filter((one) => one.id !== song.id);
         setSongs(rest);
-        if (rest.length < DEALT / 2) void deal(DEALT - rest.length, rest);
+        if (rest.length < DEALT / 2) void deal(DEALT - rest.length, true);
       }, SHOWN);
     } catch (error) {
       setTaken(({ [song.id]: _, ...now }) => now);

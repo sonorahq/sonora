@@ -280,7 +280,7 @@ main { position: absolute; inset: 0; }
 .player.awake { visibility: visible; }
 .covered { visibility: hidden; }
 .player > * { position: relative; }
-.ambient { position: absolute; inset: 0; contain: strict; will-change: transform; background: var(--tint); transition: background-color 700ms; }
+.ambient { position: absolute; inset: 0; opacity: var(--behind, 1); transition: opacity 700ms, background-color 700ms; contain: strict; will-change: transform; background: var(--tint); }
 .ambient canvas { position: absolute; inset: 0; width: 100%; height: 100%; animation: arrive 900ms; }
 .ambient > i { position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--background) 42%, transparent), color-mix(in srgb, var(--background) 68%, transparent) 55%, color-mix(in srgb, var(--background) 88%, transparent)); }
 .grip { display: flex; justify-content: center; width: 100%; padding: 9px 0 7px; }
@@ -365,8 +365,10 @@ main { position: absolute; inset: 0; }
 .handle { display: flex; align-items: center; justify-content: center; width: 44px; height: 48px; touch-action: none; }
 
 /* ---- sheets ---- */
+.under { display: contents; }
 .sheet-layer { position: absolute; inset: 0; z-index: 30; }
 .veil { position: absolute; inset: 0; background: var(--overlay); opacity: 0; }
+.sheet:focus { outline: none; }
 .sheet {
   position: absolute; inset: auto 0 0; display: flex; flex-direction: column; overflow: hidden; max-width: 640px; margin: 0 auto;
   border-radius: calc(var(--radius) + 8px) calc(var(--radius) + 8px) 0 0; background: var(--popover); color: var(--popover-foreground);
@@ -390,8 +392,6 @@ main { position: absolute; inset: 0; }
 .sheet-form { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 10px 20px; text-align: center; }
 .sheet-form h2 { font-size: var(--text-heading); font-weight: 600; }
 .sheet-form > .icon, .sheet-form > .service { align-self: center; }
-.sheet-form .reading { text-align: start; }
-ul.reading { display: grid; gap: 8px; padding-inline-start: 22px; list-style: disc; }
 .bleed { margin: 0 -20px; text-align: start; }
 .problem { padding: 12px 14px; border-radius: max(var(--radius), 4px); background: color-mix(in srgb, var(--status-error) 16%, transparent); color: var(--status-error); font-size: var(--text-label); }
 .code { font-size: 30px; font-weight: 700; letter-spacing: 0.14em; user-select: text; }

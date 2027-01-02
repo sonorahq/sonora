@@ -36,7 +36,7 @@ export function Home() {
     try {
       await core.home(provider, ({ kind, value }) => {
         if (provider !== slug()) return;
-        if (kind === "feed" || tab() !== "home" || !feed()) setFeed(value);
+        if (kind === "feed" || tab() !== "home" || !feed()) { settled = null; setFeed(value); }
         else settled = value;
       });
     } catch (failed) {
@@ -44,7 +44,7 @@ export function Home() {
     }
   };
   createEffect(on(() => [slug(), account()?.away] as const, ([provider]) => {
-    if (provider !== asked) setFeed(null);
+    if (provider !== asked) { settled = null; setFeed(null); }
     void read();
   }));
   createEffect(on(tab, (tab) => {

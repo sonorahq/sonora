@@ -46,8 +46,9 @@ export function Album(props: Opened) {
   const [kept] = createResource(() => core.keptAlbum(props.provider, props.id));
   const [read, { refetch }] = createResource(() => core.album(props.provider, props.id));
   const detail = (): AlbumDetail | undefined => (read.error ? undefined : read.latest) ?? kept.latest?.detail;
-  const [more] = createResource(() => detail() && !read.loading ? detail()!.album.artistRefs[0]?.id ?? null : undefined,
-    (artist) => core.albumMore(props.provider, props.id, artist).catch(() => null));
+  // In an object, since an album whose artist has no id is asked about as well.
+  const [more] = createResource(() => detail() && !read.loading ? { artist: detail()!.album.artistRefs[0]?.id ?? null } : undefined,
+    ({ artist }) => core.albumMore(props.provider, props.id, artist).catch(() => null));
   const album = () => detail()?.album;
   const origin = (): Origin => ({ kind: "Album", id: props.id, name: album()?.name ?? props.name ?? "" });
   const item = (): Item | undefined => album() && { Album: { album: album()! } };
@@ -72,8 +73,8 @@ export function Album(props: Opened) {
         </>
       } actions={
         <PlayActions disabled={!detail()?.tracks.length} onPlay={() => void player.playAll(detail()!.tracks, false, origin())} onShuffle={() => void player.playAll(detail()!.tracks, true, origin())}>
-          <IconButton icon={isSaved("Album", props.id) ? "heart-filled" : "heart"} class={isSaved("Album", props.id) ? "liked" : ""}
-            label={t(isSaved("Album", props.id) ? "menu-remove-from-library" : "menu-add-to-library")} onClick={() => void save(props.provider, "Album", props.id, album()?.name ?? "")} />
+          <IconButton icon={isSaved(props.provider, "Album", props.id) ? "heart-filled" : "heart"} class={isSaved(props.provider, "Album", props.id) ? "liked" : ""}
+            label={t(isSaved(props.provider, "Album", props.id) ? "menu-remove-from-library" : "menu-add-to-library")} onClick={() => void save(props.provider, "Album", props.id, album()?.name ?? "")} />
           <DownloadButton provider={props.provider} kind="Album" id={props.id} name={album()?.name ?? ""} cover={album()?.cover ?? null} />
         </PlayActions>
       } />

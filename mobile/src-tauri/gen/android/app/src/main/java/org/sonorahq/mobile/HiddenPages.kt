@@ -22,6 +22,8 @@ private const val HANDLER =
 /** The web views behind the app's own: one that mints YouTube's tokens, one that plays Apple Music. */
 class HiddenPages(private val activity: Activity) {
   private val open = HashMap<String, WebView>()
+  /** What each open page was opened with. */
+  private val given = HashMap<String, PageArgs>()
 
   @SuppressLint("SetJavaScriptEnabled")
   fun open(page: PageArgs, ready: () -> Unit) {
@@ -70,15 +72,21 @@ class HiddenPages(private val activity: Activity) {
 
     val cookies = CookieManager.getInstance()
     cookies.setAcceptThirdPartyCookies(view, true)
-    val domain = page.cookieDomain
-    val given = page.cookie?.split(';')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
-    if (domain != null) {
-      for (cookie in given) {
-        cookies.setCookie("https://${domain.trimStart('.')}", "$cookie; Domain=$domain; Path=/; Secure")
-      }
-    }
+    given[page.id] = page
+    giveCookies()
     view.loadUrl(page.url)
     ready()
+  }
+
+  /** Puts the cookies the open pages came with into the store all pages share. */
+  fun giveCookies() {
+    for (page in given.values) {
+      val domain = page.cookieDomain ?: continue
+      for (cookie in page.cookie?.split(';').orEmpty().map(String::trim).filter(String::isNotEmpty)) {
+        CookieManager.getInstance()
+          .setCookie("https://${domain.trimStart('.')}", "$cookie; Domain=$domain; Path=/; Secure")
+      }
+    }
   }
 
   fun run(id: String, script: String) {
@@ -86,6 +94,7 @@ class HiddenPages(private val activity: Activity) {
   }
 
   fun close(id: String) {
+    given.remove(id)
     val view = open.remove(id) ?: return
     (view.parent as? ViewGroup)?.removeView(view)
     view.destroy()

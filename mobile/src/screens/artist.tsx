@@ -9,7 +9,7 @@ import { open } from "../state/router";
 import { toast } from "../state/toasts";
 import { PlayActions } from "../ui/actions";
 import { blended, toned } from "../ui/color";
-import { Chips, Empty, IconButton, Loading, Trouble } from "../ui/controls";
+import { Button, Chips, Empty, IconButton, Loading, Trouble } from "../ui/controls";
 import { Glow, Portrait } from "../ui/melt";
 import { Page } from "../ui/page";
 import { Card, Shelf, ShelfTitle, TrackList, TrackRow } from "../ui/rows";
@@ -39,12 +39,20 @@ export function Artist(props: Opened) {
       .then((value) => setMore((before) => ({ ...value, releases: value.releases ?? before?.releases ?? null })))
       .catch(() => {});
   });
+  const [growing, setGrowing] = createSignal(false);
+  /** Some services hand singles out a page at a time. */
+  const grow = async () => {
+    setGrowing(true);
+    await core.growReleases(props.provider, props.id, kind()).then(setReleases).catch(() => toast(t("trouble-not-loaded"), { failed: true }));
+    setGrowing(false);
+  };
   const page = () => releases() ?? kept.latest?.releases ?? null;
 
   const origin = (): Origin => ({ kind: "Artist", id: props.id, name: detail()?.name ?? props.name ?? "" });
   const top = createMemo(() => [...(detail()?.topTracks ?? []), ...(rest()?.topTracks ?? [])]);
+  const chosen = () => page()?.lists.find((list) => list.kind === kind());
   const albums = createMemo<Album[]>(() => {
-    const list = page()?.lists.find((list) => list.kind === kind());
+    const list = chosen();
     if (page() && list) return list.seats.map((seat) => page()!.albums[seat]).filter(Boolean);
     return [...(detail()?.albums ?? []), ...(rest()?.albums ?? [])];
   });
@@ -85,8 +93,8 @@ export function Artist(props: Opened) {
     } end={<Show when={item()}><IconButton icon="ellipsis" label={t("common-more")} class="disc" onClick={() => itemMenu(item()!)} /></Show>}>
       <Show when={detail()} fallback={<Show when={read.error} fallback={<Loading />}><Trouble error={read.error} retry={() => void refetch()} /></Show>}>
         <PlayActions onPlay={() => void play(false)} onShuffle={() => void play(true)}>
-          <IconButton icon={isSaved("Artist", props.id) ? "heart-filled" : "heart"} class={isSaved("Artist", props.id) ? "liked" : ""}
-            label={t(isSaved("Artist", props.id) ? "menu-remove-from-library" : "menu-add-to-library")} onClick={() => void save(props.provider, "Artist", props.id, detail()!.name)} />
+          <IconButton icon={isSaved(props.provider, "Artist", props.id) ? "heart-filled" : "heart"} class={isSaved(props.provider, "Artist", props.id) ? "liked" : ""}
+            label={t(isSaved(props.provider, "Artist", props.id) ? "menu-remove-from-library" : "menu-add-to-library")} onClick={() => void save(props.provider, "Artist", props.id, detail()!.name)} />
         </PlayActions>
 
         <ShelfTitle title={t("artist-popular")} onMore={() => open({ at: "artist-songs", provider: props.provider, id: props.id, name: detail()!.name })} />
@@ -100,6 +108,9 @@ export function Artist(props: Opened) {
             <Chips chosen={kind()} onChoose={setKind} options={page()!.lists.map((list) => ({ id: list.kind, label: t(KINDS[list.kind]) }))} />
           </Show>
           <div class="shelf-cards"><For each={albums()}>{(album) => <Card item={{ Album: { album } }} detail={albumLine(album)} />}</For></div>
+          <Show when={releases() && chosen() && !chosen()!.whole}>
+            <div class="middle"><Button label={t("releases-load-more")} busy={growing()} onClick={() => void grow()} /></div>
+          </Show>
         </Show>
         <Shelf title={t("artist-playlists")} items={rest()?.playlists.map((playlist) => ({ Playlist: { playlist } })) ?? []} />
         <Shelf title={t("artist-appears-on")} items={rest()?.appearsOn.map((album) => ({ Album: { album } })) ?? []} />
@@ -119,8 +130,12 @@ export function Artist(props: Opened) {
 
 /** Every song of an artist. */
 export function ArtistSongs(props: Opened) {
-  const [list, { refetch }] = createResource(() => core.artistSongs(props.provider, props.id, WHOLE));
-  void core.finishArtistSongs(props.provider, props.id).then(() => refetch()).catch(() => {});
+  const [list, { refetch }] = createResource(async () => {
+    const there = await core.artistSongs(props.provider, props.id, WHOLE);
+    if (!there.state.loading) return there;
+    await core.finishArtistSongs(props.provider, props.id);
+    return core.artistSongs(props.provider, props.id, WHOLE);
+  });
   const origin = (): Origin => ({ kind: "Artist", id: props.id, name: props.name ?? "" });
   return (
     <Page title={props.name ?? t("nav-songs")}>

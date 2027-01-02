@@ -98,7 +98,8 @@ async fn check(core: Arc<Sonora>, phone: Phone) {
         let Some(check) = core.check_wanted() else {
             continue;
         };
-        let cookies = phone.sign_in(check.web, check.script).await;
+        // The check is about the session there is, so that one stays.
+        let cookies = phone.sign_in(check.web, check.script, false).await;
         core.check_answer(cookies);
     }
 }

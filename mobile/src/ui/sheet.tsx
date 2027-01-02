@@ -4,14 +4,21 @@ import { createSignal, For, onCleanup, onMount, type Component, type JSX } from 
 import { t } from "../i18n";
 import { drag, rubber, scrolls } from "./gesture";
 
-interface Open { id: number; content: Component<{ close: () => void }>; leave?: () => void }
+interface Open {
+  id: number; content: Component<{ close: () => void }>; leave?: () => void;
+  /** What had the focus before, which gets it back. */
+  from: Element | null;
+}
 const [sheets, setSheets] = createSignal<Open[]>([]);
 let ids = 0;
 
 /** Raises a sheet over the page. `close` inside it, back and a drag down all put it away. */
 export function raise(content: Open["content"]) {
-  setSheets((open) => [...open, { id: ++ids, content }]);
+  const from = document.activeElement;
+  setSheets((open) => [...open, { id: ++ids, content, from }]);
 }
+/** Whether a sheet lies over the page, which then takes neither focus nor keys. */
+export const raised = () => sheets().length > 0;
 
 /** Puts the sheet on top away, or answers false when there is none. */
 export function lowerTop(): boolean {
@@ -64,7 +71,14 @@ function Sheet(props: { sheet: Open }) {
     leaving = true;
     place(0, true);
     veil.style.pointerEvents = "none";
-    setTimeout(() => setSheets((open) => open.filter((one) => one !== props.sheet)), 380);
+    setTimeout(() => {
+      setSheets((open) => open.filter((one) => one !== props.sheet));
+      // A field would bring the keyboard up again, and a sheet that came after this one keeps the focus.
+      const { from } = props.sheet;
+      if (from instanceof HTMLElement && !from.matches("input") && (document.activeElement ?? document.body) === document.body) {
+        from.focus({ preventScroll: true });
+      }
+    }, 380);
   };
   props.sheet.leave = close;
 
@@ -75,6 +89,7 @@ function Sheet(props: { sheet: Open }) {
     // The panel has to be laid out below the edge once before it can glide in.
     panel.getBoundingClientRect();
     settle(rest);
+    panel.focus({ preventScroll: true });
 
     // What loads later grows the sheet, unless the listener already chose a height.
     const resized = new ResizeObserver(() => {
@@ -116,9 +131,9 @@ function Sheet(props: { sheet: Open }) {
 
   const Content = props.sheet.content;
   return (
-    <div class="sheet-layer">
+    <div class="sheet-layer" inert={sheets().at(-1) !== props.sheet}>
       <div class="veil" ref={veil} onClick={close} />
-      <div class="sheet" ref={panel} role="dialog" aria-modal="true">
+      <div class="sheet" ref={panel} role="dialog" aria-modal="true" tabindex="-1">
         <button class="grip" aria-label={t("common-dismiss")} onClick={close}><i /></button>
         <div class="sheet-body" ref={body}><div><Content close={close} /></div></div>
       </div>

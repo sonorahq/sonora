@@ -145,6 +145,20 @@ impl Phone {
     /// Passes what the system reports on to the core, without going through the page, which may
     /// be asleep while music plays.
     pub fn listen(&self, app: AppHandle) {
+        // One after the other and in their order, or an early word about the network could come last.
+        // They come on the thread that draws, and some of the calls wait for the player.
+        let (sender, mut reports) = tokio::sync::mpsc::unbounded_channel();
+        let host = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(report) = reports.recv().await {
+                let Some(core) = host.try_state::<Core>().map(|core| core.0.clone()) else {
+                    continue;
+                };
+                tauri::async_runtime::spawn_blocking(move || take(&core, report))
+                    .await
+                    .ok();
+            }
+        });
         let channel = tauri::ipc::Channel::<serde_json::Value>::new(move |body| {
             let report = match body {
                 tauri::ipc::InvokeResponseBody::Json(text) => serde_json::from_str(&text).ok(),
@@ -155,10 +169,8 @@ impl Phone {
             {
                 saver.link(*reachable, *metered);
             }
-            if let (Some(report), Some(core)) = (report, app.try_state::<Core>()) {
-                let core = core.0.clone();
-                // It comes on the thread that draws, and some of these calls wait for the player.
-                tauri::async_runtime::spawn_blocking(move || take(&core, report));
+            if let Some(report) = report {
+                sender.send(report).ok();
             }
             Ok(())
         });
@@ -214,8 +226,13 @@ impl Phone {
     }
 
     /// Shows a sign-in page and answers with the cookies it ended with, or nothing when the listener
-    /// closed it.
-    pub async fn sign_in(&self, web: WebSignIn, script: Option<String>) -> Option<String> {
+    /// closed it. A `fresh` one knows nothing of an account that was signed in before.
+    pub async fn sign_in(
+        &self,
+        web: WebSignIn,
+        script: Option<String>,
+        fresh: bool,
+    ) -> Option<String> {
         #[derive(Deserialize)]
         struct Through {
             cookies: Option<String>,
@@ -228,6 +245,7 @@ impl Phone {
             "agent": web.agent,
             "style": web.style,
             "script": script,
+            "fresh": fresh,
         });
         self.ask::<Through>("signIn", ask).await?.cookies
     }
@@ -252,12 +270,6 @@ impl Phone {
         }
         let ask = serde_json::json!({ "tree": tree, "folder": folder });
         Some(self.ask::<Names>("names", ask).await?.names)
-    }
-
-    /// Writes the sound of an MP4 file made for streaming into an ordinary one, without touching it.
-    pub async fn repack(&self, from: &Path, to: &Path) -> bool {
-        let ask = serde_json::json!({ "path": from, "to": to });
-        self.ask::<serde_json::Value>("repack", ask).await.is_some()
     }
 
     /// Copies the file at `path` to `name` in `folder` under `tree`, and makes that folder.
@@ -314,7 +326,7 @@ impl Phone {
     pub async fn cookies(&self, _: &str) -> String {
         String::new()
     }
-    pub async fn sign_in(&self, _: WebSignIn, _: Option<String>) -> Option<String> {
+    pub async fn sign_in(&self, _: WebSignIn, _: Option<String>, _: bool) -> Option<String> {
         None
     }
     pub async fn folder(&self) -> Option<Folder> {
@@ -325,9 +337,6 @@ impl Phone {
     }
     pub async fn names(&self, _: &str, _: Option<&str>) -> Option<Vec<String>> {
         None
-    }
-    pub async fn repack(&self, _: &Path, _: &Path) -> bool {
-        false
     }
     pub async fn save_file(&self, _: &str, _: Option<&str>, _: &str, _: &Path) -> bool {
         false
@@ -342,7 +351,7 @@ pub(crate) async fn sign_in_page(
     phone: State<'_, Phone>,
     web: WebSignIn,
 ) -> Result<Option<String>, ()> {
-    Ok(phone.sign_in(web, None).await)
+    Ok(phone.sign_in(web, None, true).await)
 }
 
 /// Opens a page in the listener's browser, over the app.

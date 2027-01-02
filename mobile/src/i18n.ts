@@ -39,11 +39,15 @@ function nearest(asked: readonly string[]): string {
   return BASE;
 }
 
+let spoken = 0;
 export async function speak(chosen: string | null): Promise<void> {
+  const mine = ++spoken;
   keepLanguage(chosen);
   const id = chosen ?? nearest(navigator.languages);
   const files = Object.entries(others).filter(([path]) => locale(path) === id);
   const texts = await Promise.all(files.map(([, load]) => load()));
+  // Another language was chosen while this one was read.
+  if (mine !== spoken) return;
   const loaded = id === BASE ? fallback : bundle(id, texts);
   document.documentElement.lang = id;
   document.documentElement.dir = id === "fa" ? "rtl" : "ltr";

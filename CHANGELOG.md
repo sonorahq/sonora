@@ -13,7 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Lyrics show the instrumental break dots after the last line too.
 - Find Japanese and Chinese music in your library by typing romaji or pinyin.
 - Listen on Android with a phone interface built from this repository.
-- Save YouTube Music, Plex and Jellyfin songs to a folder on Android.
+- Save songs of your Plex and Jellyfin servers to a folder on Android.
 - Follow every download and its progress on Android.
 - Colour the Android app after the cover that plays or the artist on show.
 - Reorder and edit your playlists on Android, with recommended songs to add.

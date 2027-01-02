@@ -11,7 +11,7 @@ export interface Folder { tree: string; name: string }
 export type SaveKind = "Song" | "Album" | "Playlist";
 /** Songs to save together. An album and a playlist get a folder of their own. */
 export interface SaveJob {
-  provider: string; kind: SaveKind; id: string; cover: string | null; name: string; artists: string | null; year: number | null;
+  provider: string; kind: SaveKind; id: string; cover: string | null; name: string; artists: string | null;
   tracks: Track[];
   /** What the notification says meanwhile. */
   note: string;
@@ -46,8 +46,6 @@ export type CoreEvent =
 
 const native = isTauri();
 const mock = import.meta.env.DEV && !native ? import("./dev/mock") : null;
-/** The page may load before the core has started, and a call made by then would fail. */
-const started = native ? tauriInvoke<void>("started") : null;
 const hearers = new Set<(event: CoreEvent) => void>();
 
 export function invoke<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -70,7 +68,9 @@ export function hear(hearer: (event: CoreEvent) => void): () => void {
 }
 
 const tell = (event: CoreEvent) => hearers.forEach((hearer) => hearer(event));
-if (native) void listen<CoreEvent>("core", ({ payload }) => tell(payload));
+/** The page may load before the core has started, and a call made by then would fail. It listens first,
+ *  so nothing falls between what a call answers and what is reported after it. */
+const started = native ? listen<CoreEvent>("core", ({ payload }) => tell(payload)).then(() => tauriInvoke<void>("started")) : null;
 mock?.then((mock) => mock.start(tell));
 
 /** Where the page loads the picture at `address` from, which is always through the core. */
@@ -84,6 +84,8 @@ export const phone = {
   share: (text: string) => invoke<void>("share_text", { text }),
   returnHere: () => invoke<void>("return_here"),
   leave: () => invoke<void>("leave"),
+  /** The queue as it was last reported, or nothing before there was one. */
+  queue: () => invoke<Queue | null>("queue_now"),
   folder: () => invoke<Folder | null>("saving_folder"),
   pickFolder: () => invoke<Folder | null>("pick_saving_folder"),
   /** Answers how many songs are saved now, without those the service does not play. */

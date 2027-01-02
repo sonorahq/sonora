@@ -1,7 +1,7 @@
 //! Starts the core and passes on what it reports: to the page as one `core` event, and to the system's
 //! media controls.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -10,7 +10,8 @@ use sonora_core::{
     AccountWatcher, DownloadsListener, LibraryListener, Listener, Playback, PlayerNotice, Problem,
     Queue, SessionNotice, SignInProblem, Sonora, SonoraAccountWatcher, Status, Together, Track,
 };
-use tauri::{AppHandle, Emitter as _, Manager as _};
+use tauri::async_runtime::JoinHandle;
+use tauri::{AppHandle, Emitter as _, Manager as _, State};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::phone::{NowPlaying, Phone};
@@ -32,7 +33,9 @@ pub(crate) fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         app: app.clone(),
         media: sender,
         told: Mutex::new(None),
+        queue: Mutex::default(),
     });
+    app.manage(Lineup(host.clone()));
     let core = Sonora::start(
         caches.join("sonora.log").to_string_lossy().into_owned(),
         data.to_string_lossy().into_owned(),
@@ -80,12 +83,23 @@ pub(crate) async fn started(app: AppHandle) {
     }
 }
 
+/// What answers the page's question for the queue.
+pub(crate) struct Lineup(Arc<Host>);
+
+/// The queue as the core last reported it. One that is restored before the page listens would be lost
+/// to it otherwise.
+#[tauri::command]
+pub(crate) fn queue_now(lineup: State<'_, Lineup>) -> Option<Queue> {
+    lineup.0.queue().clone()
+}
+
 /// What hears the core. Its calls come from the core's own threads and must not wait.
 struct Host {
     app: AppHandle,
     media: UnboundedSender<Playback>,
     /// The playback the system was told last, and when.
     told: Mutex<Option<(Playback, Instant)>>,
+    queue: Mutex<Option<Queue>>,
 }
 
 impl Host {
@@ -96,6 +110,10 @@ impl Host {
         if let Err(error) = sent {
             log::warn!("host: the page did not hear of {kind}: {error}");
         }
+    }
+
+    fn queue(&self) -> MutexGuard<'_, Option<Queue>> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn show(&self, playback: Playback) {
@@ -138,6 +156,7 @@ impl Listener for Host {
     }
 
     fn queue(&self, queue: Queue) {
+        *Host::queue(self) = Some(queue.clone());
         self.tell("queue", queue);
     }
 
@@ -212,7 +231,7 @@ impl SonoraAccountWatcher for Host {
 }
 
 /// Keeps the system's media controls on what plays. The cover follows once it has arrived, unless
-/// another song plays by then.
+/// another song plays by then, and nothing waits for it.
 async fn show(
     core: Arc<Sonora>,
     phone: Phone,
@@ -220,46 +239,73 @@ async fn show(
     mut playing: UnboundedReceiver<Playback>,
 ) {
     std::fs::create_dir_all(&art).ok();
+    let (sender, mut arrived) = unbounded_channel::<(String, Option<Vec<u8>>)>();
+    let mut now: Option<Playback> = None;
+    // The cover on show with its file, and the one on its way.
     let mut shown: Option<(String, String)> = None;
-    while let Some(mut playback) = playing.recv().await {
-        // Of several that piled up only the last still holds.
-        while let Ok(next) = playing.try_recv() {
-            playback = next;
-        }
-        let address = playback
-            .track
-            .as_ref()
-            .and_then(|track| cover(&core, track));
-        let file = shown
-            .as_ref()
-            .filter(|(of, _)| Some(of) == address.as_ref())
-            .map(|(_, file)| file.clone());
-        let missing = file.is_none();
-        phone.now_playing(NowPlaying::of(&playback, file)).await;
+    let mut wanted: Option<(String, JoinHandle<()>)> = None;
+    loop {
+        tokio::select! {
+            next = playing.recv() => {
+                let Some(mut playback) = next else { break };
+                // Of several that piled up only the last still holds.
+                while let Ok(next) = playing.try_recv() {
+                    playback = next;
+                }
+                let address = address(&core, &playback);
+                let file = file(&shown, &address);
+                let missing = address.filter(|_| file.is_none());
+                phone.now_playing(NowPlaying::of(&playback, file)).await;
+                now = Some(playback);
 
-        let Some(address) = address.filter(|_| missing) else {
-            continue;
-        };
-        let Some(bytes) = covers::picture(&core, address.clone()).await else {
-            continue;
-        };
-        // Two names in turn, so the picture on show is never half written.
-        let name = match shown.as_ref().is_some_and(|(_, file)| file.ends_with("a")) {
-            true => "b",
-            false => "a",
-        };
-        let path = art.join(name);
-        if std::fs::write(&path, bytes).is_err() {
-            continue;
-        }
-        let file = path.to_string_lossy().into_owned();
-        shown = Some((address, file.clone()));
-        if playing.is_empty() {
-            phone
-                .now_playing(NowPlaying::of(&playback, Some(file)))
-                .await;
+                if wanted.as_ref().map(|(of, _)| of) == missing.as_ref() {
+                    continue;
+                }
+                if let Some((_, fetch)) = wanted.take() {
+                    fetch.abort();
+                }
+                if let Some(address) = missing {
+                    let (core, sender, of) = (core.clone(), sender.clone(), address.clone());
+                    let fetch = tauri::async_runtime::spawn(async move {
+                        let bytes = covers::picture(&core, of.clone()).await;
+                        sender.send((of, bytes)).ok();
+                    });
+                    wanted = Some((address, fetch));
+                }
+            }
+            Some((address, bytes)) = arrived.recv() => {
+                // One that was called off may have been sent already.
+                if wanted.as_ref().is_none_or(|(of, _)| *of != address) {
+                    continue;
+                }
+                wanted = None;
+                // Two names in turn, so the picture on show is never half written.
+                let name = match shown.as_ref().is_some_and(|(_, file)| file.ends_with("a")) {
+                    true => "b",
+                    false => "a",
+                };
+                let path = art.join(name);
+                let written = bytes.is_some_and(|bytes| std::fs::write(&path, bytes).is_ok());
+                let Some(playback) = now.as_ref().filter(|_| written) else {
+                    continue;
+                };
+                let file = path.to_string_lossy().into_owned();
+                shown = Some((address, file.clone()));
+                phone.now_playing(NowPlaying::of(playback, Some(file))).await;
+            }
         }
     }
+}
+
+/// The file of the cover at `address`, when that is the one on show.
+fn file(shown: &Option<(String, String)>, address: &Option<String>) -> Option<String> {
+    let (of, file) = shown.as_ref()?;
+    (Some(of) == address.as_ref()).then(|| file.clone())
+}
+
+/// Where the large cover of the song that plays lies.
+fn address(core: &Sonora, playback: &Playback) -> Option<String> {
+    cover(core, playback.track.as_ref()?)
 }
 
 /// The large cover of a song.

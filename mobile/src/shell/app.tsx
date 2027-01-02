@@ -8,7 +8,7 @@ import { back, opened, playerOpen, setPlayerOpen, show, type Tab, tab, TABS, typ
 import { dismiss, leaving, toasts } from "../state/toasts";
 import { Loading } from "../ui/controls";
 import { Icon } from "../ui/icon";
-import { lowerTop, Sheets } from "../ui/sheet";
+import { lowerTop, raised, Sheets } from "../ui/sheet";
 import { Stack } from "../ui/stack";
 import { Album } from "../screens/album";
 import { Artist, ArtistSongs } from "../screens/artist";
@@ -73,7 +73,7 @@ export function App() {
   createEffect(() => document.documentElement.style.setProperty("--mini-shown", track() ? "var(--mini)" : "0px"));
   return (
     <>
-      <Show when={known()} fallback={<Loading />}>
+      <div class="under" inert={raised()}><Show when={known()} fallback={<Loading />}>
         <Switch>
           <Match when={accounts().length === 0}><Welcome /></Match>
           <Match when={true}>
@@ -95,7 +95,7 @@ export function App() {
             <FullPlayer />
           </Match>
         </Switch>
-      </Show>
+      </Show></div>
       <Sheets />
       <div class="toasts" role="status" aria-live="polite">
         <For each={toasts()}>

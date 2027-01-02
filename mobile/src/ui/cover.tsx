@@ -5,6 +5,20 @@ import { Icon } from "./icon";
 /** The pictures shown so far. One that comes back is there at once instead of fading in again. */
 const seen = new Set<string>();
 
+/** The pictures read ahead last. The page drops one that nothing refers to, and it would load again. */
+let ahead = new Map<string, HTMLImageElement>();
+/** Reads pictures that are about to be shown, so they are there at once. */
+export function readAhead(addresses: string[]) {
+  ahead = new Map(addresses.map((address) => {
+    const known = ahead.get(address);
+    if (known) return [address, known];
+    const image = new Image();
+    image.onload = () => seen.add(address);
+    image.src = picture(address);
+    return [address, image];
+  }));
+}
+
 /** A cover that fades in once it has arrived. Without one it shows what kind of thing it stands for. */
 export function Cover(props: {
   address: string | null | undefined; icon?: string; round?: boolean; eager?: boolean; class?: string;

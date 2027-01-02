@@ -3,7 +3,7 @@
 //! them or in their place.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use logic::smart::Supply;
 use logic::station::{unheard, unrepeated};
@@ -30,7 +30,11 @@ struct Pool {
 
 /// The pools of the playlists by their account and id.
 #[derive(Default)]
-pub(crate) struct Suggestions(Mutex<HashMap<(String, String), Pool>>);
+pub(crate) struct Suggestions(Mutex<Pools>);
+
+/// Each has a lock of its own, which is held while the service is asked, so two calls for one playlist
+/// never deal from the same songs.
+type Pools = HashMap<(String, String), Arc<tokio::sync::Mutex<Pool>>>;
 
 /// The next `count` songs that go with a playlist whose songs are `held`. Each call answers with new
 /// ones, and with none when the service recommends nothing.
@@ -45,14 +49,17 @@ pub(crate) async fn suggest_songs(
 ) -> Result<Vec<sonora_core::Track>, CoreError> {
     let core = &core.0;
     let key = (provider.clone(), id.clone());
-    let pools = || {
-        suggestions
+    let pool = {
+        let mut pools = suggestions
             .0
             .lock()
-            .unwrap_or_else(|held| held.into_inner())
+            .unwrap_or_else(|held| held.into_inner());
+        if pools.len() >= POOLS && !pools.contains_key(&key) {
+            pools.clear();
+        }
+        pools.entry(key).or_default().clone()
     };
-    // Taken out for as long as the service is asked, so the lock is never held over that.
-    let mut pool = pools().remove(&key).unwrap_or_default();
+    let mut pool = pool.lock().await;
     let ids: HashSet<TrackId> = held.iter().map(|id| TrackId::from(id.as_str())).collect();
     let songs = core.known_songs(&provider, &held);
     pool.waiting
@@ -88,14 +95,7 @@ pub(crate) async fn suggest_songs(
     let dealt: Vec<_> = (0..count).map_while(|_| pool.waiting.pop_front()).collect();
     if pool.supply.next().is_none() && pool.waiting.is_empty() {
         // Everything was shown, so the next call may start over.
-        pool = Pool::default();
-    }
-    {
-        let mut pools = pools();
-        if pools.len() >= POOLS {
-            pools.clear();
-        }
-        pools.insert(key, pool);
+        *pool = Pool::default();
     }
     match failed {
         Some(error) if dealt.is_empty() => Err(error),

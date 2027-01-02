@@ -11,8 +11,9 @@ const SPEED = 15;
 /** How long a row that was let go takes to its place, in milliseconds. */
 const LANDING = 200;
 
-/** Follows a row in hand. `row` is the height of each, and `move` puts one in another's place. */
-export function reorder(list: { row: number; count: () => number; move: (from: number, to: number) => void }) {
+/** Follows a row in hand. `row` is the height of each, `at` answers with what tells the one at a place
+ *  from the others, and `move` puts one in another's place. */
+export function reorder(list: { row: number; count: () => number; at: (index: number) => unknown; move: (from: number, to: number) => void }) {
   /** The row in hand, how far it was moved and the place it would land in. */
   const [carried, setCarried] = createSignal<{ from: number; dy: number; to: number; landing?: boolean } | null>(null);
   const shift = (index: number) => {
@@ -29,9 +30,18 @@ export function reorder(list: { row: number; count: () => number; move: (from: n
     moved: shift(index) ? `translateY(${shift(index)}px)` : undefined,
   });
 
+  /** Moves the row at `from`, unless the list changed since this was called and others stand there. */
+  const later = (from: number, to: number) => {
+    const [moved, there] = [list.at(from), list.at(to)];
+    return () => void (from !== to && list.at(from) === moved && list.at(to) === there && list.move(from, to));
+  };
+
   const places = (index: number) => raise((sheet) => {
-    const to = (place: number) => () => { sheet.close(); list.move(index, place); };
     const last = list.count() - 1;
+    const to = (place: number) => {
+      const move = later(index, place);
+      return () => { sheet.close(); move(); };
+    };
     return (
       <>
         <Show when={index > 0}>
@@ -53,6 +63,12 @@ export function reorder(list: { row: number; count: () => number; move: (from: n
       let frame = 0;
       let scroller: HTMLElement | null = null;
       let [from, top, way, begun] = [0, 0, 0, 0];
+      let mine = false;
+      const letGo = () => {
+        cancelAnimationFrame(frame);
+        if (mine) setCarried(null);
+        mine = false;
+      };
       const follow = () => {
         const dy = way + (scroller ? scroller.scrollTop - begun : 0);
         const to = Math.min(list.count() - 1, Math.max(0, from + Math.round(dy / list.row)));
@@ -75,22 +91,26 @@ export function reorder(list: { row: number; count: () => number; move: (from: n
           scroller = grip.closest<HTMLElement>("[data-scroller], .queue, .sheet-body");
           const box = grip.getBoundingClientRect();
           [from, top, way, begun] = [props.index, box.top + box.height / 2, 0, scroller?.scrollTop ?? 0];
+          mine = true;
           follow();
           frame = requestAnimationFrame(creep);
         },
+        cancel: letGo,
         move: (_, dy) => { way = dy; follow(); },
         end: () => {
           cancelAnimationFrame(frame);
           const held = carried();
           if (!held) return;
+          const move = later(held.from, held.to);
           setCarried({ ...held, dy: (held.to - held.from) * list.row, landing: true });
           setTimeout(() => {
-            setCarried(null);
-            if (held.to !== held.from) list.move(held.from, held.to);
+            letGo();
+            move();
           }, LANDING);
         },
       });
-      onCleanup(() => { cancelAnimationFrame(frame); stop(); });
+      // A list that is read anew replaces its rows, the one in hand as well.
+      onCleanup(() => { stop(); letGo(); });
     });
     return (
       <button type="button" class="handle dim" ref={grip} data-own-drag aria-label={t("mobile-move")}

@@ -64,10 +64,10 @@ wears the colours of its song, through `songColors`, whether the adaptive theme 
 ## Saved songs
 
 Downloads play inside Sonora and stay where only it reads them. Saving is apart from them and lives
-in `src-tauri/src/saves.rs`: songs of YouTube Music, Plex and Jellyfin become files in a folder the
-listener chose, and an album or a playlist gets a folder of its own there. A song is fetched anew for
+in `src-tauri/src/saves.rs`: songs of the listener's own Plex and Jellyfin
+servers become files in a folder they chose, and an album or a playlist gets a folder of its own there. A song is fetched anew for
 it, with an engine of its own. `SavedFiles.kt` writes the files and `SavingService.kt` keeps the app
-alive meanwhile.
+alive meanwhile. No other service can be added here: Sonora turns no protected stream into a file.
 
 ## Recommended songs
 

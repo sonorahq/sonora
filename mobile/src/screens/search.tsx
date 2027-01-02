@@ -6,7 +6,6 @@ import { account, slug } from "../state/accounts";
 import { player } from "../state/player";
 import { remembered } from "../state/remembered";
 import { open } from "../state/router";
-import { toast } from "../state/toasts";
 import { Chips, Empty, IconButton, Loading, SearchField, Trouble } from "../ui/controls";
 import { Cover } from "../ui/cover";
 import { Icon } from "../ui/icon";
@@ -25,6 +24,8 @@ export function Search() {
   const [results, setResults] = createSignal<SearchResults | null>(null);
   const [error, setError] = createSignal<unknown>(null);
   const [busy, setBusy] = createSignal(false);
+  /** Why a link leads nowhere. */
+  const [dead, setDead] = createSignal<string | null>(null);
   const [genres] = createResource(() => account()?.away ? undefined : slug() || undefined, (slug) => core.genres(slug).catch(() => []));
   let asks = 0;
   let pause = 0;
@@ -32,8 +33,12 @@ export function Search() {
   const ask = async (again = false) => {
     const [wanted, provider, number] = [query().trim(), slug(), ++asks];
     setError(null);
+    setDead(null);
     if (!wanted) { setResults(null); setBusy(false); return; }
-    if (/^(https?:\/\/|spotify:)\S+$/.test(wanted)) return openLink(wanted);
+    if (/^(https?:\/\/|spotify:)\S+$/.test(wanted)) {
+      setResults(null);
+      return openLink(wanted, () => number === asks && query().trim() === wanted);
+    }
     setBusy(true);
     try {
       await core.search(provider, wanted, ({ value }) => number === asks && setResults(value));
@@ -51,10 +56,12 @@ export function Search() {
     pause = window.setTimeout(() => void ask(), query().trim() ? PAUSE : 0);
   }, { defer: true }));
 
-  const openLink = async (link: string) => {
+  /** Opens what a link leads to, if the listener is still `waiting` for it. */
+  const openLink = async (link: string, waiting: () => boolean) => {
     const answer = await core.openLink(link).catch(() => "Nowhere" as const);
-    if (typeof answer === "string") return toast(t("toast-link-unreadable"), { failed: true });
-    if ("SignIn" in answer) return toast(t("toast-link-sign-in", { name: answer.SignIn.service }), { failed: true });
+    if (!waiting()) return;
+    if (typeof answer === "string") return setDead(t("toast-link-unreadable"));
+    if ("SignIn" in answer) return setDead(t("toast-link-sign-in", { name: answer.SignIn.service }));
     setQuery("");
     openItem(answer.Item.item);
   };
@@ -119,8 +126,10 @@ export function Search() {
           </Show>
         </>
       }>
-        <Show when={results()} fallback={<Show when={error()} fallback={<Loading />}><Trouble error={error()} retry={() => void ask()} /></Show>}>
-          <Show when={!nothing()} fallback={<Show when={!busy()} fallback={<Loading />}><Empty icon="search" text={t("mobile-search-nothing", { query: query().trim() })} /></Show>}>
+        <Show when={results()} fallback={<Show when={error()} fallback={<Show when={dead()} fallback={<Loading />}><Empty icon="link" text={dead()!} /></Show>}><Trouble error={error()} retry={() => void ask()} /></Show>}>
+          {/* What was found before it failed stays, with the word about it on top. */}
+          <Show when={error()}><Trouble error={error()} retry={() => void ask()} /></Show>
+          <Show when={!nothing()} fallback={<Show when={!error()}><Show when={!busy()} fallback={<Loading />}><Empty icon="search" text={t("mobile-search-nothing", { query: query().trim() })} /></Show></Show>}>
             <Show when={kind() === "all"}>
               <Show when={results()!.best}>
                 {(best) => <><h2 class="section">{t("search-best-match")}</h2>

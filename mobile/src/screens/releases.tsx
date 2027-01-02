@@ -33,7 +33,12 @@ export function Releases() {
     await core.readReleases(slug(), step, changed).catch(() => setFailed(true));
     changed();
   };
-  createEffect(on(() => [slug(), account()?.away] as const, ([slug]) => slug && void read("Open")));
+  /** Opens the feed of an account, with the guest appearances where they were asked for before. */
+  const start = async (of: string) => {
+    await read("Open");
+    if (of === slug() && !failed() && kinds().includes("AppearsOn")) await read("Appearances");
+  };
+  createEffect(on(() => [slug(), account()?.away] as const, ([slug]) => slug && void start(slug)));
 
   const toggle = (kind: ReleaseFilter) => {
     setKinds(kinds().includes(kind) ? kinds().filter((one) => one !== kind) : [...kinds(), kind]);

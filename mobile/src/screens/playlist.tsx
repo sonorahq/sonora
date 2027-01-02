@@ -42,6 +42,8 @@ export function Playlist(props: Opened) {
     return (all() ?? []).filter((one) => !query || [one.name, one.artists, one.album].some((text) => text.toLocaleLowerCase().includes(query)));
   });
   const origin = (): Origin => ({ kind: "Playlist", id: props.id, name: playlist()?.name ?? props.name ?? "" });
+  /** Every song that is known to be in it, those a filter hides included. */
+  const held = () => [...new Set([all(), kept.latest?.songs?.rows, read.error ? undefined : read.latest?.tracks].flatMap((songs) => songs ?? []).map((song) => song.id))];
   const again = () => void refetch();
   createEffect(on(edits, again, { defer: true }));
   const place = () => playlist()?.rights.songs
@@ -59,8 +61,8 @@ export function Playlist(props: Opened) {
       } actions={
         <PlayActions disabled={!shown().length} onPlay={() => void player.playAll(shown(), false, origin())} onShuffle={() => void player.playAll(shown(), true, origin())}>
           <Show when={playlist() && !playlist()!.owned}>
-            <IconButton icon={isSaved("Playlist", props.id) ? "heart-filled" : "heart"} class={isSaved("Playlist", props.id) ? "liked" : ""}
-              label={t(isSaved("Playlist", props.id) ? "menu-remove-playlist-from-library" : "menu-add-playlist-to-library")}
+            <IconButton icon={isSaved(props.provider, "Playlist", props.id) ? "heart-filled" : "heart"} class={isSaved(props.provider, "Playlist", props.id) ? "liked" : ""}
+              label={t(isSaved(props.provider, "Playlist", props.id) ? "menu-remove-playlist-from-library" : "menu-add-playlist-to-library")}
               onClick={() => void save(props.provider, "Playlist", props.id, playlist()!.name)} />
           </Show>
           <Show when={playlist() && editable(playlist()!)}>
@@ -78,7 +80,7 @@ export function Playlist(props: Opened) {
           <TrackList tracks={shown()} origin={origin()} place={place} />
         </Show>
         <Show when={playlist()?.rights.songs && all()!.length && !sought()}>
-          <Suggestions provider={props.provider} id={props.id} name={playlist()!.name} held={() => all()!.map((song) => song.id)} added={again} />
+          <Suggestions provider={props.provider} id={props.id} name={playlist()!.name} held={held} />
         </Show>
       </Show>
     </Page>

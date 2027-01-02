@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { core, type LyricsAnswer, type LyricsLine, type Track } from "../core";
 import { t } from "../i18n";
+import { smoothly } from "../motion";
 import { playback, player, position } from "../state/player";
 import { Empty, IconButton, Loading } from "../ui/controls";
 
@@ -10,9 +11,12 @@ const LEFT_ALONE = 4000;
 /** The lyrics of a song, which follow it while it plays. A tap on a line goes there. */
 export function Lyrics(props: { track: Track }) {
   const [early, setEarly] = createSignal<LyricsAnswer | null>(null);
+  let asks = 0;
+  onCleanup(() => asks++);
   const [answer] = createResource(() => props.track, (track) => {
+    const mine = ++asks;
     setEarly(null);
-    return core.lyrics(track.provider, track.id, ({ value }) => setEarly(value));
+    return core.lyrics(track.provider, track.id, ({ value }) => mine === asks && setEarly(value));
   });
   const [preferences] = createResource(() => core.lyricsPreferences());
   const sheet = createMemo(() => {
@@ -35,7 +39,7 @@ export function Lyrics(props: { track: Track }) {
           const line = root.querySelector<HTMLElement>(".lyric.sung");
           if (!line) return;
           const top = line.offsetTop - root.clientHeight * 0.3;
-          root.scrollTo({ top, behavior: glide ? "smooth" : "instant" });
+          root.scrollTo({ top, behavior: glide ? smoothly() : "instant" });
         };
         onMount(() => {
           if (!lyrics.synced) return;
