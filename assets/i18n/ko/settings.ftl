@@ -4,7 +4,7 @@ settings-search-results = 검색 결과
 
 # where a search result lives: a drill-in page under the page it opens from
 settings-result-place = { $parent } › { $page }
-settings-page-providers = 서비스 제공업체
+settings-page-providers = 계정 및 라이브러리
 settings-page-appearance = 테마
 settings-page-player-bar = 플레이어 바
 settings-player-bar-layout = 레이아웃
@@ -238,7 +238,7 @@ settings-spotify-connect-name-custom = 사용자 지정
 settings-spotify-connect-custom = 사용자 지정 이름
 settings-spotify-connect-custom-detail = 표시할 이름입니다. 비워 두면 Sonora와 컴퓨터 이름이 함께 사용됩니다.
 settings-spotify-connect-detail = Spotify 앱의 기기 선택기에 Sonora를 표시하여 휴대폰에서 제어하고 Spotify에 재생 중인 항목이 표시되도록 합니다.
-settings-spotify-connect-soloist = Soloist 사용 시 항상 켜짐
+settings-spotify-connect-soloist = Soloist 사용 시 항상 켜집니다.
 settings-sonora-remote = 다른 기기에서 재생 제어
 settings-jellyfin-remote = Jellyfin 앱에서 Sonora 제어 허용
 settings-jellyfin-remote-detail = Jellyfin 앱 및 대시보드에서 제어할 수 있는 기기 목록에 Sonora를 표시하고, 기기 메뉴에서 다른 Jellyfin 앱으로 재생합니다.
